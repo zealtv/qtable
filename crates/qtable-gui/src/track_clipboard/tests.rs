@@ -325,39 +325,24 @@ fn the_detail_focus_keeps_its_own_clipboard_and_leaves_the_grid_alone() {
 }
 
 #[test]
-fn a_latched_volume_fader_still_resets_on_delete_and_lets_copy_through() {
+fn a_latched_strip_control_still_lets_copy_through() {
     let mut app = app();
     select(&mut app, 4);
-    app.engine
-        .execute(qtable_engine::engine::Command::Edit(
-            qtable_engine::edit::ProjectEdit::set_value(
-                qtable_engine::model::ParameterRef::volume(TrackId(4)),
-                0.5,
-            ),
-        ))
-        .unwrap();
     app.control_focus.claim(ControlId::action(
         View::Mixer,
-        "volume",
+        "activator",
         ControlOwner::Track(TrackId(4)),
     ));
-    // Mixer strips live inside the grid focus area; a real fader click keeps Grid focus.
+    // Mixer strips live inside the grid focus area; a real click keeps Grid focus.
     app.focus = Focus::Grid;
     command(&mut app, "c");
     let Some(crate::clip_actions::GridClipboard::Tracks { tracks: copied, .. }) =
         &app.clip_actions.clipboard
     else {
-        panic!("the latched fader should let ⌘C copy the track");
+        panic!("the latched control should let ⌘C copy the track");
     };
     assert_eq!(copied.len(), 1);
     assert_eq!(copied[0].id, TrackId(4));
-    press(&mut app, Key::Named(Named::Delete), Modifiers::NONE);
-    assert_eq!(app.project()[TrackId(4)].mixer_device.volume.value, 1.0);
-    assert_eq!(
-        order(&app).len(),
-        5,
-        "Delete resets the fader and removes no track"
-    );
 }
 
 #[test]

@@ -7,7 +7,8 @@ use super::path_field::{CURSOR_FLOOR, PathFrame, PrefixText, measure};
 use super::text_field::TextField;
 use super::{
     Activator, Button, Control, ControlKind, Dropdown, Face, Glyph, Interaction, LIVE_DARK, Look,
-    MultiFace, NAME_MAX_WIDTH, Number, PathField, Readout, State, Text, Theme, Toggle, ViewTab,
+    MultiFace, NAME_MAX_WIDTH, Number, PathField, Readout, State, Text, Theme, Toggle, Unit,
+    ViewTab,
 };
 use crate::control_focus::{ControlFocus, ControlId, ControlKey};
 use crate::style::VALUE_FONT;
@@ -523,6 +524,31 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         )
     }
 
+    /// A unit chip. Its height fills the row it sits in, so it matches the field beside it.
+    pub(crate) fn unit<'e, M: ControlMessage<Key> + 'e>(
+        &self,
+        control: Control<Unit, Key>,
+    ) -> Element<'e, M> {
+        let look = control
+            .kind
+            .look(&self.theme, control.state, Interaction::Idle);
+        let width = control.role.width();
+        let chip = container(
+            text(control.kind.label)
+                .size(COMPACT_TEXT_SIZE)
+                .color(look.ink),
+        )
+        .width(width)
+        .height(Length::Fill)
+        .center_x(width)
+        .center_y(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(look.fill.into()),
+            ..Default::default()
+        });
+        self.help(chip, control.identity.clone())
+    }
+
     pub(crate) fn button<'e, M: ControlMessage<Key> + 'e>(
         &self,
         control: Control<Button, Key>,
@@ -781,6 +807,10 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
     ) -> Element<'e, M> {
         let looks = Looks::of(&control.kind, &self.theme, control.state);
         let mut widget = field(looks, &control.kind.placeholder, value).width(control.role.width());
+        if control.role.is_compact() {
+            // A field in a title strip: the compact text size and the compact numeric padding.
+            widget = widget.size(COMPACT_TEXT_SIZE).padding([2, 3]);
+        }
         if control.state.enabled {
             widget = widget
                 .on_input(on_input)
@@ -1057,39 +1087,6 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         self.finish(&control, widget)
     }
 
-    /// Relative normalized volume editing, sharing the ordinary help and focus wrappers.
-    pub(crate) fn fader<'e, M: ControlMessage<Key> + 'e>(
-        &self,
-        control: Control<super::Fader, Key>,
-        value: f64,
-        shift: bool,
-        on_change: impl Fn(f64) -> M + 'e,
-        on_release: impl Fn(f64) -> M + 'e,
-    ) -> Element<'e, M> {
-        let role = control.role;
-        let (id, help, state) = (control.id, control.identity.clone(), control.state);
-        let widget = Canvas::new(super::fader::host::Hosted {
-            focused: self.focus.has(id),
-            control,
-            value,
-            shift,
-            theme: self.theme,
-            on_change,
-            on_release,
-        })
-        .width(role.width())
-        .height(role.height().map_or(Length::Shrink, Length::Fixed));
-        let widget = self.help(widget, help);
-        self.focus.wrap_as(
-            id,
-            state.enabled,
-            state.invalid,
-            crate::control_focus::Outline::Corners,
-            widget,
-            M::focused,
-        )
-    }
-
     /// A horizontal slider with its value over it. Dragging publishes `on_change` relative to
     /// the press; release or window blur publishes `on_release` only after a value change.
     /// A click only claims focus, leaving the existing exact-value typing path available.
@@ -1153,6 +1150,30 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         )
     }
 
+    /// A canvas kind that answers the pointer only: a left press publishes `on_press`, a right
+    /// press `on_secondary` with the part of the kind under the pointer (`ControlKind::part_at`),
+    /// and the control never takes keyboard focus or a focus outline. The strip's meter clears
+    /// its dropped mark with the one and opens its popup with the other (a mark to look at, not
+    /// a control to tab to).
+    pub(crate) fn pointer_canvas<'e, K: ControlKind + 'e, M: ControlMessage<Key> + 'e>(
+        &self,
+        control: Control<K, Key>,
+        on_press: M,
+        on_secondary: impl Fn(Option<usize>) -> M + 'static,
+    ) -> Element<'e, M> {
+        let role = control.role;
+        let help = control.identity.clone();
+        let widget = Canvas::new(Hosted {
+            control,
+            theme: self.theme,
+            on_press: Some(on_press),
+            on_secondary: Some(std::sync::Arc::new(on_secondary)),
+        })
+        .width(role.width())
+        .height(role.height().map_or(Length::Shrink, Length::Fixed));
+        self.help(widget, help)
+    }
+
     /// A canvas kind (Solo, a meter) as its own element. Without `on_press` it is a readout
     /// and takes no focus.
     pub(crate) fn canvas<'e, K: ControlKind + 'e, M: ControlMessage<Key> + 'e>(
@@ -1170,6 +1191,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
             control,
             theme: self.theme,
             on_press,
+            on_secondary: None,
         })
         .width(role.width())
         .height(role.height().map_or(Length::Shrink, Length::Fixed));

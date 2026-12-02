@@ -27,6 +27,9 @@ pub(super) struct Hosted<K, M, Key: ControlKey> {
     pub control: Control<K, Key>,
     pub theme: Theme,
     pub on_press: Option<M>,
+    /// A right-press on the control: the message for the part under the pointer
+    /// (`ControlKind::part_at`). It answers whether or not the control is enabled.
+    pub on_secondary: Option<std::sync::Arc<dyn Fn(Option<usize>) -> M>>,
 }
 
 pub(super) fn interaction(cursor: mouse::Cursor, bounds: Rectangle, pressed: bool) -> Interaction {
@@ -57,6 +60,16 @@ impl<K: ControlKind, M: Clone, Key: ControlKey> Program<M> for Hosted<K, M, Key>
                 }
                 *pressed = true;
                 Some(canvas::Action::publish(on_press).and_capture())
+            }
+            canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
+                let on_secondary = self.on_secondary.as_ref()?;
+                let local = cursor.position_in(bounds)?;
+                let area = Rectangle::with_size(bounds.size());
+                if !self.control.kind.hit(area, local) {
+                    return None;
+                }
+                let part = self.control.kind.part_at(area, local);
+                Some(canvas::Action::publish(on_secondary(part)).and_capture())
             }
             canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if *pressed => {
                 *pressed = false;

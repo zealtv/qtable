@@ -1,0 +1,157 @@
+//! A send's source as the GUI names it: "Dial cutoff" for a parameter's control, "Bang hit" for
+//! an event pressed by hand, "clip 3" for a clip, and the Output's name for the Output's own
+//! send. Where the strip sums several tracks (an Output, Main or a Group), the track comes
+//! first: "6 Pad · Dial cutoff".
+//!
+//! The engine hands over ids (`qtable_engine::source::Source`); names are found here, from the
+//! project, when a table is built, never on the send path. A source whose track, control or
+//! clip has gone since the send reads "gone", never an id.
+use qtable_engine::model::Track;
+use qtable_engine::model::{Control, Device, Project, TrackId, TrackKind};
+use qtable_engine::source::{KeyId, Source};
+
+/// What a source reads as when what it names is no longer in the project.
+pub(crate) const GONE: &str = "gone";
+
+/// The words for a control, as the Target's Control dropdown offers them.
+fn control_word(control: Control) -> &'static str {
+    match control {
+        Control::Slider => "Slider",
+        Control::Dial => "Dial",
+        Control::NumberBox => "Number box",
+        Control::Toggle => "Toggle",
+        Control::Enum => "Enum",
+        Control::Text => "Text",
+    }
+}
+
+/// Names sources against one project, for one strip.
+pub(crate) struct Namer<'a> {
+    project: &'a Project,
+    /// Name the track too: the strip sums sends from several tracks.
+    track_first: bool,
+}
+
+impl<'a> Namer<'a> {
+    /// A namer for the strip `strip`: an Output, Main or Group sums several tracks' sends, so
+    /// its names lead with the track; a track's own do not.
+    pub(crate) fn for_strip(project: &'a Project, strip: TrackId) -> Self {
+        let track_first = project
+            .track(strip)
+            .is_some_and(|track| track.kind != TrackKind::Track);
+        Self {
+            project,
+            track_first,
+        }
+    }
+
+    /// The track as a column shows it: Live's number, then the name ("6 Pad").
+    fn track_label(&self, track: &Track) -> String {
+        match self
+            .project
+            .track_facts(track.id)
+            .and_then(|facts| facts.number)
+        {
+            Some(number) => format!("{number} {}", track.name),
+            None => track.name.clone(),
+        }
+    }
+
+    pub(crate) fn name(&self, source: Source) -> String {
+        if let Source::Output(output) = source {
+            return self
+                .project
+                .track(output)
+                .map_or_else(|| GONE.to_owned(), |track| track.name.clone());
+        }
+        let Some(track) = source.track().and_then(|id| self.project.track(id)) else {
+            return GONE.to_owned();
+        };
+        let Some(what) = self.what(track, source) else {
+            return GONE.to_owned();
+        };
+        if self.track_first {
+            format!("{} \u{b7} {what}", self.track_label(track))
+        } else {
+            what
+        }
+    }
+
+    /// Whether the source's control, event or clip is still in the project: what a click can
+    /// reveal. An Output's own send names no control, so there is nothing to reveal.
+    pub(crate) fn exists(&self, source: Source) -> bool {
+        !matches!(source, Source::Output(_))
+            && source
+                .track()
+                .and_then(|id| self.project.track(id))
+                .and_then(|track| self.what(track, source))
+                .is_some()
+    }
+
+    /// The control or clip itself, without its track; None if it has gone.
+    fn what(&self, track: &Track, source: Source) -> Option<String> {
+        match source {
+            Source::Parameter { device, key, .. } => {
+                let host = track.host(device)?;
+                let info = host
+                    .parameters()
+                    .into_iter()
+                    .find(|parameter| KeyId::of(&parameter.key.0) == key)?;
+                let word = Self::device_of(track, source)
+                    .and_then(Device::target)
+                    .and_then(|target| {
+                        target
+                            .parameters
+                            .iter()
+                            .find(|parameter| KeyId::of(&parameter.key.0) == key)
+                    })
+                    .and_then(|parameter| match parameter.fields.as_slice() {
+                        [field] => Some(control_word(field.control)),
+                        // Two arguments on one control read as an XY pad; more have no one word.
+                        [_, _] => Some("XY"),
+                        _ => None,
+                    });
+                Some(match word {
+                    Some(word) => format!("{word} {}", info.name),
+                    None => info.name.into_owned(),
+                })
+            }
+            Source::Control { key, .. } => {
+                let event = Self::device_of(track, source)
+                    .and_then(Device::target)?
+                    .events
+                    .iter()
+                    .find(|event| KeyId::of(&event.key.0) == key)?;
+                Some(format!("Bang {}", event.display_name()))
+            }
+            Source::Clip { clip, .. } => {
+                let (slot, found) = track.slots.iter().enumerate().find_map(|(slot, s)| {
+                    s.clip.as_ref().filter(|c| c.id == clip).map(|c| (slot, c))
+                })?;
+                Some(if found.name.is_empty() {
+                    format!("clip {}", slot + 1)
+                } else {
+                    format!("clip {}", found.name)
+                })
+            }
+            Source::Output(_) => None,
+        }
+    }
+
+    fn device_of(track: &Track, source: Source) -> Option<&Device> {
+        match source {
+            Source::Parameter {
+                device: qtable_engine::model::DeviceRef::Chain(id),
+                ..
+            }
+            | Source::Control {
+                device: qtable_engine::model::DeviceRef::Chain(id),
+                ..
+            } => track.devices.iter().find(|device| device.id == id),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

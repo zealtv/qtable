@@ -1,5 +1,5 @@
 use super::*;
-use crate::drafts::MixerField;
+use crate::drafts::TrackField;
 use crate::{app::App, drafts::DraftKey, files, grid, update::update};
 use qtable_engine::engine::Engine;
 
@@ -12,6 +12,16 @@ fn every_registered_control_has_plain_nonempty_help() {
         assert!(!entry.text.contains('\n'), "{id:?}");
         assert!(entry.text.len() < 200, "{id:?} help should be short");
     }
+}
+
+#[test]
+fn an_outputs_delay_field_is_helped_under_the_row_name() {
+    let entry = Id::OutputLatency.entry();
+    assert_eq!(entry.title, Id::TrackDelay.entry().title);
+    assert!(
+        entry.text.contains("latency"),
+        "says what it is on an output"
+    );
 }
 
 #[test]
@@ -80,10 +90,6 @@ fn path_subjects_list_one_line_per_destination_and_mark_inactive_ones() {
         addresses(&p, &Subject::Path(track)).unwrap(),
         ["A: /bop/kick", "B: /viz/kick (off)"]
     );
-    assert_eq!(
-        addresses(&p, &Subject::Volume(track)).unwrap(),
-        ["A: /bop/kick/volume", "B: /viz/kick/volume (off)"]
-    );
 }
 
 #[test]
@@ -97,7 +103,6 @@ fn a_subject_without_destinations_says_so_and_a_stale_one_shows_nothing() {
     );
     let gone = qtable_engine::model::TrackId(99);
     assert_eq!(addresses(&p, &Subject::Path(gone)), None);
-    assert_eq!(addresses(&p, &Subject::Volume(gone)), None);
     let event = qtable_engine::model::EventRef {
         device: qtable_engine::model::DeviceId(1),
         key: qtable_engine::model::EntryKey("hit".into()),
@@ -238,22 +243,22 @@ fn hovering_a_path_field_records_its_subject_and_the_view_builds() {
         panic!("software renderer must be available");
     };
     let track = qtable_engine::model::TrackId(1);
-    let key = DraftKey::Mixer(track, MixerField::Address);
+    let key = DraftKey::Track(track, TrackField::Path);
     let focus = ControlFocus::default();
     let controls = Controls::new(crate::control::LIVE_DARK, &focus);
     let mut field = controls.path(
         Control::new(
             ControlId::field(crate::control_focus::View::Track, key),
-            Id::VolumePath,
+            Id::Path,
             PathField {
-                placeholder: "/volume",
+                placeholder: "/kick",
                 prefix: Prefix::default(),
                 absolute: None,
-                subject: Subject::Volume(track),
+                subject: Subject::Path(track),
             },
         )
         .role(SizeRole::Fill),
-        "/volume",
+        "/kick",
         |_| Message::Tick,
         Message::Tick,
         Message::Tick,
@@ -283,8 +288,8 @@ fn hovering_a_path_field_records_its_subject_and_the_view_builds() {
             state.update(hover);
         }
     }
-    assert_eq!(state.id(), Id::VolumePath);
-    assert_eq!(state.subject(), Some(&Subject::Volume(track)));
+    assert_eq!(state.id(), Id::Path);
+    assert_eq!(state.subject(), Some(&Subject::Path(track)));
     let project = two_destination_project();
     let _ = view(&state, &project);
 }
@@ -325,11 +330,6 @@ fn breakdowns_share_ordered_levels_and_absolute_entries_skip_the_ancestors() {
         strip[0].breakdown,
         "Output /bop · Group /drums · Track /kick"
     );
-    let volume = address_details(&project, &Subject::Volume(track)).unwrap();
-    assert_eq!(
-        volume[0].breakdown,
-        "Output /bop · Group /drums · Track /kick · Volume /volume"
-    );
     let device = project.device_mut(reference.device).unwrap();
     let target = device.target_mut().unwrap();
     target.events[0].path = OscAddress::Absolute("/direct".into());
@@ -347,6 +347,6 @@ fn breakdowns_omit_empty_pieces_and_do_not_repeat_a_destinations_own_path() {
     assert_eq!(lines[0].breakdown, "Output /bop");
     let mut project = project;
     project.tracks[0].path = Path::default();
-    let lines = address_details(&project, &Subject::Volume(TrackId(1))).unwrap();
-    assert_eq!(lines[0].breakdown, "Output /bop · Volume /volume");
+    let lines = address_details(&project, &Subject::Path(TrackId(1))).unwrap();
+    assert_eq!(lines[0].breakdown, "Output /bop");
 }

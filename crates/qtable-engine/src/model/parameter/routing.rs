@@ -39,21 +39,10 @@ impl Project {
             .collect()
     }
     pub fn parameter_address(&self, target: &ParameterRef, output: TrackId) -> Option<String> {
-        let parameter = self.parameter(target)?;
-        let piece = match target.device {
-            DeviceRef::Mixer => OscAddress::Relative(parameter.output.address.clone()),
-            DeviceRef::Chain(id) => {
-                let device = self.track(target.track)?.device(id)?;
-                let definition = device.target()?;
-                let entry = definition.parameter(&target.key)?;
-                match &entry.path {
-                    OscAddress::Absolute(_) => entry.path.clone(),
-                    OscAddress::Relative(_) => {
-                        OscAddress::Relative(resolve_address(definition.path.as_str(), &entry.path))
-                    }
-                }
-            }
-        };
+        let piece = self
+            .track(target.track)?
+            .host(target.device)?
+            .address_piece(&target.key)?;
         self.resolve_event_address(target.track, output, &piece)
     }
     pub fn parameter_delay_ms(&self, target: &ParameterRef, output: TrackId) -> f64 {

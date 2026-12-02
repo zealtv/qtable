@@ -26,31 +26,6 @@ pub(crate) fn labelled<'a, M: 'a, Key: crate::control_focus::ControlKey>(
     .into()
 }
 
-pub(crate) fn cell<'a, M: 'a>(
-    theme: Theme,
-    title: &'a str,
-    width: f32,
-    height: f32,
-    body: impl Into<Element<'a, M>>,
-) -> Element<'a, M> {
-    cell_with(
-        theme,
-        Title::Text(title, true),
-        width,
-        height,
-        Some(body.into()),
-        false,
-    )
-}
-
-/// What a cell's title strip holds.
-pub(crate) enum Title<'a, M> {
-    /// Plain text, inked by the owner's state (`true` is enabled).
-    Text(&'a str, bool),
-    /// The owner's own element, flush to the strip's right edge (a selectable title and a Bang).
-    Element(Element<'a, M>),
-}
-
 /// The title ink of an owner that may be inactive.
 pub(crate) fn title_ink(theme: Theme, enabled: bool) -> iced::Color {
     if enabled {
@@ -76,27 +51,18 @@ pub(crate) fn strip_border(outer: f32) -> iced::Border {
     }
 }
 
-/// A cell on the device guideline's grid. `selected` colours its edge; the widget tree is the
-/// same either way. A cell without a body is its strip alone, and `height` may shrink to fit.
+/// A cell on the device guideline's grid. `title` is the owner's own element, flush to the
+/// strip's right edge (a selectable title and a Bang). `selected` colours its edge; the widget
+/// tree is the same either way. A cell without a body is its strip alone, and `height` may shrink
+/// to fit.
 pub(crate) fn cell_with<'a, M: 'a>(
     theme: Theme,
-    title: Title<'a, M>,
+    title: Element<'a, M>,
     width: f32,
     height: impl Into<Length>,
     body: Option<Element<'a, M>>,
     selected: bool,
 ) -> Element<'a, M> {
-    let (title, left, right) = match title {
-        Title::Text(label, enabled) => (
-            text(label)
-                .size(detail::TEXT_SIZE)
-                .color(title_ink(theme, enabled))
-                .into(),
-            detail::DEVICE_CELL_PADDING,
-            detail::DEVICE_CELL_PADDING,
-        ),
-        Title::Element(element) => (element, detail::DEVICE_CELL_PADDING, 0.0),
-    };
     let mut cell = column![
         container(title)
             .height(detail::DEVICE_CELL_STRIP)
@@ -104,9 +70,9 @@ pub(crate) fn cell_with<'a, M: 'a>(
             .align_y(iced::alignment::Vertical::Center)
             .padding(iced::Padding {
                 top: 0.0,
-                right,
+                right: 0.0,
                 bottom: 0.0,
-                left,
+                left: detail::DEVICE_CELL_PADDING,
             })
             .style(move |_| container::Style {
                 background: Some(theme.device_title_background.into()),
@@ -241,7 +207,7 @@ mod tests {
         for selected in [false, true] {
             let _: Element<'_, ()> = cell_with(
                 theme,
-                Title::Element(text("t").into()),
+                text("t").into(),
                 118.0,
                 Length::Shrink,
                 None,

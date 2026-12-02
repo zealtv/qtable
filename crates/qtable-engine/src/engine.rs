@@ -1,11 +1,13 @@
 //! The single command surface shared by headless and interactive clients.
 use std::fmt;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::edit::{EditReport, ProjectEdit};
 use crate::history::{History, Joined, Step};
+use crate::ingress::Submission;
+pub use crate::ingress::{CommandContext, Gesture, Receipt, ValueEdit};
 use crate::model::{
     BeatTime, EventRef, GlobalQuantisation, Project, SceneId, TICKS_PER_BEAT, Tempo, TrackId,
 };
@@ -13,47 +15,6 @@ use crate::resolver::UnresolvedOutput;
 use crate::scheduler::{self, PublishedState, SchedulerHandle};
 use crate::status::{EngineStatus, StatusLog};
 use crate::supervise::lock_published;
-
-/// Local application receipt, never a sender wall clock or a hardware timestamp.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Receipt {
-    pub received_at: Instant,
-    pub sequence: Option<u64>,
-}
-
-/// Names one thing the user is doing: a drag, a held key, a controller's sweep. Commands that
-/// carry the same token as the step on top of the history join that step instead of making
-/// another. Minted by `Engine::gesture`,
-/// so two clients can't collide; a token the top step doesn't carry starts a step.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Gesture(u64);
-
-/// Receipt bound to this engine's current project generation. Runtime only.
-#[derive(Clone, Copy, Debug)]
-pub struct CommandContext {
-    pub receipt: Receipt,
-    pub(crate) generation: Instant,
-    /// The gesture this command belongs to, if its client marks one.
-    pub gesture: Option<Gesture>,
-}
-
-impl CommandContext {
-    /// The same context, marked as part of `gesture`.
-    pub fn with_gesture(mut self, gesture: Option<Gesture>) -> Self {
-        self.gesture = gesture;
-        self
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Submission {
-    pub context: CommandContext,
-    pub submitted_at: Instant,
-    // Read only by the launch-admission report, which the `dev-hooks` feature enables.
-    #[cfg_attr(not(feature = "dev-hooks"), allow(dead_code))]
-    pub identity: u64,
-    pub valid_generation: bool,
-}
 
 #[non_exhaustive]
 #[derive(Clone, Debug)]
@@ -215,37 +176,13 @@ pub struct Snapshot {
     pub active_outputs: Vec<TrackId>,
     /// Tracks that sent a packet in the last 150 ms (for track activity meters).
     pub active_tracks: Vec<TrackId>,
-    /// Send brightness in 0..=1, fading to zero over 330 ms.
-    pub output_activity: Vec<(TrackId, f32)>,
-    pub track_activity: Vec<(TrackId, f32)>,
     /// Per-destination counts in the preceding second, including Main when configured.
     pub output_throughput: Vec<(TrackId, scheduler::Throughput)>,
+    /// What each strip that has sent shows on its meter, gathered for the kind set with
+    /// `Engine::set_meter_kind`.
+    pub meters: crate::meter::Meters,
     /// Digest of scheduler events drained by `Engine::poll_events`.
     pub status: EngineStatus,
-}
-
-/// An engine-validated snapshot containing only the named stored-value changes.
-///
-/// The payload is opaque to scheduler clients; edits must enter through `Engine::execute`.
-/// ```compile_fail
-/// use qtable_engine::{engine::ValueEdit, model::Project};
-/// let edit = ValueEdit { project: Project::default(), fields: vec![] };
-/// ```
-#[derive(Clone, Debug)]
-pub struct ValueEdit {
-    project: Project,
-    fields: Vec<crate::model::FieldRef>,
-}
-
-impl ValueEdit {
-    pub(crate) fn into_parts(self) -> (Project, Vec<crate::model::FieldRef>) {
-        (self.project, self.fields)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn for_test(project: Project, fields: Vec<crate::model::FieldRef>) -> Self {
-        Self { project, fields }
-    }
 }
 
 pub struct Engine {
@@ -265,12 +202,14 @@ pub struct Engine {
     content_id: u64,
     last_content_id: u64,
     last_gesture: AtomicU64,
+    /// Readers of the sent-message log (`watch_sent`); the scheduler's tap runs while any exist.
+    sent_watchers: Arc<AtomicUsize>,
 }
 impl Engine {
     /// A new token for one gesture. Attach it to every command of that gesture with
     /// `CommandContext::with_gesture`, and the content changes they make count as one step.
     pub fn gesture(&self) -> Gesture {
-        Gesture(self.last_gesture.fetch_add(1, Ordering::Relaxed) + 1)
+        Gesture::new(self.last_gesture.fetch_add(1, Ordering::Relaxed) + 1)
     }
     /// Say that no open step takes more commands: a gesture ended. The next command of a token
     /// that had a step starts a new one. Does nothing when no step is open.
@@ -292,10 +231,10 @@ impl Engine {
             .send(if fields.is_empty() {
                 scheduler::SchedulerCommand::UpdateProject(project.clone())
             } else {
-                scheduler::SchedulerCommand::UpdateParameters(ValueEdit {
-                    project: project.clone(),
+                scheduler::SchedulerCommand::UpdateParameters(ValueEdit::new(
+                    project.clone(),
                     fields,
-                })
+                ))
             })
             .map_err(EngineError::Scheduler)?;
         self.commit(project, step, gesture);
@@ -462,6 +401,7 @@ impl Engine {
             content_id: 0,
             last_content_id: 0,
             last_gesture: AtomicU64::new(0),
+            sent_watchers: Arc::default(),
         })
     }
 
@@ -478,6 +418,101 @@ impl Engine {
         while let Ok(event) = self.scheduler.events.try_recv() {
             log.record(event);
         }
+        drop(log);
+        // The tap follows the watchers within one poll, a new scheduler included.
+        self.scheduler.tap_sent(self.sent_wanted());
+        self.scheduler.drain_sent();
+    }
+
+    /// Whether anything reads the sent-message log: a `watch_sent` still alive, or a Monitor
+    /// that is on anywhere in the set. An off Monitor stops reading, so the tap can stop.
+    fn sent_wanted(&self) -> bool {
+        self.sent_watchers.load(Ordering::Relaxed) > 0 || self.project.has_active_monitor()
+    }
+
+    /// Ask the scheduler to copy every message it sends into the log, until the returned watch
+    /// drops. Off by default: with no watch the scheduler's send path pays one atomic load.
+    /// `poll_events` fills the log; `sent_table` and `sent_recent` read it.
+    pub fn watch_sent(&self) -> crate::sent::SentWatch {
+        let watch = crate::sent::SentWatch::new(&self.sent_watchers);
+        self.scheduler.tap_sent(true);
+        watch
+    }
+
+    /// Choose what the strips' meters gather (`crate::meter`): Peak and flow only counts, the
+    /// other kinds also keep what they draw. A change starts the other kinds' tables afresh.
+    pub fn set_meter_kind(&self, kind: crate::meter::MeterKind) {
+        self.scheduler.set_meter_kind(kind);
+    }
+
+    pub fn meter_kind(&self) -> crate::meter::MeterKind {
+        self.scheduler.meter_kind()
+    }
+
+    /// Keep an address table for `strip`'s meter whatever the kind, for its popup, starting
+    /// afresh; `None` stops keeping it. A group's lanes are its tracks now, so call again after
+    /// the project changes; a project load starts with none.
+    pub fn set_meter_focus(&self, strip: Option<crate::model::TrackId>) {
+        let focus = strip.map_or_else(crate::meter::Focus::default, |strip| {
+            crate::meter::Focus::of(&self.project, strip)
+        });
+        self.scheduler.set_meter_focus(focus);
+    }
+
+    /// One row per output and address that `scope` admits, as of `now`.
+    pub fn sent_table(
+        &self,
+        scope: &crate::sent::SentScope,
+        now: Instant,
+    ) -> Vec<crate::sent::AddressRow> {
+        self.scheduler.with_sent(|log| log.table(scope, now))
+    }
+
+    /// The latest sent messages `scope` admits, newest first.
+    pub fn sent_recent(
+        &self,
+        scope: &crate::sent::SentScope,
+        limit: usize,
+    ) -> Vec<crate::sent::SentMessage> {
+        self.scheduler.with_sent(|log| log.recent(scope, limit))
+    }
+
+    /// What the Monitor `device` shows in its table: its scope's rows (`Project::monitor_scope`)
+    /// whose address passes its filter. None when `device` is not a Monitor. This and
+    /// `monitor_recent` are the only reads a Monitor's face makes, so where its messages come
+    /// from can change behind them.
+    pub fn monitor_table(
+        &self,
+        device: crate::model::DeviceId,
+        now: Instant,
+    ) -> Option<Vec<crate::sent::AddressRow>> {
+        let (scope, settings) = self.project.monitor(device)?;
+        let mut rows = self.sent_table(&scope, now);
+        rows.retain(|row| settings.admits(&row.address));
+        Some(rows)
+    }
+
+    /// The latest messages the Monitor `device` admits, newest first, at most `limit`. None
+    /// when `device` is not a Monitor.
+    pub fn monitor_recent(
+        &self,
+        device: crate::model::DeviceId,
+        limit: usize,
+    ) -> Option<Vec<crate::sent::SentMessage>> {
+        let (scope, settings) = self.project.monitor(device)?;
+        Some(self.scheduler.with_sent(|log| {
+            log.recent_matching(&scope, limit, |address| settings.admits(address))
+        }))
+    }
+
+    /// Messages the tap had to drop because the log was not drained fast enough.
+    pub fn sent_dropped(&self) -> u64 {
+        self.scheduler.with_sent(|log| log.dropped())
+    }
+
+    /// A sent message's time as wall-clock time.
+    pub fn sent_wall_time(&self, at: Instant) -> std::time::SystemTime {
+        self.scheduler.with_sent(|log| log.wall_time(at))
     }
 
     pub fn track_id_by_name(&self, name: &str) -> Option<TrackId> {
@@ -568,6 +603,9 @@ impl Engine {
                     self.measurement_grid_lead,
                 )
                 .map_err(EngineError::Scheduler)?;
+                // The new scheduler's meter starts at the default kind; the choice is the
+                // user's, not the project's, so it carries across.
+                scheduler.set_meter_kind(self.scheduler.meter_kind());
                 self.published = Arc::clone(&scheduler.snapshot);
                 self.scheduler = scheduler;
                 self.generation = Instant::now();
@@ -715,7 +753,6 @@ impl Engine {
             state.beat.ticks()
         };
         let current = BeatTime(ticks);
-        let activity = self.scheduler.activity_levels(now);
         let mut clip_positions = state.clip_positions.clone();
         let mut lane_positions = state.lane_positions.clone();
         for voice in state.tracks.iter().filter(|v| v.launch <= current) {
@@ -786,9 +823,8 @@ impl Engine {
             unresolved_outputs: self.scheduler.unresolved_outputs(),
             active_outputs: self.scheduler.active_outputs(),
             active_tracks: self.scheduler.active_tracks(),
-            output_activity: activity.outputs,
-            track_activity: activity.tracks,
             output_throughput: self.scheduler.output_throughput(now),
+            meters: self.scheduler.meters(&self.project, now),
             status: self
                 .log
                 .lock()
@@ -847,8 +883,8 @@ mod tests {
         let receiver = TestReceiver::bind().unwrap();
         let project = Project {
             tracks: vec![
-                Track::new(TrackId(1), "track", 0),
-                Track::new(TrackId(2), "other", 0),
+                Track::new(TrackId(1), "track", 0).with_probe(),
+                Track::new(TrackId(2), "other", 0).with_probe(),
             ],
             outputs: vec![Track::new_output(
                 TrackId(201),
@@ -858,7 +894,7 @@ mod tests {
             )],
             ..Project::default()
         };
-        let field = ArgumentRef::volume().on(TrackId(1));
+        let field = FieldRef::probe_level(TrackId(1));
         let mut engine = Engine::new(project).unwrap();
         engine.scheduler =
             scheduler::spawn_with_marks(engine.project.clone(), Duration::from_millis(5)).unwrap();
@@ -867,7 +903,7 @@ mod tests {
             ProjectEdit::SetParameters(vec![
                 (field.parameter, vec![(field.field, 0.4)]),
                 (
-                    ParameterRef::volume(TrackId(2)),
+                    ParameterRef::probe_level(TrackId(2)),
                     vec![(FieldKey("value".into()), 0.6)],
                 ),
             ])

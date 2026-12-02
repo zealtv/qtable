@@ -152,7 +152,10 @@ impl Kind {
 /// The design's six target classes, each by one control of a new project.
 fn targets() -> [(&'static str, ControlRef); 6] {
     [
-        ("Number", ControlRef::Argument(FieldRef::volume(TrackId(1)))),
+        (
+            "Number",
+            ControlRef::Argument(crate::test_level::field_ref(TrackId(1))),
+        ),
         (
             "Choice",
             ControlRef::Transport(TransportControl::Quantisation),

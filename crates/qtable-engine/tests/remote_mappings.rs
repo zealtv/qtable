@@ -14,6 +14,15 @@ fn project() -> Project {
     project
         .tracks
         .push(Track::new(TrackId(2), "Spare", project.scenes.len()));
+    // A Probe on every track, output and Main stands in for what every strip's Volume once was.
+    for track in project
+        .tracks
+        .iter_mut()
+        .chain(&mut project.outputs)
+        .chain([&mut project.main])
+    {
+        *track = track.clone().with_probe();
+    }
     project.validate().unwrap();
     project
 }
@@ -36,8 +45,8 @@ fn argument(field: &str) -> ControlRef {
     })
 }
 
-fn volume(track: u64) -> ControlRef {
-    ControlRef::Argument(FieldRef::volume(TrackId(track)))
+fn level(track: u64) -> ControlRef {
+    ControlRef::Argument(FieldRef::probe_level(TrackId(track)))
 }
 
 fn event() -> ControlRef {
@@ -77,9 +86,9 @@ fn key(name: &str) -> Source {
 #[test]
 fn mapping_a_control_replaces_only_its_binding_of_the_same_source_kind() {
     let mut p = project();
-    let first = add(&mut p, cc(), volume(1));
-    let fanout = add(&mut p, cc(), volume(2));
-    let keyboard = add(&mut p, key("a"), volume(1));
+    let first = add(&mut p, cc(), level(1));
+    let fanout = add(&mut p, cc(), level(2));
+    let keyboard = add(&mut p, key("a"), level(1));
     edit_mapping(
         &mut p,
         MappingEdit::SetTakeover {
@@ -111,7 +120,7 @@ fn mapping_a_control_replaces_only_its_binding_of_the_same_source_kind() {
         let previous = p
             .mappings
             .iter()
-            .find(|row| row.control == volume(1) && matches!(row.source, Source::Midi(_)))
+            .find(|row| row.control == level(1) && matches!(row.source, Source::Midi(_)))
             .unwrap()
             .id;
         let report = edit_mapping(
@@ -121,7 +130,7 @@ fn mapping_a_control_replaces_only_its_binding_of_the_same_source_kind() {
                     channel: 2,
                     message,
                 }),
-                control: volume(1),
+                control: level(1),
                 min: 0.0,
                 max: 1.0,
             },
@@ -140,13 +149,13 @@ fn mapping_a_control_replaces_only_its_binding_of_the_same_source_kind() {
         p.validate().unwrap();
     }
     let midi = p.mappings.last().unwrap().clone();
-    let replacement_key = add(&mut p, key("b"), volume(1));
+    let replacement_key = add(&mut p, key("b"), level(1));
     assert_eq!(p.mappings.len(), 3);
     assert_eq!(p.mappings[1], midi);
     assert_eq!(p.mappings[2].id, replacement_key);
     assert_eq!(p.mappings[2].source, key("b"));
     // The same key can still drive another target.
-    add(&mut p, key("b"), volume(2));
+    add(&mut p, key("b"), level(2));
     p.validate().unwrap();
 }
 
@@ -164,7 +173,7 @@ fn stored_duplicate_targets_of_each_source_kind_are_rejected() {
             },
         ] {
             let mut p = project();
-            add(&mut p, source.clone(), volume(1));
+            add(&mut p, source.clone(), level(1));
             let mut duplicate = p.mappings[0].clone();
             duplicate.id = MappingId(2);
             duplicate.source = duplicate_source;
@@ -201,8 +210,8 @@ fn every_source_mode_and_control_survives_a_format10_round_trip() {
     let controls = [
         argument("slider"),
         event(),
-        volume(201),
-        volume(0),
+        level(201),
+        level(0),
         ControlRef::ClipSlot {
             track: TrackId(1),
             scene: SceneId(2),
@@ -252,7 +261,7 @@ fn every_source_mode_and_control_survives_a_format10_round_trip() {
             key: KeyName("a".into()),
         }),
     ] {
-        add(&mut p, source, volume(1));
+        add(&mut p, source, level(1));
         round_trip(&p);
     }
     p.mappings[0].min = 0.8;
@@ -270,7 +279,7 @@ fn round_trip_named(p: &Project, name: &str) {
     let path = std::env::temp_dir().join(format!("qtable-{name}-{}.ron", std::process::id()));
     file::save(&path, p).unwrap();
     let saved = std::fs::read_to_string(&path).unwrap();
-    assert!(saved.contains("version: 12"));
+    assert!(saved.contains("version: 15"));
     assert_eq!(&file::load(&path).unwrap(), p);
     file::save(&path, &file::load(&path).unwrap()).unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
@@ -290,19 +299,19 @@ fn round_trip_named(p: &Project, name: &str) {
 #[test]
 fn file_loading_rejects_unknown_fields_and_invalid_mapping_data() {
     let mut p = project();
-    add(&mut p, cc(), volume(1));
+    add(&mut p, cc(), level(1));
     let path =
         std::env::temp_dir().join(format!("qtable-mapping-guard-{}.ron", std::process::id()));
     file::save(&path, &p).unwrap();
     let source = std::fs::read_to_string(&path).unwrap();
     for bad in [
-        source.replacen("version: 12", "future: true, version: 12", 1),
+        source.replacen("version: 15", "future: true, version: 15", 1),
         source.replacen("mappings:", "future: true, mappings:", 1),
         source.replacen("takeover:", "future: true, takeover:", 1),
         source.replacen("channel: 1", "channel: 0", 1),
         source.replacen("min: 0.0", "min: NaN", 1),
         // Even an incorrectly tagged new set cannot lose mappings through the v9 reader.
-        source.replacen("version: 12", "version: 9", 1),
+        source.replacen("version: 15", "version: 9", 1),
     ] {
         assert_ne!(bad, source);
         std::fs::write(&path, bad).unwrap();
@@ -318,11 +327,11 @@ fn file_loading_rejects_unknown_fields_and_invalid_mapping_data() {
 #[test]
 fn invalid_mapping_edits_are_atomic_and_do_not_silently_drop_rows() {
     let mut p = project();
-    let id = add(&mut p, cc(), volume(1));
+    let id = add(&mut p, cc(), level(1));
     for edit in [
         MappingEdit::Add {
             source: cc(),
-            control: volume(999),
+            control: level(999),
             min: 0.0,
             max: 1.0,
         },
@@ -331,13 +340,13 @@ fn invalid_mapping_edits_are_atomic_and_do_not_silently_drop_rows() {
                 channel: 0,
                 message: MidiMessage::Cc(21),
             }),
-            control: volume(1),
+            control: level(1),
             min: 0.0,
             max: 1.0,
         },
         MappingEdit::Add {
             source: cc(),
-            control: volume(1),
+            control: level(1),
             min: f64::NAN,
             max: 1.0,
         },
@@ -433,7 +442,7 @@ fn invalid_mapping_edits_are_atomic_and_do_not_silently_drop_rows() {
             &mut p,
             ProjectEdit::EditMapping(MappingEdit::Add {
                 source: cc(),
-                control: volume(1),
+                control: level(1),
                 min: 0.0,
                 max: 1.0
             })
@@ -500,7 +509,7 @@ fn deleting_controls_removes_only_their_mappings_and_reports_each_row() {
             vec![
                 argument("slider"),
                 event(),
-                volume(1),
+                level(1),
                 ControlRef::TrackStop(TrackId(1)),
                 ControlRef::TrackSolo(TrackId(10)),
                 ControlRef::ClipSlot {
@@ -513,15 +522,15 @@ fn deleting_controls_removes_only_their_mappings_and_reports_each_row() {
             ProjectEdit::RemoveTracks {
                 tracks: vec![TrackId(201)],
             },
-            vec![volume(201), ControlRef::TrackActivator(TrackId(201))],
+            vec![level(201), ControlRef::TrackActivator(TrackId(201))],
         ),
         (
             ProjectEdit::Ungroup { group: TrackId(10) },
-            vec![volume(10), ControlRef::TrackSolo(TrackId(10))],
+            vec![level(10), ControlRef::TrackSolo(TrackId(10))],
         ),
     ] {
         let mut p = project();
-        let survivor = add(&mut p, cc(), volume(2));
+        let survivor = add(&mut p, cc(), level(2));
         // MIDI and key bindings on each deleted control must both be removed.
         for control in &controls {
             add(&mut p, cc(), control.clone());
@@ -548,8 +557,20 @@ fn mappings_follow_scene_and_device_ids_and_survive_clip_and_range_edits() {
     );
     add(&mut p, cc(), argument("slider"));
     add(&mut p, cc(), event());
-    add(&mut p, cc(), volume(1));
+    add(&mut p, cc(), level(1));
     let original = p.mappings.clone();
+    // The device the AddDevice below creates takes the next id in the set.
+    let added = DeviceId(
+        p.tracks
+            .iter()
+            .chain(&p.outputs)
+            .chain([&p.main])
+            .flat_map(|t| &t.devices)
+            .map(|d| d.id.0)
+            .max()
+            .unwrap()
+            + 1,
+    );
     for edit in [
         ProjectEdit::AddScene {
             at: 0,
@@ -573,7 +594,7 @@ fn mappings_follow_scene_and_device_ids_and_survive_clip_and_range_edits() {
         },
         ProjectEdit::MoveDevice {
             device: DeviceId(1),
-            before: Some(DeviceId(2)),
+            before: Some(added),
         },
         ProjectEdit::EditTarget {
             device: DeviceId(1),
@@ -639,7 +660,7 @@ fn removing_multiple_scenes_prunes_only_their_scene_and_slot_mappings() {
 #[test]
 fn sensitivity_and_gate_edit_atomically_and_round_trip() {
     let mut p = project();
-    let id = add(&mut p, cc(), volume(1));
+    let id = add(&mut p, cc(), level(1));
     assert_eq!(p.mappings[0].sensitivity, 1.0);
     edit_mapping(
         &mut p,
@@ -703,7 +724,7 @@ fn sensitivity_and_gate_edit_atomically_and_round_trip() {
         .is_err()
     );
     assert_eq!(p, before);
-    let gate = add(&mut p, key("g"), volume(1));
+    let gate = add(&mut p, key("g"), level(1));
     edit_mapping(
         &mut p,
         MappingEdit::SetMode {

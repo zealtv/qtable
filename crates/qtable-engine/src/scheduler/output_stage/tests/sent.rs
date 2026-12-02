@@ -25,6 +25,7 @@ fn hit(
         &event_packet(value),
         due,
         Instant::now(),
+        &|| None,
     )
 }
 

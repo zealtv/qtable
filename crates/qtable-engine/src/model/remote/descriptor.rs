@@ -29,7 +29,7 @@ pub enum ControlAccess {
 /// of them re-derives a range or a label.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ControlDescriptor {
-    /// The control's own name: "Volume", "Cutoff", "Solo", "Scene 2".
+    /// The control's own name: "Cutoff", "Solo", "Scene 2".
     pub label: String,
     /// Where it sits: the track (and device) it belongs to, or "Transport".
     pub path: String,
@@ -154,29 +154,14 @@ pub fn describe_control(project: &Project, control: &ControlRef) -> Option<Contr
     let (path, label) = match control {
         ControlRef::Argument(field) => {
             let owner = project.track(field.parameter.track)?;
-            let view = project.field(field)?;
-            let path = match field.parameter.device {
-                DeviceRef::Mixer => format!("{} / Mixer", owner.name),
-                DeviceRef::Chain(id) => format!("{} / {}", owner.name, owner.device(id)?.name),
-            };
+            let host = owner.host(field.parameter.device)?;
+            let parameter = host.parameter(&field.parameter.key)?;
+            let view = parameter.fields.iter().find(|f| *f.key == field.field)?;
+            let path = format!("{} / {}", owner.name, host.host_name());
             if facts.kind == ControlKind::Enum {
                 choices = view.options.iter().map(|o| o.label.clone()).collect();
             }
-            // A parameter with several arguments names each one after both, as an event's
-            // argument reads ("Position x"); a one-argument parameter keeps its own name.
-            let parameter = match field.parameter.device {
-                DeviceRef::Chain(id) => owner
-                    .device(id)
-                    .and_then(Device::target)
-                    .and_then(|target| target.parameter(&field.parameter.key)),
-                DeviceRef::Mixer => None,
-            };
-            let label = match parameter {
-                Some(parameter) if parameter.fields.len() > 1 => {
-                    format!("{} {}", parameter.display_name(), view.spec.name)
-                }
-                _ => view.spec.name.to_string(),
-            };
+            let label = parameter.argument_name(view);
             (path, label)
         }
         ControlRef::Event { track, event } => {
@@ -283,7 +268,7 @@ fn transport_value(project: &Project, control: TransportControl) -> ControlValue
     }
 }
 
-fn argument_value(view: &FieldView<'_>) -> ControlValue {
+fn argument_value(view: &FieldInfo<'_>) -> ControlValue {
     let kind = match (view.control, view.value_type) {
         (Control::Toggle, _) | (_, FieldType::Bool) => ControlKind::Toggle,
         (Control::Enum, _) => ControlKind::Enum,

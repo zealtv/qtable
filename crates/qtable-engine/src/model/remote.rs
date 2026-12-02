@@ -84,7 +84,7 @@ impl SceneNavigation {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum ControlRef {
-    /// A Target parameter's argument, or a Mixer's Volume.
+    /// A device parameter's argument.
     Argument(FieldRef),
     /// A Target event's Bang.
     Event {

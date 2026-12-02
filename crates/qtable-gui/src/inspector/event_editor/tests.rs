@@ -339,8 +339,8 @@ fn readdressing_a_lane_moves_its_hits_and_removing_it_drops_them() {
 fn unlinked_lanes_keep_their_own_playheads_and_linked_lanes_the_clip_s() {
     let (mut app, key) = setup();
     let target = |field: &str| ArgumentRef {
-        device: qtable_engine::model::DeviceRef::Mixer,
-        parameter: qtable_engine::model::ParameterKey("volume".into()),
+        device: qtable_engine::model::DeviceRef::Chain(qtable_engine::model::DeviceId(1)),
+        parameter: qtable_engine::model::ParameterKey("level".into()),
         field: qtable_engine::model::FieldKey(field.into()),
     };
     app.snapshot

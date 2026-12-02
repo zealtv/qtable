@@ -1,5 +1,5 @@
 //! One home for a parameter gesture on any automatable argument, keyed by the model's
-//! `FieldRef`: the Mixer's Volume fader and the Target face's Slider and Dial both use it.
+//! `FieldRef`: the Target face's Slider and Dial both use it.
 //!
 //! The gesture decides only *when* its panel submits `SetParameter`: each drag step in
 //! Continuous and Every Frame, and only on release in On Release, where the drag is held here
@@ -246,19 +246,16 @@ pub(crate) fn mark(state: AutomationState) -> Option<crate::control::automation_
 pub(crate) fn subject_track(subject: &crate::info::Subject) -> qtable_engine::model::TrackId {
     use crate::info::Subject;
     match subject {
-        Subject::Volume(track)
-        | Subject::Path(track)
-        | Subject::TargetPath(track, _)
-        | Subject::Lane { track, .. } => *track,
+        Subject::Path(track) | Subject::TargetPath(track, _) | Subject::Lane { track, .. } => {
+            *track
+        }
         Subject::TargetField(entry, _) | Subject::TargetEntry(entry) => entry.track(),
     }
 }
 
 /// The argument an automatable control drives, when it still exists.
 pub(crate) fn subject_field(app: &App, subject: &crate::info::Subject) -> Option<FieldRef> {
-    match subject {
-        crate::info::Subject::Volume(track) => Some(crate::mixer_device::volume_field(*track)),
-        other => other.parameter_field(),
-    }
-    .filter(|field| app.project().contains_field(field))
+    subject
+        .parameter_field()
+        .filter(|field| app.project().contains_field(field))
 }

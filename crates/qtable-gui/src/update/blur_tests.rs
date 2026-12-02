@@ -1,7 +1,6 @@
 //! Exercise focus transitions through update without launching a GUI.
 use super::update;
 use crate::app::App;
-use crate::drafts::MixerField;
 use crate::drafts::OutputField;
 use crate::drafts::TrackField;
 use crate::drafts::{ClipField, DraftKey, SceneField};
@@ -381,23 +380,15 @@ fn invalid_multiplier_is_red_and_reports_an_error() {
 fn refocusing_the_pending_field_preserves_drafts_and_the_project() {
     let mut app = app();
     let track = app.project().tracks[0].id;
-    send(
-        &mut app,
-        Message::Edit(EditMessage::MixerDevice(
-            crate::mixer_device::MixerMessage::Toggle(track),
-        )),
-    );
     for key in [
-        DraftKey::Mixer(track, MixerField::Address),
+        DraftKey::Track(track, TrackField::Path),
         DraftKey::clip(track, 0, ClipField::Name),
     ] {
         for draft in ["dr", "a b"] {
-            if matches!(key, DraftKey::Mixer(_, MixerField::Address)) {
+            if matches!(key, DraftKey::Track(_, TrackField::Path)) {
                 send(
                     &mut app,
-                    Message::Edit(EditMessage::MixerDevice(
-                        crate::mixer_device::MixerMessage::Draft(key, draft.into()),
-                    )),
+                    Message::Edit(EditMessage::PathChanged(track, draft.into())),
                 );
             } else {
                 send(

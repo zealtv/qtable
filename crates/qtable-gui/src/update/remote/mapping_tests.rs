@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 fn volume() -> FieldRef {
-    FieldRef::volume(TrackId(1))
+    FieldRef::probe_level(TrackId(1))
 }
 
 fn argument(key: &str) -> FieldRef {
@@ -60,8 +60,9 @@ fn saved_project(port: u16) -> Project {
     let mut track = Track::new(TrackId(1), "Mapped", 1);
     track.route = Route::single(TrackId(2));
     track.devices.push(device);
-    track.mixer_device.volume.output.enabled = true;
-    track.mixer_device.volume.output.send_mode = SendMode::OnRelease;
+    let mut track = track.with_probe();
+    track.set_probe_on(true);
+    track.probe_mut().level_output.send_mode = SendMode::OnRelease;
     track.slots[0].clip = Some(
         Clip::new(
             ClipId(1),
@@ -245,7 +246,7 @@ fn saved_mappings_drive_values_bangs_slots_scenes_and_transport() {
     let packets = receiver
         .wait_for_messages(2, Duration::from_secs(2))
         .unwrap();
-    assert!(packets.iter().any(|(_, message)| message.addr == "/volume"));
+    assert!(packets.iter().any(|(_, message)| message.addr == "/level"));
     assert!(packets.iter().any(|(_, message)| message.addr == "/values"));
     // Hardware edits bypass the GUI-only On Release hold on BOTH parameter kinds.
     input(&mut app, &[[0xb0, 2, 127], [0xb0, 3, 127], [0xb0, 4, 64]]);
@@ -297,7 +298,7 @@ fn project_replacement_clears_pickup_even_when_mapping_ids_are_reused() {
     project.tracks[0].route = Route::empty();
     project.mappings.truncate(1);
     project.mappings[0].takeover = Takeover::PickUp;
-    project.tracks[0].mixer_device.volume.value = 0.5;
+    project.tracks[0].probe_mut().level = 0.5;
     let mut app = App::new(Engine::new(project.clone()).unwrap(), "120".into(), None);
     input(&mut app, &[[0xb0, 1, 0], [0xb0, 1, 127]]);
     assert_eq!(app.project().field(&volume()).unwrap().value, 1.0);
@@ -310,7 +311,7 @@ fn project_replacement_clears_pickup_even_when_mapping_ids_are_reused() {
     crate::edit_actions::execute_edit(
         &mut app,
         Command::Edit(ProjectEdit::SetParameters(vec![(
-            ParameterRef::volume(TrackId(1)),
+            ParameterRef::probe_level(TrackId(1)),
             vec![(FieldKey("value".into()), 2.0)],
         )])),
     );
@@ -325,7 +326,7 @@ fn pickup_holds_a_fader_until_it_crosses_the_value_an_undo_restored() {
     project.tracks[0].route = Route::empty();
     project.mappings.truncate(1);
     project.mappings[0].takeover = Takeover::PickUp;
-    project.tracks[0].mixer_device.volume.value = 0.5;
+    project.tracks[0].probe_mut().level = 0.5;
     let mut app = App::new(Engine::new(project).unwrap(), "120".into(), None);
     let stored = |app: &App| app.project().field(&volume()).unwrap().value;
     // The fader crosses 0.5, takes hold, and moves the value up and back down to 0. These moves
@@ -367,7 +368,7 @@ fn map_mode_leaves_pickup_and_hardware_history_at_the_last_applied_drain() {
         project.tracks[0].route = Route::empty();
         project.mappings.truncate(1);
         project.mappings[0].takeover = Takeover::PickUp;
-        project.tracks[0].mixer_device.volume.value = 0.5;
+        project.tracks[0].probe_mut().level = 0.5;
         let mut app = App::new(Engine::new(project).unwrap(), "120".into(), None);
         input(&mut app, &[[0xb0, 1, 0]]);
         if caught {
@@ -431,7 +432,7 @@ fn pickup_uses_effective_automation_and_same_stored_value_still_overrides() {
         .unwrap()
         .lanes
         .push(Lane::Envelope(AutomationEnvelope {
-            target: ArgumentRef::volume(),
+            target: ArgumentRef::probe_level(TrackId(1)),
             points: vec![Breakpoint {
                 time: BeatTime::ZERO,
                 value: 0.75,

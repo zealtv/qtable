@@ -17,7 +17,7 @@ const COMMAND: Keys = Keys {
 };
 
 fn target() -> ArgumentRef {
-    ArgumentRef::volume()
+    crate::inspector::lane_model::tests::level()
 }
 fn p(time: u64, value: f64) -> Breakpoint {
     Breakpoint {

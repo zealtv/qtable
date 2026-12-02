@@ -362,7 +362,7 @@ mod tests {
 
     fn check_parameter_update(structural_change: bool) {
         let mut project = super::super::tests::project(0.0, true);
-        let target = ArgumentRef::volume();
+        let target = ArgumentRef::probe_level(TrackId(1));
         project.tracks[0].slots[0]
             .clip
             .as_mut()
@@ -447,12 +447,12 @@ mod tests {
         let later = start + Duration::from_millis(250);
         assert!(stages.automation_values(later)[0].value > before[0].value);
         let mut edited = (*planner.project).clone();
-        edited.tracks[0].mixer_device.volume.value = 0.8;
+        edited.tracks[0].probe_mut().level = 0.8;
         if structural_change {
             edited.tracks[0].delay_ms += 10.0;
         }
         assert!(!run(
-            SchedulerCommand::UpdateParameters(crate::engine::ValueEdit::for_test(
+            SchedulerCommand::UpdateParameters(crate::ingress::ValueEdit::for_test(
                 edited,
                 vec![field.clone()]
             )),
@@ -465,11 +465,11 @@ mod tests {
         assert_eq!(overridden[0].value, 0.8);
         let previous = Arc::clone(&planner.project);
         let mut invalid_project = (*previous).clone();
-        invalid_project.tracks[0].mixer_device.volume.value = 0.1;
+        invalid_project.tracks[0].probe_mut().level = 0.1;
         let mut missing = field.clone();
         missing.field = FieldKey("missing".into());
         assert!(!run(
-            SchedulerCommand::UpdateParameters(crate::engine::ValueEdit::for_test(
+            SchedulerCommand::UpdateParameters(crate::ingress::ValueEdit::for_test(
                 invalid_project,
                 vec![field.clone(), missing]
             )),

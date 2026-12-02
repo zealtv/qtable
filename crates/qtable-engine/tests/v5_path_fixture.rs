@@ -18,7 +18,6 @@ fn v5_prefixes_become_paths_and_addresses_stay_the_same() {
     assert_eq!(p[TrackId(10)].path.as_str(), "/kites");
     assert_eq!(p.main.path.as_str(), "/show");
     assert!(p[TrackId(202)].path.is_empty() && p[TrackId(1)].path.is_empty());
-    assert_eq!(p[TrackId(201)].mixer_device.volume.output.address, "/vol",);
     let play = OscAddress::Relative("/play".into());
     let resolve = |source, destination| {
         p.resolve_event_address(TrackId(source), TrackId(destination), &play)
@@ -28,28 +27,45 @@ fn v5_prefixes_become_paths_and_addresses_stay_the_same() {
     assert_eq!(resolve(1, 201), "/bop/kites/play");
     assert_eq!(resolve(2, 100), "/show/play");
     assert_eq!(resolve(2, 202), "/play");
-    let volume = OscAddress::Relative("/vol".into());
+    let own = OscAddress::Relative("/vol".into());
     assert_eq!(
-        p.resolve_event_address(TrackId(201), TrackId(201), &volume)
+        p.resolve_event_address(TrackId(201), TrackId(201), &own)
             .unwrap(),
         "/bop/vol"
     );
 }
 
 #[test]
-fn migrated_volume_addresses_include_the_tracks_own_path() {
+fn a_tracks_own_path_enters_the_address_it_sends_from_itself() {
     let p = load();
-    // Main's volume self-target: its path enters once, as the destination.
-    assert_eq!(
-        p.volume_address(TrackId(100), TrackId(100)).unwrap(),
-        "/show/mainvol"
-    );
-    // An intended change from v5 (`/bop/volume`): a group's own path now enters its volume
-    // address (decided 2026-10-14).
-    assert_eq!(
-        p.volume_address(TrackId(10), TrackId(201)).unwrap(),
-        "/bop/kites/volume"
-    );
+    let resolve = |source, destination, address: &str| {
+        p.resolve_event_address(
+            TrackId(source),
+            TrackId(destination),
+            &OscAddress::Relative(address.into()),
+        )
+        .unwrap()
+    };
+    // Main sending to itself: its path enters once, as the destination.
+    assert_eq!(resolve(100, 100, "/mainvol"), "/show/mainvol");
+    // A group's own path enters the address it sends (decided 2026-10-14).
+    assert_eq!(resolve(10, 201, "/volume"), "/bop/kites/volume");
+}
+
+#[test]
+fn the_volume_controllers_a_v5_file_stored_load_dropped() {
+    let p = load();
+    for track in p.tracks.iter().chain(&p.outputs).chain([&p.main]) {
+        assert!(track.devices.is_empty(), "{}", track.name);
+    }
+    let file_path =
+        std::env::temp_dir().join(format!("qtable-v5-no-volume-{}.ron", std::process::id()));
+    file::save(&file_path, &p).unwrap();
+    let saved = fs::read_to_string(&file_path).unwrap();
+    for gone in ["mixer_device", "volume", "/vol", "/mainvol"] {
+        assert!(!saved.contains(gone), "{gone} still written:\n{saved}");
+    }
+    fs::remove_file(file_path).unwrap();
 }
 
 #[test]
@@ -59,16 +75,11 @@ fn a_v5_file_saves_as_v6_with_paths_and_no_old_fields() {
         std::env::temp_dir().join(format!("qtable-v5-paths-{}.ron", std::process::id()));
     file::save(&file_path, &p).unwrap();
     let saved = fs::read_to_string(&file_path).unwrap();
-    assert!(saved.contains("version: 12"));
+    assert!(saved.contains("version: 15"));
     for old in ["prefix", "group_prefix", "default_for_new_tracks"] {
         assert!(!saved.contains(old), "{old} still written:\n{saved}");
     }
-    for path in [
-        "path: \"/bop\"",
-        "path: \"/kites\"",
-        "path: \"/show\"",
-        "address: \"/vol\"",
-    ] {
+    for path in ["path: \"/bop\"", "path: \"/kites\"", "path: \"/show\""] {
         assert!(saved.contains(path), "{path} missing:\n{saved}");
     }
     assert_eq!(file::load(&file_path).unwrap(), p);

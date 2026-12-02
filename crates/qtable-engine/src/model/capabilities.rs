@@ -36,9 +36,7 @@ pub struct Capabilities {
     /// Can be copied and pasted as a column.
     pub copyable: bool,
     pub recolourable: bool,
-    /// Has a mixer volume: the strip shows a fader and the Detail View a Volume field.
-    pub has_volume: bool,
-    /// Has a chain of devices, separate from its Mixer.
+    /// Has a chain of devices.
     pub device_chain: bool,
     /// Accepts Targets, whose events need clips on their own track.
     pub target_devices: bool,
@@ -68,7 +66,6 @@ impl TrackKind {
             renamable: true,
             copyable: true,
             recolourable: true,
-            has_volume: true,
             device_chain: true,
             target_devices: true,
         };
@@ -128,7 +125,7 @@ mod tests {
         assert!(out.removable && out.movable && out.renamable && out.recolourable);
         let main = c(TrackKind::Main);
         assert_eq!(main.region, Region::Main);
-        assert!(main.destination_optional && main.has_volume && c(TrackKind::Track).has_volume);
+        assert!(main.destination_optional);
         assert!(!main.removable && !main.movable && !main.renamable && !main.recolourable);
         assert!(!main.copyable);
         for kind in [TrackKind::Track, TrackKind::Group, TrackKind::Output] {

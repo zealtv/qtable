@@ -7,6 +7,8 @@ use qtable_remote::Endpoint;
 
 pub(super) fn app() -> App {
     let mut project = crate::files::new_project();
+    // A Target on the first track holds the parameter the tests map, as a strip's Volume once did.
+    project.tracks[0] = crate::test_level::with_level(project.tracks[0].clone());
     project.tracks[0].slots[0].clip = Some(
         Clip::new(
             ClipId(1),
@@ -20,7 +22,7 @@ pub(super) fn app() -> App {
 }
 
 pub(super) fn volume() -> ControlRef {
-    ControlRef::Argument(FieldRef::volume(TrackId(1)))
+    ControlRef::Argument(crate::test_level::field_ref(TrackId(1)))
 }
 
 pub(super) fn slot() -> ControlRef {
@@ -363,7 +365,7 @@ fn the_window_declares_the_controls_a_controller_can_drive() {
     });
     let controls: Vec<_> = found.iter().map(|(_, control)| control).collect();
     for expected in [
-        volume(),
+        ControlRef::TrackActivator(TrackId(1)),
         ControlRef::TrackSolo(TrackId(1)),
         slot(),
         ControlRef::Scene(SceneId(1)),

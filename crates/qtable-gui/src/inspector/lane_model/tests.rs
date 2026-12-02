@@ -1,8 +1,8 @@
 use super::*;
 use qtable_engine::model::{
-    AutomationEnvelope, ClipId, DeviceId, EntryKey, EnumOption, FieldDef, FieldKey, FieldType,
-    Lane, OscAddress, OscArgument, ParameterDef, ParameterKey, ParameterRef, SceneId, SendMode,
-    Track,
+    AutomationEnvelope, ClipId, DeviceId, DeviceRef, EntryKey, EnumOption, FieldDef, FieldKey,
+    FieldType, Lane, OscAddress, OscArgument, ParameterDef, ParameterKey, ParameterRef, SceneId,
+    SendMode, Track,
 };
 use qtable_engine::scheduler::{AutomationState, AutomationValue};
 
@@ -40,8 +40,13 @@ fn ramp(target: ArgumentRef, values: &[(u64, f64, f32)]) -> Lane {
 }
 
 /// The clip the lane-overview captures show: an event lane, then envelopes over Target
-/// arguments of Float, Int, Toggle and Enum kinds and Mixer Volume, plus a second argument
+/// arguments of Float, Int, Toggle and Enum kinds and a unit Level, plus a second argument
 /// of a two-argument parameter with no points yet.
+/// The argument of the Level parameter the mixed project's lane `level` automates.
+pub(crate) fn level() -> ArgumentRef {
+    argument(DeviceRef::Chain(DeviceId(1)), "level", "value")
+}
+
 pub(crate) fn mixed_project() -> Project {
     let mut p = Project::default();
     p.scenes.push(qtable_engine::model::Scene {
@@ -95,12 +100,20 @@ pub(crate) fn mixed_project() -> Project {
         f.name = k.into();
         f
     });
+    let level = {
+        let mut f = FieldDef::new(FieldKey("value".into()), FieldType::Float, true);
+        f.range = Some([0.0, 1.0]);
+        f.default = OscArgument::Float(1.0);
+        f.value = Some(1.0);
+        f
+    };
     device.parameters = vec![
         parameter("opacity", "Opacity", vec![float]),
         parameter("steps", "Steps", vec![int]),
         parameter("strobe", "Strobe", vec![toggle]),
         parameter("mode", "Mode", vec![mode]),
         parameter("position", "Position", xy.to_vec()),
+        parameter("level", "Level", vec![level]),
     ];
     let device_ref = DeviceRef::Chain(device_id);
     let mut clip = Clip::new(
@@ -143,7 +156,7 @@ pub(crate) fn mixed_project() -> Project {
         ),
         ramp(argument(device_ref, "position", "y"), &[]),
         ramp(
-            argument(DeviceRef::Mixer, "volume", "value"),
+            argument(device_ref, "level", "value"),
             &[(0, 0.7, 0.0), (1920, 0.7, 0.0), (3840, 0.9, 0.0)],
         ),
     ];
@@ -265,10 +278,71 @@ fn headers_name_the_device_and_the_argument() {
             ("BopOS", "Steps"),
             ("BopOS", "Strobe"),
             ("BopOS", "Mode"),
-            ("BopOS", "Position · y"),
-            ("Mixer", "Volume"),
+            ("BopOS", "Position y"),
+            ("BopOS", "Level"),
         ]
     );
+}
+
+#[test]
+fn a_lane_header_and_the_remote_descriptor_name_every_argument_alike() {
+    use qtable_engine::model::{ControlRef, describe_control};
+    let (project, _) = model();
+    let track = project.track(TrackId(1)).unwrap();
+    let mut seen = 0;
+    for field in track.fields() {
+        let argument = ArgumentRef {
+            device: field.parameter.device,
+            parameter: field.parameter.key.clone(),
+            field: field.field.clone(),
+        };
+        let (device, name) = argument_names(track, &argument);
+        let described = describe_control(&project, &ControlRef::Argument(field)).unwrap();
+        assert_eq!(described.label, name, "{argument:?}");
+        assert!(described.path.ends_with(&device), "{argument:?}");
+        seen += 1;
+    }
+    // Opacity, Steps, Strobe, Mode, Position x and y, and Volume.
+    assert_eq!(seen, 7);
+}
+
+#[test]
+fn value_labels_come_from_the_seam_for_toggles_enums_and_nothing_else() {
+    let (project, _) = model();
+    let device = DeviceRef::Chain(project.tracks[0].devices[0].id);
+    let labels =
+        |argument: ArgumentRef| EnvelopeRow::of_argument(&project, TrackId(1), &argument).labels;
+    assert_eq!(labels(argument(device, "strobe", "value")), ["Off", "On"]);
+    assert_eq!(
+        labels(argument(device, "mode", "value")),
+        ["Off", "Strobe", "Chase", "Wash"]
+    );
+    assert!(labels(argument(device, "opacity", "value")).is_empty());
+    assert!(labels(argument(device, "level", "value")).is_empty());
+}
+
+#[test]
+fn a_lane_takes_its_threshold_only_where_the_parameter_has_no_mapping() {
+    let (mut project, _) = model();
+    let device = DeviceRef::Chain(project.tracks[0].devices[0].id);
+    project.tracks[0].devices[0]
+        .target_mut()
+        .unwrap()
+        .parameters[0]
+        .fields[0]
+        .threshold = 0.25;
+    project.tracks[0] = project.tracks[0].clone().with_probe();
+    let output = &mut project.tracks[0].probe_mut().level_output;
+    output.mapping =
+        qtable_engine::model::Mapping::new([0.0, 1.0], [0.0, 127.0], 1.0, 0.0).unwrap();
+    output.threshold = 1.0;
+    let threshold =
+        |argument: ArgumentRef| EnvelopeRow::of_argument(&project, TrackId(1), &argument).threshold;
+    // A Target's Threshold is in the lane's own units.
+    assert_eq!(threshold(argument(device, "opacity", "value")), 0.25);
+    // A mapped parameter's is in sent units after its mapping (one MIDI step here); in lane
+    // units it would thin a stroke to its ends, so the lane gets none.
+    assert_eq!(threshold(ArgumentRef::probe_level(TrackId(1))), 0.0);
 }
 
 fn envelope(model: &LaneModel, row: usize) -> &EnvelopeRow {
@@ -353,7 +427,7 @@ fn live_follows_the_snapshot_and_falls_back_to_the_stored_value() {
             state: crate::parameter_gesture::AutomationState::None
         })
     );
-    let _ = ParameterRef::volume(TrackId(1));
+    let _ = ParameterRef::probe_level(TrackId(1));
 }
 
 /// Sample values by tick, for comparing a drawn curve with the engine's evaluation.

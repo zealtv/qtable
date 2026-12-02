@@ -293,75 +293,15 @@ fn structure_shortcuts_wait_while_a_field_has_focus() {
     assert_eq!(app.project().tracks.len(), tracks);
 }
 
-fn drag_fader(app: &mut App, volume: f64) -> qtable_engine::model::TrackId {
-    use crate::control_focus::{ControlOwner, View};
-    use crate::drafts::ControlId;
-    let track = app.project().tracks[0].id;
-    let id = ControlId::action(View::Mixer, "volume", ControlOwner::Track(track));
-    let _ = crate::update::update(app, Message::ControlFocused(id));
-    let _ = crate::update::update(
-        app,
-        Message::Mixer(crate::mixer_band::MixerMessage::SetVolume(track, volume)),
-    );
-    track
-}
-
-fn volume(app: &App, track: qtable_engine::model::TrackId) -> f64 {
-    app.project()[track].mixer_device.volume.value
-}
-
-#[test]
-fn delete_resets_a_fader_that_was_touched_last_and_keeps_the_selected_clip() {
-    let mut app = app();
-    let track = drag_fader(&mut app, 0.25);
-    assert_eq!(volume(&app, track), 0.25);
-    press(&mut app, Key::Named(Named::Delete), Modifiers::NONE);
-    assert_eq!(volume(&app, track), 1.0);
-    assert!(app.project().tracks[0].slots[0].clip.is_some());
-}
-
-#[test]
-fn delete_removes_the_clip_clicked_after_a_fader_and_leaves_the_volume() {
-    let mut app = app();
-    let track = drag_fader(&mut app, 0.25);
-    let _ = crate::update::update(&mut app, Message::Grid(grid::Action::Select(track, 0)));
-    press(&mut app, Key::Named(Named::Delete), Modifiers::NONE);
-    assert!(app.project().tracks[0].slots[0].clip.is_none());
-    assert_eq!(volume(&app, track), 0.25);
-}
-
 #[test]
 fn a_text_field_keeps_its_backspace() {
-    let mut app = app();
-    let track = drag_fader(&mut app, 0.25);
+    let app = app();
     // A focused text field captures the key, so the router sees it as not ignored.
     assert!(
         crate::focus::event_message(&Key::Named(Named::Backspace), Modifiers::NONE, false, false)
             .is_none()
     );
-    assert_eq!(volume(&app, track), 0.25);
     assert!(app.project().tracks[0].slots[0].clip.is_some());
-}
-
-#[test]
-fn mains_focused_fader_resets_without_deleting_the_selected_clip() {
-    use crate::control_focus::{ControlOwner, View};
-    use crate::drafts::ControlId;
-    use crate::mixer_band::MixerMessage;
-    for key in [Named::Delete, Named::Backspace] {
-        let mut app = app();
-        let main = app.project().main.id;
-        let id = ControlId::action(View::Mixer, "volume", ControlOwner::Track(main));
-        let _ = crate::update::update(&mut app, Message::ControlFocused(id));
-        let _ = crate::update::update(
-            &mut app,
-            Message::Mixer(MixerMessage::SetVolume(main, 0.25)),
-        );
-        assert_eq!(volume(&app, main), 0.25);
-        press(&mut app, Key::Named(key), Modifiers::NONE);
-        assert_eq!(volume(&app, main), 1.0);
-        assert!(app.project().tracks[0].slots[0].clip.is_some());
-    }
 }
 
 fn select_header(app: &mut App, track: qtable_engine::model::TrackId, extend: bool) {
@@ -454,14 +394,13 @@ fn main_is_filtered_from_header_deletion_and_last_track_rejection_is_atomic() {
 }
 
 #[test]
-fn header_delete_waits_for_fields_and_both_rename_editors_before_fader_reset() {
+fn header_delete_waits_for_fields_and_both_rename_editors() {
     for key in [Named::Delete, Named::Backspace] {
         for blocker in ["field", "header rename", "clip rename"] {
             let mut app = app();
             command(&mut app, "t");
             let track = app.project().tracks[0].id;
             select_header(&mut app, track, false);
-            drag_fader(&mut app, 0.25);
             match blocker {
                 "field" => app.pending_field = Some(DraftKey::Tempo),
                 "header rename" => {
@@ -472,25 +411,8 @@ fn header_delete_waits_for_fields_and_both_rename_editors_before_fader_reset() {
             let revision = app.project_revision();
             press(&mut app, Key::Named(key), Modifiers::NONE);
             assert_eq!(app.project_revision(), revision, "{blocker}");
-            assert_eq!(volume(&app, track), 0.25);
             assert!(app.project().track(track).is_some());
         }
-    }
-}
-
-#[test]
-fn latched_fader_takes_header_delete_and_a_later_header_selection_deletes_the_column() {
-    for key in [Named::Delete, Named::Backspace] {
-        let mut app = app();
-        command(&mut app, "t");
-        let track = app.project().tracks[0].id;
-        select_header(&mut app, track, false);
-        drag_fader(&mut app, 0.25);
-        press(&mut app, Key::Named(key), Modifiers::NONE);
-        assert_eq!(volume(&app, track), 1.0);
-        select_header(&mut app, track, false);
-        press(&mut app, Key::Named(key), Modifiers::NONE);
-        assert!(app.project().track(track).is_none());
     }
 }
 

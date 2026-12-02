@@ -40,8 +40,7 @@ pub const THRESHOLD: ParameterSpec = ParameterSpec {
 };
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-// Keep explicit struct names in hand-written format 6 RON compatible too.
-#[serde(default, deny_unknown_fields, rename = "VolumeOutput")]
+#[serde(default, deny_unknown_fields)]
 pub struct ParameterOutput {
     pub enabled: bool,
     pub send_mode: SendMode,
@@ -51,8 +50,6 @@ pub struct ParameterOutput {
     #[serde(skip_serializing_if = "is_default_stream_rate")]
     pub stream_rate: f64,
     /// Complete relative address, composed like a clip lane's, with no implicit extra segment.
-    // Missing paths in the legacy VolumeOutput wire type retain the Mixer default.
-    #[serde(default = "legacy_volume_path")]
     pub address: String,
     pub mapping: Mapping,
     /// See [`THRESHOLD`]. Omitted at its default so the set still opens in v3.0.
@@ -72,6 +69,31 @@ impl Default for ParameterOutput {
     }
 }
 impl ParameterOutput {
+    /// What a stored output must hold: finite settings in range, a path that is not empty and
+    /// passes `address`, and a mapping whose ends fit a finite OSC float.
+    pub(in crate::model) fn validate_with(&self, address: fn(&str) -> ModelResult) -> ModelResult {
+        ParameterSpec {
+            max: 200.0,
+            ..STREAM_RATE
+        }
+        .check(self.stream_rate)
+        .map_err(ModelError)?;
+        THRESHOLD.check(self.threshold).map_err(ModelError)?;
+        require(!self.address.is_empty(), "parameter path must not be empty")?;
+        address(&self.address)?;
+        for input in [0.0, 1.0] {
+            let mapped = self
+                .mapping
+                .map(input)
+                .map_err(|e| ModelError(e.to_string()))?;
+            require(
+                (mapped as f32).is_finite(),
+                "mapped parameter value must fit a finite OSC float",
+            )?;
+        }
+        Ok(())
+    }
+
     /// Active stream rate; scheduling ignores the stored rate in other modes.
     pub fn stream_rate(&self) -> Option<f64> {
         (self.send_mode == SendMode::EveryFrame).then_some(self.stream_rate)
@@ -84,14 +106,4 @@ fn is_default_stream_rate(rate: &f64) -> bool {
 
 fn is_default_threshold(threshold: &f64) -> bool {
     *threshold == THRESHOLD.default
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct StoredParameter {
-    pub value: f64,
-    pub output: ParameterOutput,
-}
-
-fn legacy_volume_path() -> String {
-    "/volume".into()
 }

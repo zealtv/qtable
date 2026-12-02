@@ -207,17 +207,16 @@ fn a_destination_sending_to_itself_applies_its_path_once() {
     let mut p = project();
     p.main.output = p.outputs[0].output.clone();
     p.main.path = Path::new("/show").unwrap();
-    let volume = OscAddress::Relative("/volume".into());
+    let own = OscAddress::Relative("/level".into());
     let resolve = |p: &Project, source, destination| {
-        p.resolve_event_address(source, destination, &volume)
-            .unwrap()
+        p.resolve_event_address(source, destination, &own).unwrap()
     };
-    assert_eq!(resolve(&p, TrackId(201), TrackId(201)), "/stage/volume");
-    assert_eq!(resolve(&p, p.main.id, p.main.id), "/show/volume");
-    // A group's own volume goes through the group's path.
+    assert_eq!(resolve(&p, TrackId(201), TrackId(201)), "/stage/level");
+    assert_eq!(resolve(&p, p.main.id, p.main.id), "/show/level");
+    // A group's own parameter goes through the group's path.
     assert_eq!(
         resolve(&p, TrackId(10), TrackId(201)),
-        "/stage/ensemble/volume"
+        "/stage/ensemble/level"
     );
 }
 
@@ -458,26 +457,27 @@ fn typed_paths_gain_a_leading_slash() {
 }
 
 #[test]
-fn volume_output_addresses_gain_a_leading_slash_and_still_reject_empty() {
+fn stored_output_addresses_gain_a_leading_slash_and_still_reject_empty() {
     let mut p = project();
-    let mut output = p[TrackId(1)].mixer_device.volume.output.clone();
+    p[TrackId(1)] = p[TrackId(1)].clone().with_probe();
+    let mut output = p[TrackId(1)].probe().level_output.clone();
     output.address = "level".into();
     edit::apply(
         &mut p,
         ProjectEdit::SetParameterOutput {
-            target: qtable_engine::model::ParameterRef::volume(TrackId(1)),
+            target: qtable_engine::model::ParameterRef::probe_level(TrackId(1)),
             output: output.clone(),
         },
     )
     .unwrap();
-    assert_eq!(p[TrackId(1)].mixer_device.volume.output.address, "/level");
+    assert_eq!(p[TrackId(1)].probe().level_output.address, "/level");
     output.address.clear();
     let before = p.clone();
     assert!(
         edit::apply(
             &mut p,
             ProjectEdit::SetParameterOutput {
-                target: qtable_engine::model::ParameterRef::volume(TrackId(1)),
+                target: qtable_engine::model::ParameterRef::probe_level(TrackId(1)),
                 output
             }
         )

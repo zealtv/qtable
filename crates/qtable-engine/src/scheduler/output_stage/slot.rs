@@ -9,6 +9,7 @@ use super::budget::Class;
 use crate::model::SendMode;
 use crate::scheduler::delay;
 use crate::scheduler::parameter_controls::SendValues;
+use crate::source::Source;
 
 /// Play to Stop, in musical (unshifted) time. A stopped run still owns its delayed tail.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -78,6 +79,10 @@ pub(crate) struct Outcome {
 
 pub(crate) struct Slot {
     pub address: String,
+    /// The control this slot sends for, as sends carry it to the Monitor and the meters. Set
+    /// when the stage applies the project's controls (`None` before that; a send without one
+    /// counts as the Output's own).
+    pub source: Option<Source>,
     pub settings: Settings,
     /// Oldest first; one eligible value plus those still inside the delay window. Never empty.
     history: VecDeque<Entry>,
@@ -110,6 +115,7 @@ impl Slot {
         let value = value.into();
         Self {
             address,
+            source: None,
             settings,
             history: VecDeque::from([Entry {
                 eligible: now,

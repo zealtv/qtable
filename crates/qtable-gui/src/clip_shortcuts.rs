@@ -1,9 +1,7 @@
 //! The grid shortcuts (2026-10-11): clipboard, rename and structure keys belong to the grid.
 //! ⌘R renames whatever is selected there, not only a clip. ⌘T, ⌘I, ⇧⌘M, ⌘G, ⇧⌘G and ⌘E
 //! follow Live's Create menu and replace the Detail View's old button row.
-use crate::control_focus::View;
 use crate::messages::{EditMessage, OutputMessage};
-use crate::mixer_band::MixerMessage;
 use crate::{app::App, clip_actions, focus::Focus, messages::Message};
 use iced::Task;
 use iced::keyboard::{Key, Modifiers, key::Named};
@@ -61,12 +59,6 @@ pub(crate) fn update(app: &mut App, shortcut: Shortcut) -> Task<Message> {
         || app.device_chain.renaming.is_some()
     {
         return Task::none();
-    }
-    // A latched fader focus takes Delete as Live's reset to default.
-    if shortcut == Shortcut::Delete
-        && let Some(track) = app.control_focus.track_action(View::Mixer, "volume")
-    {
-        return dispatch(app, Message::Mixer(MixerMessage::SetVolume(track, 1.0)));
     }
     if app.focus != Focus::Grid {
         if app.focus == Focus::Detail {

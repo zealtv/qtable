@@ -1,9 +1,7 @@
-//! One hold, keyed by `FieldRef`, serving the Mixer fader and the Target face.
+//! One hold, keyed by `FieldRef`, serving every argument on the Target face at once.
 use super::*;
 use crate::device_chain::target_face::{Action, FaceField};
 use crate::messages::Message;
-use crate::mixer_band::MixerMessage;
-use crate::mixer_device::{shown_volume, volume_field};
 use qtable_engine::edit::{ProjectEdit, TargetEdit};
 use qtable_engine::engine::{Command, Engine};
 use qtable_engine::model::{
@@ -11,8 +9,7 @@ use qtable_engine::model::{
 };
 use std::time::Duration;
 
-/// A new set whose first track has a Target with one parameter; both it and Mixer Volume
-/// send On Release.
+/// A new set whose first track has a Target with two parameters, both sending On Release.
 fn app() -> (App, TrackId, FaceField) {
     let mut app = App::new(
         Engine::new(crate::files::new_project()).unwrap(),
@@ -46,21 +43,17 @@ fn app() -> (App, TrackId, FaceField) {
             },
         ),
     );
-    let reference = ParameterRef::volume(track);
-    let mut output = app
-        .project()
-        .parameter(&reference)
-        .unwrap()
-        .output
-        .into_owned();
-    output.enabled = true;
-    output.send_mode = SendMode::OnRelease;
-    crate::edit_actions::run_edit(
+    face(&mut app, Action::Add(device, true));
+    let second = target(&app, device).parameters[1].key.clone();
+    face(
         &mut app,
-        Command::Edit(ProjectEdit::SetParameterOutput {
-            target: reference,
-            output,
-        }),
+        Action::Definition(
+            device,
+            TargetEdit::SetParameterSendMode {
+                key: second,
+                mode: SendMode::OnRelease,
+            },
+        ),
     );
     let field = target(&app, device).parameters[0].fields[0].key.clone();
     let key = FaceField {
@@ -83,8 +76,25 @@ fn face(app: &mut App, action: Action) {
     );
 }
 
-fn mixer(app: &mut App, message: MixerMessage) {
-    let _ = crate::update::update(app, Message::Mixer(message));
+/// The face control of the Target's second parameter: the other argument a hold must stay
+/// apart from.
+fn second(app: &App, key: &FaceField) -> FaceField {
+    FaceField {
+        entry: target_entry(app, key.device, 1),
+        field: target_field(app, key.device, 1),
+        ..key.clone()
+    }
+}
+
+/// The second argument as the gesture keys it.
+fn second_argument(app: &App, track: TrackId, key: &FaceField) -> FieldRef {
+    argument(app, track, &second(app, key))
+}
+
+/// A value typed into the control and committed: one edit at once, whatever the send mode.
+fn typed(app: &mut App, field: &FaceField, value: f64) {
+    face(app, Action::Exact(field.clone(), value.to_string()));
+    face(app, Action::CommitExact(field.clone()));
 }
 
 /// The Target argument behind a face control, as the gesture keys it.
@@ -106,17 +116,17 @@ fn stored(app: &App, field: &FieldRef) -> f64 {
 }
 
 #[test]
-fn one_hold_serves_the_mixer_fader_and_the_target_face_at_once() {
+fn one_hold_serves_two_arguments_at_once() {
     let (mut app, track, key) = app();
-    let volume = volume_field(track);
+    let volume = second_argument(&app, track, &key);
+    let other = second(&app, &key);
     let target = argument(&app, track, &key);
     let revision = app.project_revision();
-    mixer(&mut app, MixerMessage::DragVolume(track, 0.3));
+    face(&mut app, Action::Value(other.clone(), 0.3, false));
     face(&mut app, Action::Value(key.clone(), 0.6, false));
     assert_eq!(app.parameter_gesture.held(&volume), Some(0.3));
     assert_eq!(app.parameter_gesture.held(&target), Some(0.6));
     assert_eq!(shown_value(&app, &volume), Some(0.3));
-    assert_eq!(shown_volume(&app, app.project().track(track).unwrap()), 0.3);
     assert_eq!(shown_value(&app, &target), Some(0.6));
     assert_eq!(
         app.project_revision(),
@@ -130,14 +140,14 @@ fn one_hold_serves_the_mixer_fader_and_the_target_face_at_once() {
     assert_eq!(stored(&app, &target), 0.6);
     assert_eq!(app.parameter_gesture.held(&target), None);
     assert_eq!(app.parameter_gesture.held(&volume), Some(0.3));
-    mixer(&mut app, MixerMessage::ReleaseVolume(track, 0.3));
+    face(&mut app, Action::Value(other.clone(), 0.3, true));
     assert_eq!(app.project_revision(), revision + 2);
     assert_eq!(stored(&app, &volume), 0.3);
     assert!(app.parameter_gesture.is_empty());
 
     // A release at the stored value (Continuous steps already sent it) edits nothing.
-    mixer(&mut app, MixerMessage::DragVolume(track, 0.3));
-    mixer(&mut app, MixerMessage::ReleaseVolume(track, 0.3));
+    face(&mut app, Action::Value(other.clone(), 0.3, false));
+    face(&mut app, Action::Value(other, 0.3, true));
     assert_eq!(app.project_revision(), revision + 2);
 }
 
@@ -145,7 +155,10 @@ fn one_hold_serves_the_mixer_fader_and_the_target_face_at_once() {
 fn shown_value_prefers_the_drag_then_the_effective_value_then_the_model() {
     let (mut app, track, key) = app();
     let now = Instant::now();
-    for field in [volume_field(track), argument(&app, track, &key)] {
+    for field in [
+        second_argument(&app, track, &key),
+        argument(&app, track, &key),
+    ] {
         let model = stored(&app, &field);
         let curve = |_: &App, _: &FieldRef| {
             Some(Effective {
@@ -178,7 +191,10 @@ fn an_overridden_or_just_submitted_argument_shows_its_stored_value() {
     let (mut app, track, key) = app();
     let now = Instant::now();
     let driven = |state| move |_: &App, _: &FieldRef| Some(Effective { value: 0.25, state });
-    for field in [volume_field(track), argument(&app, track, &key)] {
+    for field in [
+        second_argument(&app, track, &key),
+        argument(&app, track, &key),
+    ] {
         let model = stored(&app, &field);
         // The engine's published value lags a manual edit, so an override shows the base.
         assert_eq!(
@@ -223,10 +239,11 @@ fn an_overridden_or_just_submitted_argument_shows_its_stored_value() {
 #[test]
 fn every_edit_that_sends_a_parameter_marks_it_and_polls_promptly() {
     let (mut app, track, key) = app();
-    let volume = volume_field(track);
+    let volume = second_argument(&app, track, &key);
     let target = argument(&app, track, &key);
     app.fast_poll_until = None;
-    mixer(&mut app, MixerMessage::SetVolume(track, 0.3));
+    let other = second(&app, &key);
+    typed(&mut app, &other, 0.3);
     assert!(app.fast_poll_until.is_some(), "a drag trails without it");
     assert!(
         app.parameter_gesture
@@ -282,13 +299,15 @@ fn one_reading_of_the_published_automation_serves_every_reader() {
 #[test]
 fn a_hold_survives_target_selection_and_edits_to_other_arguments() {
     let (mut app, track, key) = app();
-    let volume = volume_field(track);
+    let volume = second_argument(&app, track, &key);
+    let held = second(&app, &key);
     let target = argument(&app, track, &key);
     face(&mut app, Action::Add(key.device, true));
-    let other = target_entry(&app, key.device, 1);
+    let other = target_entry(&app, key.device, 2);
 
-    // The Mixer's hold through Target entry selection and a Target drag and release.
-    mixer(&mut app, MixerMessage::DragVolume(track, 0.3));
+    // The second argument's hold through Target entry selection and a drag and release of
+    // the first.
+    face(&mut app, Action::Value(held.clone(), 0.3, false));
     face(&mut app, Action::Select(key.device, other.clone()));
     face(&mut app, Action::Select(key.device, key.entry.clone()));
     face(&mut app, Action::Value(key.clone(), 0.5, false));
@@ -296,13 +315,14 @@ fn a_hold_survives_target_selection_and_edits_to_other_arguments() {
     assert_eq!(app.parameter_gesture.held(&volume), Some(0.3));
     assert_eq!(stored(&app, &target), 0.5);
 
-    // The face's hold through selection, a typed Volume and another Target argument's edit.
+    // The first argument's hold through selection, a typed value on the second and another
+    // argument's edit.
     face(&mut app, Action::Value(key.clone(), 0.75, false));
     face(&mut app, Action::Select(key.device, other.clone()));
-    mixer(&mut app, MixerMessage::SetVolume(track, 0.9));
+    typed(&mut app, &held, 0.9);
     let neighbour = FaceField {
         entry: other,
-        field: target_field(&app, key.device, 1),
+        field: target_field(&app, key.device, 2),
         ..key.clone()
     };
     face(&mut app, Action::Value(neighbour, 0.2, true));
@@ -312,7 +332,7 @@ fn a_hold_survives_target_selection_and_edits_to_other_arguments() {
     assert_eq!(
         app.parameter_gesture.held(&volume),
         None,
-        "SetVolume ends its own hold"
+        "a typed value ends its own hold"
     );
 }
 
@@ -441,7 +461,7 @@ fn target_subject(app: &App, track: TrackId, key: &FaceField) -> crate::info::Su
 fn marks_follow_the_state_of_each_argument_independently() {
     use qtable_engine::scheduler::AutomationState as Engine;
     let (mut app, track, key) = app();
-    let volume = volume_field(track);
+    let volume = second_argument(&app, track, &key);
     let face = argument(&app, track, &key);
     let mark = |app: &App, field: &FieldRef| mark(automation_state(app, field));
     assert_eq!(mark(&app, &volume), None);
@@ -459,7 +479,7 @@ fn marks_follow_the_state_of_each_argument_independently() {
 }
 
 #[test]
-fn re_enable_is_offered_on_face_and_mixer_menus_only_while_overridden() {
+fn re_enable_is_offered_on_every_face_control_menu_only_while_overridden() {
     use crate::context_menu::{Entry, MenuTarget, current_entries};
     use qtable_engine::scheduler::AutomationState as Engine;
     let (mut app, track, key) = app();
@@ -484,8 +504,12 @@ fn re_enable_is_offered_on_face_and_mixer_menus_only_while_overridden() {
         })
         .expect("the entry is always listed")
     };
+    let other = second(&app, &key);
     let subjects = [
-        (crate::info::Subject::Volume(track), volume_field(track)),
+        (
+            target_subject(&app, track, &other),
+            second_argument(&app, track, &key),
+        ),
         (
             target_subject(&app, track, &key),
             argument(&app, track, &key),
@@ -508,8 +532,8 @@ fn re_enable_is_offered_on_face_and_mixer_menus_only_while_overridden() {
 #[test]
 fn the_control_bar_button_lights_while_any_argument_is_overridden() {
     use qtable_engine::scheduler::AutomationState as Engine;
-    let (mut app, track, _) = app();
-    let volume = volume_field(track);
+    let (mut app, track, key) = app();
+    let volume = second_argument(&app, track, &key);
     assert!(!crate::transport::any_overridden(&app));
     drive(&mut app, &volume, Engine::Following);
     assert!(!crate::transport::any_overridden(&app));
@@ -519,20 +543,18 @@ fn the_control_bar_button_lights_while_any_argument_is_overridden() {
 
 #[test]
 fn choosing_re_enable_closes_the_menu_and_sends_the_command() {
-    let (mut app, track, _) = app();
+    let (mut app, track, key) = app();
     app.open_overlay(crate::overlay::Overlay::Context(
         crate::context_menu::OpenMenu {
             at: iced::Point::ORIGIN,
             target: crate::context_menu::MenuTarget::Argument {
-                subject: crate::info::Subject::Volume(track),
+                subject: target_subject(&app, track, &key),
                 revision: app.engine.project_revision(),
             },
         },
     ));
-    let _ = crate::update::update(
-        &mut app,
-        Message::ReEnableAutomation(Some(volume_field(track))),
-    );
+    let field = argument(&app, track, &key);
+    let _ = crate::update::update(&mut app, Message::ReEnableAutomation(Some(field)));
     assert!(app.overlay.is_none());
     let _ = crate::update::update(&mut app, Message::ReEnableAutomation(None));
 }

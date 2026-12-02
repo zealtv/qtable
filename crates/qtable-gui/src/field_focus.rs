@@ -18,7 +18,6 @@ pub(crate) fn focus_at_start(key: DraftKey) -> Task<Message> {
 
 pub(crate) fn changed_field(message: &Message) -> Option<DraftKey> {
     match message {
-        Message::Edit(EditMessage::MixerDevice(msg)) => crate::mixer_device::changed(msg),
         Message::Device(crate::device_chain::Action::Target(
             crate::device_chain::target_face::Action::Draft(key, _),
         )) => Some(*key),
@@ -33,6 +32,9 @@ pub(crate) fn changed_field(message: &Message) -> Option<DraftKey> {
         Message::Map(crate::map_mode::Action::FieldChanged(id, cell, _)) => {
             Some(DraftKey::Mapping(*id, *cell))
         }
+        Message::Device(crate::device_chain::Action::Monitor(
+            crate::device_chain::monitor_face::Action::Filter(id, _),
+        )) => Some(DraftKey::Monitor(*id)),
         _ => None,
     }
 }
@@ -68,7 +70,7 @@ struct FocusCheck {
 }
 impl Operation<bool> for FocusCheck {
     fn focusable(&mut self, id: Option<&Id>, _: Rectangle, state: &mut dyn Focusable) {
-        // The same field can show twice (the Track tab and the mixer band's delay), so
+        // The same field can show twice (a track's name in its header and in Detail), so
         // any focused copy counts.
         if id == Some(&self.id) {
             self.focused |= state.is_focused();
@@ -122,9 +124,9 @@ pub(crate) fn commit(app: &mut App) {
         }
         DraftKey::Target(..) => crate::device_chain::target_face::submit(app, key),
         DraftKey::Track(track, field) => crate::track_detail::commit(app, track, field, value),
-        DraftKey::Mixer(track, field) => crate::mixer_device::commit(app, track, field),
         DraftKey::Output(output, field) => crate::output_detail::commit(app, output, field, value),
         DraftKey::Mapping(mapping, cell) => crate::map_mode::commit(app, mapping, cell),
+        DraftKey::Monitor(device) => crate::device_chain::monitor_face::commit(app, device),
     }
     if let Some(error) = error(app, key) {
         app.drafts.errors.insert(key, error.clone());
@@ -138,7 +140,6 @@ pub(crate) fn commit(app: &mut App) {
 
 pub(crate) fn submitted_field(message: &Message) -> Option<DraftKey> {
     match message {
-        Message::Edit(EditMessage::MixerDevice(msg)) => crate::mixer_device::submitted(msg),
         Message::Device(crate::device_chain::Action::Target(
             crate::device_chain::target_face::Action::Submit(key),
         )) => Some(*key),
@@ -150,6 +151,9 @@ pub(crate) fn submitted_field(message: &Message) -> Option<DraftKey> {
         Message::Map(crate::map_mode::Action::FieldSubmitted(id, cell)) => {
             Some(DraftKey::Mapping(*id, *cell))
         }
+        Message::Device(crate::device_chain::Action::Monitor(
+            crate::device_chain::monitor_face::Action::Submit(id),
+        )) => Some(DraftKey::Monitor(*id)),
         Message::Inspector(message) => crate::inspector::scene_update::submitted(message)
             .or_else(|| crate::inspector::clip_panel_update::submitted(message)),
         _ => None,

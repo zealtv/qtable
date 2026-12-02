@@ -20,9 +20,9 @@ fn parameters(port: u16, count: u64, stage: OutputStage) -> Project {
         ..Project::default()
     };
     for id in 1..=count {
-        let mut track = Track::new(TrackId(id), "Track", 0);
+        let mut track = Track::new(TrackId(id), "Track", 0).with_probe();
         track.route = Route::single(TrackId(2000));
-        track.mixer_device.volume.output.enabled = true;
+        track.set_probe_on(true);
         project.tracks.push(track);
     }
     project
@@ -56,7 +56,7 @@ fn a_budget_caps_parameter_messages_and_every_final_value_still_arrives() {
     // Two rounds of changes, so the first values are overwritten before they can all go.
     for offset in [0.5, 0.0] {
         for track in &mut project.tracks {
-            track.mixer_device.volume.value = offset + edit_value(track.id.0);
+            track.probe_mut().level = offset + edit_value(track.id.0);
         }
         handle
             .send(SchedulerCommand::UpdateProject(project.clone()))
@@ -104,9 +104,9 @@ fn clip_events_all_arrive_on_time_while_a_budget_is_saturated() {
     let clip = project.tracks[0].slots[0].clip.as_mut().unwrap();
     clip.looping = true;
     for id in 2..=21 {
-        let mut track = Track::new(TrackId(id), "Volume", 2);
+        let mut track = Track::new(TrackId(id), "Volume", 2).with_probe();
         track.route = Route::single(TrackId(201));
-        track.mixer_device.volume.output.enabled = true;
+        track.set_probe_on(true);
         project.tracks.push(track);
     }
     let handle =
@@ -121,7 +121,7 @@ fn clip_events_all_arrive_on_time_while_a_budget_is_saturated() {
     while started.elapsed() < Duration::from_millis(1500) {
         step += 1;
         for track in &mut project.tracks[1..] {
-            track.mixer_device.volume.value = f64::from(step % 100) / 100.0;
+            track.probe_mut().level = f64::from(step % 100) / 100.0;
         }
         handle
             .send(SchedulerCommand::UpdateProject(project.clone()))
@@ -179,7 +179,7 @@ fn bundled_datagrams_stay_within_the_mtu_and_carry_immediate_timetags() {
             let OscPacket::Message(message) = packet else {
                 panic!("nested bundle");
             };
-            assert_eq!(message.addr, "/volume");
+            assert_eq!(message.addr, "/level");
             messages += 1;
         }
     }
@@ -200,7 +200,7 @@ fn refresh_resends_each_value_about_once_a_second_while_stopped() {
     let mut refreshes = 0;
     while started.elapsed() < Duration::from_millis(3300) {
         if let Ok(received) = receiver.wait_for_messages(1, Duration::from_millis(100)) {
-            assert_eq!(received[0].1.addr, "/volume");
+            assert_eq!(received[0].1.addr, "/level");
             refreshes += 1;
         }
     }

@@ -15,14 +15,14 @@ fn cc(channel: u8, number: u8) -> Source {
 }
 
 /// `list`: Map Mode on, a spread of mappings (every kind of limit, a relative mode, a note and a
-/// pitch bend) with one selected, and Volume waiting to learn. `learn`: Map Mode on and nothing
-/// mapped yet, Volume waiting for a controller.
+/// pitch bend) with one selected, and a Target parameter waiting to learn. `learn`: Map Mode on
+/// and nothing mapped yet, a Target parameter waiting for a controller.
 pub(crate) fn capture(app: &mut App, scenario: &str) {
     let Some(track) = app.project().tracks.first().map(|track| track.id) else {
         return;
     };
     let scene = app.project().scenes.first().map(|scene| scene.id);
-    let volume = ControlRef::Argument(FieldRef::volume(track));
+    let parameter = first_parameter(app, track).unwrap_or(ControlRef::TrackActivator(track));
     let _ = crate::update::update(app, crate::messages::Message::Map(Action::Toggle));
     if scenario.starts_with("key") {
         super::update(app, Action::ToggleKey);
@@ -52,7 +52,7 @@ pub(crate) fn capture(app: &mut App, scenario: &str) {
     }
     if scenario == "list" {
         let mut rows = vec![
-            (cc(1, 21), volume.clone()),
+            (cc(1, 21), parameter.clone()),
             (cc(1, 22), ControlRef::TrackSolo(track)),
             (cc(1, 23), ControlRef::TrackActivator(track)),
             (cc(1, 24), ControlRef::Transport(TransportControl::Tempo)),
@@ -126,7 +126,16 @@ pub(crate) fn capture(app: &mut App, scenario: &str) {
         inspect_keys(app);
         return;
     }
-    app.map_mode.selected_control = Some(volume);
+    app.map_mode.selected_control = Some(parameter);
+}
+
+/// The first argument of the first Target parameter on `track`, as a mappable control.
+fn first_parameter(app: &App, track: TrackId) -> Option<ControlRef> {
+    app.project()
+        .track(track)?
+        .fields()
+        .next()
+        .map(ControlRef::Argument)
 }
 
 fn note(number: u8) -> Source {
@@ -188,15 +197,15 @@ fn inspect(app: &mut App, case: &str) {
     let first = tracks[at];
     let second = tracks.get(at + 1).copied().unwrap_or(first);
     let scenes: Vec<SceneId> = app.project().scenes.iter().map(|s| s.id).collect();
-    let volume = add(
+    let parameter = add(
         app,
         cc(1, 21),
-        ControlRef::Argument(FieldRef::volume(first)),
+        first_parameter(app, first).unwrap_or(ControlRef::TrackActivator(first)),
     );
     let _ = add(
         app,
         cc(1, 22),
-        ControlRef::Argument(FieldRef::volume(second)),
+        first_parameter(app, second).unwrap_or(ControlRef::TrackActivator(second)),
     );
     let encoder = event_argument(app, first).and_then(|(event, field)| {
         add(
@@ -233,7 +242,7 @@ fn inspect(app: &mut App, case: &str) {
     let mapping = |edit| Command::Edit(ProjectEdit::EditMapping(edit));
     let selected = match case {
         "cc" => {
-            if let Some(id) = volume {
+            if let Some(id) = parameter {
                 let _ = crate::edit_actions::run_edit(
                     app,
                     mapping(MappingEdit::SetTakeover {
@@ -242,7 +251,7 @@ fn inspect(app: &mut App, case: &str) {
                     }),
                 );
             }
-            volume
+            parameter
         }
         "note" => {
             if let Some(id) = solo {

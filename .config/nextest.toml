@@ -1,0 +1,53 @@
+# cargo-nextest settings. Optional: ./check.sh runs the tests with nextest when it is installed
+# (cargo install cargo-nextest, or brew install cargo-nextest) and with `cargo test` otherwise.
+#
+# The timing group: tests that run the real-time scheduler or wait on UDP arrivals against the wall
+# clock. They need a quiet machine, so they run one at a time (max-threads = 1), after the rest, once
+# ./check.sh has waited for the load to fall, and a failure gets one retry (nextest reports a test that
+# passed only on the retry as FLAKY, and ./check.sh repeats that as a warning). Every other test runs
+# fully in parallel. On 2026-11-30 held_frame_commands (w1 bundle on/off, w2) and a GUI test failed at
+# load averages of 8 to 20 and passed at 3.
+#
+# Which tests: the engine integration tests that check-fast.sh already names as the real-time worker
+# targets (they run the scheduler thread against a UDP receiver and judge frames, ordering and latency
+# against the wall clock), the scheduler's one wall-clock lib module (plan_cost_tests), and the GUI test
+# that failed with them on 2026-11-30. The scheduler's simulated-time lib tests (cluster_tests,
+# held_frame_tests and the rest) are deterministic and stay parallel. Twelve CPU-burning processes (load
+# 22 to 40, 2026-11-30) failed none of the 2,878 tests, nor held_frame_commands, so that load doesn't
+# reproduce what Firefox and the other builds did; this list rests on the earlier failures and the
+# check-fast list, not on a reproduction. A test that fails under load again belongs here.
+#
+# The set appears three times below (the group's override and the two profiles ./check.sh runs);
+# keep the three expressions identical.
+
+[test-groups]
+timing = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = '''
+    binary(/^(cluster_frames|envelope_playback|grid_lead|held_frame_commands|fire_event|sent_tap|meter_feed|monitor_device|cross_output_turns|bundle_flush|launch_quantisation|receive_time_admission|launch_from_stopped|transport_stop|scheduler_marks|parameter_updates|timing)$/)
+    | (binary_id(qtable-engine) & test(/^scheduler::plan_cost_tests::/))
+    | (binary_id(qtable-gui::bin/qtable-gui) & test(/::double_click_reset_survives_selection_rebuilds_/))
+'''
+test-group = 'timing'
+retries = 1
+
+# Everything but the timing group (./check.sh's first test step).
+[profile.parallel]
+inherits = 'default'
+default-filter = '''
+    not (
+        binary(/^(cluster_frames|envelope_playback|grid_lead|held_frame_commands|fire_event|sent_tap|meter_feed|monitor_device|cross_output_turns|bundle_flush|launch_quantisation|receive_time_admission|launch_from_stopped|transport_stop|scheduler_marks|parameter_updates|timing)$/)
+        | (binary_id(qtable-engine) & test(/^scheduler::plan_cost_tests::/))
+        | (binary_id(qtable-gui::bin/qtable-gui) & test(/::double_click_reset_survives_selection_rebuilds_/))
+    )
+'''
+
+# The timing group alone (./check.sh's second test step, after the load gate).
+[profile.timing]
+inherits = 'default'
+default-filter = '''
+    binary(/^(cluster_frames|envelope_playback|grid_lead|held_frame_commands|fire_event|sent_tap|meter_feed|monitor_device|cross_output_turns|bundle_flush|launch_quantisation|receive_time_admission|launch_from_stopped|transport_stop|scheduler_marks|parameter_updates|timing)$/)
+    | (binary_id(qtable-engine) & test(/^scheduler::plan_cost_tests::/))
+    | (binary_id(qtable-gui::bin/qtable-gui) & test(/::double_click_reset_survives_selection_rebuilds_/))
+'''

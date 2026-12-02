@@ -142,3 +142,28 @@ fn an_item_takes_its_help_id_through_the_callers_hook() {
     drop(row);
     assert_eq!(seen, Some(7));
 }
+
+#[test]
+fn a_table_row_and_a_readout_build_at_a_rows_height_with_the_panel_room_left_by_the_frame() {
+    let theme = LIVE_DARK;
+    let cell = |text: &str, width: Option<f32>, right: bool| Cell {
+        text: text.to_owned(),
+        width,
+        right,
+    };
+    let _: Element<'_, ()> = columns(
+        &theme,
+        vec![cell("/a", None, false), cell("0.5", Some(40.0), true)],
+        false,
+        false,
+    );
+    let _: Element<'_, ()> = columns(&theme, vec![cell("ADDRESS", None, false)], true, true);
+    let _: Element<'_, ()> = readout(&theme, "Rate", "3 /s".to_owned());
+    let _: Element<'_, ()> = note(&theme, "a note".to_owned());
+    // The text room is the width less the frame, the label column and the shortcut's end.
+    assert_eq!(
+        row_room(400.0),
+        400.0 - 2.0 * MENU_FRAME - MENU_LABEL_INSET - MENU_SHORTCUT_INSET
+    );
+    assert_eq!(row_room(5.0), 0.0, "never negative");
+}

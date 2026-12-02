@@ -11,6 +11,16 @@ pub(crate) struct App {
     pub(crate) engine: Engine,
     pub(crate) remote: crate::remote::State,
     pub(crate) snapshot: Snapshot,
+    /// Drops each strip's meter has been clicked clear of; GUI session state, not part of the set.
+    pub(crate) meter_cleared: crate::meter_state::Cleared,
+    /// The strip (and the project revision) the engine keeps an address table for, because its
+    /// meter popup is open (`meter_popup::sync_focus`).
+    pub(crate) meter_focus: Option<(qtable_engine::model::TrackId, u64)>,
+    /// What each strip's meter draws, read from the snapshot's counts on every tick; GUI session
+    /// state, not part of the set.
+    pub(crate) meter_flows: crate::meter_flow::Flows,
+    pub(crate) meter_bands: crate::meter_bands::Bands,
+    pub(crate) meter_rasters: crate::meter_raster::Rasters,
     pub(crate) tempo_input: String,
     pub(crate) status: status::StatusLine,
     pub(crate) path: Option<PathBuf>,
@@ -41,10 +51,15 @@ pub(crate) struct App {
     pub(crate) map_mode: crate::map_mode::State,
     pub(crate) device_drag: Option<crate::browser::Drag>,
     pub(crate) device_chain: crate::device_chain::State,
+    /// What each Monitor on the shown track last read and whether it is cleared; GUI
+    /// session state, kept across track changes.
+    pub(crate) monitors: crate::device_chain::monitor_face::Views,
     pub(crate) header_actions: crate::header_actions::HeaderActions,
     /// The window region that has keyboard focus; GUI session state, not part of the set.
     pub(crate) focus: crate::focus::Focus,
     pub(crate) tick_count: u64,
+    /// The status bar's clip and scene pictures, built once per project revision.
+    pub(crate) detail_switch: crate::detail_switch::Memo,
     pub(crate) project_generation: u64,
     pub(crate) grid_scroll_x: u32,
     pub(crate) output_scroll_x: u32,
@@ -73,6 +88,28 @@ pub(crate) struct App {
 }
 
 impl App {
+    /// Whether the meters draw address bands (the Settings choice), not Peak and flow's level.
+    pub(crate) fn meters_draw_bands(&self) -> bool {
+        self.remote.meter() == crate::meter_setting::MeterChoice::AddressBands
+    }
+
+    /// Whether the meters draw the raster of the last 2 s (the Settings choice).
+    pub(crate) fn meters_draw_raster(&self) -> bool {
+        self.remote.meter() == crate::meter_setting::MeterChoice::RasterScope
+    }
+
+    /// Whether the kind of meter in use has anything moving: the tick runs fast until nothing
+    /// does. The other kinds' marks keep stepping in `update`, but nothing shows them.
+    pub(crate) fn meter_animating(&self) -> bool {
+        if self.meters_draw_raster() {
+            self.meter_rasters.animating()
+        } else if self.meters_draw_bands() {
+            self.meter_bands.animating()
+        } else {
+            self.meter_flows.animating()
+        }
+    }
+
     pub(crate) fn new(engine: Engine, tempo_input: String, path: Option<PathBuf>) -> Self {
         let snapshot = engine.snapshot();
         let saved_content = engine.content_id();
@@ -81,6 +118,11 @@ impl App {
         Self {
             command_context: None,
             gesture,
+            meter_cleared: Default::default(),
+            meter_focus: None,
+            meter_flows: Default::default(),
+            meter_bands: Default::default(),
+            meter_rasters: Default::default(),
             engine,
             remote: Default::default(),
             snapshot,
@@ -103,9 +145,11 @@ impl App {
             map_mode: Default::default(),
             device_drag: None,
             device_chain: Default::default(),
+            monitors: Default::default(),
             header_actions: Default::default(),
             focus: crate::focus::Focus::default(),
             tick_count: 0,
+            detail_switch: Default::default(),
             project_generation: 0,
             grid_scroll_x: 0,
             output_scroll_x: 0,
@@ -184,6 +228,7 @@ impl App {
         self.header_actions = Default::default();
         self.header_gestures = Default::default();
         self.device_chain = Default::default();
+        self.monitors = Default::default();
         self.device_drag = None;
         self.browser = Default::default();
         self.map_mode.reset_for_project();
@@ -191,6 +236,10 @@ impl App {
         self.grid_scroll_x = 0;
         self.output_scroll_x = 0;
         self.snapshot = self.engine.snapshot();
+        self.meter_cleared.clear_all(std::time::Instant::now());
+        self.meter_flows.reset(&self.snapshot.meters);
+        self.meter_bands.reset();
+        self.meter_rasters.reset();
         self.tempo_input = format_tempo(self.project().tempo.bpm());
         self.status = status::StatusLine::for_project(self.project());
         self.mark_saved();

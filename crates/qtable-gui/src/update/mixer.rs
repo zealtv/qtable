@@ -3,41 +3,15 @@
 //! inside a multi-track selection switches every selected track to the clicked track's new
 //! state; S solos the selected tracks; F1–F8 toggle the first eight tracks' Activators.
 use crate::app::App;
-use crate::drafts::DraftKey;
-use crate::drafts::MixerField;
-use crate::edit_actions::{execute_edit, run_edit};
+use crate::edit_actions::execute_edit;
 use crate::mixer_band::MixerMessage;
-use crate::mixer_device::volume_field;
-use crate::parameter_gesture;
 use qtable_engine::edit::ProjectEdit;
 use qtable_engine::engine::Command;
-use qtable_engine::model::{ParameterRef, TrackId};
+use qtable_engine::model::TrackId;
 
 pub(super) fn update(app: &mut App, message: MixerMessage) {
-    // `parameter_gesture` decides when a drag sends: only On Release holds a step back.
-    // The scheduler carries a sent value on its next tick while playing, or once while stopped.
-    match message {
-        MixerMessage::SetVolume(track, volume) => return set_volume(app, track, volume),
-        MixerMessage::DragVolume(track, volume) => {
-            if let Some(volume) = parameter_gesture::drag(app, &volume_field(track), volume) {
-                set_volume(app, track, volume);
-            }
-            return;
-        }
-        MixerMessage::ReleaseVolume(track, volume) => {
-            // Steps already sent in Continuous mode leave the model at the final value.
-            if let Some(volume) = parameter_gesture::release(app, &volume_field(track), volume) {
-                set_volume(app, track, volume);
-            }
-            return;
-        }
-        _ => {}
-    }
     let exclusive = !app.selection.command_down;
     let edit = match message {
-        MixerMessage::SetVolume(..)
-        | MixerMessage::DragVolume(..)
-        | MixerMessage::ReleaseVolume(..) => return,
         MixerMessage::Activator(strip) => {
             let Some(state) = app.project().track_facts(strip).map(|f| f.mixer) else {
                 return;
@@ -83,6 +57,16 @@ pub(super) fn update(app: &mut App, message: MixerMessage) {
                 exclusive: true,
             }
         }
+        MixerMessage::ClearMeter(strip) => {
+            // A click on the meter, not an edit: it forgets the strip's dropped mark.
+            app.meter_cleared.clear(strip, std::time::Instant::now());
+            return;
+        }
+        MixerMessage::MeterPopup(strip, band) => {
+            // A right-click on the meter, not an edit: it opens the strip's popup.
+            crate::meter_popup::open(app, strip, band);
+            return;
+        }
         MixerMessage::ToggleActivatorAt(index) => {
             // Live's track order, so F1 toggles a group track that comes first.
             let Some(strip) = app.project().strips().get(index).copied() else {
@@ -98,18 +82,6 @@ pub(super) fn update(app: &mut App, message: MixerMessage) {
         }
     };
     execute_edit(app, Command::Edit(edit));
-}
-
-/// Typed values, Delete and sent drag steps: always one edit, ending any hold.
-fn set_volume(app: &mut App, track: TrackId, volume: f64) {
-    app.parameter_gesture.end(&volume_field(track));
-    if run_edit(
-        app,
-        Command::Edit(ProjectEdit::set_value(ParameterRef::volume(track), volume)),
-    ) {
-        app.drafts
-            .forget(DraftKey::Mixer(track, MixerField::Volume));
-    }
 }
 
 /// The clicked strip, or every selected track when the clicked track is one of several

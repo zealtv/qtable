@@ -1,6 +1,6 @@
 #![enable(implicit_some)]
 (
-    version: 12,
+    version: 15,
     project: (
         tempo: (120.0),
         time_signature: (
@@ -25,20 +25,6 @@
                 mixer: (
                     active: true,
                     solo: false,
-                ),
-                mixer_device: (
-                    volume: 1.0,
-                    volume_output: (
-                        enabled: false,
-                        send_mode: Continuous,
-                        address: "/vol,ume",
-                        mapping: (
-                            input: (0.0, 1.0),
-                            output: (0.0, 1.0),
-                            exponent: 1.0,
-                            bias: 0.0,
-                        ),
-                    ),
                 ),
                 path: "/dest*path",
                 slots: [],
@@ -69,20 +55,6 @@
                     active: true,
                     solo: false,
                 ),
-                mixer_device: (
-                    volume: 1.0,
-                    volume_output: (
-                        enabled: false,
-                        send_mode: Continuous,
-                        address: "/vol[ume",
-                        mapping: (
-                            input: (0.0, 1.0),
-                            output: (0.0, 1.0),
-                            exponent: 1.0,
-                            bias: 0.0,
-                        ),
-                    ),
-                ),
                 path: "/group#path",
                 slots: [
                     (
@@ -103,20 +75,6 @@
                 mixer: (
                     active: true,
                     solo: false,
-                ),
-                mixer_device: (
-                    volume: 1.0,
-                    volume_output: (
-                        enabled: false,
-                        send_mode: Continuous,
-                        address: "/vol ume",
-                        mapping: (
-                            input: (0.0, 1.0),
-                            output: (0.0, 1.0),
-                            exponent: 1.0,
-                            bias: 0.0,
-                        ),
-                    ),
                 ),
                 devices: [
                     (
@@ -230,20 +188,6 @@
             mixer: (
                 active: true,
                 solo: false,
-            ),
-            mixer_device: (
-                volume: 1.0,
-                volume_output: (
-                    enabled: false,
-                    send_mode: Continuous,
-                    address: "/vol{ume",
-                    mapping: (
-                        input: (0.0, 1.0),
-                        output: (0.0, 1.0),
-                        exponent: 1.0,
-                        bias: 0.0,
-                    ),
-                ),
             ),
             path: "/main?path",
             slots: [],

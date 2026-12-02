@@ -27,9 +27,16 @@ fn loads_frozen_v8_mixed_lanes_and_envelope_domains() {
             .filter_map(Lane::envelope)
             .all(|e| e.region.is_none())
     );
-    assert_eq!(clip.lanes.len(), 6);
+    // The file's second lane automated Mixer Volume, which format 15 removed: it loads without it.
+    assert_eq!(clip.lanes.len(), 5);
+    assert!(
+        clip.lanes
+            .iter()
+            .filter_map(Lane::envelope)
+            .all(|e| e.target.parameter.0 != "volume")
+    );
     assert_eq!(clip.events.len(), 2);
-    for (lane, event) in [0, 2].into_iter().zip(&clip.events) {
+    for (lane, event) in [0, 1].into_iter().zip(&clip.events) {
         assert_eq!(
             clip.lanes[lane].event().unwrap().definition,
             event.definition
@@ -42,33 +49,21 @@ fn loads_frozen_v8_mixed_lanes_and_envelope_domains() {
     // curvature (including omitted zeroes), and discrete control-unit values.
     for (index, device, field, axis, points) in [
         (
-            1,
-            DeviceRef::Mixer,
-            "value",
-            Axis::Continuous,
-            vec![
-                (0.0, 0.25, 0.5),
-                (2.0, 0.75, 0.0),
-                (2.0, 0.5, -0.5),
-                (4.0, 1.0, 0.0),
-            ],
-        ),
-        (
-            3,
+            2,
             DeviceRef::Chain(DeviceId(1)),
             "toggle",
             Axis::Discrete,
             vec![(0.0, 0.0, 0.0), (1.0, 1.0, 0.0), (3.0, 0.0, 0.0)],
         ),
         (
-            4,
+            3,
             DeviceRef::Chain(DeviceId(1)),
             "choice",
             Axis::Discrete,
             vec![(0.0, 0.0, 0.0), (1.5, 1.0, 0.0), (4.0, 0.0, 0.0)],
         ),
         (
-            5,
+            4,
             DeviceRef::Chain(DeviceId(1)),
             "number",
             Axis::Stepped,
@@ -80,14 +75,7 @@ fn loads_frozen_v8_mixed_lanes_and_envelope_domains() {
             envelope.target,
             ArgumentRef {
                 device,
-                parameter: ParameterKey(
-                    if device == DeviceRef::Mixer {
-                        "volume"
-                    } else {
-                        "values"
-                    }
-                    .into()
-                ),
+                parameter: ParameterKey("values".into()),
                 field: FieldKey(field.into()),
             }
         );
@@ -122,7 +110,7 @@ fn frozen_v8_save_round_trip_is_byte_stable() {
     let project = file::load(fixture()).unwrap();
     file::save(&path, &project).unwrap();
     let saved = fs::read(&path).unwrap();
-    assert!(saved.starts_with(b"#![enable(implicit_some)]\n(\n    version: 12,\n"));
+    assert!(saved.starts_with(b"#![enable(implicit_some)]\n(\n    version: 15,\n"));
     let reloaded = file::load(&path).unwrap();
     assert_eq!(reloaded, project);
     file::save(&path, &reloaded).unwrap();
@@ -145,7 +133,7 @@ fn v9_round_trip_keeps_independent_markers_regions_and_outside_content() {
     clip.loop_end = BeatTime(720);
     assert_eq!(clip.length(), BeatTime(480));
     clip.events[1].position = BeatTime(8 * 960);
-    let Lane::Envelope(envelope) = &mut clip.lanes[1] else {
+    let Lane::Envelope(envelope) = &mut clip.lanes[2] else {
         unreachable!()
     };
     envelope.region = Some(Region {
@@ -161,7 +149,7 @@ fn v9_round_trip_keeps_independent_markers_regions_and_outside_content() {
     file::save(&path, &project).unwrap();
     assert_eq!(file::load(&path).unwrap(), project);
     let mut invalid = project.clone();
-    let Lane::Envelope(envelope) = &mut invalid.tracks[1].slots[0].clip.as_mut().unwrap().lanes[1]
+    let Lane::Envelope(envelope) = &mut invalid.tracks[1].slots[0].clip.as_mut().unwrap().lanes[2]
     else {
         unreachable!()
     };
@@ -188,22 +176,13 @@ fn frozen_v9_upgrades_with_empty_mappings_and_preserves_all_previous_data() {
     clip.loop_end = BeatTime(720);
     clip.legato = true;
     clip.events[1].position = BeatTime(8 * 960);
-    let Lane::Envelope(envelope) = &mut clip.lanes[1] else {
-        unreachable!()
-    };
-    envelope.region = Some(region::Region {
-        start: BeatTime(120),
-        end: BeatTime(600),
-        loop_start: BeatTime(240),
-        loop_end: BeatTime(480),
-        looping: false,
-    });
+    // The v9 file put its independent region on the Mixer Volume lane, which loads dropped.
     assert_eq!(upgraded, expected);
     assert!(upgraded.mappings.is_empty());
     let path = std::env::temp_dir().join(format!("qtable-upgraded-v9-{}.ron", std::process::id()));
     file::save(&path, &upgraded).unwrap();
     let saved = fs::read_to_string(&path).unwrap();
-    assert!(saved.contains("version: 12"));
+    assert!(saved.contains("version: 15"));
     assert_eq!(file::load(&path).unwrap(), upgraded);
     fs::remove_file(path).unwrap();
 }

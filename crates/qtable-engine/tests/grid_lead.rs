@@ -12,11 +12,11 @@ fn project() -> Project {
     let mut output = Track::new_output(TrackId(1001), "rx", "127.0.0.1", 9);
     output.output.as_mut().unwrap().stage.frame_rate = 60.0;
     project.outputs.push(output);
-    let mut track = Track::new(TrackId(1), "parameter", 0);
+    let mut track = Track::new(TrackId(1), "parameter", 0).with_probe();
+    track.set_probe_on(true);
     track.route = Route::single(TrackId(1001));
-    let volume = &mut track.mixer_device.volume.output;
-    volume.enabled = true;
-    volume.send_mode = SendMode::EveryFrame;
+    let level_output = &mut track.probe_mut().level_output;
+    level_output.send_mode = SendMode::EveryFrame;
     project.tracks.push(track);
     project
 }

@@ -3,8 +3,8 @@ use super::*;
 
 fn setup(delay_ms: f64, looping: bool) -> (Planner, InternalClock, Automation, Instant, FieldRef) {
     let mut project = super::super::tests::project(delay_ms, looping);
-    project.tracks[0].mixer_device.volume.output.enabled = true;
-    let target = ArgumentRef::volume();
+    project.tracks[0].set_probe_on(true);
+    let target = ArgumentRef::probe_level(TrackId(1));
     project.tracks[0].slots[0]
         .clip
         .as_mut()
@@ -208,7 +208,7 @@ fn flat_curve_has_no_repeated_frame_deadline() {
 fn mixer_mapping_and_flat_threshold_input_use_the_shared_conversion() {
     let (mut p, c, mut a, now, key) = setup(0.0, true);
     let mut project = (*p.project).clone();
-    project.tracks[0].mixer_device.volume.output.mapping =
+    project.tracks[0].probe_mut().level_output.mapping =
         Mapping::new([0.0, 1.0], [10.0, 20.0], 1.0, 0.0).unwrap();
     p.update_project(project, &c, now).unwrap();
     a.sync(&p, &c, now);
@@ -662,21 +662,21 @@ impl Automation {
         if !driven {
             return None;
         }
-        Some(match target.device {
-            DeviceRef::Mixer => SendValue::Float(
+        Some(match parameter.mapping {
+            Some(mapping) => SendValue::Float(
                 parameter_value_flow(
                     &parameter.fields[0].spec,
                     parameter.fields[0].value,
-                    parameter.output.mapping,
+                    Some(mapping),
                 )
-                .ok()?,
+                .ok()? as f32,
             )
             .into(),
-            DeviceRef::Chain(_) => SendValues(
+            None => SendValues(
                 parameter
                     .fields
                     .iter()
-                    .map(|field| SendValue::from(field.argument()))
+                    .map(|field| SendValue::from(field.argument(field.value).unwrap()))
                     .collect::<Vec<_>>()
                     .into(),
             ),

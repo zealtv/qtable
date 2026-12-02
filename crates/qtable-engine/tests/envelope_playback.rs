@@ -124,13 +124,14 @@ fn worker_samples_complete_messages_in_on_release_and_holds_without_saving_value
 }
 
 #[test]
-fn curved_target_and_mapped_mixer_volume_share_the_same_frame_in_on_release() {
+fn curved_target_and_mapped_probe_level_share_the_same_frame_in_on_release() {
     let receiver = TestReceiver::bind().unwrap();
     let mut p = project(&receiver);
     p.outputs[0].output.as_mut().unwrap().stage.bundle = true;
-    let volume = &mut p.tracks[0].mixer_device.volume.output;
-    volume.enabled = true;
-    volume.address = "/volume".into();
+    p.tracks[0] = p.tracks[0].clone().with_probe();
+    p.tracks[0].set_probe_on(true);
+    let volume = &mut p.tracks[0].probe_mut().level_output;
+    volume.address = "/level".into();
     volume.send_mode = SendMode::OnRelease;
     volume.mapping = Mapping::new([0.0, 1.0], [10.0, 20.0], 1.0, 0.0).unwrap();
     let clip = p.tracks[0].slots[0].clip.as_mut().unwrap();
@@ -141,7 +142,7 @@ fn curved_target_and_mapped_mixer_volume_share_the_same_frame_in_on_release() {
     // to 10..20. The two wire values must satisfy x = ((volume - 10) / 10)^4.
     target.points[0].curve = 0.25;
     let mut mixer = target.clone();
-    mixer.target = ArgumentRef::volume();
+    mixer.target = ArgumentRef::probe_level(TrackId(1));
     mixer.points[0].curve = -0.25;
     clip.lanes.push(Lane::Envelope(mixer));
     let mut engine = Engine::new(p).unwrap();
@@ -162,7 +163,7 @@ fn curved_target_and_mapped_mixer_volume_share_the_same_frame_in_on_release() {
         // lateness assertion or assumed phase alignment is needed here.
         assert_eq!(pair[0].0, pair[1].0, "one complete frame bundle");
         let target = pair.iter().find(|(_, m)| m.addr == "/xy").unwrap();
-        let mixer = pair.iter().find(|(_, m)| m.addr == "/volume").unwrap();
+        let mixer = pair.iter().find(|(_, m)| m.addr == "/level").unwrap();
         let [OscType::Float(x), OscType::Int(7)] = target.1.args.as_slice() else {
             panic!("complete Target arguments: {:?}", target.1.args)
         };

@@ -28,7 +28,7 @@ fn targets() -> [(&'static str, ControlRef, ControlValue); 6] {
     [
         (
             "number",
-            ControlRef::Argument(FieldRef::volume(track)),
+            ControlRef::Argument(FieldRef::probe_level(track)),
             value(ControlKind::Float, Some([0.0, 1.0])),
         ),
         (
@@ -238,7 +238,7 @@ fn limits_say_what_min_and_max_mean_for_each_kind_of_control() {
         ),
         Limits::Choice { count: 6 }
     );
-    let argument = ControlRef::Argument(FieldRef::volume(track));
+    let argument = ControlRef::Argument(FieldRef::probe_level(track));
     assert_eq!(
         limits(&argument, value(ControlKind::Int, Some([0.0, 10.0]))),
         Limits::Number {
@@ -269,7 +269,7 @@ fn a_learned_mapping_starts_at_the_whole_range_of_its_control() {
     );
     assert_eq!(
         learn_range(
-            &ControlRef::Argument(FieldRef::volume(track)),
+            &ControlRef::Argument(FieldRef::probe_level(track)),
             &value(ControlKind::Int, Some([2.0, 9.0]))
         ),
         (2.0, 9.0)

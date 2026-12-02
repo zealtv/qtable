@@ -126,8 +126,8 @@ fn a_shape_leaves_the_envelope_outside_the_selection_where_it_was() {
         ("opacity", 1200..2400, 0.0),
         ("opacity", 2400..3840, 0.0),
         ("opacity", 100..3700, 0.0),
-        ("volume", 480..1440, 0.0),
-        ("volume", 2000..3000, 0.0),
+        ("level", 480..1440, 0.0),
+        ("level", 2000..3000, 0.0),
     ];
     for shape in Shape::ALL {
         for (name, span, slack) in &cases {
@@ -259,7 +259,7 @@ fn the_ramps_link_to_a_lane_with_no_points_by_its_stored_value() {
 #[test]
 fn a_saws_vertical_edges_come_from_the_join() {
     let (mut app, key) = setup();
-    let volume = target(&app, key, "volume", None);
+    let volume = target(&app, key, "level", None);
     select(&mut app, key, 480..1440, vec![lane(&volume)]);
     insert(&mut app, key, Shape::SawDown, Place::Selection);
     let e = envelope(&app, key, &volume);
@@ -292,7 +292,7 @@ fn a_shape_reaches_every_selected_number_lane_and_skips_event_choice_and_switch_
     insert(&mut app, key, Shape::Triangle, Place::Selection);
     assert_eq!(app.project_revision(), 1);
     let after = clip_owned(&app, key).unwrap();
-    for name in ["opacity", "steps", "position", "volume"] {
+    for name in ["opacity", "steps", "position", "level"] {
         let t = before
             .lanes
             .iter()
@@ -611,7 +611,7 @@ fn dense() -> Project {
         };
         match e.target.parameter.0.as_str() {
             "opacity" => e.points = line(0.0, 1.0).collect(),
-            "volume" => e.points = line(1.0, 0.0).collect(),
+            "level" => e.points = line(1.0, 0.0).collect(),
             _ => {}
         }
     }
@@ -624,7 +624,7 @@ fn simplify_on_a_time_selection_is_one_edit_over_all_its_lanes() {
     let (mut app, key) = setup_project(dense());
     let (opacity, volume) = (
         target(&app, key, "opacity", None),
-        target(&app, key, "volume", None),
+        target(&app, key, "level", None),
     );
     let before = clip_owned(&app, key).unwrap();
     select(
@@ -681,7 +681,7 @@ fn simplify_without_a_time_selection_takes_the_whole_envelope() {
     let (mut app, key) = setup_project(dense());
     let (opacity, volume) = (
         target(&app, key, "opacity", None),
-        target(&app, key, "volume", None),
+        target(&app, key, "level", None),
     );
     // An insert marker on one lane names that lane alone.
     select(&mut app, key, 960..960, vec![lane(&opacity)]);

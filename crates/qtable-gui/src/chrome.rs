@@ -22,7 +22,7 @@ pub(crate) enum Region {
     Outputs,
     /// The strip switch, Live's mixer icon (⌘⌥M): shows or hides every checked section.
     Strip,
-    /// One strip section's check (Output ⌘⌥I, or Path, Mixer and Throughput from the menu).
+    /// One strip section's check (Output ⌘⌥I, or Path, Mixer, Track Delay and Throughput from the menu).
     Section(Row),
 }
 
@@ -34,10 +34,11 @@ pub(crate) struct State {
     pub(crate) outputs_open: bool,
     /// The strip switch: the checked sections show only while it is on.
     pub(crate) strip_open: bool,
-    /// The four sections' checks, in `Row` order.
+    /// The five sections' checks, in `Row` order.
     pub(crate) output_open: bool,
     pub(crate) path_open: bool,
     pub(crate) mixer_open: bool,
+    pub(crate) track_delay_open: bool,
     pub(crate) throughput_open: bool,
     /// Startup request (`--sections-menu-open`): open the sections menu once, for screenshots.
     #[cfg(any(test, feature = "dev-hooks"))]
@@ -56,6 +57,7 @@ impl Default for State {
             output_open: true,
             path_open: true,
             mixer_open: true,
+            track_delay_open: true,
             throughput_open: true,
             #[cfg(any(test, feature = "dev-hooks"))]
             start_with_sections_menu: false,
@@ -70,6 +72,7 @@ impl State {
             Row::Output => self.output_open,
             Row::Path => self.path_open,
             Row::Mixer => self.mixer_open,
+            Row::TrackDelay => self.track_delay_open,
             Row::Throughput => self.throughput_open,
         }
     }
@@ -79,16 +82,23 @@ impl State {
             Row::Output => &mut self.output_open,
             Row::Path => &mut self.path_open,
             Row::Mixer => &mut self.mixer_open,
+            Row::TrackDelay => &mut self.track_delay_open,
             Row::Throughput => &mut self.throughput_open,
         }
     }
 
     /// The rows on screen: the checked sections while the strip switch is on.
     pub(crate) fn rows(&self) -> Vec<Row> {
-        [Row::Output, Row::Path, Row::Mixer, Row::Throughput]
-            .into_iter()
-            .filter(|row| self.strip_open && self.section(*row))
-            .collect()
+        [
+            Row::Output,
+            Row::Path,
+            Row::Mixer,
+            Row::TrackDelay,
+            Row::Throughput,
+        ]
+        .into_iter()
+        .filter(|row| self.strip_open && self.section(*row))
+        .collect()
     }
 
     pub(crate) fn toggle(&mut self, region: Region) {
@@ -189,6 +199,7 @@ fn layout_switch(state: &mut State, switch: &str) -> bool {
         "--collapse-output" => state.output_open = false,
         "--collapse-path" => state.path_open = false,
         "--collapse-mixer" => state.mixer_open = false,
+        "--collapse-track-delay" => state.track_delay_open = false,
         "--collapse-throughput" | "--collapse-timing" => state.throughput_open = false,
         "--hide-strip" => state.strip_open = false,
         "--sections-menu-open" => state.start_with_sections_menu = true,
@@ -289,7 +300,8 @@ pub(crate) fn view<'a>(
             app.chrome,
             app.project(),
             app.controls(),
-            app.theme
+            app.theme,
+            &crate::detail_switch::slots(app),
         )
     ]
     .spacing(4)
@@ -344,6 +356,7 @@ pub(crate) fn toggle<'a>(
             Region::Section(Row::Output) => Id::OutputBand,
             Region::Section(Row::Path) => Id::PathBand,
             Region::Section(Row::Mixer) => Id::MixerBand,
+            Region::Section(Row::TrackDelay) => Id::TrackDelayBand,
             Region::Section(Row::Throughput) => Id::ThroughputBand,
         },
     )

@@ -9,7 +9,7 @@ fn a_budget_defers_changes_in_turn_until_every_value_has_arrived() {
     });
     let mut rig = Rig::new(&p);
     rig.update(&p, 0);
-    volumes(&mut p, 0.5);
+    levels(&mut p, 0.5);
     rig.update(&p, 1);
     let mut arrived = vec![];
     for at in (20..=500).step_by(20) {
@@ -43,7 +43,7 @@ fn events_take_tokens_without_waiting_and_parameters_wait_for_the_debt() {
     }
     // Every event went out at once: six tokens from a bucket of four.
     assert_eq!(rig.read().len(), 6);
-    volumes(&mut p, 0.5);
+    levels(&mut p, 0.5);
     rig.update(&p, 1);
     assert!(rig.values(&p, 20).is_empty());
     assert_eq!(rig.values(&p, 40), vec![0.51]);
@@ -64,7 +64,7 @@ fn transport_start_sends_are_never_deferred_but_take_tokens() {
     started.sort_by(f32::total_cmp);
     assert_eq!(started, [0.1, 0.2, 0.3]);
     // The bucket holds one token and debt is capped at one: a change waits for recovery.
-    volumes(&mut p, 0.5);
+    levels(&mut p, 0.5);
     rig.update(&p, 6);
     assert!(rig.values(&p, 20).is_empty());
     assert!(rig.values(&p, 200).is_empty());

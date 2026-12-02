@@ -79,6 +79,11 @@ pub enum ProjectEdit {
         devices: Vec<crate::model::DeviceId>,
         active: bool,
     },
+    /// Replace a Monitor's stored settings (its view and address filter).
+    SetMonitor {
+        device: crate::model::DeviceId,
+        settings: crate::model::MonitorDevice,
+    },
     EditTarget {
         device: crate::model::DeviceId,
         edit: TargetEdit,
@@ -94,6 +99,8 @@ pub enum ProjectEdit {
             Vec<(crate::model::FieldKey, f64)>,
         )>,
     ),
+    /// Only with `test-kinds`: see `ParameterHost::output_mut`.
+    #[cfg(feature = "test-kinds")]
     SetParameterOutput {
         target: crate::model::ParameterRef,
         output: crate::model::ParameterOutput,
@@ -427,6 +434,15 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
                 .ok_or_else(|| err("unknown device"))?
                 .expanded = expanded;
         }
+        ProjectEdit::SetMonitor { device, settings } => {
+            let device = project
+                .device_mut(device)
+                .ok_or_else(|| err("unknown device"))?;
+            let crate::model::DeviceKind::Monitor(monitor) = &mut device.kind else {
+                return Err(err("not a Monitor"));
+            };
+            *monitor = settings;
+        }
         ProjectEdit::SetDevicesActive { devices, active } => {
             devices::set_active(project, devices, active)?;
         }
@@ -435,6 +451,7 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
             project.set_parameter_values(&target, values)?;
         }
         ProjectEdit::SetParameters(parameters) => project.set_parameters_values(parameters)?,
+        #[cfg(feature = "test-kinds")]
         ProjectEdit::SetParameterOutput { target, mut output } => {
             let previous = project
                 .parameter(&target)
@@ -446,10 +463,9 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
             }
             output.address = crate::model::lead_with_slash(output.address);
             crate::model::validate_address(&output.address)?;
-            project
-                .parameter_mut(&target)
-                .ok_or_else(|| err("parameter not found"))?
-                .output = output;
+            *project
+                .parameter_output_mut(&target)
+                .ok_or_else(|| err("parameter not found"))? = output;
         }
         ProjectEdit::SetTrackPath { track, path } => {
             project
@@ -664,15 +680,11 @@ fn paste_clip(
 mod tests;
 
 impl ProjectEdit {
-    /// Convenience for Mixer Volume and a newly created Target's first field.
+    /// Convenience for a newly created Target's first field.
     pub fn set_value(target: crate::model::ParameterRef, value: f64) -> Self {
-        let key = match target.device {
-            crate::model::DeviceRef::Mixer => crate::model::FieldRef::volume(target.track).field,
-            crate::model::DeviceRef::Chain(_) => crate::model::FieldKey("f1".into()),
-        };
         Self::SetParameter {
             target,
-            values: vec![(key, value)],
+            values: vec![(crate::model::FieldKey("f1".into()), value)],
         }
     }
 }

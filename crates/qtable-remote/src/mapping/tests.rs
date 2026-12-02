@@ -6,8 +6,8 @@ use qtable_engine::{
 };
 use std::time::Instant;
 
-fn volume(track: u64) -> FieldRef {
-    FieldRef::volume(TrackId(track))
+fn level(track: u64) -> FieldRef {
+    FieldRef::probe_level(TrackId(track))
 }
 
 fn source(cc: u8) -> Source {
@@ -35,8 +35,10 @@ fn project() -> Project {
     let mut device = NewDevice::Target.build(DeviceId(5));
     device.kind = DeviceKind::Target(target);
     track.devices.push(device);
+    let mut track = track.with_probe();
+    track.set_probe_on(true);
     Project {
-        tracks: vec![track, Track::new(TrackId(2), "Second", 1)],
+        tracks: vec![track, Track::new(TrackId(2), "Second", 1).with_probe()],
         scenes: vec![Scene {
             id: SceneId(10),
             name: String::new(),
@@ -106,8 +108,8 @@ fn values(command: &Command) -> Vec<(FieldRef, f64)> {
 fn fanout_is_one_batch_in_list_order_and_repeated_values_are_folded() {
     let mut project = project();
     project.mappings = vec![
-        binding(1, source(22), ControlRef::Argument(volume(2))),
-        binding(2, source(22), ControlRef::Argument(volume(1))),
+        binding(1, source(22), ControlRef::Argument(level(2))),
+        binding(2, source(22), ControlRef::Argument(level(1))),
     ];
     let commands = resolve(
         &mut MappingResolver::default(),
@@ -117,14 +119,14 @@ fn fanout_is_one_batch_in_list_order_and_repeated_values_are_folded() {
     assert_eq!(commands.len(), 1);
     assert_eq!(
         values(&commands[0]),
-        [(volume(2), 64.0 / 127.0), (volume(1), 64.0 / 127.0)]
+        [(level(2), 64.0 / 127.0), (level(1), 64.0 / 127.0)]
     );
     let mut engine = Engine::new(project).unwrap();
     for command in commands {
         engine.execute(command).unwrap();
     }
     assert_eq!(
-        engine.project().field(&volume(1)).unwrap().value,
+        engine.project().field(&level(1)).unwrap().value,
         64.0 / 127.0
     );
     assert_eq!(engine.project_revision(), 1);
@@ -134,28 +136,28 @@ fn fanout_is_one_batch_in_list_order_and_repeated_values_are_folded() {
 fn source_index_reconciles_source_changes_removal_and_list_order_each_drain() {
     let mut project = project();
     project.mappings = vec![
-        binding(1, source(1), ControlRef::Argument(volume(1))),
-        binding(2, source(1), ControlRef::Argument(volume(2))),
+        binding(1, source(1), ControlRef::Argument(level(1))),
+        binding(2, source(1), ControlRef::Argument(level(2))),
     ];
     let mut resolver = MappingResolver::default();
     resolve(&mut resolver, &project, &[midi(&[0xb0, 1, 64])]);
     project.mappings.swap(0, 1);
     project.mappings[1].source = source(2);
     let commands = resolve(&mut resolver, &project, &[midi(&[0xb0, 1, 127])]);
-    assert_eq!(values(&commands[0]), [(volume(2), 1.0)]);
+    assert_eq!(values(&commands[0]), [(level(2), 1.0)]);
     project.mappings[0].source = source(2);
     let commands = resolve(&mut resolver, &project, &[midi(&[0xb0, 2, 127])]);
-    assert_eq!(values(&commands[0]), [(volume(2), 1.0), (volume(1), 1.0)]);
+    assert_eq!(values(&commands[0]), [(level(2), 1.0), (level(1), 1.0)]);
     project.mappings.remove(0);
     let commands = resolve(&mut resolver, &project, &[midi(&[0xb0, 2, 127])]);
-    assert_eq!(values(&commands[0]), [(volume(1), 1.0)]);
+    assert_eq!(values(&commands[0]), [(level(1), 1.0)]);
     assert!(resolve(&mut resolver, &project, &[midi(&[0xb0, 1, 127])]).is_empty());
 }
 
 #[test]
 fn relative_reversal_at_both_bounds_is_interpreted_before_reduction() {
     let mut project = project();
-    let mut mapping = binding(1, source(1), ControlRef::Argument(volume(1)));
+    let mut mapping = binding(1, source(1), ControlRef::Argument(level(1)));
     mapping.mode = SourceMode::Relative(RelativeEncoding::TwosComplement);
     mapping.takeover = Takeover::PickUp; // inactive for relative
     project.mappings.push(mapping);
@@ -163,14 +165,14 @@ fn relative_reversal_at_both_bounds_is_interpreted_before_reduction() {
         (0.95, [8, 120], 1.0 - 50.0 / 256.0),
         (0.05, [120, 8], 50.0 / 256.0),
     ] {
-        project.tracks[0].mixer_device.volume.value = start;
+        project.tracks[0].probe_mut().level = start;
         let commands = resolve(
             &mut MappingResolver::default(),
             &project,
             &messages.map(|value| midi(&[0xb0, 1, value])),
         );
         assert_eq!(commands.len(), 1);
-        assert_eq!(values(&commands[0]), [(volume(1), expected)]);
+        assert_eq!(values(&commands[0]), [(level(1), expected)]);
     }
 }
 
@@ -288,7 +290,7 @@ fn slot_cc_crossings_cover_63_64_fanout_groups_and_history_between_drains() {
 fn discrete_actions_are_barriers_and_fanout_preserves_mapping_order() {
     let mut project = project();
     project.mappings = vec![
-        binding(1, source(1), ControlRef::Argument(volume(1))),
+        binding(1, source(1), ControlRef::Argument(level(1))),
         binding(
             2,
             Source::Midi(MidiSource {
@@ -318,15 +320,15 @@ fn discrete_actions_are_barriers_and_fanout_preserves_mapping_order() {
         ],
     );
     assert_eq!(commands.len(), 5);
-    assert_eq!(values(&commands[0]), [(volume(1), 10.0 / 127.0)]);
+    assert_eq!(values(&commands[0]), [(level(1), 10.0 / 127.0)]);
     assert!(matches!(commands[1], Command::FireEvent { .. }));
-    assert_eq!(values(&commands[2]), [(volume(1), 20.0 / 127.0)]);
+    assert_eq!(values(&commands[2]), [(level(1), 20.0 / 127.0)]);
     assert!(matches!(commands[3], Command::ReEnableAutomation { .. }));
-    assert_eq!(values(&commands[4]), [(volume(1), 30.0 / 127.0)]);
+    assert_eq!(values(&commands[4]), [(level(1), 30.0 / 127.0)]);
     project.mappings = vec![
-        binding(1, source(1), ControlRef::Argument(volume(1))),
+        binding(1, source(1), ControlRef::Argument(level(1))),
         binding(2, source(1), bang()),
-        binding(3, source(1), ControlRef::Argument(volume(2))),
+        binding(3, source(1), ControlRef::Argument(level(2))),
     ];
     let commands = resolve(
         &mut MappingResolver::default(),
@@ -334,16 +336,16 @@ fn discrete_actions_are_barriers_and_fanout_preserves_mapping_order() {
         &[midi(&[0xb0, 1, 127])],
     );
     assert_eq!(commands.len(), 3);
-    assert_eq!(values(&commands[0])[0].0, volume(1));
+    assert_eq!(values(&commands[0])[0].0, level(1));
     assert!(matches!(commands[1], Command::FireEvent { .. }));
-    assert_eq!(values(&commands[2])[0].0, volume(2));
+    assert_eq!(values(&commands[2])[0].0, level(2));
 }
 
 #[test]
 fn pickup_catches_a_crossing_and_return_inside_one_drain() {
     let mut project = project();
-    project.tracks[0].mixer_device.volume.value = 0.5;
-    let mut mapping = binding(1, source(1), ControlRef::Argument(volume(1)));
+    project.tracks[0].probe_mut().level = 0.5;
+    let mut mapping = binding(1, source(1), ControlRef::Argument(level(1)));
     mapping.takeover = Takeover::PickUp;
     project.mappings.push(mapping);
     let commands = resolve(
@@ -355,17 +357,17 @@ fn pickup_catches_a_crossing_and_return_inside_one_drain() {
             midi(&[0xb0, 1, 0]),
         ],
     );
-    assert_eq!(values(&commands[0]), [(volume(1), 0.0)]);
+    assert_eq!(values(&commands[0]), [(level(1), 0.0)]);
 }
 
 #[test]
 fn port_collision_does_not_catch_and_fanout_caught_state_is_per_row() {
     let mut project = project();
-    project.tracks[0].mixer_device.volume.value = 0.25;
-    project.tracks[1].mixer_device.volume.value = 0.75;
+    project.tracks[0].probe_mut().level = 0.25;
+    project.tracks[1].probe_mut().level = 0.75;
     project.mappings = [1, 2]
         .map(|id| {
-            let mut mapping = binding(id, source(1), ControlRef::Argument(volume(id)));
+            let mut mapping = binding(id, source(1), ControlRef::Argument(level(id)));
             mapping.takeover = Takeover::PickUp;
             mapping
         })
@@ -380,37 +382,37 @@ fn port_collision_does_not_catch_and_fanout_caught_state_is_per_row() {
         .is_empty()
     );
     let commands = resolve(&mut resolver, &project, &[midi_on("a", &[0xb0, 1, 64])]);
-    assert_eq!(values(&commands[0]), [(volume(1), 64.0 / 127.0)]);
+    assert_eq!(values(&commands[0]), [(level(1), 64.0 / 127.0)]);
 }
 
 #[test]
 fn effective_values_external_edits_rejection_and_reload_reconcile() {
     use qtable_engine::scheduler::{AutomationState, AutomationValue};
     let mut project = project();
-    project.tracks[0].mixer_device.volume.value = 0.1;
-    let mut mapping = binding(1, source(1), ControlRef::Argument(volume(1)));
+    project.tracks[0].probe_mut().level = 0.1;
+    let mut mapping = binding(1, source(1), ControlRef::Argument(level(1)));
     mapping.mode = SourceMode::Relative(RelativeEncoding::TwosComplement);
     project.mappings.push(mapping);
     let mut snapshot = Engine::new(project.clone()).unwrap().snapshot();
     snapshot.automation.push(AutomationValue {
-        field: volume(1),
+        field: level(1),
         value: 0.7,
         state: AutomationState::Following,
     });
     let mut resolver = MappingResolver::default();
     let commands =
         resolve_with_snapshot(&mut resolver, &project, &snapshot, &[midi(&[0xb0, 1, 1])]);
-    assert_eq!(values(&commands[0]), [(volume(1), 0.7 + 1.0 / 256.0)]);
+    assert_eq!(values(&commands[0]), [(level(1), 0.7 + 1.0 / 256.0)]);
     // Simulate rejection: no command was applied; working state must not carry over.
     let commands = resolve(&mut resolver, &project, &[midi(&[0xb0, 1, 1])]);
-    assert_eq!(values(&commands[0]), [(volume(1), 0.1 + 1.0 / 256.0)]);
+    assert_eq!(values(&commands[0]), [(level(1), 0.1 + 1.0 / 256.0)]);
     project.mappings[0].mode = SourceMode::Absolute;
     project.mappings[0].takeover = Takeover::PickUp;
-    project.tracks[0].mixer_device.volume.value = 0.5;
+    project.tracks[0].probe_mut().level = 0.5;
     resolve(&mut resolver, &project, &[midi(&[0xb0, 1, 0])]);
     let commands = resolve(&mut resolver, &project, &[midi(&[0xb0, 1, 127])]);
-    assert_eq!(values(&commands[0]), [(volume(1), 1.0)]);
-    project.tracks[0].mixer_device.volume.value = 0.2; // external change releases catch
+    assert_eq!(values(&commands[0]), [(level(1), 1.0)]);
+    project.tracks[0].probe_mut().level = 0.2; // external change releases catch
     assert!(resolve(&mut resolver, &project, &[midi(&[0xb0, 1, 100])]).is_empty());
     resolver.reset();
     assert!(resolve(&mut resolver, &project, &[midi(&[0xb0, 1, 0])]).is_empty());
@@ -463,7 +465,7 @@ fn view_actions_preserve_parameter_segments_and_input_order() {
     use crate::ViewAction;
     let mut project = project();
     project.mappings = vec![
-        binding(1, source(1), ControlRef::Argument(volume(1))),
+        binding(1, source(1), ControlRef::Argument(level(1))),
         binding(
             2,
             source(2),
@@ -490,7 +492,7 @@ fn view_actions_preserve_parameter_segments_and_input_order() {
     );
     assert_eq!(actions.len(), 4);
     assert!(
-        matches!(&actions[0].value, Action::Command(c) if values(c) == [(volume(1), 20.0 / 127.0)])
+        matches!(&actions[0].value, Action::Command(c) if values(c) == [(level(1), 20.0 / 127.0)])
     );
     assert!(matches!(
         actions[1].value,
@@ -501,7 +503,7 @@ fn view_actions_preserve_parameter_segments_and_input_order() {
         Action::View(ViewAction::LaunchScene)
     ));
     assert!(
-        matches!(&actions[3].value, Action::Command(c) if values(c) == [(volume(1), 30.0 / 127.0)])
+        matches!(&actions[3].value, Action::Command(c) if values(c) == [(level(1), 30.0 / 127.0)])
     );
 }
 
@@ -510,7 +512,7 @@ fn discrete_receipts_survive_fanout_view_actions_and_both_router_drains() {
     use crate::{Ingress, Router, ViewAction};
     let mut project = project();
     project.mappings = vec![
-        binding(1, source(1), ControlRef::Argument(volume(1))),
+        binding(1, source(1), ControlRef::Argument(level(1))),
         binding(
             2,
             source(1),
@@ -604,8 +606,8 @@ fn received(
 fn a_cc_moving_a_number_is_continuous_and_a_fanout_from_one_source_stays_one_batch() {
     let mut project = project();
     project.mappings = vec![
-        binding(1, source(22), ControlRef::Argument(volume(1))),
-        binding(2, source(22), ControlRef::Argument(volume(2))),
+        binding(1, source(22), ControlRef::Argument(level(1))),
+        binding(2, source(22), ControlRef::Argument(level(2))),
     ];
     let commands = received(
         &mut MappingResolver::default(),
@@ -621,8 +623,8 @@ fn a_cc_moving_a_number_is_continuous_and_a_fanout_from_one_source_stays_one_bat
 fn two_sources_in_one_drain_make_two_batches_each_with_its_own_source() {
     let mut project = project();
     project.mappings = vec![
-        binding(1, source(1), ControlRef::Argument(volume(1))),
-        binding(2, source(2), ControlRef::Argument(volume(2))),
+        binding(1, source(1), ControlRef::Argument(level(1))),
+        binding(2, source(2), ControlRef::Argument(level(2))),
     ];
     let commands = received(
         &mut MappingResolver::default(),
@@ -635,9 +637,9 @@ fn two_sources_in_one_drain_make_two_batches_each_with_its_own_source() {
     );
     assert_eq!(commands.len(), 2);
     assert_eq!(commands[0].continuous, Some(source(1)));
-    assert_eq!(values(&commands[0].value), [(volume(1), 60.0 / 127.0)]);
+    assert_eq!(values(&commands[0].value), [(level(1), 60.0 / 127.0)]);
     assert_eq!(commands[1].continuous, Some(source(2)));
-    assert_eq!(values(&commands[1].value), [(volume(2), 50.0 / 127.0)]);
+    assert_eq!(values(&commands[1].value), [(level(2), 50.0 / 127.0)]);
 }
 
 #[test]
@@ -662,11 +664,11 @@ fn relative_pitch_bend_and_tempo_moves_are_continuous_but_switches_notes_and_key
         180.0,
     );
     tempo.takeover = Takeover::None;
-    let mut relative = binding(1, source(3), ControlRef::Argument(volume(1)));
+    let mut relative = binding(1, source(3), ControlRef::Argument(level(1)));
     relative.mode = SourceMode::Relative(RelativeEncoding::TwosComplement);
     project.mappings = vec![
         relative,
-        binding(2, bend.clone(), ControlRef::Argument(volume(2))),
+        binding(2, bend.clone(), ControlRef::Argument(level(2))),
         tempo,
         // Switches: a CC crossing a window, a note and a key press.
         binding(3, source(4), ControlRef::TrackSolo(TrackId(1))),
@@ -741,7 +743,7 @@ fn gate() -> FieldRef {
 
 fn pad_project() -> Project {
     let mut project = project();
-    let DeviceKind::Target(target) = &mut project.tracks[0].devices[0].kind;
+    let target = project.tracks[0].devices[0].target_mut().unwrap();
     target.parameters.push(ParameterDef {
         key: EntryKey("gate".into()),
         name: "Gate".into(),
@@ -764,7 +766,7 @@ fn pad_controls() -> Vec<(&'static str, ControlRef, f64, f64)> {
         ("Bang event", bang(), 0.0, 1.0),
         (
             "Argument, Float (volume)",
-            ControlRef::Argument(volume(1)),
+            ControlRef::Argument(level(1)),
             0.0,
             1.0,
         ),
@@ -1704,7 +1706,7 @@ fn a_gate_on_and_off_in_one_drain_end_in_the_last_message_state() {
     );
     let engine = apply_all(&project, commands);
     assert_eq!(
-        describe_value(engine.project(), &ControlRef::Argument(volume(1)))
+        describe_value(engine.project(), &ControlRef::Argument(level(1)))
             .unwrap()
             .value,
         Some(0.2)
@@ -1794,8 +1796,8 @@ fn a_gate_key_holds_down_and_releases_up_and_ignores_auto_repeat() {
     for (control, min, max, on, off) in [
         (ControlRef::TrackSolo(TrackId(1)), 0.0, 1.0, 1.0, 0.0),
         (ControlRef::TrackSolo(TrackId(1)), 1.0, 0.0, 0.0, 1.0),
-        (ControlRef::Argument(volume(2)), 0.2, 0.8, 0.8, 0.2),
-        (ControlRef::Argument(volume(2)), 0.8, 0.2, 0.2, 0.8),
+        (ControlRef::Argument(level(2)), 0.2, 0.8, 0.8, 0.2),
+        (ControlRef::Argument(level(2)), 0.8, 0.2, 0.2, 0.8),
     ] {
         let mut project = project();
         project.mappings = vec![RemoteMapping {
@@ -1920,7 +1922,7 @@ const ENCODINGS: [RelativeEncoding; 8] = [
 /// at 0.5 and the Int argument "count" (0 to 10) at 5.
 fn sensitivity_project() -> Project {
     let mut project = project_with_arguments();
-    project.tracks[0].mixer_device.volume.value = 0.5;
+    project.tracks[0].probe_mut().level = 0.5;
     let fields = &mut project.tracks[0].devices[0].target_mut().unwrap().events[0].fields;
     fields
         .iter_mut()
@@ -1999,7 +2001,7 @@ fn at_100_percent_every_encoding_reproduces_todays_values_exactly() {
             for (min, max) in [(0.0, 1.0), (0.2, 0.8), (0.8, 0.2)] {
                 let mut project = base.clone();
                 project.mappings = vec![relative_row(
-                    ControlRef::Argument(volume(1)),
+                    ControlRef::Argument(level(1)),
                     min,
                     max,
                     encoding,
@@ -2073,14 +2075,14 @@ fn close(left: f64, right: f64) -> bool {
 /// Track 1's volume after one message, from `start`, on a fresh resolver.
 fn volume_from(start: f64, row: RemoteMapping, wire: u8) -> Option<f64> {
     let mut project = sensitivity_project();
-    project.tracks[0].mixer_device.volume.value = start;
+    project.tracks[0].probe_mut().level = start;
     project.mappings = vec![row];
     volume_after(&project, wire)
 }
 
 fn volume_row(min: f64, max: f64, encoding: RelativeEncoding, sensitivity: f64) -> RemoteMapping {
     relative_row(
-        ControlRef::Argument(volume(1)),
+        ControlRef::Argument(level(1)),
         min,
         max,
         encoding,
@@ -2781,8 +2783,8 @@ impl Rig {
             .unwrap()
     }
 
-    fn volume(&self, track: u64) -> f64 {
-        self.get(&ControlRef::Argument(volume(track)))
+    fn level(&self, track: u64) -> f64 {
+        self.get(&ControlRef::Argument(level(track)))
     }
 
     /// One drain of `bytes` from `port`, its commands applied. Returns how many went out.
@@ -2810,11 +2812,11 @@ impl Rig {
     /// CC 22 from the first port at `wire`: the volume of track 1 afterwards, `None` when the
     /// message sent nothing.
     fn cc(&mut self, wire: u8) -> Option<f64> {
-        (self.send("first", &[0xb0, 22, wire]) > 0).then(|| self.volume(1))
+        (self.send("first", &[0xb0, 22, wire]) > 0).then(|| self.level(1))
     }
 
     fn set_volume(&mut self, track: u64, value: f64) {
-        let field = volume(track);
+        let field = level(track);
         self.engine
             .execute(Command::Edit(ProjectEdit::SetParameters(vec![(
                 field.parameter,
@@ -2833,11 +2835,11 @@ fn scaling(id: u64, source: Source, control: ControlRef, min: f64, max: f64) -> 
 /// Track 1's volume starts at `start`, mapped to CC 22 over `min` to `max`.
 fn scaling_rig(start: f64, min: f64, max: f64) -> Rig {
     let mut project = project();
-    project.tracks[0].mixer_device.volume.value = start;
+    project.tracks[0].probe_mut().level = start;
     project.mappings = vec![scaling(
         1,
         source(22),
-        ControlRef::Argument(volume(1)),
+        ControlRef::Argument(level(1)),
         min,
         max,
     )];
@@ -2930,7 +2932,7 @@ fn value_scaling_worked_values_with_the_hardware_above_the_value() {
 fn the_first_message_from_a_port_only_records_unless_the_value_already_matches() {
     let mut rig = scaling_rig(0.8, 0.0, 1.0);
     assert_eq!(rig.cc(5), None);
-    assert_eq!(rig.volume(1), 0.8, "no jump on the first touch");
+    assert_eq!(rig.level(1), 0.8, "no jump on the first touch");
     // A control already where the hardware is catches at once, as None would.
     let mut rig = scaling_rig(64.0 / 127.0, 0.0, 1.0);
     assert_eq!(rig.cc(64), Some(64.0 / 127.0));
@@ -2946,7 +2948,7 @@ fn value_scaling_catches_mid_travel_then_tracks_one_to_one() {
     // A long step closes the last of the gap. The value was ahead of the hardware, so the
     // catching message keeps it there (within half a step) rather than step back.
     assert_near(rig.cc(120), 120.0 / 127.0, 0.5 / 127.0);
-    assert!(rig.volume(1) >= 120.0 / 127.0);
+    assert!(rig.level(1) >= 120.0 / 127.0);
     for wire in [50, 51, 0, 127, 33] {
         assert_eq!(rig.cc(wire), Some(f64::from(wire) / 127.0), "{wire}");
     }
@@ -3069,14 +3071,14 @@ fn a_gui_drag_an_undo_and_a_rejected_command_reset_the_scaling_from_the_engine()
     rig.cc(wire(0.8));
     rig.cc(wire(0.9));
     rig.engine.execute(Command::Undo).unwrap();
-    assert_eq!(rig.volume(1), 0.2);
+    assert_eq!(rig.level(1), 0.2);
     let after = rig.cc(wire(0.95)).unwrap();
     assert!(after > 0.2 && after < 0.95, "{after}");
     // A rejected command: nothing applied, so the engine still holds the old value.
     let mut rig = scaling_rig(0.2, 0.0, 1.0);
     rig.cc(wire(0.8));
     assert_eq!(rig.drain(&[midi(&[0xb0, 22, wire(0.9)])], false), 1);
-    assert_eq!(rig.volume(1), 0.2);
+    assert_eq!(rig.level(1), 0.2);
     // The rejected move left no working value behind: the next one starts from the engine's 0.2.
     let again = proportional(0.2, hardware(wire(0.9)), hardware(wire(0.95)));
     assert_near(rig.cc(wire(0.95)), again, 1e-9);
@@ -3140,22 +3142,22 @@ fn an_int_target_with_a_span_under_127_keeps_converging_between_whole_units() {
 #[test]
 fn fanout_to_two_controls_at_different_values_converges_separately() {
     let mut project = project();
-    project.tracks[0].mixer_device.volume.value = 0.2;
-    project.tracks[1].mixer_device.volume.value = 0.8;
+    project.tracks[0].probe_mut().level = 0.2;
+    project.tracks[1].probe_mut().level = 0.8;
     project.mappings = [1, 2]
-        .map(|id| scaling(id, source(22), ControlRef::Argument(volume(id)), 0.0, 1.0))
+        .map(|id| scaling(id, source(22), ControlRef::Argument(level(id)), 0.0, 1.0))
         .into();
     let mut rig = Rig::new(project);
     rig.cc(wire(0.5));
     rig.cc(wire(0.75));
-    let (low, high) = (rig.volume(1), rig.volume(2));
+    let (low, high) = (rig.level(1), rig.level(2));
     assert!(low > 0.2 && low < 0.75, "{low}");
     assert!(high > 0.8 && high < 1.0, "{high}");
     assert!(low < high);
     rig.cc(127);
-    assert_eq!((rig.volume(1), rig.volume(2)), (1.0, 1.0));
+    assert_eq!((rig.level(1), rig.level(2)), (1.0, 1.0));
     rig.cc(0);
-    assert_eq!((rig.volume(1), rig.volume(2)), (0.0, 0.0));
+    assert_eq!((rig.level(1), rig.level(2)), (0.0, 0.0));
 }
 
 #[test]
@@ -3164,10 +3166,10 @@ fn two_ports_sharing_a_cc_number_keep_their_own_history() {
     assert_eq!(rig.send("a", &[0xb0, 22, 10]), 0);
     // Port b's first message cannot borrow port a's history: it only records.
     assert_eq!(rig.send("b", &[0xb0, 22, 127]), 0);
-    assert_eq!(rig.volume(1), 0.2);
+    assert_eq!(rig.level(1), 0.2);
     // Port a goes on from where it was.
     assert_eq!(rig.send("a", &[0xb0, 22, 60]), 1);
-    assert!(rig.volume(1) > 0.2);
+    assert!(rig.level(1) > 0.2);
 }
 
 #[test]
@@ -3246,13 +3248,13 @@ fn value_scaling_on_relative_notes_and_keys_is_stored_and_inert() {
         message: MidiMessage::Note(60),
     });
     let relative = |takeover: Takeover| {
-        let mut mapping = scaling(1, source(22), ControlRef::Argument(volume(1)), 0.0, 1.0);
+        let mut mapping = scaling(1, source(22), ControlRef::Argument(level(1)), 0.0, 1.0);
         mapping.takeover = takeover;
         mapping.mode = SourceMode::Relative(RelativeEncoding::TwosComplement);
         mapping
     };
     let pad = |takeover: Takeover| {
-        let mut mapping = scaling(1, note.clone(), ControlRef::Argument(volume(1)), 0.0, 1.0);
+        let mut mapping = scaling(1, note.clone(), ControlRef::Argument(level(1)), 0.0, 1.0);
         mapping.takeover = takeover;
         mapping
     };
@@ -3265,14 +3267,14 @@ fn value_scaling_on_relative_notes_and_keys_is_stored_and_inert() {
     ] {
         let play = |takeover: Takeover| {
             let mut project = project();
-            project.tracks[0].mixer_device.volume.value = 0.5;
+            project.tracks[0].probe_mut().level = 0.5;
             project.mappings = vec![make(takeover)];
             let mut rig = Rig::new(project);
             messages
                 .iter()
                 .map(|bytes| {
                     let sent = rig.send("first", bytes);
-                    (sent, rig.volume(1))
+                    (sent, rig.level(1))
                 })
                 .collect::<Vec<_>>()
         };
@@ -3290,11 +3292,11 @@ fn pitch_bend_scales_in_14_bit_travel_and_catches_within_half_a_14_bit_step() {
     let travel = |value: u16| f64::from(value) / 16383.0;
     let rig_at = |start: f64| {
         let mut project = project();
-        project.tracks[0].mixer_device.volume.value = start;
+        project.tracks[0].probe_mut().level = start;
         project.mappings = vec![scaling(
             1,
             bend.clone(),
-            ControlRef::Argument(volume(1)),
+            ControlRef::Argument(level(1)),
             0.0,
             1.0,
         )];
@@ -3303,14 +3305,14 @@ fn pitch_bend_scales_in_14_bit_travel_and_catches_within_half_a_14_bit_step() {
     let mut rig = rig_at(0.8);
     assert_eq!(rig.send("first", &message(3277)), 0);
     rig.send("first", &message(9830));
-    assert_near(Some(rig.volume(1)), 0.9, 0.001);
+    assert_near(Some(rig.level(1)), 0.9, 0.001);
     rig.send("first", &message(16383));
-    assert_eq!(rig.volume(1), 1.0);
+    assert_eq!(rig.level(1), 1.0);
     // A value a 14-bit step from the hardware is still not caught; within half a step it is.
     let mut rig = rig_at(travel(8000));
     rig.send("first", &message(8002));
     assert_eq!(
-        rig.volume(1),
+        rig.level(1),
         travel(8000),
         "two steps apart: not caught yet"
     );
@@ -3320,7 +3322,7 @@ fn pitch_bend_scales_in_14_bit_travel_and_catches_within_half_a_14_bit_step() {
         1,
         "equal: caught at once"
     );
-    assert_eq!(rig.volume(1), travel(8000));
+    assert_eq!(rig.level(1), travel(8000));
 }
 
 // A Float event argument is stored as an f32. The resolver must record the number the engine
@@ -3340,8 +3342,8 @@ fn float_argument_rig(takeover: Takeover) -> Rig {
 /// Track 1's volume at 0.5, mapped to CC 22, the f64 parameter the argument should behave like.
 fn volume_rig(takeover: Takeover) -> Rig {
     let mut project = project();
-    project.tracks[0].mixer_device.volume.value = 0.5;
-    let mut mapping = binding(1, source(22), ControlRef::Argument(volume(1)));
+    project.tracks[0].probe_mut().level = 0.5;
+    let mut mapping = binding(1, source(22), ControlRef::Argument(level(1)));
     mapping.takeover = takeover;
     project.mappings = vec![mapping];
     Rig::new(project)
@@ -3360,7 +3362,7 @@ fn assert_float_argument_behaves_like_volume(takeover: Takeover, wires: &[u8]) -
         assert_eq!(count, expected, "{takeover:?} at {wire}: commands sent");
         assert_near(
             Some(argument_value(argument.engine.project(), "free")),
-            reference.volume(1),
+            reference.level(1),
             1e-6,
         );
     }

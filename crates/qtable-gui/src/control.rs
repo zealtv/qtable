@@ -14,16 +14,17 @@ mod canvas_kinds;
 pub(crate) mod device_layout;
 pub(crate) mod dial;
 mod double_click;
-pub(crate) mod fader;
 pub(crate) mod height_reserve;
 pub(crate) mod help;
 pub(crate) mod key_gate;
 mod kinds;
 mod load_meter;
 pub(crate) mod map_layer;
-pub(crate) mod mapping;
 pub(crate) mod measure;
 pub(crate) mod menu;
+pub(crate) mod meter;
+pub(crate) mod meter_bands;
+pub(crate) mod meter_raster;
 pub(crate) mod multi_select;
 mod number_input;
 pub(crate) mod path_field;
@@ -43,11 +44,11 @@ pub(crate) use bang::Bang;
 pub(crate) use canvas::outline;
 pub(crate) use canvas_kinds::{Fold, FollowToggle, Launch, Solo, Stop, StripIcon};
 pub(crate) use dial::Dial;
-pub(crate) use fader::Fader;
 pub(crate) use kinds::{
-    Activator, Button, Dropdown, Face, Glyph, Number, Readout, Text, Toggle, ViewTab,
+    Activator, Button, Dropdown, Face, Glyph, Number, Readout, Text, Toggle, Unit, ViewTab,
 };
 pub(crate) use load_meter::LoadMeter;
+pub(crate) use meter::Meter;
 pub(crate) use multi_select::MultiFace;
 pub(crate) use path_field::PathField;
 pub(crate) use slider::Slider;
@@ -73,7 +74,7 @@ pub(crate) struct Control<K, Key: ControlKey> {
     /// that a focus operation must find under another id (the Target face's exact draft).
     pub input_id: Option<iced::widget::Id>,
     /// Where a double click returns the control, in the units the widget publishes (a fraction
-    /// for Slider, Dial and fader). `None` leaves a double click alone.
+    /// for Slider and Dial). `None` leaves a double click alone.
     pub default: Option<f64>,
     /// Keyboard adjustment in the units this control publishes.
     pub nudge: Option<Nudge>,
@@ -360,6 +361,13 @@ pub(crate) trait ControlKind {
     /// Whether a press at `point` lands on the control.
     fn hit(&self, bounds: Rectangle, point: Point) -> bool {
         bounds.contains(point)
+    }
+
+    /// Which part of the control lies at `point`, for a secondary press: the index of the part
+    /// in the order the kind lists them (the meter's address bands, left to right), or `None`
+    /// for the control as a whole.
+    fn part_at(&self, _bounds: Rectangle, _point: Point) -> Option<usize> {
+        None
     }
 }
 

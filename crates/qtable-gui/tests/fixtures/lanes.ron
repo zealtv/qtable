@@ -1,6 +1,6 @@
 #![enable(implicit_some)]
 (
-    version: 8,
+    version: 15,
     project: (
         tempo: (120.0),
         time_signature: (
@@ -146,6 +146,22 @@
                                     ],
                                     send_mode: Continuous,
                                 ),
+                                (
+                                    key: ("level"),
+                                    name: "Level",
+                                    path: Relative("/level"),
+                                    fields: [
+                                        (
+                                            key: ("value"),
+                                            value_type: Float,
+                                            control: Slider,
+                                            range: (0.0, 1.0),
+                                            default: Float(1.0),
+                                            value: 1.0,
+                                        ),
+                                    ],
+                                    send_mode: Continuous,
+                                ),
                             ],
                         )),
                     ),
@@ -160,7 +176,10 @@
                                 green: 197,
                                 blue: 206,
                             ),
-                            length: 4.0,
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
                             looping: true,
                             quantisation: Global,
                             follow_actions: (
@@ -288,8 +307,8 @@
                                 )),
                                 Envelope((
                                     target: (
-                                        device: Mixer,
-                                        parameter: "volume",
+                                        device: Chain((1)),
+                                        parameter: "level",
                                         field: ("value"),
                                     ),
                                     points: [

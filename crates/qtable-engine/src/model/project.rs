@@ -294,10 +294,7 @@ pub struct Track {
     /// Activator and Solo (`model::mixer`).
     #[serde(default)]
     pub mixer: MixerState,
-    /// Independent volume controller; boxed to keep Track-bearing command enums compact.
-    #[serde(default, skip_serializing_if = "MixerDevice::is_default")]
-    pub mixer_device: Box<MixerDevice>,
-    /// LOM `Track.devices`, in category order; the Mixer stays separate.
+    /// LOM `Track.devices`, in category order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub devices: Vec<Device>,
     /// LOM `group_track`: the group track this track belongs to; None at top level.
@@ -327,7 +324,6 @@ impl Track {
             colour: LIVE_CLIP_PALETTE[0],
             delay_ms: 0.0,
             mixer: MixerState::default(),
-            mixer_device: Box::default(),
             devices: Vec::new(),
             group: None,
             path: Path::default(),

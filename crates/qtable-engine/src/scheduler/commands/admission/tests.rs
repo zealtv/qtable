@@ -12,9 +12,9 @@ fn setup() -> (Planner, InternalClock, Instant) {
 
 fn envelope(command: SchedulerCommand, r: Instant, p: Instant) -> Envelope {
     let mut envelope = command.enqueued(p);
-    envelope.submission = Some(crate::engine::Submission {
-        context: crate::engine::CommandContext {
-            receipt: crate::engine::Receipt {
+    envelope.submission = Some(crate::ingress::Submission {
+        context: crate::ingress::CommandContext {
+            receipt: crate::ingress::Receipt {
                 received_at: r,
                 sequence: Some(17),
             },

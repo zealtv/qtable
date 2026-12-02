@@ -191,7 +191,7 @@ fn repeated_duplicate_on_volume_collapses_equal_value_pairs() {
         .lanes
         .iter()
         .filter_map(|l| l.envelope())
-        .find(|e| e.target.device == qtable_engine::model::DeviceRef::Mixer)
+        .find(|e| e.target.parameter.0 == "level")
         .unwrap()
         .target
         .clone();
@@ -664,7 +664,7 @@ fn volume_ramp(points: &[(u64, f64, f32)], span: Range<BeatTime>) -> (App, ClipK
             qtable_engine::model::Lane::Envelope(e) => Some(e),
             _ => None,
         })
-        .find(|e| e.target.device == qtable_engine::model::DeviceRef::Mixer)
+        .find(|e| e.target.parameter.0 == "level")
         .unwrap();
     volume.points = points
         .iter()

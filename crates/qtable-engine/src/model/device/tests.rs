@@ -373,11 +373,11 @@ fn chain_parameter_refs_do_not_resolve_as_mixer_volume() {
     let reference = ParameterRef {
         track: project.main.id,
         device: DeviceRef::Chain(DeviceId(1)),
-        key: ParameterKey("volume".into()),
+        key: ParameterKey("level".into()),
     };
     assert!(project.parameter(&reference).is_none());
     let mut project = project;
-    assert!(project.parameter_mut(&reference).is_none());
+    assert!(project.parameter_output_mut(&reference).is_none());
 }
 
 #[test]
@@ -479,14 +479,18 @@ fn argument_resolves_device_parameter_and_field_and_nothing_else() {
         reference(DeviceRef::Chain(DeviceId(6)), "level", "f1"),
         reference(DeviceRef::Chain(DeviceId(5)), "other", "f1"),
         reference(DeviceRef::Chain(DeviceId(5)), "level", "f2"),
-        ArgumentRef::volume(),
+        ArgumentRef::probe_level(TrackId(1)),
     ] {
         assert!(track.argument(&missing).is_none(), "{missing:?}");
     }
     // Without the field check, a parameter whose field is gone still resolves.
     let stale = reference(DeviceRef::Chain(DeviceId(5)), "level", "f2");
     assert_eq!(track.argument_parameter(&stale).unwrap().1.key.0, "level");
-    assert!(track.argument_parameter(&ArgumentRef::volume()).is_none());
+    assert!(
+        track
+            .argument_parameter(&ArgumentRef::probe_level(TrackId(1)))
+            .is_none()
+    );
 }
 
 #[test]
@@ -501,23 +505,17 @@ fn target_parameter_lookup_compares_keys_across_types() {
 }
 
 #[test]
-fn mixer_volume_has_one_spelling_in_each_reference_type() {
-    let argument = ArgumentRef::volume();
-    assert!(argument.is_volume());
-    assert_eq!(argument.device, DeviceRef::Mixer);
-    assert_eq!(argument.on(TrackId(7)), FieldRef::volume(TrackId(7)));
-    let field = FieldRef::volume(TrackId(7));
-    assert!(field.is_volume() && field.parameter.is_volume());
-    assert_eq!(field.parameter, ParameterRef::volume(TrackId(7)));
-    let mut other = field.clone();
-    other.field = FieldKey("f1".into());
-    assert!(!other.is_volume());
-    let mut chain = ArgumentRef::volume();
-    chain.device = DeviceRef::Chain(DeviceId(1));
-    assert!(!chain.is_volume());
-    // The Mixer resolves it, whatever the track's chain holds.
+fn the_probe_level_has_one_spelling_in_each_reference_type() {
+    let argument = ArgumentRef::probe_level(TrackId(7));
+    assert_eq!(argument.device, DeviceRef::Chain(probe_id(TrackId(7))));
+    assert_eq!(argument.on(TrackId(7)), FieldRef::probe_level(TrackId(7)));
+    let field = FieldRef::probe_level(TrackId(7));
+    assert_eq!(field.parameter, ParameterRef::probe_level(TrackId(7)));
+    // Only the track that holds the Probe resolves it.
     let mut project = Project::default();
     project.tracks.push(Track::new(TrackId(7), "T", 0));
+    assert!(!project.contains_field(&field));
+    project.tracks[0] = Track::new(TrackId(7), "T", 0).with_probe();
     assert!(project.contains_field(&field));
     assert!(project.field(&field).is_some());
     assert!(
@@ -527,4 +525,201 @@ fn mixer_volume_has_one_spelling_in_each_reference_type() {
             .argument_axis(&argument)
             .is_some()
     );
+}
+
+#[test]
+fn new_device_list_gives_each_kind_its_category_and_name() {
+    assert_eq!(NewDevice::ALL.first(), Some(&NewDevice::Target));
+    for (index, &item) in NewDevice::ALL.iter().enumerate() {
+        let kind = item.kind();
+        assert_eq!(item.category(), kind.capabilities().category);
+        assert_eq!(item.name(), kind.default_name());
+        assert!(!NewDevice::ALL[..index].contains(&item), "listed twice");
+    }
+    assert_eq!(NewDevice::Target.category(), DeviceCategory::Target);
+    assert_eq!(NewDevice::Target.name(), "Target");
+    assert_eq!(DeviceCategory::Target.name(), "Targets");
+}
+
+mod monitor {
+    use super::*;
+    use crate::sent::SentScope;
+
+    /// A group (10) holding tracks 1 and 2, a track (3) outside it, an output (1001) and Main.
+    fn project() -> Project {
+        let mut project = Project {
+            tracks: vec![
+                Track::new(TrackId(1), "one", 0),
+                Track::new(TrackId(2), "two", 0),
+                Track::new(TrackId(3), "three", 0),
+            ],
+            ..Project::default()
+        };
+        project.insert_group(
+            Track::new_group(TrackId(10), "group", 0),
+            &[TrackId(1), TrackId(2)],
+        );
+        project
+            .outputs
+            .push(Track::new_output(TrackId(1001), "out", "localhost", 9000));
+        project
+    }
+
+    #[test]
+    fn a_monitor_is_a_processor_with_no_parameters_events_or_address() {
+        let monitor = NewDevice::Monitor.build(DeviceId(1));
+        assert_eq!(monitor.name, "Monitor");
+        assert_eq!(
+            monitor.kind.capabilities(),
+            DeviceCapabilities {
+                category: DeviceCategory::Processor,
+                has_events: false,
+                has_parameters: false,
+                user_defined: false,
+            }
+        );
+        assert!(monitor.target().is_none());
+        assert!(monitor.kind.events().is_empty());
+        // Through the seam: Device On is the switch, and there is nothing else to list or set.
+        assert!(ParameterHost::parameters(&monitor).is_empty());
+        let key = ParameterKey("anything".into());
+        assert!(ParameterHost::parameter(&monitor, &key).is_none());
+        assert!(monitor.kind.parameters().address_piece(&key).is_none());
+        assert_eq!(monitor.kind.default_name(), "Monitor");
+    }
+
+    #[test]
+    fn the_browser_lists_a_monitor_under_processors_after_the_targets() {
+        assert!(NewDevice::ALL.contains(&NewDevice::Monitor));
+        assert_eq!(NewDevice::Monitor.category(), DeviceCategory::Processor);
+        assert_eq!(NewDevice::Monitor.category().name(), "Processors");
+        assert_eq!(NewDevice::Monitor.name(), "Monitor");
+    }
+
+    #[test]
+    fn every_track_kind_accepts_monitors_several_to_a_chain_in_category_order() {
+        let mut project = project();
+        let mut id = 100;
+        let ids: Vec<_> = project
+            .tracks
+            .iter()
+            .chain(&project.outputs)
+            .chain([&project.main])
+            .map(|t| t.id)
+            .collect();
+        for track in ids {
+            for _ in 0..2 {
+                id += 1;
+                let device = NewDevice::Monitor.build(DeviceId(id));
+                project.track_mut(track).unwrap().devices.push(device);
+            }
+        }
+        project.validate().unwrap();
+        assert!(project.has_monitor());
+        // A Target on a Track sorts ahead of the Monitors, and a Monitor ahead of it is refused.
+        let track = project.track_mut(TrackId(3)).unwrap();
+        track
+            .devices
+            .insert(0, NewDevice::Monitor.build(DeviceId(900)));
+        track.devices.push(NewDevice::Target.build(DeviceId(901)));
+        assert!(project.validate().is_err());
+    }
+
+    #[test]
+    fn has_monitor_follows_the_chain() {
+        let mut project = project();
+        assert!(!project.has_monitor());
+        project
+            .main
+            .devices
+            .push(NewDevice::Monitor.build(DeviceId(1)));
+        assert!(project.has_monitor());
+        project.main.devices.clear();
+        assert!(!project.has_monitor());
+    }
+
+    #[test]
+    fn scope_by_track_kind() {
+        let project = project();
+        let main = project.main.id;
+        assert_eq!(
+            project.monitor_scope(TrackId(1)),
+            Some(SentScope::Tracks(vec![TrackId(1)]))
+        );
+        assert_eq!(
+            project.monitor_scope(TrackId(10)),
+            Some(SentScope::Tracks(vec![TrackId(1), TrackId(2)]))
+        );
+        assert_eq!(
+            project.monitor_scope(TrackId(1001)),
+            Some(SentScope::Output(TrackId(1001)))
+        );
+        assert_eq!(project.monitor_scope(main), Some(SentScope::All));
+        assert_eq!(project.monitor_scope(TrackId(999)), None);
+    }
+
+    #[test]
+    fn a_group_scope_reaches_every_depth_and_skips_outsiders() {
+        let mut project = project();
+        // Group 11 inside group 10, holding track 2.
+        project.insert_group(Track::new_group(TrackId(11), "inner", 0), &[TrackId(2)]);
+        project.track_mut(TrackId(11)).unwrap().group = Some(TrackId(10));
+        project.validate().unwrap();
+        let SentScope::Tracks(mut below) = project.monitor_scope(TrackId(10)).unwrap() else {
+            panic!("a group asks for tracks");
+        };
+        below.sort_by_key(|t| t.0);
+        assert_eq!(below, [TrackId(1), TrackId(2)]);
+        assert!(!below.contains(&TrackId(3)));
+    }
+
+    #[test]
+    fn trackless_messages_reach_outputs_and_main_only() {
+        let project = project();
+        let out = TrackId(1001);
+        for (track, expected) in [
+            (TrackId(1), false),
+            (TrackId(10), false),
+            (out, true),
+            (project.main.id, true),
+        ] {
+            let scope = project.monitor_scope(track).unwrap();
+            assert_eq!(scope.admits(out, None), expected, "{track:?}");
+        }
+        // An output other than the one watched is not admitted either.
+        assert!(
+            !project
+                .monitor_scope(out)
+                .unwrap()
+                .admits(TrackId(1002), None)
+        );
+    }
+
+    #[test]
+    fn monitor_lookup_names_the_scope_and_settings_of_a_monitor_only() {
+        let mut project = project();
+        let mut monitor = NewDevice::Monitor.build(DeviceId(1));
+        monitor.kind = DeviceKind::Monitor(MonitorDevice {
+            view: MonitorView::Log,
+            filter: "/a".into(),
+            paused: false,
+        });
+        project.tracks[2].devices.push(monitor);
+        project.tracks[2]
+            .devices
+            .insert(0, NewDevice::Target.build(DeviceId(2)));
+        let (scope, settings) = project.monitor(DeviceId(1)).unwrap();
+        assert_eq!(scope, SentScope::Tracks(vec![project.tracks[2].id]));
+        assert_eq!(settings.view, MonitorView::Log);
+        assert!(settings.admits("/a/b") && !settings.admits("/b"));
+        assert!(
+            project.monitor(DeviceId(2)).is_none(),
+            "a Target is not a Monitor"
+        );
+        assert!(project.monitor(DeviceId(9)).is_none());
+        assert!(
+            MonitorDevice::default().admits("/anything"),
+            "empty admits all"
+        );
+    }
 }

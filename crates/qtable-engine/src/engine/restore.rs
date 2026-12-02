@@ -11,7 +11,7 @@
 //!    change and overrides any envelope that drives it, as a hand edit does.
 use super::*;
 use crate::history::Step;
-use crate::model::{FieldRef, FieldView, RemoteMapping, describe_control};
+use crate::model::{FieldInfo, FieldRef, RemoteMapping, describe_control};
 
 #[derive(Clone, Copy)]
 pub(super) enum Direction {
@@ -81,10 +81,9 @@ impl Engine {
             self.send(scheduler::SchedulerCommand::UpdateProject(kept))?;
         }
         if !moved.is_empty() {
-            self.send(scheduler::SchedulerCommand::UpdateParameters(ValueEdit {
-                project: restored.clone(),
-                fields: moved,
-            }))?;
+            self.send(scheduler::SchedulerCommand::UpdateParameters(
+                ValueEdit::new(restored.clone(), moved),
+            ))?;
         }
         Ok(())
     }
@@ -203,7 +202,7 @@ fn keep_current_values(current: &Project, restored: &Project) -> (Project, Vec<F
 }
 
 /// Everything about an argument except its stored value.
-fn same_definition(a: &FieldView<'_>, b: &FieldView<'_>) -> bool {
+fn same_definition(a: &FieldInfo<'_>, b: &FieldInfo<'_>) -> bool {
     a.spec == b.spec
         && a.value_type == b.value_type
         && a.control == b.control
@@ -216,8 +215,8 @@ mod tests {
     use super::*;
     use crate::model::{ControlRef, MappingId, MidiMessage, MidiSource, Source, Track, TrackId};
 
-    fn volume() -> ControlRef {
-        ControlRef::Argument(FieldRef::volume(TrackId(1)))
+    fn level() -> ControlRef {
+        ControlRef::Argument(FieldRef::probe_level(TrackId(1)))
     }
 
     fn row(id: u64, number: u8) -> RemoteMapping {
@@ -225,7 +224,7 @@ mod tests {
             channel: 1,
             message: MidiMessage::Cc(number),
         });
-        RemoteMapping::new(MappingId(id), source, volume(), 0.0, 1.0)
+        RemoteMapping::new(MappingId(id), source, level(), 0.0, 1.0)
     }
 
     fn scene() -> crate::model::Scene {
@@ -238,7 +237,7 @@ mod tests {
 
     fn set() -> Project {
         Project {
-            tracks: vec![Track::new(TrackId(1), "T1", 1)],
+            tracks: vec![Track::new(TrackId(1), "T1", 1).with_probe()],
             scenes: vec![scene()],
             ..Project::default()
         }

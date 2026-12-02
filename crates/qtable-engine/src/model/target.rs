@@ -1,9 +1,10 @@
 //! Receiver event and parameter definitions, with stable device-local keys.
 use super::*;
 mod convert;
+mod host;
 mod lookup;
 
-pub use convert::signature_text;
+pub use convert::{Conversion, Wire, signature_text};
 pub use field::{Control, EnumOption, FieldDef, FieldKey, FieldType};
 mod field;
 
@@ -126,6 +127,16 @@ impl TargetDevice {
 
     pub fn parameter_mut(&mut self, key: &ParameterKey) -> Option<&mut ParameterDef> {
         self.parameters.iter_mut().find(|p| p.key.0 == key.0)
+    }
+
+    /// The argument list of the event or parameter an entry key names, and whether it is a
+    /// parameter's. Events and parameters share one key space, so the key names at most one.
+    pub fn entry_fields_mut(&mut self, key: &EntryKey) -> Option<(&mut Vec<FieldDef>, bool)> {
+        if let Some(event) = self.events.iter_mut().find(|e| &e.key == key) {
+            return Some((&mut event.fields, false));
+        }
+        let parameter = self.parameters.iter_mut().find(|p| &p.key == key)?;
+        Some((&mut parameter.fields, true))
     }
 
     /// Last path part, normalized into a key unique across both entry lists.

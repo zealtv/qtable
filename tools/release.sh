@@ -79,6 +79,9 @@ no_dev_hooks() {
     if printf '%s\n' "$features" | grep -F 'feature "dev-hooks"' >/dev/null; then
         die "this build enables the engine's dev-hooks feature; a release build must not"
     fi
+    if printf '%s\n' "$features" | grep -F 'feature "test-kinds"' >/dev/null; then
+        die "this build enables the engine's test-kinds feature; a release build must not"
+    fi
 }
 
 # check_shared_tag: the release tool vouches for $tag.

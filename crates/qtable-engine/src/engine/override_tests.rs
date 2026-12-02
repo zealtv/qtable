@@ -7,27 +7,27 @@ use crate::scheduler::{AutomationState, SchedulerCommand};
 use qtable_test_support::TestReceiver;
 use rosc::OscType;
 
-fn volume_argument() -> ArgumentRef {
-    ArgumentRef::volume()
+fn level_argument() -> ArgumentRef {
+    ArgumentRef::probe_level(TrackId(1))
 }
 
-fn volume_field() -> FieldRef {
-    volume_argument().on(TrackId(1))
+fn level_field() -> FieldRef {
+    level_argument().on(TrackId(1))
 }
 
 /// One looping 16-beat clip with a 0..1 Volume ramp; Volume sends `10 + 10 * value`.
 fn project(receiver: &TestReceiver) -> Project {
-    let mut track = Track::new(TrackId(1), "Automated", 1);
+    let mut track = Track::new(TrackId(1), "Automated", 1).with_probe();
+    track.set_probe_on(true);
     track.route = Route::single(TrackId(2));
-    let volume = &mut track.mixer_device.volume.output;
-    volume.enabled = true;
-    volume.address = "/volume".into();
-    volume.send_mode = SendMode::OnRelease;
-    volume.mapping = Mapping::new([0.0, 1.0], [10.0, 20.0], 1.0, 0.0).unwrap();
+    let level_output = &mut track.probe_mut().level_output;
+    level_output.address = "/level".into();
+    level_output.send_mode = SendMode::OnRelease;
+    level_output.mapping = Mapping::new([0.0, 1.0], [10.0, 20.0], 1.0, 0.0).unwrap();
     let mut clip = Clip::new(ClipId(1), "Ramp", BeatTime(16 * 960), LIVE_CLIP_PALETTE[0]).unwrap();
     clip.lanes.push(Lane::Envelope(AutomationEnvelope {
         region: None,
-        target: volume_argument(),
+        target: level_argument(),
         points: vec![
             Breakpoint {
                 time: BeatTime(0),
@@ -64,7 +64,7 @@ fn automation(engine: &Engine) -> Option<(f64, AutomationState)> {
         .snapshot()
         .automation
         .iter()
-        .find(|v| v.field == volume_field())
+        .find(|v| v.field == level_field())
         .map(|v| (v.value, v.state))
 }
 
@@ -77,10 +77,10 @@ fn wait_for_state(engine: &Engine, wanted: AutomationState) {
 }
 
 /// Every `/volume` value received until `quiet` passes without one.
-fn volumes(receiver: &TestReceiver, quiet: Duration) -> Vec<f32> {
+fn levels(receiver: &TestReceiver, quiet: Duration) -> Vec<f32> {
     let mut seen = Vec::new();
     while let Ok(batch) = receiver.wait_for_messages(1, quiet) {
-        if batch[0].1.addr == "/volume"
+        if batch[0].1.addr == "/level"
             && let [OscType::Float(v)] = batch[0].1.args.as_slice()
         {
             seen.push(*v);
@@ -101,7 +101,7 @@ fn a_full_update_keeps_the_old_override_value_so_restores_send_changed_values_se
         .unwrap();
     wait_for_state(&engine, AutomationState::Following);
     // Override by hand: the stored value becomes 0.5 and the envelope steps aside.
-    let field = volume_field();
+    let field = level_field();
     engine
         .execute(Command::Edit(ProjectEdit::SetParameter {
             target: field.parameter.clone(),
@@ -109,7 +109,7 @@ fn a_full_update_keeps_the_old_override_value_so_restores_send_changed_values_se
         }))
         .unwrap();
     wait_for_state(&engine, AutomationState::Overridden);
-    let overridden = volumes(&receiver, Duration::from_millis(150));
+    let overridden = levels(&receiver, Duration::from_millis(150));
     assert_eq!(overridden.last(), Some(&15.0), "{overridden:?}");
     // A full update whose only difference is the stored value, as an undo would send.
     let mut restored = engine.project.clone();
@@ -123,7 +123,7 @@ fn a_full_update_keeps_the_old_override_value_so_restores_send_changed_values_se
     engine.project = restored;
     std::thread::sleep(Duration::from_millis(100));
     let published = automation(&engine);
-    let sent = volumes(&receiver, Duration::from_millis(150));
+    let sent = levels(&receiver, Duration::from_millis(150));
     println!("FIRST ACTION: published {published:?}, packets after the full update {sent:?}");
     // What `automation::sync` does: it carries the old override value (0.5, wire 15) across a
     // changed stored value, so the engine would show 0.25 while the receiver kept 15.

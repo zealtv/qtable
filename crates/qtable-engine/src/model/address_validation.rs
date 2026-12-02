@@ -1,4 +1,4 @@
-//! Literal OSC path validation shared by paths, lanes and volume controllers.
+//! Literal OSC path validation shared by paths and lanes.
 use super::{ModelError, ModelResult, require};
 
 /// Validate one OSC method/container name (not a slash-separated path).

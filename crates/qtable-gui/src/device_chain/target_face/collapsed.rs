@@ -14,7 +14,7 @@ use iced::{Element, Length, Task};
 use qtable_engine::edit::{ProjectEdit, TargetEdit};
 use qtable_engine::model::{
     Control as Kind, ControlRef, Device, DeviceId, DeviceRef, EntryKey, EventRef, FieldDef,
-    FieldRef, FieldType, FieldView, ParameterKey, ParameterRef, TargetDevice,
+    FieldRef, FieldType, ParameterKey, ParameterRef, TargetDevice,
 };
 
 /// Room for cells below the headings.
@@ -76,9 +76,7 @@ pub(crate) fn held(app: &App, key: &FaceField) -> Option<f64> {
 
 /// The face control a held Target argument belongs to.
 fn face_key(app: &App, field: &FieldRef) -> Option<FaceField> {
-    let DeviceRef::Chain(device) = field.parameter.device else {
-        return None;
-    };
+    let DeviceRef::Chain(device) = field.parameter.device;
     (app.project().device(device)?.0.id == field.parameter.track).then(|| FaceField {
         device,
         entry: EntryKey(field.parameter.key.0.clone()),
@@ -172,16 +170,7 @@ pub(super) fn value(app: &mut App, key: FaceField, value: f64, release: bool) {
 }
 
 fn argument(field: &FieldDef, value: f64) -> qtable_engine::model::OscArgument {
-    FieldView {
-        key: std::borrow::Cow::Borrowed(&field.key),
-        spec: std::borrow::Cow::Owned(field.spec()),
-        value,
-        value_type: field.value_type,
-        control: field.control,
-        options: &field.options,
-        threshold: 0.0,
-    }
-    .argument()
+    field.argument_at(value)
 }
 
 /// Query after a mouse release has reached the text input. Match the captured draft and
@@ -432,6 +421,16 @@ fn span(sizes: &[f32], columns: &[std::ops::Range<usize>]) -> f32 {
         + (count - 1.0) * detail::CONTROL_GAP
 }
 
+/// How many columns of cells the face lays out, Events and Parameters together; none for an
+/// empty face. The status bar's device thumbnail draws that many.
+pub(in crate::device_chain) fn column_count(target: &TargetDevice) -> usize {
+    let sizes = heights(target);
+    sections(target, &sizes)
+        .iter()
+        .map(|(_, columns)| columns.len())
+        .sum()
+}
+
 pub(in crate::device_chain) fn width(target: &TargetDevice) -> f32 {
     let sizes = heights(target);
     let sections = sections(target, &sizes);
@@ -600,7 +599,7 @@ pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Elem
                     device.expanded && super::selected(app, device.id).as_ref() == Some(key);
                 let block = device_layout::cell_with(
                     app.theme,
-                    device_layout::Title::Element(strip.into()),
+                    strip.into(),
                     detail::DEVICE_CELL_WIDTH,
                     Length::Shrink,
                     (!fields.is_empty()).then(|| body.into()),

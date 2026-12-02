@@ -1,4 +1,4 @@
-//! The four rows under the grid: Output, Path, Mixer and Throughput. Every column (track, group, output, Main) gets a cell in each open
+//! The five rows under the grid: Output, Path, Mixer, Track Delay and Throughput. Every column (track, group, output, Main) gets a cell in each open
 //! row at the same height, so the rows line up; a kind that lacks a row's content draws nothing.
 use super::layout::ColumnKey;
 use super::{CELL_H, FOOTER_H, GAP, HEADER_H, Layout};
@@ -22,17 +22,21 @@ pub(crate) enum Row {
     Path,
     /// Activator, solo and meter.
     Mixer,
+    /// Track Delay in milliseconds (Live's Track Options section, without Keep Latency); an
+    /// output's is its receiver's latency.
+    TrackDelay,
     /// Destination load meter and messages/s.
     Throughput,
 }
 
 impl Row {
     /// Content heights are qtable choices tuned against screenshots of Live 12.
-    const fn content_height(self) -> f32 {
+    pub(crate) const fn content_height(self) -> f32 {
         match self {
             Self::Output => 56.0,
             Self::Path => 40.0,
             Self::Mixer => 104.0,
+            Self::TrackDelay => 40.0,
             Self::Throughput => crate::throughput::STRIP_HEIGHT,
         }
     }
@@ -56,8 +60,9 @@ pub(crate) const LEAST_SLOT_ROWS: usize = 3;
 
 /// The order a short window hides sections, first to last. Live hides I/O, then Sends, and never
 /// the Mixer. Output and Path stand for I/O (routing and addressing) and Throughput for the
-/// lower-priority readout; Mixer is not listed, so it always stays.
-const HIDE_ORDER: [Row; 3] = [Row::Output, Row::Path, Row::Throughput];
+/// lower-priority readout; Mixer is not listed, so it always stays. Track Delay goes first: a
+/// delay is set once and rarely read while performing.
+const HIDE_ORDER: [Row; 4] = [Row::TrackDelay, Row::Output, Row::Path, Row::Throughput];
 
 /// The checked `rows` that fit a grid `height` tall: the track header row, the status row and
 /// `PREFERRED_SLOT_ROWS` slot rows (fewer when the set has fewer scenes) come first, then
@@ -139,17 +144,30 @@ mod tests {
 
     #[test]
     fn rows_total_their_heights_and_include_the_rule() {
-        let all = [Row::Output, Row::Path, Row::Mixer, Row::Throughput];
+        let all = [
+            Row::Output,
+            Row::Path,
+            Row::Mixer,
+            Row::TrackDelay,
+            Row::Throughput,
+        ];
         assert_eq!(
             rows_height(&all),
             all.iter().map(|r| r.height()).sum::<f32>()
         );
         assert_eq!(rows_height(&[]), 0.0);
         assert_eq!(Row::Output.height(), 58.0);
-        assert_eq!(rows_height(&all), 230.0);
+        assert_eq!(Row::TrackDelay.height(), 42.0);
+        assert_eq!(rows_height(&all), 272.0);
     }
 
-    const ALL: [Row; 4] = [Row::Output, Row::Path, Row::Mixer, Row::Throughput];
+    const ALL: [Row; 5] = [
+        Row::Output,
+        Row::Path,
+        Row::Mixer,
+        Row::TrackDelay,
+        Row::Throughput,
+    ];
     const SCENES: usize = 8;
 
     fn needs(rows: &[Row]) -> f32 {
@@ -163,10 +181,12 @@ mod tests {
     }
 
     #[test]
-    fn sections_hide_output_then_path_then_throughput_and_the_mixer_stays() {
+    fn sections_hide_track_delay_then_output_then_path_then_throughput_and_the_mixer_stays() {
+        let no_delay = [Row::Output, Row::Path, Row::Mixer, Row::Throughput];
+        assert_eq!(fitting(&ALL, needs(&ALL) - 1.0, SCENES, HEADER_H), no_delay);
         let no_output = [Row::Path, Row::Mixer, Row::Throughput];
         assert_eq!(
-            fitting(&ALL, needs(&ALL) - 1.0, SCENES, HEADER_H),
+            fitting(&ALL, needs(&no_delay) - 1.0, SCENES, HEADER_H),
             no_output
         );
         let no_path = [Row::Mixer, Row::Throughput];
@@ -205,7 +225,11 @@ mod tests {
         // Two scenes need two rows, so a height that fits only those keeps every section.
         let height = HEADER_H + 2.0 * (CELL_H + GAP) + FOOTER_H + rows_height(&ALL);
         assert_eq!(fitting(&ALL, height, 2, HEADER_H), ALL);
-        assert_eq!(fitting(&ALL, height, SCENES, HEADER_H).len(), 3);
+        // Eight scenes want four slot rows, so the same height loses Track Delay, the first to go.
+        assert_eq!(
+            fitting(&ALL, height, SCENES, HEADER_H),
+            [Row::Output, Row::Path, Row::Mixer, Row::Throughput]
+        );
     }
 
     #[test]

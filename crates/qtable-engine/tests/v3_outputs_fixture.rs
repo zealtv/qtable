@@ -174,6 +174,6 @@ fn outputs_become_output_tracks_that_save_without_empty_fields() {
     file::save(&path, &p).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     std::fs::remove_file(path).unwrap();
-    assert!(text.contains("version: 12") && text.contains("kind: Output"));
+    assert!(text.contains("version: 15") && text.contains("kind: Output"));
     assert!(!text.contains("latency_ms") && !text.contains("short_tag"));
 }

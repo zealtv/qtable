@@ -206,6 +206,44 @@ pub struct Planner {
     pub(super) scene_voices: Vec<u64>,
     pub(super) scene_queued: Option<super::follow_choice::QueuedFollow>,
     pub(super) scene_timer: Option<(SceneId, BeatTime)>,
+    /// Late-send drops not yet handed to the meters, by `(track, output)`. `LateSends` fills it
+    /// as it skips and discards; the worker drains it after each, so it stays short.
+    pub(super) late_drops: Vec<LateDrop>,
+}
+
+/// `count` sends of `track` to `output` dropped as too late.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct LateDrop {
+    pub track: TrackId,
+    pub output: TrackId,
+    pub count: u64,
+}
+
+impl Planner {
+    /// Take the late drops noted so far, leaving the list empty with its room kept: the next
+    /// burst of drops allocates nothing on the scheduler thread.
+    pub(super) fn drain_late_drops(&mut self) -> std::vec::Drain<'_, LateDrop> {
+        self.late_drops.drain(..)
+    }
+
+    /// Note `count` late drops of `track` to `output`, adding to an entry already waiting.
+    pub(super) fn note_late_drop(&mut self, track: TrackId, output: TrackId, count: u64) {
+        if count == 0 {
+            return;
+        }
+        match self
+            .late_drops
+            .iter_mut()
+            .find(|d| d.track == track && d.output == output)
+        {
+            Some(drop) => drop.count = drop.count.saturating_add(count),
+            None => self.late_drops.push(LateDrop {
+                track,
+                output,
+                count,
+            }),
+        }
+    }
 }
 
 impl Planner {
@@ -229,6 +267,7 @@ impl Planner {
             last_triggered_scene: None,
             scene_voices: Vec::new(),
             scene_timer: None,
+            late_drops: Vec::new(),
             scene_queued: None,
         })
     }

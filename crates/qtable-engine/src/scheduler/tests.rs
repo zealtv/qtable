@@ -27,7 +27,7 @@ pub(super) fn project(delay: f64, looping: bool) -> Project {
     track.slots[0].clip = Some(clip);
     track.slots[1].clip = Some(second);
     Project {
-        tracks: vec![track],
+        tracks: vec![track.with_probe()],
         scenes: (1..=2)
             .map(|i| Scene {
                 id: SceneId(i),
@@ -46,7 +46,11 @@ pub(super) fn copy_track(track: &Track, id: TrackId) -> Track {
     let mut copy = track.clone();
     copy.id = id;
     for device in &mut copy.devices {
-        device.id = DeviceId(device.id.0 + 100 * id.0);
+        device.id = if matches!(device.kind, DeviceKind::Probe(_)) {
+            probe_id(id)
+        } else {
+            DeviceId(device.id.0 + 100 * id.0)
+        };
     }
     for clip in copy.slots.iter_mut().filter_map(|s| s.clip.as_mut()) {
         for lane in clip.lanes.iter_mut().filter_map(Lane::event_mut) {

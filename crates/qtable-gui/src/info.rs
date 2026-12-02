@@ -68,7 +68,6 @@ impl EntryRef {
                 device: DeviceRef::Chain(device),
                 ..
             }) => Some(*device),
-            Self::Parameter(_) => None,
             Self::Event { event, .. } => Some(event.device),
         }
     }
@@ -91,8 +90,6 @@ impl EntryRef {
 pub(crate) enum Subject {
     /// A track's own Path.
     Path(TrackId),
-    /// A track's Volume Path.
-    Volume(TrackId),
     /// A clip lane, by the clip's track and scene and the lane's event, so a hover that
     /// outlives a change to the lane list resolves to nothing rather than to another lane.
     /// Only a capture builds one without a pointer (`dev-hooks`).
@@ -240,15 +237,6 @@ fn path_subject(
                 false,
             ))
         }
-        Subject::Volume(track) => Some((
-            *track,
-            PathLevel::Under,
-            piece(
-                "Volume",
-                &project.track(*track)?.mixer_device.volume.output.address,
-            ),
-            false,
-        )),
         Subject::Lane {
             track,
             scene,

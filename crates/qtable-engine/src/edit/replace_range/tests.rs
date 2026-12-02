@@ -2,7 +2,7 @@ use super::*;
 use crate::edit::{LaneEdit, ProjectEdit, apply as edit};
 
 fn target() -> ArgumentRef {
-    ArgumentRef::volume()
+    ArgumentRef::probe_level(TrackId(1))
 }
 
 fn point(time: u64, value: f64) -> Breakpoint {
@@ -28,7 +28,7 @@ fn setup() -> (Project, EventRef, EventRef) {
         name: "S".into(),
         follow_actions: Default::default(),
     });
-    p.tracks.push(Track::new(TrackId(1), "T", 1));
+    p.tracks.push(Track::new(TrackId(1), "T", 1).with_probe());
     let a = p
         .ensure_event(
             TrackId(1),

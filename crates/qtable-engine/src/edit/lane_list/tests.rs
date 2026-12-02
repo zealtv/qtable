@@ -64,6 +64,13 @@ fn setup() -> Project {
         fields: vec![FieldDef::new(FieldKey("f1".into()), FieldType::Float, true)],
         send_mode: SendMode::Continuous,
     });
+    t.parameters.push(ParameterDef {
+        key: EntryKey("gain".into()),
+        name: "Gain".into(),
+        path: OscAddress::Relative("/gain".into()),
+        fields: vec![FieldDef::new(FieldKey("f1".into()), FieldType::Float, true)],
+        send_mode: SendMode::Continuous,
+    });
     let env = |device, parameter: &str, field: &str| {
         Lane::Envelope(AutomationEnvelope {
             region: None,
@@ -88,7 +95,7 @@ fn setup() -> Project {
         Lane::Events(EventLane {
             definition: hits[0].definition.clone(),
         }),
-        env(DeviceRef::Mixer, "volume", "value"),
+        env(DeviceRef::Chain(device_id), "gain", "f1"),
         Lane::Events(EventLane {
             definition: hits[1].definition.clone(),
         }),
@@ -281,11 +288,11 @@ fn another_clip_on_same_track_receives_order_hits_and_points_without_adoption() 
 }
 
 #[test]
-fn cross_track_paste_adopts_both_definitions_and_keeps_mixer_local() {
+fn cross_track_paste_adopts_event_and_parameter_definitions() {
     let mut p = setup();
     let edit = copy(&p, &[0, 1, 2, 3], 0);
     let report = run(&mut p, 2, 0, edit).unwrap();
-    assert_eq!(report.adopted_lanes, 3);
+    assert_eq!(report.adopted_lanes, 4);
     let dest = clip(&p, 2, 0);
     assert_eq!(dest.lanes.len(), 4);
     assert_eq!(dest.events.len(), 3);
@@ -296,9 +303,15 @@ fn cross_track_paste_adopts_both_definitions_and_keeps_mixer_local() {
         assert_ne!(definition.device, p.tracks[0].devices[0].id);
         assert!(track.event_def(definition).is_some());
     }
-    assert_eq!(dest.lanes[1], clip(&p, 1, 0).lanes[1]);
+    for i in [1, 3] {
+        let env = dest.lanes[i].envelope().unwrap();
+        assert!(track.argument_spec(&env.target).is_some());
+        assert_ne!(
+            env.target.device,
+            clip(&p, 1, 0).lanes[i].envelope().unwrap().target.device
+        );
+    }
     let env = dest.lanes[3].envelope().unwrap();
-    assert!(track.argument_spec(&env.target).is_some());
     assert_eq!(
         env.points,
         clip(&p, 1, 0).lanes[3].envelope().unwrap().points
@@ -313,7 +326,7 @@ fn cross_track_paste_adopts_both_definitions_and_keeps_mixer_local() {
             report.removed_lanes,
             report.removed_points
         ),
-        (3, 4, 6)
+        (4, 4, 6)
     );
     assert_eq!(clip(&p, 2, 0).events.len(), 3);
     assert_eq!(report.removed_hits, 3);
@@ -410,7 +423,7 @@ fn format_nine_saves_and_reloads_reordered_removed_and_pasted_lanes() {
         std::env::temp_dir().join(format!("qtable-lane-traits-{}.qtable", std::process::id()));
     crate::file::save(&path, &p).unwrap();
     let source = std::fs::read_to_string(&path).unwrap();
-    assert!(source.contains("version: 12"));
+    assert!(source.contains("version: 15"));
     let loaded = crate::file::load(&path).unwrap();
     std::fs::remove_file(path).unwrap();
     assert_eq!(loaded, p);
@@ -517,7 +530,7 @@ fn adopted_lanes_that_converge_use_the_same_resolution_as_clip_paste() {
             report.removed_points,
             report.adopted_lanes
         ),
-        (2, 3, 4)
+        (2, 3, 5)
     );
     assert_eq!(clip(&p, 2, 0).lanes.len(), 3);
     assert_eq!(clip(&p, 2, 0).events.len(), 2);

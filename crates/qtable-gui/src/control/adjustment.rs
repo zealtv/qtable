@@ -228,7 +228,7 @@ mod tests {
         let spec = ParameterSpec {
             min: -50.0,
             max: 150.0,
-            ..qtable_engine::model::VOLUME
+            ..qtable_engine::model::STREAM_RATE
         };
         assert_eq!(Nudge::from_spec(&spec).next(0.0, true, false), 2.0);
         assert_eq!(

@@ -65,7 +65,7 @@ pub(super) fn project() -> Project {
         ],
         tracks: vec![
             first,
-            Track::new(TrackId(2), "Pad", 2),
+            Track::new(TrackId(2), "Pad", 2).with_probe(),
             Track::new_group(TrackId(3), "Group", 2),
         ],
         outputs: vec![Track::new_output(TrackId(9), "Out", "localhost", 9000)],
@@ -143,12 +143,12 @@ fn a_parameter_with_several_arguments_names_each_after_parameter_and_argument() 
 }
 
 #[test]
-fn mixer_volume_describes_as_a_unit_float() {
+fn a_probe_level_describes_as_a_unit_float() {
     let project = project();
-    let volume = ControlRef::Argument(FieldRef::volume(TrackId(2)));
-    let described = describe_control(&project, &volume).unwrap();
-    assert_eq!(described.label, "Volume");
-    assert_eq!(described.path, "Pad / Mixer");
+    let level = ControlRef::Argument(FieldRef::probe_level(TrackId(2)));
+    let described = describe_control(&project, &level).unwrap();
+    assert_eq!(described.label, "Level");
+    assert_eq!(described.path, "Pad / Probe");
     assert_eq!(described.range, Some([0.0, 1.0]));
     assert_eq!(described.value, Some(1.0));
 }
@@ -476,7 +476,7 @@ fn a_clip_slot_follows_its_scene_when_a_scene_is_inserted() {
 fn every_kind_of_control_round_trips_through_its_canonical_address() {
     let mut controls = vec![
         field("cutoff", "f1"),
-        ControlRef::Argument(FieldRef::volume(TrackId(2))),
+        ControlRef::Argument(FieldRef::probe_level(TrackId(2))),
         event(),
         event_argument("flag"),
         ControlRef::ClipSlot {
@@ -525,7 +525,7 @@ fn label_free_facts_match_display_descriptors_for_each_control_kind() {
         event_argument("flag"),
         event_argument("pick"),
         event_argument("words"),
-        ControlRef::Argument(FieldRef::volume(TrackId(2))),
+        ControlRef::Argument(FieldRef::probe_level(TrackId(2))),
         ControlRef::ClipSlot {
             track: TrackId(2),
             scene: SceneId(11),
@@ -560,8 +560,8 @@ fn canonical_addresses_match_the_design_leaves() {
         "/qtable/tracks/by-id/1/devices/by-id/5/parameters/cutoff/arguments/f1/value"
     );
     assert_eq!(
-        control_address(&ControlRef::Argument(FieldRef::volume(TrackId(2)))),
-        "/qtable/tracks/by-id/2/devices/mixer/parameters/volume/arguments/value/value"
+        control_address(&ControlRef::Argument(FieldRef::probe_level(TrackId(2)))),
+        "/qtable/tracks/by-id/2/devices/by-id/3000000/parameters/level/arguments/value/value"
     );
     assert_eq!(
         control_address(&event()),

@@ -120,11 +120,11 @@ fn app() -> App {
 
 fn delay_view(app: &App) -> Element<'_, Message> {
     let track = app.project().tracks[0].id;
-    super::delay_input(app, track, View::Track, SizeRole::Fill)
+    super::delay_input(app, track, View::Mixer, SizeRole::Strip)
 }
 
 fn latency_view(app: &App) -> Element<'_, Message> {
-    super::latency_input(app, &app.project().outputs[0], View::Track, SizeRole::Fill)
+    super::latency_input(app, &app.project().outputs[0], View::Mixer, SizeRole::Strip)
 }
 
 #[test]
@@ -173,4 +173,90 @@ fn an_output_latency_drag_is_one_step_and_one_undo_returns_the_start() {
     assert_eq!(steps(&mut app) - setup, 1, "the whole drag is one step");
     app.engine.execute(Command::Undo).unwrap();
     assert_eq!(latency(&app), start);
+}
+
+/// A set with a clip track, a group, an output and Main, the four kinds a strip can be.
+fn four_kinds() -> (App, [(TrackId, crate::drafts::DraftKey); 4]) {
+    use crate::drafts::{DraftKey, OutputField, TrackField};
+    let project = qtable_engine::file::load(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/loaded-invalid.ron"
+    ))
+    .unwrap();
+    let app = App::new(Engine::new(project).unwrap(), "120".into(), None);
+    let project = app.project();
+    let track = project.tracks.iter().find(|t| !t.is_group()).unwrap().id;
+    let group = project.group_tracks().next().unwrap().id;
+    let output = project.outputs[0].id;
+    let main = project.main.id;
+    let delay = |id| DraftKey::Track(id, TrackField::Delay);
+    let kinds = [
+        (track, delay(track)),
+        (group, delay(group)),
+        // An output's delay is its receiver's latency, and keeps its own draft.
+        (output, DraftKey::Output(output, OutputField::Latency)),
+        (main, delay(main)),
+    ];
+    (app, kinds)
+}
+
+#[test]
+fn every_strip_kind_has_a_track_delay_field_on_its_row_level_with_the_others() {
+    use crate::control_focus::{ControlId, test_registry};
+    use crate::drafts::DraftKey;
+    let (app, kinds) = four_kinds();
+    let cells = crate::strip_rows::cells(&app);
+    let mut fields = vec![];
+    for (id, key) in kinds {
+        let mut cell = cells(crate::grid::Row::TrackDelay, id);
+        let found = test_registry::rectangles_in::<_, DraftKey>(&mut cell, Size::new(104.0, 40.0));
+        let field = found
+            .iter()
+            .find(|(control, _)| *control == ControlId::field(View::Mixer, key))
+            .unwrap_or_else(|| panic!("{id:?} has no Track Delay field on its strip"))
+            .1;
+        assert_eq!(found.len(), 1, "{id:?}: the field is the row's one control");
+        assert!(
+            field.x >= 0.0 && field.x + field.width <= 104.0,
+            "{field:?}"
+        );
+        fields.push(field);
+    }
+    // Rows align across tracks, groups, outputs and Main.
+    for field in &fields {
+        assert_eq!(*field, fields[0]);
+    }
+}
+
+#[test]
+fn the_row_edits_an_output_latency_and_main_delay_through_the_strip_field_keys() {
+    let (mut app, kinds) = four_kinds();
+    let [(track, _), (group, _), (output, _), (main, _)] = kinds;
+    for (id, text) in [(track, "1.5"), (group, "-2"), (output, "7"), (main, "3")] {
+        let (changed, submitted) = if id == output {
+            (
+                crate::messages::OutputMessage::OutputLatencyChanged(id, text.into()),
+                crate::messages::OutputMessage::OutputLatencySubmitted(id, text.into()),
+            )
+        } else {
+            (
+                crate::messages::OutputMessage::TrackDelayChanged(id, text.into()),
+                crate::messages::OutputMessage::TrackDelaySubmitted(id, text.into()),
+            )
+        };
+        let _ = crate::update::update(&mut app, Message::Outputs(changed));
+        // The row shows the draft while it is typed.
+        let found = {
+            let cells = crate::strip_rows::cells(&app);
+            let mut cell = cells(crate::grid::Row::TrackDelay, id);
+            crate::control_focus::test_registry::controls::<_, crate::drafts::DraftKey>(&mut cell)
+        };
+        assert_eq!(found.len(), 1);
+        let _ = crate::update::update(&mut app, Message::Outputs(submitted));
+    }
+    let project = app.project();
+    assert_eq!(project.track(track).unwrap().delay_ms, 1.5);
+    assert_eq!(project.track(group).unwrap().delay_ms, -2.0);
+    assert_eq!(project.output(output).unwrap().delay_ms, 7.0);
+    assert_eq!(project.main.delay_ms, 3.0);
 }

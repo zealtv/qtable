@@ -6,7 +6,7 @@ use crate::model::{
 
 fn point(mode: SendMode) -> Project {
     let mut p = at_50_hz(project(mode, 0.0));
-    p.tracks[0].mixer_device.volume.output.enabled = false;
+    p.tracks[0].devices.clear();
     let fields = [0.1, 0.2, 10.0]
         .into_iter()
         .enumerate()
@@ -140,7 +140,7 @@ fn bundles_contain_whole_parameter_messages() {
 /// A one-argument parameter `/point` whose argument has `threshold` stored, whatever its control.
 fn one_argument(mut field: FieldDef, threshold: f64) -> Project {
     let mut p = at_50_hz(project(SendMode::Continuous, 0.0));
-    p.tracks[0].mixer_device.volume.output.enabled = false;
+    p.tracks[0].devices.clear();
     field.threshold = threshold;
     p.tracks[0].devices.push(Device {
         id: DeviceId(1),

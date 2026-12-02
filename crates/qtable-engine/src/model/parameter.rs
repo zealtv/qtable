@@ -1,13 +1,15 @@
 //! A described, adjustable value after Live's `DeviceParameter` (2026-10-12).
 //!
-//! This describes stored timing offsets and MixerDevice volume. Addresses, curves and automation attach
-//! later without changing these fields.
+//! This describes stored timing offsets and the parameters devices define. Addresses, curves and
+//! automation attach later without changing these fields.
 mod flow;
+mod host;
 mod identity;
 mod mapping;
 mod output;
 mod routing;
 pub use flow::parameter_value_flow;
+pub use host::*;
 pub use identity::*;
 pub use mapping::{Mapping, MappingError};
 pub use output::*;
@@ -68,8 +70,9 @@ pub const TRACK_DELAY: ParameterSpec = ParameterSpec {
     kind: ParameterKind::Continuous,
     unit: Unit::Milliseconds,
 };
+/// An output's latency, which its strip row calls Track Delay like every other column's.
 pub const OUTPUT_LATENCY: ParameterSpec = ParameterSpec {
-    name: std::borrow::Cow::Borrowed("Latency"),
+    name: std::borrow::Cow::Borrowed("Track Delay"),
     min: -MAX_TRACK_DELAY_MS,
     max: MAX_TRACK_DELAY_MS,
     default: 0.0,
@@ -83,12 +86,6 @@ pub const STREAM_RATE: ParameterSpec = ParameterSpec {
     default: 30.0,
     kind: ParameterKind::Continuous,
     unit: Unit::Hertz,
-};
-
-// Keep the former file invariant so existing sets retain their chosen rate.
-pub(crate) const STORED_STREAM_RATE: ParameterSpec = ParameterSpec {
-    max: 200.0,
-    ..STREAM_RATE
 };
 
 /// Float text with at least two decimal places. `None` preserves the native
@@ -245,6 +242,16 @@ impl Track {
 mod tests {
     use super::*;
 
+    /// A normalized 0 to 1 value with no unit: the shape of the spec the strip's Volume once had.
+    const UNIT: ParameterSpec = ParameterSpec {
+        name: std::borrow::Cow::Borrowed("Unit"),
+        min: 0.0,
+        max: 1.0,
+        default: 1.0,
+        kind: ParameterKind::Continuous,
+        unit: Unit::None,
+    };
+
     #[test]
     fn float_text_pads_without_losing_native_precision() {
         for (value, expected) in [
@@ -271,15 +278,15 @@ mod tests {
     }
 
     #[test]
-    fn fractional_parameters_and_volume_keep_extra_digits() {
+    fn fractional_parameters_and_normalized_values_keep_extra_digits() {
         let fractional = ParameterSpec {
             kind: ParameterKind::Quantised { step: 0.125 },
             ..TRACK_DELAY
         };
         assert_eq!(fractional.format(0.125), "0.125");
-        assert_eq!(VOLUME.format(0.1234), "0.1234");
-        assert_eq!(VOLUME.format(1.0), "1.00");
-        assert_eq!(VOLUME.format(0.73456789), "0.7346");
+        assert_eq!(UNIT.format(0.1234), "0.1234");
+        assert_eq!(UNIT.format(1.0), "1.00");
+        assert_eq!(UNIT.format(0.73456789), "0.7346");
         assert_eq!(fractional.format(0.12345678), "0.1235");
     }
 
@@ -321,7 +328,7 @@ mod tests {
 
     #[test]
     fn numeric_checks_share_parse_ranges_and_quantisation() {
-        for spec in [VOLUME, STREAM_RATE, TRACK_DELAY, STEPS, MODES] {
+        for spec in [UNIT, STREAM_RATE, TRACK_DELAY, STEPS, MODES] {
             for value in [spec.min, spec.default, spec.max] {
                 assert_eq!(spec.check(value).unwrap(), value);
             }
@@ -339,7 +346,7 @@ mod tests {
         assert_eq!(MODES.check(1.4).unwrap(), 1.0);
         assert_eq!(STEPS.check(4.4), STEPS.parse("4.4"));
         assert_eq!(STREAM_RATE.check(50.5).unwrap(), 50.5);
-        assert_eq!(VOLUME.check(0.73456789).unwrap(), 0.73456789);
+        assert_eq!(UNIT.check(0.73456789).unwrap(), 0.73456789);
         for value in [f64::NAN, f64::INFINITY, 201.0, 0.0] {
             assert_eq!(
                 STREAM_RATE.check(value),
@@ -365,6 +372,17 @@ mod tests {
             assert!(TRACK_DELAY.parse(input).is_err(), "{input}");
         }
         assert_eq!(TRACK_DELAY.parse("-1000").unwrap(), -1000.0);
+    }
+
+    #[test]
+    fn an_outputs_latency_names_itself_after_the_track_delay_row() {
+        for spec in [&OUTPUT_LATENCY, &TRACK_DELAY] {
+            assert_eq!(
+                spec.parse("abc").unwrap_err(),
+                "Enter a valid track delay in milliseconds"
+            );
+            assert!(spec.parse("1001").unwrap_err().contains("Track Delay"));
+        }
     }
 
     #[test]

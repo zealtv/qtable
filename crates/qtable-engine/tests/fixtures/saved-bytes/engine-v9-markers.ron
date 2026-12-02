@@ -1,6 +1,6 @@
 #![enable(implicit_some)]
 (
-    version: 12,
+    version: 15,
     project: (
         tempo: (120.0),
         time_signature: (
@@ -267,40 +267,6 @@
                                         key: ("cue"),
                                     ),
                                 )),
-                                Envelope((
-                                    target: (
-                                        device: Mixer,
-                                        parameter: "volume",
-                                        field: ("value"),
-                                    ),
-                                    points: [
-                                        (
-                                            time: 0.0,
-                                            value: 0.25,
-                                            curve: 0.5,
-                                        ),
-                                        (
-                                            time: 2.0,
-                                            value: 0.75,
-                                        ),
-                                        (
-                                            time: 2.0,
-                                            value: 0.5,
-                                            curve: -0.5,
-                                        ),
-                                        (
-                                            time: 4.0,
-                                            value: 1.0,
-                                        ),
-                                    ],
-                                    region: (
-                                        start: 0.125,
-                                        end: 0.625,
-                                        loop_start: 0.25,
-                                        loop_end: 0.5,
-                                        looping: false,
-                                    ),
-                                )),
                                 Events((
                                     definition: (
                                         device: (1),
@@ -451,20 +417,6 @@
             mixer: (
                 active: true,
                 solo: false,
-            ),
-            mixer_device: (
-                volume: 0.75,
-                volume_output: (
-                    enabled: false,
-                    send_mode: Continuous,
-                    address: "/volume",
-                    mapping: (
-                        input: (0.0, 1.0),
-                        output: (0.0, 1.0),
-                        exponent: 1.0,
-                        bias: 0.0,
-                    ),
-                ),
             ),
             slots: [],
             output: (

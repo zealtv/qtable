@@ -47,13 +47,13 @@ fn binding(control: ControlRef, min: f64, max: f64) -> RemoteMapping {
     )
 }
 
-fn volume() -> ControlRef {
-    ControlRef::Argument(FieldRef::volume(TrackId(1)))
+fn level() -> ControlRef {
+    ControlRef::Argument(FieldRef::probe_level(TrackId(1)))
 }
 
 fn project() -> Project {
     Project {
-        tracks: vec![Track::new(TrackId(1), "Test", 1)],
+        tracks: vec![Track::new(TrackId(1), "Test", 1).with_probe()],
         scenes: vec![Scene {
             id: SceneId(5),
             name: String::new(),
@@ -66,19 +66,19 @@ fn project() -> Project {
 #[test]
 fn ranges_invert_hold_and_relative_steps_clamp_before_reversal() {
     let project = project();
-    let descriptor = describe_value(&project, &volume()).unwrap();
+    let descriptor = describe_value(&project, &level()).unwrap();
     for (min, max, fraction, expected) in [
         (0.0, 1.0, 0.5, 0.5),
         (1.0, 0.0, 0.25, 0.75),
         (0.4, 0.4, 1.0, 0.4),
     ] {
-        let mapping = binding(volume(), min, max);
+        let mapping = binding(level(), min, max);
         assert_eq!(
             numeric(&mapping, &descriptor, Gesture::Absolute(fraction), 0.0),
             Some(expected)
         );
     }
-    let mapping = binding(volume(), 0.0, 1.0);
+    let mapping = binding(level(), 0.0, 1.0);
     let upper = numeric(&mapping, &descriptor, Gesture::Steps(50), 0.95).unwrap();
     assert_eq!(upper, 1.0);
     assert_eq!(
@@ -96,7 +96,7 @@ fn ranges_invert_hold_and_relative_steps_clamp_before_reversal() {
 #[test]
 fn note_toggles_continuous_endpoints_and_cycles_enums() {
     let project = project();
-    let mapping = binding(volume(), 0.2, 0.8);
+    let mapping = binding(level(), 0.2, 0.8);
     let descriptor = describe_value(&project, &mapping.control).unwrap();
     assert_eq!(
         numeric(&mapping, &descriptor, Gesture::Press, 0.2),
@@ -348,8 +348,8 @@ fn nested_group_stop_and_slot_mappings_keep_their_stable_group_scope_when_folded
 #[test]
 fn gate_levels_read_the_ends_and_a_trigger_ignores_a_stored_gate() {
     let project = project();
-    let descriptor = describe_value(&project, &volume()).unwrap();
-    let mut mapping = binding(volume(), 0.2, 0.8);
+    let descriptor = describe_value(&project, &level()).unwrap();
+    let mut mapping = binding(level(), 0.2, 0.8);
     mapping.mode = SourceMode::Gate;
     assert_eq!(
         numeric(&mapping, &descriptor, Gesture::Press, 0.5),
@@ -382,4 +382,54 @@ fn gate_levels_read_the_ends_and_a_trigger_ignores_a_stored_gate() {
         Some(Effect::Command(Command::LaunchScene { .. }, None))
     ));
     assert!(fire(Gesture::Release).is_none());
+}
+
+/// The test kind (`qtable-engine`'s `test-kinds`) lists its parameters through `ParameterHost`
+/// alone, so Map Mode can map both and the translation sets them like any argument.
+#[test]
+fn a_test_kinds_parameters_map_and_translate_through_the_seam_alone() {
+    use qtable_engine::model::{
+        Device, DeviceId, DeviceKind, DeviceRef, FieldKey, ParameterKey, ParameterRef, ProbeDevice,
+    };
+    let mut project = project();
+    project.tracks[0].devices.push(Device::new(
+        DeviceId(1),
+        DeviceKind::Probe(ProbeDevice::default()),
+    ));
+    let field = |key: &str| FieldRef {
+        parameter: ParameterRef {
+            track: TrackId(1),
+            device: DeviceRef::Chain(DeviceId(1)),
+            key: ParameterKey(key.into()),
+        },
+        field: FieldKey("value".into()),
+    };
+    for (key, max, fraction, expected) in [("level", 10.0, 0.25, 2.5), ("mode", 2.0, 1.0, 2.0)] {
+        let control = ControlRef::Argument(field(key));
+        let descriptor = describe_value(&project, &control).unwrap();
+        assert_eq!(descriptor.range, Some([0.0, max]), "{key}");
+        let mapping = binding(control, 0.0, max);
+        let effect = translate(
+            &project,
+            &mapping,
+            &descriptor,
+            Gesture::Absolute(fraction),
+            Some(0.0),
+            None,
+        );
+        let Some(Effect::Parameter(applied, value)) = effect else {
+            panic!("{key}: translated to something else");
+        };
+        assert_eq!((&applied, value), (&field(key), expected), "{key}");
+        // The effect lands in the Probe's own storage, through its `ParameterHost`.
+        qtable_engine::edit::apply(
+            &mut project,
+            qtable_engine::edit::ProjectEdit::SetParameter {
+                target: applied.parameter.clone(),
+                values: vec![(applied.field.clone(), value)],
+            },
+        )
+        .unwrap();
+        assert_eq!(project.field(&applied).unwrap().value, expected, "{key}");
+    }
 }

@@ -3,20 +3,16 @@ use super::*;
 
 impl Project {
     pub fn validate(&self) -> ModelResult {
-        self.validate_with(validate_address, STREAM_RATE)
+        self.validate_with(validate_address)
     }
 
-    /// Validate the previous file invariants, retaining newly invalid paths and stream rates
-    /// so clients can display and repair them one field at a time.
+    /// Validate the previous file invariants, retaining newly invalid paths so clients can
+    /// display and repair them one field at a time.
     pub(crate) fn validate_stored(&self) -> ModelResult {
-        self.validate_with(validate_stored_address, parameter::STORED_STREAM_RATE)
+        self.validate_with(validate_stored_address)
     }
 
-    fn validate_with(
-        &self,
-        address: fn(&str) -> ModelResult,
-        stream_rate: ParameterSpec,
-    ) -> ModelResult {
+    fn validate_with(&self, address: fn(&str) -> ModelResult) -> ModelResult {
         Tempo::new(self.tempo.bpm())?;
         TimeSignature::new(
             self.time_signature.numerator(),
@@ -49,21 +45,19 @@ impl Project {
         self.validate_main()?;
         for track in self.tracks.iter().chain(&self.outputs).chain([&self.main]) {
             track.path.validate_with(address)?;
-            track
-                .mixer_device
-                .validate_with(address, stream_rate.clone())?;
             track.validate_devices_with(address)?;
-            if track.capabilities().destination && track.mixer_device.volume.output.enabled {
-                require(
-                    self.effective_delay_ms(track.id).abs() <= MAX_TRACK_DELAY_MS,
-                    "combined mixer delay must be between -1000 and 1000 ms",
-                )?;
+            for (_, host) in track.hosts() {
+                for parameter in host.parameters() {
+                    parameter.output.validate_with(address)?;
+                }
             }
-            for output in self.volume_recipients(track.id) {
-                require(
-                    self.volume_delay_ms(track.id, output.id).abs() <= MAX_TRACK_DELAY_MS,
-                    "combined mixer delay must be between -1000 and 1000 ms",
-                )?;
+            for target in track.parameters() {
+                for output in self.parameter_recipients(&target) {
+                    require(
+                        self.parameter_delay_ms(&target, output.id).abs() <= MAX_TRACK_DELAY_MS,
+                        "combined parameter delay must be between -1000 and 1000 ms",
+                    )?;
+                }
             }
         }
         self.validate_groups()?;

@@ -165,24 +165,8 @@ fn definition_changes_clamp_and_threshold_at_the_old_midpoint() {
 }
 
 #[test]
-fn cross_track_copy_adopts_parameter_and_mixer_without_duplicate_definitions() {
+fn cross_track_copy_adopts_the_parameter_without_duplicate_definitions() {
     let (mut p, _) = setup();
-    let mixer = ArgumentRef::volume();
-    envelope(
-        &mut p,
-        EnvelopeEdit::Add {
-            target: mixer.clone(),
-        },
-    )
-    .unwrap();
-    envelope(
-        &mut p,
-        EnvelopeEdit::SetPoints {
-            target: mixer,
-            points: points(&[0.2, 0.8]),
-        },
-    )
-    .unwrap();
     let clip = p.tracks[0].slots[0].clip.clone().unwrap();
     let carried = Carried::from_clip(&p.tracks[0], &clip);
     for _ in 0..2 {
@@ -200,13 +184,12 @@ fn cross_track_copy_adopts_parameter_and_mixer_without_duplicate_definitions() {
     let dest = &p.tracks[1];
     assert_eq!(dest.targets().flat_map(|(_, t)| &t.parameters).count(), 1);
     let lanes = &dest.slots[0].clip.as_ref().unwrap().lanes;
-    assert_eq!(lanes.len(), 2);
+    assert_eq!(lanes.len(), 1);
     assert_ne!(
         lanes[0].envelope().unwrap().target.device,
         env(&p).target.device
     );
     assert_eq!(lanes[0].envelope().unwrap().points, env(&p).points);
-    assert_eq!(lanes[1].envelope().unwrap().target.device, DeviceRef::Mixer);
 }
 
 #[test]

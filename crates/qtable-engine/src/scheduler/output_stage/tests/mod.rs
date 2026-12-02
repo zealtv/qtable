@@ -3,23 +3,26 @@ mod bundle;
 mod deferral;
 mod fields;
 mod frames;
+mod meter;
 mod reporting;
 mod sent;
+mod tap;
 
 use super::*;
 use crate::model::{Route, SendMode};
 use crate::scheduler::parameter_controls::controls;
+use crate::source::Source;
 use rosc::{OscMessage, OscType};
 use std::net::UdpSocket;
 use std::sync::mpsc;
 use std::time::Duration;
 
 fn project(mode: SendMode, delay_ms: f64) -> Project {
-    let mut track = Track::new(TrackId(1), "Track", 0);
+    let mut track = Track::new(TrackId(1), "Track", 0).with_probe();
     track.route = Route::single(TrackId(2));
     track.delay_ms = delay_ms;
-    track.mixer_device.volume.output.enabled = true;
-    track.mixer_device.volume.output.send_mode = mode;
+    track.set_probe_on(true);
+    track.probe_mut().level_output.send_mode = mode;
     Project {
         tracks: vec![track],
         outputs: vec![Track::new_output(TrackId(2), "Out", "127.0.0.1", 9000)],
@@ -112,7 +115,7 @@ impl Rig {
                 let OscPacket::Message(message) = packet else {
                     panic!("expected a message");
                 };
-                assert_eq!(message.addr, "/volume");
+                assert_eq!(message.addr, "/level");
                 value(&message)
             })
             .collect()
@@ -136,8 +139,8 @@ fn value(message: &OscMessage) -> f32 {
     *value
 }
 
-fn set_volume(p: &mut Project, value: f64) {
-    p.tracks[0].mixer_device.volume.value = value;
+fn set_level(p: &mut Project, value: f64) {
+    p.tracks[0].probe_mut().level = value;
 }
 
 /// `count` tracks, each routed to the output with its own volume (0.1, 0.2, ...), 50 Hz frames.
@@ -145,11 +148,11 @@ fn many(count: u32, mode: SendMode) -> Project {
     let mut p = at_50_hz(project(mode, 0.0));
     p.tracks.clear();
     for id in 1..=u64::from(count) {
-        let mut track = Track::new(TrackId(id), "Track", 0);
+        let mut track = Track::new(TrackId(id), "Track", 0).with_probe();
         track.route = Route::single(TrackId(100));
-        track.mixer_device.volume.output.enabled = true;
-        track.mixer_device.volume.output.send_mode = mode;
-        track.mixer_device.volume.value = id as f64 / 10.0;
+        track.set_probe_on(true);
+        track.probe_mut().level_output.send_mode = mode;
+        track.probe_mut().level = id as f64 / 10.0;
         p.tracks.push(track);
     }
     p.outputs[0].id = TrackId(100);
@@ -161,10 +164,15 @@ fn with_stage(mut p: Project, edit: impl FnOnce(&mut crate::model::OutputStage))
     p
 }
 
-fn volumes(p: &mut Project, value: f64) {
+fn levels(p: &mut Project, value: f64) {
     for track in &mut p.tracks {
-        track.mixer_device.volume.value = value + track.id.0 as f64 / 100.0;
+        track.probe_mut().level = value + track.id.0 as f64 / 100.0;
     }
+}
+
+/// A clip event's source on `track`, slot 0.
+fn clip(track: u64) -> Source {
+    Source::clip(TrackId(track), crate::model::ClipId(1), 0)
 }
 
 fn event_packet(value: f32) -> OscPacket {
@@ -185,6 +193,7 @@ fn send_event(rig: &mut Rig, p: &Project, value: f32, at: u64) {
             &event_packet(value),
             at,
             at,
+            &|| None,
         )
         .unwrap();
 }

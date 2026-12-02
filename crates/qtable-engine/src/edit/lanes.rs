@@ -662,7 +662,8 @@ mod tests {
     #[test]
     fn unlinked_regions_preserve_points_relink_and_reject_events_or_bad_markers_atomically() {
         let mut p = project();
-        let target = ArgumentRef::volume();
+        p.tracks[0] = p.tracks[0].clone().with_probe();
+        let target = ArgumentRef::probe_level(TrackId(1));
         let points = vec![Breakpoint {
             time: BeatTime(9000),
             value: 0.5,

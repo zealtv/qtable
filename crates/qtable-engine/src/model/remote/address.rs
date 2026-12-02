@@ -1,5 +1,6 @@
-//! A control's canonical address and back: one leaf per control, built from stable ids. The Info View shows it, remote control
-//! will answer on it and an OSCQuery server would publish the same leaves.
+//! A control's canonical address and back: one leaf per control, built from stable ids. As read on 2026-11-30, only
+//! tests call it: no client shows or answers on it yet. The Info View would show it, remote control would answer on it and
+//! an OSCQuery server would publish the same leaves.
 use super::*;
 
 const ROOT: &str = "/qtable";
@@ -57,7 +58,6 @@ fn scene_leaf(control: SceneNavigation) -> &'static str {
 
 fn device(device: DeviceRef) -> String {
     match device {
-        DeviceRef::Mixer => "mixer".to_owned(),
         DeviceRef::Chain(id) => format!("by-id/{}", id.0),
     }
 }
@@ -138,15 +138,6 @@ pub fn parse_control_address(text: &str) -> Option<ControlRef> {
                     },
                     field: FieldKey(key(field)?),
                 },
-                [
-                    "devices",
-                    "mixer",
-                    "parameters",
-                    parameter,
-                    "arguments",
-                    argument,
-                    "value",
-                ] => argument_ref(track, DeviceRef::Mixer, key(parameter)?, key(argument)?),
                 [
                     "devices",
                     "by-id",

@@ -255,7 +255,7 @@ fn a_continuous_stream_of_hits_never_starves_the_frames() {
 fn a_command_during_the_deferral_replans_and_the_decision_resumes() {
     // Six hits ~0.52 ms apart from 500 ms.
     let mut tracks = vec![hits_at(1, &[960, 961, 962, 963, 964, 965])];
-    tracks.extend(every_frame_volumes());
+    tracks.extend(every_frame_levels());
     let project = project(120.0, &[A], tracks);
     let tick = MS(500);
     let mut sim = Sim::new(project, MS(20), lead_for(tick)).launched();

@@ -8,8 +8,13 @@ use qtable_engine::{
 };
 use std::time::Instant;
 
-fn volume(track: u64) -> ControlRef {
-    ControlRef::Argument(FieldRef::volume(TrackId(track)))
+fn level(track: u64) -> ControlRef {
+    ControlRef::Argument(FieldRef::probe_level(TrackId(track)))
+}
+
+/// A control a track or group has the moment it exists, with no device on it.
+fn solo(track: u64) -> ControlRef {
+    ControlRef::TrackSolo(TrackId(track))
 }
 
 fn cc(number: u8) -> Source {
@@ -21,7 +26,7 @@ fn cc(number: u8) -> Source {
 
 fn engine() -> Engine {
     let tracks = (1..=2)
-        .map(|n| Track::new(TrackId(n), format!("T{n}"), 1))
+        .map(|n| Track::new(TrackId(n), format!("T{n}"), 1).with_probe())
         .collect();
     Engine::new(Project {
         tracks,
@@ -51,18 +56,18 @@ fn map(engine: &mut Engine, number: u8, control: ControlRef) {
     );
 }
 
-fn set_volume(engine: &mut Engine, track: u64, value: f64) {
+fn set_level(engine: &mut Engine, track: u64, value: f64) {
     edit(
         engine,
         ProjectEdit::SetParameter {
-            target: ParameterRef::volume(TrackId(track)),
+            target: ParameterRef::probe_level(TrackId(track)),
             values: vec![(FieldKey("value".into()), value)],
         },
     );
 }
 
 fn stored(engine: &Engine, track: u64) -> f64 {
-    let field = FieldRef::volume(TrackId(track));
+    let field = FieldRef::probe_level(TrackId(track));
     engine.project().field(&field).unwrap().value
 }
 
@@ -90,7 +95,7 @@ fn move_in(engine: &mut Engine, gesture: Option<Gesture>, value: f64) {
     engine
         .execute_with_context(
             Command::Edit(ProjectEdit::SetParameter {
-                target: ParameterRef::volume(TrackId(1)),
+                target: ParameterRef::probe_level(TrackId(1)),
                 values: vec![(FieldKey("value".into()), value)],
             }),
             context,
@@ -102,7 +107,7 @@ fn move_in(engine: &mut Engine, gesture: Option<Gesture>, value: f64) {
 fn a_mapping_edit_makes_no_step_and_leaves_the_redo_stack_alone() {
     let mut engine = engine();
     assert!(!engine.can_undo());
-    map(&mut engine, 1, volume(1));
+    map(&mut engine, 1, level(1));
     assert!(!engine.can_undo(), "mapping alone makes no step");
     rename(&mut engine, "A");
     engine.execute(Command::Undo).unwrap();
@@ -125,7 +130,7 @@ fn a_mapping_edit_makes_no_step_and_leaves_the_redo_stack_alone() {
     ] {
         edit(&mut engine, ProjectEdit::EditMapping(edit_));
     }
-    map(&mut engine, 2, volume(2));
+    map(&mut engine, 2, level(2));
     edit(
         &mut engine,
         ProjectEdit::EditMapping(MappingEdit::Remove { mapping: id }),
@@ -141,10 +146,10 @@ fn a_mapping_edit_makes_no_step_and_leaves_the_redo_stack_alone() {
 fn the_tour_case_map_move_undo_undo_keeps_the_mapping() {
     let mut engine = engine();
     rename(&mut engine, "Before");
-    map(&mut engine, 7, volume(1));
+    map(&mut engine, 7, level(1));
     let mapping = engine.project().mappings.clone();
     let start = stored(&engine, 1);
-    set_volume(&mut engine, 1, 0.9);
+    set_level(&mut engine, 1, 0.9);
     engine.execute(Command::Undo).unwrap();
     assert_eq!(
         stored(&engine, 1),
@@ -169,11 +174,11 @@ fn the_tour_case_map_move_undo_undo_keeps_the_mapping() {
 #[test]
 fn undo_and_redo_keep_mappings_made_or_removed_after_the_step() {
     let mut engine = engine();
-    map(&mut engine, 1, volume(1));
+    map(&mut engine, 1, level(1));
     rename(&mut engine, "A");
     // Made after the step: undo must not drop it. Removed after the step: undo must not
     // bring it back.
-    map(&mut engine, 2, volume(2));
+    map(&mut engine, 2, level(2));
     let first = engine.project().mappings[0].id;
     edit(
         &mut engine,
@@ -190,7 +195,7 @@ fn undo_and_redo_keep_mappings_made_or_removed_after_the_step() {
 #[test]
 fn a_mapping_edit_marks_the_set_changed_and_an_undo_never_passes_it_off_as_saved() {
     let mut engine = engine();
-    map(&mut engine, 1, volume(1));
+    map(&mut engine, 1, level(1));
     // Saved here: one mapping.
     let saved = engine.content_id();
     rename(&mut engine, "A");
@@ -216,7 +221,7 @@ fn a_mapping_edit_does_not_close_an_open_gesture_step() {
     let gesture = Some(engine.gesture());
     let move_to = |engine: &mut Engine, value: f64| move_in(engine, gesture, value);
     move_to(&mut engine, 0.3);
-    map(&mut engine, 1, volume(2));
+    map(&mut engine, 1, level(2));
     move_to(&mut engine, 0.6);
     engine.execute(Command::Undo).unwrap();
     assert_eq!(stored(&engine, 1), start, "both moves are one step");
@@ -232,7 +237,7 @@ fn a_gesture_that_returns_to_its_start_vanishes_even_with_a_mapping_made_meanwhi
     let gesture = Some(engine.gesture());
     let move_to = |engine: &mut Engine, value: f64| move_in(engine, gesture, value);
     move_to(&mut engine, 0.3);
-    map(&mut engine, 1, volume(2));
+    map(&mut engine, 1, level(2));
     move_to(&mut engine, start);
     assert!(!engine.can_undo(), "the step ended where it began");
     assert_ne!(
@@ -248,19 +253,19 @@ fn undoing_the_creation_of_a_mapped_control_drops_its_mapping_as_deleting_it_doe
     let mut engine = engine();
     edit(&mut engine, ProjectEdit::AddTrack { name: "New".into() });
     let new = engine.project().tracks.last().unwrap().id;
-    map(&mut engine, 1, volume(new.0));
-    map(&mut engine, 2, volume(1));
+    map(&mut engine, 1, solo(new.0));
+    map(&mut engine, 2, level(1));
     assert_eq!(engine.project().mappings.len(), 2);
     engine.execute(Command::Undo).unwrap();
     assert!(engine.project().track(new).is_none());
     let rows = &engine.project().mappings;
     assert_eq!(rows.len(), 1, "the mapping of the vanished control goes");
-    assert_eq!(rows[0].control, volume(1), "the other stays");
+    assert_eq!(rows[0].control, level(1), "the other stays");
     // The same outcome as deleting the track by an edit.
     let mut direct = self::engine();
     edit(&mut direct, ProjectEdit::AddTrack { name: "New".into() });
     let new = direct.project().tracks.last().unwrap().id;
-    map(&mut direct, 1, volume(new.0));
+    map(&mut direct, 1, solo(new.0));
     edit(&mut direct, ProjectEdit::RemoveTracks { tracks: vec![new] });
     assert!(direct.project().mappings.is_empty());
     // Redo brings the track back, and its mapping with it.
@@ -272,7 +277,7 @@ fn undoing_the_creation_of_a_mapped_control_drops_its_mapping_as_deleting_it_doe
             .project()
             .mappings
             .iter()
-            .any(|m| m.control == volume(new.0))
+            .any(|m| m.control == solo(new.0))
     );
     engine.project().validate().unwrap();
 }
@@ -324,8 +329,8 @@ fn remove_tracks(engine: &mut Engine, tracks: &[u64]) {
 #[test]
 fn delete_a_mapped_track_then_undo_brings_the_mapping_back_unchanged() {
     let mut engine = engine();
-    let row = map_tuned(&mut engine, 7, volume(1));
-    map(&mut engine, 8, volume(2));
+    let row = map_tuned(&mut engine, 7, level(1));
+    map(&mut engine, 8, level(2));
     let before = engine.project().clone();
     let before_id = engine.content_id();
     remove_tracks(&mut engine, &[1]);
@@ -349,7 +354,7 @@ fn undoing_a_creation_then_redoing_it_brings_the_mapping_back() {
     let mut engine = engine();
     edit(&mut engine, ProjectEdit::AddTrack { name: "New".into() });
     let new = engine.project().tracks.last().unwrap().id;
-    let row = map_tuned(&mut engine, 3, volume(new.0));
+    let row = map_tuned(&mut engine, 3, solo(new.0));
     engine.execute(Command::Undo).unwrap();
     assert!(engine.project().mappings.is_empty());
     let undone = engine.content_id();
@@ -366,7 +371,7 @@ fn undoing_a_creation_then_redoing_it_brings_the_mapping_back() {
 #[test]
 fn an_undo_redo_undo_cycle_restores_the_mapping_each_time() {
     let mut engine = engine();
-    let row = map_tuned(&mut engine, 7, volume(1));
+    let row = map_tuned(&mut engine, 7, level(1));
     remove_tracks(&mut engine, &[1]);
     for _ in 0..3 {
         engine.execute(Command::Undo).unwrap();
@@ -381,7 +386,7 @@ fn an_undo_redo_undo_cycle_restores_the_mapping_each_time() {
 #[test]
 fn a_mapping_changed_with_the_control_present_is_never_reverted_by_the_return() {
     let mut engine = engine();
-    let row = map_tuned(&mut engine, 7, volume(1));
+    let row = map_tuned(&mut engine, 7, level(1));
     remove_tracks(&mut engine, &[1]);
     engine.execute(Command::Undo).unwrap();
     // The control is back; edit its mapping, then redo and undo the delete.
@@ -428,9 +433,9 @@ fn deleting_a_group_with_a_mapped_track_then_undoing_brings_every_mapping_back()
         .find(|t| t.is_group())
         .unwrap()
         .id;
-    map_tuned(&mut engine, 1, volume(1));
-    map_tuned(&mut engine, 2, volume(2));
-    map_tuned(&mut engine, 3, volume(group.0));
+    map_tuned(&mut engine, 1, level(1));
+    map_tuned(&mut engine, 2, level(2));
+    map_tuned(&mut engine, 3, solo(group.0));
     let before = engine.project().clone();
     remove_tracks(&mut engine, &[group.0]);
     assert!(engine.project().mappings.is_empty());
@@ -443,7 +448,7 @@ fn deleting_a_group_with_a_mapped_track_then_undoing_brings_every_mapping_back()
 }
 
 fn device_engine() -> Engine {
-    let mut track = Track::new(TrackId(1), "T1", 2);
+    let mut track = Track::new(TrackId(1), "T1", 2).with_probe();
     let device = track.first_target_mut_or_insert(|| DeviceId(1));
     let target = device.target_mut().unwrap();
     target.parameters.push(ParameterDef {
@@ -457,7 +462,7 @@ fn device_engine() -> Engine {
         )],
         send_mode: SendMode::Continuous,
     });
-    let second = Track::new(TrackId(2), "T2", 2);
+    let second = Track::new(TrackId(2), "T2", 2).with_probe();
     let scenes = (1..=2)
         .map(|n| Scene {
             id: SceneId(n),
@@ -524,7 +529,7 @@ fn device_scene_and_slot_controls_come_back_with_their_owner() {
 #[test]
 fn a_step_that_falls_off_the_history_takes_its_mappings_with_it() {
     let mut engine = engine();
-    map(&mut engine, 7, volume(2));
+    map(&mut engine, 7, level(2));
     remove_tracks(&mut engine, &[2]);
     for n in 0..200 {
         rename(&mut engine, &format!("R{n}"));
@@ -542,7 +547,7 @@ fn a_step_that_falls_off_the_history_takes_its_mappings_with_it() {
 #[test]
 fn saving_never_writes_the_mappings_a_delete_dropped() {
     let mut engine = engine();
-    map(&mut engine, 7, volume(1));
+    map(&mut engine, 7, level(1));
     remove_tracks(&mut engine, &[1]);
     let path = std::env::temp_dir().join(format!(
         "qtable-undo-brings-mappings-back-{}.ron",

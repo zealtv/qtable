@@ -164,8 +164,9 @@ mod tests {
 
     fn streaming(hz: f64) -> Project {
         let mut p = Project::default();
-        let output = &mut p.main.mixer_device.volume.output;
-        output.enabled = true;
+        p.main = p.main.clone().with_probe();
+        p.main.set_probe_on(true);
+        let output = &mut p.main.probe_mut().level_output;
         output.send_mode = SendMode::EveryFrame;
         output.stream_rate = hz;
         p
@@ -303,10 +304,10 @@ mod tests {
         matched.main.output.as_mut().unwrap().stage.frame_rate = 50.0;
         assert_eq!(matched.every_frame_rate_notice(), None);
         let mut other_mode = streaming(50.0);
-        other_mode.main.mixer_device.volume.output.send_mode = SendMode::Continuous;
+        other_mode.main.probe_mut().level_output.send_mode = SendMode::Continuous;
         assert_eq!(other_mode.every_frame_rate_notice(), None);
         let mut disabled = streaming(50.0);
-        disabled.main.mixer_device.volume.output.enabled = false;
+        disabled.main.set_probe_on(false);
         assert_eq!(disabled.every_frame_rate_notice(), None);
     }
 
@@ -316,10 +317,10 @@ mod tests {
         let mut fast = Track::new_output(TrackId(201), "Fast", "127.0.0.1", 9000);
         fast.output.as_mut().unwrap().stage.frame_rate = 60.0;
         p.outputs.push(fast);
-        let mut track = Track::new(TrackId(1), "Kick", p.scenes.len());
+        let mut track = Track::new(TrackId(1), "Kick", p.scenes.len()).with_probe();
+        track.set_probe_on(true);
         track.route = Route::Outputs(vec![p.main.id, TrackId(201)]);
-        let output = &mut track.mixer_device.volume.output;
-        output.enabled = true;
+        let output = &mut track.probe_mut().level_output;
         output.send_mode = SendMode::EveryFrame;
         output.stream_rate = 30.0;
         p.tracks.push(track);

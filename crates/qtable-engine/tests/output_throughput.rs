@@ -15,9 +15,9 @@ fn bundled_start_sends_reach_snapshots_and_expire_while_stopped() {
     };
     p.main.output = p.outputs[0].output.clone();
     for id in 1..=2 {
-        let mut track = Track::new(TrackId(id), "Track", 0);
+        let mut track = Track::new(TrackId(id), "Track", 0).with_probe();
         track.route = Route::Outputs(vec![p.main.id, TrackId(3)]);
-        track.mixer_device.volume.output.enabled = true;
+        track.set_probe_on(true);
         p.tracks.push(track);
     }
     let mut engine = Engine::with_diagnostics(p, true).unwrap();

@@ -15,7 +15,7 @@ fn update(
     project
         .set_parameter_values(&key.parameter, vec![(key.field.clone(), value)])
         .unwrap();
-    let envelope = SchedulerCommand::UpdateParameters(crate::engine::ValueEdit::for_test(
+    let envelope = SchedulerCommand::UpdateParameters(crate::ingress::ValueEdit::for_test(
         project.clone(),
         vec![key.clone()],
     ))

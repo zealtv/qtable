@@ -14,8 +14,8 @@ use qtable_engine::model::{
 
 pub(super) mod collapsed;
 mod definitions;
-pub(super) use collapsed::width;
 pub(crate) use collapsed::{FaceField, check_exact, keyboard, reset_face};
+pub(super) use collapsed::{column_count, width};
 mod view;
 pub(super) use view::{EDITOR_WIDTH, view};
 

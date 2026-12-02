@@ -6,8 +6,7 @@ pub(crate) fn tick_interval(app: &App) -> Duration {
     let snapshot = &app.snapshot;
     let animating = app.remote.activity_level() > 0.0
         || snapshot.playing
-        || !snapshot.track_activity.is_empty()
-        || !snapshot.output_activity.is_empty()
+        || app.meter_animating()
         || !snapshot.pending_stops.is_empty()
         || snapshot
             .tracks
@@ -37,6 +36,96 @@ mod tests {
         let project = Project::default();
         let engine = Engine::new(project.clone()).expect("engine starts");
         App::new(engine, String::new(), None)
+    }
+
+    #[test]
+    fn the_tick_runs_fast_while_a_meter_moves_and_slows_once_every_one_is_still() {
+        use crate::meter_flow::{Flow, Pattern};
+        let mut app = app();
+        let strip = app.project().main.id;
+        assert_eq!(tick_interval(&app), Duration::from_millis(250), "all still");
+        app.meter_flows
+            .hold(strip, Flow::simulated(Pattern::Stream(100.0)));
+        assert_eq!(tick_interval(&app), Duration::from_millis(33), "one moving");
+        app.meter_flows.hold(strip, Flow::default());
+        assert_eq!(tick_interval(&app), Duration::from_millis(250));
+    }
+
+    #[test]
+    fn the_tick_follows_the_bands_while_they_are_drawn_and_the_levels_while_they_are_not() {
+        use crate::meter_bands::Held;
+        use crate::meter_flow::{Flow, Pattern};
+        use crate::meter_setting::MeterChoice;
+        use qtable_engine::sent::MessageKind;
+        let mut app = app();
+        let strip = app.project().main.id;
+        let lit = |age: f32| {
+            vec![Held {
+                address: "/a".into(),
+                other: false,
+                kind: MessageKind::Event,
+                pattern: None,
+                age,
+            }]
+        };
+        // Peak and flow in use: a lit foot is not drawn, so it doesn't speed the tick up.
+        app.meter_bands.hold(strip, lit(0.0));
+        assert_eq!(tick_interval(&app), Duration::from_millis(250));
+        let _ = app.remote.set_meter(MeterChoice::AddressBands);
+        assert_eq!(
+            tick_interval(&app),
+            Duration::from_millis(33),
+            "a foot is falling"
+        );
+        // Once the foot is faint and no band moves, nothing redraws faster than it polls.
+        app.meter_bands.hold(strip, lit(5.0));
+        assert_eq!(tick_interval(&app), Duration::from_millis(250));
+        // A level that moves doesn't matter while bands are drawn.
+        app.meter_flows
+            .hold(strip, Flow::simulated(Pattern::Stream(100.0)));
+        assert_eq!(tick_interval(&app), Duration::from_millis(250));
+        let _ = app.remote.set_meter(MeterChoice::PeakFlow);
+        assert_eq!(tick_interval(&app), Duration::from_millis(33));
+    }
+
+    #[test]
+    fn the_tick_follows_the_raster_while_a_mark_is_in_its_window_and_a_still_set_costs_nothing() {
+        use crate::control::meter_raster::{MarkLook, Raster, RasterMark};
+        use crate::meter_flow::{Flow, Pattern};
+        use crate::meter_setting::MeterChoice;
+        let mut app = app();
+        let strip = app.project().main.id;
+        let one_tick = |age: f32| {
+            Raster::new(
+                1,
+                false,
+                vec![RasterMark {
+                    age,
+                    row: 0,
+                    look: MarkLook::Tick,
+                }],
+            )
+        };
+        // Peak and flow in use: a raster is not drawn, so it doesn't speed the tick up.
+        app.meter_rasters.hold(strip, one_tick(0.5));
+        assert_eq!(tick_interval(&app), Duration::from_millis(250));
+        let _ = app.remote.set_meter(MeterChoice::RasterScope);
+        assert_eq!(
+            tick_interval(&app),
+            Duration::from_millis(33),
+            "a mark is crossing the box"
+        );
+        // A level or a band that moves doesn't matter while the raster is drawn.
+        app.meter_rasters.reset();
+        app.meter_flows
+            .hold(strip, Flow::simulated(Pattern::Stream(100.0)));
+        assert_eq!(
+            tick_interval(&app),
+            Duration::from_millis(250),
+            "nothing in the window: the set is still"
+        );
+        let _ = app.remote.set_meter(MeterChoice::PeakFlow);
+        assert_eq!(tick_interval(&app), Duration::from_millis(33));
     }
 
     #[test]

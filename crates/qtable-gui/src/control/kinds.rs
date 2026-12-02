@@ -562,6 +562,25 @@ impl ControlKind for Readout {
     }
 }
 
+/// A unit chip such as `ms`, set beside the field it names. It never takes focus or clicks;
+/// its height follows the row, so it always matches the field beside it.
+pub(crate) struct Unit {
+    pub label: &'static str,
+}
+
+impl ControlKind for Unit {
+    fn look(&self, theme: &Theme, _state: State, _interaction: Interaction) -> Look {
+        Look::glyph(theme.chosen_default, theme.control_on_foreground)
+    }
+
+    fn role(&self) -> SizeRole {
+        SizeRole::Fixed {
+            width: 20.0,
+            height: crate::style::detail::CONTROL_HEIGHT,
+        }
+    }
+}
+
 /// A boxed ▼ picker; its frame turns orange while the menu is open.
 pub(crate) struct Dropdown;
 

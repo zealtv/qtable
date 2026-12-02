@@ -24,7 +24,7 @@ const CLIP_TICK: f64 = 1.0 / 1920.0;
 fn workload(ticks: &[u64]) -> Project {
     let mut tracks = vec![clip_track(1, A, 0.0, 3840, ticks)];
     tracks.push(ramp_track(3840));
-    tracks.extend(every_frame_volumes());
+    tracks.extend(every_frame_levels());
     tracks.push(clip_track(40, B, 0.0, 3840, &[]));
     tracks.push(clip_track(41, A, 0.0, 3840, &[]));
     project(120.0, &[A, B], tracks)
@@ -63,7 +63,7 @@ fn fire(sim: &Sim, track: u64) -> SchedulerCommand {
 fn edit_v0(sim: &Sim, value: f64) -> SchedulerCommand {
     let mut project = current(sim);
     let track = project.tracks.iter_mut().find(|t| t.id == TrackId(11));
-    track.unwrap().mixer_device.volume.value = value;
+    track.unwrap().probe_mut().level = value;
     SchedulerCommand::UpdateProject(project)
 }
 
@@ -245,14 +245,14 @@ fn a3_later_held_ticks_dont_extend_the_wait() {
 }
 
 /// Tracks on `output` sending their volumes Every Frame, from track id `first`.
-fn volumes(output: TrackId, first: u64, count: u64) -> impl Iterator<Item = Track> {
+fn levels(output: TrackId, first: u64, count: u64) -> impl Iterator<Item = Track> {
     (0..count).map(move |i| {
-        let mut track = Track::new(TrackId(first + i), "parameter", 1);
+        let mut track = Track::new(TrackId(first + i), "parameter", 1).with_probe();
+        track.set_probe_on(true);
         track.route = Route::single(output);
-        let volume = &mut track.mixer_device.volume.output;
-        volume.enabled = true;
-        volume.address = format!("/volume/{}", first + i);
-        volume.send_mode = SendMode::EveryFrame;
+        let level_output = &mut track.probe_mut().level_output;
+        level_output.address = format!("/level/{}", first + i);
+        level_output.send_mode = SendMode::EveryFrame;
         track
     })
 }
@@ -264,7 +264,7 @@ fn volumes(output: TrackId, first: u64, count: u64) -> impl Iterator<Item = Trac
 fn a4_staggered_outputs_wait_for_earlier_frames_only() {
     let tick = MS(516) + US(666) + NS(667);
     let mut project = workload(&[993, 994, 995, 996, 997, 998, 999]);
-    project.tracks.extend(volumes(B, 60, 4));
+    project.tracks.extend(levels(B, 60, 4));
     project.outputs[1].output.as_mut().unwrap().stage.frame_rate = 50.0;
     let mut sim = sim_at(project, MS(500));
     sim.run_until(sim.start + tick + US(500));
@@ -285,7 +285,7 @@ fn a4_staggered_outputs_wait_for_earlier_frames_only() {
 #[test]
 fn a5_a_long_frame_goes_whole_before_the_command() {
     let mut project = workload(&[]);
-    project.tracks.extend(volumes(A, 100, 200));
+    project.tracks.extend(levels(A, 100, 200));
     // 1.56–2.6 ms after T: beyond W, so A's frame isn't held for them.
     project
         .tracks
@@ -574,10 +574,10 @@ fn receive_time_launch_queued_behind_held_values_recovers_boundary() {
     let mut sim = sim_at(with_second_scene(&[960], sixteenth), tick);
     sim.run_until(sim.start + tick + US(100));
     let mut project = current(&sim);
-    project[TrackId(11)].mixer_device.volume.value = 0.5;
-    let key = ArgumentRef::volume().on(TrackId(11));
+    project[TrackId(11)].probe_mut().level = 0.5;
+    let key = FieldRef::probe_level(TrackId(11));
     sim.send(SchedulerCommand::UpdateParameters(
-        crate::engine::ValueEdit::for_test(project, vec![key]),
+        crate::ingress::ValueEdit::for_test(project, vec![key]),
     ));
     sim.pass();
     assert!(sim.log.is_empty(), "the value batch must actually be held");
@@ -700,7 +700,7 @@ fn a14_hits_and_jumps_keep_their_timing() {
 fn a15_an_exact_jump_in_flight_delays_the_command() {
     let wrap = MS(2000);
     let mut project = workload(&[1, 2, 3]);
-    project.tracks.extend(volumes(A, 100, 100));
+    project.tracks.extend(levels(A, 100, 100));
     let mut sim = Sim::new(project, MS(20), lead_for(wrap)).launched();
     sim.record_values = true;
     sim.resumable = true;

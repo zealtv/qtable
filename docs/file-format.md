@@ -17,10 +17,13 @@ A set (a project) saves as RON text, by convention with the `.ron` extension. Th
 - No build reads a newer format than its own `FORMAT_VERSION`.
 - No build writes an older format. Saving a set always writes the current one, so opening an old set and saving it upgrades it in place. Keep a copy first if you may want to open it with an older build.
 - Format 12 is the first public format. Formats 1 to 11 still load, but no public release ever wrote them.
+- A later format may remove something a track stored, and an older set that held it loads without it. Format 15 removed the Mixer device: a set from format 14 or earlier loses its tracks' Mixer volume and that volume's output settings, the envelope lanes that automated it and the remote mappings that drove it. Nothing else in the set changes.
 
 ## Unknown fields are errors
 
 Every stored type rejects a field it doesn't know (`#[serde(deny_unknown_fields)]`). A hand-edited typo such as `delay:` for `delay_ms:` fails to load with the field named, rather than loading as the default.
+
+One exception: formats 5 to 8 and 14 (and 9 to 13, which read through format 14's shapes) skip a track's `mixer_device`, the Mixer device that format 15 removed, without checking it. Whatever it holds, even an unknown or malformed field, is dropped, so such a set loads where a stricter reader would refuse it. Format 15 and later reject a `mixer_device` field.
 
 Spellings the format has accepted stay accepted (for example `stop_button` for a slot's `has_stop_button`).
 

@@ -71,7 +71,7 @@ impl EditorTab {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Choice {
     pub(crate) tab: EditorTab,
-    /// The Envelopes tab's device: a chain device or the Mixer. `None` only until the tab
+    /// The Envelopes tab's device. `None` only until the tab
     /// first opens, or when every device has gone.
     pub(crate) device: Option<DeviceRef>,
     /// The chosen control of that device. `None` while a device without arguments is chosen.
@@ -112,10 +112,7 @@ impl Choice {
     /// it opens without a remembered pick.
     fn resolved(&self, project: &Project, track: TrackId, slot: Option<usize>) -> Self {
         let owner = project.track(track);
-        let device_exists = |device: &DeviceRef| match device {
-            DeviceRef::Mixer => owner.is_some(),
-            DeviceRef::Chain(id) => owner.is_some_and(|t| t.device(*id).is_some()),
-        };
+        let device_exists = |device: &DeviceRef| owner.is_some_and(|t| t.host(*device).is_some());
         let Some(device) = self.device.filter(device_exists) else {
             let mut fallback = Self {
                 tab: self.tab,
@@ -147,8 +144,7 @@ impl Choice {
 
 /// What the Envelopes tab shows when it opens without a remembered pick (thread decision 4):
 /// the clip's first envelope, else the first automatable control of the track's first device
-/// that has one (the Control chooser's order: Targets in chain order, then the Mixer, whose
-/// Volume is always there).
+/// that has one (the Control chooser's order: Targets in chain order).
 fn first_pick(project: &Project, track: TrackId, slot: usize) -> Option<ArgumentRef> {
     let owner = project.track(track)?;
     let clip = project.clip(track, slot)?;
@@ -484,7 +480,7 @@ pub(crate) fn capture(app: &mut App, scenario: &str) {
     // the list above the lower window edge, as it does for a pointer-opened chooser.
     let at = iced::Point::new(264.0, 790.0);
     match scenario {
-        "volume" => choose_control(app, track, slot, ArgumentRef::volume()),
+        "level" => choose_control(app, track, slot, argument("level", "value")),
         "no-lane" => choose_control(app, track, slot, argument("position", "x")),
         _ => {
             choose_control(app, track, slot, argument("opacity", "value"));

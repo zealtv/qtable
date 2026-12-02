@@ -64,8 +64,8 @@ fn sends(
         .collect()
 }
 fn envelope(p: &mut Project, points: &[(u64, f64)]) -> FieldRef {
-    p.tracks[0].mixer_device.volume.output.enabled = true;
-    let target = ArgumentRef::volume();
+    p.tracks[0].set_probe_on(true);
+    let target = ArgumentRef::probe_level(TrackId(1));
     p.clip_mut(TrackId(1), 0)
         .unwrap()
         .lanes

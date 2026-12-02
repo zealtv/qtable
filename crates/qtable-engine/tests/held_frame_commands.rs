@@ -85,13 +85,13 @@ fn ramp_track(slots: usize) -> Track {
     track
 }
 
-fn volumes(output: TrackId, first: u64, count: u64, slots: usize) -> impl Iterator<Item = Track> {
+fn levels(output: TrackId, first: u64, count: u64, slots: usize) -> impl Iterator<Item = Track> {
     (0..count).map(move |i| {
-        let mut track = Track::new(TrackId(first + i), "volume", slots);
+        let mut track = Track::new(TrackId(first + i), "volume", slots).with_probe();
+        track.set_probe_on(true);
         track.route = Route::single(output);
-        let volume = &mut track.mixer_device.volume.output;
-        volume.enabled = true;
-        volume.address = format!("/volume/{}", first + i);
+        let volume = &mut track.probe_mut().level_output;
+        volume.address = format!("/level/{}", first + i);
         volume.send_mode = SendMode::EveryFrame;
         track
     })
@@ -125,8 +125,8 @@ fn project(a: u16, b: u16, bundle: bool) -> Project {
         .push(clip_track(2, B, (0..3840 / 64).map(|k| k * 64 + 16), 1));
     project.tracks.push(clip_track(3, A, std::iter::empty(), 1));
     project.tracks.push(ramp_track(1));
-    project.tracks.extend(volumes(A, 11, 16, 1));
-    project.tracks.extend(volumes(B, 31, 4, 1));
+    project.tracks.extend(levels(A, 11, 16, 1));
+    project.tracks.extend(levels(B, 31, 4, 1));
     project
 }
 
@@ -220,7 +220,7 @@ fn run(bundle: bool, seconds: f64, fires: bool) -> Run {
                     .iter_mut()
                     .find(|t| t.id == TrackId(11))
                     .unwrap();
-                track.mixer_device.volume.value = (posts % 100) as f64 / 100.0;
+                track.probe_mut().level = (posts % 100) as f64 / 100.0;
             }
             postings.push((Instant::now(), false));
             handle
@@ -259,7 +259,7 @@ fn run(bundle: bool, seconds: f64, fires: bool) -> Run {
 }
 
 fn is_frame_message(address: &str) -> bool {
-    address.starts_with("/parameter/") || address.starts_with("/volume/")
+    address.starts_with("/parameter/") || address.starts_with("/level/")
 }
 
 /// W1's checks on one run. Returns (ordinary frames on A, skipped ticks on A).

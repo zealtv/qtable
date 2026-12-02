@@ -1,6 +1,6 @@
 //! Model-to-presentation adapter for path fields and their Info View breakdowns.
 use crate::control::path_field::{Ownership, Prefix, Segment};
-use qtable_engine::model::{Ancestor, DeviceKind, PathLevel, Project, Track, TrackId};
+use qtable_engine::model::{Ancestor, PathLevel, Project, Track, TrackId};
 
 pub(crate) fn inherited(
     project: &Project,
@@ -38,12 +38,13 @@ pub(crate) fn inherited(
     }
     if let PathLevel::Device(id) = level {
         let device = own.device(id)?;
-        match &device.kind {
-            DeviceKind::Target(target) => segments.push(Segment::new(
+        // Only a Target holds a path of its own.
+        if let Some(target) = device.target() {
+            segments.push(Segment::new(
                 "Target",
                 target.path.as_str(),
                 Ownership::Inherited,
-            )),
+            ));
         }
     }
     // The closest owner is the parent even when its piece is empty.

@@ -28,7 +28,12 @@ pub(crate) struct Rows {
 pub(crate) fn is_open(app: &App) -> bool {
     matches!(
         app.overlay,
-        Some(Overlay::Context(_) | Overlay::SectionsMenu | Overlay::Chooser(_))
+        Some(
+            Overlay::Context(_)
+                | Overlay::SectionsMenu
+                | Overlay::Chooser(_)
+                | Overlay::MeterPopup(_)
+        )
     )
 }
 
@@ -36,6 +41,11 @@ fn rows(app: &App) -> Option<Rows> {
     match &app.overlay {
         Some(Overlay::Context(open)) => Some(crate::context_menu::rows(app, open)),
         Some(Overlay::SectionsMenu) => Some(crate::sections_menu::rows()),
+        // A popup of readings: no row to reach, but it still holds the keyboard until Escape.
+        Some(Overlay::MeterPopup(_)) => Some(Rows {
+            presses: Vec::new(),
+            current: None,
+        }),
         Some(Overlay::Chooser(open)) => {
             Some(crate::inspector::lane_view::chooser::key_rows(app, *open))
         }

@@ -5,8 +5,9 @@
 #
 # Runs cargo build --release for the GUI and the command-line client (no cargo features), refuses a
 # build that carries development hooks, and writes qtable-vX.Y.Z-macos-<arch>.zip into <out-dir>
-# (created if missing). The zip holds qtable.app (the GUI with its icon), the bare qtable-gui and
-# qtable, the example sets in examples/, LICENSE, THIRD_PARTY_NOTICES.md, CHANGELOG.md and a README.txt.
+# (created if missing). The zip holds qtable.app (the GUI with its icon, ad-hoc signed), a link to
+# /Applications to drag it onto, the bare qtable-gui and qtable, the example sets in examples/, LICENSE,
+# THIRD_PARTY_NOTICES.md, CHANGELOG.md and a README.txt.
 #
 # The version comes from RELEASE_VERSION (X.Y.Z), else from [workspace.package] in Cargo.toml.
 # CARGO_TARGET_DIR may point at a build cache outside the checkout; the binaries still build from
@@ -97,12 +98,23 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
+# Seal the bundle with an ad-hoc signature. The linker signs only the binary, which leaves the bundle's
+# Info.plist and resources unsealed; a downloaded (quarantined) bundle in that state is reported as
+# "damaged and can't be opened", with no way past it (seen on v3.12.0's zip, 2026-12-02). Sealed, it
+# gets the same one Gatekeeper step as the bare binaries. It is still not notarised.
+codesign --force --sign - "$app" >/dev/null 2>&1 || die "codesign could not sign qtable.app"
+codesign --verify --deep --strict "$app" 2>/dev/null || die "qtable.app's signature does not verify"
+
+# Installing is one drag: the folder shows qtable.app beside a link to /Applications.
+ln -s /Applications "$dir/Applications"
+
 format=$(sed -n 's/^pub const FORMAT_VERSION: u32 = \([0-9]*\);/\1/p' crates/qtable-engine/src/file.rs)
 cat > "$dir/README.txt" <<EOF
 qtable $tag (macOS $arch), project file format $format
 Built from the release source by tools/package-macos.sh.
 
 qtable.app   the session-view application, as a macOS app with its icon
+Applications a link to your Applications folder: drag qtable.app onto it
 qtable-gui   the same application as a bare binary
 qtable       the command-line client
 examples/    example sets to open and take apart, for example
@@ -111,9 +123,14 @@ examples/    example sets to open and take apart, for example
 qtable is free software under the GNU GPL, version 3 or any later version
 (LICENSE). THIRD_PARTY_NOTICES.md lists the libraries built into the binaries.
 
-Open qtable.app, or run ./qtable-gui. The app and the binaries are not
-code-signed or notarised: if macOS refuses to open them, run
-xattr -dr com.apple.quarantine .  in this folder.
+To install, drag qtable.app onto the Applications link beside it.
+
+The first time you open it, macOS says it can't check qtable for malicious
+software, because qtable is not notarised by Apple. Click Done, then open
+System Settings > Privacy & Security, scroll to Security and click
+Open Anyway next to qtable. macOS asks once more; click Open Anyway.
+(Or, in a terminal: xattr -dr com.apple.quarantine /Applications/qtable.app)
+The bare ./qtable-gui and ./qtable take the same step the first time.
 A release reads every older project format; sets saved by this release may
 not open in older ones (see CHANGELOG.md).
 EOF
@@ -121,5 +138,6 @@ EOF
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 rm -f "${out:?}/${name:?}.zip"
-(cd "$work" && zip -qr -X "$out/$name.zip" "$name")
+# ditto keeps the bundle's signature, the symlink and the executable bits as Finder's own zips do.
+ditto -c -k --keepParent "$dir" "$out/$name.zip"
 echo "package-macos: wrote $out/$name.zip"

@@ -140,13 +140,13 @@ pub(super) fn ramp_track_on(output: TrackId, id: u64, length: u64) -> Track {
     track
 }
 
-/// Tracks 11–26 on A, each sending its volume Every Frame while the transport runs.
-pub(super) fn every_frame_volumes() -> impl Iterator<Item = Track> {
+/// Tracks 11–26 on A, each sending its Probe Level Every Frame while the transport runs.
+pub(super) fn every_frame_levels() -> impl Iterator<Item = Track> {
     (0..16).map(|i| {
-        let mut track = Track::new(TrackId(i + 11), "parameter", 1);
+        let mut track = Track::new(TrackId(i + 11), "parameter", 1).with_probe();
+        track.set_probe_on(true);
         track.route = Route::single(A);
-        let output = &mut track.mixer_device.volume.output;
-        output.enabled = true;
+        let output = &mut track.probe_mut().level_output;
         output.address = format!("/parameter/v{i}");
         output.send_mode = SendMode::EveryFrame;
         track
@@ -178,7 +178,7 @@ pub(super) fn project(bpm: f64, outputs: &[TrackId], tracks: Vec<Track>) -> Proj
 /// The harness's arms (envelope-jumps-and-override/harness, 2026-10-20) at `bpm`.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Arm {
-    /// Four clip tracks and 16 Every Frame volumes on A.
+    /// Four clip tracks and 16 Every Frame levels on A.
     C,
     /// Four clip tracks and a 16-parameter ramp on A.
     G,
@@ -202,7 +202,7 @@ impl Arm {
             );
         }
         match self {
-            Arm::C => tracks.extend(every_frame_volumes()),
+            Arm::C => tracks.extend(every_frame_levels()),
             Arm::G | Arm::J => tracks.push(ramp_track(3840)),
         }
         let outputs: &[TrackId] = match self {
@@ -394,9 +394,9 @@ impl Sim {
     /// same envelope/dequeue/hold/application path as ordinary posted commands.
     pub(super) fn send_received(&mut self, command: SchedulerCommand, received_at: Instant) {
         self.send(command);
-        self.inbox.back_mut().unwrap().submission = Some(crate::engine::Submission {
-            context: crate::engine::CommandContext {
-                receipt: crate::engine::Receipt {
+        self.inbox.back_mut().unwrap().submission = Some(crate::ingress::Submission {
+            context: crate::ingress::CommandContext {
+                receipt: crate::ingress::Receipt {
                     received_at,
                     sequence: None,
                 },

@@ -1,6 +1,6 @@
 #![enable(implicit_some)]
 (
-    version: 12,
+    version: 15,
     project: (
         tempo: (96.0),
         time_signature: (
@@ -517,82 +517,5 @@
                 ),
             ),
         ),
-        mappings: [
-            (
-                id: (1),
-                source: Midi((
-                    channel: 1,
-                    message: Cc(21),
-                )),
-                control: Argument((
-                    parameter: (
-                        track: (1),
-                        device: Mixer,
-                        key: "volume",
-                    ),
-                    field: ("value"),
-                )),
-                min: 0.9,
-                max: 0.1,
-                mode: Relative(TwosComplement),
-                takeover: PickUp,
-            ),
-            (
-                id: (2),
-                source: Midi((
-                    channel: 1,
-                    message: Cc(21),
-                )),
-                control: Argument((
-                    parameter: (
-                        track: (10),
-                        device: Mixer,
-                        key: "volume",
-                    ),
-                    field: ("value"),
-                )),
-                min: 0.0,
-                max: 1.0,
-                mode: Absolute,
-                takeover: r#None,
-            ),
-            (
-                id: (3),
-                source: Midi((
-                    channel: 3,
-                    message: Note(60),
-                )),
-                control: Argument((
-                    parameter: (
-                        track: (3),
-                        device: Mixer,
-                        key: "volume",
-                    ),
-                    field: ("value"),
-                )),
-                min: 0.0,
-                max: 1.0,
-                mode: Absolute,
-                takeover: r#None,
-            ),
-            (
-                id: (4),
-                source: Key((
-                    key: ("k"),
-                )),
-                control: Argument((
-                    parameter: (
-                        track: (2),
-                        device: Mixer,
-                        key: "volume",
-                    ),
-                    field: ("value"),
-                )),
-                min: 0.0,
-                max: 1.0,
-                mode: Absolute,
-                takeover: r#None,
-            ),
-        ],
     ),
 )

@@ -40,6 +40,8 @@ impl Planner {
                 if target > cursor {
                     skipped += target - cursor;
                     self.voices[index].output_cursors.insert(*output, target);
+                    let track = self.voices[index].track;
+                    self.note_late_drop(track, *output, target - cursor);
                 }
             }
             let voice = &mut self.voices[index];

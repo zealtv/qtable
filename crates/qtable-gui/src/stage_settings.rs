@@ -129,19 +129,7 @@ pub(crate) fn view(app: &App, id: TrackId, view: View) -> Element<'_, Message> {
                     SizeRole::Fill
                 ),
             ),
-            controls.labelled(
-                if app.project().output(id).is_some() {
-                    "Latency (ms)"
-                } else {
-                    "Track Delay (ms)"
-                },
-                State::default(),
-                if let Some(output) = app.project().output(id) {
-                    crate::delay_fields::latency_input(app, output, view, SizeRole::Fill)
-                } else {
-                    crate::delay_fields::delay_input(app, id, view, SizeRole::Fill)
-                },
-            ),
+            iced::widget::Space::new().width(Length::Fill),
         ),
         detail::pair(
             switched(
@@ -372,7 +360,7 @@ mod tests {
     }
 
     #[test]
-    fn stage_pairs_stay_level_and_timing_fields_have_only_their_detail_home() {
+    fn stage_pairs_stay_level_and_no_delay_field_remains_in_the_details() {
         let mut app = app();
         let id = TrackId(2);
         let bounds = |app: &App| {
@@ -398,25 +386,18 @@ mod tests {
             refresh.x - budget.x,
             (detail::OUTPUT_COLUMN_WIDTH + detail::CONTROL_GAP) / 2.0
         );
+        // The Track Delay row on the strip is the one delay editor: neither the Track tab nor a
+        // destination's stage settings carries one.
         let id = TrackId(1);
-        let mut strip = crate::throughput::strip(&app, id);
-        assert!(
-            crate::control_focus::test_registry::controls::<_, DraftKey>(&mut strip).is_empty()
-        );
-        let mut chain = crate::device_chain::view(&app, &app.project()[id], View::Track);
-        let controls = crate::control_focus::test_registry::controls(&mut chain);
-        assert!(controls.contains(&ControlId::field(
-            View::Track,
-            DraftKey::Track(id, TrackField::Delay)
-        )));
+        app.selection.anchor = Some(id);
+        app.selection.clip = None;
+        let mut tab = crate::track_detail::view(&app).view(|_| Message::Tick);
+        let controls = crate::control_focus::test_registry::controls::<_, DraftKey>(&mut tab);
+        assert!(!controls.iter().any(is_delay));
         for (id, view) in [
             (TrackId(2), View::Output),
             (app.project().main.id, View::Main),
         ] {
-            let mut strip = crate::throughput::strip(&app, id);
-            assert!(
-                crate::control_focus::test_registry::controls::<_, DraftKey>(&mut strip).is_empty()
-            );
             let mut panel =
                 crate::output_detail::destination_section(&app, &app.project()[id], view);
             let controls = crate::control_focus::test_registry::controls(&mut panel);
@@ -424,12 +405,41 @@ mod tests {
                 view,
                 DraftKey::Output(id, OutputField::FrameRate)
             )));
-            let delay = if view == View::Output {
-                DraftKey::Output(id, OutputField::Latency)
-            } else {
-                DraftKey::Track(id, TrackField::Delay)
-            };
-            assert!(controls.contains(&ControlId::field(view, delay)));
+            assert!(!controls.iter().any(is_delay), "{view:?}");
         }
+    }
+
+    #[test]
+    fn the_delay_matcher_finds_delay_and_latency_fields_and_nothing_else() {
+        let field = |key| ControlId::field(View::Mixer, key);
+        assert!(is_delay(&field(DraftKey::Track(
+            TrackId(1),
+            TrackField::Delay
+        ))));
+        assert!(is_delay(&field(DraftKey::Output(
+            TrackId(2),
+            OutputField::Latency
+        ))));
+        assert!(!is_delay(&field(DraftKey::Track(
+            TrackId(1),
+            TrackField::Path
+        ))));
+        assert!(!is_delay(&field(DraftKey::Output(
+            TrackId(2),
+            OutputField::FrameRate
+        ))));
+        assert!(!is_delay(&ControlId::action(
+            View::Mixer,
+            "Delay",
+            ControlOwner::Track(TrackId(1))
+        )));
+    }
+
+    /// A track's delay field or an output's latency field, by the draft key it edits.
+    fn is_delay(control: &ControlId) -> bool {
+        matches!(
+            control.field_key(),
+            Some(DraftKey::Track(_, TrackField::Delay) | DraftKey::Output(_, OutputField::Latency))
+        )
     }
 }

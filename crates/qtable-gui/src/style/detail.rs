@@ -96,10 +96,37 @@ pub const DEVICE_HEADING: f32 = DEVICE_HEADING_ROW + DEVICE_CELL_EDGE + DEVICE_H
 /// A device body's edge to its outermost cell, after Live's CC Control. The Target face and
 /// the Mixer device share it.
 pub const DEVICE_BODY_INSET: f32 = CONTROL_GAP;
+/// The Monitor's expanded face: one cell as wide as a Target's face plus its editor, and the
+/// source column.
+pub const MONITOR_WIDTH: f32 = 640.0;
+/// The Monitor's collapsed face, which shows only the message rate.
+pub const MONITOR_COLLAPSED_WIDTH: f32 = 120.0;
+/// Controls in the Monitor's title strip fit inside the strip and its edge.
+pub const MONITOR_CONTROL_HEIGHT: f32 = DEVICE_CELL_STRIP - 2.0 * DEVICE_CELL_EDGE;
+/// The Table/Log switch's two halves, Pause and Clear.
+pub const MONITOR_TABLE_WIDTH: f32 = 34.0;
+pub const MONITOR_LOG_WIDTH: f32 = 26.0;
+pub const MONITOR_PAUSE_WIDTH: f32 = 40.0;
+pub const MONITOR_CLEAR_WIDTH: f32 = 36.0;
+/// Table and log columns that don't fill: the source, arguments, rate, count and age; the log's
+/// time. The address fills what remains.
+pub const MONITOR_ARGS_WIDTH: f32 = 150.0;
+pub const MONITOR_RATE_WIDTH: f32 = 34.0;
+pub const MONITOR_COUNT_WIDTH: f32 = 48.0;
+pub const MONITOR_AGE_WIDTH: f32 = 44.0;
+pub const MONITOR_TIME_WIDTH: f32 = 82.0;
+/// Room for "8 Lead \u{b7} clip Lead Intro", a track-first name on an Output.
+pub const MONITOR_SOURCE_WIDTH: f32 = 150.0;
+/// The Output column of a Group's or Main's Monitor, between the address and the arguments.
+pub const MONITOR_OUTPUT_WIDTH: f32 = 64.0;
+
 /// A scrolling column of cells: its 2 px scrollbar and 2 px spacing, beside the cells.
 pub const DEVICE_SCROLL_GUTTER: f32 = 4.0;
 /// A Session strip band's inset: the Path, Mixer, Output and Throughput bands.
 pub const STRIP_INSET: f32 = 4.0;
+/// A strip's Activator and Solo: two equal columns across the strip's inner width (a 104 px
+/// column less `STRIP_INSET` on each side), `CONTROL_GAP` apart and `CONTROL_HEIGHT` tall.
+pub const STRIP_SWITCH_WIDTH: f32 = 46.0;
 /// One row of a popup list: the context and sections menus, the choosers and the route checklist.
 pub const MENU_ROW_HEIGHT: f32 = 20.0;
 /// Popup list geometry, measured on Live 12's dark menus (the envelope-point menu and

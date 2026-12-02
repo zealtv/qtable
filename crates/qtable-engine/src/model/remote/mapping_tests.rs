@@ -193,15 +193,15 @@ fn key() -> Source {
     })
 }
 
-fn volume() -> ControlRef {
-    ControlRef::Argument(FieldRef::volume(TrackId(2)))
+fn level() -> ControlRef {
+    ControlRef::Argument(FieldRef::probe_level(TrackId(2)))
 }
 
 #[test]
 fn sensitivity_must_be_finite_and_between_one_and_one_thousand_percent() {
     let project = project();
     let valid = |sensitivity: f64| {
-        let mut row = mapping(midi(MidiMessage::Cc(1)), volume());
+        let mut row = mapping(midi(MidiMessage::Cc(1)), level());
         row.sensitivity = sensitivity;
         row.validate(&project).is_ok()
     };
@@ -220,7 +220,7 @@ fn sensitivity_must_be_finite_and_between_one_and_one_thousand_percent() {
         assert!(!valid(bad), "{bad}");
     }
     // Any source keeps a stored value, active or not: only the range is checked.
-    let mut note = mapping(key(), volume());
+    let mut note = mapping(key(), level());
     note.sensitivity = 4.0;
     assert!(note.validate(&project).is_ok());
 }
@@ -236,7 +236,7 @@ fn gate_needs_a_note_or_key_and_any_control_takes_it() {
     let note = || midi(MidiMessage::Note(60));
     // Numbers, choices, switches and the Activator hold a value.
     for control in [
-        volume(),
+        level(),
         ControlRef::Transport(TransportControl::Tempo),
         ControlRef::Transport(TransportControl::Quantisation),
         ControlRef::TrackSolo(TrackId(2)),
@@ -266,15 +266,15 @@ fn gate_needs_a_note_or_key_and_any_control_takes_it() {
     }
     // A CC and pitch bend cannot Gate, whatever the control.
     for source in [midi(MidiMessage::Cc(1)), midi(MidiMessage::PitchBend)] {
-        assert!(gated(source, volume()).is_err());
+        assert!(gated(source, level()).is_err());
     }
     // Relative still needs a CC; Absolute and Value Scaling are accepted anywhere.
-    let mut relative = mapping(note(), volume());
+    let mut relative = mapping(note(), level());
     relative.mode = SourceMode::Relative(RelativeEncoding::SignedBit);
     assert!(relative.validate(&project).is_err());
     relative.source = midi(MidiMessage::Cc(1));
     assert!(relative.validate(&project).is_ok());
-    let mut scaling = mapping(note(), volume());
+    let mut scaling = mapping(note(), level());
     scaling.takeover = Takeover::ValueScaling;
     assert!(scaling.validate(&project).is_ok());
 }

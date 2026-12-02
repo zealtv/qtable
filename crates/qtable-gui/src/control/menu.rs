@@ -258,8 +258,8 @@ fn glyph_view<'a, M: 'a>(glyph: Glyph, ink: Color) -> Element<'a, M> {
 
 /// A label row inside a menu, in the menu's ink: it names the rows beneath it and takes no
 /// press and no hover. It keeps the check column's room so labels line up.
-pub(crate) fn heading<'a, M: 'a>(theme: &Theme, label: &'a str) -> Element<'a, M> {
-    container(text(label).size(TEXT_SIZE))
+pub(crate) fn heading<'a, M: 'a>(theme: &Theme, label: impl Into<String>) -> Element<'a, M> {
+    container(text(label.into()).size(TEXT_SIZE))
         .height(MENU_ROW_HEIGHT)
         .width(Length::Fill)
         .align_y(iced::alignment::Vertical::Center)
@@ -275,6 +275,127 @@ pub(crate) fn heading<'a, M: 'a>(theme: &Theme, label: &'a str) -> Element<'a, M
             }
         })
         .into()
+}
+
+/// A readout row inside a menu: its `label` in the dim ink at the label column, its `value` in
+/// the menu's ink ending where a shortcut would. Like a heading it takes no press and no hover,
+/// so a panel of readings (the meter's popup) builds from the same rows as every other list.
+pub(crate) fn readout<'a, M: 'a>(theme: &Theme, label: &'a str, value: String) -> Element<'a, M> {
+    container(
+        row![
+            text(label).size(TEXT_SIZE).color(theme.text_disabled),
+            Space::new().width(Length::Fill),
+            text(value).size(TEXT_SIZE).color(ink(theme, false)),
+        ]
+        .align_y(iced::Alignment::Center),
+    )
+    .height(MENU_ROW_HEIGHT)
+    .width(Length::Fill)
+    .align_y(iced::alignment::Vertical::Center)
+    .padding(Padding {
+        left: MENU_LABEL_INSET,
+        right: MENU_SHORTCUT_INSET,
+        ..Padding::ZERO
+    })
+    .into()
+}
+
+/// A dim note row inside a menu, at `NOTE_TEXT_SIZE`, in a row's height so the list keeps its
+/// rhythm. Like a heading it takes no press and no hover.
+pub(crate) fn note<'a, M: 'a>(theme: &Theme, content: String) -> Element<'a, M> {
+    container(
+        text(content)
+            .size(NOTE_TEXT_SIZE)
+            .color(theme.text_disabled),
+    )
+    .height(MENU_ROW_HEIGHT)
+    .width(Length::Fill)
+    .align_y(iced::alignment::Vertical::Center)
+    .padding(Padding {
+        left: MENU_LABEL_INSET,
+        right: MENU_SHORTCUT_INSET,
+        ..Padding::ZERO
+    })
+    .into()
+}
+
+/// The gap between a table row's columns.
+pub(crate) const COLUMN_GAP: f32 = 6.0;
+
+/// One column of a table row: its text, and a fixed width (`None` takes what the fixed columns
+/// leave) with the text at the right edge when `right`.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Cell {
+    pub text: String,
+    pub width: Option<f32>,
+    pub right: bool,
+}
+
+/// A table row inside a menu, in a row's height at the label column: `cells` side by side. A
+/// `header` row is the small dim ink of a column title; `dim` is the dim ink of a row that is
+/// not one address but a sum. Like a heading it takes no press and no hover.
+pub(crate) fn columns<'a, M: 'a>(
+    theme: &Theme,
+    cells: Vec<Cell>,
+    header: bool,
+    dim: bool,
+) -> Element<'a, M> {
+    let (size, colour) = if header {
+        (NOTE_TEXT_SIZE, theme.text_disabled)
+    } else {
+        (TEXT_SIZE, ink(theme, dim))
+    };
+    let views = cells.into_iter().map(|cell| {
+        let aligned = container(text(cell.text).size(size).color(colour))
+            .width(cell.width.map_or(Length::Fill, Length::Fixed));
+        if cell.right {
+            aligned.align_x(iced::alignment::Horizontal::Right)
+        } else {
+            aligned
+        }
+        .into()
+    });
+    container(
+        iced::widget::Row::with_children(views)
+            .spacing(COLUMN_GAP)
+            .align_y(iced::Alignment::Center),
+    )
+    .height(MENU_ROW_HEIGHT)
+    .width(Length::Fill)
+    .align_y(iced::alignment::Vertical::Center)
+    .padding(Padding {
+        left: MENU_LABEL_INSET,
+        right: MENU_SHORTCUT_INSET,
+        ..Padding::ZERO
+    })
+    .into()
+}
+
+/// A table row that takes a left click when it has a `press`: the same row as `columns`, drawn
+/// with the hover surface every popup row takes. Without a press it is the plain row, no hover.
+pub(crate) fn table_row<'a, M: Clone + 'a>(
+    theme: &Theme,
+    cells: Vec<Cell>,
+    dim: bool,
+    press: Option<M>,
+) -> Element<'a, M> {
+    let row = columns(theme, cells, false, dim);
+    match press {
+        None => row,
+        Some(press) => button(row)
+            .padding(0)
+            .width(Length::Fill)
+            .height(MENU_ROW_HEIGHT)
+            .style(item_style(*theme, false, dim))
+            .on_press(press)
+            .into(),
+    }
+}
+
+/// The width a row's text may use in a panel `width` wide: inside the frame, from the label
+/// column to the shortcut's end.
+pub(crate) fn row_room(width: f32) -> f32 {
+    (width - 2.0 * MENU_FRAME - MENU_LABEL_INSET - MENU_SHORTCUT_INSET).max(0.0)
 }
 
 /// A 1 px `Light` rule (`control::rule`) across the whole width, with equal room above and below.

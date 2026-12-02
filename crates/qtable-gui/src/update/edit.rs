@@ -17,7 +17,6 @@ fn begin_rename_target(app: &mut App, target: RenameTarget) -> Task<Message> {
 
 pub(super) fn update(app: &mut App, message: EditMessage) -> Task<Message> {
     match message {
-        EditMessage::MixerDevice(message) => crate::mixer_device::update(app, message),
         EditMessage::PathChanged(track, value) => {
             let key = crate::drafts::DraftKey::Track(track, TrackField::Path);
             app.drafts.values.insert(key, value);

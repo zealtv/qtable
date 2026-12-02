@@ -16,7 +16,7 @@ pub(crate) const CURSOR_FLOOR: f32 = 12.0;
 
 /// A path field: names a piece of an OSC address and shows what it inherits.
 pub(crate) struct PathField<S> {
-    /// Shown when the field is empty: "no path", "/volume".
+    /// Shown when the field is empty: "no path", "/path".
     pub placeholder: &'static str,
     /// The inherited part; empty when absolute or when nothing is inherited.
     pub prefix: Prefix,

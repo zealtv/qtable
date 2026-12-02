@@ -1,8 +1,8 @@
 //! Built-in devices and one window-level drag from the Browser to a track.
-use crate::control::rule::{Axis, Level, rule};
+use crate::control::device_layout::section_heading;
 use crate::style::detail;
 use crate::{app::App, focus::Focus, inspector_panel::Tab, messages::Message};
-use iced::widget::{Space, column, container, mouse_area, row, scrollable, stack, text};
+use iced::widget::{Space, column, container, mouse_area, scrollable, stack, text};
 use iced::{Element, Length, Padding, Point, Rectangle, Size};
 use qtable_engine::edit::ProjectEdit;
 use qtable_engine::engine::Command;
@@ -13,26 +13,20 @@ mod region;
 #[cfg(test)]
 mod tests;
 
-pub(crate) const ITEMS: &[NewDevice] = &[NewDevice::Target];
 pub(crate) type Geometry = Rc<RefCell<HashMap<&'static str, Vec<(Rectangle, DropTarget)>>>>;
 
 pub(crate) struct State {
     pub selected: Option<NewDevice>,
     last_press: Option<(NewDevice, Point, Instant)>,
     pub geometry: Geometry,
-    reveal: Option<Reveal>,
+    /// The device the Track tab scrolls to.
+    reveal: Option<DeviceId>,
 }
 
-/// Where the Track tab scrolls to: a device, or the Mixer at the end of the chain.
-#[derive(Clone, Copy)]
-enum Reveal {
-    Device(DeviceId),
-    Mixer,
-}
 impl Default for State {
     fn default() -> Self {
         Self {
-            selected: Some(NewDevice::Target),
+            selected: NewDevice::ALL.first().copied(),
             last_press: None,
             geometry: Default::default(),
             reveal: None,
@@ -67,62 +61,77 @@ pub(crate) enum Action {
 }
 
 fn name(item: NewDevice) -> &'static str {
-    item.build(DeviceId(0)).kind.default_name()
+    item.name()
 }
 fn category(item: NewDevice) -> DeviceCategory {
-    item.build(DeviceId(0)).kind.capabilities().category
+    item.category()
+}
+
+/// The Browser's list: `kinds` grouped by category in chain order (the order `DeviceCategory`
+/// sorts in), each group keeping the order its kinds came in. One group per category present,
+/// so a new kind in `NewDevice::ALL` brings its category's divider with it.
+fn groups(
+    kinds: impl IntoIterator<Item = (DeviceCategory, NewDevice)>,
+) -> Vec<(DeviceCategory, Vec<NewDevice>)> {
+    let mut groups: Vec<(DeviceCategory, Vec<NewDevice>)> = Vec::new();
+    for (category, item) in kinds {
+        match groups.iter_mut().find(|(known, _)| *known == category) {
+            Some((_, items)) => items.push(item),
+            None => groups.push((category, vec![item])),
+        }
+    }
+    groups.sort_by_key(|(category, _)| *category);
+    groups
+}
+
+/// The kinds in the order the list shows them, top to bottom.
+fn listed() -> Vec<NewDevice> {
+    groups(NewDevice::ALL.iter().map(|&item| (category(item), item)))
+        .into_iter()
+        .flat_map(|(_, items)| items)
+        .collect()
 }
 
 pub(crate) fn view(app: &App) -> Element<'_, Message> {
     let theme = app.theme;
     let selected = app.browser.selected;
-    let item_rows = ITEMS.iter().map(|&item| {
-        let chosen = selected == Some(item);
-        mouse_area(
-            container(text(format!("▣ {}", name(item))).size(detail::TEXT_SIZE))
-                .padding([2, 4])
-                .width(Length::Fill)
-                .height(20)
-                .style(move |_| iced::widget::container::Style {
-                    background: chosen.then_some(theme.selection_background.into()),
-                    text_color: Some(if chosen {
-                        theme.control_on_foreground
-                    } else {
-                        theme.control_foreground
-                    }),
-                    ..Default::default()
-                }),
-        )
-        .on_press(Message::Browser(Action::Press(item)))
-        .interaction(iced::mouse::Interaction::Pointer)
-        .into()
-    });
-    let sidebar = column![
-        container(text("Library").size(detail::TEXT_SIZE))
-            .padding([2, 4])
-            .height(20),
-        container(text("▸ Targets").size(detail::TEXT_SIZE))
-            .padding([2, 4])
-            .height(20)
-            .style(move |_| iced::widget::container::Style {
-                background: Some(theme.surface_highlight.into()),
-                ..Default::default()
-            }),
-        Space::new().height(Length::Fill)
-    ]
-    .width(96);
-    let items = column![
-        container(text("Name").size(detail::TEXT_SIZE))
-            .padding([2, 4])
-            .height(20),
-        scrollable(column(item_rows)).height(Length::Fill)
-    ]
-    .width(Length::Fill);
+    let sections = groups(NewDevice::ALL.iter().map(|&item| (category(item), item)))
+        .into_iter()
+        .enumerate()
+        .map(|(index, (category, items))| {
+            let item_rows = items.into_iter().map(|item| {
+                let chosen = selected == Some(item);
+                mouse_area(
+                    container(text(format!("▣ {}", name(item))).size(detail::TEXT_SIZE))
+                        .padding([2, 4])
+                        .width(Length::Fill)
+                        .height(20)
+                        .style(move |_| iced::widget::container::Style {
+                            background: chosen.then_some(theme.selection_background.into()),
+                            text_color: Some(if chosen {
+                                theme.control_on_foreground
+                            } else {
+                                theme.control_foreground
+                            }),
+                            ..Default::default()
+                        }),
+                )
+                .on_press(Message::Browser(Action::Press(item)))
+                .interaction(iced::mouse::Interaction::Pointer)
+                .into()
+            });
+            let section = section_heading(theme, category.name(), column(item_rows));
+            if index == 0 {
+                section
+            } else {
+                column![Space::new().height(detail::DEVICE_HEADING_ROW), section].into()
+            }
+        });
     container(column![
         container(text("Browser").size(detail::HEADER_SIZE))
             .padding([2, 4])
             .height(20),
-        row![sidebar, rule(&theme, Axis::Vertical, Level::Deep), items].height(Length::Fill)
+        scrollable(container(column(sections)).padding([0, 4])).height(Length::Fill)
     ])
     .width(app.dividers.browser_width())
     .height(Length::Fill)
@@ -271,7 +280,7 @@ pub(crate) fn keyboard(app: &mut App, key: &iced::keyboard::Key, ignored: bool) 
     }
     match key {
         Key::Named(Named::ArrowUp | Named::ArrowDown) => {
-            app.browser.selected = ITEMS.first().copied();
+            step(app, matches!(key, Key::Named(Named::ArrowDown)));
             true
         }
         Key::Named(Named::Enter) => {
@@ -280,6 +289,22 @@ pub(crate) fn keyboard(app: &mut App, key: &iced::keyboard::Key, ignored: bool) 
         }
         _ => false,
     }
+}
+
+/// Move the selection one row down or up the list, stopping at its ends; with nothing
+/// selected, a step lands on the first row.
+fn step(app: &mut App, down: bool) {
+    let list = listed();
+    let at = app
+        .browser
+        .selected
+        .and_then(|item| list.iter().position(|&listed| listed == item));
+    let to = match at {
+        None => 0,
+        Some(at) if down => (at + 1).min(list.len() - 1),
+        Some(at) => at.saturating_sub(1),
+    };
+    app.browser.selected = list.get(to).copied();
 }
 
 fn accepts(app: &App, item: NewDevice, target: DropTarget) -> bool {
@@ -498,39 +523,20 @@ pub(crate) fn hold_capture(app: &mut App) {
 }
 
 pub(crate) fn request_reveal(app: &mut App, device: DeviceId) {
-    app.browser.reveal = Some(Reveal::Device(device));
-}
-
-#[cfg(test)]
-pub(crate) fn reveal_is_mixer(app: &App) -> bool {
-    matches!(app.browser.reveal, Some(Reveal::Mixer))
-}
-
-pub(crate) fn request_reveal_mixer(app: &mut App) {
-    app.browser.reveal = Some(Reveal::Mixer);
+    app.browser.reveal = Some(device);
 }
 
 pub(crate) fn reveal(app: &mut App) -> iced::Task<Message> {
     let Some(reveal) = app.browser.reveal.take() else {
         return iced::Task::none();
     };
-    let track = match reveal {
-        Reveal::Device(device) => app.project().device(device).map(|(track, _)| track),
-        Reveal::Mixer => {
-            crate::device_chain::shown_track(app).and_then(|id| app.project().track(id))
-        }
-    };
-    let Some(track) = track else {
+    let Some((track, _)) = app.project().device(reveal) else {
         return iced::Task::none();
     };
-    // The Mixer follows the last device, so it starts where every device has ended.
     let x = track
         .devices
         .iter()
-        .take_while(|d| match reveal {
-            Reveal::Device(device) => d.id != device,
-            Reveal::Mixer => true,
-        })
+        .take_while(|d| d.id != reveal)
         .map(|d| crate::device_chain::width(d) + crate::style::detail::CHAIN_GAP)
         .sum();
     iced::widget::operation::scroll_to(

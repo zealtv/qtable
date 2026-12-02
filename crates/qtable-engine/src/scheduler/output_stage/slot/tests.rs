@@ -44,7 +44,7 @@ fn continuous() -> Settings {
 }
 
 fn slot(start: Instant, settings: Settings) -> Slot {
-    Slot::quiet("/volume".into(), 1.0, settings, start)
+    Slot::quiet("/level".into(), 1.0, settings, start)
 }
 
 /// What each frame sends, at these milliseconds after `start`.
@@ -67,7 +67,7 @@ fn a_quiet_slot_owes_nothing_and_a_new_one_sends_once() {
     let mut quiet = slot(start, continuous());
     assert!(wants(&quiet, &[]).is_empty());
     assert_eq!(sends(&mut quiet, start, &[0, 20], &[]), [None, None]);
-    let mut new = Slot::new("/volume".into(), 1.0, continuous(), start);
+    let mut new = Slot::new("/level".into(), 1.0, continuous(), start);
     assert_eq!(
         wants(&new, &[]),
         [Want::Frame {
@@ -310,7 +310,7 @@ fn every_frame_skips_frames_before_the_slot_had_a_value() {
     let start = Instant::now();
     let run = [Run { start, stop: None }];
     let mut slot = Slot::new(
-        "/volume".into(),
+        "/level".into(),
         1.0,
         settings(SendMode::EveryFrame, 0.0, 45.0),
         ms(start, 70),
@@ -326,7 +326,7 @@ fn a_new_slot_owes_its_value_from_now_whatever_its_delay() {
     let start = Instant::now();
     for delay in [-200.0, 0.0, 450.0] {
         let mut slot = Slot::new(
-            "/volume".into(),
+            "/level".into(),
             1.0,
             settings(SendMode::Continuous, 0.5, delay),
             start,

@@ -60,3 +60,43 @@ fn the_value_font_measures_wider_than_nothing() {
     assert!(width("/bop/drums", face) > width("/", face));
     assert_eq!(width("", face), 0.0);
 }
+
+/// Fits by character count, so the address tests read without a font.
+fn chars_within(n: usize) -> impl Fn(&str) -> bool {
+    move |s: &str| s.chars().count() <= n
+}
+
+#[test]
+fn an_address_that_fits_is_kept_whole() {
+    assert_eq!(middle_address("/fader/1", chars_within(8)), "/fader/1");
+}
+
+#[test]
+fn an_address_is_cut_in_the_middle_keeping_its_first_and_last_segments() {
+    let address = "/synth/voice/3/filter/cutoff";
+    assert_eq!(
+        middle_address(address, chars_within(22)),
+        "/synth/…/filter/cutoff"
+    );
+    assert_eq!(middle_address(address, chars_within(16)), "/synth/…/cutoff");
+}
+
+#[test]
+fn a_tight_room_keeps_only_the_last_segment_then_its_end() {
+    let address = "/synth/voice/3/filter/cutoff";
+    assert_eq!(middle_address(address, chars_within(9)), "…/cutoff");
+    assert_eq!(middle_address(address, chars_within(4)), "…off");
+    assert_eq!(
+        middle_address("/averyveryverylongname", chars_within(6)),
+        "…gname"
+    );
+}
+
+#[test]
+fn fit_address_measures_within_the_room() {
+    let address = "/synth/voice/3/filter/cutoff";
+    let room = width("/synth/…/cutoff", face());
+    let shown = fit_address(address, room, face());
+    assert_eq!(shown, "/synth/…/cutoff");
+    assert!(width(&shown, face()) <= room);
+}

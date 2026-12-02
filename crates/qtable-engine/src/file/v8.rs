@@ -60,8 +60,9 @@ pub struct Track {
     pub delay_ms: f64,
     #[serde(default)]
     pub mixer: MixerState,
+    /// Read and dropped (format 15 removed the Mixer device).
     #[serde(default)]
-    pub mixer_device: Box<model::MixerDevice>,
+    pub mixer_device: serde::de::IgnoredAny,
     #[serde(default)]
     pub group: Option<TrackId>,
     #[serde(default)]
@@ -88,7 +89,7 @@ impl Track {
             colour: track.colour,
             delay_ms: track.delay_ms,
             mixer: track.mixer,
-            mixer_device: track.mixer_device,
+            mixer_device: Default::default(),
             group: track.group,
             path: track.path,
             fold_state: track.fold_state,
@@ -153,8 +154,8 @@ pub(super) fn migrate(old: Project) -> super::v9::Project {
         main: track(old.main),
     }
 }
-fn track(old: Track) -> model::Track {
-    model::Track {
+fn track(old: Track) -> super::v14::Track {
+    super::v14::Track {
         id: old.id,
         kind: old.kind,
         name: old.name,
@@ -171,9 +172,9 @@ fn track(old: Track) -> model::Track {
         slots: old
             .slots
             .into_iter()
-            .map(|slot| model::Slot {
+            .map(|slot| super::v14::Slot {
                 has_stop_button: slot.has_stop_button,
-                clip: slot.clip.map(|c| model::Clip {
+                clip: slot.clip.map(|c| super::v14::Clip {
                     id: c.id,
                     name: c.name,
                     colour: c.colour,
@@ -204,13 +205,13 @@ pub enum Lane {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AutomationEnvelope {
-    pub target: ArgumentRef,
+    pub target: super::v14::ArgumentRef,
     pub points: Vec<Breakpoint>,
 }
-fn lane(old: Lane) -> model::Lane {
+fn lane(old: Lane) -> super::v14::Lane {
     match old {
-        Lane::Events(e) => model::Lane::Events(e),
-        Lane::Envelope(e) => model::Lane::Envelope(model::AutomationEnvelope {
+        Lane::Events(e) => super::v14::Lane::Events(e),
+        Lane::Envelope(e) => super::v14::Lane::Envelope(super::v14::AutomationEnvelope {
             target: e.target,
             points: e.points,
             region: None,

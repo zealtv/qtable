@@ -1,13 +1,13 @@
 //! Version 5 wire model, read when loading version 5 files and as the track shape the older
 //! chains (v2–v4) pass along: address prefixes lived in three places (`Destination.prefix`,
-//! a group's `group_prefix`, `VolumeOutput.prefix`). Version 6 gives every track one `path`
-//! and the volume controller an `address` (2026-10-13).
+//! a group's `group_prefix`, the volume controller's `prefix`). Version 6 gives every track one
+//! `path` and the volume controller an `address` (2026-10-13). Format 15 removed the volume
+//! controller, so a stored `mixer_device` is read and dropped.
 //! Only the structs that changed are mirrored here.
 use super::v6::{self, Slot};
-use crate::model::{
-    self, Colour, Mapping, MixerState, Route, TrackId, TrackKind, UdpMode, unset_colour,
-};
+use crate::model::{self, Colour, MixerState, Route, TrackId, TrackKind, UdpMode, unset_colour};
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Destination {
@@ -26,31 +26,6 @@ pub struct Output {
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct VolumeOutput {
-    pub enabled: bool,
-    pub prefix: String,
-    pub mapping: Mapping,
-}
-impl Default for VolumeOutput {
-    fn default() -> Self {
-        model::ParameterOutput::default().into()
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct MixerDevice {
-    pub volume: f64,
-    pub volume_output: VolumeOutput,
-}
-impl Default for MixerDevice {
-    fn default() -> Self {
-        model::MixerDevice::default().into()
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Track {
     pub id: TrackId,
     #[serde(default)]
@@ -64,8 +39,9 @@ pub struct Track {
     pub delay_ms: f64,
     #[serde(default)]
     pub mixer: MixerState,
+    /// Read and dropped (format 15 removed the Mixer device).
     #[serde(default)]
-    pub mixer_device: Box<MixerDevice>,
+    pub mixer_device: IgnoredAny,
     #[serde(default)]
     pub group: Option<TrackId>,
     #[serde(default)]
@@ -143,7 +119,7 @@ impl Track {
             colour: self.colour,
             delay_ms: self.delay_ms,
             mixer: self.mixer,
-            mixer_device: Box::new((*self.mixer_device).into()),
+            mixer_device: self.mixer_device,
             group: self.group,
             path: model::Path::unchecked(path),
             fold_state: self.fold_state,
@@ -166,7 +142,7 @@ impl From<model::Track> for Track {
             colour: track.colour,
             delay_ms: track.delay_ms,
             mixer: track.mixer,
-            mixer_device: Box::new((*track.mixer_device).into()),
+            mixer_device: IgnoredAny,
             group: track.group,
             group_prefix: if is_destination {
                 String::new()
@@ -193,44 +169,6 @@ impl From<model::Track> for Track {
                     prefix: path,
                 },
             }),
-        }
-    }
-}
-
-impl From<model::ParameterOutput> for VolumeOutput {
-    fn from(v: model::ParameterOutput) -> Self {
-        Self {
-            enabled: v.enabled,
-            prefix: v.address,
-            mapping: v.mapping,
-        }
-    }
-}
-impl From<VolumeOutput> for model::ParameterOutput {
-    fn from(v: VolumeOutput) -> Self {
-        Self {
-            enabled: v.enabled,
-            address: v.prefix,
-            mapping: v.mapping,
-            ..Self::default()
-        }
-    }
-}
-impl From<model::MixerDevice> for MixerDevice {
-    fn from(d: model::MixerDevice) -> Self {
-        Self {
-            volume: d.volume.value,
-            volume_output: d.volume.output.into(),
-        }
-    }
-}
-impl From<MixerDevice> for model::MixerDevice {
-    fn from(d: MixerDevice) -> Self {
-        Self {
-            volume: model::StoredParameter {
-                value: d.volume,
-                output: d.volume_output.into(),
-            },
         }
     }
 }

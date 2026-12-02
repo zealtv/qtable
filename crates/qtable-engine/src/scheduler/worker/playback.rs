@@ -86,6 +86,7 @@ impl Worker {
             self.plan_consumed = true;
             self.late_sends
                 .skip_stale(&mut self.planner, &self.clock, now);
+            self.flush_late_drops();
             let unplanned = marks::len();
             marks::mark(if visibility {
                 "plan.visibility"
@@ -125,7 +126,12 @@ impl Worker {
             .into_iter()
             .chain(self.oneshots.deadline())
             .min();
-        if next_send.is_none_or(|due| due > now + Duration::from_millis(1)) {
+        let send_due = next_send.is_some_and(|due| due <= now + Duration::from_millis(1));
+        // Housekeeping that can wait gives way to a send about to fall due.
+        marks::span("meter.begin", "meter.end", HOUSEKEEPING, || {
+            self.sender.publish_meter(now, send_due)
+        });
+        if !send_due {
             marks::span("replan.begin", "replan.end", HOUSEKEEPING, || {
                 self.stages.replan_dirty()
             });
@@ -133,7 +139,7 @@ impl Worker {
             self.diagnostics.drain_marks(&mut self.io.tx);
         }
         if now.saturating_duration_since(self.automation_published) >= Duration::from_millis(33)
-            && next_send.is_none_or(|due| due > now + Duration::from_millis(1))
+            && !send_due
         {
             let state = match self.io.snapshot.try_lock() {
                 Ok(state) => Some(state),

@@ -1,6 +1,6 @@
 #![enable(implicit_some)]
 (
-    version: 12,
+    version: 15,
     project: (
         tempo: (120.0),
         time_signature: (
@@ -54,21 +54,6 @@
                     active: true,
                     solo: false,
                 ),
-                mixer_device: (
-                    volume: 1.0,
-                    volume_output: (
-                        enabled: true,
-                        send_mode: Stream,
-                        stream_rate: 50.0,
-                        address: "/volume",
-                        mapping: (
-                            input: (0.0, 1.0),
-                            output: (0.0, 1.0),
-                            exponent: 1.0,
-                            bias: 0.0,
-                        ),
-                    ),
-                ),
                 slots: [],
             ),
         ],
@@ -87,20 +72,6 @@
             mixer: (
                 active: true,
                 solo: false,
-            ),
-            mixer_device: (
-                volume: 1.0,
-                volume_output: (
-                    enabled: true,
-                    send_mode: Stream,
-                    address: "/volume",
-                    mapping: (
-                        input: (0.0, 1.0),
-                        output: (0.0, 1.0),
-                        exponent: 1.0,
-                        bias: 0.0,
-                    ),
-                ),
             ),
             slots: [],
             output: (

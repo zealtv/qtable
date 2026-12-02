@@ -78,51 +78,12 @@ fn loads_routes_paths_and_delays_unchanged() {
 }
 
 #[test]
-fn loads_mappings_with_ids_sources_ranges_modes_and_takeover() {
+fn the_mappings_that_drove_mixer_volume_load_dropped() {
+    // All four of the file's mappings drove a track's or group's Mixer Volume, which format 15
+    // removed; mapping rows that drive other controls keep their ids, sources, ranges, modes
+    // and takeover (`v11-mappings.ron` and `v12-mappings.ron` hold those).
     let p = file::load(fixture_path()).unwrap();
-    let volume = |track| ControlRef::Argument(FieldRef::volume(t(track)));
-    let rows: Vec<_> = p
-        .mappings
-        .iter()
-        .map(|m| (m.id.0, m.control.clone()))
-        .collect();
-    assert_eq!(
-        rows,
-        [
-            (1, volume(1)),
-            (2, volume(10)),
-            (3, volume(3)),
-            (4, volume(2))
-        ]
-    );
-    let cc = Source::Midi(MidiSource {
-        channel: 1,
-        message: MidiMessage::Cc(21),
-    });
-    // One source fans out to a track and a group.
-    assert_eq!(p.mappings[0].source, cc);
-    assert_eq!(p.mappings[1].source, cc);
-    assert_eq!(
-        p.mappings[2].source,
-        Source::Midi(MidiSource {
-            channel: 3,
-            message: MidiMessage::Note(60)
-        })
-    );
-    assert_eq!(
-        p.mappings[3].source,
-        Source::Key(KeySource {
-            key: KeyName("k".into())
-        })
-    );
-    assert_eq!((p.mappings[0].min, p.mappings[0].max), (0.9, 0.1));
-    assert_eq!(
-        p.mappings[0].mode,
-        SourceMode::Relative(RelativeEncoding::TwosComplement)
-    );
-    assert_eq!(p.mappings[0].takeover, Takeover::PickUp);
-    assert_eq!(p.mappings[1].mode, SourceMode::Absolute);
-    assert_eq!(p.mappings[1].takeover, Takeover::None);
+    assert!(p.mappings.is_empty());
 }
 
 fn temp(name: &str) -> PathBuf {
@@ -130,15 +91,18 @@ fn temp(name: &str) -> PathBuf {
 }
 
 #[test]
-fn upgrade_to_the_current_format_changes_only_the_version_header() {
+fn upgrade_to_the_current_format_changes_only_the_version_header_and_drops_volume_mappings() {
     let fixture = std::fs::read_to_string(fixture_path()).unwrap();
     let project = file::load(fixture_path()).unwrap();
     let path = temp("identity");
     file::save(&path, &project).unwrap();
     let saved = std::fs::read_to_string(&path).unwrap();
-    // Nothing is renumbered, reordered or rewritten: the writer emits the same bytes
-    // for the same model, so the saved set is the fixture with a new version.
-    assert_eq!(saved, fixture.replacen("version: 10", "version: 12", 1));
+    // Nothing is renumbered, reordered or rewritten: the writer emits the same bytes for the
+    // same model, so the saved set is the fixture with a new version and without its four
+    // mappings, which all drove Mixer Volume.
+    let (head, _) = fixture.split_once("        mappings: [").unwrap();
+    let expected = format!("{head}    ),\n)");
+    assert_eq!(saved, expected.replacen("version: 10", "version: 15", 1));
     assert_eq!(file::load(&path).unwrap(), project);
     file::save(&path, &file::load(&path).unwrap()).unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
@@ -153,8 +117,7 @@ fn format_11_flat_sets_keep_flat_groups_through_a_round_trip() {
     let reloaded = file::load(&path).unwrap();
     assert_eq!(reloaded, project);
     assert!(reloaded.group_tracks().all(|g| g.group.is_none()));
-    assert_eq!(reloaded.mappings.len(), 4);
-    assert_eq!(reloaded.mappings, project.mappings);
+    assert!(reloaded.mappings.is_empty());
     std::fs::remove_file(path).unwrap();
 }
 
@@ -232,7 +195,7 @@ fn every_frozen_fixture_upgrades_to_the_current_format_and_round_trips() {
         let path = temp("every");
         file::save(&path, &project).unwrap();
         let saved = std::fs::read_to_string(&path).unwrap();
-        assert!(saved.contains("version: 12"), "{}", source.display());
+        assert!(saved.contains("version: 15"), "{}", source.display());
         assert_eq!(file::load(&path).unwrap(), project, "{}", source.display());
         // The save is stable, and no earlier file is touched by reading it.
         file::save(&path, &file::load(&path).unwrap()).unwrap();
@@ -259,11 +222,11 @@ fn every_frozen_fixture_upgrades_to_the_current_format_and_round_trips() {
 fn a_format_10_reader_refuses_a_format_11_file_by_version() {
     let project = file::load(fixture_path()).unwrap();
     let path = temp("old-reader");
-    // The current writer saves format 12; this fixture holds nothing format 12 adds, so with the
+    // The current writer saves format 13; this fixture holds nothing format 13 adds, so with the
     // header of format 11 it is the file a v3.9 writer saved.
     file::save(&path, &project).unwrap();
     let saved = std::fs::read_to_string(&path).unwrap();
-    std::fs::write(&path, saved.replacen("version: 12", "version: 11", 1)).unwrap();
+    std::fs::write(&path, saved.replacen("version: 15", "version: 11", 1)).unwrap();
     // Optional real pre-bump reader: a v3.6.0 `qtable play` binary, whose `file.rs` is the
     // format-10 reader. It must refuse by version, not by judging the project.
     if let Some(reader) = std::env::var_os("QTABLE_FORMAT10_READER") {

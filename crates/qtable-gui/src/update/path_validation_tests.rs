@@ -2,10 +2,8 @@
 use super::update;
 use crate::app::App;
 use crate::drafts::DraftKey;
-use crate::drafts::MixerField;
 use crate::drafts::TrackField;
 use crate::messages::{EditMessage, Message};
-use crate::mixer_device::MixerMessage;
 use qtable_engine::engine::{Command, Engine};
 use qtable_engine::{file, model::*};
 
@@ -28,8 +26,6 @@ fn app() -> App {
         .chain([&mut p.main])
     {
         t.path = Path::default();
-        t.mixer_device.volume.output.address = "/volume".into();
-        t.mixer_device.volume.output.enabled = true;
         if t.slots.iter().all(|s| s.clip.is_none()) {
             continue;
         }
@@ -79,18 +75,6 @@ fn all_address_fields_keep_rejected_drafts_and_explain_each_character() {
             blur(&mut app);
             rejected(&app, key, &invalid, &original);
             send(&mut app, Message::CancelField);
-
-            let key = DraftKey::Mixer(id, MixerField::Address);
-            send(
-                &mut app,
-                Message::Edit(EditMessage::MixerDevice(MixerMessage::Draft(
-                    key,
-                    invalid.clone(),
-                ))),
-            );
-            blur(&mut app);
-            rejected(&app, key, &invalid, &original);
-            send(&mut app, Message::CancelField);
         }
     }
 }
@@ -105,17 +89,8 @@ fn assert_loaded_errors(app: &mut App) {
                 .address_error(DraftKey::Track(id, TrackField::Path), t.path.validate())
                 .is_some()
         );
-        assert!(
-            app.drafts
-                .address_error(
-                    DraftKey::Mixer(id, MixerField::Address),
-                    validate_address(&t.mixer_device.volume.output.address)
-                )
-                .is_some()
-        );
-        // Both views use the stored-value error even without a rejected draft.
+        // The strip's view uses the stored-value error even without a rejected draft.
         let _ = crate::path_band::path(app, id);
-        let _ = crate::mixer_device::view(app, t, crate::control_focus::View::Track);
     }
     send(
         app,
@@ -125,9 +100,8 @@ fn assert_loaded_errors(app: &mut App) {
         app,
         Message::Grid(crate::grid::Action::SelectTrack(TrackId(10), false)),
     );
-    let key = DraftKey::Mixer(TrackId(1), MixerField::Address);
-    let validation =
-        validate_address(&app.project()[TrackId(1)].mixer_device.volume.output.address);
+    let key = DraftKey::Track(TrackId(1), TrackField::Path);
+    let validation = app.project()[TrackId(1)].path.validate();
     assert!(app.drafts.address_error(key, validation).is_some());
 }
 

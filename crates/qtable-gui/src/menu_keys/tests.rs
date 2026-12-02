@@ -49,7 +49,15 @@ fn clip_menu(app: &mut App) {
 }
 
 fn chooser_app() -> App {
-    let engine = Engine::new(mixed_project()).unwrap();
+    // Two devices that answer for parameters, so the chooser has a next entry to pick.
+    let mut project = mixed_project();
+    project.tracks[0]
+        .devices
+        .push(qtable_engine::model::Device::new(
+            qtable_engine::model::DeviceId(2),
+            qtable_engine::model::DeviceKind::Probe(qtable_engine::model::ProbeDevice::default()),
+        ));
+    let engine = Engine::new(project).unwrap();
     let mut app = App::new(engine, "120".into(), None);
     let track = app.project().tracks[0].id;
     app.selection.clip = Some(grid::Selection { track, slot: 0 });
@@ -252,7 +260,7 @@ fn a_chooser_starts_from_its_chosen_entry_and_enter_picks_the_next() {
         unreachable!()
     };
     let rows = crate::inspector::lane_view::chooser::key_rows(&app, open);
-    assert_eq!(rows.presses.len(), 2, "BopOS and Mixer");
+    assert_eq!(rows.presses.len(), 2, "BopOS and Probe");
     // Nothing is chosen yet, so Down lands on the first and Down again on the second.
     named(&mut app, Named::ArrowDown);
     named(&mut app, Named::ArrowDown);
@@ -261,8 +269,10 @@ fn a_chooser_starts_from_its_chosen_entry_and_enter_picks_the_next() {
     let choice = crate::inspector::lane_view::current(&app, TrackId(1), 0);
     assert_eq!(
         choice.device,
-        Some(qtable_engine::model::DeviceRef::Mixer),
-        "Enter chose Mixer"
+        Some(qtable_engine::model::DeviceRef::Chain(
+            qtable_engine::model::DeviceId(2)
+        )),
+        "Enter chose the Probe"
     );
 }
 

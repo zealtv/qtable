@@ -1,5 +1,6 @@
 //! Due hits, exact jumps, lifecycle events and packet turns.
 use super::*;
+use crate::source::Source;
 
 /// Where a clip hit goes and what it reports.
 struct Hit<'a> {
@@ -37,7 +38,7 @@ fn send_clip_hit(
                 .voices
                 .iter()
                 .find(|v| v.id == event.voice)
-                .map(|v| v.track)
+                .map(|v| Source::clip(v.track, v.clip, v.slot))
         },
         output,
         packet,
@@ -50,14 +51,22 @@ fn send_clip_hit(
 /// belongs to the caller; the output stage emits `Sent` only when the datagram actually goes.
 fn send_hit(
     at: Instant,
-    track: impl FnOnce() -> Option<TrackId>,
+    source: impl Fn() -> Option<Source>,
     output: &crate::model::Track,
     packet: &OscPacket,
     stages: &mut output_stage::OutputStages,
     hit: Hit,
 ) {
     marks::mark("hit.begin");
-    let sent = stages.event(hit.sender, hit.tx, output, packet, at, Instant::now());
+    let sent = stages.event(
+        hit.sender,
+        hit.tx,
+        output,
+        packet,
+        at,
+        Instant::now(),
+        &source,
+    );
     marks::mark("hit.end");
     if let Err(e) = sent {
         // Unresolved outputs report at most once per interval.
@@ -67,7 +76,8 @@ fn send_hit(
             hit.tx.send(SchedulerEvent::Error(unresolved_error(output)));
         }
     } else {
-        hit.activity.record(output.id, track(), Instant::now());
+        hit.activity
+            .record(output.id, source().and_then(|s| s.track()), Instant::now());
     }
 }
 
@@ -158,7 +168,7 @@ impl Worker {
             {
                 send_hit(
                     shot.at,
-                    || Some(shot.track),
+                    || Some(Source::control(shot.track, &shot.event)),
                     output,
                     &shot.packet,
                     &mut self.stages,
@@ -174,11 +184,20 @@ impl Worker {
         }
         false
     }
+    /// Hand the meters the late drops the planner noted since the last call, by output and
+    /// track. Empty almost always, then nothing happens.
+    pub(super) fn flush_late_drops(&mut self) {
+        for drop in self.planner.drain_late_drops() {
+            self.sender
+                .record_dropped(drop.output, Some(drop.track), drop.count);
+        }
+    }
     pub(super) fn dispatch_clip(&mut self, event: DueEvent, jump_applied: bool) {
         match &event.action {
             PlannedAction::Automate { .. } => {
                 let lateness = Instant::now().saturating_duration_since(event.at);
                 if self.late_sends.discard(&mut self.planner, &event, lateness) {
+                    self.flush_late_drops();
                     return;
                 }
                 // The deadline may have crossed after the earlier check,
@@ -191,6 +210,7 @@ impl Worker {
             PlannedAction::Send { output, packet } => {
                 let lateness = Instant::now().saturating_duration_since(event.at);
                 if self.late_sends.discard(&mut self.planner, &event, lateness) {
+                    self.flush_late_drops();
                     return;
                 }
                 self.backlogs.served(*output);

@@ -16,7 +16,7 @@ impl ControlKind for Solo {
     fn activates_on_enter(&self) -> bool {
         true
     }
-    fn look(&self, theme: &Theme, state: State, _: Interaction) -> Look {
+    fn look(&self, theme: &Theme, state: State, interaction: Interaction) -> Look {
         let (fill, ink, accent) = match state.lit {
             Lit::On => (
                 theme.chosen_alternative,
@@ -34,18 +34,25 @@ impl ControlKind for Solo {
                 theme.control_background,
             ),
         };
+        // The Toggle's edge, so Solo and the Activator beside it read as one pair of switches.
+        let frame = if state.enabled && interaction == Interaction::Hovered {
+            theme.control_foreground
+        } else {
+            theme.control_contrast_frame
+        };
         Look {
             fill,
             ink,
-            frame: fill,
+            frame,
             accent,
         }
     }
 
+    /// One of the strip's two switches, beside the Activator (`mixer_band` lays the pair out).
     fn role(&self) -> SizeRole {
         SizeRole::Fixed {
-            width: 22.0,
-            height: 13.0,
+            width: crate::style::detail::STRIP_SWITCH_WIDTH,
+            height: crate::style::detail::CONTROL_HEIGHT,
         }
     }
 
@@ -62,6 +69,14 @@ impl ControlKind for Solo {
             p.close();
         });
         frame.fill(&half, look.accent);
+        // A 1 px edge inside the bounds, over both halves.
+        frame.stroke(
+            &Path::rectangle(
+                Point::new(bounds.x + 0.5, bounds.y + 0.5),
+                Size::new(bounds.width - 1.0, bounds.height - 1.0),
+            ),
+            Stroke::default().with_color(look.frame).with_width(1.0),
+        );
         frame.fill_text(CanvasText {
             content: "S".into(),
             position: Point::new(bounds.center_x(), bounds.center_y()),

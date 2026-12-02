@@ -1,5 +1,5 @@
 use super::*;
-use crate::drafts::MixerField;
+use crate::drafts::TrackField;
 use crate::selection::ColumnOwner;
 use iced::advanced::{Layout, Shell, layout, widget::Tree};
 use iced::{Event, Rectangle, Size, mouse};
@@ -136,9 +136,9 @@ fn rename_and_pending_text_keep_precedence_and_escape_cancels() {
     action(&mut app, Action::CommitRename);
     assert_eq!(app.project().device(id).unwrap().1.name, "Receiver");
     assert_eq!(app.project_revision(), revision + 1);
-    app.pending_field = Some(crate::drafts::DraftKey::Mixer(
+    app.pending_field = Some(crate::drafts::DraftKey::Track(
         app.project().tracks[0].id,
-        MixerField::Volume,
+        TrackField::Name,
     ));
     send(&mut app, Message::ClipShortcut(Shortcut::Delete));
     assert!(app.project().device(id).is_some());
@@ -479,20 +479,19 @@ fn group_header_refuses_targets_and_slots_or_ranges_reject_device_paste() {
     assert!(!can_paste_grid(&app));
 }
 
-/// The Mixer frame: the chain's last node, whatever the device count.
-fn mixer_frame(node: &layout::Node, devices: usize) -> &layout::Node {
-    // Padding container -> (empty: row | scroll -> row) of [devices, Mixer].
+/// The chain's row: the empty placeholder with its Browser host, or the scrolled row of devices.
+fn chain_row(node: &layout::Node, devices: usize) -> &layout::Node {
+    // Padding container -> (empty: row | scroll -> row).
     let chain = &node.children()[0].children()[0];
-    let row = if devices == 0 {
+    if devices == 0 {
         chain
     } else {
         &chain.children()[0]
-    };
-    row.children().last().unwrap()
+    }
 }
 
 #[test]
-fn mixer_is_the_last_device_and_follows_the_chain_in_every_count() {
+fn the_chain_holds_only_its_devices_in_every_count() {
     let mut app = app();
     let track = app.project().tracks[0].id;
     let renderer = crate::grid::test_renderer();
@@ -511,27 +510,13 @@ fn mixer_is_the_last_device_and_follows_the_chain_in_every_count() {
             &renderer,
             &layout::Limits::new(Size::ZERO, Size::new(3000.0, 238.0)),
         );
-        let chain = &node.children()[0].children()[0];
-        let row = if count == 0 {
-            chain
-        } else {
-            &chain.children()[0]
-        };
-        let mixer = mixer_frame(&node, count);
-        assert_eq!(
-            mixer.bounds().width,
-            crate::mixer_device::width(app.project().track(track).unwrap())
-        );
-        let before = &row.children()[row.children().len() - 2];
-        assert_eq!(
-            before.bounds().x + before.bounds().width + detail::CHAIN_GAP,
-            mixer.bounds().x,
-            "the Mixer follows the last device by one chain gap"
-        );
+        let row = chain_row(&node, count);
+        // One Browser host, and nothing after it: no panel follows the last device.
+        assert_eq!(row.children().len(), 1, "{count} devices");
         if count == 3 {
             // Three expanded empty frames and two gaps, with no spacer.
             assert_eq!(
-                before.bounds().width,
+                row.children()[0].bounds().width,
                 3.0 * EXPANDED_EMPTY + 2.0 * detail::CHAIN_GAP
             );
         }
@@ -539,50 +524,7 @@ fn mixer_is_the_last_device_and_follows_the_chain_in_every_count() {
 }
 
 #[test]
-fn mixer_scrolls_with_a_long_chain() {
-    let app = app();
-    let track = app.project().track(shown_track(&app).unwrap()).unwrap();
-    let renderer = crate::grid::test_renderer();
-    let mut widget = view(&app, track, View::Track);
-    let mut tree = Tree::new(&widget);
-    let node = widget.as_widget_mut().layout(
-        &mut tree,
-        &renderer,
-        &layout::Limits::new(Size::ZERO, Size::new(800.0, 238.0)),
-    );
-    let mixer = mixer_frame(&node, 3);
-    assert!(
-        mixer.bounds().x > 800.0,
-        "the Mixer sits after the devices, in the horizontal scroll area"
-    );
-}
-
-#[test]
-fn mixer_title_is_plain_with_no_power_button() {
-    let app = app();
-    let track = app.project().track(shown_track(&app).unwrap()).unwrap();
-    let renderer = crate::grid::test_renderer();
-    let mut widget = view(&app, track, View::Track);
-    let mut tree = Tree::new(&widget);
-    let node = widget.as_widget_mut().layout(
-        &mut tree,
-        &renderer,
-        &layout::Limits::new(Size::ZERO, Size::new(3000.0, 238.0)),
-    );
-    let frame = &mixer_frame(&node, 3).children()[0];
-    let title = &frame.children()[0];
-    assert_eq!(title.bounds().height, detail::DEVICE_TITLE_HEIGHT);
-    // A device title holds Activator, name and fold; the Mixer's holds the name text alone.
-    let name = &title.children()[0];
-    assert!(
-        name.children().is_empty(),
-        "no Activator or fold in the title"
-    );
-    assert_eq!(name.bounds().x, title.bounds().x + 6.0);
-}
-
-#[test]
-fn device_and_mixer_bodies_are_169_pixels_or_shrink_to_the_available_height() {
+fn device_bodies_are_169_pixels_or_shrink_to_the_available_height() {
     let app = app();
     let track = app.project().track(shown_track(&app).unwrap()).unwrap();
     let renderer = crate::grid::test_renderer();
@@ -594,23 +536,6 @@ fn device_and_mixer_bodies_are_169_pixels_or_shrink_to_the_available_height() {
             &renderer,
             &layout::Limits::new(Size::ZERO, Size::new(1200.0, height)),
         );
-        let frame = &mixer_frame(&node, 3).children()[0];
-        assert_eq!(frame.children()[0].bounds().height, 20.0);
-        let body = &frame.children()[1];
-        // Like the devices, the Mixer gives up the chain scrollbar's gutter.
-        let gutter = crate::style::detail::SCROLLBAR_GUTTER;
-        assert_eq!(body.bounds().height, (height - 28.0 - gutter).min(169.0));
-        if height < 169.0 {
-            assert!(
-                body.children()[0].bounds().height > body.bounds().height,
-                "Mixer controls remain in a vertical scroll area"
-            );
-        } else {
-            assert!(
-                body.children()[0].bounds().height <= body.bounds().height,
-                "the Mixer's columns fit the standard body"
-            );
-        }
         // Horizontal chain scroll -> Browser host -> reorder host -> device row.
         let mut device_frames = vec![];
         fn frames<'a>(node: &'a layout::Node, found: &mut Vec<&'a layout::Node>) {
@@ -636,7 +561,7 @@ fn device_and_mixer_bodies_are_169_pixels_or_shrink_to_the_available_height() {
 }
 
 #[test]
-fn devices_and_mixer_sit_chain_gap_apart_on_the_chain_background() {
+fn devices_sit_chain_gap_apart_on_the_chain_background() {
     let app = app();
     let track = app.project().track(shown_track(&app).unwrap()).unwrap();
     let renderer = crate::grid::test_renderer();

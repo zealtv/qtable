@@ -42,10 +42,9 @@ const STORED_TYPES: &[&str] = &[
     "FollowActions",
     "FollowMultiplier",
     "KeySource",
-    "MappingData",
     "MidiSource",
-    "MixerDevice",
     "MixerState",
+    "MonitorDevice",
     "Output",
     "OutputStage",
     "ParameterDef",
@@ -60,7 +59,6 @@ const STORED_TYPES: &[&str] = &[
     "TargetDevice",
     "TimeSignature",
     "Track",
-    "VolumeOutput",
 ];
 
 fn manifest_dir() -> PathBuf {

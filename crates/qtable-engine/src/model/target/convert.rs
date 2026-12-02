@@ -96,17 +96,58 @@ impl Event {
     }
 }
 
-impl FieldView<'_> {
-    /// Convert a numeric control value once, before it enters the send queue.
-    pub fn argument(&self) -> OscArgument {
+/// How an argument's control value becomes an OSC argument: the one conversion for every
+/// client and for the scheduler. A [`FieldDef`] and a [`FieldInfo`] both hand one out, so the
+/// face, a bang, a mapped controller and every sent frame agree.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Conversion {
+    pub value_type: FieldType,
+    pub control: Control,
+    /// How many Enum options the field has; an Enum value selects one of them.
+    pub option_count: usize,
+}
+
+/// What `Conversion::wire` decided, before any OSC value is built. The scheduler holds its
+/// Enum options as prepared `Arc` strings, so it maps `Option(index)` onto those itself; every
+/// other client maps it onto `options[index].value` through [`Conversion::argument`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Wire {
+    Float(f32),
+    Int(i32),
+    Bool(bool),
+    /// The Enum option at this index.
+    Option(usize),
+}
+
+impl Conversion {
+    /// The one decision: Float to f32, Int rounded, Bool from non-zero, an Enum to its option
+    /// index. None where the value selects nothing: an Enum index past its options, or a String
+    /// value with no Enum control (it holds no number). Callers decide what that means: a sent
+    /// frame sends nothing; a display or a bang falls back to the field's default.
+    pub fn wire(&self, value: f64) -> Option<Wire> {
         if self.control == Control::Enum {
-            return self.options[self.value.round() as usize].value.clone();
+            // `as` saturates, so a negative index reads as the first option.
+            let index = value.round() as usize;
+            return (index < self.option_count).then_some(Wire::Option(index));
         }
         match self.value_type {
-            FieldType::Float => OscArgument::Float(self.value as f32),
-            FieldType::Int => OscArgument::Int(self.value.round() as i32),
-            FieldType::Bool => OscArgument::Bool(self.value != 0.0),
-            FieldType::String => unreachable!("String parameters use Enum"),
+            FieldType::Float => Some(Wire::Float(value as f32)),
+            FieldType::Int => Some(Wire::Int(value.round() as i32)),
+            FieldType::Bool => Some(Wire::Bool(value != 0.0)),
+            FieldType::String => None,
         }
     }
+
+    /// The OSC argument `value` selects among `options`, or None as `wire` does.
+    pub fn argument(&self, options: &[EnumOption], value: f64) -> Option<OscArgument> {
+        Some(match self.wire(value)? {
+            Wire::Float(v) => OscArgument::Float(v),
+            Wire::Int(v) => OscArgument::Int(v),
+            Wire::Bool(v) => OscArgument::Bool(v),
+            Wire::Option(index) => options.get(index)?.value.clone(),
+        })
+    }
 }
+
+#[cfg(test)]
+mod tests;

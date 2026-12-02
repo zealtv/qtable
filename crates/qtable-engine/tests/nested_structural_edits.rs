@@ -412,7 +412,7 @@ fn three_level_format_11_round_trip_preserves_folds_routes_mappings_and_slot_gap
     file::save(&path, &p).unwrap();
     let bytes = std::fs::read(&path).unwrap();
     let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
-    assert!(String::from_utf8_lossy(&bytes).contains("version: 12"));
+    assert!(String::from_utf8_lossy(&bytes).contains("version: 15"));
     let loaded = file::load(&path).unwrap();
     assert_eq!(loaded, p);
     assert_eq!(loaded.topology().unwrap().max_depth(), 3);
@@ -427,7 +427,7 @@ fn three_level_format_11_round_trip_preserves_folds_routes_mappings_and_slot_gap
 }
 
 #[test]
-fn device_and_mixer_bindings_follow_survivors_and_disappear_only_with_their_owner() {
+fn device_and_probe_bindings_follow_survivors_and_disappear_only_with_their_owner() {
     let mut p = project();
     let event = ControlRef::Event {
         track: t(1),
@@ -436,10 +436,11 @@ fn device_and_mixer_bindings_follow_survivors_and_disappear_only_with_their_owne
             key: EntryKey("hit".into()),
         },
     };
-    let volume = ControlRef::Argument(FieldRef::volume(t(20)));
+    p[t(20)] = p[t(20)].clone().with_probe();
+    let level = ControlRef::Argument(FieldRef::probe_level(t(20)));
     for control in [
         event.clone(),
-        volume,
+        level,
         ControlRef::TrackSelect(t(30)),
         ControlRef::TrackSolo(t(4)),
     ] {

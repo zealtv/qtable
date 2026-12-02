@@ -82,8 +82,43 @@ impl State {
         let path = self
             .settings_path
             .as_deref()
-            .ok_or("MIDI settings could not be loaded; changes apply for this session only")?;
+            .ok_or("Settings could not be loaded; changes apply for this session only")?;
         settings::save(path, &self.settings)
+    }
+
+    /// The saved meter kind (the settings file lives here with MIDI's; this is its Display
+    /// section).
+    pub fn meter(&self) -> crate::meter_setting::MeterChoice {
+        self.settings.display.meter
+    }
+
+    /// Choose the meter kind and save it for this computer. Like `set_remote`, the choice holds
+    /// for the session even when the file cannot be written; the error says so.
+    pub fn set_meter(&mut self, choice: crate::meter_setting::MeterChoice) -> Result<(), String> {
+        self.settings.display.meter = choice;
+        let path = self
+            .settings_path
+            .as_deref()
+            .ok_or("Settings could not be loaded; changes apply for this session only")?;
+        settings::save(path, &self.settings)
+    }
+
+    /// A capture draws a meter kind without saving it: the computer's own choice stays as it was.
+    #[cfg(any(test, feature = "dev-hooks"))]
+    pub(crate) fn hold_meter(&mut self, choice: crate::meter_setting::MeterChoice) {
+        self.settings.display.meter = choice;
+    }
+
+    /// Tests point the settings at a file of their own instead of the machine's.
+    #[cfg(test)]
+    pub(crate) fn use_settings_file(&mut self, current: PathBuf) -> Result<(), String> {
+        let location = settings::Location {
+            current,
+            legacy: None,
+        };
+        self.settings = settings::load(&location)?;
+        self.settings_path = Some(location.current);
+        Ok(())
     }
 
     pub fn refresh_ports(&mut self) -> Option<String> {

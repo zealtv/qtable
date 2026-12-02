@@ -61,9 +61,20 @@ impl LateSends {
         if !self.is_stale(lateness) {
             return false;
         }
+        let strip = match &event.action {
+            PlannedAction::Send { output, .. } | PlannedAction::Automate { output, .. } => planner
+                .voices
+                .iter()
+                .find(|v| v.id == event.voice)
+                .map(|v| (v.track, *output)),
+            _ => None,
+        };
         planner.consume(event);
         if has_packet {
             self.dropped = self.dropped.saturating_add(1);
+            if let Some((track, output)) = strip {
+                planner.note_late_drop(track, output, 1);
+            }
         }
         true
     }
@@ -157,6 +168,71 @@ mod tests {
         let resumed = planner.plan(&clock, start + Duration::from_secs(1));
         assert_eq!(resumed.len(), 1);
         assert_eq!(resumed[0].at, start + Duration::from_secs(1));
+    }
+
+    #[test]
+    fn late_drops_are_attributed_to_their_track_and_output_whether_skipped_or_discarded() {
+        use super::super::planner::LateDrop;
+        let (start, clock, mut planner, mut late) = setup(0.0, true);
+        let output = TrackId(201);
+        // A discard names the voice's track and the send's output.
+        let cached = planner.plan(&clock, start).remove(0);
+        let now = start + Duration::from_millis(750);
+        assert!(late.discard(&mut planner, &cached, now.duration_since(cached.at)));
+        assert_eq!(
+            planner.late_drops,
+            [LateDrop {
+                track: TrackId(1),
+                output,
+                count: 1
+            }]
+        );
+        // A catch-up skip adds the rest to the same entry, and the entries sum to the report.
+        late.skip_stale(&mut planner, &clock, now);
+        let (tx, rx) = mpsc::sync_channel(4);
+        late.report(&mut EventSink::new(tx));
+        let Ok(SchedulerEvent::DroppedLateSends { count }) = rx.try_recv() else {
+            panic!("a drop report");
+        };
+        assert!(count > 1, "the skip counted its own: {count}");
+        assert_eq!(
+            planner.late_drops,
+            [LateDrop {
+                track: TrackId(1),
+                output,
+                count
+            }],
+            "one entry per track and output, adding to the report's total"
+        );
+    }
+
+    #[test]
+    fn handing_the_late_drops_on_keeps_the_list_s_room_for_the_next_burst() {
+        let (_, _, mut planner, _) = setup(0.0, true);
+        for track in 0..8 {
+            planner.note_late_drop(TrackId(track), TrackId(201), 1);
+        }
+        let room = planner.late_drops.capacity();
+        assert!(room >= 8);
+        assert_eq!(planner.drain_late_drops().count(), 8);
+        assert!(planner.late_drops.is_empty());
+        assert_eq!(
+            planner.late_drops.capacity(),
+            room,
+            "no allocation next time"
+        );
+    }
+
+    #[test]
+    fn a_hit_on_an_inactive_target_is_consumed_without_a_drop_to_attribute() {
+        let (start, clock, mut planner, mut late) = setup(0.0, true);
+        let mut project = (*planner.project).clone();
+        project.tracks[0].devices[0].active = false;
+        planner.update_project(project, &clock, start).unwrap();
+        let cached = planner.plan(&clock, start).remove(0);
+        let now = start + Duration::from_millis(100);
+        assert!(late.discard(&mut planner, &cached, now.duration_since(cached.at)));
+        assert!(planner.late_drops.is_empty());
     }
 
     #[test]

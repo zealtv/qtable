@@ -402,7 +402,14 @@ if [ "$(uname -s)" = Darwin ]; then
     done
     unzip -p "$zip" '*/qtable.app/Contents/Info.plist' > "$T/Info.plist"
     assert "app's Info.plist names the icon and the version" sh -c "grep -q '<string>qtable</string>' '$T/Info.plist' && grep -q '<key>CFBundleIconFile</key>' '$T/Info.plist' && grep -q '<string>3.8.0</string>' '$T/Info.plist'"
+    mkdir "$T/unzipped" && ditto -x -k "$zip" "$T/unzipped"
+    assert "the zip carries a link to /Applications beside the app" sh -c "test \"\$(readlink '$T'/unzipped/qtable-v3.8.0-macos-*/Applications)\" = /Applications"
+    assert "the unzipped qtable.app's signature verifies (sealed, not just the binary)" sh -c "codesign --verify --deep --strict '$T'/unzipped/qtable-v3.8.0-macos-*/qtable.app"
+    assert "the signature binds the Info.plist" sh -c "codesign -dv '$T'/unzipped/qtable-v3.8.0-macos-*/qtable.app 2>&1 | grep -q 'Info.plist entries='"
+    xattr -w com.apple.quarantine '0081;00000000;Firefox;' "$T"/unzipped/qtable-v3.8.0-macos-*/qtable.app
+    assert "a quarantined copy still verifies" sh -c "codesign --verify --deep --strict '$T'/unzipped/qtable-v3.8.0-macos-*/qtable.app"
     unzip -p "$zip" '*/README.txt' > "$T/README.txt"
+    assert "README.txt says how to install and get past the first-launch check" sh -c "grep -q 'Applications link' '$T/README.txt' && grep -q 'Open Anyway' '$T/README.txt'"
     assert "README.txt names the tag, the format and the examples" sh -c "grep -q 'qtable v3.8.0' '$T/README.txt' && grep -q 'format 11' '$T/README.txt' && grep -q 'examples/' '$T/README.txt'"
 
     succeeds "package again over the same directory" tools/package-macos.sh "$T/zips"

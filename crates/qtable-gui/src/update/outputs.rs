@@ -421,7 +421,7 @@ mod tests {
     }
 
     #[test]
-    fn main_host_restoration_keeps_dormant_stage_but_preserves_new_delay_and_volume() {
+    fn main_host_restoration_keeps_dormant_stage_but_preserves_new_delay() {
         let mut app = app();
         let id = app.project().main.id;
         let _ = update(&mut app, OutputMessage::ToggleBundle(id));
@@ -437,12 +437,6 @@ mod tests {
             &mut app,
             OutputMessage::TrackDelaySubmitted(id, "-5".into()),
         );
-        app.engine
-            .execute(Command::Edit(ProjectEdit::set_value(
-                qtable_engine::model::ParameterRef::volume(id),
-                0.4,
-            )))
-            .unwrap();
         let revision = app.project_revision();
         let _ = update(
             &mut app,
@@ -457,7 +451,6 @@ mod tests {
         assert_eq!(app.project_revision(), revision + 1);
         let main = &app.project()[id];
         assert_eq!(main.delay_ms, -5.0);
-        assert_eq!(main.mixer_device.volume.value, 0.4);
         assert_eq!(main.output.as_ref().unwrap().stage, stage);
         assert_eq!(main.destination().unwrap().port, 9101);
         assert_eq!(main.destination().unwrap().mode, UdpMode::Broadcast);

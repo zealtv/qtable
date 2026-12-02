@@ -3,7 +3,7 @@ members = ["crates/qtable-engine", "crates/qtable-cli", "crates/qtable-gui", "cr
 resolver = "3"
 
 [workspace.package]
-version = "3.12.0"
+version = "3.13.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 

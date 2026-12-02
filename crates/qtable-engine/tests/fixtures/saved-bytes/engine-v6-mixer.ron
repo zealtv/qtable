@@ -1,6 +1,6 @@
 #![enable(implicit_some)]
 (
-    version: 12,
+    version: 15,
     project: (
         tempo: (120.0),
         time_signature: (
@@ -28,20 +28,6 @@
             mixer: (
                 active: true,
                 solo: false,
-            ),
-            mixer_device: (
-                volume: 0.375,
-                volume_output: (
-                    enabled: true,
-                    send_mode: OnRelease,
-                    address: "/gain",
-                    mapping: (
-                        input: (0.0, 1.0),
-                        output: (80.0, -20.0),
-                        exponent: 2.5,
-                        bias: 3.0,
-                    ),
-                ),
             ),
             slots: [],
             output: (

@@ -297,6 +297,7 @@ impl Planner {
             return 0;
         };
         let mut skipped = 0;
+        let mut dropped = Vec::new();
         for voice in &mut self.voices {
             if voice.jumps.launch.is_empty() {
                 continue;
@@ -306,6 +307,7 @@ impl Planner {
             };
             let timeline = voice.timeline(clip);
             for output in self.project.parameter_outputs(voice.track) {
+                let before_output = skipped;
                 if self
                     .jump_deadlines
                     .keys()
@@ -362,7 +364,11 @@ impl Planner {
                     skipped += jumps.missed(timeline, from, BeatTime(until));
                 }
                 voice.jump_cursors.insert(output.id, BeatTime(limit - 1));
+                dropped.push((voice.track, output.id, skipped - before_output));
             }
+        }
+        for (track, output, count) in dropped {
+            self.note_late_drop(track, output, count);
         }
         skipped
     }
@@ -430,7 +436,7 @@ mod tests {
         let mut p = project(false);
         let clip = p.tracks[0].slots[0].clip.as_mut().unwrap();
         clip.lanes = vec![Lane::Envelope(AutomationEnvelope {
-            target: ArgumentRef::volume(),
+            target: ArgumentRef::probe_level(TrackId(1)),
             region: None,
             points: [(0, 0.0), (480, 1.0), (1920, 0.0)]
                 .into_iter()

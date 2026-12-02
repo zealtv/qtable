@@ -11,6 +11,7 @@ pub(crate) fn cells(app: &App) -> CellBuilder<'_, Message> {
         Row::Output => crate::output_band::output(app, cell),
         Row::Path => crate::path_band::path(app, cell),
         Row::Mixer => crate::mixer_band::mixer(app, cell),
+        Row::TrackDelay => crate::delay_fields::strip(app, cell),
         Row::Throughput => crate::throughput::strip(app, cell),
     })
 }

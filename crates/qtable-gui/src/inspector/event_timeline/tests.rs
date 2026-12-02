@@ -584,7 +584,7 @@ mod envelope_lanes {
             })
     }
     fn volume_field() -> FieldRef {
-        FieldRef::volume(TrackId(1))
+        crate::inspector::lane_model::tests::level().on(TrackId(1))
     }
 
     #[test]
@@ -1450,7 +1450,9 @@ mod axis_rules {
                         1.0,
                         240,
                     ),
-                    &qtable_engine::model::ArgumentRef::volume(),
+                    &qtable_engine::model::ArgumentRef::probe_level(qtable_engine::model::TrackId(
+                        1,
+                    )),
                     &[],
                 );
                 for command in [false, true] {

@@ -363,7 +363,7 @@ impl Automation {
                     .expect("indexed parameter");
                 Arc::new(Driven {
                     fields: Vec::new(),
-                    template: Arc::new(SendTemplate::new(&key.parameter, &parameter)),
+                    template: Arc::new(SendTemplate::new(&parameter)),
                     base: parameter.fields.iter().map(|f| f.value).collect(),
                     positions: parameter
                         .fields

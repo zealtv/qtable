@@ -133,7 +133,6 @@ pub(super) fn migrate(old: Project) -> Result<super::v2::Project, ModelError> {
             .into_iter()
             .map(|t| {
                 let mut track: super::v5::Track = crate::model::Track {
-                    mixer_device: Box::default(),
                     devices: Vec::new(),
                     mixer: Default::default(),
                     kind: Default::default(),

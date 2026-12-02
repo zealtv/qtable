@@ -525,7 +525,7 @@ fn entry_view<'a>(
                 .on_press_maybe(enabled.then(|| message.clone())),
             |row, info| row.info(info, Message::Info),
         ),
-        Entry::Heading(label) => menu::heading(theme, label),
+        Entry::Heading(label) => menu::heading(theme, *label),
         Entry::Separator => menu::separator(theme),
         Entry::Palette {
             current,
@@ -735,12 +735,12 @@ pub(super) fn go_to_parameter_entry(
     track: TrackId,
     argument: qtable_engine::model::ArgumentRef,
 ) -> Entry {
-    let defined = match argument.device {
-        qtable_engine::model::DeviceRef::Mixer => true,
-        qtable_engine::model::DeviceRef::Chain(device) => {
-            crate::device_chain::parameter_defined(app, track, device, &argument)
-        }
-    };
+    // Defined while the device still answers for the argument's parameter.
+    let defined = app
+        .project()
+        .track(track)
+        .and_then(|t| t.host(argument.device))
+        .is_some_and(|host| host.parameter(&argument.parameter).is_some());
     command(
         "Go to Device",
         "",

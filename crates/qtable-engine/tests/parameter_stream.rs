@@ -6,10 +6,10 @@ use rosc::OscType;
 use std::time::{Duration, Instant};
 
 fn project(receiver: &TestReceiver, mode: SendMode) -> Project {
-    let mut track = Track::new(TrackId(1), "Stream", 0);
+    let mut track = Track::new(TrackId(1), "Stream", 0).with_probe();
     track.route = Route::single(TrackId(2));
-    track.mixer_device.volume.output.enabled = true;
-    track.mixer_device.volume.output.send_mode = mode;
+    track.set_probe_on(true);
+    track.probe_mut().level_output.send_mode = mode;
     Project {
         tracks: vec![track],
         outputs: vec![Track::new_output(
@@ -27,7 +27,7 @@ fn drain(receiver: &TestReceiver, quiet: Duration) -> Vec<(Instant, f32)> {
     let mut messages = vec![];
     while let Ok(received) = receiver.wait_for_messages(1, quiet) {
         let (at, message) = &received[0];
-        assert_eq!(message.addr, "/volume");
+        assert_eq!(message.addr, "/level");
         let [OscType::Float(value)] = message.args.as_slice() else {
             panic!("expected a float");
         };
@@ -41,9 +41,9 @@ fn every_frame_follows_the_output_frame_rate_and_stops_without_a_final_send() {
     let receiver = TestReceiver::bind().unwrap();
     let mut p = project(&receiver, SendMode::Continuous);
     // v3.0's own rate is stored but no longer used.
-    p.tracks[0].mixer_device.volume.output.stream_rate = 50.0;
+    p.tracks[0].probe_mut().level_output.stream_rate = 50.0;
     let mut engine = Engine::new(p).unwrap();
-    let target = ParameterRef::volume(TrackId(1));
+    let target = ParameterRef::probe_level(TrackId(1));
     let mut output = engine
         .project()
         .parameter(&target)
@@ -75,7 +75,7 @@ fn every_frame_follows_the_output_frame_rate_and_stops_without_a_final_send() {
         if let Ok(messages) =
             receiver.wait_for_messages(1, end.saturating_duration_since(Instant::now()))
         {
-            assert_eq!(messages[0].1.addr, "/volume");
+            assert_eq!(messages[0].1.addr, "/level");
             times.push(messages[0].0);
         }
     }
@@ -104,10 +104,7 @@ fn fifty_edits_inside_one_frame_arrive_as_one_message_with_the_last_value() {
     p.outputs[0].output.as_mut().unwrap().stage.frame_rate = 1.0;
     let mut engine = Engine::new(p).unwrap();
     engine
-        .execute(Command::Edit(ProjectEdit::set_value(
-            ParameterRef::volume(TrackId(1)),
-            0.0,
-        )))
+        .execute(Command::Edit(ProjectEdit::set_level(TrackId(1), 0.0)))
         .unwrap();
     let initial = receiver
         .wait_for_messages(1, Duration::from_secs(2))
@@ -116,8 +113,8 @@ fn fifty_edits_inside_one_frame_arrive_as_one_message_with_the_last_value() {
     let edited = Instant::now();
     for step in 1..=50 {
         engine
-            .execute(Command::Edit(ProjectEdit::set_value(
-                ParameterRef::volume(TrackId(1)),
+            .execute(Command::Edit(ProjectEdit::set_level(
+                TrackId(1),
                 f64::from(step) / 100.0,
             )))
             .unwrap();
@@ -158,18 +155,7 @@ fn every_frame_values_before_stop_still_arrive_after_a_200_ms_delay() {
 }
 
 #[test]
-fn stream_rate_is_validated_and_format_six_round_trips() {
-    let mut p = Project::default();
-    for hz in [0.0, 201.0, f64::NAN, f64::INFINITY] {
-        p.main.mixer_device.volume.output.send_mode = SendMode::EveryFrame;
-        p.main.mixer_device.volume.output.stream_rate = hz;
-        assert!(p.validate().is_err());
-    }
-    p.main.mixer_device.volume.output.send_mode = SendMode::EveryFrame;
-    p.main.mixer_device.volume.output.stream_rate = 42.5;
-    let text = ron::to_string(&p).unwrap();
-    let loaded: Project = ron::from_str(&text).unwrap();
-    assert_eq!(loaded.main.mixer_device, p.main.mixer_device);
+fn the_stream_rate_spec_keeps_its_unit_and_default() {
     assert_eq!(STREAM_RATE.unit.suffix(), " Hz");
     assert_eq!(STREAM_RATE.default, 30.0);
 }

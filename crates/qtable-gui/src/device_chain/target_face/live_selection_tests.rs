@@ -685,33 +685,18 @@ fn toggle_and_enum_operate_on_the_first_interaction_while_selecting() {
 }
 
 #[test]
-fn target_entry_arrows_preserve_the_mixers_on_release_hold() {
-    use crate::mixer_band::MixerMessage;
-    let (mut app, id) = app();
-    act(&mut app, Action::Add(id, false));
-    act(&mut app, Action::Add(id, false));
-    let track = app.project().device(id).unwrap().0.id;
-    let reference = ParameterRef::volume(track);
-    let mut output = app
-        .project()
-        .parameter(&reference)
-        .unwrap()
-        .output
-        .into_owned();
-    output.enabled = true;
-    output.send_mode = SendMode::OnRelease;
-    run(
+fn target_entry_arrows_preserve_an_on_release_hold() {
+    let (mut app, id, field) = fixture(Control::Slider, true, true);
+    definition(
         &mut app,
-        ProjectEdit::SetParameterOutput {
-            target: reference.clone(),
-            output,
+        id,
+        TargetEdit::SetParameterSendMode {
+            key: field.entry.clone(),
+            mode: SendMode::OnRelease,
         },
     );
     let receiver = receiver(&mut app);
-    let _ = crate::update::update(
-        &mut app,
-        Message::Mixer(MixerMessage::DragVolume(track, 0.3)),
-    );
+    act(&mut app, Action::Value(field.clone(), 0.3, false));
     for arrow in [
         keyboard::key::Named::ArrowUp,
         keyboard::key::Named::ArrowDown,
@@ -727,24 +712,19 @@ fn target_entry_arrows_preserve_the_mixers_on_release_hold() {
             },
         );
         assert_ne!(selected(&app, id), before);
+        assert_eq!(super::collapsed::held(&app, &field), Some(0.3));
         assert_eq!(
-            app.parameter_gesture
-                .held(&crate::mixer_device::volume_field(track)),
-            Some(0.3)
+            target(&app, id).unwrap().1.parameters[0].fields[0].value,
+            Some(0.0),
+            "the drag waits for its release"
         );
-        let track = app.project().track(track).unwrap();
-        assert_eq!(crate::mixer_device::shown_volume(&app, track), 0.3);
-        assert_eq!(track.mixer_device.volume.value, 1.0);
         no_send(&receiver);
     }
-    let _ = crate::update::update(
-        &mut app,
-        Message::Mixer(MixerMessage::ReleaseVolume(track, 0.3)),
-    );
+    act(&mut app, Action::Value(field.clone(), 0.3, true));
     assert!(app.parameter_gesture.is_empty());
     assert_eq!(
-        app.project().parameter(&reference).unwrap().fields[0].value,
-        0.3
+        target(&app, id).unwrap().1.parameters[0].fields[0].value,
+        Some(0.3)
     );
     one_send(&receiver);
 }

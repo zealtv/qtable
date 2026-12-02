@@ -9,10 +9,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::Project;
 
-pub const FORMAT_VERSION: u32 = 12;
+pub const FORMAT_VERSION: u32 = 15;
 mod legacy;
 mod v10;
 mod v11;
+mod v12;
+mod v13;
+mod v14;
 mod v2;
 mod v3;
 mod v4;
@@ -65,7 +68,7 @@ struct ProjectFile {
 ///
 /// Bump checklist, in order:
 /// 1. Before reshaping or adding to a stored type, copy its old shape into the previous
-///    format's `file/vN.rs`. Frozen readers (v8 to v11 so far) deserialise some live model types;
+///    format's `file/vN.rs`. Frozen readers (v8 to v14 so far) deserialise some live model types;
 ///    if the live type changes first, every older format silently reads the new shape.
 /// 2. Bump `FORMAT_VERSION` for any new stored field or enum variant, defaulted or not.
 /// 3. Capture a fixture from the previous writer before the bump, and add the new golden.
@@ -86,6 +89,9 @@ enum Loaded {
     V9(v9::Project),
     V10(v10::Project),
     V11(v11::Project),
+    V12(v12::Project),
+    V13(v13::Project),
+    V14(v14::Project),
     Current(Project),
 }
 
@@ -115,6 +121,9 @@ fn read(version: u32, source: &str, options: &ron::Options) -> Result<Loaded, Fi
         9 => Loaded::V9(file_of!(v9::Project)),
         10 => Loaded::V10(file_of!(v10::Project)),
         11 => Loaded::V11(file_of!(v11::Project)),
+        12 => Loaded::V12(file_of!(v12::Project)),
+        13 => Loaded::V13(file_of!(v13::Project)),
+        14 => Loaded::V14(file_of!(v14::Project)),
         FORMAT_VERSION => Loaded::Current(
             options
                 .from_str::<ProjectFile>(source)
@@ -139,7 +148,10 @@ fn upgrade(loaded: Loaded) -> Result<Loaded, FileError> {
         Loaded::V8(project) => Loaded::V9(v8::migrate(project)),
         Loaded::V9(project) => Loaded::V10(v9::migrate(project)),
         Loaded::V10(project) => Loaded::V11(v10::migrate(project).map_err(FileError::Model)?),
-        Loaded::V11(project) => Loaded::Current(v11::migrate(project)),
+        Loaded::V11(project) => Loaded::V12(v11::migrate(project)),
+        Loaded::V12(project) => Loaded::V13(v12::migrate(project)),
+        Loaded::V13(project) => Loaded::V14(v13::migrate(project)),
+        Loaded::V14(project) => Loaded::Current(v14::migrate(project)),
         current @ Loaded::Current(_) => current,
     })
 }
@@ -489,7 +501,9 @@ mod tests {
             for track in project.tracks.iter() {
                 for device in &track.devices {
                     assert_ne!(device.name, "Target", "{shown}: track {:?}", track.name);
-                    let DeviceKind::Target(target) = &device.kind;
+                    let Some(target) = device.target() else {
+                        continue;
+                    };
                     for event in &target.events {
                         assert!(
                             !event.name.is_empty(),

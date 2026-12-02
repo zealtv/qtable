@@ -75,6 +75,7 @@ fn oversize_events_count_and_warn_once_per_output_across_project_updates() {
                 &packet,
                 ms(rig.anchor, at),
                 ms(rig.anchor, at),
+                &|| None,
             )
             .unwrap();
         rig.stages
@@ -119,7 +120,7 @@ fn deferring_tracks_waiting_changes_and_clears_when_their_slots_are_removed() {
     stage.budget = 10;
     let mut rig = Rig::new(&p);
     for track in &mut p.tracks {
-        track.mixer_device.volume.value = 0.7;
+        track.probe_mut().level = 0.7;
     }
     rig.update(&p, 1);
     assert_eq!(rig.values(&p, 20).len(), 1);
@@ -137,7 +138,7 @@ fn deferring_tracks_waiting_changes_and_clears_when_their_slots_are_removed() {
     assert_eq!(value.deferred, 3);
     assert!(value.deferring);
     for track in &mut p.tracks {
-        track.mixer_device.volume.output.enabled = false;
+        track.set_probe_on(false);
     }
     rig.update(&p, 21);
     rig.stages
@@ -161,12 +162,8 @@ fn reverting_a_deferred_change_to_the_sent_value_clears_deferring() {
     let mut rig = Rig::new(&p);
     rig.stages.start(rig.anchor);
     assert_eq!(rig.values(&p, 0).len(), 4);
-    let original: Vec<_> = p
-        .tracks
-        .iter()
-        .map(|track| track.mixer_device.volume.value)
-        .collect();
-    volumes(&mut p, 0.5);
+    let original: Vec<_> = p.tracks.iter().map(|track| track.probe().level).collect();
+    levels(&mut p, 0.5);
     rig.update(&p, 1);
     assert!(rig.values(&p, 20).is_empty());
     assert!(
@@ -178,7 +175,7 @@ fn reverting_a_deferred_change_to_the_sent_value_clears_deferring() {
             .deferring
     );
     for (track, value) in p.tracks.iter_mut().zip(original) {
-        track.mixer_device.volume.value = value;
+        track.probe_mut().level = value;
     }
     rig.update(&p, 21);
     assert!(rig.values(&p, 40).is_empty());

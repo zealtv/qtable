@@ -1,8 +1,15 @@
-//! Per-machine input preferences; never part of a project or its dirty revision.
+//! Per-machine preferences; never part of a project or its dirty revision.
 //!
-//! The file reads `(version: 1, midi: (remote: { "Port name": true }))`. Each kind of input gets
+//! The file reads `(version: 1, midi: (remote: { "Port name": true }))`. Each kind of setting gets
 //! its own section, so OSC input and theming can join without renaming anything. A build reads
 //! its own version and refuses a newer one, never overwriting what it could not read.
+//!
+//! The `display` section (the meter kind, from the Settings pane's Display tab) is the first
+//! addition, and builds before it reject a section they do not know. So the file says version 2
+//! only while the section holds something other than its defaults, and version 1, with no
+//! `display`, otherwise: a build from before the section keeps reading a file whose Display
+//! settings were never changed, and refuses (rather than misreads or overwrites) one that was.
+//! A later section does the same: the file names the lowest version that can hold it.
 //!
 //! The first builds stored an unversioned `(remote: {...})` in `settings.ron`. Newer builds
 //! read that shape once, when `config.ron` does not exist yet, and write only `config.ron`. They
@@ -12,12 +19,39 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-/// The settings format this build reads and writes.
-const VERSION: u32 = 1;
+use crate::meter_setting::MeterChoice;
+
+/// The newest settings format this build reads. It writes the lowest that holds the settings
+/// (`Settings::version`).
+const VERSION: u32 = 2;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(super) struct Settings {
     pub midi: Midi,
+    pub display: Display,
+}
+
+impl Settings {
+    /// The lowest format that holds these settings, so a build that does not know a section
+    /// still reads a file that never needed it.
+    fn version(&self) -> u32 {
+        if self.display.is_default() { 1 } else { 2 }
+    }
+}
+
+/// How qtable looks on this machine, whichever project is open.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Display {
+    /// The meter kind every strip's meter shows.
+    #[serde(default)]
+    pub meter: MeterChoice,
+}
+
+impl Display {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +69,9 @@ struct Stored {
     version: u32,
     #[serde(default)]
     midi: Midi,
+    /// Version 2 only; left out while it holds the defaults.
+    #[serde(default, skip_serializing_if = "Display::is_default")]
+    display: Display,
 }
 
 /// Only the version, read first so a newer file's unknown sections cannot hide it.
@@ -74,7 +111,7 @@ pub(super) fn location() -> Result<Location, String> {
     };
     let directory = root
         .map(|root| root.join("qtable"))
-        .ok_or("MIDI settings location unavailable")?;
+        .ok_or("Settings location unavailable")?;
     Ok(Location {
         current: directory.join("config.ron"),
         legacy: Some(directory.join("settings.ron")),
@@ -85,24 +122,26 @@ fn read(path: &Path) -> Result<Option<String>, String> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!("Could not read MIDI settings: {error}")),
+        Err(error) => Err(format!("Could not read settings: {error}")),
     }
 }
 
 fn unreadable(error: impl std::fmt::Display) -> String {
-    format!("Could not read MIDI settings: {error}")
+    format!("Could not read settings: {error}")
 }
 
 fn parse(text: &str) -> Result<Settings, String> {
     let header: Header = ron::from_str(text).map_err(unreadable)?;
     match header.version {
         version if version > VERSION => Err(
-            "MIDI settings were written by a newer qtable; changes apply for this session only"
-                .into(),
+            "Settings were written by a newer qtable; changes apply for this session only".into(),
         ),
-        VERSION => {
+        1..=VERSION => {
             let stored: Stored = ron::from_str(text).map_err(unreadable)?;
-            Ok(Settings { midi: stored.midi })
+            Ok(Settings {
+                midi: stored.midi,
+                display: stored.display,
+            })
         }
         _ => Err(unreadable("unknown settings version")),
     }
@@ -118,6 +157,7 @@ pub(super) fn load(location: &Location) -> Result<Settings, String> {
     let old: Unversioned = ron::from_str(&text).map_err(unreadable)?;
     Ok(Settings {
         midi: Midi { remote: old.remote },
+        display: Display::default(),
     })
 }
 
@@ -127,8 +167,9 @@ pub(super) fn save(path: &Path, settings: &Settings) -> Result<(), String> {
             fs::create_dir_all(parent)?;
         }
         let stored = Stored {
-            version: VERSION,
+            version: settings.version(),
             midi: settings.midi.clone(),
+            display: settings.display.clone(),
         };
         let text = ron::ser::to_string_pretty(&stored, ron::ser::PrettyConfig::default())?;
         let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
@@ -148,7 +189,7 @@ pub(super) fn save(path: &Path, settings: &Settings) -> Result<(), String> {
         result?;
         Ok(())
     };
-    save().map_err(|error| format!("Could not save MIDI settings: {error}"))
+    save().map_err(|error| format!("Could not save settings: {error}"))
 }
 
 #[cfg(test)]
@@ -207,6 +248,82 @@ mod tests {
         assert_eq!(load(&location).unwrap(), settings);
     }
 
+    fn with_meter(choice: MeterChoice) -> Settings {
+        let mut settings = with_port("Pad", true);
+        settings.display.meter = choice;
+        settings
+    }
+
+    #[test]
+    fn the_meter_choice_survives_a_restart() {
+        let dir = Dir::new("meter-round-trip");
+        let location = dir.location();
+        let settings = with_meter(MeterChoice::AddressBands);
+        save(&location.current, &settings).unwrap();
+        assert_eq!(load(&location).unwrap(), settings);
+        assert_eq!(
+            load(&location).unwrap().display.meter,
+            MeterChoice::AddressBands
+        );
+    }
+
+    #[test]
+    fn a_file_without_the_display_section_reads_the_default_meter() {
+        let dir = Dir::new("meter-old-file");
+        let location = dir.location();
+        // What every build before the section wrote.
+        fs::write(
+            &location.current,
+            "(version: 1, midi: (remote: {\"Pad\": true}))",
+        )
+        .unwrap();
+        let settings = load(&location).unwrap();
+        assert_eq!(settings.display.meter, MeterChoice::PeakFlow);
+        assert_eq!(settings.midi.remote.get("Pad"), Some(&true));
+        // The unversioned file of the first builds has no section either.
+        let _ = fs::remove_file(&location.current);
+        fs::write(location.legacy.as_ref().unwrap(), "(remote: {})").unwrap();
+        assert_eq!(load(&location).unwrap().display, Display::default());
+    }
+
+    #[test]
+    fn default_display_settings_leave_the_file_readable_by_a_build_before_the_section() {
+        let dir = Dir::new("meter-default");
+        let location = dir.location();
+        save(&location.current, &with_meter(MeterChoice::PeakFlow)).unwrap();
+        let text = fs::read_to_string(&location.current).unwrap();
+        assert!(text.contains("version: 1"), "{text}");
+        assert!(!text.contains("display"), "{text}");
+        // A build before the section rejects unknown sections, so this file must have none.
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        #[allow(dead_code)]
+        struct Before {
+            version: u32,
+            midi: Midi,
+        }
+        let before: Before = ron::from_str(&text).unwrap();
+        assert_eq!(before.version, 1);
+    }
+
+    #[test]
+    fn a_chosen_meter_writes_version_2_with_its_section_and_default_returns_to_version_1() {
+        let dir = Dir::new("meter-chosen");
+        let location = dir.location();
+        save(&location.current, &with_meter(MeterChoice::RasterScope)).unwrap();
+        let text = fs::read_to_string(&location.current).unwrap();
+        assert!(text.contains("version: 2"), "{text}");
+        assert!(text.contains("display: ("), "{text}");
+        assert!(text.contains("meter: RasterScope"), "{text}");
+        // Going back to the default returns the file to what every build reads.
+        save(&location.current, &with_meter(MeterChoice::PeakFlow)).unwrap();
+        let text = fs::read_to_string(&location.current).unwrap();
+        assert!(
+            text.contains("version: 1") && !text.contains("display"),
+            "{text}"
+        );
+    }
+
     #[test]
     fn saved_file_names_its_version_and_a_midi_section() {
         let dir = Dir::new("shape");
@@ -256,7 +373,7 @@ mod tests {
         let dir = Dir::new("newer");
         let location = dir.location();
         // A newer build may add sections this one does not know.
-        let newer = "(version: 2, midi: (remote: {\"Pad\": true}), osc: (port: 9000))";
+        let newer = "(version: 3, midi: (remote: {\"Pad\": true}), osc: (port: 9000))";
         fs::write(&location.current, newer).unwrap();
         let error = load(&location).unwrap_err();
         assert!(error.contains("written by a newer qtable"), "{error}");
@@ -270,6 +387,11 @@ mod tests {
         for (file, text) in [
             (&location.current, "(unknown: true)"),
             (&location.current, "(version: 1, midi: (typo: {}))"),
+            (&location.current, "(version: 2, display: (typo: 1))"),
+            (
+                &location.current,
+                "(version: 2, display: (meter: NoSuchKind))",
+            ),
             (&location.current, "(remote: {\"Pad\": true})"),
             (&location.current, "(version: 0)"),
             (location.legacy.as_ref().unwrap(), "(unknown: true)"),
@@ -279,7 +401,7 @@ mod tests {
             assert!(
                 load(&location)
                     .unwrap_err()
-                    .starts_with("Could not read MIDI settings:"),
+                    .starts_with("Could not read settings:"),
                 "{text}"
             );
             assert_eq!(fs::read_to_string(file).unwrap(), text);

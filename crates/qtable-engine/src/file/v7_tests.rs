@@ -88,7 +88,8 @@ fn loads_frozen_v7_targets_lanes_destinations_and_group() {
     );
     assert_eq!(project.main.output_stage(), Some(stage));
     assert_eq!(project.main.output.as_ref().unwrap().destination.port, 9002);
-    assert_eq!(project.main.mixer_device.volume.value, 0.75);
+    // The file's Main stored a Mixer volume of 0.75, which format 15 dropped.
+    assert!(project.main.devices.is_empty());
 }
 
 #[test]
@@ -109,7 +110,7 @@ fn save_writes_exactly_one_implicit_some_header() {
     let path = temporary("single-header");
     save(&path, &Project::default()).unwrap();
     let bytes = fs::read(&path).unwrap();
-    assert!(bytes.starts_with(b"#![enable(implicit_some)]\n(\n    version: 12,\n"));
+    assert!(bytes.starts_with(b"#![enable(implicit_some)]\n(\n    version: 15,\n"));
     assert_eq!(
         String::from_utf8(bytes)
             .unwrap()

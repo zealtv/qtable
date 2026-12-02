@@ -139,7 +139,8 @@ fn point_fields(
     let owner = project.track(track);
     let spec = owner.and_then(|t| t.argument_spec(target));
     let axis = owner.and_then(|t| t.argument_axis(target));
-    let definition = owner.and_then(|t| super::lane_model::argument_field(t, target));
+    let info = owner.and_then(|t| t.argument_info(target));
+    let field = info.as_ref().map(|i| i.field());
     let enabled = selected.is_some();
     let signature = project.time_signature;
     let number =
@@ -194,7 +195,7 @@ fn point_fields(
     );
     let value_key = field_key(track, slot, ClipField::PointValue);
     let value_id = ControlId::field(View::Clip, value_key);
-    let value: Element<'static, Message> = match (definition.map(|d| d.control), &spec) {
+    let value: Element<'static, Message> = match (field.map(|f| f.control), &spec) {
         (Some(qtable_engine::model::Control::Toggle), _) => {
             let on = selected.is_some_and(|(_, p, _)| p.value >= 0.5);
             fields.controls.toggle(
@@ -202,7 +203,10 @@ fn point_fields(
                     value_id,
                     Id::PointValue,
                     Toggle {
-                        label: if on { "On" } else { "Off" }.into(),
+                        label: field
+                            .map(|f| f.value_labels())
+                            .and_then(|labels| labels.get(usize::from(on)).cloned())
+                            .unwrap_or_default(),
                     },
                 )
                 .role(SizeRole::Fill)
@@ -212,12 +216,12 @@ fn point_fields(
             )
         }
         (Some(qtable_engine::model::Control::Enum), _) => {
-            let levels: Vec<Level> = definition
-                .map(|d| {
-                    d.options
-                        .iter()
+            let levels: Vec<Level> = field
+                .map(|f| {
+                    f.value_labels()
+                        .into_iter()
                         .enumerate()
-                        .map(|(i, o)| Level(i, o.label.clone()))
+                        .map(|(i, label)| Level(i, label))
                         .collect()
                 })
                 .unwrap_or_default();

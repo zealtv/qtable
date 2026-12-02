@@ -1,4 +1,4 @@
-//! The Detail View's Track tab: the selected track's mixer.
+//! The Detail View's Track tab: the selected track's device chain.
 use crate::app::App;
 use crate::control_focus::View;
 use crate::detail_layout::{Header, Layout};
@@ -29,7 +29,7 @@ pub(crate) fn view(app: &App) -> Layout<'_, Message> {
 }
 
 /// Commits a draft of one of the track's own fields, whichever panel shows it: the header's
-/// name, the Delay field or the Path row.
+/// name or the Path row.
 pub(crate) fn commit(app: &mut App, track: TrackId, field: TrackField, value: String) {
     match field {
         TrackField::Name => crate::edit_actions::submit_name(

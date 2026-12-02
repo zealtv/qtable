@@ -30,6 +30,8 @@ use super::{SchedulerEvent, delay, marks};
 use crate::activity::Activity;
 use crate::model::{ParameterRef, Project, Track, TrackId};
 use crate::sender::OscSender;
+use crate::sent::MessageKind;
+use crate::source::Source;
 use cluster::Chain;
 use frame::FrameGrid;
 use send::Out;
@@ -198,9 +200,10 @@ impl OutputStages {
                     continue;
                 };
                 let (_, slot) = &mut stage.slots[index];
-                if let Some(value) = project.parameter(target).and_then(|parameter| {
-                    super::parameter_controls::send_values(target, &parameter)
-                }) {
+                if let Some(value) = project
+                    .parameter(target)
+                    .and_then(|parameter| super::parameter_controls::send_values(&parameter))
+                {
                     slot.edit(value, now);
                 }
                 slot.forget_sample();
@@ -254,7 +257,7 @@ impl OutputStages {
             let Some(stage) = self.stages.iter_mut().find(|s| s.output == control.output) else {
                 continue;
             };
-            let slot = match slots.remove(&(control.output, control.target.clone())) {
+            let mut slot = match slots.remove(&(control.output, control.target.clone())) {
                 Some(mut slot) => {
                     slot.settings = control.settings;
                     if slot.address != control.address {
@@ -269,6 +272,7 @@ impl OutputStages {
                 None if quiet => Slot::quiet(control.address, control.send, control.settings, now),
                 None => Slot::new(control.address, control.send, control.settings, now),
             };
+            slot.source = Some(control.source);
             stage.slots.push((control.target, slot));
         }
         for stage in &mut self.stages {
@@ -360,7 +364,10 @@ impl OutputStages {
     /// due at one instant leave together as a bundle; `flush_events` sends them as soon as the
     /// next event is due later. With diagnostics, every event reports `Sent` once, its lateness
     /// taken just before the send call of the datagram that carries it, whether that's now or
-    /// at the flush; an event whose send fails reports only the error.
+    /// at the flush; an event whose send fails reports only the error. `source` names what
+    /// played the event (a clip, or a control pressed by hand); it is asked for every send, for
+    /// the tap's copy and the meters.
+    #[allow(clippy::too_many_arguments)]
     pub fn event(
         &mut self,
         sender: &mut OscSender,
@@ -369,26 +376,30 @@ impl OutputStages {
         packet: &OscPacket,
         at: Instant,
         now: Instant,
+        source: &dyn Fn() -> Option<Source>,
     ) -> io::Result<usize> {
         let diagnostics = self.diagnostics;
         let Some(stage) = self.stages.iter_mut().find(|s| s.output == output.id) else {
-            return send_now(sender, tx, output, packet, at, diagnostics);
+            return send_now(sender, tx, output, packet, at, diagnostics, source);
         };
         if let Some((_, bucket)) = &mut stage.budget {
             bucket.event(now);
         }
         if let (true, OscPacket::Message(message)) = (stage.bundle, packet) {
             if !sender.is_resolved(output) {
-                return send_now(sender, tx, output, packet, at, diagnostics);
+                return send_now(sender, tx, output, packet, at, diagnostics, source);
             }
             if stage.held_at.is_some_and(|held| held != at) {
                 stage.flush(sender, output, tx, diagnostics);
             }
             stage.held_at = Some(at);
+            // The meter wants the source of every send, so every held message gets an entry,
+            // kept in step with `held`.
+            stage.held_sources.push(source());
             stage.held.push(message.clone());
             return Ok(0);
         }
-        let bytes = send_now(sender, tx, output, packet, at, diagnostics)?;
+        let bytes = send_now(sender, tx, output, packet, at, diagnostics, source)?;
         if bytes > 0 {
             stage.counts.messages += 1;
             stage.counts.packets += 1;
@@ -412,7 +423,10 @@ impl OutputStages {
             }
             match project.destination(stage.output) {
                 Some(output) => stage.flush(sender, output, tx, diagnostics),
-                None => stage.held.clear(),
+                None => {
+                    stage.held.clear();
+                    stage.held_sources.clear();
+                }
             }
         }
     }
@@ -642,9 +656,10 @@ fn send_now(
     packet: &OscPacket,
     due: Instant,
     diagnostics: bool,
+    source: &dyn Fn() -> Option<Source>,
 ) -> io::Result<usize> {
     let before = Instant::now();
-    let bytes = sender.send(output, packet)?;
+    let bytes = sender.send_from(output, packet, MessageKind::Event, None, &mut |_| source())?;
     if diagnostics {
         tx.send(SchedulerEvent::Sent {
             due,

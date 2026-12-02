@@ -258,7 +258,6 @@ fn the_paths_fixture_gives_the_member_two_prefixes_and_loads_without_errors() {
         "/bop"
     );
     assert_eq!(project.outputs[0].path.as_str(), "/bop");
-    assert!(project[member].mixer_device.volume.output.enabled);
 }
 
 #[test]

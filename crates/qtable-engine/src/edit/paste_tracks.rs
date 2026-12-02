@@ -294,6 +294,8 @@ mod tests {
         p[TrackId(1)].colour = LIVE_CLIP_PALETTE[5];
         p[TrackId(1)].path = crate::model::Path::new("/p").unwrap();
         p[TrackId(1)].mixer.solo = true;
+        p[TrackId(1)] = p[TrackId(1)].clone().with_probe();
+        p[TrackId(1)].probe_mut().level_output.address = "/own".into();
         p[TrackId(2)].route = Route::Group;
         p[TrackId(3)].route = Route::single(TrackId(202));
         for (slot, id) in [(0, 1), (2, 2)] {
@@ -358,13 +360,8 @@ mod tests {
         assert_eq!(copy.route, source.route);
         assert_eq!(copy.colour, source.colour);
         assert_eq!(
-            (&copy.path, copy.delay_ms, &copy.mixer, &copy.mixer_device),
-            (
-                &source.path,
-                source.delay_ms,
-                &source.mixer,
-                &source.mixer_device
-            )
+            (&copy.path, copy.delay_ms, &copy.mixer, copy.probe()),
+            (&source.path, source.delay_ms, &source.mixer, source.probe())
         );
         assert_eq!(copy.slots.len(), 3);
         let clips: Vec<_> = copy.slots.iter().map(|s| s.clip.as_ref()).collect();

@@ -12,12 +12,12 @@ use std::time::{Duration, Instant};
 
 const OUT: TrackId = TrackId(201);
 
-fn volume() -> ParameterRef {
-    ParameterRef::volume(TrackId(1))
+fn level() -> ParameterRef {
+    ParameterRef::probe_level(TrackId(1))
 }
-fn volume_field() -> FieldRef {
+fn level_field() -> FieldRef {
     FieldRef {
-        parameter: volume(),
+        parameter: level(),
         field: FieldKey("value".into()),
     }
 }
@@ -25,17 +25,17 @@ fn volume_field() -> FieldRef {
 /// Two clip tracks and a group on one output. Track 1's clip is a looping 16-beat Volume ramp
 /// (wire value `10 + 10 * v` on `/volume`); track 2 holds a looping hit clip. Tempo 120.
 fn project(port: u16) -> Project {
-    let mut one = Track::new(TrackId(1), "One", 2);
+    let mut one = Track::new(TrackId(1), "One", 2).with_probe();
     one.route = Route::single(OUT);
-    let out = &mut one.mixer_device.volume.output;
-    out.enabled = true;
-    out.address = "/volume".into();
+    one.set_probe_on(true);
+    let out = &mut one.probe_mut().level_output;
+    out.address = "/level".into();
     out.send_mode = SendMode::OnRelease;
     out.mapping = Mapping::new([0.0, 1.0], [10.0, 20.0], 1.0, 0.0).unwrap();
     let mut ramp = Clip::new(ClipId(1), "Ramp", BeatTime(16 * 960), LIVE_CLIP_PALETTE[0]).unwrap();
     ramp.lanes.push(Lane::Envelope(AutomationEnvelope {
         region: None,
-        target: ArgumentRef::volume(),
+        target: ArgumentRef::probe_level(TrackId(1)),
         points: vec![
             Breakpoint {
                 time: BeatTime(0),
@@ -99,16 +99,16 @@ fn rename(engine: &mut Engine, name: &str) {
 fn clip_name(engine: &Engine) -> String {
     engine.project().clip(TrackId(1), 0).unwrap().name.clone()
 }
-fn set_volume(engine: &mut Engine, value: f64) {
+fn set_level(engine: &mut Engine, value: f64) {
     engine
         .execute(Command::Edit(ProjectEdit::SetParameter {
-            target: volume(),
+            target: level(),
             values: vec![(FieldKey("value".into()), value)],
         }))
         .unwrap();
 }
 fn stored_volume(engine: &Engine) -> f64 {
-    engine.project().field(&volume_field()).unwrap().value
+    engine.project().field(&level_field()).unwrap().value
 }
 
 #[test]
@@ -205,7 +205,7 @@ fn view_state_never_makes_a_step_and_a_change_that_leaves_the_set_equal_makes_no
     // The same name, the same value, the same tempo, quantisation and switch.
     rename(&mut engine, "Ramp");
     let stored = stored_volume(&engine);
-    set_volume(&mut engine, stored);
+    set_level(&mut engine, stored);
     engine.execute(Command::SetTempo(120.0)).unwrap();
     let quantisation = engine.project().global_quantisation;
     engine
@@ -432,7 +432,7 @@ fn volume_state(engine: &Engine) -> Option<(f64, AutomationState)> {
         .snapshot()
         .automation
         .iter()
-        .find(|v| v.field == volume_field())
+        .find(|v| v.field == level_field())
         .map(|v| (v.value, v.state))
 }
 /// Every message received until `quiet` passes without one: (address, arguments).
@@ -444,10 +444,10 @@ fn drain(receiver: &TestReceiver, quiet: Duration) -> Vec<(String, Vec<OscType>)
     }
     seen
 }
-fn volumes(receiver: &TestReceiver, quiet: Duration) -> Vec<f32> {
+fn levels(receiver: &TestReceiver, quiet: Duration) -> Vec<f32> {
     drain(receiver, quiet)
         .into_iter()
-        .filter(|(address, _)| address == "/volume")
+        .filter(|(address, _)| address == "/level")
         .filter_map(|(_, args)| match args.as_slice() {
             [OscType::Float(v)] => Some(*v),
             _ => None,
@@ -461,7 +461,7 @@ fn volumes_for(receiver: &TestReceiver, span: Duration) -> Vec<f32> {
     while let Ok(batch) =
         receiver.wait_for_messages(1, until.saturating_duration_since(Instant::now()))
     {
-        if batch[0].1.addr == "/volume"
+        if batch[0].1.addr == "/level"
             && let [OscType::Float(v)] = batch[0].1.args.as_slice()
         {
             seen.push(*v);
@@ -486,18 +486,18 @@ fn undoing_a_value_under_an_overridden_envelope_publishes_and_sends_the_restored
     wait_until("the envelope to drive Volume", || {
         volume_state(&engine).is_some_and(|(_, state)| state == AutomationState::Following)
     });
-    set_volume(&mut engine, 0.5);
-    set_volume(&mut engine, 0.25);
+    set_level(&mut engine, 0.5);
+    set_level(&mut engine, 0.25);
     wait_until("the override at 0.25", || {
         volume_state(&engine) == Some((0.25, AutomationState::Overridden))
     });
-    let _ = volumes(&receiver, Duration::from_millis(150));
+    let _ = levels(&receiver, Duration::from_millis(150));
     engine.execute(Command::Undo).unwrap();
     assert_eq!(stored_volume(&engine), 0.5);
     wait_until("the override at 0.5", || {
         volume_state(&engine) == Some((0.5, AutomationState::Overridden))
     });
-    assert_eq!(volumes(&receiver, Duration::from_millis(200)), [wire(0.5)]);
+    assert_eq!(levels(&receiver, Duration::from_millis(200)), [wire(0.5)]);
     // And back past the first override: the stored value the envelope was playing under.
     engine.execute(Command::Undo).unwrap();
     assert_eq!(stored_volume(&engine), original);
@@ -505,14 +505,14 @@ fn undoing_a_value_under_an_overridden_envelope_publishes_and_sends_the_restored
         volume_state(&engine) == Some((original, AutomationState::Overridden))
     });
     assert_eq!(
-        volumes(&receiver, Duration::from_millis(200)),
+        levels(&receiver, Duration::from_millis(200)),
         [wire(original)]
     );
     engine.execute(Command::Redo).unwrap();
     wait_until("the redo", || {
         volume_state(&engine) == Some((0.5, AutomationState::Overridden))
     });
-    assert_eq!(volumes(&receiver, Duration::from_millis(200)), [wire(0.5)]);
+    assert_eq!(levels(&receiver, Duration::from_millis(200)), [wire(0.5)]);
 }
 
 #[test]
@@ -613,7 +613,7 @@ fn undoing_the_creation_of_a_playing_clip_silences_the_track_and_keeps_the_trans
 fn undoing_a_rename_sends_no_parameter_packets_and_one_fader_move_sends_one_value() {
     let (mut engine, receiver) = engine();
     let original = stored_volume(&engine);
-    set_volume(&mut engine, 0.3);
+    set_level(&mut engine, 0.3);
     rename(&mut engine, "Renamed");
     let _ = drain(&receiver, Duration::from_millis(300));
     engine.execute(Command::Undo).unwrap();
@@ -622,11 +622,11 @@ fn undoing_a_rename_sends_no_parameter_packets_and_one_fader_move_sends_one_valu
     engine.execute(Command::Undo).unwrap();
     assert_eq!(stored_volume(&engine), original);
     assert_eq!(
-        volumes(&receiver, Duration::from_millis(400)),
+        levels(&receiver, Duration::from_millis(400)),
         [wire(original)]
     );
     engine.execute(Command::Redo).unwrap();
-    assert_eq!(volumes(&receiver, Duration::from_millis(400)), [wire(0.3)]);
+    assert_eq!(levels(&receiver, Duration::from_millis(400)), [wire(0.3)]);
 }
 
 #[test]
@@ -641,7 +641,7 @@ fn a_playing_clip_keeps_its_rhythm_through_an_undo_of_another_edit() {
     // Hits only: starting the transport sends every parameter value once as well.
     let hit = |receiver: &TestReceiver, wait: Duration| loop {
         match receiver.wait_for_messages(1, wait) {
-            Ok(batch) if batch[0].1.addr == "/volume" => continue,
+            Ok(batch) if batch[0].1.addr == "/level" => continue,
             Ok(batch) => break Some(batch[0].0),
             Err(_) => break None,
         }

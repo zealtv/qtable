@@ -1,0 +1,173 @@
+use super::*;
+use qtable_engine::model::{
+    BeatTime, Clip, ClipId, DeviceId, DeviceRef, EntryKey, EventRef, FieldDef, FieldKey, FieldType,
+    LIVE_CLIP_PALETTE, OscAddress, ParameterDef, ParameterRef, Route, SendMode, Track,
+};
+
+const PAD: TrackId = TrackId(2);
+const OUT: TrackId = TrackId(1001);
+
+/// Two tracks ("Lead", then "Pad") to one Output. Pad's device 7 holds a Dial parameter
+/// "cutoff", a Toggle "mute" and a bang "hit"; its slot 2 holds clip 5, unnamed.
+fn project() -> (Project, EventRef) {
+    let mut lead = Track::new(TrackId(1), "Lead", 3);
+    lead.route = Route::single(OUT);
+    let mut pad = Track::new(PAD, "Pad", 3);
+    pad.route = Route::single(OUT);
+    let device = pad.first_target_mut_or_insert(|| DeviceId(7));
+    let mut cutoff = ParameterDef {
+        key: EntryKey("cutoff".into()),
+        name: "cutoff".into(),
+        path: OscAddress::Relative("/cutoff".into()),
+        fields: vec![FieldDef::new(FieldKey("f".into()), FieldType::Float, true)],
+        send_mode: SendMode::Continuous,
+    };
+    cutoff.fields[0].control = Control::Dial;
+    let mut mute = cutoff.clone();
+    mute.key = EntryKey("mute".into());
+    mute.name = "mute".into();
+    mute.fields[0].control = Control::Toggle;
+    device
+        .target_mut()
+        .unwrap()
+        .parameters
+        .extend([cutoff, mute]);
+    let hit = pad.hit(
+        BeatTime::ZERO,
+        OscAddress::Relative("/hit".into()),
+        vec![],
+        || DeviceId(7),
+    );
+    pad.slots[2].clip =
+        Some(Clip::new(ClipId(5), "", BeatTime(3840), LIVE_CLIP_PALETTE[0]).unwrap());
+    let project = Project {
+        tracks: vec![lead, pad],
+        outputs: vec![Track::new_output(OUT, "Rig", "127.0.0.1", 9000)],
+        ..Project::default()
+    };
+    (project, hit.definition)
+}
+
+fn parameter(key: &str) -> Source {
+    ParameterRef {
+        track: PAD,
+        device: DeviceRef::Chain(DeviceId(7)),
+        key: qtable_engine::model::ParameterKey(key.into()),
+    }
+    .source()
+}
+
+fn name_on(project: &Project, strip: TrackId, source: Source) -> String {
+    Namer::for_strip(project, strip).name(source)
+}
+
+#[test]
+fn a_track_strip_names_the_control_by_its_kind_and_the_parameter_as_the_device_shows_it() {
+    let (project, _) = project();
+    assert_eq!(name_on(&project, PAD, parameter("cutoff")), "Dial cutoff");
+    assert_eq!(name_on(&project, PAD, parameter("mute")), "Toggle mute");
+}
+
+#[test]
+fn a_parameter_of_two_arguments_reads_as_an_xy_and_of_more_as_its_bare_name() {
+    let (mut project, _) = project();
+    let parameters = &mut project.tracks[1].devices[0]
+        .target_mut()
+        .unwrap()
+        .parameters;
+    let field = |key: &str| FieldDef::new(FieldKey(key.into()), FieldType::Float, true);
+    parameters[0].fields = vec![field("x"), field("y")];
+    parameters[1].fields = vec![field("x"), field("y"), field("z")];
+    assert_eq!(name_on(&project, PAD, parameter("cutoff")), "XY cutoff");
+    assert_eq!(name_on(&project, PAD, parameter("mute")), "mute");
+}
+
+#[test]
+fn a_bang_is_named_after_its_event_and_a_clip_by_its_name_or_else_its_slot() {
+    let (mut project, hit) = project();
+    assert_eq!(
+        name_on(&project, PAD, Source::control(PAD, &hit)),
+        "Bang /hit"
+    );
+    let clip = Source::clip(PAD, ClipId(5), 2);
+    assert_eq!(
+        name_on(&project, PAD, clip),
+        "clip 3",
+        "slot 2 is the third"
+    );
+    project.tracks[1].slots[2].clip.as_mut().unwrap().name = "Chords".into();
+    assert_eq!(name_on(&project, PAD, clip), "clip Chords");
+    // The clip is found by its id, so moving it to another slot changes the number, not the
+    // identity.
+    let moved = project.tracks[1].slots[2].clip.take();
+    project.tracks[1].slots[0].clip = moved;
+    project.tracks[1].slots[0]
+        .clip
+        .as_mut()
+        .unwrap()
+        .name
+        .clear();
+    assert_eq!(name_on(&project, PAD, clip), "clip 1");
+}
+
+#[test]
+fn an_output_main_or_group_leads_with_the_track_and_its_number() {
+    let (project, hit) = project();
+    assert_eq!(
+        name_on(&project, OUT, parameter("cutoff")),
+        "2 Pad \u{b7} Dial cutoff"
+    );
+    assert_eq!(
+        name_on(&project, project.main.id, Source::control(PAD, &hit)),
+        "2 Pad \u{b7} Bang /hit"
+    );
+    assert_eq!(
+        name_on(&project, OUT, Source::clip(PAD, ClipId(5), 2)),
+        "2 Pad \u{b7} clip 3"
+    );
+    // A track's own strip needs no track first.
+    assert_eq!(name_on(&project, PAD, parameter("cutoff")), "Dial cutoff");
+}
+
+#[test]
+fn an_outputs_own_send_reads_as_the_output() {
+    let (project, _) = project();
+    assert_eq!(name_on(&project, OUT, Source::Output(OUT)), "Rig");
+    assert_eq!(name_on(&project, PAD, Source::Output(OUT)), "Rig");
+}
+
+#[test]
+fn a_source_gone_since_the_send_reads_gone_never_an_id() {
+    let (mut project, hit) = project();
+    let sources = [
+        parameter("cutoff"),
+        Source::control(PAD, &hit),
+        Source::clip(PAD, ClipId(5), 2),
+    ];
+    // A control, an event or a clip that was never there.
+    assert_eq!(name_on(&project, PAD, parameter("gone-key")), GONE);
+    assert_eq!(
+        name_on(&project, PAD, Source::clip(PAD, ClipId(99), 2)),
+        GONE
+    );
+    assert_eq!(name_on(&project, OUT, Source::Output(TrackId(404))), GONE);
+    // The track goes, and everything it sent reads gone, on any strip.
+    project.tracks.remove(1);
+    for source in sources {
+        for strip in [OUT, project.main.id, TrackId(1)] {
+            assert_eq!(name_on(&project, strip, source), GONE, "{source:?}");
+        }
+    }
+}
+
+#[test]
+fn a_renamed_parameter_reads_by_its_new_name_with_no_other_change() {
+    let (mut project, _) = project();
+    let source = parameter("cutoff");
+    project.tracks[1].devices[0]
+        .target_mut()
+        .unwrap()
+        .parameters[0]
+        .name = "brightness".into();
+    assert_eq!(name_on(&project, PAD, source), "Dial brightness");
+}

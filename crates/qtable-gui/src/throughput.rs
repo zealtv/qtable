@@ -104,7 +104,7 @@ pub(crate) fn load(app: &App, id: TrackId) -> Element<'_, Message> {
             .color(if !enabled {
                 theme.text_disabled
             } else if value.deferring {
-                theme.chosen_default
+                theme.deferring()
             } else {
                 theme.control_foreground
             })

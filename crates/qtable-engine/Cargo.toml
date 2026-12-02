@@ -14,11 +14,15 @@ ron.workspace = true
 # Measurement entry points and timing marks for the timing harness and the tests. Off by default,
 # so release builds and the published library leave them out.
 dev-hooks = []
+# A test-only device kind (`DeviceKind::Probe`) with two parameters, which proves a new kind needs
+# nothing beyond its `ParameterHost` impl. The tests of the engine, the GUI and the remote crate turn
+# it on through their dev-dependencies; a build for release never does.
+test-kinds = []
 
 [dev-dependencies]
 qtable-test-support.workspace = true
 # Turn the feature on for this crate's own tests, examples and the harness.
-qtable-engine = { path = ".", features = ["dev-hooks"] }
+qtable-engine = { path = ".", features = ["dev-hooks", "test-kinds"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "=0.2.190"

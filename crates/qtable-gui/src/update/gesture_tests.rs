@@ -12,15 +12,15 @@ use qtable_engine::engine::{Command, Engine};
 use qtable_engine::model::*;
 use qtable_remote::Endpoint;
 
-fn volume(track: u64) -> FieldRef {
-    crate::mixer_device::volume_field(TrackId(track))
+fn level(track: u64) -> FieldRef {
+    crate::test_level::field_ref(TrackId(track))
 }
 
-/// Three tracks with a clip on the first, each volume mapped to its own CC (1, 2, 3, absolute,
+/// Three tracks with a clip on the first, each Level mapped to its own CC (1, 2, 3, absolute,
 /// no pick-up) and track 1's Solo to note 60.
 fn app() -> App {
     let mut tracks: Vec<_> = (1..=3)
-        .map(|n| Track::new(TrackId(n), format!("T{n}"), 1))
+        .map(|n| crate::test_level::with_level(Track::new(TrackId(n), format!("T{n}"), 1)))
         .collect();
     tracks[0].slots[0].clip = Some(
         Clip::new(
@@ -55,7 +55,7 @@ fn app() -> App {
         project.mappings.push(mapping);
     };
     for n in 1..=3 {
-        map(MidiMessage::Cc(n), ControlRef::Argument(volume(n.into())));
+        map(MidiMessage::Cc(n), ControlRef::Argument(level(n.into())));
     }
     map(MidiMessage::Note(60), ControlRef::TrackSolo(TrackId(1)));
     let mut app = App::new(Engine::new(project).unwrap(), "120".into(), None);
@@ -88,7 +88,7 @@ fn midi(app: &mut App, bytes: [u8; 3]) {
 }
 
 fn value(app: &App, track: u64) -> f64 {
-    app.project().field(&volume(track)).unwrap().value
+    app.project().field(&level(track)).unwrap().value
 }
 
 /// How many undo steps the history holds. It counts by undoing and redoing, which closes the
@@ -129,26 +129,14 @@ fn cmd_z(app: &mut App) {
 }
 
 fn drag(app: &mut App, track: u64, value: f64) {
-    send(
-        app,
-        Message::Mixer(MixerMessage::DragVolume(TrackId(track), value)),
-    );
+    crate::test_level::drag(app, TrackId(track), value);
 }
 
-fn drag_fader(app: &mut App, track: u64, values: &[f64]) {
+fn drag_slider(app: &mut App, track: u64, values: &[f64]) {
     for &value in values {
-        send(
-            app,
-            Message::Mixer(MixerMessage::DragVolume(TrackId(track), value)),
-        );
+        drag(app, track, value);
     }
-    send(
-        app,
-        Message::Mixer(MixerMessage::ReleaseVolume(
-            TrackId(track),
-            *values.last().unwrap(),
-        )),
-    );
+    crate::test_level::release(app, TrackId(track), *values.last().unwrap());
     release(app);
 }
 
@@ -165,10 +153,10 @@ fn clip_length(app: &mut App, text: &str) {
 }
 
 #[test]
-fn a_fader_drag_is_one_step_and_one_undo_returns_the_start() {
+fn a_slider_drag_is_one_step_and_one_undo_returns_the_start() {
     let mut app = app();
     let start = value(&app, 1);
-    drag_fader(&mut app, 1, &[0.1, 0.2, 0.3, 0.4, 0.5, 0.6]);
+    drag_slider(&mut app, 1, &[0.1, 0.2, 0.3, 0.4, 0.5, 0.6]);
     assert_eq!(value(&app, 1), 0.6);
     assert_eq!(steps(&mut app), 1);
     undo(&mut app);
@@ -176,11 +164,11 @@ fn a_fader_drag_is_one_step_and_one_undo_returns_the_start() {
 }
 
 #[test]
-fn two_drags_of_one_fader_make_two_steps() {
+fn two_drags_of_one_slider_make_two_steps() {
     let mut app = app();
     let start = value(&app, 1);
-    drag_fader(&mut app, 1, &[0.1, 0.2, 0.3]);
-    drag_fader(&mut app, 1, &[0.4, 0.5, 0.6]);
+    drag_slider(&mut app, 1, &[0.1, 0.2, 0.3]);
+    drag_slider(&mut app, 1, &[0.4, 0.5, 0.6]);
     assert_eq!(steps(&mut app), 2);
     undo(&mut app);
     assert_eq!(value(&app, 1), 0.3);
@@ -335,7 +323,7 @@ fn two_mapped_controls_in_turn_make_two_steps_a_drag_a_third_and_the_first_again
     midi(&mut app, [0xb0, 2, 40]);
     midi(&mut app, [0xb0, 2, 70]);
     // A click-and-drag on a third control, then the first control again.
-    drag_fader(&mut app, 3, &[0.1, 0.2, 0.9]);
+    drag_slider(&mut app, 3, &[0.1, 0.2, 0.9]);
     midi(&mut app, [0xb0, 1, 100]);
     // Four steps, undone newest first. Nothing counted them beforehand: counting by undoing
     // would have closed the run the test is about.
@@ -527,7 +515,7 @@ fn the_subscriptions_press_after_a_widgets_press_edit_does_not_split_the_click()
 }
 
 #[test]
-fn undo_in_the_middle_of_a_fader_drag_lets_the_drag_carry_on_as_one_new_step() {
+fn undo_in_the_middle_of_a_slider_drag_lets_the_drag_carry_on_as_one_new_step() {
     let mut app = app();
     let start = value(&app, 1);
     press(&mut app);
@@ -620,7 +608,7 @@ fn map_cc(app: &mut App, number: u8, track: u64) {
                     channel: 1,
                     message: MidiMessage::Cc(number),
                 }),
-                control: ControlRef::Argument(volume(track)),
+                control: ControlRef::Argument(level(track)),
                 min: 0.0,
                 max: 1.0,
             }),

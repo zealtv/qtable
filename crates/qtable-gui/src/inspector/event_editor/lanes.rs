@@ -76,14 +76,7 @@ pub(crate) fn identities(clip: &Clip) -> Vec<IdentityRef<'_>> {
 pub(crate) fn displayed(track: Option<&qtable_engine::model::Track>, clip: &Clip) -> Vec<Identity> {
     let mut ids = Vec::new();
     if let Some(track) = track {
-        for (device, target) in track.targets() {
-            ids.extend(target.events.iter().map(|event| {
-                Identity::Event(EventRef {
-                    device: device.id,
-                    key: event.key.clone(),
-                })
-            }));
-        }
+        ids.extend(track.event_refs().map(Identity::Event));
     }
     ids.extend(
         clip.lanes
@@ -569,11 +562,10 @@ pub(crate) fn capture(app: &mut App, scenario: &str) {
         }
         // A parameter row's header menu (Go to Device) in the Overview tab, or the Track tab after
         // pressing it: Opacity for the menu, Position's second field for the reveal.
-        "parameter-menu" | "volume-menu" | "go-to-parameter" => {
+        "parameter-menu" | "go-to-parameter" => {
             let revision = app.project_revision();
             let wanted = match scenario {
                 "parameter-menu" => "opacity",
-                "volume-menu" => "volume",
                 _ => "position",
             };
             let found = (0..lane_count).find_map(|row| {
@@ -591,13 +583,13 @@ pub(crate) fn capture(app: &mut App, scenario: &str) {
                 }
             }
         }
-        // The Mixer Volume lane, overridden by the capture's manual change: Re-Enable Automation
-        // is enabled in its header menu.
+        // The Level lane, overridden by the capture's manual change: Re-Enable Automation is
+        // enabled in its header menu.
         "reenable" => {
-            let volume = crate::mixer_device::volume_field(key.track);
             let revision = app.project_revision();
             let row = (0..lane_count).find(|&row| {
-                envelope_field(app, Target { key, revision, row }).as_ref() == Some(&volume)
+                envelope_field(app, Target { key, revision, row })
+                    .is_some_and(|field| field.parameter.key.0 == "level")
             });
             if let Some(row) = row {
                 select(app, key, row, false);

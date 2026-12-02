@@ -110,10 +110,10 @@ fn launch_order_with(automated: bool, b_delay: f64, a_delay: f64, shared: bool) 
         }
     } else {
         for i in 0..PARAMETERS {
-            let mut track = Track::new(TrackId(10 + i), "parameter", 1);
+            let mut track = Track::new(TrackId(10 + i), "parameter", 1).with_probe();
             track.route = Route::single(A);
-            let output = &mut track.mixer_device.volume.output;
-            output.enabled = true;
+            track.set_probe_on(true);
+            let output = &mut track.probe_mut().level_output;
             output.address = format!("/parameter/{i}");
             project.tracks.push(track);
         }

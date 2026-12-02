@@ -2,7 +2,7 @@
 //! Envelopes tab. Each is a dropdown face in the bottom bar; its list opens through the app's one
 //! overlay slot, with red LEDs marking existing envelopes.
 //!
-//! Device chooser: the track's devices in chain order (Targets, then Mixer); the Overview tab
+//! Device chooser: the track's devices in chain order; the Overview tab
 //! took over v3.4's *All lanes* row. Control chooser: *Only show adjusted envelopes*, then the
 //! device's parameter arguments; events live in the Events tab, so they aren't listed. An entry
 //! with a lane in this clip carries the red dot, and the closed faces carry it too (`leds`), as
@@ -23,7 +23,7 @@ use crate::parameter_gesture::Effective;
 use crate::style::detail;
 use entries::{Item, RowSpec, row_button};
 use iced::{Element, Length, Point, Size};
-use qtable_engine::model::{DeviceRef, Project, TrackId};
+use qtable_engine::model::{Project, TrackId};
 
 const PANEL_W: f32 = 190.0;
 /// Rows shown before a list scrolls.
@@ -97,10 +97,9 @@ pub(crate) fn faces<'a>(
     let owner = project.track(track);
     let device_text = match choice.device {
         None => "—".to_owned(),
-        Some(DeviceRef::Mixer) => "Mixer".to_owned(),
-        Some(DeviceRef::Chain(id)) => owner
-            .and_then(|t| t.device(id))
-            .map(|d| d.name.clone())
+        Some(device) => owner
+            .and_then(|t| t.host(device))
+            .map(|host| host.host_name().into_owned())
             .unwrap_or_default(),
     };
     let control_text = choice

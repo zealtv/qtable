@@ -28,10 +28,9 @@ fn project(port: u16) -> (Project, FieldRef) {
         ..Project::default()
     };
     for i in 1..=16 {
-        let mut track = Track::new(TrackId(i), "automated", 1);
+        let mut track = Track::new(TrackId(i), "automated", 1).with_probe();
         track.route = Route::single(TrackId(1000));
-        track.mixer_device.volume.output.enabled = true;
-        track.mixer_device.volume.output.address = format!("/volume/{i}");
+        track.probe_mut().level_output.address = format!("/level/{i}");
         let mut clip = Clip::new(
             ClipId(i),
             "ramp and hits",
@@ -85,7 +84,7 @@ fn project(port: u16) -> (Project, FieldRef) {
             }
             clip.lanes.push(Lane::Envelope(AutomationEnvelope {
                 region: None,
-                target: ArgumentRef::volume(),
+                target: ArgumentRef::probe_level(TrackId(1)),
                 points: vec![
                     Breakpoint {
                         time: BeatTime(0),
@@ -103,7 +102,7 @@ fn project(port: u16) -> (Project, FieldRef) {
         track.slots[0].clip = Some(clip);
         project.tracks.push(track);
     }
-    let key = ArgumentRef::volume().on(TrackId(1));
+    let key = FieldRef::probe_level(TrackId(1));
     (project, key)
 }
 

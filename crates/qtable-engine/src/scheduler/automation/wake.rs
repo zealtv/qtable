@@ -225,7 +225,7 @@ mod tests {
                     clip.loop_end = BeatTime(40);
                     clip.lanes = vec![Lane::Envelope(AutomationEnvelope {
                         region: None,
-                        target: ArgumentRef::volume(),
+                        target: ArgumentRef::probe_level(TrackId(1)),
                         points: points.clone(),
                     })];
                     let project = Arc::new(project);

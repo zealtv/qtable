@@ -10,6 +10,7 @@ fn field(s: &str) -> FieldKey {
 fn fixture() -> (Project, DeviceId, ParameterRef) {
     let mut p = Project::default();
     edit::apply(&mut p, ProjectEdit::AddTrack { name: "T".into() }).unwrap();
+    p.tracks[0] = p.tracks[0].clone().with_probe();
     let track = p.tracks[0].id;
     edit::apply(
         &mut p,
@@ -623,7 +624,10 @@ fn enum_option_edits_preserve_the_wire_value_or_fall_back_to_the_default() {
             );
             let view = p.parameter(&target).unwrap();
             assert_eq!(view.fields[0].value, expected_index);
-            assert_eq!(view.fields[0].argument(), expected.value);
+            assert_eq!(
+                view.fields[0].argument(view.fields[0].value),
+                Some(expected.value)
+            );
             let t = p.device(device).unwrap().1.target().unwrap();
             assert_eq!(t.parameters[0].fields[0].default, expected_default);
         }
@@ -1291,7 +1295,7 @@ fn parameter_edits_preserve_reports_snapshots_and_revision_on_rejection() {
         // A client's saved snapshot must remain suitable for restoring the old values.
         assert_eq!(before.parameter(&target).unwrap().fields[0].value, 0.0);
     }
-    let volume = ParameterRef::volume(target.track);
+    let volume = ParameterRef::probe_level(target.track);
     let before_volume = engine.project().clone();
     assert!(
         engine
@@ -1313,7 +1317,7 @@ fn parameter_edits_preserve_reports_snapshots_and_revision_on_rejection() {
         EditReport::default()
     );
     assert_eq!(engine.project_revision(), 3);
-    assert_eq!(engine.project().tracks[0].mixer_device.volume.value, 0.4);
+    assert_eq!(engine.project().tracks[0].probe().level, 0.4);
     engine
         .execute(Command::LoadProject(before.clone()))
         .unwrap();

@@ -257,6 +257,43 @@ fn solo_lights_fully_or_on_its_lower_half() {
 }
 
 #[test]
+fn solo_wears_the_toggle_s_edge_so_the_strip_s_two_switches_match() {
+    let t = LIVE_DARK;
+    let toggle = Toggle {
+        label: String::new(),
+    };
+    for lit in [Lit::Off, Lit::Partial, Lit::On] {
+        for interaction in [
+            Interaction::Idle,
+            Interaction::Hovered,
+            Interaction::Pressed,
+        ] {
+            for enabled in [true, false] {
+                assert_eq!(
+                    Solo.look(&t, state(lit, enabled), interaction).frame,
+                    toggle.look(&t, state(lit, enabled), interaction).frame,
+                    "{lit:?} {interaction:?} enabled {enabled}"
+                );
+            }
+        }
+    }
+    // Off, the two switches share one face too.
+    assert_eq!(
+        Solo.look(&t, state(Lit::Off, true), Interaction::Idle).fill,
+        toggle
+            .look(&t, state(Lit::Off, true), Interaction::Idle)
+            .fill
+    );
+    assert_eq!(
+        Solo.role(),
+        SizeRole::Fixed {
+            width: crate::style::detail::STRIP_SWITCH_WIDTH,
+            height: crate::style::detail::CONTROL_HEIGHT
+        }
+    );
+}
+
+#[test]
 fn swapping_the_theme_reskins_every_kind() {
     let custom = Theme {
         chosen_default: Color::from_rgb(0.1, 0.2, 0.9),
@@ -324,7 +361,97 @@ fn hosted<K: ControlKind>(kind: K, on_press: Option<u8>, enabled: bool) -> Hoste
         control,
         theme: LIVE_DARK,
         on_press,
+        on_secondary: None,
     }
+}
+
+/// A right press at `at` on a 96 by 72 meter box at (10, 10): what the program publishes.
+fn right_press(program: &Hosted<Meter, u8, TestKey>, at: Point) -> Option<u8> {
+    let bounds = Rectangle::new(Point::new(10.0, 10.0), Size::new(96.0, 72.0));
+    let mut pressed = false;
+    program
+        .update(
+            &mut pressed,
+            &iced_canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)),
+            bounds,
+            mouse::Cursor::Available(at),
+        )
+        .and_then(|action| {
+            let (message, _, status) = action.into_inner();
+            assert!(
+                status == iced::event::Status::Captured,
+                "the press is the control's"
+            );
+            message
+        })
+}
+
+fn banded(count: usize, enabled: bool) -> Hosted<Meter, u8, TestKey> {
+    use crate::control::meter::MeterState;
+    use crate::control::meter_bands::{BandKind, BandMark};
+    let mark = BandMark {
+        kind: BandKind::Parameter,
+        flow: 0.5,
+        column: 0.5,
+        foot: 0.0,
+    };
+    let mut program = hosted(
+        Meter::bands(&LIVE_DARK, vec![mark; count], MeterState::default()),
+        Some(1),
+        enabled,
+    );
+    // The secondary press carries the band, +10, so "no band" (10) reads apart from band 0.
+    program.on_secondary = Some(std::sync::Arc::new(|band| {
+        band.map_or(10, |band| 11 + band as u8)
+    }));
+    program
+}
+
+#[test]
+fn a_right_press_on_a_meter_names_the_band_under_the_pointer() {
+    // Five bands in the 96 px box: 5 px wide at a 6 px pitch, centred in the 94 px inside.
+    let program = banded(5, true);
+    let layout =
+        crate::control::meter_bands::layout(Rectangle::with_size(Size::new(96.0, 72.0)), 5);
+    for band in 0..5 {
+        let x = 10.0 + layout.left + band as f32 * layout.pitch + 2.0;
+        assert_eq!(
+            right_press(&program, Point::new(x, 40.0)),
+            Some(11 + band as u8),
+            "band {band}"
+        );
+    }
+    // Left of the first band, and right of the last, name none: the overview.
+    assert_eq!(right_press(&program, Point::new(10.5, 40.0)), Some(10));
+    assert_eq!(
+        right_press(&program, Point::new(10.0 + 95.5, 40.0)),
+        Some(10)
+    );
+    // Outside the box nothing publishes.
+    assert_eq!(right_press(&program, Point::new(5.0, 40.0)), None);
+}
+
+#[test]
+fn a_right_press_answers_whether_or_not_the_meter_has_a_mark_to_clear() {
+    // The left press needs a latched mark (enabled); the right one opens the popup always.
+    let disabled = banded(3, false);
+    let centre = Point::new(58.0, 46.0);
+    assert!(!press(&disabled, centre));
+    assert!(right_press(&disabled, centre).is_some());
+}
+
+#[test]
+fn a_control_without_a_secondary_press_ignores_the_right_button() {
+    let plain = hosted(Solo, Some(1), true);
+    let bounds = Rectangle::new(Point::new(10.0, 10.0), Size::new(22.0, 13.0));
+    let mut pressed = false;
+    let action = plain.update(
+        &mut pressed,
+        &iced_canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)),
+        bounds,
+        mouse::Cursor::Available(Point::new(15.0, 15.0)),
+    );
+    assert!(action.is_none() && !pressed);
 }
 
 fn press<K: ControlKind>(program: &Hosted<K, u8, TestKey>, at: Point) -> bool {
@@ -814,59 +941,6 @@ fn an_untouched_field_display_submits_as_no_change() {
     let format = ValueFormat::Field(FieldType::Float);
     assert!(format.is_untouched_display(" 0.50 ", 0.5));
     assert!(!format.is_untouched_display("0.51", 0.5));
-}
-
-#[test]
-fn focused_fader_brackets_frame_handle_and_meter_without_joining_edges() {
-    use iced::advanced::renderer::Headless;
-    use iced::advanced::{Layout, layout, widget::Tree};
-    for value in [0.0, 0.5, 1.0] {
-        for (selected, enabled) in [(true, true), (false, true), (true, false)] {
-            let id =
-                crate::control_focus::ControlId::action(View::Mixer, "volume", ControlOwner::Song);
-            let mut focus = crate::control_focus::ControlFocus::<TestKey>::default();
-            if selected {
-                focus.claim(id);
-            }
-            let controls = Controls::new(LIVE_DARK, &focus);
-            let mut widget = controls.fader(
-                Control::new(id, TestHelp::Volume, Fader { value, level: 0.4 }).enabled(enabled),
-                value,
-                false,
-                |_| TestMessage::Tick,
-                |_| TestMessage::Tick,
-            );
-            let mut renderer = crate::grid::test_renderer();
-            let mut tree = Tree::new(&widget);
-            let size = Size::new(27.0, 96.0);
-            let node = widget.as_widget_mut().layout(
-                &mut tree,
-                &renderer,
-                &layout::Limits::new(Size::ZERO, size),
-            );
-            widget.as_widget().draw(
-                &tree,
-                &mut renderer,
-                &iced::Theme::Dark,
-                &iced::advanced::renderer::Style::default(),
-                Layout::new(&node),
-                mouse::Cursor::Unavailable,
-                &iced::Rectangle::with_size(size),
-            );
-            let pixels = renderer.screenshot(Size::new(27, 96), 1.0, Color::BLACK);
-            let pixel = |x: usize, y: usize| {
-                let offset = (y * 27 + x) * 4;
-                &pixels[offset..offset + 4]
-            };
-            let stroke = LIVE_DARK.focus_stroke.into_rgba8();
-            for (x, y) in [(0, 2), (26, 2), (0, 93), (26, 93)] {
-                assert_eq!(pixel(x, y) == stroke, selected && enabled);
-            }
-            for (x, y) in [(13, 0), (13, 95), (0, 48), (26, 48)] {
-                assert_ne!(pixel(x, y), stroke, "the middle edges stay open");
-            }
-        }
-    }
 }
 
 #[test]

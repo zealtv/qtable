@@ -1,7 +1,6 @@
 //! Typed field identities keep UI drafts separate from the authoritative model.
 use std::collections::HashMap;
 
-use crate::control::mapping::MappingField;
 use crate::control_focus::ControlKey;
 use qtable_engine::model::{DeviceId, SceneId, TrackId};
 
@@ -70,16 +69,8 @@ pub(crate) enum TrackField {
     Path,
 }
 
-/// A field of a track's Mixer device (`mixer_device`): its volume and the volume's output.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum MixerField {
-    Volume,
-    Threshold,
-    Address,
-    Mapping(MappingField),
-}
-
-/// A setting of an output track (`output_detail`): its endpoint, latency and stage.
+/// A setting of an output track: its endpoint and stage (`output_detail`), and its latency,
+/// edited on the strip's Track Delay row (`delay_fields`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum OutputField {
     Host,
@@ -105,8 +96,10 @@ pub(crate) enum DraftKey {
         field: SceneField,
     },
     Target(DeviceId, TargetField),
+    /// A Monitor's address filter while it is typed. The face filters by the draft at once, and
+    /// one `SetMonitor` edit lands on Enter, when focus leaves the field or after a short pause.
+    Monitor(DeviceId),
     Track(TrackId, TrackField),
-    Mixer(TrackId, MixerField),
     Output(TrackId, OutputField),
     /// A cell of the mapping list: a row's Min, Max, Mode or Takeover.
     Mapping(qtable_engine::model::MappingId, crate::map_mode::Cell),
@@ -128,10 +121,7 @@ impl DraftKey {
     fn is_inspector(self) -> bool {
         matches!(
             self,
-            Self::Clip { .. }
-                | Self::Scene { .. }
-                | Self::Track(_, TrackField::Name)
-                | Self::Mixer(..)
+            Self::Clip { .. } | Self::Scene { .. } | Self::Track(_, TrackField::Name)
         )
     }
 }

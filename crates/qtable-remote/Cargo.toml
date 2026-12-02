@@ -10,5 +10,6 @@ qtable-engine.workspace = true
 midir = "=0.11.1"
 
 [dev-dependencies]
+qtable-engine = { workspace = true, features = ["test-kinds"] }
 qtable-test-support.workspace = true
 rosc.workspace = true

@@ -17,12 +17,12 @@ fn region(start: u64, end: u64, loop_start: u64, loop_end: u64, looping: bool) -
 }
 fn fixture(own: Option<Markers>, points: &[(u64, f64)], delay: f64) -> Project {
     let mut p = super::tests::project(delay, true);
-    p.tracks[0].mixer_device.volume.output.enabled = true;
+    p.tracks[0].set_probe_on(true);
     let clip = p.clip_mut(TrackId(1), 0).unwrap();
     clip.end = BeatTime(16 * B);
     clip.loop_end = BeatTime(16 * B);
     clip.lanes.push(Lane::Envelope(AutomationEnvelope {
-        target: ArgumentRef::volume(),
+        target: ArgumentRef::probe_level(TrackId(1)),
         region: own,
         points: points
             .iter()
@@ -412,7 +412,7 @@ fn unlinked_and_linked_jumps_coalesce_but_each_samples_its_own_time() {
     for v in a.values(at) {
         close(
             v.value,
-            if v.field.parameter.device == DeviceRef::Mixer {
+            if v.field.parameter.device == DeviceRef::Chain(probe_id(TrackId(1))) {
                 0.2
             } else {
                 1.0

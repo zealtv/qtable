@@ -640,6 +640,7 @@ fn target_every_frame_uses_the_output_frame_rate_and_stops() {
 fn target_parameters_resolve_on_clip_tracks_and_keep_device_ownership() {
     let (mut p, _) = fixture();
     for id in [TrackId(1), TrackId(2)] {
+        *p.track_mut(id).unwrap() = p.track(id).unwrap().clone().with_probe();
         let device = p.next_device_id();
         edit::apply(
             &mut p,
@@ -676,7 +677,7 @@ fn target_parameters_resolve_on_clip_tracks_and_keep_device_ownership() {
         );
         assert_eq!(
             p.track(id).unwrap().parameters().last().unwrap(),
-            ParameterRef::volume(id)
+            ParameterRef::probe_level(id)
         );
         assert_eq!(p.parameter(&r).unwrap().fields[0].spec.name, "/level");
         edit::apply(&mut p, ProjectEdit::set_value(r.clone(), 0.7)).unwrap();
@@ -735,4 +736,150 @@ fn integer_sends_preserve_values_beyond_float_precision() {
             .unwrap();
         assert_eq!(receive(&receiver).args, vec![OscType::Int(value)]);
     }
+}
+
+#[test]
+fn every_field_edit_finds_its_entry_and_argument_through_the_resolver() {
+    let (mut p, device) = fixture();
+    let first = FieldKey("f1".into());
+    let edits = |entry: &str, field: &FieldKey| {
+        let entry = key(entry);
+        let field = field.clone();
+        vec![
+            TargetEdit::AddField {
+                entry: entry.clone(),
+                value_type: FieldType::Float,
+            },
+            TargetEdit::RemoveField {
+                entry: entry.clone(),
+                field: field.clone(),
+            },
+            TargetEdit::MoveField {
+                entry: entry.clone(),
+                field: field.clone(),
+                to: 0,
+            },
+            TargetEdit::SetFieldName {
+                entry: entry.clone(),
+                field: field.clone(),
+                name: "x".into(),
+            },
+            TargetEdit::SetFieldType {
+                entry: entry.clone(),
+                field: field.clone(),
+                value_type: FieldType::Int,
+            },
+            TargetEdit::SetFieldControl {
+                entry: entry.clone(),
+                field: field.clone(),
+                control: Control::Dial,
+            },
+            TargetEdit::SetFieldRange {
+                entry: entry.clone(),
+                field: field.clone(),
+                range: Some([0.0, 2.0]),
+            },
+            TargetEdit::SetFieldOptions {
+                entry: entry.clone(),
+                field: field.clone(),
+                options: vec![],
+            },
+            TargetEdit::SetFieldDefault {
+                entry: entry.clone(),
+                field: field.clone(),
+                default: OscArgument::Float(0.5),
+            },
+            TargetEdit::SetFieldValue {
+                entry: entry.clone(),
+                field: field.clone(),
+                value: OscArgument::Float(0.5),
+            },
+            TargetEdit::SetFieldThreshold {
+                entry,
+                field,
+                threshold: 0.1,
+            },
+        ]
+    };
+    let before = p.clone();
+    let error = |p: &mut Project, edit: TargetEdit| {
+        edit::apply(p, ProjectEdit::EditTarget { device, edit })
+            .unwrap_err()
+            .0
+    };
+    // An entry that doesn't exist.
+    for edit in edits("missing", &first) {
+        assert_eq!(error(&mut p, edit), "parameter not found");
+    }
+    // An argument that doesn't exist on an entry that does. Add needs none, and Remove of a
+    // parameter's only argument is refused first.
+    for edit in edits("level", &FieldKey("missing".into()))
+        .into_iter()
+        .filter(|e| {
+            !matches!(
+                e,
+                TargetEdit::AddField { .. } | TargetEdit::RemoveField { .. }
+            )
+        })
+    {
+        assert_eq!(error(&mut p, edit), "argument not found");
+    }
+    assert_eq!(p, before);
+    // A parameter's values are set with SetParameter; its last argument stays.
+    let set = TargetEdit::SetFieldValue {
+        entry: key("level"),
+        field: first.clone(),
+        value: OscArgument::Float(0.5),
+    };
+    assert_eq!(
+        error(&mut p, set),
+        "parameter values are set with SetParameter"
+    );
+    let remove = TargetEdit::RemoveField {
+        entry: key("level"),
+        field: first,
+    };
+    assert_eq!(
+        error(&mut p, remove),
+        "cannot remove the last parameter argument"
+    );
+}
+
+#[test]
+fn an_events_text_argument_takes_its_text_through_the_same_path() {
+    let (mut p, device) = fixture();
+    change(
+        &mut p,
+        device,
+        TargetEdit::AddEvent {
+            path: relative("/say"),
+            name: String::new(),
+        },
+    );
+    let say = key("say");
+    change(
+        &mut p,
+        device,
+        TargetEdit::AddField {
+            entry: say.clone(),
+            value_type: FieldType::String,
+        },
+    );
+    let field = target(&p, device).events.last().unwrap().fields[0].clone();
+    assert_eq!(field.control, Control::Text);
+    change(
+        &mut p,
+        device,
+        TargetEdit::SetFieldValue {
+            entry: say.clone(),
+            field: field.key.clone(),
+            value: OscArgument::String("hello".into()),
+        },
+    );
+    let field = &target(&p, device).events.last().unwrap().fields[0];
+    assert_eq!(field.text.as_deref(), Some("hello"));
+    assert_eq!(
+        field.current_argument(),
+        OscArgument::String("hello".into())
+    );
 }

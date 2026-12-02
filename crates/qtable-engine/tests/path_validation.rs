@@ -11,6 +11,15 @@ fn project() -> Project {
         "/tests/fixtures/v5-prefixes.ron"
     ))
     .unwrap();
+    // A Probe on a track, a group, an output and Main stands in for what each strip's Volume was.
+    for track in p
+        .tracks
+        .iter_mut()
+        .chain(&mut p.outputs)
+        .chain([&mut p.main])
+    {
+        *track = track.clone().with_probe();
+    }
     let mut clip = Clip::new(
         ClipId(1),
         "Cue",
@@ -54,13 +63,13 @@ fn every_forbidden_character_is_rejected_in_a_part_and_all_address_fields() {
             .to_string();
             assert!(error.contains("cannot contain"), "{error}");
             assert_eq!(p, original);
-            let mut output = p.track(id).unwrap().mixer_device.volume.output.clone();
+            let mut output = p.track(id).unwrap().probe().level_output.clone();
             output.address = invalid.clone();
             assert!(
                 edit::apply(
                     &mut p,
                     ProjectEdit::SetParameterOutput {
-                        target: qtable_engine::model::ParameterRef::volume(id),
+                        target: qtable_engine::model::ParameterRef::probe_level(id),
                         output
                     }
                 )

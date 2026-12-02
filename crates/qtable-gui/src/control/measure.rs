@@ -97,5 +97,47 @@ fn longest_prefix(content: &str, fits: impl Fn(&str) -> bool) -> &str {
     &content[..ends.get(lo - 1).copied().unwrap_or(0)]
 }
 
+/// An OSC address cut in the middle so its last segment, the part that names what it
+/// drives, stays: whole if it fits `room`; else the first segment, `…` and as many trailing
+/// segments as fit (`/synth/voice/3/filter/cutoff` → `/synth/…/filter/cutoff` →
+/// `/synth/…/cutoff`); else `…/cutoff`; else `…` and the longest tail of the last segment.
+pub(crate) fn fit_address(address: &str, room: f32, face: Face) -> String {
+    middle_address(address, |shown| width(shown, face) <= room)
+}
+
+fn middle_address(address: &str, fits: impl Fn(&str) -> bool) -> String {
+    if fits(address) {
+        return address.to_owned();
+    }
+    // Segment starts, each at its '/'; the first segment is kept whole when anything is.
+    let starts: Vec<usize> = address.match_indices('/').map(|(i, _)| i).collect();
+    if starts.len() >= 3 && starts[0] == 0 {
+        let head = &address[..starts[1]];
+        for &from in &starts[2..] {
+            let shown = format!("{head}/{ELLIPSIS}{}", &address[from..]);
+            if fits(&shown) {
+                return shown;
+            }
+        }
+    }
+    let last = starts.last().map_or(0, |&i| i);
+    if last > 0 {
+        let shown = format!("{ELLIPSIS}{}", &address[last..]);
+        if fits(&shown) {
+            return shown;
+        }
+    }
+    // Even the last segment is too long: keep its end, where an index or name usually sits.
+    let tail = &address[last..];
+    let ends: Vec<usize> = tail.char_indices().map(|(i, _)| i).collect();
+    for &from in &ends[1..] {
+        let shown = format!("{ELLIPSIS}{}", &tail[from..]);
+        if fits(&shown) {
+            return shown;
+        }
+    }
+    ELLIPSIS.to_string()
+}
+
 #[cfg(test)]
 mod tests;

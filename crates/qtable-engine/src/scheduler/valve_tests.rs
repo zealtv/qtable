@@ -11,7 +11,7 @@ use crate::model::*;
 const RAMP: f32 = 2000.0;
 const RAMP_TRACK: TrackId = TrackId(500);
 /// One of the 16 Every Frame volumes on A (`/parameter/v0`).
-const VOLUME_TRACK: TrackId = TrackId(11);
+const LEVEL_TRACK: TrackId = TrackId(11);
 
 fn ramp(delay_ms: f64, threshold: f64) -> Track {
     let mut track = ramp_track(3840);
@@ -98,7 +98,7 @@ fn ramp_value(sim: &Sim, at: Instant) -> Option<f64> {
 #[test]
 fn closing_silences_only_that_source_from_application_while_its_automation_moves() {
     let mut tracks = vec![ramp(0.0, 0.0)];
-    tracks.extend(every_frame_volumes());
+    tracks.extend(every_frame_levels());
     let mut sim = sim(tracks, None);
     sim.run_until(sim.start + MS(300));
     assert!(
@@ -107,7 +107,7 @@ fn closing_silences_only_that_source_from_application_while_its_automation_moves
             .any(|(_, values)| sends(values, "/parameter/p") == 16)
     );
     let closed = post(&mut sim, mute(RAMP_TRACK, false), MS(310));
-    let closed = closed.max(post(&mut sim, mute(VOLUME_TRACK, false), MS(800)));
+    let closed = closed.max(post(&mut sim, mute(LEVEL_TRACK, false), MS(800)));
     let after = frames_from(&sim, closed);
     assert!(after.len() > 25, "{}", after.len());
     for (frame, values) in after {
@@ -214,7 +214,7 @@ fn parameter_override_and_reenable_work_while_the_track_valve_is_closed() {
         .set_parameter_values(&field.parameter, vec![(field.field.clone(), base)])
         .unwrap();
     sim.send(SchedulerCommand::UpdateParameters(
-        crate::engine::ValueEdit::for_test(edited, vec![field.clone()]),
+        crate::ingress::ValueEdit::for_test(edited, vec![field.clone()]),
     ));
     sim.run_until(sim.start + MS(600));
     let values = sim.stages.automation_values(sim.start + MS(600));

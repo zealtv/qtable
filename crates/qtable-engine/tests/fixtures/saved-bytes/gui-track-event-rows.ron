@@ -1,6 +1,6 @@
 #![enable(implicit_some)]
 (
-    version: 12,
+    version: 15,
     project: (
         tempo: (120.0),
         time_signature: (
@@ -152,6 +152,22 @@
                                             range: (0.0, 100.0),
                                             default: Float(0.0),
                                             value: 0.0,
+                                        ),
+                                    ],
+                                    send_mode: Continuous,
+                                ),
+                                (
+                                    key: ("level"),
+                                    name: "Level",
+                                    path: Relative("/level"),
+                                    fields: [
+                                        (
+                                            key: ("value"),
+                                            value_type: Float,
+                                            control: Slider,
+                                            range: (0.0, 1.0),
+                                            default: Float(1.0),
+                                            value: 1.0,
                                         ),
                                     ],
                                     send_mode: Continuous,
@@ -326,8 +342,8 @@
                                 )),
                                 Envelope((
                                     target: (
-                                        device: Mixer,
-                                        parameter: "volume",
+                                        device: Chain((1)),
+                                        parameter: "level",
                                         field: ("value"),
                                     ),
                                     points: [

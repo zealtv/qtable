@@ -1,15 +1,15 @@
 #!/bin/bash
 # Capture the qtable GUI window, unattended, with no clicks or key input (the machine stays in use meanwhile).
-#   tools/gui-capture.sh <output.png> [--show-map-mode | --show-map-learn | --show-map-inspect-cc | --show-map-inspect-note | --show-map-inspect-encoder | --show-map-inspect-trigger | --show-map-inspect-none | --show-key-map | --show-key-learn | --show-key-inspect | --show-events-hits | --show-lanes | --show-tab-events | --show-tab-envelopes | --show-tab-overview | --show-one-lane | --show-one-lane-unlinked | --show-one-lane-volume | --show-segment-hover | --show-segment-hover-lanes | --show-no-lane | --show-device-chooser | --show-control-chooser | --show-menu-point | --show-menu-space | --show-menu-selection | --show-menu-envelope-enabled | --show-menu-envelope-disabled | --show-envelope | --show-points-gestures | --show-points-curvature | --show-points-discrete | --show-points-typed | --show-draw-switch | --show-draw-steps | --show-draw-hits | --select-first-clip | --select-first-scene | --select-first-track | --select-first-group | --select-first-output | --select-main | --show-launch | --show-hit-menu | --show-hit-copy | --show-menu | --show-menu-empty | --show-menu-track | --show-menu-group | --show-menu-output | --show-menu-main | --show-route-dropdown | --show-track-paste | --show-group-paste | --show-output-paste | --show-menu-track-paste | --show-track-duplicate | --show-group-duplicate | --show-output-duplicate | --show-undo | --show-redo | --show-shortcut-settings | --show-shortcut-settings-typing | --show-shortcut-save-rejected | --show-shortcut-save-as] [project.ron]
+#   tools/gui-capture.sh <output.png> [--show-map-mode | --show-map-learn | --show-map-inspect-cc | --show-map-inspect-note | --show-map-inspect-encoder | --show-map-inspect-trigger | --show-map-inspect-none | --show-key-map | --show-key-learn | --show-key-inspect | --show-events-hits | --show-lanes | --show-tab-events | --show-tab-envelopes | --show-tab-overview | --show-one-lane | --show-one-lane-unlinked | --show-one-lane-level | --show-segment-hover | --show-segment-hover-lanes | --show-no-lane | --show-device-chooser | --show-control-chooser | --show-menu-point | --show-menu-space | --show-menu-selection | --show-menu-envelope-enabled | --show-menu-envelope-disabled | --show-envelope | --show-points-gestures | --show-points-curvature | --show-points-discrete | --show-points-typed | --show-draw-switch | --show-draw-steps | --show-draw-hits | --select-first-clip | --select-first-scene | --select-first-track | --select-first-group | --select-first-output | --select-main | --show-launch | --show-hit-menu | --show-hit-copy | --show-menu | --show-menu-empty | --show-menu-track | --show-menu-group | --show-menu-output | --show-menu-main | --show-route-dropdown | --show-track-paste | --show-group-paste | --show-output-paste | --show-menu-track-paste | --show-track-duplicate | --show-group-duplicate | --show-output-duplicate | --show-undo | --show-redo | --show-shortcut-settings | --show-shortcut-settings-typing | --show-shortcut-save-rejected | --show-shortcut-save-as] [project.ron]
 # Builds the debug GUI with the dev-hooks feature (release builds have none of the hooks), opens it (with the project if given), brings it to the front for ~5 s,
 # captures just its window, then quits it. Run from anywhere; paths are relative to the repo root.
 # --select-lone-member groups then selects the first track through ordinary startup messages.
 # --show-single-track-group groups the first track through the ordinary message at startup.
 # --show-hit-arguments selects the first clip and gives Detail View enough height for its hit row;
 # with no project it opens crates/qtable-gui/tests/fixtures/hit-arguments.ron (seven arguments, a 900 pt window).
-# --focus-path selects the first track and focuses its Volume Path through a startup task.
+# --focus-path selects the first track and focuses its Path through a startup task.
 # Path field captures (crates/qtable-gui/tests/fixtures/paths.ron): --select-absolute-lane shows the
-# absolute event lane; --show-path-info selects the first track with the Volume Path's addresses in the
+# absolute event lane; --show-path-info selects the first track with its Path's addresses in the
 # Info View; --show-lane-info selects the first clip with its selected hit's lane in the Info View.
 # Status captures: --show-status-error rejects a path; --show-status-notice disables an output.
 # Route captures: --show-route-dropdown uses the grouped fixture when no project is supplied;
@@ -21,6 +21,9 @@
 # --show-shortcut-<name> presses ⌘, (settings), ⌘, after typing a tempo (settings-typing), ⌘S after typing
 # a tempo the engine refuses (save-rejected), or ⇧⌘S (save-as, which only opens the dialog). No plain ⌘S capture: it would overwrite the project through the ordinary key message.
 # --show-menu-track-paste copies a track before opening its header menu; output-paste shows all outputs.
+# QTABLE_CAPTURE_DETAIL_VIEW=devices|clip|closed|empty-slot|blank-header|no-devices|device-selected|device-off sets up the status bar's
+# clip and device thumbnails after the selection flag has run (e.g. --select-first-clip with devices, or
+# --select-first-scene with devices; try examples/grid-demo.ron).
 # QTABLE_CAPTURE_PLAY=1 starts real transport for an Every Frame fixture.
 # QTABLE_CAPTURE_CONTENT=1 with QTABLE_CAPTURE_REGION=delete|paste|duplicate|sawtooth runs a region edit
 # at startup; with --show-one-lane, sawtooth duplicates a 16th of the Opacity ramp three times.
@@ -31,7 +34,26 @@
 # to show the ruler header staying put (try 400 with --show-tab-overview and QTABLE_CAPTURE_WINDOW=1400x600).
 # QTABLE_CAPTURE_BROWSER_WIDTH=<points> opens the Browser (the mapping list too) at that width.
 # QTABLE_CAPTURE_WINDOW=<width>x<height> opens the window at that size in points (short-window checks).
+# QTABLE_CAPTURE_CHAIN=monitor-table or monitor-log adds an expanded Monitor to the shown track's chain, plays and
+# launches the first scene (with --select-first-track, --select-first-group or --select-first-output and
+# examples/grid-demo.ron); QTABLE_CAPTURE_MONITOR_FILTER=<text> stores that filter on it.
+# QTABLE_CAPTURE_MONITOR_SECOND=off|clear adds a second Monitor, and QTABLE_CAPTURE_MONITOR_AT ticks (33 ms, default 100) in turns the first one's Device On
+# off (its rows freeze, dimmed) or presses its Clear (its counts start again), so one capture shows both.
 # QTABLE_CAPTURE_THROUGHPUT=1 holds illustrative busy/deferring counters (not measured traffic).
+# QTABLE_CAPTURE_METER=1 holds simulated traffic on the strip meters (streams and separate hits in turn, run through the
+# real ballistics; not measured traffic).
+# QTABLE_CAPTURE_METER_BANDS=few|kinds|many|dense makes every meter draw Address bands (without saving the choice) and holds simulated
+# addresses on every strip: a few addresses, events beside parameters, 24 addresses (sixteen bands and "other"), or a dense load. With
+# QTABLE_CAPTURE_METER_STATES set too (any value for BANDS), the states scenes hold bands for each strip's traffic. Not measured traffic.
+# QTABLE_CAPTURE_METER_POPUP=band|other|overview-flow|overview-raster|overview-bands opens the meter popup on the first
+# track's meter, with simulated traffic held behind it (not measured): one address band's popup, the folded "other", or the strip's
+# overview under Peak and flow, Raster and scope, or a click beside the bands. QTABLE_CAPTURE_METER_POPUP_AT=<x>,<y> moves the click.
+# QTABLE_CAPTURE_REVEAL=1 clicks the first row that can reveal its source (the open meter popup's, else the Monitor's on the shown
+# track) at tick QTABLE_CAPTURE_REVEAL_AT (default 100); the same capture without it is the "before".
+# QTABLE_CAPTURE_METER_STATES=tracks|groups|outputs|new-group|new-group-hosted builds a set with one strip per meter
+# state, named for its state (Sending, Quiet, Nowhere, Over budget, Dropped, Off) and holds the engine's side of it
+# (traffic, an Output deferring, dropped counts), not measured traffic. outputs:main=sending|quiet|nowhere|over|dropped
+# also sets Main's own state; new-group is a group made on a Main with no host, new-group-hosted the same with one.
 set -eu
 cd "$(dirname "$0")/.."
 out="$1"
@@ -50,7 +72,7 @@ elif [ "${1:-}" = "--select-absolute-lane" ]; then
     export QTABLE_CAPTURE_CLIP=absolute-lane
     shift
 elif [ "${1:-}" = "--show-path-info" ]; then
-    export QTABLE_CAPTURE_INFO=volume-path
+    export QTABLE_CAPTURE_INFO=path
     export QTABLE_CAPTURE_TRACK=1
     set -- --show-info "${@:2}"
 elif [ "${1:-}" = "--show-lane-info" ]; then
@@ -62,7 +84,7 @@ elif [ "${1:-}" = "--show-hit-arguments" ]; then
     export QTABLE_CAPTURE_HIT_ARGUMENTS=1
     shift
     [ $# -gt 0 ] || set -- crates/qtable-gui/tests/fixtures/hit-arguments.ron
-elif case "${1:-}" in --show-lane-traits-range | --show-lane-traits-drag | --show-lane-traits-menu | --show-lane-traits-event-menu | --show-lane-traits-go-to-device | --show-lane-traits-parameter-menu | --show-lane-traits-volume-menu | --show-lane-traits-go-to-parameter | --show-lane-traits-paste | --show-lane-traits-reenable) true ;; *) false ;; esac; then
+elif case "${1:-}" in --show-lane-traits-range | --show-lane-traits-drag | --show-lane-traits-menu | --show-lane-traits-event-menu | --show-lane-traits-go-to-device | --show-lane-traits-parameter-menu | --show-lane-traits-go-to-parameter | --show-lane-traits-paste | --show-lane-traits-reenable) true ;; *) false ;; esac; then
     export QTABLE_CAPTURE_CLIP=1
     export QTABLE_CAPTURE_LANES=1
     export QTABLE_CAPTURE_LANE_TRAITS="${1#--show-lane-traits-}"
@@ -70,9 +92,9 @@ elif case "${1:-}" in --show-lane-traits-range | --show-lane-traits-drag | --sho
     [ $# -gt 0 ] || set -- crates/qtable-gui/tests/fixtures/lanes.ron
 elif [ "${1:-}" = "--show-lanes" ]; then
     # The clip editor's All lanes view on crates/qtable-gui/tests/fixtures/lanes.ron: an event lane,
-    # then envelope lanes for Float, Int, Toggle and Enum arguments and Mixer Volume, playing, with
-    # Volume overridden by a manual change (grey dot). With QTABLE_CAPTURE_TRACK=1 set as well, the track's
-    # device chain shows instead, with the automation LEDs on the Target face and Mixer.
+    # then envelope lanes for Float, Int, Toggle and Enum arguments and Level, playing, with
+    # Level overridden by a manual change (grey dot). With QTABLE_CAPTURE_TRACK=1 set as well, the track's
+    # device chain shows instead, with the automation LEDs on the Target face.
     export QTABLE_CAPTURE_CLIP=1
     export QTABLE_CAPTURE_LANES=1
     shift
@@ -110,10 +132,10 @@ elif case "${1:-}" in --show-tab-events | --show-tab-envelopes | --show-tab-over
     export QTABLE_CAPTURE_VIEW="tab-${1#--show-tab-}"
     shift
     [ $# -gt 0 ] || set -- crates/qtable-gui/tests/fixtures/lanes.ron
-elif case "${1:-}" in --show-one-lane | --show-one-lane-unlinked | --show-one-lane-volume | --show-no-lane | --show-device-chooser | --show-control-chooser | --show-menu-point | --show-menu-space | --show-menu-selection) true ;; *) false ;; esac; then
+elif case "${1:-}" in --show-one-lane | --show-one-lane-unlinked | --show-one-lane-level | --show-no-lane | --show-device-chooser | --show-control-chooser | --show-menu-point | --show-menu-space | --show-menu-selection) true ;; *) false ;; esac; then
     # The clip editor's Envelopes tab on the lanes fixture (lane-chooser-and-one-lane-view), playing as
     # --show-lanes does: --show-one-lane chooses BopOS Opacity with its second point selected and the
-    # clip's other envelopes as ghosts; --show-one-lane-volume chooses Mixer Volume (overridden, grey);
+    # clip's other envelopes as ghosts; --show-one-lane-level chooses Level (overridden, grey);
     # --show-no-lane chooses Position x, which has no lane ("Click to start an envelope");
     # --show-one-lane-unlinked shows Opacity with its own region;
     # --show-device-chooser and --show-control-chooser open each chooser's list (one overlay slot, so
@@ -124,7 +146,7 @@ elif case "${1:-}" in --show-one-lane | --show-one-lane-unlinked | --show-one-la
     case "$1" in
         --show-one-lane) export QTABLE_CAPTURE_VIEW=opacity ;;
         --show-one-lane-unlinked) export QTABLE_CAPTURE_VIEW=opacity-unlinked ;;
-        --show-one-lane-volume) export QTABLE_CAPTURE_VIEW=volume ;;
+        --show-one-lane-level) export QTABLE_CAPTURE_VIEW=level ;;
         --show-no-lane) export QTABLE_CAPTURE_VIEW=no-lane ;;
         --show-device-chooser) export QTABLE_CAPTURE_VIEW=device-chooser ;;
         --show-control-chooser) export QTABLE_CAPTURE_VIEW=control-chooser ;;
@@ -217,7 +239,7 @@ elif [ "${1:-}" = "--show-output-paste" ]; then
     shift
 elif case "${1:-}" in --show-map-mode | --show-map-learn | --show-map-inspect-* | --show-key-map | --show-key-learn | --show-key-inspect) true ;; *) false ;; esac; then
     # MIDI Map Mode (midi-map-mode): --show-map-mode turns it on with a spread of mappings (the list in
-    # the Browser's place, Volume waiting to learn); --show-map-learn turns it on with nothing mapped.
+    # the Browser's place, a Target parameter waiting to learn); --show-map-learn turns it on with nothing mapped.
     # The mapping inspector's cases (mapping-inspector): --show-map-inspect-cc (absolute CC on a ranged
     # Float, Value Scaling), -note (a note on a switch, Gate), -encoder (relative CC at 250 % on an
     # event's Int argument), -trigger (a note on a Bang), -none (nothing selected), and

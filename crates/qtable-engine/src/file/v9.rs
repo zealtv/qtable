@@ -12,10 +12,10 @@ pub struct Project {
     pub follow_actions_enabled: bool,
     pub random_seed: u64,
     pub next_colour_index: usize,
-    pub outputs: Vec<model::Track>,
-    pub tracks: Vec<model::Track>,
+    pub outputs: Vec<super::v14::Track>,
+    pub tracks: Vec<super::v14::Track>,
     pub scenes: Vec<model::Scene>,
-    pub main: model::Track,
+    pub main: super::v14::Track,
 }
 
 impl Default for Project {
@@ -28,10 +28,10 @@ impl Default for Project {
             follow_actions_enabled: new.follow_actions_enabled,
             random_seed: new.random_seed,
             next_colour_index: new.next_colour_index,
-            outputs: new.outputs,
-            tracks: new.tracks,
+            outputs: Vec::new(),
+            tracks: Vec::new(),
             scenes: new.scenes,
-            main: new.main,
+            main: super::v14::Track::shell(new.main),
         }
     }
 }

@@ -9,10 +9,12 @@ use rosc::{OscMessage, OscPacket};
 use super::bundle;
 use super::throughput::Counts;
 use crate::activity::Activity;
-use crate::model::{Track, TrackId};
+use crate::model::Track;
 use crate::scheduler::events::EventSink;
 use crate::scheduler::{FrameProfile, SchedulerEvent};
 use crate::sender::{OscSender, SendTiming};
+use crate::sent::MessageKind;
+use crate::source::Source;
 
 /// Where a stage's parameter messages go, and what they report.
 pub(super) struct Out<'a> {
@@ -50,7 +52,7 @@ pub(super) struct Phases {
 /// One frame's packed packets, waiting to leave in order, with what its report needs.
 pub(super) struct InFlight {
     /// Each packet with the parameter track behind each message it carries.
-    packets: VecDeque<(OscPacket, Vec<TrackId>)>,
+    packets: VecDeque<(OscPacket, Vec<Source>)>,
     due: Instant,
     /// When dispatch began this frame; activity is recorded at this instant.
     entry: Instant,
@@ -61,14 +63,14 @@ pub(super) struct InFlight {
 }
 
 impl InFlight {
-    /// Pack a frame's messages, one per datagram or into bundles under the MTU rule. `tracks`
-    /// names the parameter track behind each message. None if packing failed (reported).
+    /// Pack a frame's messages, one per datagram or into bundles under the MTU rule. `sources`
+    /// names the control behind each message. None if packing failed (reported).
     pub(super) fn new(
         out: &mut Out,
         counts: &mut Counts,
         messages: Vec<OscMessage>,
         bundle: bool,
-        tracks: &[TrackId],
+        sources: &[Source],
         phases: Option<Phases>,
     ) -> Option<Self> {
         let packed = if messages.is_empty() {
@@ -85,7 +87,7 @@ impl InFlight {
                     OscPacket::Message(_) => 1,
                 };
                 index += carried;
-                (packet, tracks[index - carried..index].to_vec())
+                (packet, sources[index - carried..index].to_vec())
             })
             .collect();
         Some(Self {
@@ -116,16 +118,17 @@ impl InFlight {
         diagnostics: bool,
         live_timing: bool,
     ) -> bool {
-        if let Some((packet, tracks)) = self.packets.pop_front() {
+        if let Some((packet, sources)) = self.packets.pop_front() {
             let timing = self.phases.is_some().then_some(&mut self.timing);
-            match sender.send_timed(output, &packet, timing) {
+            let mut named = |index: usize| sources.get(index).copied();
+            match sender.send_from(output, &packet, MessageKind::Parameter, timing, &mut named) {
                 Ok(bytes) if bytes > 0 => {
                     counts.packets += 1;
-                    counts.messages += tracks.len() as u64;
+                    counts.messages += sources.len() as u64;
                     counts.bytes += bytes as u64;
-                    self.messages += tracks.len();
-                    for track in tracks {
-                        activity.record(output.id, Some(track), self.entry);
+                    self.messages += sources.len();
+                    for source in &sources {
+                        activity.record(output.id, source.track(), self.entry);
                     }
                 }
                 Ok(_) => {}
@@ -202,7 +205,8 @@ fn pack(
 }
 
 /// Send messages as plain datagrams, or packed into bundles under the MTU rule, counting what
-/// left. `sent` gets the index of each message whose datagram the sender accepted (an inactive
+/// left. `sources` names what sent each message, where known (the tap's copies carry it).
+/// `sent` gets the index of each message whose datagram the sender accepted (an inactive
 /// output's zero-byte send included) and the instant just before that datagram's send call;
 /// a failed send reports its error instead.
 #[allow(clippy::too_many_arguments)]
@@ -212,6 +216,7 @@ pub(super) fn transmit(
     tx: &mut EventSink,
     counts: &mut Counts,
     messages: Vec<OscMessage>,
+    sources: &[Option<Source>],
     bundle: bool,
     mut timing: Option<&mut SendTiming>,
     mut sent: impl FnMut(usize, Instant),
@@ -229,7 +234,15 @@ pub(super) fn transmit(
             OscPacket::Message(_) => 1,
         };
         let before = Instant::now();
-        match sender.send_timed(output, &packet, timing.as_deref_mut()) {
+        let first = index;
+        let mut named = |n: usize| sources.get(first + n).copied().flatten();
+        match sender.send_from(
+            output,
+            &packet,
+            MessageKind::Event,
+            timing.as_deref_mut(),
+            &mut named,
+        ) {
             Ok(bytes) => {
                 if bytes > 0 {
                     counts.packets += 1;

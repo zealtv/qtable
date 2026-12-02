@@ -58,10 +58,10 @@ fn project(port: u16, bundle: bool) -> Project {
         project.tracks.push(track);
     }
     for i in 0..4 {
-        let mut track = Track::new(TrackId(10 + i), "parameter", 1);
+        let mut track = Track::new(TrackId(10 + i), "parameter", 1).with_probe();
         track.route = Route::single(A);
-        let output = &mut track.mixer_device.volume.output;
-        output.enabled = true;
+        track.set_probe_on(true);
+        let output = &mut track.probe_mut().level_output;
         output.address = format!("/parameter/{i}");
         output.send_mode = SendMode::EveryFrame;
         project.tracks.push(track);

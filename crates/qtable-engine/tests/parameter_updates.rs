@@ -17,9 +17,10 @@ fn repeated_parameter_updates_keep_cached_hits_once_and_in_order() {
             let receiver = TestReceiver::bind().unwrap();
             let mut project = fixture::project(receiver.addr().port(), &[delay]);
             project.tempo = Tempo::new(120.0).unwrap();
+            project.tracks[0] = project.tracks[0].clone().with_probe();
             project.tracks[0].slots[0].clip.as_mut().unwrap().looping = false;
             project.outputs[0].output.as_mut().unwrap().stage.bundle = bundle;
-            let field = ArgumentRef::volume().on(TrackId(1));
+            let field = FieldRef::probe_level(TrackId(1));
             let mut engine = Engine::new(project).unwrap();
             engine
                 .execute(Command::LaunchClip {

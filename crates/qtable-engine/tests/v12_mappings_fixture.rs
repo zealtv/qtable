@@ -38,6 +38,32 @@ fn saved(name: &str) -> String {
     first
 }
 
+/// The fixture's text without the mapping rows that drove Mixer Volume, which format 15 removed.
+/// A row is the block from a line `            (` to the next `            ),`; every other byte stays.
+fn without_volume_rows(text: &str) -> String {
+    let mut kept = String::new();
+    let mut row = String::new();
+    let mut inside = false;
+    for line in text.split_inclusive('\n') {
+        if !inside && line == "            (\n" {
+            inside = true;
+        }
+        if inside {
+            row.push_str(line);
+            if line == "            ),\n" {
+                if !row.contains("device: Mixer,") {
+                    kept.push_str(&row);
+                }
+                row.clear();
+                inside = false;
+            }
+        } else {
+            kept.push_str(line);
+        }
+    }
+    kept
+}
+
 const HEADER_11: &str = "#![enable(implicit_some)]\n(\n    version: 11,\n";
 const HEADER_12: &str = "#![enable(implicit_some)]\n(\n    version: 12,\n";
 
@@ -54,7 +80,8 @@ fn the_v11_fixture_was_written_by_the_format_11_writer_and_holds_no_format_12_sp
 fn v11_mappings_load_as_before_with_standard_sensitivity_and_no_gate_or_value_scaling() {
     let project = file::load(fixtures().join("v11-mappings.ron")).unwrap();
     project.validate().unwrap();
-    assert_eq!(project.mappings.len(), 18);
+    // Three of the 18 rows the file holds drove Mixer Volume and load dropped.
+    assert_eq!(project.mappings.len(), 15);
     for row in &project.mappings {
         assert_eq!(row.sensitivity, 1.0, "{row:?}");
         assert_ne!(row.mode, SourceMode::Gate, "{row:?}");
@@ -67,10 +94,11 @@ fn v11_mappings_load_as_before_with_standard_sensitivity_and_no_gate_or_value_sc
     // The shapes the file holds still read as they were saved.
     let count =
         |keep: &dyn Fn(&RemoteMapping) -> bool| project.mappings.iter().filter(|r| keep(r)).count();
-    assert_eq!(count(&|r| r.takeover == Takeover::PickUp), 3);
+    assert_eq!(count(&|r| r.takeover == Takeover::PickUp), 2);
     assert_eq!(count(&|r| matches!(r.mode, SourceMode::Relative(_))), 3);
-    assert_eq!(count(&|r| r.min > r.max), 1);
-    assert_eq!(count(&|r| r.min == r.max), 1);
+    // The file's one inverted row and its one single-value row drove Mixer Volume.
+    assert_eq!(count(&|r| r.min > r.max), 0);
+    assert_eq!(count(&|r| r.min == r.max), 0);
     assert_eq!(
         count(&|r| matches!(r.control, ControlRef::TrackActivator(_))),
         1
@@ -82,16 +110,12 @@ fn v11_mappings_load_as_before_with_standard_sensitivity_and_no_gate_or_value_sc
 
 #[test]
 fn a_v11_set_saved_by_the_current_writer_differs_from_its_v11_bytes_by_the_version_line_alone() {
-    let fixture = read("v11-mappings.ron");
-    assert_eq!(
-        saved("v11-mappings.ron"),
-        fixture.replacen("version: 11", "version: 12", 1)
-    );
+    // And without its three rows that drove Mixer Volume.
+    let fixture = without_volume_rows(&read("v11-mappings.ron"));
+    let expected = fixture.replacen("version: 11", "version: 15", 1);
+    assert_eq!(saved("v11-mappings.ron"), expected);
     // Its golden is the same bytes: the format-11 writer's, with the new version line.
-    assert_eq!(
-        golden("engine-v11-mappings.ron"),
-        fixture.replacen("version: 11", "version: 12", 1)
-    );
+    assert_eq!(golden("engine-v11-mappings.ron"), expected);
 }
 
 #[test]
@@ -122,8 +146,9 @@ fn the_v12_fixture_holds_each_spelling_the_format_adds() {
 fn the_v12_fixture_loads_and_its_rows_read_as_written() {
     let project = file::load(fixtures().join("v12-mappings.ron")).unwrap();
     project.validate().unwrap();
-    let rows = &project.mappings[18..];
-    assert_eq!(rows.len(), 11);
+    // The format-11 rows come first (15 of them: three drove Mixer Volume and load dropped).
+    let rows = &project.mappings[15..];
+    assert_eq!(rows.len(), 10);
     let gates: Vec<_> = rows.iter().filter(|r| r.mode == SourceMode::Gate).collect();
     assert_eq!(gates.len(), 3);
     assert!(
@@ -141,11 +166,13 @@ fn the_v12_fixture_loads_and_its_rows_read_as_written() {
         .iter()
         .filter(|r| r.takeover == Takeover::ValueScaling)
         .collect();
-    assert_eq!(scaling.len(), 2);
+    // Of the file's two Value Scaling rows, the pitch bend one drove Mixer Volume and loads
+    // dropped; the CC one stays.
+    assert_eq!(scaling.len(), 1);
     assert!(scaling.iter().any(|r| matches!(
         r.source,
         Source::Midi(MidiSource {
-            message: MidiMessage::PitchBend,
+            message: MidiMessage::Cc(12),
             ..
         })
     )));
@@ -175,8 +202,11 @@ fn the_v12_fixture_loads_and_its_rows_read_as_written() {
 }
 
 #[test]
-fn the_v12_fixture_saves_its_own_bytes_and_a_second_save_repeats_them() {
-    let fixture = read("v12-mappings.ron");
+fn the_v12_fixture_saves_its_own_bytes_with_a_new_version_line_and_a_second_save_repeats_them() {
+    // Formats 13 and 14 add only the Monitor device kind and its stored Pause, which this fixture holds none of.
+    // Four of its rows drove Mixer Volume, which format 15 removed.
+    let fixture =
+        without_volume_rows(&read("v12-mappings.ron")).replacen("version: 12", "version: 15", 1);
     assert_eq!(saved("v12-mappings.ron"), fixture);
     assert_eq!(golden("engine-v12-mappings.ron"), fixture);
 }
@@ -229,12 +259,12 @@ fn this_build_refuses_a_version_it_does_not_know_with_its_own_number() {
     let path = temp("future");
     std::fs::write(
         &path,
-        read("v12-mappings.ron").replacen("version: 12", "version: 13", 1),
+        read("v12-mappings.ron").replacen("version: 12", "version: 16", 1),
     )
     .unwrap();
     let message = file::load(&path).unwrap_err().to_string();
     assert!(
-        message.contains("unsupported project format version 13; this build supports version 12"),
+        message.contains("unsupported project format version 16; this build supports version 15"),
         "{message}"
     );
     std::fs::remove_file(path).unwrap();

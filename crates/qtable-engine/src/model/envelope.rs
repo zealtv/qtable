@@ -9,22 +9,6 @@ pub struct ArgumentRef {
     pub field: FieldKey,
 }
 impl ArgumentRef {
-    /// Mixer Volume's one argument.
-    pub fn volume() -> Self {
-        Self {
-            device: DeviceRef::Mixer,
-            parameter: ParameterKey(VOLUME_PARAMETER.into()),
-            field: FieldKey(VOLUME_FIELD.into()),
-        }
-    }
-
-    /// Whether this is Mixer Volume's argument.
-    pub fn is_volume(&self) -> bool {
-        self.device == DeviceRef::Mixer
-            && self.parameter.0 == VOLUME_PARAMETER
-            && self.field.0 == VOLUME_FIELD
-    }
-
     pub fn on(&self, track: TrackId) -> FieldRef {
         FieldRef {
             parameter: ParameterRef {
@@ -210,30 +194,6 @@ impl Track {
                 (clips + 1, points + e.points.len())
             })
     }
-
-    pub fn argument_axis(&self, target: &ArgumentRef) -> Option<Axis> {
-        match target.device {
-            DeviceRef::Mixer if target.is_volume() => Some(Axis::Continuous),
-            DeviceRef::Chain(_) => Some(self.argument(target)?.2.axis()),
-            _ => None,
-        }
-    }
-
-    pub fn argument_spec(&self, target: &ArgumentRef) -> Option<ParameterSpec> {
-        match target.device {
-            DeviceRef::Mixer if target.is_volume() => Some(VOLUME.clone()),
-            DeviceRef::Chain(_) => {
-                let (_, parameter, _) = self.argument(target)?;
-                parameter.field_spec(
-                    parameter
-                        .fields
-                        .iter()
-                        .position(|f| f.key == target.field)?,
-                )
-            }
-            _ => None,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -270,7 +230,7 @@ mod tests {
     fn envelope(points: &[(u64, f64, f32)]) -> AutomationEnvelope {
         AutomationEnvelope {
             region: None,
-            target: ArgumentRef::volume(),
+            target: ArgumentRef::probe_level(TrackId(1)),
             points: points
                 .iter()
                 .map(|&(t, value, curve)| Breakpoint {

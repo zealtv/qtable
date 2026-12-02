@@ -33,29 +33,6 @@ fn framed<'a>(
         .into()
 }
 
-pub(super) fn panel<'a>(
-    app: &App,
-    name: &'a str,
-    width: f32,
-    body: Element<'a, Message>,
-) -> Element<'a, Message> {
-    let theme = app.theme;
-    let title = container(
-        text(name)
-            .size(detail::TEXT_SIZE)
-            .color(theme.control_foreground),
-    )
-    .padding([2.0, detail::DEVICE_TITLE_INSET])
-    .height(detail::DEVICE_TITLE_HEIGHT)
-    .width(Length::Fill)
-    .style(move |_| container::Style {
-        background: Some(theme.device_title_background.into()),
-        border: crate::control::device_layout::strip_border(theme.corner_device),
-        ..Default::default()
-    });
-    framed(app, width, title.into(), body)
-}
-
 pub(super) fn device<'a>(app: &'a App, device: &'a Device, location: View) -> Element<'a, Message> {
     let id = device.id;
     let name: Element<'a, Message> = if app.device_chain.renaming == Some(id) {
@@ -268,19 +245,6 @@ mod tests {
         for x in [6, 128] {
             check(&image, x, 42, theme.device_title_background);
             check(&image, x, 59, theme.detail_view_background);
-        }
-        let track = app.project().track(track).unwrap();
-        let image = pixels(panel(
-            &app,
-            "Mixer",
-            crate::mixer_device::width(track),
-            crate::mixer_device::view(&app, track, View::Track),
-        ));
-        check(&image, 80, 2, theme.device_title_background);
-        check(&image, 2, 100, theme.detail_view_background);
-        for x in [6, 356] {
-            check(&image, x, 26, theme.device_title_background);
-            check(&image, x, 44, theme.detail_view_background);
         }
     }
 }

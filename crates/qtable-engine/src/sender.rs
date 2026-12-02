@@ -7,8 +7,11 @@ use std::time::{Duration, Instant};
 
 use rosc::{OscMessage, OscPacket, OscType};
 
+use crate::meter::MeterTap;
 pub use crate::model::resolve_address;
 use crate::model::{Event, OscArgument, Track, TrackId};
+use crate::sent::{MessageKind, SentTap};
+use crate::source::Source;
 
 /// Build one immediate OSC message; timing belongs to the scheduler.
 pub fn event_packet(event: &Event, resolved_address: &str) -> OscPacket {
@@ -44,6 +47,10 @@ struct ResolvedEndpoint {
 pub struct OscSender {
     socket: UdpSocket,
     outputs: HashMap<TrackId, ResolvedEndpoint>,
+    /// Where a copy of each sent message goes for readers, once the scheduler gives it one.
+    tap: Option<SentTap>,
+    /// The meters' summary of each message sent; always on.
+    meter: Option<MeterTap>,
 }
 
 impl OscSender {
@@ -63,7 +70,41 @@ impl OscSender {
         Ok(Self {
             socket,
             outputs: HashMap::new(),
+            tap: None,
+            meter: None,
         })
+    }
+
+    /// Copy each message sent from now on to `tap`, while it is switched on.
+    pub(crate) fn set_tap(&mut self, tap: SentTap) {
+        self.tap = Some(tap);
+    }
+
+    /// Summarise each message sent from now on for the meters, on every send.
+    pub(crate) fn set_meter(&mut self, meter: MeterTap) {
+        self.meter = Some(meter);
+    }
+
+    /// Hand the meters' readers what was summarised since the last publish (see `crate::meter`).
+    /// `send_due`: a send falls due within a millisecond, so the copy waits if it can.
+    pub(crate) fn publish_meter(&mut self, now: Instant, send_due: bool) {
+        if let Some(meter) = &mut self.meter {
+            meter.publish(now, send_due);
+        }
+    }
+
+    /// Tell the meters `count` sends of `track` to `output` were dropped as too late.
+    pub(crate) fn record_dropped(&mut self, output: TrackId, track: Option<TrackId>, count: u64) {
+        if let Some(meter) = &mut self.meter {
+            meter.record_dropped(output, track, count);
+        }
+    }
+
+    /// Whether a copy of what is sent would be taken now.
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn tapped(&self) -> bool {
+        self.tap.as_ref().is_some_and(SentTap::is_on)
     }
 
     /// Resolve and cache an output's endpoint, blocking on DNS if needed.
@@ -155,6 +196,22 @@ impl OscSender {
         packet: &OscPacket,
         timing: Option<&mut SendTiming>,
     ) -> io::Result<usize> {
+        self.send_from(output, packet, MessageKind::Event, timing, &mut |_| None)
+    }
+
+    /// `send_timed`, also naming the source behind each message for the tap and the meters, and
+    /// the `kind` the send site gives every message of the packet (a frame's are parameters, a
+    /// clip hit's events). `source_of(n)` is asked about the packet's n-th message (bundles
+    /// unpacked in order), only after the packet has gone; a message it names none for is
+    /// the Output's own.
+    pub(crate) fn send_from(
+        &mut self,
+        output: &Track,
+        packet: &OscPacket,
+        kind: MessageKind,
+        timing: Option<&mut SendTiming>,
+        source_of: &mut dyn FnMut(usize) -> Option<Source>,
+    ) -> io::Result<usize> {
         if !output.mixer.active {
             return Ok(0);
         }
@@ -170,6 +227,19 @@ impl OscSender {
             timing.encode += encoded - began;
             timing.socket += encoded.elapsed();
             timing.packets += 1;
+        }
+        // The packet has left: what readers want of it costs the next send, never this one.
+        if sent.is_ok() {
+            match (&self.tap, &mut self.meter) {
+                (Some(tap), Some(meter)) if tap.is_on() => {
+                    tap.record(output.id, kind, packet, source_of);
+                    // The tap asked each message's track once; the meter asks again.
+                    meter.record(output.id, kind, packet, source_of);
+                }
+                (Some(tap), None) if tap.is_on() => tap.record(output.id, kind, packet, source_of),
+                (_, Some(meter)) => meter.record(output.id, kind, packet, source_of),
+                _ => {}
+            }
         }
         sent
     }

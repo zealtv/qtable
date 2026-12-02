@@ -69,7 +69,7 @@ fn saving_writes_the_current_version_and_reloads_to_the_same_project() {
     let path = std::env::temp_dir().join(format!("qtable-v2-groups-{}.ron", std::process::id()));
     file::save(&path, &p).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.contains("version: 12") && !text.contains("groups:"));
+    assert!(text.contains("version: 15") && !text.contains("groups:"));
     assert_eq!(file::load(&path).unwrap(), p);
     std::fs::remove_file(path).unwrap();
 }

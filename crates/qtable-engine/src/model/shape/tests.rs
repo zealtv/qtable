@@ -12,7 +12,7 @@ fn points(shape: Shape, span: u64) -> Vec<Breakpoint> {
 fn envelope(points: Vec<Breakpoint>) -> AutomationEnvelope {
     AutomationEnvelope {
         region: None,
-        target: ArgumentRef::volume(),
+        target: ArgumentRef::probe_level(crate::model::TrackId(1)),
         points,
     }
 }

@@ -7,21 +7,21 @@ use qtable_engine::{
 };
 use std::time::Instant;
 
-fn volume(track: u64) -> ParameterRef {
-    ParameterRef::volume(TrackId(track))
+fn level(track: u64) -> ParameterRef {
+    ParameterRef::probe_level(TrackId(track))
 }
 fn field(track: u64) -> FieldRef {
     FieldRef {
-        parameter: volume(track),
+        parameter: level(track),
         field: FieldKey("value".into()),
     }
 }
 
 fn engine() -> Engine {
     let tracks = vec![
-        Track::new(TrackId(1), "One", 1),
-        Track::new(TrackId(2), "Two", 1),
-        Track::new(TrackId(3), "Three", 1),
+        Track::new(TrackId(1), "One", 1).with_probe(),
+        Track::new(TrackId(2), "Two", 1).with_probe(),
+        Track::new(TrackId(3), "Three", 1).with_probe(),
     ];
     Engine::new(Project {
         tempo: Tempo::new(120.0).unwrap(),
@@ -54,7 +54,7 @@ fn set(engine: &mut Engine, track: u64, value: f64, gesture: Option<Gesture>) {
     run(
         engine,
         Command::Edit(ProjectEdit::SetParameter {
-            target: volume(track),
+            target: level(track),
             values: vec![(FieldKey("value".into()), value)],
         }),
         gesture,

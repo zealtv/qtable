@@ -43,7 +43,7 @@ fn v1_shared_destination_targets_and_group_routes_migrate_and_round_trip() {
     p.tracks[1].route = Route::Outputs(vec![media, lights]);
     file::save(&path, &p).unwrap();
     let saved = fs::read_to_string(&path).unwrap();
-    assert!(saved.contains("version: 12"));
+    assert!(saved.contains("version: 15"));
     assert!(!saved.contains("destinations:"));
     assert!(!saved.contains("targets:"));
     assert_eq!(file::load(&path).unwrap(), p);

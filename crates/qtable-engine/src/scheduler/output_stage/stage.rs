@@ -15,6 +15,7 @@ use crate::scheduler::SchedulerEvent;
 use crate::scheduler::events::EventSink;
 use crate::scheduler::marks;
 use crate::sender::OscSender;
+use crate::source::Source;
 
 /// Round-robin keep-alive: over each interval every slot is offered once, a few per frame.
 struct Refresh {
@@ -51,6 +52,8 @@ pub(super) struct Stage {
     refresh: Option<Refresh>,
     /// Clip events due at `held_at`, waiting to leave as one bundle.
     pub(super) held: Vec<OscMessage>,
+    /// The source behind each held message, in step with `held`.
+    pub(super) held_sources: Vec<Option<Source>>,
     pub(super) held_at: Option<Instant>,
     /// Diagnostics: the latest exact jump's slot lookup, until its send reports it.
     pub(super) jump_timing: Option<(Instant, Instant)>,
@@ -91,6 +94,7 @@ impl Stage {
             bundle: false,
             refresh: None,
             held: Vec::new(),
+            held_sources: Vec::new(),
             held_at: None,
             jump_timing: None,
             in_flight: VecDeque::new(),
@@ -261,6 +265,7 @@ impl Stage {
         diagnostics: bool,
     ) {
         let messages = std::mem::take(&mut self.held);
+        let mut sources = std::mem::take(&mut self.held_sources);
         let held_at = self.held_at.take();
         let mut departures = Vec::new();
         marks::mark("flush.begin");
@@ -270,6 +275,7 @@ impl Stage {
             tx,
             &mut self.counts,
             messages,
+            &sources,
             true,
             None,
             |_, before| {
@@ -279,6 +285,9 @@ impl Stage {
             },
         );
         marks::mark("flush.end");
+        // Keep the list's room, so holding events allocates nothing once it has grown.
+        sources.clear();
+        self.held_sources = sources;
         if let Some(due) = held_at {
             for before in departures {
                 tx.send(SchedulerEvent::Sent {
@@ -320,7 +329,7 @@ impl Stage {
                 false
             }
         });
-        // Start sends still win ties with clip events, so a volume precedes its launch.
+        // Start sends still win ties with clip events, so a parameter value precedes its launch.
         if frame_due.is_none() && !self.start_due.is_some_and(|due| due <= out.now) {
             return false;
         }
@@ -442,13 +451,13 @@ impl Stage {
             .into_iter()
             .chain(selection.chosen.iter().map(|&i| values[i].clone()))
             .collect();
-        let mut tracks = Vec::with_capacity(sending.len());
+        let mut sources = Vec::with_capacity(sending.len());
         let mut messages = Vec::with_capacity(sending.len());
         for (index, value) in sending {
             let (target, slot) = &mut self.slots[index];
             slot.sent_at(value.clone(), at);
             self.deferred_slots.remove(target);
-            tracks.push(target.track);
+            sources.push(slot.source.unwrap_or(Source::Output(out.output.id)));
             messages.push(OscMessage {
                 addr: slot.address.clone(),
                 args: value.arguments(),
@@ -472,7 +481,7 @@ impl Stage {
             &mut self.counts,
             messages,
             self.bundle,
-            &tracks,
+            &sources,
             phases,
         ) {
             self.in_flight.push_back(frame);

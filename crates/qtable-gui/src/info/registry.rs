@@ -35,6 +35,10 @@ entries! {
     TargetAddParameter: "Add Parameter", "Add a parameter: one OSC message with held arguments. Define it here and edit its values on the generated face. It starts with one Float argument from 0 to 1.";
     TargetDeleteEntry: "Delete Entry", "Delete the selected event or parameter. An event takes the lanes and hits that play it with it.";
     TargetEvent: "Event", "Click the title, while the Target is expanded, to select this event for editing. Delete removes it with the lanes and hits that play it. Up and Down move the selection.";
+    MonitorView: "Monitor View", "Table shows one row per address with its last arguments, rate, count and age. Log lists the newest messages first, with the time each left.";
+    MonitorFilter: "Monitor Filter", "Show only addresses that contain this text. Empty shows every address. The filter is stored with the Monitor.";
+    MonitorPause: "Monitor Pause", "Freeze this Monitor's view. Messages keep arriving and the other Monitors keep moving; unpause to catch up.";
+    MonitorClear: "Monitor Clear", "Hide what this Monitor has shown so far. Other Monitors, and what is sent, stay as they are.";
     TargetFold: "Target View", "Open the editor beside the controls (expanded), or close it and keep only the controls (collapsed).";
     TargetValue: "Argument Value", "Drag to change this argument, or type a number and press Return for exact entry. Escape cancels. Parameters send the whole message; event controls edit defaults for new hits and triggers.";
     TargetFire: "Trigger Event", "Sends once now, as a clip hit would.";
@@ -70,10 +74,6 @@ entries! {
     DuplicateDevice: "Duplicate Devices", "Duplicate selected devices after the last selected device, with fresh ids and the same definitions.";
     DeleteDevice: "Delete Devices", "Remove selected devices and the clip lanes and hits that play their events.";
 
-    MappingInput: "Mapping Input Range", "Set ordered input endpoints. Values outside the range clamp to an endpoint. Descending endpoints reverse the input direction.";
-    MappingOutput: "Mapping Output Range", "Set ordered output endpoints before bias. Descending endpoints reverse the output direction; equal endpoints produce a constant value.";
-    MappingExponent: "Mapping Exponent", "Set a positive scaling exponent. 1 is linear; values above 1 bend toward the start, and values below 1 bend toward the end.";
-    MappingBias: "Mapping Bias", "Add this offset after scaling, in output units. Both output endpoints shift by this amount.";
     SceneLaunchSection: "Scene Launch", "Show or hide this scene's follow actions. Choose actions and chances, then set the time in bars.beats.sixteenths.";
     DetailOutputSection: "Output", "Show or hide the selected output's destination.";
     DetailLaunchSection: "Launch", "Show or hide Main's launch quantisation and global follow-action switch.";
@@ -92,13 +92,16 @@ entries! {
     InfoView: "Info View", "Point to a control to see what it does. Press ? to show or hide this view.";
     Browser: "Browser", "Show or hide the Browser with Command-Option-B. Option-5 makes it the active region.";
     Detail: "Detail View", "Follow the selected clip, scene, track or output. Show or hide these controls with Command-Option-L. Option-3 makes it the active region.";
+    ClipThumbnail: "Clip View", "Show the selected clip, or scene, in the Detail View, and open it if closed. Orange while showing. Switching keeps the selection, so the devices are one click away.";
+    DeviceThumbnail: "Device View", "Show the selected track's devices in the Detail View, and open it if closed. Orange while showing. One block per device, as wide in proportion as the real one.";
     OutputArea: "Outputs", "The columns right of the tracks are the set's outputs, like Live's return tracks. Show or hide them with Command-Option-R; insert one with Command-Option-T or a right-click.";
     OutputBand: "Output", "Route toggles on tracks and groups (a multi-select above four outputs); the destination on output tracks and Main. Check or uncheck this row with Command-Option-I or the mixer menu.";
     MixerBand: "Mixer", "Each column's Activator, Solo and activity meter. Check or uncheck this row in the mixer menu.";
     PathBand: "Path", "Each column's Path, edited in place. Check or uncheck this row in the mixer menu.";
+    TrackDelayBand: "Track Delay", "Each column's delay in milliseconds, early when negative. An output's shifts its receiver. Check or uncheck this row in the mixer menu.";
     ThroughputBand: "Throughput", "Destination load meters and messages per second. Check or uncheck this row in the mixer menu.";
     StripSwitch: "Mixer Sections", "Shows or hides every checked strip row at once (Command-Option-M). The arrow beside it opens the menu of rows.";
-    SectionsMenuArrow: "Mixer Sections Menu", "Choose which strip rows the mixer switch shows: Output, Path, Mixer and Throughput, and the Outputs columns.";
+    SectionsMenuArrow: "Mixer Sections Menu", "Choose which strip rows the mixer switch shows: Output, Path, Mixer, Track Delay and Throughput, and the Outputs columns.";
     RouteMenu: "Route List", "Open the list to tick the destinations this track sends to: Main and outputs combine, Group follows the group.";
     OutputTitle: "Output", "The output's name, in its colour. Click to select it; right-click for its track menu.";
     OutputName: "Output Name", "Rename this output. Right-click its column, choose Rename or press ⌘R, then Return to apply.";
@@ -106,9 +109,7 @@ entries! {
     DeleteOutput: "Delete Output", "Remove this output from the set and from track and group routes. Delete or Backspace deletes selected headers.";
     OutputEnable: "Output On", "When lit, this output sends. Its letter follows its position among outputs. Switch it off to silence this receiver while tracks keep playing.";
     OutputSolo: "Output Solo", "Solo tracks routed to this output, keeping their enabled routes audible. Cmd-click adds or removes a solo. Muted tracks stay silent.";
-    OutputLatency: "Output Latency", "Shift every send to this output by this many milliseconds, added to the track's delay. Press Return to apply.";
-    OutputActivity: "Output Activity", "The MIDI-style orange dots light on OSC sends and fade over about a third of a second.";
-    TrackActivity: "Track Activity", "Lights orange on OSC sends and fades over about a third of a second. A muted or soloed-out track stays dark while its clips play on.";
+    OutputLatency: "Track Delay", "Shift every send to this output in milliseconds, early when negative. On an output it is that receiver's latency, added to each track's delay.";
     TrackActivator: "Track Activator", "Switch the track off to mute it: its clips keep playing but send no OSC. The number is the track's position; F1 to F8 toggle the first eight.";
     TrackSolo: "Solo", "Solo this track: every other track stops sending. Command-click adds or removes a track; S solos the selected tracks. Unsolo brings back earlier states.";
     GroupActivator: "Group Activator", "Switch the group off to mute all its tracks. Their own Activators are kept for when the group is switched back on.";
@@ -121,6 +122,8 @@ entries! {
     Settings: "Settings", "Open the Settings pane: settings kept for this computer, in tabs. Click again to close it.";
     SettingsClose: "Close Settings", "Close the Settings pane. A click outside it closes it too.";
     SettingsMidi: "MIDI Settings", "MIDI input ports on this computer. Switch Remote on for a port to let its controller drive qtable.";
+    SettingsDisplay: "Display Settings", "How qtable looks on this computer. Kept with this computer's settings, not in any project.";
+    SettingsMeter: "Meter", "What every strip's OSC meter draws, for all tracks at once. Kept on this computer, not in the project, so changing it never marks the project as changed.";
     MidiInIndicator: "MIDI In", "Flashes when MIDI arrives from a port with Remote on. Switch ports in Settings, MIDI.";
     MainTrack: "Main Track", "Select Main to view its output, mixer, launch quantisation and global follow actions. Scene cells select their scene; clicking the title keeps a ghost scene cell.";
     Tempo: "Tempo", "Set the transport speed in beats per minute. Press Return to apply.";
@@ -177,12 +180,7 @@ entries! {
     OutputHost: "Output Host", "Enter the receiver's IP address or host name.";
     OutputPort: "Output Port", "Enter the UDP port on which the receiver listens.";
     OutputMode: "UDP Mode", "Choose Unicast for one receiver, or Broadcast for receivers on the local network.";
-    DetailMixerSection: "Mixer", "Set normalized volume and its independent OSC controller. Clip OSC arguments remain unchanged.";
-    Volume: "Volume", "Normalized volume, from 0 at the bottom to 1 at the top. The slot lights on OSC sends; it is an activity display, not audio level.";
-    MixerVolume: "Value", "Normalized 0 to 1. Mapping sets the outgoing range. Source Activator and Solo do not gate this controller.";
-    MixerVolumeOutput: "Enable", "Enable volume OSC using the path and mapping below. Sends on live edits and transport start; destination Activator gates sending. Off dims and disables its controls.";
-    MixerVolumeSend: "Send Mode", "Send Mode: Continuous sends changes on output frames; On Release commits at drag release. Every Frame repeats while playing. Stopped edits send once. Changing mode sends nothing.";
-    MixerThreshold: "Threshold", "Minimum change in the mapped OSC value. A smaller change sends after one quiet frame. Every Frame ignores Threshold and keeps its value.";
+    StripMeter: "Meter", "OSC sends, not audio; Settings, Display picks how it draws. Grey: sends nowhere. Dark: off. Yellow: over budget. Red-orange: dropped; click to clear.";
     DetailThroughputSection: "Throughput", "Show or hide this receiver's counts over the preceding second.";
     OutputLoad: "Load", "Load: messages per second sent to this receiver; orange while changes wait for room in the Budget. With Budget off, the bar compares with the busiest receiver in the set.";
     ThroughputMessages: "Messages/s", "OSC messages sent to this receiver in the preceding second, including clip events and parameter values.";
@@ -197,7 +195,6 @@ entries! {
     OutputBudget: "Budget", "Messages per second, clip events included. Changes take priority over repeats; events are never held back. Off keeps the typed value.";
     OutputRefresh: "Refresh", "Keep-alive interval in seconds. Resends enabled parameters across frames, while playing or stopped. Off keeps the typed value.";
     OutputBundle: "Bundle", "Pack each frame into immediate OSC bundles, up to 1472 bytes per datagram. Enable only for receivers that accept bundles.";
-    VolumePath: "Path", "The Volume slider's path. Its parent is mid-grey; older ancestors are dim. A missing leading slash is added.";
     Path: "Path", "The path this column adds to its events. Its closest parent is mid-grey; older ancestors are dim. A missing leading slash is added.";
     TrackRoute: "Track Route", "The track's resolved route. Change it with the colour-matched toggles in the I/O band.";
     TrackDelay: "Track Delay", "Shift this track's OSC sends in milliseconds. Negative values send early; positive values send late.";
@@ -238,7 +235,7 @@ entries! {
     ClearEnvelope: "Clear Envelope", "Remove this argument's envelope from the clip, so it stops automating. Unavailable while the clip has none.";
     InsertShape: "Insert Shape", "Fill the selected range, or one grid step from here, with this shape; it joins the envelope at both ends. Ramp In and Ramp Out meet the level after or before.";
     SimplifyEnvelope: "Simplify Envelope", "Remove points a straight line does without, inside the selected range or across the whole envelope. Unavailable below three points.";
-    GoToDevice: "Go to Device", "Select the Target device on this track that defines the event or parameter, and show its definition in the Track tab. For Volume, show the Mixer.";
+    GoToDevice: "Go to Device", "Select the Target device on this track that defines the event or parameter, and show its definition in the Track tab.";
     EventTimeline: "Lanes", "Click places the paste marker. Hits: double-click adds, drag moves, Alt-drag copies. Points: a click on a line adds, on a point selects, again deletes; drag moves. Alt bends, ⌘ leaves the grid.";
     RulerZoom: "Time Ruler", "Drag down to zoom in around the pointer, up to zoom out; drag sideways to scroll. Double-click zooms to the selection, then the whole clip. ⌘-scroll zooms; scroll sideways to move.";
     EventGrid: "Event Grid", "Choose the time grid for adding and dragging events. T means triplets; Off allows individual ticks.";

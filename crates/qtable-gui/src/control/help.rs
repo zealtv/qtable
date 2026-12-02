@@ -68,7 +68,7 @@ pub(crate) trait Help<'a, M: 'a>: Into<Element<'a, M>> + Sized {
         widget(self, id, on_hover)
     }
 
-    /// Like `info`, for a control standing for a track, a Volume Path or a lane.
+    /// Like `info`, for a control standing for a track, a path or a lane.
     fn info_about<H: HelpId>(
         self,
         id: H,

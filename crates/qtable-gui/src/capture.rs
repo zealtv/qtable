@@ -10,7 +10,6 @@
 #![cfg_attr(not(any(test, feature = "dev-hooks")), allow(dead_code))]
 
 #[cfg(any(test, feature = "dev-hooks"))]
-use crate::drafts::MixerField;
 #[cfg(any(test, feature = "dev-hooks"))]
 use crate::*;
 
@@ -110,6 +109,8 @@ pub(crate) fn window_size() -> Option<iced::Size> {
 pub(crate) fn fixture_project() -> Option<qtable_engine::model::Project> {
     if var("QTABLE_CAPTURE_CLIP").as_deref() == Some("route-dropdown") {
         Some(output_band::capture_project())
+    } else if mixer_band::capture_wants_states_fixture() {
+        Some(mixer_band::states_fixture())
     } else if track_clipboard::capture_wants_fixture() {
         Some(track_clipboard::capture_project())
     } else {
@@ -126,7 +127,11 @@ pub(crate) fn fixture_project() -> Option<qtable_engine::model::Project> {
 #[cfg(any(test, feature = "dev-hooks"))]
 pub(crate) fn on_tick(app: &mut crate::app::App) {
     throughput::capture(app);
+    mixer_band::capture(app);
+    crate::meter_popup::capture::hold(app);
     device_chain::hold_drag(app);
+    device_chain::monitor_phase(app);
+    device_chain::reveal_phase(app);
     browser::hold_capture(app);
     inspector::event_editor::content::hold_marker_capture(app);
 }
@@ -148,9 +153,29 @@ pub(crate) fn apply(
     mut app: crate::app::App,
 ) -> (crate::app::App, iced::Task<crate::messages::Message>) {
     let mut capture_task = iced::Task::none();
-    if std::env::var_os("QTABLE_CAPTURE_SETTINGS").is_some() {
-        app.open_overlay(overlay::Overlay::Settings(settings_pane::Tab::Midi));
+    // `QTABLE_CAPTURE_SETTINGS=display` opens the Display tab; any other value, the MIDI tab.
+    if let Some(tab) = std::env::var_os("QTABLE_CAPTURE_SETTINGS") {
+        let tab = if tab == "display" {
+            settings_pane::Tab::Display
+        } else {
+            settings_pane::Tab::Midi
+        };
+        app.open_overlay(overlay::Overlay::Settings(tab));
     }
+    // `QTABLE_CAPTURE_METER_BANDS=<scene>` draws Address bands on every meter (not saved).
+    if meter_bands::capture::scene().is_some() {
+        app.remote
+            .hold_meter(crate::meter_setting::MeterChoice::AddressBands);
+        settings_pane::apply_meter(&app);
+    }
+    // `QTABLE_CAPTURE_METER_RASTER=<scene>` draws Raster and scope on every meter (not saved).
+    if crate::meter_raster::capture::scene().is_some() {
+        app.remote
+            .hold_meter(crate::meter_setting::MeterChoice::RasterScope);
+        settings_pane::apply_meter(&app);
+    }
+    // `QTABLE_CAPTURE_METER_POPUP=<scene>` opens the meter popup on the first track (not saved).
+    crate::meter_popup::capture::apply(&mut app);
     if std::env::var_os("QTABLE_CAPTURE_HIT_ARGUMENTS").is_some() {
         app.dividers.capture_hit_arguments();
     }
@@ -322,6 +347,10 @@ pub(crate) fn apply(
             )),
         );
     }
+    // The status bar's view switch, after the selection hooks above have chosen what is selected.
+    if let Ok(scenario) = std::env::var("QTABLE_CAPTURE_DETAIL_VIEW") {
+        detail_switch::capture(&mut app, &scenario);
+    }
     // Exercise the ordinary cell-selection messages without desktop input.
     if let Ok(kind) = std::env::var("QTABLE_CAPTURE_COLUMN_CELL") {
         let row = 1;
@@ -428,60 +457,24 @@ pub(crate) fn apply(
         }
         capture_task = capture_task.chain(update(&mut app, message));
     }
-    // Capture-only: show the Info View on the Volume Path of the first track.
+    // Capture-only: show the Info View on the Path of the first track.
     let info_track = app.project().clip_tracks().next().map(|t| t.id);
-    if std::env::var("QTABLE_CAPTURE_INFO").as_deref() == Ok("volume-path")
+    if std::env::var("QTABLE_CAPTURE_INFO").as_deref() == Ok("path")
         && let Some(track) = info_track
     {
-        app.info
-            .show(info::Id::VolumePath, info::Subject::Volume(track));
+        app.info.show(info::Id::Path, info::Subject::Path(track));
     }
     if std::env::var_os("QTABLE_CAPTURE_FOCUS_PATH").is_some()
         && let Some(track) = info_track
     {
         capture_task = capture_task.chain(iced::widget::operation::focus(
-            drafts::DraftKey::Mixer(track, MixerField::Address).input_id(),
+            drafts::DraftKey::Track(track, drafts::TrackField::Path).input_id(),
         ));
-    }
-    // Capture-only: focus Mixer controls without taking desktop input from the user.
-    if let Ok(face) = std::env::var("QTABLE_CAPTURE_FOCUS_VOLUME")
-        && let Some(track) = info_track
-    {
-        if !app
-            .project()
-            .track(track)
-            .unwrap()
-            .mixer_device
-            .volume
-            .output
-            .enabled
-        {
-            let _ = update(
-                &mut app,
-                Message::Edit(messages::EditMessage::MixerDevice(
-                    mixer_device::MixerMessage::Toggle(track),
-                )),
-            );
-        }
-        if face == "device" {
-            capture_task = capture_task.chain(iced::widget::operation::focus(
-                drafts::DraftKey::Mixer(track, MixerField::Volume).input_id(),
-            ));
-        } else if face == "strip" {
-            let _ = update(
-                &mut app,
-                Message::ControlFocused(drafts::ControlId::action(
-                    control_focus::View::Mixer,
-                    "volume",
-                    control_focus::ControlOwner::Track(track),
-                )),
-            );
-        }
     }
     if std::env::var_os("QTABLE_CAPTURE_PLAY").is_some() {
         let _ = update(&mut app, Message::Play);
     }
-    // Capture-only: play the mixed-lanes fixture's clip and drag its Mixer Volume, so
+    // Capture-only: play the mixed-lanes fixture's clip and change its Level by hand, so
     // the engine reports that argument overridden and its lane shows a grey dot.
     if std::env::var_os("QTABLE_CAPTURE_LANES").is_some()
         && let Some(selected) = lanes_clip
@@ -491,20 +484,34 @@ pub(crate) fn apply(
             &mut app,
             Message::Grid(grid::Action::LaunchClip(selected.track, selected.slot)),
         );
-        // The launch waits for its quantisation; once Volume follows its envelope,
+        // The launch waits for its quantisation; once Level follows its envelope,
         // change it by hand so that lane shows the overridden (grey) look.
-        let volume = mixer_device::volume_field(selected.track);
+        let device = app
+            .project()
+            .track(selected.track)
+            .and_then(|t| t.devices.first().map(|d| d.id));
+        let level = device.map(|device| qtable_engine::model::FieldRef {
+            parameter: qtable_engine::model::ParameterRef {
+                track: selected.track,
+                device: qtable_engine::model::DeviceRef::Chain(device),
+                key: qtable_engine::model::ParameterKey("level".into()),
+            },
+            field: qtable_engine::model::FieldKey("value".into()),
+        });
         for _ in 0..60 {
+            let Some(level) = &level else {
+                break;
+            };
             app.snapshot = app.engine.snapshot();
             if app.snapshot.automation.iter().any(|a| {
-                a.field == volume && a.state == qtable_engine::scheduler::AutomationState::Following
+                a.field == *level && a.state == qtable_engine::scheduler::AutomationState::Following
             }) {
                 edit_actions::execute(
                     &mut app,
                     qtable_engine::engine::Command::Edit(
                         qtable_engine::edit::ProjectEdit::SetParameter {
-                            target: volume.parameter.clone(),
-                            values: vec![(volume.field.clone(), 0.4)],
+                            target: level.parameter.clone(),
+                            values: vec![(level.field.clone(), 0.4)],
                         },
                     ),
                 );
@@ -542,6 +549,7 @@ pub(crate) fn apply(
         map_mode::capture(&mut app, &scenario);
     }
     throughput::capture(&mut app);
+    mixer_band::capture(&mut app);
     // Unattended musical-field captures use the ordinary focus operation.
     if let Ok(field) = std::env::var("QTABLE_CAPTURE_FOCUS_TIME") {
         let key = if field == "scene" {

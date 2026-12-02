@@ -19,7 +19,7 @@ pub enum SchedulerCommand {
     UpdateProject(Project),
     /// Engine-validated snapshot differing only in the named stored values. Structural,
     /// routing, definition and output-setting edits must use UpdateProject instead.
-    UpdateParameters(crate::engine::ValueEdit),
+    UpdateParameters(crate::ingress::ValueEdit),
     ReEnableAutomation(Option<crate::model::FieldRef>),
     /// From the resolver thread: an output's endpoint is now known.
     Resolved(crate::model::Track, SocketAddr),
@@ -160,6 +160,9 @@ pub struct SchedulerHandle {
     unresolved: crate::resolver::Status,
     activity: Arc<crate::activity::Activity>,
     throughput: Arc<output_stage::throughput::Published>,
+    sent: Mutex<crate::sent::SentLog>,
+    sent_switch: Arc<crate::sent::Switch>,
+    meter: crate::meter::MeterReader,
 }
 
 impl SchedulerHandle {
@@ -174,8 +177,40 @@ impl SchedulerHandle {
         self.throughput.read(now)
     }
 
-    pub fn activity_levels(&self, now: Instant) -> crate::activity::Levels {
-        self.activity.levels(now)
+    /// Switch the copy of each sent message on or off (see `crate::sent`). `Engine` does this
+    /// from its watchers; direct scheduler clients, such as a measurement harness, do it here.
+    pub fn tap_sent(&self, on: bool) {
+        self.sent_switch.set(on);
+    }
+
+    /// Move the queued copies into the log. `Engine::poll_events` does this; a direct client
+    /// calls it as often as it wants to read.
+    pub fn drain_sent(&self) {
+        self.sent.lock().unwrap_or_else(|e| e.into_inner()).drain();
+    }
+
+    /// Read the log of what was sent.
+    pub fn with_sent<R>(&self, read: impl FnOnce(&crate::sent::SentLog) -> R) -> R {
+        read(&self.sent.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// Choose what the meter feed gathers from now on (`crate::meter`).
+    pub fn set_meter_kind(&self, kind: crate::meter::MeterKind) {
+        self.meter.set_kind(kind);
+    }
+
+    pub fn meter_kind(&self) -> crate::meter::MeterKind {
+        self.meter.kind()
+    }
+
+    /// Keep an address table for these lanes under any kind (`crate::meter`, "Focus").
+    pub fn set_meter_focus(&self, focus: crate::meter::Focus) {
+        self.meter.set_focus(focus);
+    }
+
+    /// Each strip's meter, as of `now`.
+    pub fn meters(&self, project: &Project, now: Instant) -> crate::meter::Meters {
+        self.meter.read(project, now)
     }
 
     /// Outputs that sent a packet recently.
@@ -191,7 +226,7 @@ impl SchedulerHandle {
     pub(crate) fn send_with_context(
         &self,
         command: SchedulerCommand,
-        context: crate::engine::Submission,
+        context: crate::ingress::Submission,
     ) -> io::Result<()> {
         self.commands.send_with_context(command, Some(context))
     }
@@ -324,6 +359,11 @@ pub(super) fn spawn_configured(
 ) -> io::Result<SchedulerHandle> {
     let planner = Planner::new(project, lookahead.max(Duration::from_millis(12)))?;
     let mut sender = OscSender::new()?;
+    let (tap, sent) = crate::sent::channel(crate::sent::QUEUE);
+    sender.set_tap(tap);
+    let (meter_tap, meter) = crate::meter::channel();
+    sender.set_meter(meter_tap);
+    let sent_switch = sent.switch();
     let (commands, rx) = CommandSender::channel();
     let resolver = Resolver::spawn(commands.clone())?;
     let reaper = reaper::Reaper::spawn()?;
@@ -388,6 +428,9 @@ pub(super) fn spawn_configured(
         unresolved,
         activity,
         throughput,
+        sent: Mutex::new(sent),
+        sent_switch,
+        meter,
         events,
         worker: Some(worker),
         snapshot,

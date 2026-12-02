@@ -75,7 +75,7 @@ fn rename(app: &mut App, track: TrackId, name: &str) {
 }
 
 fn volume(track: TrackId) -> FieldRef {
-    FieldRef::volume(track)
+    FieldRef::probe_level(track)
 }
 
 #[test]
@@ -360,20 +360,18 @@ fn a_fold_that_differs_from_the_snapshot_keeps_the_set_unsaved() {
 }
 
 #[test]
-fn a_mixer_edit_and_its_undo_leave_the_marker_and_the_volume_consistent() {
+fn a_mixer_edit_and_its_undo_leave_the_marker_and_the_activator_consistent() {
     let mut app = app();
     let track = tracks(&app)[0];
-    let stored = app.project().field(&volume(track)).unwrap().value;
+    let stored = app.project().track(track).unwrap().mixer.active;
     app.mark_saved();
-    send(
-        &mut app,
-        Message::Mixer(MixerMessage::SetVolume(track, 0.25)),
-    );
+    send(&mut app, Message::Mixer(MixerMessage::Activator(track)));
     assert!(app.is_dirty());
+    assert_ne!(app.project().track(track).unwrap().mixer.active, stored);
     undo(&mut app);
     assert!(!app.is_dirty());
-    assert_eq!(app.project().field(&volume(track)).unwrap().value, stored);
-    assert_eq!(app.status.message(), Some("Undo: Set Value"));
+    assert_eq!(app.project().track(track).unwrap().mixer.active, stored);
+    assert!(app.status.message().unwrap().starts_with("Undo: "));
 }
 
 #[test]

@@ -54,6 +54,7 @@ kinds!(
     RenameDevice,
     SetDeviceExpanded,
     SetDevicesActive,
+    SetMonitor,
     EditTarget,
     SetParameter,
     SetParameters,
@@ -119,6 +120,7 @@ fn kind_of(edit: &ProjectEdit) -> Kind {
         ProjectEdit::RenameDevice { .. } => Kind::RenameDevice,
         ProjectEdit::SetDeviceExpanded { .. } => Kind::SetDeviceExpanded,
         ProjectEdit::SetDevicesActive { .. } => Kind::SetDevicesActive,
+        ProjectEdit::SetMonitor { .. } => Kind::SetMonitor,
         ProjectEdit::EditTarget { .. } => Kind::EditTarget,
         ProjectEdit::SetParameter { .. } => Kind::SetParameter,
         ProjectEdit::SetParameters(_) => Kind::SetParameters,
@@ -199,6 +201,19 @@ impl View<'_> {
     fn strips(&self) -> Vec<TrackId> {
         self.0.tracks.iter().map(|t| t.id).collect()
     }
+    /// The tracks that hold a Probe: the seed set's, since a track an edit creates holds none.
+    fn probed(&self) -> Vec<TrackId> {
+        self.0
+            .tracks
+            .iter()
+            .filter(|t| {
+                t.devices
+                    .iter()
+                    .any(|d| matches!(d.kind, DeviceKind::Probe(_)))
+            })
+            .map(|t| t.id)
+            .collect()
+    }
     fn outputs(&self) -> Vec<TrackId> {
         self.0.outputs.iter().map(|t| t.id).collect()
     }
@@ -244,15 +259,15 @@ impl View<'_> {
     }
 }
 
-fn volume(track: TrackId) -> ArgumentRef {
-    let _ = track;
-    ArgumentRef::volume()
+fn level(track: TrackId) -> ArgumentRef {
+    ArgumentRef::probe_level(track)
 }
 
 fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
     let v = View(p);
     let tracks = v.clip_tracks();
     let strips = v.strips();
+    let probed = v.probed();
     let outputs = v.outputs();
     let scenes = v.scenes();
     let clips = v.clips();
@@ -285,12 +300,17 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                     },
                 },
                 _ => {
-                    let track = *rng.pick(&tracks)?;
+                    let candidates: Vec<_> = tracks
+                        .iter()
+                        .copied()
+                        .filter(|t| probed.contains(t))
+                        .collect();
+                    let track = *rng.pick(&candidates)?;
                     MappingEdit::Add {
                         source: Source::Key(KeySource {
                             key: KeyName(((b'a' + rng.below(26) as u8) as char).to_string()),
                         }),
-                        control: ControlRef::Argument(volume(track).on(track)),
+                        control: ControlRef::Argument(level(track).on(track)),
                         min: 0.0,
                         max: 1.0,
                     }
@@ -299,7 +319,7 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
         }
         Kind::EditEnvelope => {
             let (track, slot) = *rng.pick(&clips)?;
-            let target = volume(track);
+            let target = level(track);
             let clip = p.clip(track, slot)?;
             let has = clip
                 .lanes
@@ -329,7 +349,7 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
         }
         Kind::AddDevice => ProjectEdit::AddDevice {
             track: *rng.pick(&tracks)?,
-            kind: NewDevice::Target,
+            kind: *rng.pick(NewDevice::ALL)?,
             before: None,
         },
         Kind::PasteDevices => {
@@ -362,8 +382,32 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
             devices: vec![rng.pick(&v.devices())?.1],
             active: rng.flip(),
         },
+        Kind::SetMonitor => {
+            let monitors: Vec<_> = v
+                .devices()
+                .into_iter()
+                .filter(|(_, device)| p.device(*device).is_some_and(|(_, d)| d.target().is_none()))
+                .collect();
+            ProjectEdit::SetMonitor {
+                device: rng.pick(&monitors)?.1,
+                settings: MonitorDevice {
+                    view: if rng.flip() {
+                        MonitorView::Log
+                    } else {
+                        MonitorView::Table
+                    },
+                    filter: rng.word(),
+                    paused: rng.flip(),
+                },
+            }
+        }
         Kind::EditTarget => {
-            let (track, device) = *rng.pick(&v.devices())?;
+            let targets: Vec<_> = v
+                .devices()
+                .into_iter()
+                .filter(|(_, device)| p.device(*device).is_some_and(|(_, d)| d.target().is_some()))
+                .collect();
+            let (track, device) = *rng.pick(&targets)?;
             let target = p.device(device)?.1.target().unwrap();
             let entries: Vec<EntryKey> = target
                 .events
@@ -394,15 +438,15 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
             ProjectEdit::EditTarget { device, edit }
         }
         Kind::SetParameter => {
-            let track = *rng.pick(&strips)?;
+            let track = *rng.pick(&probed)?;
             ProjectEdit::SetParameter {
-                target: ParameterRef::volume(track),
+                target: ParameterRef::probe_level(track),
                 values: vec![(FieldKey("value".into()), rng.unit())],
             }
         }
         Kind::SetParameters => {
-            let first = *rng.pick(&strips)?;
-            let second = *rng.pick(&strips)?;
+            let first = *rng.pick(&probed)?;
+            let second = *rng.pick(&probed)?;
             if first == second {
                 return None;
             }
@@ -411,7 +455,7 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                     .into_iter()
                     .map(|t| {
                         (
-                            ParameterRef::volume(t),
+                            ParameterRef::probe_level(t),
                             vec![(FieldKey("value".into()), rng.unit())],
                         )
                     })
@@ -419,8 +463,8 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
             )
         }
         Kind::SetParameterOutput => {
-            let track = *rng.pick(&strips)?;
-            let target = ParameterRef::volume(track);
+            let track = *rng.pick(&probed)?;
+            let target = ParameterRef::probe_level(track);
             let mut output = p.parameter(&target)?.output.into_owned();
             output.enabled = rng.flip();
             output.address = format!("/{}", rng.word());
@@ -777,11 +821,22 @@ fn carried(current: &Project, snapshot: &Project) -> Project {
 }
 
 fn seed_set() -> Project {
-    qtable_engine::file::load(concat!(
+    let mut p = qtable_engine::file::load(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/v10-groups-mappings.ron"
     ))
-    .unwrap()
+    .unwrap();
+    // A Probe on every track, output and Main stands in for what each strip's Volume once was.
+    for track in p
+        .tracks
+        .iter_mut()
+        .chain(&mut p.outputs)
+        .chain([&mut p.main])
+    {
+        *track = track.clone().with_probe();
+        track.set_probe_on(true);
+    }
+    p
 }
 
 /// The transport-bar commands: the other changes that make steps, and the ones the engine and
@@ -897,23 +952,23 @@ fn walk(seed: u64, steps: usize, with_view_state: bool) -> (HashSet<Kind>, HashS
     assert!(!engine.can_redo());
     // A value-only edit after all of it: a scheduler that drifted from the engine's set
     // (a stale tempo, say) stops on the first one.
-    let set_volume = |engine: &mut Engine, value: f64| {
+    let set_level = |engine: &mut Engine, value: f64| {
         let main = engine.project().main.id;
         engine
             .execute(Command::Edit(ProjectEdit::SetParameter {
-                target: ParameterRef::volume(main),
+                target: ParameterRef::probe_level(main),
                 values: vec![(FieldKey("value".into()), value)],
             }))
             .unwrap();
     };
-    set_volume(&mut engine, 0.25);
+    set_level(&mut engine, 0.25);
     std::thread::sleep(std::time::Duration::from_millis(100));
     assert_eq!(
         engine.snapshot().status.scheduler_failure,
         None,
         "seed {seed}"
     );
-    set_volume(&mut engine, 0.75);
+    set_level(&mut engine, 0.75);
     (applied, transport)
 }
 

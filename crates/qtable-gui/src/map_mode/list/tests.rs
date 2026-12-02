@@ -467,7 +467,7 @@ fn enter_in_the_list_does_not_load_a_device_either() {
     let mut column = Column::new(learned(2));
     column.click(Column::row(0));
     browser_ready(&mut column);
-    column.app.browser.selected = Some(crate::browser::ITEMS[0]);
+    column.app.browser.selected = Some(qtable_engine::model::NewDevice::ALL[0]);
     let devices = devices_on_track_one(&column.app);
     column.press(Named::Enter);
     assert_eq!(devices_on_track_one(&column.app), devices);
@@ -484,7 +484,7 @@ fn the_browser_keeps_its_keys_when_map_mode_is_off() {
     column.press(Named::ArrowDown);
     assert_eq!(
         column.app.browser.selected,
-        crate::browser::ITEMS.first().copied()
+        qtable_engine::model::NewDevice::ALL.first().copied()
     );
 }
 

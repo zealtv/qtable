@@ -23,7 +23,7 @@ fn v4_main_migrates_without_a_destination_and_round_trips_as_v6() {
     assert_eq!(p.tracks[0].route, Route::single(TrackId(2)));
     file::save(&path, &p).unwrap();
     let saved = fs::read_to_string(&path).unwrap();
-    assert!(saved.contains("version: 12") && saved.contains("kind: Main"));
+    assert!(saved.contains("version: 15") && saved.contains("kind: Main"));
     assert!(!saved.contains("default_for_new_tracks"));
     assert_eq!(file::load(&path).unwrap(), p);
     fs::remove_file(path).unwrap();

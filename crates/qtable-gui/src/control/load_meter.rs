@@ -23,7 +23,7 @@ impl ControlKind for LoadMeter {
             accent: if !state.enabled {
                 theme.text_disabled
             } else if self.deferring {
-                theme.chosen_default
+                theme.deferring()
             } else {
                 theme.control_foreground
             },
@@ -57,7 +57,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn segments_clamp_and_only_current_deferring_uses_orange() {
+    fn segments_clamp_and_only_current_deferring_takes_the_one_deferring_colour() {
         let mut meter = LoadMeter {
             fraction: 0.0,
             deferring: false,
@@ -81,6 +81,12 @@ mod tests {
             super::super::LIVE_DARK.control_foreground
         );
         meter.deferring = true;
-        assert_eq!(look(&meter).accent, super::super::LIVE_DARK.chosen_default);
+        assert_eq!(look(&meter).accent, super::super::LIVE_DARK.deferring());
+        // The colour the meter's fault cell uses too (`Theme::deferring`): the status notice's
+        // yellow, which neither the sending ink nor the dropped mark's red-orange resembles.
+        assert_eq!(
+            super::super::LIVE_DARK.deferring(),
+            super::super::LIVE_DARK.search_indication
+        );
     }
 }

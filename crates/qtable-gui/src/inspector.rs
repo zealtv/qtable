@@ -58,8 +58,8 @@ pub enum Message {
     SetMarker(TrackId, usize, ClipField),
     /// Reveals the Target device that defines an event, and its entry, in the Track tab.
     GoToDevice(TrackId, qtable_engine::model::EventRef),
-    /// Reveals the Target device that defines a parameter (the Mixer for Volume), and its
-    /// entry, in the Track tab.
+    /// Reveals the Target device that defines a parameter, and its entry, in the Track
+    /// tab.
     GoToParameter(TrackId, qtable_engine::model::ArgumentRef),
     /// Opens the Device or the Control chooser at the cursor.
     OpenChooser(TrackId, usize, lane_view::chooser::Which),

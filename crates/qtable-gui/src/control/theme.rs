@@ -129,6 +129,22 @@ pub(crate) struct Theme {
     pub neutral: Color,
 }
 
+impl Theme {
+    /// One colour for "an Output is deferring sends": the meter's fault cell and the Throughput
+    /// row's load bar and rate. The status bar's notice yellow, chosen 2026-12-02 over the
+    /// orange (`chosen_default`) the Throughput row used before: that orange sits within a few
+    /// units of the sending ink (`orange_vu_meter`) and beside the dropped mark's red-orange, so
+    /// a deferring Output read as busy or as failed rather than as waiting for room.
+    pub(crate) fn deferring(&self) -> Color {
+        self.search_indication
+    }
+
+    /// The colour of "a send was dropped": the error red-orange of the status bar.
+    pub(crate) fn dropped(&self) -> Color {
+        self.alert
+    }
+}
+
 pub(crate) const LIVE_DARK: Theme = Theme {
     fader_well: rgb(15, 15, 15),
     fader_edge: rgb(34, 34, 34),
@@ -221,6 +237,18 @@ fn luminance(c: Color) -> f32 {
         }
     }
     0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
+}
+
+/// `from` moved `amount` (0 to 1) of the way to `to`, opaque: how an activity light, and a row
+/// that just changed, fade between their rest and lit inks.
+pub(crate) fn blend(from: Color, to: Color, amount: f32) -> Color {
+    let amount = amount.clamp(0.0, 1.0);
+    Color {
+        r: from.r + (to.r - from.r) * amount,
+        g: from.g + (to.g - from.g) * amount,
+        b: from.b + (to.b - from.b) * amount,
+        a: 1.0,
+    }
 }
 
 /// Keeps coloured headers and clips readable, including old black colours.

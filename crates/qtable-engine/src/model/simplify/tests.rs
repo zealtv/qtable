@@ -126,7 +126,7 @@ fn AutomationEnvelope_like(points: &[Breakpoint]) -> impl Fn(u64) -> f64 + '_ {
     move |t| {
         let envelope = crate::model::AutomationEnvelope {
             region: None,
-            target: crate::model::ArgumentRef::volume(),
+            target: crate::model::ArgumentRef::probe_level(crate::model::TrackId(1)),
             points: points.to_vec(),
         };
         envelope.value_at(t as f64, Axis::Discrete).unwrap()
@@ -165,7 +165,7 @@ fn simplifying_never_adds_points_and_keeps_every_value_within_the_tolerance() {
         assert_eq!(out.last(), points.last());
         let before = crate::model::AutomationEnvelope {
             region: None,
-            target: crate::model::ArgumentRef::volume(),
+            target: crate::model::ArgumentRef::probe_level(crate::model::TrackId(1)),
             points: points.clone(),
         };
         let after = crate::model::AutomationEnvelope {
@@ -293,12 +293,12 @@ fn a_dense_but_smooth_stroke_thins_to_far_fewer_points_within_the_tolerance() {
     let (before, after) = (
         crate::model::AutomationEnvelope {
             region: None,
-            target: crate::model::ArgumentRef::volume(),
+            target: crate::model::ArgumentRef::probe_level(crate::model::TrackId(1)),
             points: points.clone(),
         },
         crate::model::AutomationEnvelope {
             region: None,
-            target: crate::model::ArgumentRef::volume(),
+            target: crate::model::ArgumentRef::probe_level(crate::model::TrackId(1)),
             points: out,
         },
     );

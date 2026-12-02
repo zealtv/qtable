@@ -36,7 +36,10 @@ fn fixture() -> (Project, ParameterRef, ParameterRef) {
     });
     (
         Project {
-            tracks: vec![track, Track::new(TrackId(2), "Mixer", 0)],
+            tracks: vec![
+                track.with_probe(),
+                Track::new(TrackId(2), "Probe", 0).with_probe(),
+            ],
             ..Project::default()
         },
         ParameterRef {
@@ -44,7 +47,7 @@ fn fixture() -> (Project, ParameterRef, ParameterRef) {
             device: DeviceRef::Chain(DeviceId(1)),
             key: ParameterKey("xy".into()),
         },
-        ParameterRef::volume(TrackId(2)),
+        ParameterRef::probe_level(TrackId(2)),
     )
 }
 
@@ -133,7 +136,7 @@ fn batch_spans_tracks_and_fields_snaps_values_and_preserves_saved_snapshot() {
     let definition = expected.tracks[0].devices[0].target_mut().unwrap();
     definition.parameters[0].fields[0].value = Some(0.75);
     definition.parameters[0].fields[1].value = Some(1.0);
-    expected.tracks[1].mixer_device.volume.value = 0.4;
+    expected.tracks[1].probe_mut().level = 0.4;
     let mut direct = before.clone();
     assert_eq!(
         edit::apply(&mut direct, ProjectEdit::SetParameters(batch.clone())).unwrap(),
@@ -168,7 +171,7 @@ fn unchanged_batch_values_override_only_the_named_automation_fields() {
     });
     project.global_quantisation = GlobalQuantisation::None;
     let named = [field(&target, "x"), field(&mixer, "value")];
-    let untouched = field(&ParameterRef::volume(TrackId(1)), "value");
+    let untouched = field(&ParameterRef::probe_level(TrackId(1)), "value");
     for track in &mut project.tracks {
         let mut clip = Clip::new(
             ClipId(track.id.0),

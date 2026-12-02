@@ -309,6 +309,7 @@ fn dense_envelope_frame_wake_plan_cost() {
                 .map(|id| {
                     let mut track = template.clone();
                     track.id = TrackId(id);
+                    let mut track = track.with_probe();
                     let clip = track.slots[0].clip.as_mut().unwrap();
                     clip.id = ClipId(id);
                     clip.events.clear();
@@ -316,7 +317,7 @@ fn dense_envelope_frame_wake_plan_cost() {
                     clip.loop_end = BeatTime(count * 2);
                     clip.lanes = vec![Lane::Envelope(AutomationEnvelope {
                         region: None,
-                        target: ArgumentRef::volume(),
+                        target: ArgumentRef::probe_level(TrackId(id)),
                         points: (0..count)
                             .map(|i| Breakpoint {
                                 time: BeatTime(i * 2),
@@ -346,8 +347,8 @@ fn dense_envelope_frame_wake_plan_cost() {
             for id in 1..=256 {
                 let target = ParameterRef {
                     track: TrackId(id),
-                    device: DeviceRef::Mixer,
-                    key: ParameterKey("volume".into()),
+                    device: DeviceRef::Chain(probe_id(TrackId(id))),
+                    key: ParameterKey("level".into()),
                 };
                 let wake = automation.next_frame(&target, at, 0.0);
                 if shape == "flat" {

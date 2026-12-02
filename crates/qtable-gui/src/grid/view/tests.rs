@@ -135,8 +135,16 @@ fn output_header_slots_and_footer_controls_align_after_mirrored_scroll() {
         );
         let slot = send(press.clone(), x, rows.y + HEADER_H + 10.0);
         assert!(slot.iter().any(|m| matches!(m, Message::Grid(Action::SelectColumn(crate::selection::ColumnOwner::Track(id), Some(0))) if *id == expected)), "slot offset={offset}: {slot:?}");
-        let activator_y =
-            rows.y + rows.height + FOOTER_H + Row::Output.height() + Row::Path.height() + 62.0;
+        // The Activator's row is the foot of the Mixer row: its centre sits half a toggle above
+        // the row's bottom inset.
+        let activator_y = rows.y
+            + rows.height
+            + FOOTER_H
+            + Row::Output.height()
+            + Row::Path.height()
+            + Row::Mixer.height()
+            - crate::style::detail::STRIP_INSET
+            - crate::style::detail::CONTROL_HEIGHT / 2.0;
         let mut mixer = send(press, x, activator_y);
         mixer.extend(send(
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),

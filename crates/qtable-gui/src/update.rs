@@ -10,7 +10,7 @@ use iced::Task;
 use qtable_engine::engine::Command;
 
 mod edit;
-mod grid_actions;
+pub(crate) mod grid_actions;
 mod grid_keys;
 mod mixer;
 pub(crate) mod outputs;
@@ -47,6 +47,8 @@ mod output_tests;
 #[cfg(test)]
 mod overlay_tests;
 #[cfg(test)]
+mod parameter_send_tests;
+#[cfg(test)]
 mod path_validation_tests;
 #[cfg(test)]
 mod route_tests;
@@ -54,8 +56,6 @@ mod route_tests;
 mod tests;
 #[cfg(test)]
 mod time_field_tests;
-#[cfg(test)]
-mod volume_send_tests;
 
 pub(crate) fn update(app: &mut App, message: Message) -> Task<Message> {
     let message = match message {
@@ -216,6 +216,7 @@ fn update_received(app: &mut App, message: Message) -> Task<Message> {
         app.selection.reconcile_scenes(&app.engine.project().scenes);
     }
     app.validate_overlay();
+    crate::meter_popup::sync_focus(app);
     crate::device_chain::reconcile(app);
     crate::inspector::event_editor::reconcile(app);
     if let Some(key) = submitted {
@@ -509,6 +510,12 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
                 app.info.update(crate::info::Hover::Clear);
             }
         }
+        Message::ShowDetailView(view) => {
+            app.close_overlay();
+            crate::detail_switch::show(app, view);
+            crate::browser::update(app, crate::browser::Action::Cancel);
+            app.info.update(crate::info::Hover::Clear);
+        }
         Message::ToggleSectionsMenu => {
             if app.overlay == Some(crate::overlay::Overlay::SectionsMenu) {
                 app.close_overlay();
@@ -522,6 +529,20 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
         Message::Tick => {
             app.engine.poll_events();
             app.snapshot = app.engine.snapshot();
+            let now = std::time::Instant::now();
+            app.meter_flows.update(&app.snapshot.meters, now);
+            if app.meters_draw_bands() {
+                app.meter_bands.update(&app.snapshot.meters, now);
+            } else {
+                // Nobody draws the bands, so they cost nothing and hold nothing.
+                app.meter_bands.reset();
+            }
+            if app.meters_draw_raster() {
+                app.meter_rasters.update(&app.snapshot.meters, now);
+            } else {
+                // Nobody draws the raster, so it costs nothing and holds nothing.
+                app.meter_rasters.reset();
+            }
             app.scene_stop_feedback.prune(
                 app.engine.project(),
                 &app.snapshot,
@@ -529,6 +550,7 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             );
             app.status
                 .poll(&app.snapshot.status, std::time::Instant::now());
+            crate::device_chain::monitor_face::poll(app);
             crate::capture::on_tick(app);
             app.tick_count = app.tick_count.wrapping_add(1);
             // A learn or a click on a mapped control selects a row; the list follows it here.

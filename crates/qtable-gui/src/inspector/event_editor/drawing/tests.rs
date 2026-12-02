@@ -4,6 +4,7 @@ use qtable_engine::model::{ClipId, LIVE_CLIP_PALETTE, OscAddress, OscArgument};
 
 fn setup() -> (App, ClipKey) {
     let mut p = crate::files::new_project();
+    p.tracks[0] = p.tracks[0].clone().with_probe();
     let track = p.tracks[0].id;
     let mut c = Clip::new(ClipId(1), "Hits", BeatTime(3840), LIVE_CLIP_PALETTE[0]).unwrap();
     let path = OscAddress::Absolute("/hit".into());
@@ -115,7 +116,7 @@ fn a_stroke_from_an_older_revision_changes_nothing() {
 #[test]
 fn painted_steps_create_the_envelope_lane_and_replace_inside_the_range() {
     let (mut app, key) = setup();
-    let target = ArgumentRef::volume();
+    let target = qtable_engine::model::ArgumentRef::probe_level(qtable_engine::model::TrackId(1));
     let lane = PointTarget {
         key,
         revision: app.project_revision(),

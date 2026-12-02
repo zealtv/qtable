@@ -2,7 +2,7 @@
 // Each track has a Receiver device that defines the events its clips send; "Level" events carry a Float.
 #![enable(implicit_some)]
 (
-    version: 12,
+    version: 15,
     project: (
         tempo: (112.0),
         time_signature: (

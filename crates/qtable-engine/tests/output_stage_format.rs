@@ -4,43 +4,46 @@ use qtable_engine::file;
 use qtable_engine::model::*;
 use std::fs;
 
+#[path = "support/mixer_text.rs"]
+mod mixer_text;
+use mixer_text::without_mixer_device;
+
 fn temp(name: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("qtable-{name}-{}.ron", std::process::id()))
 }
 
-// `v3.0-stream.ron` was saved by the v3.0.0 engine (2026-10-15): a track streaming at 50 Hz
-// to Main and an output, and Main streaming at the default rate.
+// `v3.0-stream.ron` was saved by the v3.0.0 engine (2026-10-15): a track streaming its Volume at
+// 50 Hz to Main and an output, and Main streaming at the default rate. Format 15 removed the
+// Volume, so the set loads without it; the rest of the file saves byte for byte.
 #[test]
-fn a_v3_0_stream_set_loads_as_every_frame_and_saves_byte_for_byte() {
+fn a_v3_0_stream_set_loads_without_its_volume_and_saves_the_rest_byte_for_byte() {
     let fixture = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/v3.0-stream.ron"
     );
     let source = fs::read_to_string(fixture).unwrap();
+    assert_eq!(source.matches("mixer_device").count(), 2);
+    assert!(source.contains("send_mode: Stream"));
     let project = file::load(fixture).unwrap();
-    let kick = &project.tracks[0].mixer_device.volume.output;
-    assert_eq!(kick.send_mode, SendMode::EveryFrame);
-    assert_eq!(kick.stream_rate, 50.0);
-    assert_eq!(kick.threshold, 0.0);
-    assert_eq!(
-        project.main.mixer_device.volume.output.send_mode,
-        SendMode::EveryFrame
-    );
+    for track in project
+        .tracks
+        .iter()
+        .chain(&project.outputs)
+        .chain([&project.main])
+    {
+        assert!(track.devices.is_empty(), "{}", track.name);
+    }
     for output in project.destinations() {
         assert_eq!(output.output_stage(), Some(&OutputStage::default()));
     }
-    assert_eq!(
-        project.every_frame_rate_notice(),
-        Some(EVERY_FRAME_RATE_NOTICE)
-    );
+    // Nothing streams any longer, so the load notice has nothing to say.
+    assert_eq!(project.every_frame_rate_notice(), None);
     let path = temp("v3-0-stream");
     file::save(&path, &project).unwrap();
-    // Byte for byte apart from the format version and the redundant header that
+    // Byte for byte apart from the format version, the Volume and the redundant header that
     // older builds prepended. Keep the historical fixture unchanged.
-    let source = source
-        .strip_prefix("#![enable(implicit_some)]\n")
-        .unwrap()
-        .replace("version: 6", "version: 12");
+    let source = without_mixer_device(source.strip_prefix("#![enable(implicit_some)]\n").unwrap())
+        .replace("version: 6", "version: 15");
     assert_eq!(fs::read_to_string(&path).unwrap(), source);
     fs::remove_file(path).unwrap();
 }
@@ -87,7 +90,9 @@ fn nondefault_stage_fields_and_threshold_write_and_reload() {
     let main_stage = &mut project.main.output.as_mut().unwrap().stage;
     main_stage.bundle = true;
     main_stage.budget = 250;
-    let volume = &mut project.main.mixer_device.volume.output;
+    project.main = project.main.clone().with_probe();
+    project.main.set_probe_on(true);
+    let volume = &mut project.main.probe_mut().level_output;
     volume.send_mode = SendMode::EveryFrame;
     volume.threshold = 0.01;
     let path = temp("stage-nondefault");

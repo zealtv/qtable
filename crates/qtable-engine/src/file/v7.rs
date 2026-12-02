@@ -60,8 +60,9 @@ pub struct Track {
     pub delay_ms: f64,
     #[serde(default)]
     pub mixer: MixerState,
+    /// Read and dropped (format 15 removed the Mixer device).
     #[serde(default)]
-    pub mixer_device: Box<model::MixerDevice>,
+    pub mixer_device: serde::de::IgnoredAny,
     #[serde(default)]
     pub group: Option<TrackId>,
     #[serde(default)]
@@ -88,7 +89,7 @@ impl Track {
             colour: track.colour,
             delay_ms: track.delay_ms,
             mixer: track.mixer,
-            mixer_device: track.mixer_device,
+            mixer_device: Default::default(),
             group: track.group,
             path: track.path,
             fold_state: track.fold_state,

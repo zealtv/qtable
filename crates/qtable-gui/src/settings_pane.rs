@@ -1,10 +1,12 @@
 //! The Settings pane: machine-wide settings in tabs,
-//! opened by the Settings button that ends the New / Open / Save / Save As run. v3.6 builds the
-//! MIDI tab only; OSC input and theming each add a `Tab` variant, its label and its body.
+//! opened by the Settings button that ends the New / Open / Save / Save As run. MIDI (v3.6) and
+//! Display (the meter kind) are built; OSC input and theming each add a `Tab` variant, its label
+//! and its body.
 use crate::control::{Button, Face, ViewTab};
 use crate::control_focus::{ControlOwner, View};
 use crate::drafts::{Control, ControlId};
 use crate::info::Id;
+use crate::meter_setting::{self, MeterChoice};
 use crate::overlay::Overlay;
 use crate::{App, Message};
 use iced::widget::{Space, column, container, mouse_area, opaque, row, stack};
@@ -14,14 +16,16 @@ use iced::{Alignment, Element, Length};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tab {
     Midi,
+    Display,
 }
 
 impl Tab {
-    pub(crate) const ALL: [Tab; 1] = [Tab::Midi];
+    pub(crate) const ALL: [Tab; 2] = [Tab::Midi, Tab::Display];
 
     fn label(self) -> &'static str {
         match self {
             Tab::Midi => "MIDI",
+            Tab::Display => "Display",
         }
     }
 
@@ -29,12 +33,14 @@ impl Tab {
     fn name(self) -> &'static str {
         match self {
             Tab::Midi => "settings-tab-midi",
+            Tab::Display => "settings-tab-display",
         }
     }
 
     fn help(self) -> Id {
         match self {
             Tab::Midi => Id::SettingsMidi,
+            Tab::Display => Id::SettingsDisplay,
         }
     }
 }
@@ -44,6 +50,8 @@ pub(crate) enum Action {
     /// The Settings button: open the pane, or close it when it is open.
     Toggle,
     ChooseTab(Tab),
+    /// The Display tab's Meter dropdown.
+    SetMeter(MeterChoice),
 }
 
 pub(crate) fn update(app: &mut App, action: Action) {
@@ -56,7 +64,43 @@ pub(crate) fn update(app: &mut App, action: Action) {
             }
         }
         Action::ChooseTab(tab) => app.open_overlay(Overlay::Settings(tab)),
+        Action::SetMeter(choice) => {
+            if let Err(error) = app.remote.set_meter(choice) {
+                app.status.show_error(error);
+            }
+            apply_meter(app);
+        }
     }
+}
+
+/// Make every meter follow the saved choice: the engine gathers what that kind draws. Called at
+/// start and on each change. The project is untouched, so it stays clean.
+pub(crate) fn apply_meter(app: &App) {
+    app.engine.set_meter_kind(app.remote.meter().kind());
+}
+
+/// The Display tab: one choice per row, the Meter first. It sits in the left of a pair, as a
+/// lone dropdown does elsewhere, so the control keeps the width of the paired fields.
+fn display_tab(app: &App) -> Element<'_, Message> {
+    let controls = app.controls();
+    let meter = controls.labelled(
+        "Meter",
+        crate::control::State::default(),
+        controls.dropdown(
+            Control::new(
+                ControlId::action(View::Settings, "settings-meter", ControlOwner::Song),
+                Id::SettingsMeter,
+                crate::control::Dropdown,
+            )
+            .role(crate::control::SizeRole::Fill),
+            meter_setting::OFFERED,
+            Some(meter_setting::offered(app.remote.meter())),
+            |entry| Message::Settings(Action::SetMeter(entry.choice)),
+        ),
+    );
+    crate::style::detail::pair(meter, Space::new().width(Length::Fill))
+        .width(Length::Fill)
+        .into()
 }
 
 /// The Settings button, lit while the pane is open.
@@ -104,6 +148,7 @@ pub(crate) fn view(app: &App, shown: Tab) -> Element<'_, Message> {
     );
     let body = match shown {
         Tab::Midi => crate::remote::tab(app),
+        Tab::Display => display_tab(app),
     };
     let content = column![
         row![
@@ -141,6 +186,7 @@ pub(crate) fn view(app: &App, shown: Tab) -> Element<'_, Message> {
 mod tests {
     use super::*;
     use qtable_engine::engine::Engine;
+    use qtable_engine::meter::MeterKind;
 
     fn app() -> App {
         App::new(
@@ -164,6 +210,143 @@ mod tests {
         let mut app = app();
         let _ = crate::update::update(&mut app, Message::Settings(Action::ChooseTab(Tab::Midi)));
         assert_eq!(app.overlay, Some(Overlay::Settings(Tab::Midi)));
+    }
+
+    /// A settings file of its own for one test, removed on drop.
+    struct File(std::path::PathBuf);
+    impl File {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "qtable-settings-pane-{name}-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir.join("config.ron"))
+        }
+    }
+    impl Drop for File {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(self.0.parent().unwrap());
+        }
+    }
+
+    fn choose(app: &mut App, choice: MeterChoice) {
+        let _ = crate::update::update(app, Message::Settings(Action::SetMeter(choice)));
+    }
+
+    #[test]
+    fn the_display_tab_follows_midi_and_offers_all_three_kinds() {
+        assert_eq!(Tab::ALL, [Tab::Midi, Tab::Display]);
+        assert_eq!(Tab::Display.label(), "Display");
+        let mut app = app();
+        let _ = crate::update::update(&mut app, Message::Settings(Action::ChooseTab(Tab::Display)));
+        assert_eq!(app.overlay, Some(Overlay::Settings(Tab::Display)));
+        // It draws, with the default selected.
+        let _ = view(&app, Tab::Display);
+        assert_eq!(
+            meter_setting::offered(app.remote.meter()).label,
+            "Peak and flow"
+        );
+        assert_eq!(
+            meter_setting::OFFERED
+                .iter()
+                .map(|entry| entry.label)
+                .collect::<Vec<_>>(),
+            ["Peak and flow", "Address bands", "Raster and scope"]
+        );
+    }
+
+    #[test]
+    fn the_engine_follows_the_choice_at_start_and_on_change() {
+        let mut app = app();
+        assert_eq!(app.engine.meter_kind(), MeterKind::PeakFlow);
+        choose(&mut app, MeterChoice::AddressBands);
+        assert_eq!(app.engine.meter_kind(), MeterKind::AddressBands);
+        choose(&mut app, MeterChoice::RasterScope);
+        assert_eq!(app.engine.meter_kind(), MeterKind::RasterScope);
+        choose(&mut app, MeterChoice::PeakFlow);
+        assert_eq!(app.engine.meter_kind(), MeterKind::PeakFlow);
+    }
+
+    #[test]
+    fn a_new_set_keeps_the_engine_on_the_saved_choice() {
+        let mut app = app();
+        choose(&mut app, MeterChoice::AddressBands);
+        let _ = crate::files::continue_intent(&mut app, crate::files::Intent::New);
+        assert_eq!(
+            app.engine.meter_kind(),
+            MeterKind::AddressBands,
+            "the engine's new scheduler gathers what the meters draw"
+        );
+        assert_eq!(app.remote.meter(), MeterChoice::AddressBands);
+    }
+
+    #[test]
+    fn the_tick_keeps_address_bands_only_while_they_are_the_choice() {
+        let mut app = app();
+        let _ = crate::update::update(&mut app, Message::Tick);
+        assert!(!app.meter_bands.tracking(), "Peak and flow draws no bands");
+        choose(&mut app, MeterChoice::AddressBands);
+        let _ = crate::update::update(&mut app, Message::Tick);
+        assert!(app.meter_bands.tracking());
+        choose(&mut app, MeterChoice::PeakFlow);
+        let _ = crate::update::update(&mut app, Message::Tick);
+        assert!(
+            !app.meter_bands.tracking(),
+            "nobody draws them: nothing held"
+        );
+    }
+
+    #[test]
+    fn a_new_session_starts_the_engine_on_the_saved_choice() {
+        let file = File::new("restart");
+        let mut first = app();
+        first.remote.use_settings_file(file.0.clone()).unwrap();
+        choose(&mut first, MeterChoice::AddressBands);
+
+        // A restart: a fresh app and engine read the same file, and boot applies it.
+        let mut second = app();
+        assert_eq!(second.engine.meter_kind(), MeterKind::PeakFlow);
+        second.remote.use_settings_file(file.0.clone()).unwrap();
+        apply_meter(&second);
+        assert_eq!(second.remote.meter(), MeterChoice::AddressBands);
+        assert_eq!(second.engine.meter_kind(), MeterKind::AddressBands);
+    }
+
+    #[test]
+    fn choosing_a_meter_leaves_the_project_clean_and_unchanged() {
+        let file = File::new("clean");
+        let mut app = app();
+        app.remote.use_settings_file(file.0.clone()).unwrap();
+        assert!(!app.is_dirty());
+        let (revision, content, project) = (
+            app.project_revision(),
+            app.engine.content_id(),
+            app.project().clone(),
+        );
+        choose(&mut app, MeterChoice::RasterScope);
+        assert!(!app.is_dirty(), "the title shows no unsaved mark");
+        assert_eq!(app.project_revision(), revision);
+        assert_eq!(app.engine.content_id(), content);
+        assert_eq!(app.project(), &project);
+        // Nothing of it is in the project the file stores.
+        let saved_to = file.0.with_file_name("project.qtable");
+        qtable_engine::file::save(&saved_to, app.project()).unwrap();
+        let saved = std::fs::read_to_string(&saved_to).unwrap();
+        assert!(!saved.contains("RasterScope"), "{saved}");
+        assert!(!saved.to_lowercase().contains("meter"), "{saved}");
+    }
+
+    #[test]
+    fn a_choice_that_cannot_be_saved_still_holds_for_the_session_and_says_so() {
+        let mut app = app();
+        // No settings file was loaded, as when the file is unreadable.
+        choose(&mut app, MeterChoice::AddressBands);
+        assert_eq!(app.engine.meter_kind(), MeterKind::AddressBands);
+        assert_eq!(app.status.errors_reported(), 1, "the status bar reports it");
+        assert!(!app.is_dirty());
     }
 
     #[test]

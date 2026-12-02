@@ -237,43 +237,30 @@ impl FieldDef {
             Cow::Borrowed(&self.name)
         }
     }
-    /// The argument a bang sends: the current value, or the default for a field that holds none.
+    /// How this field's control value becomes an OSC argument.
+    pub fn conversion(&self) -> Conversion {
+        Conversion {
+            value_type: self.value_type,
+            control: self.control,
+            option_count: self.options.len(),
+        }
+    }
+    /// The argument a bang sends: the current value, or the default for a field that holds none
+    /// or whose value selects nothing.
     pub fn current_argument(&self) -> OscArgument {
         if let Some(text) = &self.text {
             return OscArgument::String(text.clone());
         }
-        let Some(value) = self.value else {
-            return self.default.clone();
-        };
-        if self.control == Control::Enum {
-            return self
-                .options
-                .get(value.round() as usize)
-                .map_or_else(|| self.default.clone(), |o| o.value.clone());
-        }
-        match self.value_type {
-            FieldType::Float => OscArgument::Float(value as f32),
-            FieldType::Int => OscArgument::Int(value.round() as i32),
-            FieldType::Bool => OscArgument::Bool(value != 0.0),
-            FieldType::String => self.default.clone(),
-        }
+        self.value
+            .map_or_else(|| self.default.clone(), |value| self.argument_at(value))
     }
     /// The argument that holds `value`: how a number from a controller becomes the OSC argument
-    /// a face edit stores. An Enum takes the option at that index (the default when none is);
-    /// a String field has no number, so it keeps its default.
+    /// a face edit stores. A value that selects nothing (an Enum index past its options, a
+    /// String field, which has no number) keeps the default.
     pub fn argument_at(&self, value: f64) -> OscArgument {
-        if self.control == Control::Enum {
-            return self
-                .options
-                .get(value.round().max(0.0) as usize)
-                .map_or_else(|| self.default.clone(), |o| o.value.clone());
-        }
-        match self.value_type {
-            FieldType::Float => OscArgument::Float(value as f32),
-            FieldType::Int => OscArgument::Int(value.round() as i32),
-            FieldType::Bool => OscArgument::Bool(value != 0.0),
-            FieldType::String => self.default.clone(),
-        }
+        self.conversion()
+            .argument(&self.options, value)
+            .unwrap_or_else(|| self.default.clone())
     }
     /// Whether the argument is a continuous numeric one: a Float or Int under a Slider, Dial or
     /// Number box. A Toggle, Enum or Text, and a Bool or String value, are not.

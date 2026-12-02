@@ -9,7 +9,7 @@ use qtable_engine::edit::ProjectEdit;
 use qtable_engine::engine::Command;
 use qtable_engine::model::Region;
 
-pub(super) fn update(app: &mut App, action: grid::Action) {
+pub(crate) fn update(app: &mut App, action: grid::Action) {
     match action {
         grid::Action::ScrollColumns { .. }
         | grid::Action::ScrollScenes { .. }

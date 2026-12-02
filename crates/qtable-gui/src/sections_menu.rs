@@ -23,7 +23,7 @@ struct Line {
     help: Id,
 }
 
-const SECTIONS: [Line; 4] = [
+const SECTIONS: [Line; 5] = [
     Line {
         label: "Output",
         shortcut: "⌥⌘I",
@@ -41,6 +41,12 @@ const SECTIONS: [Line; 4] = [
         shortcut: "",
         region: Region::Section(Row::Mixer),
         help: Id::MixerBand,
+    },
+    Line {
+        label: "Track Delay",
+        shortcut: "",
+        region: Region::Section(Row::TrackDelay),
+        help: Id::TrackDelayBand,
     },
     Line {
         label: "Throughput",
@@ -133,10 +139,38 @@ mod tests {
     #[test]
     fn lines_follow_the_status_bar_menu_in_live_order() {
         let labels: Vec<_> = SECTIONS.iter().map(|l| l.label).collect();
-        assert_eq!(labels, ["Output", "Path", "Mixer", "Throughput"]);
+        assert_eq!(
+            labels,
+            ["Output", "Path", "Mixer", "Track Delay", "Throughput"]
+        );
         assert_eq!(OUTPUTS.region, Region::Outputs);
         // Shortcuts in the menu match the real ones.
         let keys: Vec<_> = SECTIONS.iter().map(|l| l.shortcut).collect();
-        assert_eq!(keys, ["⌥⌘I", "", "", ""]);
+        assert_eq!(keys, ["⌥⌘I", "", "", "", ""]);
+    }
+
+    #[test]
+    fn the_track_delay_line_toggles_its_own_section() {
+        let line = SECTIONS
+            .iter()
+            .position(|l| l.label == "Track Delay")
+            .unwrap();
+        assert!(matches!(
+            rows().presses[line],
+            Message::ToggleRegion(Region::Section(Row::TrackDelay))
+        ));
+        let project = crate::files::new_project();
+        let tempo = crate::fields::format_tempo(project.tempo.bpm());
+        let mut app = App::new(
+            qtable_engine::engine::Engine::new(project).unwrap(),
+            tempo,
+            None,
+        );
+        assert!(app.chrome.rows().contains(&Row::TrackDelay));
+        let _ = crate::update::update(&mut app, rows().presses[line].clone());
+        assert!(!app.chrome.rows().contains(&Row::TrackDelay));
+        assert!(app.chrome.rows().contains(&Row::Mixer));
+        let _ = crate::update::update(&mut app, rows().presses[line].clone());
+        assert!(app.chrome.rows().contains(&Row::TrackDelay));
     }
 }

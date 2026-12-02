@@ -32,8 +32,9 @@ fn argument(parameter: &str, field: &str) -> ArgumentRef {
         field: FieldKey(field.into()),
     }
 }
+/// The Level the mixed project's last lane automates.
 fn volume() -> ArgumentRef {
-    ArgumentRef::volume()
+    argument("level", "value")
 }
 fn clip_id(app: &App) -> ClipId {
     app.project().clip(TrackId(1), 0).unwrap().id
@@ -102,10 +103,7 @@ fn a_clip_opens_on_overview_and_the_device_chooser_lists_only_devices_in_chain_o
     );
     assert_eq!(
         chooser_rows(&app),
-        [
-            ("BopOS".to_owned(), false, true),
-            ("Mixer".to_owned(), false, true),
-        ],
+        [("BopOS".to_owned(), false, true),],
         "the Overview tab replaced All lanes"
     );
 }
@@ -128,8 +126,9 @@ fn the_control_chooser_leads_with_only_adjusted_then_arguments_with_red_dots_and
             ("Steps", true),
             ("Strobe", true),
             ("Mode", true),
-            ("Position · x", false),
-            ("Position · y", true),
+            ("Position x", false),
+            ("Position y", true),
+            ("Level", true),
         ]
     );
     assert!(rows.iter().all(|(_, _, pressable)| *pressable));
@@ -178,10 +177,7 @@ fn the_chooser_faces_carry_the_lists_leds_and_the_control_greys_once_overridden(
         .unwrap()
         .lanes
         .clear();
-    assert_eq!(
-        leds(&project, DeviceRef::Mixer, Some(volume()), None),
-        [Unlit, Unlit]
-    );
+    assert_eq!(leds(&project, bop(), Some(volume()), None), [Unlit, Unlit]);
 }
 
 #[test]
@@ -196,8 +192,8 @@ fn only_show_adjusted_envelopes_keeps_the_list_open_and_drops_entries_without_a_
     assert!(matches!(app.overlay, Some(Overlay::Chooser(_))));
     assert!(choice(&app).only_adjusted);
     let labels: Vec<String> = chooser_rows(&app).into_iter().map(|r| r.0).collect();
-    assert!(!labels.contains(&"Position · x".to_owned()));
-    assert!(labels.contains(&"Position · y".to_owned()));
+    assert!(!labels.contains(&"Position x".to_owned()));
+    assert!(labels.contains(&"Position y".to_owned()));
     send(&mut app, Inspect::OnlyAdjusted(TrackId(1), 0));
     assert!(!choice(&app).only_adjusted);
 }
@@ -208,11 +204,6 @@ fn choosing_a_device_picks_its_first_lane_else_its_first_argument_and_never_adds
     let before = lanes(&app);
     send(&mut app, Inspect::ChooseDevice(TrackId(1), 0, bop()));
     assert_eq!(choice(&app).one_lane(), Some(&argument("opacity", "value")));
-    send(
-        &mut app,
-        Inspect::ChooseDevice(TrackId(1), 0, DeviceRef::Mixer),
-    );
-    assert_eq!(choice(&app).one_lane(), Some(&volume()));
     assert_eq!(choice(&app).tab, EditorTab::Envelopes);
     assert_eq!(lanes(&app), before);
 
@@ -253,7 +244,7 @@ fn picking_a_laned_argument_selects_its_lane_on_the_envelopes_tab() {
     let mut app = app_with(mixed_project());
     send(&mut app, Inspect::ChooseControl(TrackId(1), 0, volume()));
     assert_eq!(app.clip_view.editor.envelope_for(key(&app)), Some(volume()));
-    assert_eq!(choice(&app).device, Some(DeviceRef::Mixer));
+    assert_eq!(choice(&app).device, Some(bop()));
     assert_eq!(choice(&app).tab, EditorTab::Envelopes);
 }
 
@@ -318,14 +309,23 @@ fn a_choice_naming_a_device_that_is_gone_forgets_it_and_envelopes_falls_back_to_
     let resolved = on_envelopes.resolved(&project, TrackId(1), Some(0));
     assert_eq!(resolved.one_lane(), Some(&argument("opacity", "value")));
     // An argument of another device does not stand for this one.
+    let mut with_another = project.clone();
+    with_another.tracks[0]
+        .devices
+        .push(qtable_engine::model::Device::new(
+            DeviceId(2),
+            qtable_engine::model::DeviceKind::Probe(qtable_engine::model::ProbeDevice::default()),
+        ));
     let mixed_up = Choice {
         tab: EditorTab::Envelopes,
-        device: Some(DeviceRef::Mixer),
+        device: Some(DeviceRef::Chain(DeviceId(2))),
         argument: Some(argument("opacity", "value")),
         only_adjusted: false,
     };
     assert_eq!(
-        mixed_up.resolved(&project, TrackId(1), Some(0)).argument,
+        mixed_up
+            .resolved(&with_another, TrackId(1), Some(0))
+            .argument,
         None
     );
 }
@@ -551,12 +551,9 @@ fn field_of(argument: &ArgumentRef) -> qtable_engine::model::FieldRef {
 }
 
 #[test]
-fn show_envelope_opens_the_selected_clip_s_lane_from_the_face_and_the_mixer() {
-    use crate::info::{Id, Subject};
-    let cases = [
-        (face_subject(), argument("opacity", "value")),
-        (Subject::Volume(TrackId(1)), volume()),
-    ];
+fn show_envelope_opens_the_selected_clip_s_lane_from_the_face() {
+    use crate::info::Id;
+    let cases = [(face_subject(), argument("opacity", "value"))];
     for (subject, target) in cases {
         let mut app = app_with(mixed_project());
         app.selection.inspector_tab = crate::inspector_panel::Tab::Track;
@@ -601,7 +598,7 @@ fn show_envelope_closes_the_menu_and_adds_no_lane_for_an_argument_without_one() 
 
 #[test]
 fn show_envelope_is_disabled_with_a_reason_without_the_selected_clip_on_the_track() {
-    use crate::info::{Id, Subject};
+    use crate::info::Id;
     let mut project = mixed_project();
     project
         .tracks
@@ -620,7 +617,8 @@ fn show_envelope_is_disabled_with_a_reason_without_the_selected_clip_on_the_trac
             queued_follow_slot: None,
             empty_route: false,
         });
-    for subject in [face_subject(), Subject::Volume(TrackId(1))] {
+    {
+        let subject = face_subject();
         app.selection.clip = None;
         let (enabled, message, info) = show_envelope_entry(&app, &subject).expect("listed");
         assert!(!enabled && info == Id::ShowEnvelopeNoClip);
@@ -647,7 +645,11 @@ fn show_envelope_is_disabled_with_a_reason_without_the_selected_clip_on_the_trac
 fn tracks_without_clip_slots_do_not_offer_show_envelope() {
     let app = app_with(mixed_project());
     let main = app.project().main.id;
-    assert!(show_envelope_entry(&app, &crate::info::Subject::Volume(main)).is_none());
+    let subject = crate::info::Subject::TargetField(
+        crate::info::EntryRef::Parameter(qtable_engine::model::ParameterRef::probe_level(main)),
+        qtable_engine::model::FieldKey("value".into()),
+    );
+    assert!(show_envelope_entry(&app, &subject).is_none());
 }
 
 #[test]
@@ -691,7 +693,7 @@ fn envelopes_opened_without_a_pick_shows_the_clips_first_envelope_and_adds_no_la
 }
 
 #[test]
-fn envelopes_without_any_envelope_shows_the_first_devices_first_control_else_the_mixers() {
+fn envelopes_without_any_envelope_shows_the_first_devices_first_control_else_nothing() {
     let mut project = mixed_project();
     project.tracks[0].slots[0]
         .clip
@@ -704,12 +706,12 @@ fn envelopes_without_any_envelope_shows_the_first_devices_first_control_else_the
     assert_eq!(choice(&app).one_lane(), Some(&argument("opacity", "value")));
     assert_eq!(app.clip_view.editor.envelope_for(key(&app)), None);
 
-    // A Target with no parameters has nothing to automate; the Mixer's Volume is next.
+    // A Target with no parameters has nothing to automate: nothing is shown.
     let target = project.tracks[0].devices[0].target_mut().unwrap();
     target.parameters.clear();
     let mut app = app_with(project);
     tab(&mut app, EditorTab::Envelopes);
-    assert_eq!(choice(&app).one_lane(), Some(&volume()));
+    assert_eq!(choice(&app).one_lane(), None);
 }
 
 #[test]

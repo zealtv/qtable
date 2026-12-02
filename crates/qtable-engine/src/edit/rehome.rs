@@ -104,7 +104,13 @@ pub(crate) fn rehome_clip(
         Lane::Envelope(e) => Some(e),
         _ => None,
     }) {
-        if envelope.target.device == DeviceRef::Mixer {
+        // An argument a device answers for without holding a Target definition (a parameter of a
+        // kind with no definition) needs nothing carried: it resolves through the seam wherever
+        // its device exists. Moved to a track without that device, the lane finds no source and
+        // the edit is refused below, as an unresolved Target lane is.
+        if track.argument_parameter(&envelope.target).is_none()
+            && track.argument_info(&envelope.target).is_some()
+        {
             continue;
         }
         let source = carried.iter().find_map(|c| match c {

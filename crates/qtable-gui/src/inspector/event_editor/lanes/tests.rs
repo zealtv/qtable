@@ -324,7 +324,14 @@ fn an_envelope_lane_menu_offers_re_enable_only_while_that_argument_is_overridden
     let (mut app, key) = setup();
     let owned = clip_owned(&app, key).unwrap();
     let ids = identities(&owned);
-    let volume = crate::mixer_device::volume_field(key.track);
+    let volume = qtable_engine::model::FieldRef {
+        parameter: qtable_engine::model::ParameterRef {
+            track: key.track,
+            device: DeviceRef::Chain(DeviceId(1)),
+            key: qtable_engine::model::ParameterKey("level".into()),
+        },
+        field: qtable_engine::model::FieldKey("value".into()),
+    };
     let revision = app.project_revision();
     let at = |row| Target { key, revision, row };
     let rows: Vec<_> = (0..ids.len())
@@ -615,39 +622,12 @@ fn go_to_device_on_a_parameter_header_selects_the_automated_field() {
 }
 
 #[test]
-fn go_to_device_on_the_volume_header_shows_the_mixer() {
-    let (mut app, key) = setup();
-    app.selection.inspector_tab = crate::inspector_panel::Tab::Clip;
-    app.selection.devices.clear();
-    let volume = ArgumentRef::volume();
-    // Called directly: `update` turns the scroll request into a task at once.
-    crate::device_chain::go_to_argument(&mut app, key.track, &volume);
-    assert_eq!(
-        app.selection.inspector_tab,
-        crate::inspector_panel::Tab::Track
-    );
-    assert!(app.chrome.detail_open);
-    assert!(app.overlay.is_none());
-    // The Mixer is not a chain device: nothing is selected, and the tab scrolls to its end.
-    assert!(app.selection.devices.is_empty());
-    assert!(crate::browser::reveal_is_mixer(&app));
-    // Through the menu, the same item switches to the Track tab.
-    app.selection.inspector_tab = crate::inspector_panel::Tab::Clip;
-    let row = envelope_row(&app, key, DeviceRef::Mixer, "volume");
-    press_go_to_device_on_row(&mut app, key, row);
-    assert_eq!(
-        app.selection.inspector_tab,
-        crate::inspector_panel::Tab::Track
-    );
-}
-
-#[test]
 fn a_parameter_header_menu_ends_with_go_to_device_after_a_separator() {
     let (app, key) = setup();
     let revision = app.project_revision();
     for (device, parameter) in [
         (DeviceRef::Chain(DeviceId(1)), "opacity"),
-        (DeviceRef::Mixer, "volume"),
+        (DeviceRef::Chain(DeviceId(1)), "level"),
     ] {
         let row = envelope_row(&app, key, device, parameter);
         let entries = crate::context_menu::current_entries(
@@ -683,4 +663,49 @@ fn go_to_device_goes_nowhere_when_the_definition_is_gone() {
     };
     crate::device_chain::go_to_argument(&mut app, key.track, &missing);
     assert_eq!(app.selection.inspector_tab, before);
+}
+
+#[test]
+fn go_to_device_reveals_a_device_that_is_not_a_target() {
+    use qtable_engine::edit::ProjectEdit;
+    use qtable_engine::engine::Command;
+    use qtable_engine::model::{Device, DeviceKind, FieldKey, ParameterKey, ProbeDevice};
+    let (mut app, key) = setup();
+    assert!(crate::edit_actions::run_edit(
+        &mut app,
+        Command::Edit(ProjectEdit::PasteDevices {
+            track: key.track,
+            devices: vec![Device::new(
+                DeviceId(9),
+                DeviceKind::Probe(ProbeDevice::default())
+            )],
+            before: None,
+        }),
+    ));
+    // The paste gives the device its own id.
+    let probe = app
+        .project()
+        .track(key.track)
+        .unwrap()
+        .devices
+        .iter()
+        .find(|d| d.target().is_none())
+        .unwrap()
+        .id;
+    app.selection.inspector_tab = crate::inspector_panel::Tab::Clip;
+    app.selection.devices.clear();
+    let level = ArgumentRef {
+        device: DeviceRef::Chain(probe),
+        parameter: ParameterKey("level".into()),
+        field: FieldKey("value".into()),
+    };
+    crate::device_chain::go_to_argument(&mut app, key.track, &level);
+    assert_eq!(
+        app.selection.inspector_tab,
+        crate::inspector_panel::Tab::Track
+    );
+    assert!(app.project().device(probe).unwrap().1.expanded);
+    // A Probe has no entry or argument tab to select.
+    assert!(!app.device_chain.entry.contains_key(&probe));
+    assert!(!app.device_chain.field.contains_key(&probe));
 }

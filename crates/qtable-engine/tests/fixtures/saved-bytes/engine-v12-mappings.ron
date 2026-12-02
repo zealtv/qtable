@@ -1,6 +1,6 @@
 #![enable(implicit_some)]
 (
-    version: 12,
+    version: 15,
     project: (
         tempo: (120.0),
         time_signature: (
@@ -627,25 +627,6 @@
         ),
         mappings: [
             (
-                id: (1),
-                source: Midi((
-                    channel: 1,
-                    message: Cc(1),
-                )),
-                control: Argument((
-                    parameter: (
-                        track: (1),
-                        device: Mixer,
-                        key: "volume",
-                    ),
-                    field: ("value"),
-                )),
-                min: 0.0,
-                max: 1.0,
-                mode: Absolute,
-                takeover: r#None,
-            ),
-            (
                 id: (2),
                 source: Midi((
                     channel: 1,
@@ -757,44 +738,6 @@
                 max: 10.0,
                 mode: Absolute,
                 takeover: r#None,
-            ),
-            (
-                id: (8),
-                source: Midi((
-                    channel: 1,
-                    message: Cc(5),
-                )),
-                control: Argument((
-                    parameter: (
-                        track: (20),
-                        device: Mixer,
-                        key: "volume",
-                    ),
-                    field: ("value"),
-                )),
-                min: 0.9,
-                max: 0.1,
-                mode: Absolute,
-                takeover: r#None,
-            ),
-            (
-                id: (9),
-                source: Midi((
-                    channel: 1,
-                    message: Cc(6),
-                )),
-                control: Argument((
-                    parameter: (
-                        track: (22),
-                        device: Mixer,
-                        key: "volume",
-                    ),
-                    field: ("value"),
-                )),
-                min: 0.5,
-                max: 0.5,
-                mode: Absolute,
-                takeover: PickUp,
             ),
             (
                 id: (10),
@@ -964,25 +907,6 @@
                 )),
                 min: 0.0,
                 max: 10.0,
-                mode: Absolute,
-                takeover: ValueScaling,
-            ),
-            (
-                id: (22),
-                source: Midi((
-                    channel: 4,
-                    message: PitchBend,
-                )),
-                control: Argument((
-                    parameter: (
-                        track: (21),
-                        device: Mixer,
-                        key: "volume",
-                    ),
-                    field: ("value"),
-                )),
-                min: 0.0,
-                max: 1.0,
                 mode: Absolute,
                 takeover: ValueScaling,
             ),

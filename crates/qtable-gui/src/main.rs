@@ -21,6 +21,7 @@ mod control;
 mod control_focus;
 mod delay_fields;
 mod detail_layout;
+mod detail_switch;
 mod device_chain;
 mod dividers;
 mod drafts;
@@ -42,8 +43,13 @@ mod main_detail;
 mod map_mode;
 mod menu_keys;
 mod messages;
+mod meter_bands;
+mod meter_flow;
+mod meter_popup;
+mod meter_raster;
+mod meter_setting;
+mod meter_state;
 mod mixer_band;
-mod mixer_device;
 mod output_band;
 mod output_detail;
 mod outputs;
@@ -58,10 +64,13 @@ mod sections_menu;
 mod selection;
 mod settings_pane;
 mod shortcuts;
+mod source_name;
 mod stage_settings;
 mod status;
 mod strip_rows;
 mod style;
+#[cfg(test)]
+mod test_level;
 mod throughput;
 mod track_clipboard;
 mod track_detail;
@@ -106,6 +115,7 @@ fn main() -> iced::Result {
             if let Err(error) = app.remote.start() {
                 app.status.show_error(error);
             }
+            settings_pane::apply_meter(&app);
             capture::apply(app)
         },
         update,

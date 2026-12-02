@@ -5,7 +5,7 @@ use super::*;
 pub(crate) struct Envelope {
     pub(super) command: SchedulerCommand,
     pub(super) enqueued_at: Instant,
-    pub(super) submission: Option<crate::engine::Submission>,
+    pub(super) submission: Option<crate::ingress::Submission>,
     // Frozen at first dequeue, before this command's own hold.
     pub(super) admitted: Option<super::commands::admission::Decision>,
 }
@@ -26,7 +26,7 @@ impl CommandSender {
     pub(crate) fn send_with_context(
         &self,
         command: SchedulerCommand,
-        submission: Option<crate::engine::Submission>,
+        submission: Option<crate::ingress::Submission>,
     ) -> io::Result<()> {
         // Stamp at the shared seam, not at Engine::execute or at scheduler dequeue.
         // Concurrent producers may stamp in a different order from channel insertion:

@@ -16,12 +16,7 @@ impl ControlKind for ActivityDot {
             fill: off,
             frame: theme.control_contrast_frame,
             ink: theme.control_foreground,
-            accent: Color {
-                r: off.r + (self.ink.r - off.r) * level,
-                g: off.g + (self.ink.g - off.g) * level,
-                b: off.b + (self.ink.b - off.b) * level,
-                a: 1.0,
-            },
+            accent: super::theme::blend(off, self.ink, level),
         }
     }
     fn role(&self) -> SizeRole {

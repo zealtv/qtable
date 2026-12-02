@@ -33,6 +33,8 @@ pub(crate) enum Message {
     TabField(bool),
     DismissStatus,
     ToggleRegion(crate::chrome::Region),
+    /// A click on the status bar's clip or device thumbnail: show that view in the Detail View.
+    ShowDetailView(crate::detail_switch::View),
     /// Open or close the sections menu above the status bar's mixer icon.
     ToggleSectionsMenu,
     ToggleDetailSection(crate::inspector_panel::Tab, crate::detail_layout::SectionId),
@@ -81,7 +83,6 @@ pub(crate) enum Message {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum EditMessage {
-    MixerDevice(crate::mixer_device::MixerMessage),
     AddTrack,
     AddScene,
     DeleteSelectedClip,

@@ -1,4 +1,4 @@
-//! The selected track's devices, with its Mixer always the last device in the chain.
+//! The selected track's devices.
 use crate::{app::App, control_focus::View, messages::Message, style::detail};
 use iced::widget::{container, row, scrollable, text};
 use iced::{Element, Length};
@@ -7,42 +7,31 @@ use qtable_engine::model::Track;
 #[cfg(any(test, feature = "dev-hooks"))]
 mod capture;
 #[cfg(any(test, feature = "dev-hooks"))]
-pub(crate) use capture::{capture, hold_drag};
+pub(crate) use capture::{capture, hold_drag, monitor_phase, reveal_phase};
 mod face;
 pub(crate) use face::width;
 mod frame;
+pub(crate) mod monitor_face;
 pub(crate) mod target_face;
 pub(crate) const SCROLL: &str = "device-chain";
 
 pub(crate) fn view<'a>(app: &'a App, track: &'a Track, location: View) -> Element<'a, Message> {
-    let mixer = frame::panel(
-        app,
-        "Mixer",
-        crate::mixer_device::width(track),
-        scrollable(crate::mixer_device::view(app, track, location))
-            .direction(scrollable::Direction::Vertical(detail::scrollbar()))
-            .height(Length::Fill)
-            .into(),
-    );
     let chain: Element<'a, Message> = if track.devices.is_empty() {
-        row![
-            crate::browser::chain(
-                app,
-                track,
-                container(
-                    text(if track.capabilities().target_devices {
-                        "Drop a device here from the Browser"
-                    } else {
-                        "Targets require a Track with clips"
-                    })
-                    .size(detail::TEXT_SIZE)
-                    .color(app.theme.text_disabled),
-                )
-                .center(Length::Fill)
-                .into(),
-            ),
-            mixer
-        ]
+        row![crate::browser::chain(
+            app,
+            track,
+            container(
+                text(if track.capabilities().target_devices {
+                    "Drop a device here from the Browser"
+                } else {
+                    "Targets require a Track with clips"
+                })
+                .size(detail::TEXT_SIZE)
+                .color(app.theme.text_disabled),
+            )
+            .center(Length::Fill)
+            .into(),
+        ),]
         .spacing(detail::CHAIN_GAP)
         .width(Length::Fill)
         .height(Length::Fill)
@@ -54,16 +43,12 @@ pub(crate) fn view<'a>(app: &'a App, track: &'a Track, location: View) -> Elemen
             .map(|device| frame::device(app, device, location)))
         .spacing(detail::CHAIN_GAP)
         .height(Length::Fill);
-        // The Mixer follows the last device and scrolls with it, outside the drop and reorder regions.
         scrollable(
-            row![
-                crate::browser::chain(
-                    app,
-                    track,
-                    host::region(devices, track, &app.device_chain, app.cursor),
-                ),
-                mixer
-            ]
+            row![crate::browser::chain(
+                app,
+                track,
+                host::region(devices, track, &app.device_chain, app.cursor),
+            )]
             .spacing(detail::CHAIN_GAP)
             .height(Length::Fill),
         )
@@ -95,7 +80,7 @@ use crate::inspector_panel::Tab;
 use iced::{Point, Task};
 use qtable_engine::edit::ProjectEdit;
 use qtable_engine::engine::Command;
-use qtable_engine::model::{DeviceId, EntryKey, TrackId};
+use qtable_engine::model::{DeviceId, DeviceRef, EntryKey, TrackId};
 use std::collections::HashMap;
 
 mod host;
@@ -133,6 +118,19 @@ pub(crate) enum Action {
     CommitRename,
     RenameFocusChecked(DeviceId, String, u64, bool),
     Target(target_face::Action),
+    Monitor(monitor_face::Action),
+    /// A click on a source in the meter popup or the Monitor: reveal what sent.
+    RevealSource(qtable_engine::source::Source),
+}
+
+/// A device's width in the chain, in logical px: what the status bar's thumbnail scales.
+pub(crate) fn device_width(device: &qtable_engine::model::Device) -> f32 {
+    face::width(device)
+}
+
+/// The columns of cells a Target's face lays out (none for any other kind or an empty face).
+pub(crate) fn device_columns(device: &qtable_engine::model::Device) -> usize {
+    device.target().map_or(0, target_face::column_count)
 }
 
 pub(crate) fn shown(app: &App) -> bool {
@@ -151,14 +149,21 @@ pub(crate) fn shown_track(app: &App) -> Option<TrackId> {
     }
 }
 
+/// The track whose chain the state follows: the one the Detail View shows, else the selected
+/// clip's or header's track, else Main when Main's column holds the selection (a selected scene
+/// sits in it). The status bar's device thumbnail draws the same chain.
+pub(crate) fn chain_track(app: &App) -> Option<TrackId> {
+    shown_track(app).or_else(|| app.selection.track()).or_else(|| {
+        matches!(app.selection.owner, Some(crate::selection::ColumnOwner::Track(id)) if id == app.project().main.id)
+            .then_some(app.project().main.id)
+    })
+}
+
 pub(crate) fn reconcile(app: &mut App) {
     if shown(app) {
         app.dividers.lock_detail();
     }
-    let track = shown_track(app).or_else(|| app.selection.track()).or_else(|| {
-        matches!(app.selection.owner, Some(crate::selection::ColumnOwner::Track(id)) if id == app.project().main.id)
-            .then_some(app.project().main.id)
-    });
+    let track = chain_track(app);
     if app.device_chain.track != track {
         app.selection.devices.clear();
         app.selection.device_anchor = None;
@@ -241,6 +246,10 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
     match action {
         Action::Select(id) => select(app, id),
         Action::Target(action) => return target_face::update(app, action),
+        Action::Monitor(action) => monitor_face::update(app, action),
+        Action::RevealSource(source) => {
+            reveal_source(app, source);
+        }
         Action::Begin(id, origin) => {
             if app.device_chain.renaming.is_some() {
                 commit_rename(app);
@@ -552,34 +561,30 @@ pub(crate) fn go_to_event(
 }
 
 /// Go to Device for a parameter row: the Target device that defines the parameter an envelope
-/// automates, with its entry and the automated field selected in the Track tab. Volume lives on
-/// the Mixer, which has no definition to select, so the Track tab scrolls to it instead. The
-/// argument carries its device, so two Targets that define the same parameter name stay apart.
+/// automates, with its entry and the automated field selected in the Track tab. The argument
+/// carries its device, so two Targets that define the same parameter name stay apart.
 pub(crate) fn go_to_argument(
     app: &mut App,
     track: TrackId,
     argument: &qtable_engine::model::ArgumentRef,
 ) {
-    use qtable_engine::model::DeviceRef;
-    match argument.device {
-        DeviceRef::Mixer => {
-            if app.project().track(track).is_some() {
-                open_track_tab(app);
-                crate::browser::request_reveal_mixer(app);
-            }
-        }
-        DeviceRef::Chain(device) => {
-            if !parameter_defined(app, track, device, argument) || !reveal(app, device) {
-                return;
-            }
-            let key = EntryKey(argument.parameter.0.clone());
-            target_face::select_entry(app, device, key.clone());
-            target_face::select_argument(app, device, &key, &argument.field);
-        }
+    let DeviceRef::Chain(device) = argument.device;
+    if !parameter_defined(app, track, device, argument) || !reveal(app, device) {
+        return;
+    }
+    // Only a Target has an entry and an argument tab to select; any other kind is revealed as it is.
+    let is_target = app
+        .project()
+        .device(device)
+        .is_some_and(|(_, d)| d.target().is_some());
+    if is_target {
+        let key = EntryKey(argument.parameter.0.clone());
+        target_face::select_entry(app, device, key.clone());
+        target_face::select_argument(app, device, &key, &argument.field);
     }
 }
 
-/// Whether `device` on `track` is a Target that still defines the argument's parameter.
+/// Whether `device` on `track` still answers for the argument's parameter, whatever its kind.
 pub(crate) fn parameter_defined(
     app: &App,
     track: TrackId,
@@ -588,9 +593,85 @@ pub(crate) fn parameter_defined(
 ) -> bool {
     app.project()
         .track(track)
-        .and_then(|t| t.device(device))
-        .and_then(qtable_engine::model::Device::target)
-        .is_some_and(|target| target.parameter(&argument.parameter).is_some())
+        .and_then(|t| t.host(qtable_engine::model::DeviceRef::Chain(device)))
+        .is_some_and(|host| host.parameter(&argument.parameter).is_some())
+}
+
+/// Reveals what sent a message (design item 3, 2026-12-02): selects its track, then opens the
+/// clip in the Clip tab, or the Target device in the Track tab with the control's entry and
+/// argument selected, as Go to Device does. It scrolls the Detail View's chain to the device and
+/// never the Session View. A source that has gone, or an Output's own send, does nothing.
+/// Returns whether anything was revealed.
+pub(crate) fn reveal_source(app: &mut App, source: qtable_engine::source::Source) -> bool {
+    use crate::{grid, update::grid_actions};
+    use qtable_engine::model::{ArgumentRef, EventRef, ParameterKey};
+    use qtable_engine::source::{KeyId, Source};
+    let Some(track) = source.track() else {
+        return false;
+    };
+    if !crate::source_name::Namer::for_strip(app.project(), track).exists(source) {
+        return false;
+    }
+    app.close_overlay();
+    match source {
+        Source::Clip { clip, .. } => {
+            let Some(slot) = app.project().track(track).and_then(|t| {
+                t.slots
+                    .iter()
+                    .position(|s| s.clip.as_ref().is_some_and(|c| c.id == clip))
+            }) else {
+                return false;
+            };
+            grid_actions::update(app, grid::Action::OpenClip(track, slot));
+        }
+        Source::Parameter {
+            device: DeviceRef::Chain(device),
+            key,
+            ..
+        } => {
+            let Some(argument) = app
+                .project()
+                .track(track)
+                .and_then(|t| t.host(DeviceRef::Chain(device)))
+                .and_then(|host| {
+                    host.parameters()
+                        .into_iter()
+                        .find(|p| KeyId::of(&p.key.0) == key)
+                        .and_then(|p| {
+                            p.fields.first().map(|field| ArgumentRef {
+                                device: DeviceRef::Chain(device),
+                                parameter: ParameterKey(p.key.0.clone()),
+                                field: field.key.clone().into_owned(),
+                            })
+                        })
+                })
+            else {
+                return false;
+            };
+            grid_actions::update(app, grid::Action::SelectTrack(track, false));
+            go_to_argument(app, track, &argument);
+        }
+        Source::Control {
+            device: DeviceRef::Chain(device),
+            key,
+            ..
+        } => {
+            let Some(event) = app
+                .project()
+                .track(track)
+                .and_then(|t| t.devices.iter().find(|d| d.id == device))
+                .and_then(|d| d.target())
+                .and_then(|t| t.events.iter().find(|e| KeyId::of(&e.key.0) == key))
+                .map(|e| e.key.clone())
+            else {
+                return false;
+            };
+            grid_actions::update(app, grid::Action::SelectTrack(track, false));
+            go_to_event(app, track, EventRef { device, key: event });
+        }
+        Source::Output(_) => return false,
+    }
+    true
 }
 
 fn open_track_tab(app: &mut App) {
@@ -622,5 +703,7 @@ fn reveal(app: &mut App, device: DeviceId) -> bool {
     true
 }
 
+#[cfg(test)]
+mod reveal_tests;
 #[cfg(test)]
 mod tests;

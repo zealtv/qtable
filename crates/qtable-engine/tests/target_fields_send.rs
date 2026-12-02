@@ -113,7 +113,7 @@ fn controls_convert_to_ordered_wire_values_and_unchanged_options_are_not_resent(
         })
         .unwrap();
     int.value = -1.6;
-    assert_eq!(int.argument(), OscArgument::Int(-2));
+    assert_eq!(int.argument(int.value), Some(OscArgument::Int(-2)));
     assert_eq!(view.fields.len(), 8);
     let mut engine = Engine::new(p).unwrap();
     engine.execute(Command::Play).unwrap();

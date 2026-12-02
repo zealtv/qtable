@@ -10,7 +10,7 @@ use crate::parameter_gesture::{AutomationState, Effective, effective_in};
 use iced::Point;
 use iced::widget::canvas::Path;
 use qtable_engine::model::{
-    ArgumentRef, Axis, BeatTime, Breakpoint, Clip, DeviceRef, EventRef, FieldRef, Project, TrackId,
+    ArgumentRef, Axis, BeatTime, Breakpoint, Clip, EventRef, FieldRef, Project, TrackId,
     format_float,
 };
 
@@ -34,7 +34,7 @@ pub(crate) struct EnvelopeRow {
     pub max: f64,
     /// Enum option labels, or Off and On for a Toggle; empty for numbers.
     pub labels: Vec<String>,
-    /// The argument's control on its Target; `None` for Mixer Volume, which is a Float.
+    /// The argument's control on its device; `None` when the device no longer answers for it.
     pub control: Option<qtable_engine::model::Control>,
     pub points: Vec<Breakpoint>,
     /// The argument's output Threshold; Draw Mode's freehand thinning tolerates this much.
@@ -232,93 +232,39 @@ fn envelope_row(
     track: TrackId,
     envelope: &qtable_engine::model::AutomationEnvelope,
 ) -> EnvelopeRow {
-    let spec = owner.and_then(|t| t.argument_spec(&envelope.target));
-    let axis = owner
-        .and_then(|t| t.argument_axis(&envelope.target))
-        .unwrap_or(Axis::Continuous);
+    // Everything about the argument comes from its device kind, through the seam.
+    let info = owner.and_then(|t| t.argument_info(&envelope.target));
+    let field = info.as_ref().map(|i| i.field());
     EnvelopeRow {
         field: envelope.target.on(track),
         target: envelope.target.clone(),
-        axis,
-        min: spec.as_ref().map_or(0.0, |s| s.min),
-        max: spec.as_ref().map_or(1.0, |s| s.max),
-        labels: owner
-            .map(|t| value_labels(t, &envelope.target))
-            .unwrap_or_default(),
-        control: owner
-            .and_then(|t| argument_field(t, &envelope.target))
-            .map(|f| f.control),
+        axis: field.map_or(Axis::Continuous, |f| f.axis),
+        min: field.map_or(0.0, |f| f.spec.min),
+        max: field.map_or(1.0, |f| f.spec.max),
+        labels: field.map(|f| f.value_labels()).unwrap_or_default(),
+        control: field.map(|f| f.control),
         points: envelope.points.clone(),
-        threshold: owner
-            .and_then(|t| argument_field(t, &envelope.target))
-            .map_or(0.0, |f| f.effective_threshold()),
+        // A Threshold is in sent units after Mapping, the lane in the argument's own units, so a
+        // parameter with a mapping gives the lane none (drawing then keeps its pixel tolerance).
+        threshold: match (&info, field) {
+            (Some(info), Some(field)) if info.parameter.mapping.is_none() => field.threshold,
+            _ => 0.0,
+        },
         region: envelope.region,
     }
 }
 
-fn definition<'a>(
-    track: &'a qtable_engine::model::Track,
-    target: &ArgumentRef,
-) -> Option<(
-    &'a qtable_engine::model::Device,
-    &'a qtable_engine::model::ParameterDef,
-    usize,
-)> {
-    let (device, parameter) = track.argument_parameter(target)?;
-    let position = parameter
-        .fields
-        .iter()
-        .position(|f| f.key == target.field)?;
-    Some((device, parameter, position))
-}
-
-/// The definition behind an argument of a Target device; the Mixer's Volume has none.
-pub(crate) fn argument_field<'a>(
-    track: &'a qtable_engine::model::Track,
-    target: &ArgumentRef,
-) -> Option<&'a qtable_engine::model::FieldDef> {
-    let (_, parameter, position) = definition(track, target)?;
-    parameter.fields.get(position)
-}
-
-/// The device and argument names a lane header shows. A multi-argument parameter reads
-/// "Position · x", as the chooser will list it.
+/// The device and argument names a lane header shows: what the seam names them, so the lane
+/// header, the chooser and the remote descriptor read one name ("Position x").
 pub(crate) fn argument_names(
     track: &qtable_engine::model::Track,
     target: &ArgumentRef,
 ) -> (String, String) {
-    match target.device {
-        DeviceRef::Mixer => ("Mixer".into(), "Volume".into()),
-        DeviceRef::Chain(_) => definition(track, target).map_or_else(
-            Default::default,
-            |(device, parameter, position)| {
-                let name = if parameter.fields.len() == 1 {
-                    parameter.display_name().to_owned()
-                } else {
-                    format!(
-                        "{} · {}",
-                        parameter.display_name(),
-                        parameter.fields[position].display_name(position)
-                    )
-                };
-                (device.name.clone(), name)
-            },
-        ),
-    }
-}
-
-fn value_labels(track: &qtable_engine::model::Track, target: &ArgumentRef) -> Vec<String> {
-    let Some((_, parameter, position)) = definition(track, target) else {
-        return vec![];
-    };
-    let field = &parameter.fields[position];
-    match field.control {
-        qtable_engine::model::Control::Toggle => vec!["Off".into(), "On".into()],
-        qtable_engine::model::Control::Enum => {
-            field.options.iter().map(|o| o.label.clone()).collect()
-        }
-        _ => vec![],
-    }
+    track
+        .argument_info(target)
+        .map_or_else(Default::default, |info| {
+            (info.device_name.to_string(), info.name())
+        })
 }
 
 impl EnvelopeRow {

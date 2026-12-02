@@ -218,6 +218,7 @@ pub(crate) fn view<'a>(
     project: &'a qtable_engine::model::Project,
     controls: crate::drafts::Controls<'a>,
     theme: crate::control::Theme,
+    switch: &crate::detail_switch::Slots,
 ) -> Element<'a, Message> {
     let (message, severity) = status.display(project);
     // Keep the strip one line high. Long paths/errors are readable in the tooltip.
@@ -251,6 +252,7 @@ pub(crate) fn view<'a>(
             crate::info::Id::DismissStatus,
         ));
     }
+    strip = strip.push(crate::detail_switch::view(switch, theme));
     strip = strip.push(mixer_icon(controls, chrome));
     strip = strip.push(crate::chrome::toggle(
         if chrome.detail_open { "▼" } else { "▲" },
@@ -361,15 +363,16 @@ mod tests {
         use qtable_engine::model::{EVERY_FRAME_RATE_NOTICE, Project, SendMode};
         assert_eq!(StatusLine::for_project(&Project::default()).message(), None);
         let mut project = Project::default();
-        let output = &mut project.main.mixer_device.volume.output;
-        output.enabled = true;
+        project.main = project.main.clone().with_probe();
+        project.main.set_probe_on(true);
+        let output = &mut project.main.probe_mut().level_output;
         output.send_mode = SendMode::EveryFrame;
         output.stream_rate = 50.0;
         let line = StatusLine::for_project(&project);
         assert_eq!(line.message(), Some(EVERY_FRAME_RATE_NOTICE));
         assert_eq!(line.severity(), Severity::Notice);
         // A validation error is the more urgent message.
-        project.main.mixer_device.volume.output.stream_rate = 100.0;
+        project.main.probe_mut().level_output.address.clear();
         assert_eq!(
             StatusLine::for_project(&project).severity(),
             Severity::Error

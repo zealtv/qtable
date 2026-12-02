@@ -9,7 +9,7 @@ fn due_at_20() -> (Project, Rig, mpsc::Receiver<SchedulerEvent>, EventSink) {
     let mut p = at_50_hz(project(SendMode::Continuous, 0.0));
     let mut rig = Rig::new(&p);
     rig.stages.diagnostics = true;
-    set_volume(&mut p, 0.4);
+    set_level(&mut p, 0.4);
     rig.update(&p, 5);
     let (tx, rx) = mpsc::sync_channel(100);
     (p, rig, rx, EventSink::new(tx))

@@ -9,6 +9,9 @@ pub(crate) fn capture(app: &mut App) {
     let Some(track) = shown_track(app) else {
         return;
     };
+    if let Some(view) = mode.strip_prefix("monitor-") {
+        return capture_monitor(app, track, view);
+    }
     if mode.starts_with("face") {
         return capture_face(app, track, &mode);
     }
@@ -343,4 +346,166 @@ fn capture_args(app: &mut App, track: TrackId, kind: &str) {
         let _ = target_face::update(app, Face::Definition(device, edit));
     }
     let _ = target_face::update(app, Face::Select(device, key));
+}
+
+/// `QTABLE_CAPTURE_MONITOR_SECOND=off|clear`, on the Monitor capture: `QTABLE_CAPTURE_MONITOR_AT` ticks
+/// (33 ms each, default 100) after launch, turns
+/// the first Monitor's Device On off, or presses its Clear, through the ordinary action. The second
+/// Monitor keeps reading, so one capture shows the first frozen (off) or counting again from the
+/// clear (clear) beside the one that did not.
+pub(crate) fn monitor_phase(app: &mut App) {
+    let Ok(phase) = std::env::var("QTABLE_CAPTURE_MONITOR_SECOND") else {
+        return;
+    };
+    let at: u64 = std::env::var("QTABLE_CAPTURE_MONITOR_AT")
+        .ok()
+        .and_then(|ticks| ticks.parse().ok())
+        .unwrap_or(100);
+    if app.tick_count != at {
+        return;
+    }
+    let Some(track) = shown_track(app) else {
+        return;
+    };
+    let Some(first) = app.project().track(track).and_then(|t| {
+        t.devices
+            .iter()
+            .find(|d| matches!(d.kind, qtable_engine::model::DeviceKind::Monitor(_)))
+            .map(|d| d.id)
+    }) else {
+        return;
+    };
+    match phase.as_str() {
+        "off" => {
+            crate::edit_actions::run_edit(
+                app,
+                Command::Edit(ProjectEdit::SetDevicesActive {
+                    devices: vec![first],
+                    active: false,
+                }),
+            );
+        }
+        "clear" => monitor_face::update(app, monitor_face::Action::Clear(first)),
+        _ => {}
+    }
+}
+
+/// `QTABLE_CAPTURE_REVEAL=1`: at tick `QTABLE_CAPTURE_REVEAL_AT` (default 100) click the first row
+/// that can reveal, through the ordinary action: the open meter popup's first row, else the first
+/// row of the Monitor on the shown track. Run beside the same capture without the variable, the
+/// pair shows a window before and after a reveal.
+pub(crate) fn reveal_phase(app: &mut App) {
+    if std::env::var_os("QTABLE_CAPTURE_REVEAL").is_none() {
+        return;
+    }
+    let at: u64 = std::env::var("QTABLE_CAPTURE_REVEAL_AT")
+        .ok()
+        .and_then(|ticks| ticks.parse().ok())
+        .unwrap_or(100);
+    if app.tick_count != at {
+        return;
+    }
+    let source = match &app.overlay {
+        Some(crate::overlay::Overlay::MeterPopup(open)) => {
+            crate::meter_popup::capture::first_reveal(app, open)
+        }
+        _ => shown_track(app)
+            .and_then(|id| app.project().track(id))
+            .and_then(|track| {
+                track
+                    .devices
+                    .iter()
+                    .filter(|d| matches!(d.kind, qtable_engine::model::DeviceKind::Monitor(_)))
+                    .find_map(|d| {
+                        let watch = app.monitors.get(d.id)?;
+                        watch.feed.rows.iter().map(|row| row.source).find(|source| {
+                            crate::source_name::Namer::for_strip(app.project(), track.id)
+                                .exists(*source)
+                        })
+                    })
+            }),
+    };
+    if let Some(source) = source {
+        reveal_source(app, source);
+    }
+}
+
+/// `monitor-table` or `monitor-log`: a Monitor expanded on the shown track (`QTABLE_CAPTURE_MONITOR_FILTER`
+/// types nothing but stores that filter), with the transport playing and the first scene launched,
+/// so the face has traffic to show.
+fn capture_monitor(app: &mut App, track: TrackId, view: &str) {
+    use qtable_engine::model::{DeviceKind, MonitorDevice, MonitorView};
+    crate::edit_actions::run_edit(
+        app,
+        Command::Edit(ProjectEdit::AddDevice {
+            track,
+            kind: NewDevice::Monitor,
+            before: None,
+        }),
+    );
+    let Some(device) = app
+        .project()
+        .track(track)
+        .and_then(|t| {
+            t.devices
+                .iter()
+                .find(|d| matches!(d.kind, DeviceKind::Monitor(_)))
+        })
+        .map(|d| d.id)
+    else {
+        return;
+    };
+    crate::edit_actions::run_edit(
+        app,
+        Command::Edit(ProjectEdit::SetDeviceExpanded {
+            device,
+            expanded: true,
+        }),
+    );
+    crate::edit_actions::run_edit(
+        app,
+        Command::Edit(ProjectEdit::SetMonitor {
+            device,
+            settings: MonitorDevice {
+                view: if view == "log" {
+                    MonitorView::Log
+                } else {
+                    MonitorView::Table
+                },
+                filter: std::env::var("QTABLE_CAPTURE_MONITOR_FILTER").unwrap_or_default(),
+                paused: false,
+            },
+        }),
+    );
+    if std::env::var_os("QTABLE_CAPTURE_MONITOR_SECOND").is_some() {
+        // A second Monitor that keeps reading, to compare the first with.
+        crate::edit_actions::run_edit(
+            app,
+            Command::Edit(ProjectEdit::AddDevice {
+                track,
+                kind: NewDevice::Monitor,
+                before: None,
+            }),
+        );
+        if let Some(second) = app.project().track(track).and_then(|t| {
+            t.devices
+                .iter()
+                .rev()
+                .find(|d| matches!(d.kind, qtable_engine::model::DeviceKind::Monitor(_)))
+                .map(|d| d.id)
+        }) {
+            crate::edit_actions::run_edit(
+                app,
+                Command::Edit(ProjectEdit::SetDeviceExpanded {
+                    device: second,
+                    expanded: true,
+                }),
+            );
+        }
+    }
+    reconcile(app);
+    let _ = crate::update::update(app, Message::Play);
+    if let Some(scene) = app.project().scenes.first().map(|scene| scene.id) {
+        let _ = crate::update::update(app, Message::Grid(crate::grid::Action::LaunchScene(scene)));
+    }
 }

@@ -2,12 +2,15 @@
 //! Threshold and delay. The output stages do the sending, on frames.
 use super::output_stage::slot::Settings;
 use super::*;
-use crate::model::{DeviceRef, OscArgument, ParameterRef, Track, parameter_value_flow};
+use crate::model::{OscArgument, ParameterRef, Track, parameter_value_flow};
+use crate::source::Source;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Control {
     pub target: ParameterRef,
+    /// `target`'s handle for the sends it makes, hashed once here, not per send.
+    pub source: Source,
     pub output: TrackId,
     pub address: String,
     /// The value in its receiver's OSC type and units.
@@ -29,10 +32,11 @@ pub(super) fn controls(project: &Project) -> Vec<Control> {
                 .filter_map(move |output| {
                     let parameter = project.parameter(&target)?;
                     Some(Control {
+                        source: target.source(),
                         target: target.clone(),
                         output: output.id,
                         address: project.parameter_address(&target, output.id)?,
-                        send: send_values(&target, &parameter)?,
+                        send: send_values(&parameter)?,
                         settings: Settings {
                             mode: parameter.output.send_mode,
                             thresholds: parameter
@@ -49,11 +53,8 @@ pub(super) fn controls(project: &Project) -> Vec<Control> {
 }
 
 /// The one wire conversion boundary for manual and sampled parameter values.
-pub(super) fn send_values(
-    target: &ParameterRef,
-    parameter: &crate::model::ParameterView<'_>,
-) -> Option<SendValues> {
-    let template = SendTemplate::new(target, parameter);
+pub(super) fn send_values(parameter: &crate::model::ParameterInfo<'_>) -> Option<SendValues> {
+    let template = SendTemplate::new(parameter);
     Some(SendValues(
         template
             .convert(parameter.fields.iter().map(|f| f.value))?
@@ -69,35 +70,28 @@ pub(super) struct SendTemplate {
 #[derive(Clone)]
 struct WireField {
     spec: crate::model::ParameterSpec,
-    conversion: Conversion,
-}
-#[derive(Clone)]
-enum Conversion {
-    Mixer(crate::model::Mapping),
-    Enum(Arc<[SendValue]>),
-    Numeric(crate::model::FieldType),
+    /// The model's one conversion decides what a value selects; this holds its inputs.
+    conversion: crate::model::Conversion,
+    /// The Enum options as send values, for `Wire::Option`.
+    options: Arc<[SendValue]>,
+    /// The parameter's mapping, where its kind has one; None passes the value through.
+    mapping: Option<crate::model::Mapping>,
 }
 impl SendTemplate {
-    pub fn new(target: &ParameterRef, parameter: &crate::model::ParameterView<'_>) -> Self {
+    pub fn new(parameter: &crate::model::ParameterInfo<'_>) -> Self {
         Self {
             fields: parameter
                 .fields
                 .iter()
                 .map(|field| WireField {
                     spec: field.spec.clone().into_owned(),
-                    conversion: if target.device == DeviceRef::Mixer {
-                        Conversion::Mixer(parameter.output.mapping)
-                    } else if field.control == crate::model::Control::Enum {
-                        Conversion::Enum(
-                            field
-                                .options
-                                .iter()
-                                .map(|o| SendValue::from(o.value.clone()))
-                                .collect(),
-                        )
-                    } else {
-                        Conversion::Numeric(field.value_type)
-                    },
+                    conversion: field.conversion(),
+                    options: field
+                        .options
+                        .iter()
+                        .map(|o| SendValue::from(o.value.clone()))
+                        .collect(),
+                    mapping: parameter.mapping,
                 })
                 .collect(),
         }
@@ -129,18 +123,19 @@ impl SendTemplate {
 }
 impl WireField {
     fn convert(&self, value: f64) -> Option<SendValue> {
-        use crate::model::FieldType;
-        Some(match &self.conversion {
-            Conversion::Mixer(mapping) => {
-                SendValue::Float(parameter_value_flow(&self.spec, value, *mapping).ok()?)
-            }
-            Conversion::Enum(options) => options.get(value.round() as usize)?.clone(),
-            Conversion::Numeric(kind) => match kind {
-                FieldType::Float => SendValue::Float(value as f32),
-                FieldType::Int => SendValue::Int(value.round() as i32),
-                FieldType::Bool => SendValue::Bool(value != 0.0),
-                FieldType::String => unreachable!("String parameters use Enum"),
-            },
+        use crate::model::Wire;
+        // An Enum's value is an option index: past its options it selects nothing, so a frame
+        // sends nothing rather than the last option. Every other value takes the pipeline.
+        let value = if self.conversion.control == crate::model::Control::Enum {
+            value
+        } else {
+            parameter_value_flow(&self.spec, value, self.mapping).ok()?
+        };
+        Some(match self.conversion.wire(value)? {
+            Wire::Float(v) => SendValue::Float(v),
+            Wire::Int(v) => SendValue::Int(v),
+            Wire::Bool(v) => SendValue::Bool(v),
+            Wire::Option(index) => self.options.get(index)?.clone(),
         })
     }
 }
@@ -271,5 +266,108 @@ impl SendValues {
     }
     pub fn arguments(&self) -> Vec<rosc::OscType> {
         self.0.iter().map(SendValue::argument).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{
+        DeviceId, DeviceRef, EntryKey, FieldDef, FieldKey, FieldType, OscAddress, ParameterDef,
+        SendMode,
+    };
+
+    /// One parameter with an argument of each wire type, so one table covers every conversion.
+    fn project() -> (Project, ParameterRef) {
+        let mut track = Track::new(TrackId(1), "Track", 0);
+        let device = track.first_target_mut_or_insert(|| DeviceId(1));
+        let fields = [
+            ("f", FieldType::Float),
+            ("i", FieldType::Int),
+            ("b", FieldType::Bool),
+            ("e", FieldType::String),
+        ]
+        .map(|(key, kind)| FieldDef::new(FieldKey(key.into()), kind, true))
+        .to_vec();
+        device.target_mut().unwrap().parameters.push(ParameterDef {
+            key: EntryKey("p".into()),
+            name: String::new(),
+            path: OscAddress::Relative("/p".into()),
+            fields,
+            send_mode: SendMode::Continuous,
+        });
+        let target = ParameterRef {
+            track: TrackId(1),
+            device: DeviceRef::Chain(DeviceId(1)),
+            key: crate::model::ParameterKey("p".into()),
+        };
+        (
+            Project {
+                tracks: vec![track],
+                ..Project::default()
+            },
+            target,
+        )
+    }
+
+    #[test]
+    fn a_sent_frame_converts_as_every_other_client_does() {
+        let (project, target) = project();
+        let info = project.parameter(&target).unwrap();
+        let template = SendTemplate::new(&info);
+        // Whole and fractional values, and the Enum's two option indexes.
+        for value in [0.0, 0.4, 0.5, 1.0] {
+            for (position, field) in info.fields.iter().enumerate() {
+                assert_eq!(
+                    template.fields[position].convert(value),
+                    field.argument(value).map(SendValue::from),
+                    "{} at {value}",
+                    field.key.0
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_parameter_takes_the_pipeline_except_that_an_enum_index_past_its_options_sends_nothing()
+    {
+        let (project, target) = project();
+        let info = project.parameter(&target).unwrap();
+        let template = SendTemplate::new(&info);
+        // A Float past its range is clamped to the spec first.
+        assert_eq!(template.fields[0].convert(1.6), Some(SendValue::Float(1.0)));
+        // An Enum index past its options selects nothing, here and in every other client.
+        assert_eq!(template.fields[3].convert(5.0), None);
+        assert_eq!(template.convert([0.0, 0.0, 0.0, 2.0]), None);
+        assert_eq!(info.fields[3].argument(2.0), None);
+        // A negative index saturates to the first option, as everywhere.
+        assert_eq!(
+            template.fields[3].convert(-3.0),
+            template.fields[3].convert(0.0)
+        );
+    }
+
+    #[test]
+    fn a_target_value_passes_the_pipeline_untouched_whatever_its_range() {
+        let (mut project, target) = project();
+        // A range wider than a default Mapping's [0, 1] input must not squeeze the value.
+        let field = &mut project.tracks[0].devices[0]
+            .target_mut()
+            .unwrap()
+            .parameters[0]
+            .fields[0];
+        field.range = Some([0.0, 127.0]);
+        field.value = Some(100.5);
+        let info = project.parameter(&target).unwrap();
+        let template = SendTemplate::new(&info);
+        assert_eq!(
+            template.fields[0].convert(100.5),
+            Some(SendValue::Float(100.5))
+        );
+        assert_eq!(
+            template.fields[1].convert(0.3),
+            Some(SendValue::Int(0)),
+            "an Int argument still rounds after the pipeline"
+        );
     }
 }

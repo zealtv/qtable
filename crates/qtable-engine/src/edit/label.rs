@@ -18,8 +18,10 @@ impl ProjectEdit {
             ProjectEdit::RenameDevice { .. } => "Rename Device",
             ProjectEdit::SetDeviceExpanded { .. } => "Expand Device",
             ProjectEdit::SetDevicesActive { .. } => "Set Device Activator",
+            ProjectEdit::SetMonitor { .. } => "Set Monitor",
             ProjectEdit::EditTarget { .. } => "Edit Target",
             ProjectEdit::SetParameter { .. } | ProjectEdit::SetParameters(_) => "Set Value",
+            #[cfg(feature = "test-kinds")]
             ProjectEdit::SetParameterOutput { .. } => "Set Parameter Output",
             ProjectEdit::SetTrackPath { .. } => "Set Track Path",
             ProjectEdit::AddOutput { .. } => "Add Output",

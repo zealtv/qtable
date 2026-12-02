@@ -304,16 +304,6 @@ fn rendered_empty_and_populated_chains_exclude_the_mixer() {
             hit(&geometry, Point::new(20.0, 50.0)),
             Some(DropTarget::Chain { track, before })
         );
-        // The Mixer, last in the chain, is no drop target.
-        let target = app.project().track(track).unwrap().devices.first();
-        let target = target.map_or(0.0, |d| crate::device_chain::width(d) + 8.0);
-        let mixer_x = 4.0 + target + 20.0;
-        let mixer_x = if count == 0 {
-            900.0 - 4.0 - crate::mixer_device::width(app.project().track(track).unwrap()) + 20.0
-        } else {
-            mixer_x
-        };
-        assert_eq!(hit(&geometry, Point::new(mixer_x, 50.0)), None);
         if count == 1 {
             assert_eq!(
                 hit(&geometry, Point::new(4.0 + 400.0, 50.0)),
@@ -410,4 +400,107 @@ fn no_track_double_click_and_project_replacement_cannot_load_a_stale_drag() {
     assert_eq!(app.project_revision(), revision);
     assert!(app.device_drag.is_none());
     assert!(app.browser.geometry.borrow().is_empty());
+}
+
+#[test]
+fn list_groups_kinds_by_category_in_chain_order_one_divider_each() {
+    // Targets and the Monitor (a Processor) are the two categories, in chain order: the
+    // Monitor's arrival took one line in `NewDevice::ALL` and no edit here or in the view.
+    let real = groups(NewDevice::ALL.iter().map(|&item| (category(item), item)));
+    assert_eq!(
+        real,
+        [
+            (DeviceCategory::Target, vec![NewDevice::Target]),
+            (DeviceCategory::Processor, vec![NewDevice::Monitor]),
+        ]
+    );
+    assert_eq!(listed(), [NewDevice::Target, NewDevice::Monitor]);
+    // Kinds in two categories, given out of order, give two groups in chain order, each keeping
+    // its members' order.
+    let two = groups([
+        (DeviceCategory::Processor, NewDevice::Target),
+        (DeviceCategory::Target, NewDevice::Target),
+        (DeviceCategory::Processor, NewDevice::Target),
+    ]);
+    assert_eq!(
+        two.iter()
+            .map(|(c, items)| (*c, items.len()))
+            .collect::<Vec<_>>(),
+        [(DeviceCategory::Target, 1), (DeviceCategory::Processor, 2)]
+    );
+    assert!(groups([]).is_empty());
+}
+
+#[test]
+fn arrow_keys_step_through_the_flat_list_and_stop_at_its_ends() {
+    let mut app = app();
+    send(&mut app, Message::SetFocus(Focus::Browser));
+    let key = |key| Message::KeyPressed {
+        key: Key::Named(key),
+        modifiers: Modifiers::NONE,
+        repeat: false,
+        ignored: true,
+    };
+    app.browser.selected = None;
+    send(&mut app, key(Named::ArrowUp));
+    assert_eq!(app.browser.selected, Some(NewDevice::Target));
+    send(&mut app, key(Named::ArrowUp));
+    assert_eq!(
+        app.browser.selected,
+        Some(NewDevice::Target),
+        "stops at the top"
+    );
+    send(&mut app, key(Named::ArrowDown));
+    assert_eq!(app.browser.selected, Some(NewDevice::Monitor));
+    send(&mut app, key(Named::ArrowDown));
+    assert_eq!(
+        app.browser.selected,
+        Some(NewDevice::Monitor),
+        "stops at the bottom"
+    );
+    send(&mut app, key(Named::ArrowUp));
+    assert_eq!(app.browser.selected, Some(NewDevice::Target));
+}
+
+/// Every text widget in `element`, laid out by the test renderer, as the widget reports it to
+/// an `Operation`.
+fn rendered_texts(mut element: Element<'_, Message>) -> Vec<String> {
+    use iced::advanced::widget::Operation;
+    struct Texts(Vec<String>);
+    impl Operation for Texts {
+        fn text(&mut self, _: Option<&iced::widget::Id>, _: Rectangle, text: &str) {
+            self.0.push(text.to_owned());
+        }
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+    }
+    let renderer = crate::grid::test_renderer();
+    let mut tree = Tree::new(&element);
+    let node = element.as_widget_mut().layout(
+        &mut tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(300.0, 600.0)),
+    );
+    let mut texts = Texts(Vec::new());
+    element
+        .as_widget_mut()
+        .operate(&mut tree, Layout::new(&node), &renderer, &mut texts);
+    texts.0
+}
+
+#[test]
+fn rendered_list_has_no_sidebar_or_name_header() {
+    let app = app();
+    let texts = rendered_texts(view(&app));
+    assert!(texts.iter().any(|t| t == "Browser"));
+    assert!(texts.iter().any(|t| t == "Targets"), "{texts:?}");
+    assert!(texts.iter().any(|t| t.ends_with("Target")), "{texts:?}");
+    // The Monitor brings its own category's divider, with no edit to the view.
+    assert!(texts.iter().any(|t| t == "Processors"), "{texts:?}");
+    assert!(texts.iter().any(|t| t.ends_with("Monitor")), "{texts:?}");
+    assert!(
+        !texts.iter().any(|t| t == "Library" || t == "Name"),
+        "{texts:?}"
+    );
 }

@@ -14,11 +14,11 @@ pub struct Project {
     pub follow_actions_enabled: bool,
     pub random_seed: u64,
     pub next_colour_index: usize,
-    pub outputs: Vec<model::Track>,
-    pub tracks: Vec<model::Track>,
+    pub outputs: Vec<super::v14::Track>,
+    pub tracks: Vec<super::v14::Track>,
     pub scenes: Vec<model::Scene>,
-    pub main: model::Track,
-    pub mappings: Vec<model::RemoteMapping>,
+    pub main: super::v14::Track,
+    pub mappings: Vec<super::v14::RemoteMapping>,
 }
 
 impl Default for Project {
@@ -31,11 +31,11 @@ impl Default for Project {
             follow_actions_enabled: new.follow_actions_enabled,
             random_seed: new.random_seed,
             next_colour_index: new.next_colour_index,
-            outputs: new.outputs,
-            tracks: new.tracks,
+            outputs: Vec::new(),
+            tracks: Vec::new(),
             scenes: new.scenes,
-            main: new.main,
-            mappings: new.mappings,
+            main: super::v14::Track::shell(new.main),
+            mappings: Vec::new(),
         }
     }
 }
@@ -44,7 +44,13 @@ impl Default for Project {
 /// groups, so the set keeps that rule here, however far the current format opens nesting;
 /// nothing is rewritten (ids, order, routes, folds, slots and mappings pass through).
 pub(super) fn migrate(old: Project) -> Result<super::v11::Project, model::ModelError> {
-    model::validate_flat_groups(&old.tracks)?;
+    let current: Vec<model::Track> = old
+        .tracks
+        .iter()
+        .cloned()
+        .map(super::v14::Track::current)
+        .collect();
+    model::validate_flat_groups(&current)?;
     Ok(super::v11::Project {
         tempo: old.tempo,
         time_signature: old.time_signature,

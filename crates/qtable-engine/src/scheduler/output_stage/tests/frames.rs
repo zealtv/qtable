@@ -9,8 +9,8 @@ fn a_new_set_owes_nothing_and_unrelated_edits_send_nothing() {
     rig.update(&p, 5);
     assert_eq!(rig.deadline(&p), None);
     let mut on_release = p.clone();
-    on_release.tracks[0].mixer_device.volume.output.send_mode = SendMode::OnRelease;
-    on_release.tracks[0].mixer_device.volume.output.threshold = 0.5;
+    on_release.tracks[0].probe_mut().level_output.send_mode = SendMode::OnRelease;
+    on_release.tracks[0].probe_mut().level_output.threshold = 0.5;
     rig.update(&on_release, 6);
     assert_eq!(rig.deadline(&on_release), None);
 }
@@ -20,7 +20,7 @@ fn edits_inside_one_frame_merge_and_wait_for_the_frame() {
     let mut p = at_50_hz(project(SendMode::Continuous, 0.0));
     let mut rig = Rig::new(&p);
     for (index, value) in [0.2, 0.4, 0.7].into_iter().enumerate() {
-        set_volume(&mut p, value);
+        set_level(&mut p, value);
         rig.update(&p, 3 + index as u64);
     }
     assert_eq!(rig.deadline(&p), Some(ms(rig.anchor, 20)));
@@ -36,17 +36,17 @@ fn edits_inside_one_frame_merge_and_wait_for_the_frame() {
 fn disabling_or_rerouting_cancels_and_enabling_sends_the_current_value() {
     let mut p = at_50_hz(project(SendMode::Continuous, 0.0));
     let mut rig = Rig::new(&p);
-    set_volume(&mut p, 0.4);
+    set_level(&mut p, 0.4);
     rig.update(&p, 1);
     let mut disabled = p.clone();
-    disabled.tracks[0].mixer_device.volume.output.enabled = false;
+    disabled.tracks[0].set_probe_on(false);
     rig.update(&disabled, 2);
     assert_eq!(rig.deadline(&disabled), None);
     rig.update(&p, 3);
     assert_eq!(rig.values(&p, 20), vec![0.4]);
     let mut rerouted = p.clone();
     rerouted.tracks[0].route = Route::empty();
-    set_volume(&mut rerouted, 0.5);
+    set_level(&mut rerouted, 0.5);
     rig.update(&rerouted, 21);
     assert_eq!(rig.deadline(&rerouted), None);
 }
@@ -58,7 +58,7 @@ fn an_unresolved_output_waits_then_sends_only_the_latest_value() {
     let mut rig = Rig::new(&p);
     rig.sender = OscSender::new().unwrap();
     for edit in 1..=10_000 {
-        set_volume(&mut p, edit as f64 / 20_000.0);
+        set_level(&mut p, edit as f64 / 20_000.0);
         rig.update(&p, edit);
     }
     let stage = rig
@@ -86,14 +86,14 @@ fn delay_shifts_eligibility_and_negative_delay_sends_on_the_next_frame() {
     p.outputs[0].delay_ms = 10.0;
     p.main.delay_ms = 5.0;
     let mut rig = Rig::new(&p);
-    set_volume(&mut p, 0.4);
+    set_level(&mut p, 0.4);
     rig.update(&p, 5);
     // Eligible at 50 ms; the next frame is at 60 ms.
     assert_eq!(rig.deadline(&p), Some(ms(rig.anchor, 60)));
     assert!(rig.values(&p, 40).is_empty());
     assert_eq!(rig.values(&p, 60), vec![0.4]);
     p.tracks[0].delay_ms = -100.0;
-    set_volume(&mut p, 0.5);
+    set_level(&mut p, 0.5);
     rig.update(&p, 61);
     assert_eq!(rig.deadline(&p), Some(ms(rig.anchor, 80)));
 }
@@ -154,7 +154,7 @@ fn deferred_replan_keeps_the_next_delayed_start_visible() {
 fn a_frame_lets_clip_events_due_within_a_millisecond_go_first_but_start_sends_do_not() {
     let mut p = at_50_hz(project(SendMode::Continuous, 0.0));
     let mut rig = Rig::new(&p);
-    set_volume(&mut p, 0.4);
+    set_level(&mut p, 0.4);
     rig.update(&p, 3);
     let micros = |rig: &Rig, us: u64| Some(rig.anchor + Duration::from_micros(us));
     // A clip event due 0.5 ms after the tick goes first; the frame stays owed.
@@ -183,7 +183,7 @@ fn a_destination_unset_since_the_edit_drops_its_slot() {
 fn a_moved_receiver_or_address_gets_the_current_value_again() {
     let mut p = at_50_hz(project(SendMode::Continuous, 0.0));
     let mut rig = Rig::new(&p);
-    set_volume(&mut p, 0.3);
+    set_level(&mut p, 0.3);
     rig.update(&p, 1);
     assert_eq!(rig.values(&p, 20), vec![0.3]);
     p.outputs[0].destination_mut().unwrap().port = 9001;
@@ -191,7 +191,7 @@ fn a_moved_receiver_or_address_gets_the_current_value_again() {
         .insert_resolved(&p.outputs[0], rig.receiver.local_addr().unwrap());
     rig.update(&p, 21);
     assert_eq!(rig.values(&p, 40), vec![0.3]);
-    p.tracks[0].mixer_device.volume.output.address = "/level".into();
+    p.tracks[0].probe_mut().level_output.address = "/moved".into();
     rig.update(&p, 41);
     assert_eq!(rig.deadline(&p), Some(ms(rig.anchor, 60)));
 }
@@ -211,7 +211,7 @@ fn every_frame_sends_each_frame_of_the_output_and_late_frames_skip_ahead() {
     // The output's Frame Rate sets the rate; the stored v3.0 rate no longer does.
     let mut slower = p.clone();
     slower.outputs[0].output.as_mut().unwrap().stage.frame_rate = 10.0;
-    slower.tracks[0].mixer_device.volume.output.stream_rate = 60.0;
+    slower.tracks[0].probe_mut().level_output.stream_rate = 60.0;
     rig.update(&slower, 106);
     assert_eq!(rig.deadline(&slower), Some(ms(rig.anchor, 200)));
     rig.stages.stop(ms(rig.anchor, 150));
@@ -225,11 +225,11 @@ fn every_frame_keeps_each_runs_delayed_tail_through_edits_and_restarts() {
     rig.stages.start(rig.anchor);
     rig.stages.stop(ms(rig.anchor, 55));
     let mut edited = p.clone();
-    set_volume(&mut edited, 0.4);
+    set_level(&mut edited, 0.4);
     rig.update(&edited, 60);
     // A second run, its own value edited mid-run.
     rig.stages.start(ms(rig.anchor, 70));
-    set_volume(&mut edited, 0.7);
+    set_level(&mut edited, 0.7);
     rig.update(&edited, 85);
     rig.stages.stop(ms(rig.anchor, 95));
     let mut sent = vec![];
@@ -259,7 +259,7 @@ fn clip_events_go_at_once_and_count_against_their_output() {
     let p = project(SendMode::Continuous, 0.0);
     let mut rig = Rig::new(&p);
     let packet = OscPacket::Message(OscMessage {
-        addr: "/volume".into(),
+        addr: "/level".into(),
         args: vec![OscType::Float(0.25)],
     });
     let (tx, _rx) = mpsc::sync_channel(100);
@@ -273,6 +273,7 @@ fn clip_events_go_at_once_and_count_against_their_output() {
             &packet,
             now,
             now,
+            &|| None,
         )
         .unwrap();
     assert_eq!(rig.values(&p, 0), vec![0.25]);
@@ -319,17 +320,17 @@ fn frame_rate_changes_during_play_keep_the_anchor_and_replace_the_bucket() {
 #[test]
 fn threshold_settles_on_a_frame_after_a_full_eligible_period_without_an_edit() {
     let mut p = at_50_hz(project(SendMode::Continuous, 20.0));
-    p.tracks[0].mixer_device.volume.output.threshold = 0.5;
+    p.tracks[0].probe_mut().level_output.threshold = 0.5;
     let mut rig = Rig::new(&p);
     rig.stages.start(rig.anchor);
     assert_eq!(rig.values(&p, 20), vec![1.0]);
-    set_volume(&mut p, 0.9);
+    set_level(&mut p, 0.9);
     rig.update(&p, 21);
     // Eligible at 41 ms: the 60 ms frame is still short of a full eligible period.
     assert!(rig.values(&p, 40).is_empty());
     assert!(rig.values(&p, 60).is_empty());
     assert_eq!(rig.deadline(&p), Some(ms(rig.anchor, 80)));
-    set_volume(&mut p, 0.8);
+    set_level(&mut p, 0.8);
     rig.update(&p, 61);
     // The newer edit is still delayed at 80 ms, so the earlier value settles first.
     assert_eq!(rig.values(&p, 80), vec![0.9]);

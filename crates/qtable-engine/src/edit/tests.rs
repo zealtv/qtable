@@ -673,7 +673,8 @@ fn output_stage_edits_reach_outputs_and_main_and_reject_out_of_range_values() {
 #[test]
 fn threshold_travels_in_parameter_output_edits_and_rejects_negatives() {
     let mut p = project();
-    let target = crate::model::ParameterRef::volume(TrackId(1));
+    p.tracks[0] = p.tracks[0].clone().with_probe();
+    let target = crate::model::ParameterRef::probe_level(TrackId(1));
     let mut output = p.parameter(&target).unwrap().output.clone().into_owned();
     output.threshold = 0.25;
     apply(

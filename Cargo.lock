@@ -2519,14 +2519,14 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
 name = "qtable-cli"
-version = "3.12.0"
+version = "3.13.0"
 dependencies = [
  "qtable-engine",
 ]
 
 [[package]]
 name = "qtable-engine"
-version = "3.12.0"
+version = "3.13.0"
 dependencies = [
  "libc",
  "qtable-engine",
@@ -2538,10 +2538,11 @@ dependencies = [
 
 [[package]]
 name = "qtable-gui"
-version = "3.12.0"
+version = "3.13.0"
 dependencies = [
  "iced",
  "iced_runtime",
+ "libc",
  "qtable-engine",
  "qtable-remote",
  "qtable-test-support",
@@ -2552,7 +2553,7 @@ dependencies = [
 
 [[package]]
 name = "qtable-remote"
-version = "3.12.0"
+version = "3.13.0"
 dependencies = [
  "midir",
  "qtable-engine",
@@ -2562,7 +2563,7 @@ dependencies = [
 
 [[package]]
 name = "qtable-test-support"
-version = "3.12.0"
+version = "3.13.0"
 dependencies = [
  "libc",
  "rosc",

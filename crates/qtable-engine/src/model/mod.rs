@@ -89,7 +89,6 @@ pub use envelope::*;
 mod grouping;
 mod main_track;
 mod mixer;
-mod mixer_device;
 mod osc;
 mod output_checks;
 mod output_stage;
@@ -115,14 +114,13 @@ pub use colour::LIVE_CLIP_PALETTE;
 pub use device::*;
 pub use main_track::Main;
 pub use mixer::{MixerState, SoloLook};
-pub use mixer_device::{MixerDevice, VOLUME};
-use mixer_device::{VOLUME_FIELD, VOLUME_PARAMETER};
 pub use osc::*;
 pub use output_stage::{BUDGET, EVERY_FRAME_RATE_NOTICE, FRAME_RATE, OutputStage, REFRESH};
 pub use parameter::{
-    DeviceRef, FieldRef, FieldView, Mapping, MappingError, OUTPUT_LATENCY, Parameter, ParameterKey,
-    ParameterKind, ParameterOutput, ParameterRef, ParameterSpec, ParameterView, STREAM_RATE,
-    SendMode, StoredParameter, THRESHOLD, TRACK_DELAY, Unit, format_float, parameter_value_flow,
+    ArgumentInfo, DeviceRef, FieldInfo, FieldRef, Mapping, MappingError, OUTPUT_LATENCY, Parameter,
+    ParameterHost, ParameterInfo, ParameterKey, ParameterKind, ParameterOutput, ParameterRef,
+    ParameterSpec, STREAM_RATE, SendMode, THRESHOLD, TRACK_DELAY, Unit, format_float,
+    parameter_value_flow,
 };
 pub use path::{Path, lead_with_slash};
 pub use project::*;

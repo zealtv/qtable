@@ -32,7 +32,7 @@ fn queued_value_history_reaches_each_output_with_its_own_delay() {
             .set_parameter_values(&key.parameter, vec![(key.field.clone(), value)])
             .unwrap();
         sim.send(SchedulerCommand::UpdateParameters(
-            crate::engine::ValueEdit::for_test(snapshot.clone(), vec![key.clone()]),
+            crate::ingress::ValueEdit::for_test(snapshot.clone(), vec![key.clone()]),
         ));
     }
     sim.now = sim.start + MS(500);

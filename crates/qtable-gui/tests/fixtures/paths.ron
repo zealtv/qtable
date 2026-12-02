@@ -15,7 +15,6 @@
         tracks: [
             (id: (10), kind: Group, name: "Drums", route: Outputs([(201), (202)]), path: "/drums", slots: [()]),
             (id: (1), name: "Kick", group: (10), path: "/kick",
-                mixer_device: (volume_output: (enabled: true, address: "/volume")),
                 slots: [(clip: (id: (1), name: "Hits", length: 4.0,
                     colour: (red: 220, green: 93, blue: 80),
                     lanes: [(address: Relative("/hit")), (address: Absolute("/abs/x"))],

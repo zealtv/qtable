@@ -1,7 +1,6 @@
 //! Mixer band clicks through the public update router.
 use super::update;
 use crate::app::App;
-use crate::drafts::MixerField;
 use crate::messages::{EditMessage, FileMessage, Message};
 use crate::mixer_band::MixerMessage;
 use iced::keyboard::{Key, Modifiers};
@@ -181,60 +180,4 @@ fn output_solo_clicks_share_track_exclusivity_and_command_addition() {
     let _ = update(&mut app, Message::ModifiersChanged(Modifiers::NONE));
     click(&mut app, MixerMessage::OutputSolo(TrackId(201)));
     assert!(app.project().outputs[0].mixer.solo && !app.project().outputs[1].mixer.solo);
-}
-
-#[test]
-fn strip_volume_edits_only_its_owner_and_refreshes_detail_drafts_after_acceptance() {
-    use crate::drafts::DraftKey;
-    let (mut app, [a, b, _], group) = app();
-    let output = TrackId(201);
-    let mut project = app.project().clone();
-    project
-        .outputs
-        .push(Track::new_output(output, "A", "127.0.0.1", 9000));
-    app.engine.execute(Command::LoadProject(project)).unwrap();
-    app.selection.tracks = vec![a, b];
-    for track in [a, group, output, app.project().main.id] {
-        let key = DraftKey::Mixer(track, MixerField::Volume);
-        app.drafts.values.insert(key, "stale".into());
-        app.drafts.errors.insert(key, "old error".into());
-        click(&mut app, MixerMessage::SetVolume(track, 0.25));
-        assert_eq!(
-            app.project()
-                .track(track)
-                .unwrap()
-                .mixer_device
-                .volume
-                .value,
-            0.25
-        );
-        assert!(!app.drafts.values.contains_key(&key));
-        assert!(!app.drafts.errors.contains_key(&key));
-        assert_eq!(
-            app.project().track(b).unwrap().mixer_device.volume.value,
-            1.0
-        );
-        click(&mut app, MixerMessage::SetVolume(track, 1.0));
-        assert_eq!(
-            app.project()
-                .track(track)
-                .unwrap()
-                .mixer_device
-                .volume
-                .value,
-            1.0
-        );
-        app.drafts.values.insert(key, "invalid draft".into());
-        click(&mut app, MixerMessage::SetVolume(track, f64::NAN));
-        assert_eq!(
-            app.project()
-                .track(track)
-                .unwrap()
-                .mixer_device
-                .volume
-                .value,
-            1.0
-        );
-        assert_eq!(app.drafts.values[&key], "invalid draft");
-    }
 }

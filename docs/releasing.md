@@ -4,7 +4,7 @@ As of 2026-11-19, rewritten for the split between the maintainer's private devel
 
 ## The shape
 
-- **main** is development. It stays green: every merge passes `./check.sh`.
+- **main** is development. It stays green: every merge passes `./check.sh`, and the code about to land passes `./check.sh --gate`, which adds the release configuration (clippy without dev-hooks, the CLI as it ships, `plan_cost`). Both run faster with `cargo-nextest` and `sccache` installed, and neither needs them.
 - **A release** is an annotated tag `vMAJOR.MINOR.PATCH` on main, with a CHANGELOG.md entry and the workspace version in Cargo.toml set to match.
 - **The public repository** receives one commit per release: the source, docs, examples and tools at that version, tagged `vMAJOR.MINOR.PATCH`. Its history is the list of releases. The development repository keeps the day-to-day history and its own tags, and isn't public.
 - **The stable build** is a release build of a tag, kept in `dist/<tag>/` (not committed) in the maintainer's development checkout. `dist/current` points at the build in production use. `./qtable.sh stable` runs it; plain `./qtable.sh` runs the development tree. Anyone else builds from source with `cargo build --release` (see the README).
@@ -19,7 +19,7 @@ As of 2026-11-19, rewritten for the split between the maintainer's private devel
 
 The maintainer prepares, exports and publishes a release with a private release tool kept in the development repository. It isn't part of the public source. Each step refuses rather than guess:
 
-- **Prepare** checks that Cargo.toml, Cargo.lock and CHANGELOG.md agree on the version, that the CHANGELOG has one dated, finished section for it, and that the files going public hold nothing private. It then builds the exported tree in a fresh checkout and runs `./check.sh` there, so the tests ran on exactly what the public repository will hold. Only then does it commit "Release vX.Y.Z" and make the annotated tag, recording the tests and the tree they ran on.
+- **Prepare** checks that Cargo.toml, Cargo.lock and CHANGELOG.md agree on the version, that the CHANGELOG has one dated, finished section for it, and that the files going public hold nothing private. It then builds the exported tree in a fresh checkout and runs `./check.sh --gate` there, so the tests ran on exactly what the public repository will hold. Only then does it commit "Release vX.Y.Z" and make the annotated tag, recording the tests and the tree they ran on.
 - **Export** builds the public commit from the tagged tree, minus the files that stay private, under the name and address the public history carries.
 - **Publish** pushes that commit and its tag to the public repository (never forced), builds the macOS zip from the exported source, and creates the GitHub release: the tag's CHANGELOG section as its notes, with the zip and a `SHA256SUMS` file.
 

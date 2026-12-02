@@ -17,9 +17,11 @@ serde.workspace = true
 ron.workspace = true
 iced = { workspace = true, features = ["tokio", "canvas", "advanced"] }
 rfd.workspace = true
+# The local clock offset for a Monitor log line's time.
+libc = "=0.2.190"
 
 [dev-dependencies]
 # Execute the app's returned widget tasks in retained-tree interaction tests.
 iced_runtime = "=0.14.0"
 qtable-test-support.workspace = true
-qtable-engine = { workspace = true, features = ["dev-hooks"] }
+qtable-engine = { workspace = true, features = ["dev-hooks", "test-kinds"] }

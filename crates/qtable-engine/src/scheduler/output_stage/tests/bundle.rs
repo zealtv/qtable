@@ -5,7 +5,7 @@ fn frames_pack_into_one_immediate_bundle_in_priority_order() {
     let mut p = with_stage(many(3, SendMode::Continuous), |stage| stage.bundle = true);
     let mut rig = Rig::new(&p);
     rig.update(&p, 0);
-    volumes(&mut p, 0.5);
+    levels(&mut p, 0.5);
     rig.update(&p, 1);
     let packets = rig.datagrams(&p, 20);
     let [OscPacket::Bundle(bundle)] = packets.as_slice() else {
@@ -161,7 +161,7 @@ fn resumable_frames_wait_for_send_next_and_keep_their_packing() {
         rig.stages.resumable = resumable;
         rig.update(&p, 0);
         // Volumes 0.01-0.99 change from id/10; the rest clamp to 1.0 before and after.
-        volumes(&mut p, 0.0);
+        levels(&mut p, 0.0);
         rig.update(&p, 1);
         let mut packets = rig.datagrams(&p, 20);
         if resumable {

@@ -1,20 +1,52 @@
-//! Shared Track Delay and output Latency fields for Detail View.
+//! The Track Delay row, the one place a track's delay is edited: a label, the number field and
+//! its `ms` chip on every strip. A track, group or Main edits its own Track Delay; an output
+//! edits its receiver's latency, which is the same quantity (`model/delay.rs`).
 use crate::app::App;
-use crate::control::{Number, SizeRole, ValueFormat};
-use crate::control_focus::View;
+use crate::control::{Number, SizeRole, Unit, ValueFormat};
+use crate::control_focus::{ControlOwner, View};
 use crate::drafts::OutputField;
 use crate::drafts::TrackField;
 use crate::drafts::{Control, ControlId, DraftKey};
 use crate::info::Id;
 use crate::messages::{Message, OutputMessage};
-use iced::Element;
+use crate::style::{self, detail};
+use iced::widget::{column, container, row, text};
+use iced::{Element, Length};
 use qtable_engine::model::{OUTPUT_LATENCY, TRACK_DELAY};
 use qtable_engine::model::{Region, Track, TrackId};
 
 const DELAY: ValueFormat = ValueFormat::Parameter(&TRACK_DELAY);
 const LATENCY: ValueFormat = ValueFormat::Parameter(&OUTPUT_LATENCY);
 
-/// A track's delay in milliseconds, sharing the Track tab's draft and commit path.
+/// The strip's Track Delay row for one column: the label over the field and its unit.
+pub(crate) fn strip(app: &App, track: TrackId) -> Element<'_, Message> {
+    let role = SizeRole::Strip;
+    let input = match app.project().output(track) {
+        Some(output) => latency_input(app, output, View::Mixer, role),
+        None => delay_input(app, track, View::Mixer, role),
+    };
+    let unit = app.controls().unit(Control::new(
+        ControlId::action(View::Mixer, "delay-unit", ControlOwner::Track(track)),
+        Id::TrackDelayUnit,
+        Unit { label: "ms" },
+    ));
+    container(
+        column![
+            text("Track Delay")
+                .size(detail::COMPACT_TEXT_SIZE)
+                .color(style::DISABLED)
+                .wrapping(text::Wrapping::None),
+            // The chip fills the row's height, so it matches the field beside it.
+            row![input, unit].spacing(2).height(detail::CONTROL_HEIGHT),
+        ]
+        .spacing(detail::LABEL_GAP),
+    )
+    .padding(detail::STRIP_INSET)
+    .width(Length::Fill)
+    .into()
+}
+
+/// A track's delay in milliseconds, through its own draft and commit path.
 pub(crate) fn delay_input(
     app: &App,
     track: TrackId,

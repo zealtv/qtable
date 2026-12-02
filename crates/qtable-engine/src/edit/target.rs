@@ -168,205 +168,82 @@ pub(super) fn apply(
             }
         }
         TargetEdit::SetParameterSendMode { key, mode } => parameter(target, &key)?.send_mode = mode,
-        edit => {
-            let entry = match &edit {
-                TargetEdit::AddField { entry, .. }
-                | TargetEdit::RemoveField { entry, .. }
-                | TargetEdit::MoveField { entry, .. }
-                | TargetEdit::SetFieldName { entry, .. }
-                | TargetEdit::SetFieldType { entry, .. }
-                | TargetEdit::SetFieldControl { entry, .. }
-                | TargetEdit::SetFieldRange { entry, .. }
-                | TargetEdit::SetFieldOptions { entry, .. }
-                | TargetEdit::SetFieldDefault { entry, .. }
-                | TargetEdit::SetFieldValue { entry, .. }
-                | TargetEdit::SetFieldThreshold { entry, .. } => entry.clone(),
-                _ => unreachable!(),
-            };
-            let (fields, is_parameter) =
-                if let Some(e) = target.events.iter_mut().find(|e| e.key == entry) {
-                    (&mut e.fields, false)
-                } else {
-                    (&mut parameter(target, &entry)?.fields, true)
-                };
-            let before: Vec<_> = fields.iter().map(|f| f.key.clone()).collect();
-            match edit {
-                TargetEdit::AddField { value_type, .. } => {
-                    if fields.len() >= FieldDef::MAX_ARGUMENTS {
-                        return Err(err(&format!(
-                            "cannot add arguments beyond {}",
-                            FieldDef::MAX_ARGUMENTS
-                        )));
-                    }
-                    fields.push(FieldDef::new(
-                        FieldKey::fresh(fields, ""),
-                        value_type,
-                        is_parameter,
-                    ));
-                }
-                TargetEdit::RemoveField { field, .. } => {
-                    if is_parameter && fields.len() == 1 {
-                        return Err(err("cannot remove the last parameter argument"));
-                    }
-                    let index = fields
-                        .iter()
-                        .position(|f| f.key == field)
-                        .ok_or_else(|| err("argument not found"))?;
-                    fields.remove(index);
-                }
-                TargetEdit::MoveField { field, to, .. } => {
-                    if to >= fields.len() {
-                        return Err(err("argument position out of range"));
-                    }
-                    let index = fields
-                        .iter()
-                        .position(|f| f.key == field)
-                        .ok_or_else(|| err("argument not found"))?;
-                    let field = fields.remove(index);
-                    fields.insert(to, field);
-                }
-                edit => {
-                    let key = match &edit {
-                        TargetEdit::SetFieldName { field, .. }
-                        | TargetEdit::SetFieldType { field, .. }
-                        | TargetEdit::SetFieldControl { field, .. }
-                        | TargetEdit::SetFieldRange { field, .. }
-                        | TargetEdit::SetFieldOptions { field, .. }
-                        | TargetEdit::SetFieldDefault { field, .. }
-                        | TargetEdit::SetFieldValue { field, .. }
-                        | TargetEdit::SetFieldThreshold { field, .. } => field,
-                        _ => unreachable!(),
-                    };
-                    let f = fields
-                        .iter_mut()
-                        .find(|f| &f.key == key)
-                        .ok_or_else(|| err("argument not found"))?;
-                    match edit {
-                        TargetEdit::SetFieldName { name, .. } => f.name = name,
-                        TargetEdit::SetFieldType { value_type, .. } => {
-                            retype(f, value_type, is_parameter)?
-                        }
-                        TargetEdit::SetFieldControl { control, .. } => {
-                            let current = if f.control == Control::Enum {
-                                current_argument(f).as_ref().map(argument_number)
-                            } else {
-                                f.value
-                            };
-                            if control == Control::Enum && f.value_type == FieldType::Bool {
-                                return Err(err(
-                                    "control is not allowed for this field type and range",
-                                ));
-                            }
-                            f.control = control;
-                            if matches!(control, Control::Slider | Control::Dial)
-                                && f.range.is_none()
-                            {
-                                // A Slider or Dial needs a range: switch one on.
-                                f.range = f.value_type.default_range();
-                            }
-                            if control == Control::Enum && f.options.is_empty() {
-                                f.options = (1..=2)
-                                    .filter_map(|n| EnumOption::numbered(f.value_type, n))
-                                    .collect();
-                                f.default = f.options[0].value.clone();
-                                f.value = f.value.map(|_| 0.0);
-                            }
-                            if control != Control::Enum {
-                                f.options.clear();
-                                if control == Control::Toggle {
-                                    f.default = toggle_default(
-                                        f.value_type,
-                                        argument_number(&f.default) >= 0.5,
-                                    );
-                                    f.value = current.map(|v| f64::from(v >= 0.5));
-                                } else if f.value_type != FieldType::String {
-                                    let spec = f.spec();
-                                    f.default = numeric_default(
-                                        f.value_type,
-                                        argument_number(&f.default).clamp(spec.min, spec.max),
-                                    );
-                                    f.value = current
-                                        .map(|v| spec.check(v.clamp(spec.min, spec.max)))
-                                        .transpose()
-                                        .map_err(ModelError)?;
-                                }
-                            }
-                        }
-                        TargetEdit::SetFieldRange { range, .. } => {
-                            f.range = range;
-                            if range.is_none()
-                                && matches!(f.control, Control::Slider | Control::Dial)
-                            {
-                                // Without a range there is nothing for the bar or knob to span.
-                                f.control = Control::NumberBox;
-                            }
-                            if let Some([min, max]) = range {
-                                if !min.is_finite() || !max.is_finite() || min >= max {
-                                    return Err(err(
-                                        "argument range must be finite with min less than max",
-                                    ));
-                                }
-                                if !matches!(f.control, Control::Enum | Control::Toggle) {
-                                    let clamp = |v: f64| v.clamp(min, max);
-                                    f.default =
-                                        numeric_default(f.value_type, clamp(f.default_value()));
-                                    f.value = f.value.map(clamp);
-                                }
-                            }
-                        }
-                        TargetEdit::SetFieldOptions { options, .. } => {
-                            let current = current_argument(f);
-                            let previous = f.default.clone();
-                            f.options = options;
-                            if !f.options.iter().any(|o| o.value == previous)
-                                && let Some(o) = f.options.first()
-                            {
-                                f.default = o.value.clone();
-                            }
-                            f.value = current.map(|value| {
-                                f.options
-                                    .iter()
-                                    .position(|o| o.value == value)
-                                    .map(|i| i as f64)
-                                    .unwrap_or_else(|| f.default_value())
-                            });
-                        }
-                        TargetEdit::SetFieldDefault { default, .. } => f.default = default,
-                        TargetEdit::SetFieldValue { value, .. } => {
-                            if is_parameter {
-                                return Err(err("parameter values are set with SetParameter"));
-                            }
-                            require_type(f, &value)?;
-                            if f.control == Control::Text {
-                                let OscArgument::String(text) = value else {
-                                    unreachable!()
-                                };
-                                f.text = Some(text);
-                            } else {
-                                let number = match f.control {
-                                    Control::Enum => f
-                                        .options
-                                        .iter()
-                                        .position(|o| o.value == value)
-                                        .ok_or_else(|| err("value is not one of the options"))?
-                                        as f64,
-                                    _ => argument_number(&value),
-                                };
-                                f.value = Some(f.spec().check(number).map_err(ModelError)?);
-                            }
-                        }
-                        TargetEdit::SetFieldThreshold { threshold, .. } => f.threshold = threshold,
-                        _ => unreachable!(),
-                    }
-                }
-            }
-            for f in fields.iter_mut() {
-                f.seed_current();
-            }
-            FieldDef::validate_fields(fields, is_parameter)?;
-            if !is_parameter {
-                conform = Some((entry, before, fields.clone()));
-            }
+        TargetEdit::AddField { entry, value_type } => {
+            conform = apply_field(target, entry, FieldEdit::Add(value_type))?
+        }
+        TargetEdit::RemoveField { entry, field } => {
+            conform = apply_field(target, entry, FieldEdit::Remove(field))?
+        }
+        TargetEdit::MoveField { entry, field, to } => {
+            conform = apply_field(target, entry, FieldEdit::Move(field, to))?
+        }
+        TargetEdit::SetFieldName { entry, field, name } => {
+            conform = apply_field(target, entry, FieldEdit::Set(field, FieldSet::Name(name)))?
+        }
+        TargetEdit::SetFieldType {
+            entry,
+            field,
+            value_type,
+        } => {
+            conform = apply_field(
+                target,
+                entry,
+                FieldEdit::Set(field, FieldSet::Type(value_type)),
+            )?
+        }
+        TargetEdit::SetFieldControl {
+            entry,
+            field,
+            control,
+        } => {
+            conform = apply_field(
+                target,
+                entry,
+                FieldEdit::Set(field, FieldSet::Control(control)),
+            )?
+        }
+        TargetEdit::SetFieldRange {
+            entry,
+            field,
+            range,
+        } => conform = apply_field(target, entry, FieldEdit::Set(field, FieldSet::Range(range)))?,
+        TargetEdit::SetFieldOptions {
+            entry,
+            field,
+            options,
+        } => {
+            conform = apply_field(
+                target,
+                entry,
+                FieldEdit::Set(field, FieldSet::Options(options)),
+            )?
+        }
+        TargetEdit::SetFieldDefault {
+            entry,
+            field,
+            default,
+        } => {
+            conform = apply_field(
+                target,
+                entry,
+                FieldEdit::Set(field, FieldSet::Default(default)),
+            )?
+        }
+        TargetEdit::SetFieldValue {
+            entry,
+            field,
+            value,
+        } => conform = apply_field(target, entry, FieldEdit::Set(field, FieldSet::Value(value)))?,
+        TargetEdit::SetFieldThreshold {
+            entry,
+            field,
+            threshold,
+        } => {
+            conform = apply_field(
+                target,
+                entry,
+                FieldEdit::Set(field, FieldSet::Threshold(threshold)),
+            )?
         }
     }
     if let Some((key, before, fields)) = conform {
@@ -406,6 +283,198 @@ pub(super) fn apply(
         report.converted(converted, &signature);
     }
     Ok(report)
+}
+
+/// What conforming an event's hits needs after a field edit: the entry, the argument keys
+/// before the edit and the fields after it.
+type Conform = (EntryKey, Vec<FieldKey>, Vec<FieldDef>);
+
+/// What a field edit does, once the entry's argument list is resolved.
+enum FieldEdit {
+    Add(FieldType),
+    Remove(FieldKey),
+    Move(FieldKey, usize),
+    Set(FieldKey, FieldSet),
+}
+
+/// A change to one argument's definition.
+enum FieldSet {
+    Name(String),
+    Type(FieldType),
+    Control(Control),
+    Range(Option<[f64; 2]>),
+    Options(Vec<EnumOption>),
+    Default(OscArgument),
+    Value(OscArgument),
+    Threshold(f64),
+}
+
+/// A field edit on one entry's arguments, found through `TargetDevice::entry_fields_mut` and
+/// `field_mut`. An event's edit returns what conforming its hits needs: the entry, the keys
+/// before and the fields after.
+fn apply_field(
+    target: &mut TargetDevice,
+    entry: EntryKey,
+    edit: FieldEdit,
+) -> Result<Option<Conform>, ModelError> {
+    let (fields, is_parameter) = target
+        .entry_fields_mut(&entry)
+        .ok_or_else(|| err("parameter not found"))?;
+    let before: Vec<_> = fields.iter().map(|f| f.key.clone()).collect();
+    match edit {
+        FieldEdit::Add(value_type) => {
+            if fields.len() >= FieldDef::MAX_ARGUMENTS {
+                return Err(err(&format!(
+                    "cannot add arguments beyond {}",
+                    FieldDef::MAX_ARGUMENTS
+                )));
+            }
+            fields.push(FieldDef::new(
+                FieldKey::fresh(fields, ""),
+                value_type,
+                is_parameter,
+            ));
+        }
+        FieldEdit::Remove(field) => {
+            if is_parameter && fields.len() == 1 {
+                return Err(err("cannot remove the last parameter argument"));
+            }
+            let index = field_index(fields, &field)?;
+            fields.remove(index);
+        }
+        FieldEdit::Move(field, to) => {
+            if to >= fields.len() {
+                return Err(err("argument position out of range"));
+            }
+            let index = field_index(fields, &field)?;
+            let field = fields.remove(index);
+            fields.insert(to, field);
+        }
+        FieldEdit::Set(key, set) => {
+            let f = fields
+                .iter_mut()
+                .find(|f| f.key == key)
+                .ok_or_else(|| err("argument not found"))?;
+            match set {
+                FieldSet::Name(name) => f.name = name,
+                FieldSet::Type(value_type) => retype(f, value_type, is_parameter)?,
+                FieldSet::Control(control) => {
+                    let current = if f.control == Control::Enum {
+                        current_argument(f).as_ref().map(argument_number)
+                    } else {
+                        f.value
+                    };
+                    if control == Control::Enum && f.value_type == FieldType::Bool {
+                        return Err(err("control is not allowed for this field type and range"));
+                    }
+                    f.control = control;
+                    if matches!(control, Control::Slider | Control::Dial) && f.range.is_none() {
+                        // A Slider or Dial needs a range: switch one on.
+                        f.range = f.value_type.default_range();
+                    }
+                    if control == Control::Enum && f.options.is_empty() {
+                        f.options = (1..=2)
+                            .filter_map(|n| EnumOption::numbered(f.value_type, n))
+                            .collect();
+                        f.default = f.options[0].value.clone();
+                        f.value = f.value.map(|_| 0.0);
+                    }
+                    if control != Control::Enum {
+                        f.options.clear();
+                        if control == Control::Toggle {
+                            f.default =
+                                toggle_default(f.value_type, argument_number(&f.default) >= 0.5);
+                            f.value = current.map(|v| f64::from(v >= 0.5));
+                        } else if f.value_type != FieldType::String {
+                            let spec = f.spec();
+                            f.default = numeric_default(
+                                f.value_type,
+                                argument_number(&f.default).clamp(spec.min, spec.max),
+                            );
+                            f.value = current
+                                .map(|v| spec.check(v.clamp(spec.min, spec.max)))
+                                .transpose()
+                                .map_err(ModelError)?;
+                        }
+                    }
+                }
+                FieldSet::Range(range) => {
+                    f.range = range;
+                    if range.is_none() && matches!(f.control, Control::Slider | Control::Dial) {
+                        // Without a range there is nothing for the bar or knob to span.
+                        f.control = Control::NumberBox;
+                    }
+                    if let Some([min, max]) = range {
+                        if !min.is_finite() || !max.is_finite() || min >= max {
+                            return Err(err(
+                                "argument range must be finite with min less than max",
+                            ));
+                        }
+                        if !matches!(f.control, Control::Enum | Control::Toggle) {
+                            let clamp = |v: f64| v.clamp(min, max);
+                            f.default = numeric_default(f.value_type, clamp(f.default_value()));
+                            f.value = f.value.map(clamp);
+                        }
+                    }
+                }
+                FieldSet::Options(options) => {
+                    let current = current_argument(f);
+                    let previous = f.default.clone();
+                    f.options = options;
+                    if !f.options.iter().any(|o| o.value == previous)
+                        && let Some(o) = f.options.first()
+                    {
+                        f.default = o.value.clone();
+                    }
+                    f.value = current.map(|value| {
+                        f.options
+                            .iter()
+                            .position(|o| o.value == value)
+                            .map(|i| i as f64)
+                            .unwrap_or_else(|| f.default_value())
+                    });
+                }
+                FieldSet::Default(default) => f.default = default,
+                FieldSet::Value(value) => {
+                    if is_parameter {
+                        return Err(err("parameter values are set with SetParameter"));
+                    }
+                    require_type(f, &value)?;
+                    match (f.control, value) {
+                        (Control::Text, OscArgument::String(text)) => f.text = Some(text),
+                        (Control::Text, _) => {
+                            return Err(err("value must match the argument's wire type"));
+                        }
+                        (control, value) => {
+                            let number = match control {
+                                Control::Enum => f
+                                    .options
+                                    .iter()
+                                    .position(|o| o.value == value)
+                                    .ok_or_else(|| err("value is not one of the options"))?
+                                    as f64,
+                                _ => argument_number(&value),
+                            };
+                            f.value = Some(f.spec().check(number).map_err(ModelError)?);
+                        }
+                    }
+                }
+                FieldSet::Threshold(threshold) => f.threshold = threshold,
+            }
+        }
+    }
+    for f in fields.iter_mut() {
+        f.seed_current();
+    }
+    FieldDef::validate_fields(fields, is_parameter)?;
+    Ok((!is_parameter).then(|| (entry, before, fields.clone())))
+}
+
+fn field_index(fields: &[FieldDef], key: &FieldKey) -> Result<usize, ModelError> {
+    fields
+        .iter()
+        .position(|f| &f.key == key)
+        .ok_or_else(|| err("argument not found"))
 }
 
 fn require_type(f: &FieldDef, value: &OscArgument) -> Result<(), ModelError> {

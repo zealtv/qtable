@@ -109,19 +109,23 @@ fn startup_switches_uncheck_sections_and_hide_the_strip() {
     let rows = |arg: &str| startup([OsString::from(arg)]).unwrap().1.rows();
     assert_eq!(
         rows("--collapse-output"),
-        [Row::Path, Row::Mixer, Row::Throughput]
+        [Row::Path, Row::Mixer, Row::TrackDelay, Row::Throughput]
     );
     assert_eq!(
         rows("--collapse-path"),
-        [Row::Output, Row::Mixer, Row::Throughput]
+        [Row::Output, Row::Mixer, Row::TrackDelay, Row::Throughput]
     );
     assert_eq!(
         rows("--collapse-mixer"),
-        [Row::Output, Row::Path, Row::Throughput]
+        [Row::Output, Row::Path, Row::TrackDelay, Row::Throughput]
+    );
+    assert_eq!(
+        rows("--collapse-track-delay"),
+        [Row::Output, Row::Path, Row::Mixer, Row::Throughput]
     );
     assert_eq!(
         rows("--collapse-timing"),
-        [Row::Output, Row::Path, Row::Mixer]
+        [Row::Output, Row::Path, Row::Mixer, Row::TrackDelay]
     );
     assert!(rows("--hide-strip").is_empty());
     let (_, state) = startup([OsString::from("--sections-menu-open")]).unwrap();
@@ -133,15 +137,26 @@ fn rows_follow_the_checks_while_the_strip_is_on() {
     let mut state = State::default();
     assert_eq!(
         state.rows(),
-        [Row::Output, Row::Path, Row::Mixer, Row::Throughput]
+        [
+            Row::Output,
+            Row::Path,
+            Row::Mixer,
+            Row::TrackDelay,
+            Row::Throughput
+        ]
     );
     state.toggle(Region::Section(Row::Output));
+    let rest = [Row::Path, Row::Mixer, Row::TrackDelay, Row::Throughput];
+    assert_eq!(state.rows(), rest);
+    // Track Delay's check shows and hides its row alone.
+    state.toggle(Region::Section(Row::TrackDelay));
     assert_eq!(state.rows(), [Row::Path, Row::Mixer, Row::Throughput]);
+    state.toggle(Region::Section(Row::TrackDelay));
     // The switch hides every row but forgets no check.
     state.toggle(Region::Strip);
     assert!(state.rows().is_empty());
     state.toggle(Region::Strip);
-    assert_eq!(state.rows(), [Row::Path, Row::Mixer, Row::Throughput]);
+    assert_eq!(state.rows(), rest);
 }
 
 #[test]
