@@ -11,6 +11,7 @@ mod event_strip;
 mod event_timeline;
 mod event_timeline_math;
 mod follow_controls;
+pub(crate) mod follow_edit;
 pub(crate) mod lane_model;
 pub(crate) mod lane_update;
 pub(crate) mod lane_view;
@@ -41,18 +42,10 @@ pub enum Message {
     Timeline(event_editor::Action),
     SceneDraft(DraftKey, String),
     SceneName(SceneId, String),
-    SceneEnabled(SceneId, bool),
-    SceneAction(SceneId, bool, FollowAction),
-    SceneChance(SceneId, bool, String),
-    ScenePercent(SceneId, bool, String),
-    SceneChanceSplit(SceneId, u8),
-    SceneTime(SceneId, String),
     Draft(DraftKey, String),
     ClipName(TrackId, usize, String),
     ToggleSection(crate::inspector_panel::Tab, crate::detail_layout::SectionId),
     TogglePalette,
-    ChanceSplit(TrackId, usize, u8),
-    FollowPercent(TrackId, usize, bool, String),
     Length(TrackId, usize, String),
     Marker(TrackId, usize, ClipField, String),
     SetMarker(TrackId, usize, ClipField),
@@ -80,11 +73,16 @@ pub enum Message {
     ToggleLoop(TrackId, usize),
     ToggleLegato(TrackId, usize),
     Quantisation(TrackId, usize, LaunchQuantChoice),
-    FollowEnabled(TrackId, usize, bool),
-    FollowA(TrackId, usize, FollowAction),
-    FollowB(TrackId, usize, FollowAction),
-    FollowTime(TrackId, usize, String),
-    FollowChance(TrackId, usize, bool, String),
+    /// Follow-action edits, one message per field, for a clip or a scene (`follow_edit`).
+    FollowEnabled(follow_edit::Owner, bool),
+    /// An action picked for A (`true`) or B.
+    FollowPick(follow_edit::Owner, bool, FollowAction),
+    FollowTime(follow_edit::Owner, String),
+    FollowChance(follow_edit::Owner, bool, String),
+    FollowPercent(follow_edit::Owner, bool, String),
+    /// The chance slider: the B share in per cent.
+    FollowSplit(follow_edit::Owner, u8),
+    /// The clip-only Follow Action settings: the multiplier, and Linked.
     Multiplier(TrackId, usize, String),
     FollowLinked(TrackId, usize, bool),
     Colour(TrackId, usize, qtable_engine::model::Colour),

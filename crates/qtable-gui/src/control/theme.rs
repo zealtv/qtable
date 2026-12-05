@@ -21,6 +21,11 @@ pub(crate) struct Theme {
     pub device_title_background: Color,
     pub control_background: Color,
     pub display_background: Color,
+    /// qtable's own: the outline of the room a points display draws, clear on `display_background`.
+    pub display_outline: Color,
+    /// qtable's own: the guides a points display draws for the values its controls show (a
+    /// cross, a ring), one step above `display_background`.
+    pub display_guide: Color,
     /// TransportOffBackground / TransportSelectionBackground from the retained .ask.
     pub transport_off_background: Color,
     pub transport_selection_background: Color,
@@ -194,6 +199,8 @@ pub(crate) const LIVE_DARK: Theme = Theme {
     device_title_background: rgb(86, 86, 86),
     control_background: rgb(30, 30, 30),
     display_background: rgb(24, 24, 24),
+    display_outline: rgb(84, 84, 84),
+    display_guide: rgb(96, 96, 96),
     transport_off_background: rgb(54, 54, 54),
     transport_selection_background: rgb(93, 93, 93),
     control_selection_frame: rgb(145, 145, 145),

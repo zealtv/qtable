@@ -321,7 +321,7 @@ fn target_of(
 }
 
 /// How many lanes in how many clips play an event of the Target; `None` for other subjects
-/// and for parameters. This count has its one home here (device-chain design, Info View).
+/// and for parameters. This count has its one home here (the device chain's design, Info View).
 pub(crate) fn uses(project: &Project, subject: &Subject) -> Option<String> {
     let Subject::TargetEntry(EntryRef::Event { track, event }) = subject else {
         return None;

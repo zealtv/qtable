@@ -20,7 +20,7 @@ use iced::widget::{PickList, Space, button, container, pick_list, text, text_inp
 use iced::{Border, Color, Element, Length, Rectangle, Renderer, alignment, mouse};
 use std::borrow::Borrow;
 
-/// Padding inside every tooltip bubble (unified from 4 and 6 px, shared-tooltip 2026-10-16).
+/// Padding inside every tooltip bubble (unified from 4 and 6 px, shared tooltips 2026-10-16).
 const TOOLTIP_PADDING: u16 = 6;
 /// Widest a tooltip bubble grows before its text wraps.
 const TOOLTIP_MAX_WIDTH: u32 = 600;
@@ -556,10 +556,23 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
     ) -> Element<'e, M> {
         let looks = Looks::of(&control.kind, &self.theme, control.state);
         let (content, padding): (Element<'e, M>, [u16; 2]) = match &control.kind.face {
-            Face::Text(label) => (
-                text(label.clone()).size(TEXT_SIZE).font(VALUE_FONT).into(),
-                [2, 8],
-            ),
+            // A compact (fixed-size) role keeps its label on one line, centred in the box, with
+            // tight padding, as a compact Toggle does. Other roles are as they were.
+            Face::Text(label) => {
+                let label = text(label.clone()).size(TEXT_SIZE).font(VALUE_FONT);
+                if control.role.is_compact() {
+                    (
+                        label
+                            .wrapping(iced::widget::text::Wrapping::None)
+                            .width(Length::Fill)
+                            .align_x(alignment::Horizontal::Center)
+                            .into(),
+                        [2, 4],
+                    )
+                } else {
+                    (label.into(), [2, 8])
+                }
+            }
             Face::Link(linked) => (
                 iced::widget::row![
                     Canvas::new(GlyphCanvas {
@@ -1079,11 +1092,29 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
                 .align_y(iced::Alignment::Center),
             )
             .width(control.role.width())
-            .padding([2, 4])
+            .padding(if control.role.height().is_some() {
+                [1, 4]
+            } else {
+                [2, 4]
+            })
             .style(toggle_style(looks));
+            let widget = match control.role.height() {
+                Some(height) => widget.height(height),
+                None => widget,
+            };
             return self.finish(&control, widget);
         }
-        let widget = picker(looks, options, selected, on_select).width(control.role.width());
+        let mut widget = picker(looks, options, selected, on_select).width(control.role.width());
+        if let Some(height) = control.role.height() {
+            // A fixed role (a title strip's 16 px) sets the closed face's height: a pixel of
+            // padding above and below, and a line as tall as what remains.
+            widget =
+                widget
+                    .padding([1, 4])
+                    .text_line_height(iced::widget::text::LineHeight::Absolute(iced::Pixels(
+                        height - 2.0,
+                    )));
+        }
         self.finish(&control, widget)
     }
 

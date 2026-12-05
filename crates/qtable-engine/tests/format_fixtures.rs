@@ -110,7 +110,7 @@ fn frozen_v8_save_round_trip_is_byte_stable() {
     let project = file::load(fixture()).unwrap();
     file::save(&path, &project).unwrap();
     let saved = fs::read(&path).unwrap();
-    assert!(saved.starts_with(b"#![enable(implicit_some)]\n(\n    version: 15,\n"));
+    assert!(saved.starts_with(b"#![enable(implicit_some)]\n(\n    version: 16,\n"));
     let reloaded = file::load(&path).unwrap();
     assert_eq!(reloaded, project);
     file::save(&path, &reloaded).unwrap();
@@ -182,7 +182,7 @@ fn frozen_v9_upgrades_with_empty_mappings_and_preserves_all_previous_data() {
     let path = std::env::temp_dir().join(format!("qtable-upgraded-v9-{}.ron", std::process::id()));
     file::save(&path, &upgraded).unwrap();
     let saved = fs::read_to_string(&path).unwrap();
-    assert!(saved.contains("version: 15"));
+    assert!(saved.contains("version: 16"));
     assert_eq!(file::load(&path).unwrap(), upgraded);
     fs::remove_file(path).unwrap();
 }

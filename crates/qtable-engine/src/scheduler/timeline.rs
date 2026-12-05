@@ -78,23 +78,13 @@ impl Timeline {
     }
 
     fn first_length(self) -> u64 {
-        (if self.region.looping {
-            self.region.loop_end
-        } else {
-            self.region.end
-        })
-        .0
-        .saturating_sub(self.region.start.0)
+        self.region.first_length()
     }
     fn repeat_start(self) -> BeatTime {
-        if self.region.looping {
-            self.region.loop_start
-        } else {
-            self.region.start
-        }
+        self.region.repeat_start()
     }
     fn period(self) -> u64 {
-        self.region.length().0
+        self.region.period()
     }
 
     fn previous(self, c: Continuation) -> Self {
@@ -139,19 +129,10 @@ impl Timeline {
     }
 
     pub fn time_at(self, position: BeatTime, pass: u64) -> Option<BeatTime> {
-        if pass == 0 {
-            self.origin
-                .0
-                .checked_add(position.0.checked_sub(self.region.start.0)?)
-                .map(BeatTime)
-        } else {
-            self.origin
-                .0
-                .checked_add(self.first_length())?
-                .checked_add((pass - 1).checked_mul(self.period())?)?
-                .checked_add(position.0.checked_sub(self.repeat_start().0)?)
-                .map(BeatTime)
-        }
+        self.origin
+            .0
+            .checked_add(self.region.elapsed_at(position, pass)?)
+            .map(BeatTime)
     }
 
     pub fn fractional_pass(self, ticks: f64) -> f64 {
@@ -219,17 +200,7 @@ impl Timeline {
                     .min(self.region.end.0.max(c.position.0)),
             );
         }
-        if self.period() == 0 {
-            return self.region.start;
-        }
-        let elapsed = self.elapsed(beat);
-        if !self.region.looping && elapsed >= self.period().saturating_mul(self.passes) {
-            self.region.end
-        } else if elapsed < self.first_length() {
-            BeatTime(self.region.start.0.saturating_add(elapsed))
-        } else {
-            BeatTime(self.repeat_start().0 + (elapsed - self.first_length()) % self.period())
-        }
+        BeatTime(self.region.position_after(self.elapsed(beat), self.passes))
     }
 
     /// How far through the current pass the clip has played, from 0.0 to 1.0.
@@ -269,46 +240,17 @@ impl Timeline {
             return (c.position.0 as f64 + ticks - c.at.0 as f64)
                 .min(self.region.end.0.max(c.position.0) as f64);
         }
-        let elapsed = (ticks - self.origin.0 as f64).max(0.0);
-        let first = self.first_length() as f64;
-        if elapsed < first {
-            return self.region.start.0 as f64 + elapsed;
-        }
-        let within = if self.region.start == self.repeat_start() {
-            elapsed % self.period() as f64
-        } else {
-            (elapsed - first) % self.period() as f64
-        };
-        if self.end.is_some_and(|end| ticks >= end.0 as f64) && within == 0.0 {
-            if self.region.looping {
-                self.region.loop_end.0 as f64
-            } else {
-                self.region.end.0 as f64
-            }
-        } else {
-            self.repeat_start().0 as f64 + within
-        }
+        let ended = self.end.is_some_and(|end| ticks >= end.0 as f64);
+        self.region
+            .sample_after((ticks - self.origin.0 as f64).max(0.0), ended)
     }
     pub fn outgoing_position(self, ticks: f64) -> f64 {
         let ticks = self.end.map_or(ticks, |end| ticks.min(end.0 as f64));
         if self.continuation.is_some() {
             return self.sample_position(ticks);
         }
-        let elapsed = (ticks - self.origin.0 as f64).max(0.0);
-        let within = if self.region.start == self.repeat_start() {
-            elapsed % self.period() as f64
-        } else {
-            (elapsed - self.first_length() as f64) % self.period() as f64
-        };
-        if elapsed > 0.0 && elapsed >= self.first_length() as f64 && within == 0.0 {
-            if self.region.looping {
-                self.region.loop_end.0 as f64
-            } else {
-                self.region.end.0 as f64
-            }
-        } else {
-            self.sample_position(ticks)
-        }
+        self.region
+            .sample_after((ticks - self.origin.0 as f64).max(0.0), true)
     }
 
     /// Keep elapsed take-over time; discard only whole destination loops after its first pass.

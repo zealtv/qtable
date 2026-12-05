@@ -79,7 +79,7 @@ fn load_text(name: &str, text: &str) -> Result<Project, file::FileError> {
 fn a_current_format_set_that_names_the_mixer_is_refused() {
     let current = |track_field: &str| {
         format!(
-            "(version: 15, project: (main: (id: (0), kind: Main, name: \"Main\", \
+            "(version: 16, project: (main: (id: (0), kind: Main, name: \"Main\", \
              route: Outputs([]), slots: [], {track_field} \
              output: (destination: (host: \"127.0.0.1\", port: 9000)))))"
         )

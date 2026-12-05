@@ -1,6 +1,6 @@
 //! While an output's frame is part-way out, which pending event may take the next turn
-//! (hits-pass-a-blocked-front, 2026-10-20); and once a frame completes with hits due behind it,
-//! which output's hit goes next (bundle-off-b-residue, backlog-turns-implementation, 2026-10-21).
+//! (hits passing a blocked front, 2026-10-20); and once a frame completes with hits due behind it,
+//! which output's hit goes next (the Bundle Off B residue, the backlog turns work, 2026-10-21).
 use super::planner::{DueEvent, PlannedAction};
 use crate::model::TrackId;
 use std::collections::VecDeque;
@@ -45,7 +45,7 @@ pub(super) fn turn_index(
 }
 
 /// The hits a completed frame released, and the order outputs took their turns in, while any of
-/// them is pending (bundle-off-b-residue proposal revision 2).
+/// them is pending (the Bundle Off B residue proposal revision 2).
 ///
 /// When output X completes a frame, its pending `Send`s due by then are its backlog; X's backlog
 /// stays open until none of them is pending. While any backlog is open, the completed frame

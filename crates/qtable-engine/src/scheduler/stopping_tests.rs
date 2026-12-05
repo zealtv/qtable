@@ -108,6 +108,7 @@ fn group_stop_cancels_trigger_only_tracks_and_publishes_active_track_stop() {
         clip_positions: vec![],
         lane_positions: vec![],
         automation: vec![],
+        generators: Vec::new(),
         failure: None,
     };
     state.publish(&planner, &clock, now);
@@ -189,6 +190,7 @@ fn published(planner: &Planner, clock: &InternalClock, now: Instant) -> Publishe
         clip_positions: vec![],
         lane_positions: vec![],
         automation: vec![],
+        generators: Vec::new(),
         failure: None,
     };
     state.publish(planner, clock, now);

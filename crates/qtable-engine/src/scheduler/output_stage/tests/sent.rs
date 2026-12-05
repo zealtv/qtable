@@ -1,5 +1,5 @@
 //! `Sent` reports: one per clip event, its lateness taken just before the send call of the
-//! datagram that carries it (bundle-send-timing).
+//! datagram that carries it (bundle send timing).
 use super::*;
 use crate::scheduler::SchedulerEvent;
 use std::net::SocketAddr;

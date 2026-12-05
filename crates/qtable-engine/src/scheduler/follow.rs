@@ -21,7 +21,7 @@ pub(super) fn follow_position(
         },
         |at| now.saturating_duration_since(at) > late::LATE_SEND_MARGIN,
     );
-    // Live 12 check 5 (2026-10-11, live-observations): a timer missed
+    // Live 12 check 5 (2026-10-11, the Live observations): a timer missed
     // while disabled is spent until relaunch. Apply this to edits by inference.
     // Clamp stale timers to now so consumption can spend them without launching.
     if beat < current && stale {

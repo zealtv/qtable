@@ -121,14 +121,40 @@ impl Field {
     }
 }
 
-/// A parameter with driven fields, indexed when its state is built so frames needn't search.
+/// A parameter with driven fields (or one an offset moves), indexed when its state is built so
+/// frames needn't search.
 #[derive(Clone)]
 struct Driven {
     fields: Vec<FieldRef>,
     /// Complete base values and conversion metadata for this state's definition.
     template: Arc<SendTemplate>,
     base: Arc<[f64]>,
-    positions: Arc<[Option<FieldRef>]>,
+    positions: Arc<[Position]>,
+}
+
+/// One argument of an indexed parameter, in the parameter's order.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Position {
+    pub key: FieldRef,
+    /// Whether an envelope, a held value or an override sets it in this state.
+    pub driven: bool,
+}
+
+/// What sets each argument of one parameter at one musical instant, before modulation.
+pub(super) struct Setters<'a> {
+    pub template: &'a SendTemplate,
+    pub positions: &'a [Position],
+    /// Whether any argument is driven; with none, the stored values stand and nothing is sampled.
+    pub driven: bool,
+}
+
+/// The stored value of an argument where `sample` sends nothing because no state reaches back to
+/// the instant or nothing indexes the parameter: the stage then sends the stored value, through
+/// the flow with no offset.
+pub(super) struct Stored {
+    pub value: f64,
+    pub spec: ParameterSpec,
+    pub enumerated: bool,
 }
 
 #[derive(Clone)]
@@ -229,9 +255,20 @@ pub(super) struct Automation {
     sources: Vec<Source>,
     /// Recomputed on structural syncs; value edits cannot change output delays.
     history_delay: Duration,
+    /// Parameters indexed whether or not anything drives them, because an offset may move them.
+    also: Arc<[ParameterRef]>,
 }
 
 impl Automation {
+    /// Index these parameters at every sync from now on, driven or not.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "offset contributors arrive with the modulators")
+    )]
+    pub fn index_also(&mut self, parameters: Arc<[ParameterRef]>) {
+        self.also = parameters;
+    }
+
     pub fn anchor(&self) -> Option<Instant> {
         self.history.last().map(|s| s.at)
     }
@@ -356,30 +393,43 @@ impl Automation {
         let keep = self.history.partition_point(|state| state.at < at);
         self.history.truncate(keep);
         let mut parameters: HashMap<ParameterRef, Arc<Driven>> = HashMap::new();
-        for key in fields.keys() {
-            Arc::make_mut(parameters.entry(key.parameter.clone()).or_insert_with(|| {
-                let parameter = project
-                    .parameter(&key.parameter)
-                    .expect("indexed parameter");
-                Arc::new(Driven {
-                    fields: Vec::new(),
-                    template: Arc::new(SendTemplate::new(&parameter)),
-                    base: parameter.fields.iter().map(|f| f.value).collect(),
-                    positions: parameter
-                        .fields
-                        .iter()
-                        .map(|f| {
-                            let key = FieldRef {
-                                parameter: key.parameter.clone(),
-                                field: f.key.clone().into_owned(),
-                            };
-                            fields.contains_key(&key).then_some(key)
-                        })
-                        .collect(),
-                })
+        let index = |target: &ParameterRef| {
+            let parameter = project.parameter(target)?;
+            Some(Arc::new(Driven {
+                fields: Vec::new(),
+                template: Arc::new(SendTemplate::new(&parameter)),
+                base: parameter.fields.iter().map(|f| f.value).collect(),
+                positions: parameter
+                    .fields
+                    .iter()
+                    .map(|f| {
+                        let key = FieldRef {
+                            parameter: target.clone(),
+                            field: f.key.clone().into_owned(),
+                        };
+                        Position {
+                            driven: fields.contains_key(&key),
+                            key,
+                        }
+                    })
+                    .collect(),
             }))
+        };
+        for key in fields.keys() {
+            Arc::make_mut(
+                parameters
+                    .entry(key.parameter.clone())
+                    .or_insert_with(|| index(&key.parameter).expect("indexed parameter")),
+            )
             .fields
             .push(key.clone());
+        }
+        for target in self.also.iter() {
+            if !parameters.contains_key(target)
+                && let Some(driven) = index(target)
+            {
+                parameters.insert(target.clone(), driven);
+            }
         }
         self.history.push(Arc::new(State {
             project: Arc::clone(project),
@@ -538,29 +588,78 @@ impl Automation {
             .is_some_and(|(_, status)| status != AutomationState::Overridden)
     }
 
-    /// One complete message, through the same conversion boundary as manual parameter sends.
-    pub fn sample(&self, target: &ParameterRef, at: Instant, delay_ms: f64) -> Option<SendValues> {
-        let musical = delay::shift(at, -delay_ms)?;
+    /// What sets each of `target`'s arguments at the musical instant `musical`: the override,
+    /// else the envelope, else the held value (each checked against its spec), else the stored
+    /// base. Fills `values`; None where nothing indexes `target` or a value fails its spec.
+    pub fn setters<'a>(
+        &'a self,
+        target: &ParameterRef,
+        musical: Instant,
+        values: &mut [f64; FieldDef::MAX_ARGUMENTS],
+    ) -> Option<Setters<'a>> {
         let state = self.state(musical)?;
         let indexed = state.parameters.get(target)?;
-        let mut values = [0.0; FieldDef::MAX_ARGUMENTS];
         let mut driven = false;
         for (i, base) in indexed.base.iter().enumerate() {
             values[i] = *base;
-            if let Some((value, _)) = indexed.positions[i]
-                .as_ref()
-                .and_then(|key| state.value(key, musical))
+            let position = &indexed.positions[i];
+            if position.driven
+                && let Some((value, _)) = state.value(&position.key, musical)
             {
                 values[i] = indexed.template.checked(i, value)?;
                 driven = true;
             }
         }
-        if !driven {
+        Some(Setters {
+            template: &indexed.template,
+            positions: &indexed.positions,
+            driven,
+        })
+    }
+
+    /// `field`'s stored value at the musical instant `musical` where `setters` has no state or no
+    /// index for its parameter: from the state in force, or the latest project where no state
+    /// reaches back that far. None where the parameter is indexed there (so `setters` returned
+    /// None because a value failed its spec) or the argument doesn't exist.
+    pub fn stored(&self, field: &FieldRef, musical: Instant) -> Option<Stored> {
+        let project = self.stored_in(field, musical)?;
+        let stored = project.field(field)?;
+        Some(Stored {
+            value: stored.value,
+            enumerated: stored.conversion().control == crate::model::Control::Enum,
+            spec: stored.spec.into_owned(),
+        })
+    }
+
+    /// The project `stored` reads `field`'s stored value from at `musical`, without reading it
+    /// (which allocates): None where the parameter is indexed there. A reader that remembers the
+    /// value it read from this project need not read it again.
+    pub fn stored_in(&self, field: &FieldRef, musical: Instant) -> Option<&Arc<Project>> {
+        let state = self.state(musical);
+        if state.is_some_and(|state| state.parameters.contains_key(&field.parameter)) {
             return None;
         }
-        indexed
-            .template
-            .sample(values[..indexed.base.len()].iter().copied())
+        state.map(|s| &s.project).or(self.project.as_ref())
+    }
+
+    /// The first instant the retained history covers.
+    #[cfg(test)]
+    pub fn retained_from(&self) -> Option<Instant> {
+        self.history.first().map(|s| s.at)
+    }
+
+    /// One complete message, through the same conversion boundary as manual parameter sends.
+    pub fn sample(&self, target: &ParameterRef, at: Instant, delay_ms: f64) -> Option<SendValues> {
+        let musical = delay::shift(at, -delay_ms)?;
+        let mut values = [0.0; FieldDef::MAX_ARGUMENTS];
+        let setters = self.setters(target, musical, &mut values)?;
+        if !setters.driven {
+            return None;
+        }
+        setters.template.sample(
+            values[..setters.positions.len()].iter().copied(),
+            std::iter::repeat(0.0),
+        )
     }
 }
 

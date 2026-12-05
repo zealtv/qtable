@@ -12,6 +12,7 @@ struct Region<'a, M> {
     geometry: Geometry,
     zones: Box<dyn Fn(Size) -> Zones + 'a>,
     drag: Option<&'a Drag>,
+    scroll: Option<crate::control::drag_scroll::Offset>,
 }
 
 pub(super) fn region<'a, M: 'a>(
@@ -20,6 +21,7 @@ pub(super) fn region<'a, M: 'a>(
     geometry: Geometry,
     zones: impl Fn(Size) -> Zones + 'a,
     drag: Option<&'a Drag>,
+    scroll: Option<crate::control::drag_scroll::Offset>,
 ) -> Element<'a, M> {
     Element::new(Region {
         content: content.into(),
@@ -27,6 +29,7 @@ pub(super) fn region<'a, M: 'a>(
         geometry,
         zones: Box::new(zones),
         drag,
+        scroll,
     })
 }
 
@@ -123,16 +126,26 @@ impl<M> Widget<M, Theme, Renderer> for Region<'_, M> {
             viewport,
         );
         let bounds = layout.bounds();
+        // The chain's scrollable supplies its viewport in content coordinates; its reported
+        // translation converts clipped drop hits back to the window coordinates of a drag.
+        let scroll = self
+            .scroll
+            .as_ref()
+            .map_or(Vector::ZERO, |offset| offset.get());
         let zones = (self.zones)(bounds.size());
         let mut visible = Vec::new();
         for (hit, target, marker) in zones {
             let translate = |rect: Rectangle| rect + Vector::new(bounds.x, bounds.y);
             if let Some(hit) = translate(hit).intersection(viewport) {
-                visible.push((hit, target));
+                let window_hit = hit - scroll;
+                visible.push((window_hit, target));
                 if self.drag.is_some_and(|drag| {
                     drag.moved
-                        && drag.over == Some(target)
-                        && (matches!(target, DropTarget::Column(_)) || hit.contains(drag.cursor))
+                        && !drag.refused
+                        && match target {
+                            DropTarget::Column(_) => drag.over == Some(target),
+                            DropTarget::Chain { .. } => window_hit.contains(drag.cursor),
+                        }
                 }) && let Some(marker) = translate(marker).intersection(viewport)
                 {
                     use iced::advanced::Renderer as _;

@@ -122,7 +122,10 @@ impl Widget<Message, Theme, Renderer> for Region<'_> {
                     shell.capture_event();
                 }
             }
-            Event::Mouse(mouse::Event::CursorMoved { .. }) if self.state.drag.is_some() => {
+            Event::Mouse(mouse::Event::CursorMoved { .. })
+            | Event::Window(iced::window::Event::RedrawRequested(_))
+                if self.state.drag.is_some() =>
+            {
                 let over = local.map(|p| {
                     self.track
                         .devices
@@ -131,7 +134,14 @@ impl Widget<Message, Theme, Renderer> for Region<'_> {
                         .find(|(i, d)| p.x < offset(self.track, *i) + super::face::width(d) / 2.0)
                         .map(|(_, d)| d.id)
                 });
-                publish(shell, Action::Over(over));
+                if self
+                    .state
+                    .drag
+                    .as_ref()
+                    .is_some_and(|drag| drag.over != over)
+                {
+                    publish(shell, Action::Over(over));
+                }
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
                 if self.state.drag.is_some() =>
@@ -197,7 +207,8 @@ impl Widget<Message, Theme, Renderer> for Region<'_> {
             let index = insertion_index(self.track, drag.device, before);
             let bounds = layout.bounds();
             let bar = Rectangle {
-                x: bounds.x + (offset(self.track, index) - 2.0).max(0.0),
+                x: bounds.x
+                    + (offset(self.track, index) - 2.0).clamp(0.0, (bounds.width - 2.0).max(0.0)),
                 y: bounds.y,
                 width: 2.0,
                 height: bounds.height,

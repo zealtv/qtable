@@ -1,10 +1,10 @@
-//! hold-commands-behind-earlier-frames (validation revision 2, 2026-10-20): a command waits while
+//! Holding commands behind earlier frames (validation revision 2, 2026-10-20): a command waits while
 //! an ordinary frame for a tick before its arrival is owed or part-way out, ordinary frames for
 //! later ticks yield to a waiting command, and a fire neither waits for frames nor re-syncs.
 //! Tests A1–A15 on the simulated worker (`cluster_sim`), every frame's values recorded; A16 is
 //! gate 1 itself. Strict: no loss is allowed here.
 //!
-//! What they guard (held-frame-commands, 2026-10-20): every command re-syncs automation at its
+//! What they guard (held frame commands, 2026-10-20): every command re-syncs automation at its
 //! arrival, and `Automation::sync` keeps no state before it, so a frame still owed for an earlier
 //! tick would sample no automation, and an edit's slot would have no value eligible by the tick.
 use super::cluster_sim::*;
@@ -307,6 +307,33 @@ fn a5_a_long_frame_goes_whole_before_the_command() {
     let command = sim.log[0];
     assert!(command.arrived >= long.end && command.applied >= long.end);
     assert_eq!(sim.sent_values(A, T).unwrap().len(), 232);
+}
+
+/// A command held behind an owed frame that goes whole applies at the passes after it: a spin and
+/// a plan. The worker never blocks while it holds a command (`Hold::next` calls no `receive`, so
+/// there is no `recv_timeout`); the simulated worker waited up to 1 ms there until 2026-12-03.
+#[test]
+fn a_command_held_behind_a_whole_frame_applies_at_the_next_passes() {
+    let mut sim = Sim::new(Arm::C.project(120.0), MS(20), Duration::ZERO).launched();
+    // Posted 24 us before the 60 Hz tick at 16.667 ms, while a plan runs, so it arrives after
+    // the tick with that frame owed.
+    let tick = sim.start + PERIOD;
+    sim.post_at(
+        SchedulerCommand::SetFollowActionsEnabled(true),
+        sim.start + US(16_643),
+    );
+    sim.run_until(sim.start + MS(30));
+    let command = sim.log[0];
+    let frame = sim.frames.iter().find(|f| near(f.tick, tick)).unwrap();
+    assert!(
+        command.arrived > tick && frame.start >= command.arrived,
+        "held"
+    );
+    assert!(
+        command.applied <= frame.end + SPIN + PLAN + PASS,
+        "applied {:?} after the frame's end",
+        command.applied - frame.end
+    );
 }
 
 /// A6: queued commands, an edit, a Stop and a fire posted together during one hold, apply in

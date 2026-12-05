@@ -1,4 +1,4 @@
-//! The one popup list (`menu-kind`, 2026-11-02; audit rows W7 and K7): the row, separator,
+//! The one popup list (the popup menu work, 2026-11-02; audit rows W7 and K7): the row, separator,
 //! framed panel, item style, ink and placement that every popup list builds from. The context
 //! menu, the sections menu, the route checklist and the Device and Control choosers use it;
 //! iced's own `pick_list` list takes its panel and ink (`widgets::picker`).
@@ -275,6 +275,23 @@ pub(crate) fn heading<'a, M: 'a>(theme: &Theme, label: impl Into<String>) -> Ele
             }
         })
         .into()
+}
+
+/// Full, wrapping text inside a popup. Long values grow vertically rather than being clipped.
+pub(crate) fn paragraph<'a, M: 'a>(theme: &Theme, content: String) -> Element<'a, M> {
+    container(
+        text(content)
+            .size(TEXT_SIZE)
+            .color(ink(theme, false))
+            .wrapping(text::Wrapping::WordOrGlyph),
+    )
+    .width(Length::Fill)
+    .padding(Padding {
+        left: MENU_LABEL_INSET,
+        right: MENU_SHORTCUT_INSET,
+        ..Padding::ZERO
+    })
+    .into()
 }
 
 /// A readout row inside a menu: its `label` in the dim ink at the label column, its `value` in

@@ -6,6 +6,7 @@ use crate::drafts::TrackField;
 use crate::drafts::{ClipField, DraftKey, SceneField};
 use crate::edit_actions::execute_structural_edit;
 use crate::files::SaveStamp;
+use crate::inspector::follow_edit::Owner as FollowOwner;
 use crate::inspector_update::execute_inspector_edit;
 use crate::messages::{EditMessage, FileMessage, Message};
 use crate::view::{clip_name_key, name_field_value};
@@ -202,8 +203,8 @@ fn musical_sixteenth_fractions_reach_clip_and_scene_fields() {
     let scene = app.project().scenes[0].id;
     for message in [
         Inspector::Length(track, 0, "0.2.1+1/3".into()),
-        Inspector::FollowTime(track, 0, "0.0.1+1/3".into()),
-        Inspector::SceneTime(scene, "0.0.1+1/3".into()),
+        Inspector::FollowTime(FollowOwner::Clip(track, 0), "0.0.1+1/3".into()),
+        Inspector::FollowTime(FollowOwner::Scene(scene), "0.0.1+1/3".into()),
     ] {
         send(&mut app, Message::Inspector(message));
         assert!(app.drafts.errors.is_empty());
@@ -446,8 +447,8 @@ fn musical_time_whole_text_reaches_clip_markers_follow_time_and_scene_duration()
         let scene = app.project().scenes[0].id;
         for message in [
             I::Length(track, 0, text.into()),
-            I::FollowTime(track, 0, text.into()),
-            I::SceneTime(scene, text.into()),
+            I::FollowTime(FollowOwner::Clip(track, 0), text.into()),
+            I::FollowTime(FollowOwner::Scene(scene), text.into()),
         ] {
             send(&mut app, Message::Inspector(message));
             assert!(app.drafts.errors.is_empty(), "{text}");

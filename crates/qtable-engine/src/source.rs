@@ -46,6 +46,13 @@ pub enum Source {
         clip: ClipId,
         slot: u32,
     },
+    /// A generator's stream: the track and device it runs on and the declared output's key
+    /// (`StreamOutput::key`), as `crate::model::StreamDecl` names it.
+    Generator {
+        track: TrackId,
+        device: DeviceId,
+        key: KeyId,
+    },
     /// An Output's own send, where no control or clip stands behind it.
     Output(TrackId),
 }
@@ -56,7 +63,8 @@ impl Source {
         match *self {
             Self::Parameter { track, .. }
             | Self::Control { track, .. }
-            | Self::Clip { track, .. } => Some(track),
+            | Self::Clip { track, .. }
+            | Self::Generator { track, .. } => Some(track),
             Self::Output(_) => None,
         }
     }
@@ -79,6 +87,16 @@ impl Source {
         }
     }
 
+    /// A generator's declared output: hashes the key, so build it when a stream is set up, never
+    /// per send.
+    pub fn generator(track: TrackId, device: DeviceId, key: &str) -> Self {
+        Self::Generator {
+            track,
+            device,
+            key: KeyId::of(key),
+        }
+    }
+
     /// Whether this names that parameter: the way a reader finds the control again.
     pub fn is_parameter(&self, target: &ParameterRef) -> bool {
         *self == target.source()
@@ -95,6 +113,11 @@ impl Source {
             | Self::Control {
                 track: t,
                 device: DeviceRef::Chain(d),
+                ..
+            }
+            | Self::Generator {
+                track: t,
+                device: d,
                 ..
             } => t == track && d == device,
             _ => false,

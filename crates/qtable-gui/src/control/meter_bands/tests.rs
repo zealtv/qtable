@@ -37,7 +37,7 @@ fn all(rects: &BandRects) -> Vec<Rectangle> {
 
 #[test]
 fn fifteen_bands_are_5_px_wide_and_sixteen_or_seventeen_4_px_in_the_96_by_72_box() {
-    // The meter-strip-layout design call: 94 px inside the edge holds 15 bands at 5 px (6 px
+    // The meter strip layout design call: 94 px inside the edge holds 15 bands at 5 px (6 px
     // pitch) and 16 at 4 px; "other" is the 17th.
     for (count, width) in [(15, 5.0), (16, 4.0), (17, 4.0)] {
         let layout = layout(the_box(), count);

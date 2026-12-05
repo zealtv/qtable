@@ -328,7 +328,7 @@ impl Planner {
     /// candidate is found, the horizon extends (once, never again) to that event + lookahead,
     /// so a cluster of closely spaced hits is planned whole, ahead of its first deadline, rather
     /// than again between its deadlines when the worker's queue empties. Planning there cost
-    /// ~100 us between hits ~50 us apart (arm-j-miss-diagnosis).
+    /// ~100 us between hits ~50 us apart (the arm J miss diagnosis).
     pub fn plan(&self, clock: &impl TempoClock, now: Instant) -> Vec<DueEvent> {
         self.plan_until(clock, now).0
     }

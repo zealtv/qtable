@@ -1,4 +1,4 @@
-//! grid-lead-control (2026-10-20): `spawn_with_grid_lead` puts every frame tick a whole number of
+//! grid lead control (2026-10-20): `spawn_with_grid_lead` puts every frame tick a whole number of
 //! periods after the transport start less the lead, so gate 2 can choose the frame grid's phase.
 use qtable_engine::model::*;
 use qtable_engine::scheduler::{self, SchedulerCommand, SchedulerEvent};

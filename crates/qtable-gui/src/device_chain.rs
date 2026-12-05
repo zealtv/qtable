@@ -7,11 +7,12 @@ use qtable_engine::model::Track;
 #[cfg(any(test, feature = "dev-hooks"))]
 mod capture;
 #[cfg(any(test, feature = "dev-hooks"))]
-pub(crate) use capture::{capture, hold_drag, monitor_phase, reveal_phase};
+pub(crate) use capture::{capture, hold_drag, monitor_phase, particles_phase, reveal_phase};
 mod face;
 pub(crate) use face::width;
 mod frame;
 pub(crate) mod monitor_face;
+pub(crate) mod particles_face;
 pub(crate) mod target_face;
 pub(crate) const SCROLL: &str = "device-chain";
 
@@ -43,7 +44,7 @@ pub(crate) fn view<'a>(app: &'a App, track: &'a Track, location: View) -> Elemen
             .map(|device| frame::device(app, device, location)))
         .spacing(detail::CHAIN_GAP)
         .height(Length::Fill);
-        scrollable(
+        let scrolling = scrollable(
             row![crate::browser::chain(
                 app,
                 track,
@@ -55,8 +56,25 @@ pub(crate) fn view<'a>(app: &'a App, track: &'a Track, location: View) -> Elemen
         .id(iced::widget::Id::new(SCROLL))
         .direction(scrollable::Direction::Horizontal(detail::scrollbar()))
         .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+        .height(Length::Fill);
+        let dragging = app
+            .device_chain
+            .drag
+            .as_ref()
+            .filter(|drag| drag.moved)
+            .map(|_| app.cursor)
+            .or_else(|| {
+                app.device_drag
+                    .as_ref()
+                    .filter(|drag| drag.moved && !drag.refused)
+                    .map(|drag| drag.cursor)
+            });
+        crate::control::drag_scroll::horizontal(
+            scrolling,
+            iced::widget::Id::new(SCROLL),
+            dragging,
+            app.device_chain.scroll_offset.clone(),
+        )
     };
     container(
         container(chain)
@@ -87,6 +105,7 @@ mod host;
 
 #[derive(Default)]
 pub(crate) struct State {
+    pub scroll_offset: crate::control::drag_scroll::Offset,
     track: Option<TrackId>,
     pub renaming: Option<DeviceId>,
     pub draft: String,
@@ -96,6 +115,7 @@ pub(crate) struct State {
     /// Each Target's field tab, within its selected entry (`target_face::edited_field`).
     pub field: HashMap<DeviceId, qtable_engine::model::FieldKey>,
     pub face: target_face::collapsed::State,
+    pub particles: particles_face::State,
 }
 
 pub(crate) struct Drag {
@@ -119,6 +139,7 @@ pub(crate) enum Action {
     RenameFocusChecked(DeviceId, String, u64, bool),
     Target(target_face::Action),
     Monitor(monitor_face::Action),
+    Particles(particles_face::Action),
     /// A click on a source in the meter popup or the Monitor: reveal what sent.
     RevealSource(qtable_engine::source::Source),
 }
@@ -128,8 +149,12 @@ pub(crate) fn device_width(device: &qtable_engine::model::Device) -> f32 {
     face::width(device)
 }
 
-/// The columns of cells a Target's face lays out (none for any other kind or an empty face).
+/// The columns of cells a Target's or Particles device's face lays out (none for any other kind or
+/// an empty face).
 pub(crate) fn device_columns(device: &qtable_engine::model::Device) -> usize {
+    if device.particles().is_some() {
+        return particles_face::column_count();
+    }
     device.target().map_or(0, target_face::column_count)
 }
 
@@ -192,6 +217,7 @@ pub(crate) fn reconcile(app: &mut App) {
         app.device_chain.renaming = None;
     }
     target_face::reconcile(app);
+    particles_face::reconcile(app);
     if !shown(app) || !app.chrome.detail_open {
         app.device_chain.drag = None;
     }
@@ -246,7 +272,8 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
     match action {
         Action::Select(id) => select(app, id),
         Action::Target(action) => return target_face::update(app, action),
-        Action::Monitor(action) => monitor_face::update(app, action),
+        Action::Monitor(action) => return monitor_face::update(app, action),
+        Action::Particles(action) => return particles_face::update(app, action),
         Action::RevealSource(source) => {
             reveal_source(app, source);
         }
@@ -548,12 +575,21 @@ pub(crate) fn go_to_event(
     track: TrackId,
     reference: qtable_engine::model::EventRef,
 ) {
+    select_event(app, track, reference, true);
+}
+
+fn select_event(
+    app: &mut App,
+    track: TrackId,
+    reference: qtable_engine::model::EventRef,
+    scroll: bool,
+) {
     if app
         .project()
         .track(track)
         .and_then(|t| t.event_def(&reference))
         .is_none()
-        || !reveal(app, reference.device)
+        || !reveal(app, reference.device, scroll)
     {
         return;
     }
@@ -568,8 +604,17 @@ pub(crate) fn go_to_argument(
     track: TrackId,
     argument: &qtable_engine::model::ArgumentRef,
 ) {
+    select_argument(app, track, argument, true);
+}
+
+fn select_argument(
+    app: &mut App,
+    track: TrackId,
+    argument: &qtable_engine::model::ArgumentRef,
+    scroll: bool,
+) {
     let DeviceRef::Chain(device) = argument.device;
-    if !parameter_defined(app, track, device, argument) || !reveal(app, device) {
+    if !parameter_defined(app, track, device, argument) || !reveal(app, device, scroll) {
         return;
     }
     // Only a Target has an entry and an argument tab to select; any other kind is revealed as it is.
@@ -599,8 +644,9 @@ pub(crate) fn parameter_defined(
 
 /// Reveals what sent a message (design item 3, 2026-12-02): selects its track, then opens the
 /// clip in the Clip tab, or the Target device in the Track tab with the control's entry and
-/// argument selected, as Go to Device does. It scrolls the Detail View's chain to the device and
-/// never the Session View. A source that has gone, or an Output's own send, does nothing.
+/// argument selected, as Go to Device does. Within the shown chain, scrolls only far enough to
+/// reveal the expanded source; opening another chain aligns the device. Never scrolls Session View.
+/// A source that has gone, or an Output's own send, does nothing.
 /// Returns whether anything was revealed.
 pub(crate) fn reveal_source(app: &mut App, source: qtable_engine::source::Source) -> bool {
     use crate::{grid, update::grid_actions};
@@ -612,6 +658,9 @@ pub(crate) fn reveal_source(app: &mut App, source: qtable_engine::source::Source
     if !crate::source_name::Namer::for_strip(app.project(), track).exists(source) {
         return false;
     }
+    // Keep the offset when the expanded source fits in the shown chain's viewport; otherwise
+    // reveal it with the least movement. Explicit Go to Device and other chains still align it.
+    let scroll = !app.chrome.detail_open || shown_track(app) != Some(track);
     app.close_overlay();
     match source {
         Source::Clip { clip, .. } => {
@@ -649,7 +698,7 @@ pub(crate) fn reveal_source(app: &mut App, source: qtable_engine::source::Source
                 return false;
             };
             grid_actions::update(app, grid::Action::SelectTrack(track, false));
-            go_to_argument(app, track, &argument);
+            select_argument(app, track, &argument, scroll);
         }
         Source::Control {
             device: DeviceRef::Chain(device),
@@ -667,7 +716,13 @@ pub(crate) fn reveal_source(app: &mut App, source: qtable_engine::source::Source
                 return false;
             };
             grid_actions::update(app, grid::Action::SelectTrack(track, false));
-            go_to_event(app, track, EventRef { device, key: event });
+            select_event(app, track, EventRef { device, key: event }, scroll);
+        }
+        // `exists` found the device and its declared output; the stream names no control, so the
+        // device itself is what opens.
+        Source::Generator { device, .. } => {
+            grid_actions::update(app, grid::Action::SelectTrack(track, false));
+            return reveal(app, device, scroll);
         }
         Source::Output(_) => return false,
     }
@@ -681,9 +736,10 @@ fn open_track_tab(app: &mut App) {
     reconcile(app);
 }
 
-/// Opens the Track tab with `device` expanded and scrolled into view. `false` when it
-/// cannot be expanded.
-fn reveal(app: &mut App, device: DeviceId) -> bool {
+/// Opens the Track tab with `device` expanded. `scroll` aligns it to the left; otherwise only
+/// scrolls as needed to reveal it, using its expanded width and the current widget viewport.
+/// `false` when it cannot be expanded.
+fn reveal(app: &mut App, device: DeviceId, scroll: bool) -> bool {
     open_track_tab(app);
     if app
         .project()
@@ -699,11 +755,20 @@ fn reveal(app: &mut App, device: DeviceId) -> bool {
     {
         return false;
     }
-    crate::browser::request_reveal(app, device);
+    if scroll {
+        crate::browser::request_reveal(app, device);
+    } else {
+        crate::browser::request_reveal_if_hidden(app, device);
+    }
     true
 }
 
 #[cfg(test)]
 mod reveal_tests;
 #[cfg(test)]
+mod scroll_tests;
+#[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod autoscroll_tests;

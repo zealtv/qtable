@@ -1,0 +1,511 @@
+#![enable(implicit_some)]
+(
+    version: 16,
+    project: (
+        tempo: (120.0),
+        time_signature: (
+            numerator: 4,
+            denominator: 4,
+        ),
+        global_quantisation: Value(Bars(1)),
+        follow_actions_enabled: true,
+        random_seed: 0,
+        next_colour_index: 0,
+        outputs: [
+            (
+                id: (201),
+                kind: Output,
+                name: "Lighting",
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                path: "/lights",
+                slots: [],
+                output: (
+                    destination: (
+                        host: "127.0.0.1",
+                        port: 9001,
+                        mode: Unicast,
+                    ),
+                    stage: (
+                        frame_rate: 44.0,
+                        budget_on: true,
+                        budget: 600,
+                        bundle: true,
+                        refresh_on: true,
+                        refresh: 0.8,
+                    ),
+                ),
+            ),
+        ],
+        tracks: [
+            (
+                id: (10),
+                kind: Group,
+                name: "Rig",
+                route: Outputs([
+                    (201),
+                    (0),
+                ]),
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                path: "/rig",
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (1),
+                name: "Controls",
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (2),
+                        name: "Blobs",
+                        expanded: true,
+                        kind: Particles((
+                            settings: (
+                                seed: 7,
+                                id_offset: 100,
+                                bounds: (
+                                    x_min: 0.0,
+                                    x_max: 1920.0,
+                                    y_min: 0.0,
+                                    y_max: 1080.0,
+                                ),
+                                units: "px",
+                                form: Frame,
+                                update: (
+                                    address: Relative("/blob/update"),
+                                    arguments: [
+                                        Point(
+                                            field: Id,
+                                            value_type: Int,
+                                        ),
+                                        Point(
+                                            field: Slot,
+                                            value_type: String,
+                                        ),
+                                        Point(
+                                            field: X,
+                                            value_type: Float,
+                                        ),
+                                        Point(
+                                            field: Y,
+                                            value_type: Float,
+                                        ),
+                                        Point(
+                                            field: Size,
+                                            value_type: Float,
+                                        ),
+                                        Point(
+                                            field: Vx,
+                                            value_type: Float,
+                                        ),
+                                        Constant(Bool(true)),
+                                    ],
+                                ),
+                                start: (
+                                    address: Absolute("/blob/start"),
+                                    arguments: [
+                                        Point(
+                                            field: Id,
+                                            value_type: Int,
+                                        ),
+                                        Constant(String("hello")),
+                                        Constant(Float(0.5)),
+                                        Constant(Int(-3)),
+                                        Point(
+                                            field: Vy,
+                                            value_type: Float,
+                                        ),
+                                    ],
+                                ),
+                                end: (
+                                    address: Relative("/pt/clear"),
+                                    arguments: [
+                                        Point(
+                                            field: Id,
+                                            value_type: Int,
+                                        ),
+                                    ],
+                                ),
+                            ),
+                            values: (
+                                count: 5.0,
+                                size: 48.0,
+                                size_spread: 12.0,
+                                expand_in: 0.0,
+                                shrink_out: 0.0,
+                                motion: 2.0,
+                                drift_speed: 40.0,
+                                drift_wander: 0.5,
+                                bounce_speed: 120.0,
+                                bounce_heading_spread: 1.0,
+                                orbit_centre_x: 960.0,
+                                orbit_centre_y: 540.0,
+                                orbit_radius: 400.0,
+                                orbit_period: 20.0,
+                                orbit_phase_spread: 1.0,
+                                flock_speed_limit: 100.0,
+                                flock_separation: 60.0,
+                                flock_alignment: 0.5,
+                                flock_cohesion: 0.5,
+                                flock_heading: 0.0,
+                                centre_x: 960.0,
+                                centre_y: 540.0,
+                                spread: 300.0,
+                                edges: 0.0,
+                                rate: 30.0,
+                                keep_alive: 1.0,
+                                clear: 0.0,
+                            ),
+                        )),
+                    ),
+                    (
+                        id: (1),
+                        name: "Receiver",
+                        kind: Target((
+                            path: "/target",
+                            events: [
+                                (
+                                    key: ("cue"),
+                                    name: "Typed cue",
+                                    path: Relative("/cue"),
+                                    fields: [
+                                        (
+                                            key: ("number"),
+                                            value_type: Int,
+                                            control: NumberBox,
+                                            range: (0.0, 1.0),
+                                            default: Int(0),
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            key: ("slider"),
+                                            value_type: Float,
+                                            control: Slider,
+                                            range: (0.0, 1.0),
+                                            default: Float(0.0),
+                                            value: 0.25,
+                                        ),
+                                        (
+                                            key: ("dial"),
+                                            value_type: Float,
+                                            control: Dial,
+                                            range: (0.0, 1.0),
+                                            default: Float(0.0),
+                                            value: 0.75,
+                                        ),
+                                        (
+                                            key: ("choice"),
+                                            value_type: String,
+                                            control: Enum,
+                                            options: [
+                                                (
+                                                    label: "One",
+                                                    value: String("One"),
+                                                ),
+                                                (
+                                                    label: "Two",
+                                                    value: String("Two"),
+                                                ),
+                                            ],
+                                            default: String("One"),
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            key: ("toggle"),
+                                            value_type: Bool,
+                                            control: Toggle,
+                                            default: Bool(false),
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            key: ("text"),
+                                            value_type: String,
+                                            control: Text,
+                                            default: String("default cue"),
+                                            text: "current cue",
+                                        ),
+                                    ],
+                                ),
+                                (
+                                    key: ("bang"),
+                                    name: "Bang",
+                                    path: Absolute("/go"),
+                                ),
+                            ],
+                            parameters: [
+                                (
+                                    key: ("values"),
+                                    name: "Values",
+                                    path: Relative("/values"),
+                                    fields: [
+                                        (
+                                            key: ("number"),
+                                            value_type: Int,
+                                            control: NumberBox,
+                                            range: (0.0, 1.0),
+                                            default: Int(0),
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            key: ("slider"),
+                                            value_type: Float,
+                                            control: Slider,
+                                            range: (0.0, 1.0),
+                                            default: Float(0.0),
+                                            value: 0.25,
+                                            threshold: 0.01,
+                                        ),
+                                        (
+                                            key: ("dial"),
+                                            value_type: Float,
+                                            control: Dial,
+                                            range: (0.0, 1.0),
+                                            default: Float(0.0),
+                                            value: 0.75,
+                                        ),
+                                        (
+                                            key: ("choice"),
+                                            value_type: String,
+                                            control: Enum,
+                                            options: [
+                                                (
+                                                    label: "One",
+                                                    value: String("One"),
+                                                ),
+                                                (
+                                                    label: "Two",
+                                                    value: String("Two"),
+                                                ),
+                                            ],
+                                            default: String("One"),
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            key: ("toggle"),
+                                            value_type: Bool,
+                                            control: Toggle,
+                                            default: Bool(false),
+                                            value: 0.0,
+                                        ),
+                                    ],
+                                    send_mode: OnRelease,
+                                ),
+                            ],
+                        )),
+                    ),
+                ],
+                group: (10),
+                path: "/controls",
+                slots: [
+                    (
+                        clip: (
+                            id: (1),
+                            name: "Typed hits",
+                            colour: (
+                                red: 217,
+                                green: 178,
+                                blue: 123,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            lanes: [
+                                Events((
+                                    definition: (
+                                        device: (1),
+                                        key: ("cue"),
+                                    ),
+                                )),
+                                Events((
+                                    definition: (
+                                        device: (1),
+                                        key: ("bang"),
+                                    ),
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((2)),
+                                        parameter: "rate",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 20.0,
+                                        ),
+                                        (
+                                            time: 4.0,
+                                            value: 30.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((2)),
+                                        parameter: "clear",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            time: 4.0,
+                                            value: 1.0,
+                                        ),
+                                    ],
+                                )),
+                            ],
+                            events: [
+                                (
+                                    position: 0.0,
+                                    definition: (
+                                        device: (1),
+                                        key: ("cue"),
+                                    ),
+                                    arguments: [
+                                        Int(0),
+                                        Float(0.0),
+                                        Float(0.0),
+                                        String("One"),
+                                        Bool(false),
+                                        String("default cue"),
+                                    ],
+                                ),
+                                (
+                                    position: 1.0,
+                                    definition: (
+                                        device: (1),
+                                        key: ("bang"),
+                                    ),
+                                    arguments: [],
+                                ),
+                            ],
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: false,
+                    ),
+                ],
+            ),
+        ],
+        scenes: [
+            (
+                id: (1),
+                name: "Cue",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+            (
+                id: (2),
+                name: "Gap",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+        ],
+        main: (
+            id: (0),
+            kind: Main,
+            name: "Main",
+            route: Outputs([]),
+            colour: (
+                red: 70,
+                green: 70,
+                blue: 70,
+            ),
+            delay_ms: 0.0,
+            mixer: (
+                active: true,
+                solo: false,
+            ),
+            slots: [],
+            output: (
+                destination: (
+                    host: "127.0.0.1",
+                    port: 9002,
+                    mode: Unicast,
+                ),
+                stage: (
+                    frame_rate: 44.0,
+                    budget_on: true,
+                    budget: 600,
+                    bundle: true,
+                    refresh_on: true,
+                    refresh: 0.8,
+                ),
+            ),
+        ),
+    ),
+)

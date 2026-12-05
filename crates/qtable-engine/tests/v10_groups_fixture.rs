@@ -102,7 +102,7 @@ fn upgrade_to_the_current_format_changes_only_the_version_header_and_drops_volum
     // mappings, which all drove Mixer Volume.
     let (head, _) = fixture.split_once("        mappings: [").unwrap();
     let expected = format!("{head}    ),\n)");
-    assert_eq!(saved, expected.replacen("version: 10", "version: 15", 1));
+    assert_eq!(saved, expected.replacen("version: 10", "version: 16", 1));
     assert_eq!(file::load(&path).unwrap(), project);
     file::save(&path, &file::load(&path).unwrap()).unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
@@ -195,7 +195,7 @@ fn every_frozen_fixture_upgrades_to_the_current_format_and_round_trips() {
         let path = temp("every");
         file::save(&path, &project).unwrap();
         let saved = std::fs::read_to_string(&path).unwrap();
-        assert!(saved.contains("version: 15"), "{}", source.display());
+        assert!(saved.contains("version: 16"), "{}", source.display());
         assert_eq!(file::load(&path).unwrap(), project, "{}", source.display());
         // The save is stable, and no earlier file is touched by reading it.
         file::save(&path, &file::load(&path).unwrap()).unwrap();
@@ -226,7 +226,7 @@ fn a_format_10_reader_refuses_a_format_11_file_by_version() {
     // header of format 11 it is the file a v3.9 writer saved.
     file::save(&path, &project).unwrap();
     let saved = std::fs::read_to_string(&path).unwrap();
-    std::fs::write(&path, saved.replacen("version: 15", "version: 11", 1)).unwrap();
+    std::fs::write(&path, saved.replacen("version: 16", "version: 11", 1)).unwrap();
     // Optional real pre-bump reader: a v3.6.0 `qtable play` binary, whose `file.rs` is the
     // format-10 reader. It must refuse by version, not by judging the project.
     if let Some(reader) = std::env::var_os("QTABLE_FORMAT10_READER") {

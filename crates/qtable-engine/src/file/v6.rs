@@ -1,7 +1,7 @@
 //! Version 6 wire model, read when loading version 6 files and as the clip shape the older
 //! chains (v1–v5) pass along: hits and lanes named their OSC address. Version 7 keeps each
 //! address once, on a Target device of the clip's track, and clips point at it (`EventRef`;
-//! target-device design, "File format 7", 2026-10-14). Only the structs that changed are
+//! the design for Target devices, "File format 7", 2026-10-14). Only the structs that changed are
 //! mirrored here, under their own names, because RON checks struct names.
 use crate::model::{
     self, BeatTime, ClipFollowActions, ClipId, Colour, Device, DeviceId, DeviceKind, EventDef,
@@ -227,7 +227,7 @@ fn signature_matches(event: &Event, signature: &[FieldType]) -> bool {
 }
 
 /// A v6 project as the current model: each clip track's lanes become one Target, so every
-/// composed address stays byte-identical (target-device design, "`v6::migrate`").
+/// composed address stays byte-identical (the design for Target devices, "`v6::migrate`").
 pub(super) fn migrate(old: Project) -> super::v7::Project {
     let mut next_device = 1;
     let mut track = |track: Track| into_model(track, &mut next_device);

@@ -1,4 +1,4 @@
-//! complete-clusters-before-frames, gate 1 (proposal revision 3): tests 8–14 on the simulated
+//! Cluster completion before frames, gate 1 (proposal revision 3): tests 8–14 on the simulated
 //! worker (`cluster_sim`) and the planner, for what joins, outlasts or hides a cluster.
 use super::cluster_sim::*;
 use super::*;
@@ -136,7 +136,7 @@ fn a_manual_hit_joining_the_chain_is_waited_for() {
 
 /// Test 9b: manual hits queued so that the chain ends past T + D: the frame goes at that pass,
 /// splitting the cluster there (documented), and never later than T + D. The worker takes one
-/// command at a time and stamps its arrival then (held-frame-commands, 2026-10-20: this test
+/// command at a time and stamps its arrival then (held frame commands, 2026-10-20: this test
 /// first stamped all five fires at posting, which the worker doesn't), holding each fire while a
 /// hit is due within 2 ms of its arrival. With ten fires at 0.8 ms delay their hits stay within
 /// W of each other, and the one applied after ~252.8 ms puts the chain's end past the cap.
@@ -261,7 +261,7 @@ fn a_command_during_the_deferral_replans_and_the_decision_resumes() {
     let mut sim = Sim::new(project, MS(20), lead_for(tick)).launched();
     sim.run_until(sim.start + tick - US(100));
     // The worker's own project: a clone of `project` would move A's destination back off the
-    // sim's receiver (held-frame-commands, 2026-10-20).
+    // sim's receiver (held frame commands, 2026-10-20).
     let unchanged = (*sim.planner.project).clone();
     sim.send(SchedulerCommand::UpdateProject(unchanged));
     sim.run_until(sim.start + MS(520));

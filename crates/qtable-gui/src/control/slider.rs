@@ -21,12 +21,16 @@ impl ControlKind for Slider {
                 theme.text_disabled
             },
             frame: theme.fader_edge,
-            // Slider Range Value, or its inactive twin for a device that is off or a control
-            // that doesn't apply.
-            accent: if state.enabled && !state.inactive {
-                theme.value_bar
-            } else {
+            // Slider Range Value, or its inactive twin for a device that is off. A control
+            // that doesn't apply draws its bar one step above the body instead: the inactive
+            // twin is the same grey as the disabled ink, which hid the label wherever the bar
+            // ran under it (a full bar hid it altogether).
+            accent: if !state.enabled {
+                theme.surface_highlight
+            } else if state.inactive {
                 theme.value_arc_inactive
+            } else {
+                theme.value_bar
             },
         }
     }

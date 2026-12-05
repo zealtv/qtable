@@ -1,6 +1,9 @@
 //! Atomic device-chain edits; selection and clipboards belong to clients.
 use super::{EditReport, lanes};
-use crate::model::{Device, DeviceId, ModelError, Project, Track, TrackId};
+use crate::model::{
+    Device, DeviceId, DeviceKind, DeviceRef, Lane, ModelError, ParticleParameter,
+    ParticlesSettings, Project, Track, TrackId,
+};
 
 fn err(message: &str) -> ModelError {
     ModelError(message.into())
@@ -11,9 +14,9 @@ fn check_device(track: &Track, device: &Device) -> Result<(), ModelError> {
         .capabilities()
         .accepts_device(device.kind.capabilities().category)
     {
-        return Err(err(
-            "Targets require a Track with clips; Groups, Outputs and Main cannot host them",
-        ));
+        return Err(err(crate::model::device_refusal(
+            device.kind.capabilities().category,
+        )));
     }
     Ok(())
 }
@@ -133,4 +136,53 @@ pub(super) fn set_active(
         device.active = active;
     }
     Ok(())
+}
+
+/// Replace a Particles device's settings. Lengths and positions are stored in the device's units
+/// and their ranges follow its bounds, so a change of bounds brings the stored values and the
+/// envelope points on the device inside the new ranges, as a Target's definition edit does for
+/// its own (`EditReport::converted_points` counts the envelope points that moved).
+pub(super) fn set_particles(
+    project: &mut Project,
+    device: DeviceId,
+    settings: ParticlesSettings,
+) -> Result<EditReport, ModelError> {
+    settings.validate()?;
+    let bounds = settings.bounds;
+    let found = project
+        .device_mut(device)
+        .ok_or_else(|| err("unknown device"))?;
+    let DeviceKind::Particles(particles) = &mut found.kind else {
+        return Err(err("not a Particles device"));
+    };
+    particles.values = particles.values.conformed(&bounds);
+    particles.settings = settings;
+    let mut report = EditReport::default();
+    for track in &mut project.tracks {
+        let lanes = track
+            .slots
+            .iter_mut()
+            .filter_map(|slot| slot.clip.as_mut())
+            .flat_map(|clip| clip.lanes.iter_mut());
+        for lane in lanes {
+            let Lane::Envelope(envelope) = lane else {
+                continue;
+            };
+            if envelope.target.device != DeviceRef::Chain(device) {
+                continue;
+            }
+            let Some(parameter) = ParticleParameter::from_key(&envelope.target.parameter.0) else {
+                continue;
+            };
+            let spec = parameter.spec(&bounds);
+            for point in &mut envelope.points {
+                let before = point.value;
+                point.value = spec
+                    .check(point.value.clamp(spec.min, spec.max))
+                    .unwrap_or(spec.default);
+                report.converted_points += usize::from(point.value != before);
+            }
+        }
+    }
+    Ok(report)
 }

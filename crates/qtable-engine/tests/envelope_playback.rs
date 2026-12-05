@@ -158,7 +158,7 @@ fn curved_target_and_mapped_probe_level_share_the_same_frame_in_on_release() {
         .wait_for_messages(16, Duration::from_secs(2))
         .unwrap();
     let mut interior = 0;
-    for pair in messages.chunks_exact(2) {
+    for pair in messages.as_chunks::<2>().0 {
         // Bundle flattening preserves a common socket-read instant; no wall-clock
         // lateness assertion or assumed phase alignment is needed here.
         assert_eq!(pair[0].0, pair[1].0, "one complete frame bundle");

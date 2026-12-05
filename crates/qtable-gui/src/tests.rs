@@ -108,7 +108,7 @@ fn the_window_icon_decodes_and_shows_the_artwork() {
     assert_eq!(rgba.len(), 128 * 128 * 4);
     assert_eq!(rgba[3], 0, "the corner stays transparent");
     assert!(
-        rgba.chunks_exact(4).any(|pixel| pixel[3] == 255),
+        rgba.as_chunks::<4>().0.iter().any(|pixel| pixel[3] == 255),
         "the artwork is opaque somewhere"
     );
 }

@@ -321,13 +321,17 @@ fn focused_segment_is_lighter_without_a_caret_and_moves_with_keyboard_focus() {
                     .screenshot(Size::new(140, 30), 1.0, iced::Color::BLACK);
                 assert!(
                     pixels
-                        .chunks_exact(4)
-                        .any(|p| p == LIVE_DARK.surface_highlight.into_rgba8())
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .any(|p| *p == LIVE_DARK.surface_highlight.into_rgba8())
                 );
                 assert!(
                     !pixels
-                        .chunks_exact(4)
-                        .any(|p| p == LIVE_DARK.numeric_cursor.into_rgba8()),
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .any(|p| *p == LIVE_DARK.numeric_cursor.into_rgba8()),
                     "selection has no typing caret"
                 );
                 images.push(pixels);

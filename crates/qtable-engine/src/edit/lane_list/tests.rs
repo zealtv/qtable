@@ -423,7 +423,7 @@ fn format_nine_saves_and_reloads_reordered_removed_and_pasted_lanes() {
         std::env::temp_dir().join(format!("qtable-lane-traits-{}.qtable", std::process::id()));
     crate::file::save(&path, &p).unwrap();
     let source = std::fs::read_to_string(&path).unwrap();
-    assert!(source.contains("version: 15"));
+    assert!(source.contains("version: 16"));
     let loaded = crate::file::load(&path).unwrap();
     std::fs::remove_file(path).unwrap();
     assert_eq!(loaded, p);

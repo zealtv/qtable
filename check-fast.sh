@@ -32,6 +32,10 @@ cargo test -p qtable-engine --lib -- \
     scheduler::stopping \
     scheduler::transport \
     scheduler::valve_tests \
+    scheduler::streams \
+    scheduler::stream_sim_tests \
+    scheduler::generators \
+    engine::generator_tests \
     sent:: \
     meter::
 cargo test -p qtable-engine \

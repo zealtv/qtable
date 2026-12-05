@@ -1,4 +1,4 @@
-//! Every send to a receiver passes through its output stage (output-stage-design, 2026-10-15).
+//! Every send to a receiver passes through its output stage (the output stage design, 2026-10-15).
 //! Clip events go out at once and are counted. Parameter values land in a slot per
 //! `(ParameterRef, output)` and go out on frames, on a wall-clock grid at the output's Frame Rate
 //! shared by every output from one anchor. With nothing to send, a stage has no deadline.
@@ -46,7 +46,8 @@ pub(super) struct OutputStages {
     /// The scheduler thread's start, or the transport start less `grid_lead`: every output's
     /// frame grid counts from it.
     anchor: Instant,
-    automation: Arc<super::automation::Automation>,
+    /// Every parameter value the stages sample, published to each stage by `Arc`.
+    values: Arc<super::values::Values>,
     stages: Vec<Stage>,
     /// Transport runs whose Every Frame sends may still be due, oldest first.
     runs: Vec<Run>,
@@ -72,7 +73,7 @@ impl OutputStages {
     pub fn new(project: &Project, controls: Vec<Control>, anchor: Instant) -> Self {
         let mut stages = Self {
             anchor,
-            automation: Default::default(),
+            values: Default::default(),
             stages: Vec::new(),
             runs: Vec::new(),
             membership_changed: true,
@@ -129,7 +130,7 @@ impl OutputStages {
         planner: &super::Planner,
         clock: &crate::clock::InternalClock,
         now: Instant,
-    ) -> Arc<super::automation::Automation> {
+    ) -> Arc<super::values::Values> {
         self.sync_automation_control(planner, clock, now, &[], None)
     }
 
@@ -140,18 +141,18 @@ impl OutputStages {
         now: Instant,
         manual: &[crate::model::FieldRef],
         reenable: Option<&Option<crate::model::FieldRef>>,
-    ) -> Arc<super::automation::Automation> {
+    ) -> Arc<super::values::Values> {
         marks::mark("sync.begin");
-        let previous = Arc::clone(&self.automation);
-        let automation = Arc::make_mut(&mut self.automation);
-        automation.sync(planner, clock, now);
+        let previous = Arc::clone(&self.values);
+        let values = Arc::make_mut(&mut self.values);
+        values.sync(planner, clock, now);
         marks::mark("sync.automation");
-        automation.control(now, manual, reenable);
+        values.control(now, manual, reenable);
         for stage in &mut self.stages {
-            stage.automation = Arc::clone(&self.automation);
+            stage.values = Arc::clone(&self.values);
             for (target, slot) in &mut stage.slots {
                 slot.forget_sample();
-                if let Some(value) = self.automation.sample(target, now, slot.settings.delay_ms) {
+                if let Some(value) = self.values.sample(target, now, slot.settings.delay_ms) {
                     slot.sample(value, now);
                 }
             }
@@ -161,6 +162,13 @@ impl OutputStages {
         previous
     }
 
+    /// Install an offset contributor (tests only, until modulators ship); the next sync indexes
+    /// and samples its parameters.
+    #[cfg(test)]
+    pub fn set_offsets(&mut self, offsets: Arc<dyn super::values::Offset>) {
+        Arc::make_mut(&mut self.values).set_offsets(offsets);
+    }
+
     /// Whether a consumed event at `at` changed what drives automation from `at` on.
     pub fn automation_changes(
         &self,
@@ -168,11 +176,16 @@ impl OutputStages {
         clock: &crate::clock::InternalClock,
         at: Instant,
     ) -> bool {
-        self.automation.changes(planner, clock, at)
+        self.values.changes(planner, clock, at)
+    }
+
+    /// The value snapshot the stages sample, as last synced.
+    pub fn values(&self) -> &Arc<super::values::Values> {
+        &self.values
     }
 
     pub fn automation_values(&self, now: Instant) -> Vec<super::AutomationValue> {
-        self.automation.values(now)
+        self.values.values(now)
     }
 
     /// Accept an edited project: a changed value is stamped now; a new or re-addressed slot,
@@ -187,13 +200,13 @@ impl OutputStages {
         project: &Arc<Project>,
         fields: &[crate::model::FieldRef],
         now: Instant,
-    ) -> Arc<super::automation::Automation> {
+    ) -> Arc<super::values::Values> {
         marks::mark("parameters.begin");
-        let previous = Arc::clone(&self.automation);
-        Arc::make_mut(&mut self.automation).update_parameters(project, now, fields);
+        let previous = Arc::clone(&self.values);
+        Arc::make_mut(&mut self.values).update_parameters(project, now, fields);
         let targets: HashSet<_> = fields.iter().map(|field| &field.parameter).collect();
         for stage in &mut self.stages {
-            stage.automation = Arc::clone(&self.automation);
+            stage.values = Arc::clone(&self.values);
             for target in &targets {
                 let Some(&index) = stage.slot_index.get(*target) else {
                     // Muted/soloed-away or unrouted fields still get their runtime override.
@@ -207,7 +220,7 @@ impl OutputStages {
                     slot.edit(value, now);
                 }
                 slot.forget_sample();
-                if let Some(value) = self.automation.sample(target, now, slot.settings.delay_ms) {
+                if let Some(value) = self.values.sample(target, now, slot.settings.delay_ms) {
                     slot.sample(value, now);
                 }
             }
@@ -342,14 +355,14 @@ impl OutputStages {
                 continue;
             }
             let (target, slot) = &mut stage.slots[index];
-            if !self.automation.follows(field, at, slot.settings.delay_ms) {
+            if !self.values.follows(field, at, slot.settings.delay_ms) {
                 continue;
             }
             // A launch's own sync already sampled every slot at this instant.
             let value = if slot.sampled(at) {
                 Some(slot.value())
             } else {
-                self.automation.sample(target, at, slot.settings.delay_ms)
+                self.values.sample(target, at, slot.settings.delay_ms)
             };
             if let Some(value) = value {
                 slot.jump(value, at);
@@ -406,6 +419,54 @@ impl OutputStages {
             stage.counts.bytes += bytes as u64;
         }
         Ok(bytes)
+    }
+
+    /// Send one packet of a generator's stream, counting it in the output's
+    /// throughput. `kind` is the class of every message it carries (a stream packet bundles only
+    /// one class), and `sources` names each message's generator output. Budget was settled per
+    /// message as the packet was built (`stream_budget`); Bundle too (`bundles`).
+    pub fn stream(
+        &mut self,
+        sender: &mut OscSender,
+        output: &Track,
+        packet: &OscPacket,
+        kind: MessageKind,
+        sources: &[Source],
+    ) -> io::Result<usize> {
+        let bytes = sender.send_from(output, packet, kind, None, &mut |index| {
+            sources.get(index).copied()
+        })?;
+        if bytes > 0
+            && let Some(stage) = self.stages.iter_mut().find(|s| s.output == output.id)
+        {
+            stage.counts.messages += sources.len() as u64;
+            stage.counts.packets += 1;
+            stage.counts.bytes += bytes as u64;
+        }
+        Ok(bytes)
+    }
+
+    /// The output's Budget as a generator's stream meets it; None while its Budget is Off.
+    pub fn stream_budget(&mut self, output: TrackId) -> Option<StreamBudget<'_>> {
+        let stage = self.stages.iter_mut().find(|s| s.output == output)?;
+        let deferring = stage.deferring;
+        let (_, bucket) = stage.budget.as_mut()?;
+        Some(StreamBudget { bucket, deferring })
+    }
+
+    /// Whether the output packs messages into bundles.
+    pub fn bundles(&self, output: TrackId) -> bool {
+        self.stages
+            .iter()
+            .any(|stage| stage.output == output && stage.bundle)
+    }
+
+    /// Count stream values the output's Budget skipped, and messages too large for a bundle.
+    pub fn count_stream(&mut self, output: TrackId, skipped: u64, oversize: u64) {
+        if let Some(stage) = self.stages.iter_mut().find(|s| s.output == output) {
+            stage.counts.skipped += skipped;
+            stage.counts.oversize += oversize;
+        }
     }
 
     /// Send held events, except those due at `keep`: the next event may join their bundle.
@@ -644,6 +705,34 @@ impl OutputStages {
             .iter()
             .find(|stage| stage.output == output)
             .map(|stage| stage.counts)
+    }
+}
+
+/// An output's Budget as a generator's stream meets it (decided 2026-12-03). A
+/// stream tick's values are a repeat the next tick supersedes, so they rank below the output's
+/// parameter changes, as `budget::select` ranks repeats: they go only if the bucket holds a token
+/// for each, never into debt, and not at all while a change waits for room. Its events take tokens
+/// as clip events do, and always go.
+pub(crate) struct StreamBudget<'a> {
+    bucket: &'a mut budget::TokenBucket,
+    /// The output has parameter changes waiting for room in the Budget.
+    deferring: bool,
+}
+
+impl<'a> StreamBudget<'a> {
+    #[cfg(test)]
+    pub(crate) fn new(bucket: &'a mut budget::TokenBucket, deferring: bool) -> Self {
+        Self { bucket, deferring }
+    }
+
+    /// Whether a tick's `count` values may go at `now`: all or none.
+    pub(crate) fn take(&mut self, count: u32, now: Instant) -> bool {
+        !self.deferring && self.bucket.try_take(count, now)
+    }
+
+    /// An event sent at `now` takes a token, as a clip event does.
+    pub(crate) fn event(&mut self, now: Instant) {
+        self.bucket.event(now);
     }
 }
 

@@ -80,7 +80,11 @@ fn readout_draws_below_the_knob_inside_the_cell() {
         let pixels = renderer.screenshot(Size::new(WIDTH as u32, HEIGHT as u32), 1.0, Color::BLACK);
         let readout = &pixels[52 * WIDTH as usize * 4..66 * WIDTH as usize * 4];
         assert!(
-            readout.chunks_exact(4).any(|p| p[..3] != [0, 0, 0]),
+            readout
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| p[..3] != [0, 0, 0]),
             "{value} must draw visible text in the readout band"
         );
     }

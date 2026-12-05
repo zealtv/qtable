@@ -1,4 +1,4 @@
-//! flush-before-planning (2026-10-20): held Bundle On hits leave before the worker plans, and hits
+//! flush before planning (2026-10-20): held Bundle On hits leave before the worker plans, and hits
 //! due at one instant still leave together, one bundle per output, with or without commands
 //! arriving between instants.
 use qtable_engine::model::*;
@@ -157,7 +157,7 @@ fn commands_arriving_between_instants_never_split_a_bundle() {
 
 #[test]
 fn muting_one_track_drops_only_its_messages_from_shared_bundles() {
-    // track-valve-build: from the mute on, A's bundles carry track 1 alone, never a lone or
+    // the track valve work: from the mute on, A's bundles carry track 1 alone, never a lone or
     // late /hit/2; edits keep arriving every millisecond, between and at instants.
     let mut muted_at = None;
     let start = Instant::now();
@@ -261,7 +261,7 @@ fn launch_just_before_the_bar() -> Vec<BTreeSet<String>> {
 
 #[test]
 fn a_hit_a_held_command_adds_at_an_instant_already_sent_goes_in_its_own_bundle() {
-    // Documents behaviour from before flush-before-planning, kept by it: launch track 5 just
+    // Documents behaviour from before flush before planning, kept by it: launch track 5 just
     // before the bar. The command waits while the bar's hits go (Hold), and the bar's bundle
     // leaves on the next pass, before the command applies; the command then launches as of its
     // arrival, so its downbeat hit is due at the bar too, and leaves alone, at once.

@@ -1,4 +1,4 @@
-//! option-a-implementation (2026-10-21), validation revision 2, W1 and W2: the real worker with
+//! The option A implementation (2026-10-21), validation revision 2, W1 and W2: the real worker with
 //! commands posted every few milliseconds while a cluster of hits follows every frame tick, so the
 //! cluster rule holds every ordinary frame. W1 checks every ordinary frame on each output arrives
 //! complete and contiguous, with its automation sampled at its tick; W2 reports command latency and
@@ -156,6 +156,8 @@ struct Run {
     sent: Vec<(Instant, Duration)>,
     postings: Vec<(Instant, bool)>,
     received: HashMap<TrackId, Vec<ReceivedMessage>>,
+    /// Scheduler events the full event queue dropped (`EventsDropped`).
+    dropped: u64,
 }
 
 /// Launch, then post commands for `seconds`: an unchanged `UpdateProject` every 3 ms, every
@@ -187,6 +189,7 @@ fn run(bundle: bool, seconds: f64, fires: bool) -> Run {
         }
     };
     let (mut reports, mut applied, mut sent, mut postings) = (vec![], vec![], vec![], vec![]);
+    let mut dropped = 0;
     let mut handle_event = |event| match event {
         SchedulerEvent::FrameSent {
             output,
@@ -205,6 +208,7 @@ fn run(bundle: bool, seconds: f64, fires: bool) -> Run {
             applied: at,
         } => applied.push((arrived, at)),
         SchedulerEvent::Sent { due, lateness } => sent.push((due, lateness)),
+        SchedulerEvent::EventsDropped { count } => dropped += count,
         SchedulerEvent::Error(error) => panic!("{error}"),
         _ => {}
     };
@@ -255,6 +259,7 @@ fn run(bundle: bool, seconds: f64, fires: bool) -> Run {
         sent,
         postings,
         received,
+        dropped,
     }
 }
 
@@ -389,19 +394,16 @@ fn w2_commands_apply_in_order_and_their_latency_is_reported() {
     for pair in run.applied.windows(2) {
         assert!(pair[1].0 >= pair[0].1, "FIFO: {:?}", pair);
     }
-    // The launch before the postings and the Stop after them aren't among them.
-    let first = run.postings[0].0;
-    let applied: Vec<_> = run
-        .applied
-        .iter()
-        .copied()
-        .filter(|(arrived, _)| *arrived >= first && *arrived < run.end)
-        .collect();
+    // A dropped event could be a `CommandApplied`, and the count below would miss it.
+    assert_eq!(run.dropped, 0, "scheduler events dropped");
+    // The launch applies first and the Stop last; every posting between, once. Picked by
+    // position, not by arrival time: under load the last postings can be taken after `end`.
     assert_eq!(
-        applied.len(),
-        run.postings.len(),
-        "every posting applied once"
+        run.applied.len(),
+        run.postings.len() + 2,
+        "the launch, every posting once, and the Stop"
     );
+    let applied = run.applied[1..run.applied.len() - 1].to_vec();
     let run = Run { applied, ..run };
     let mut posting: Vec<_> = run
         .postings

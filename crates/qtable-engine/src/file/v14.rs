@@ -358,10 +358,10 @@ impl Default for Project {
     }
 }
 
-/// The one place a format-14 set meets the current model. Mixer Volume, the envelopes that
-/// automated it and the remote mappings that drove it are dropped; nothing else changes.
-pub(super) fn migrate(old: Project) -> model::Project {
-    model::Project {
+/// The step to format 15. Mixer Volume, the envelopes that automated it and the remote mappings
+/// that drove it are dropped; nothing else changes.
+pub(super) fn migrate(old: Project) -> super::v15::Project {
+    super::v15::Project {
         tempo: old.tempo,
         time_signature: old.time_signature,
         global_quantisation: old.global_quantisation,

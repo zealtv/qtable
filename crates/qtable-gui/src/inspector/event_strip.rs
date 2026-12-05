@@ -1,6 +1,6 @@
 //! The selected hit's argument values, beneath the timeline.
 //! There is no position field: a hit's position is where it sits on the grid. Argument types
-//! and Absolute belong to the event's definition on its device (target-device design).
+//! and Absolute belong to the event's definition on its device (the design for Target devices).
 use super::{ArgKind, Message, field_key};
 use crate::control::argument_text;
 use crate::control::{Dropdown, Nudge, Number, SizeRole, State, Text, TimeField, Toggle};

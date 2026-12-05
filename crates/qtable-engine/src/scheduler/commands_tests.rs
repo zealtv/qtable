@@ -19,6 +19,7 @@ struct Rig {
     resolver: Resolver,
     reaper: reaper::Reaper,
     oneshots: oneshots::Queue,
+    streams: streams::Streams,
     boundary: Instant,
     _events: Receiver<SchedulerEvent>,
 }
@@ -55,6 +56,7 @@ impl Rig {
             resolver: Resolver::spawn(commands).unwrap(),
             reaper: reaper::Reaper::spawn().unwrap(),
             oneshots: oneshots::Queue::default(),
+            streams: streams::Streams::new(streams::channel().1),
             boundary,
             _events: events,
         }
@@ -77,6 +79,7 @@ impl Rig {
             resolver: &self.resolver,
             reaper: &self.reaper,
             oneshots: &mut self.oneshots,
+            streams: &mut self.streams,
         };
         assert!(apply(
             command,

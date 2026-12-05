@@ -44,6 +44,23 @@ impl TokenBucket {
         self.tokens = (self.tokens - 1.0).max(-self.capacity);
     }
 
+    /// A generator tick's values to this output, all or none: take `count` tokens if
+    /// the bucket, refilled at `now`, holds them all; otherwise take none, and the tick's values are
+    /// skipped here. Never takes the bucket into debt, so a stream cannot starve the output's
+    /// parameter changes.
+    pub(crate) fn try_take(&mut self, count: u32, now: Instant) -> bool {
+        self.refill(now);
+        if count == 0 {
+            return true;
+        }
+        let count = f64::from(count);
+        if self.tokens < count {
+            return false;
+        }
+        self.tokens -= count;
+        true
+    }
+
     fn take(&mut self) -> bool {
         if self.tokens < 1.0 {
             return false;
@@ -223,6 +240,25 @@ mod tests {
         let selected = select(&mut candidates, Some(&mut bucket));
         assert_eq!(selected.chosen.len(), 10);
         assert_eq!(selected.skipped.len(), 10);
+    }
+
+    #[test]
+    fn try_take_takes_all_or_nothing_and_never_goes_into_debt() {
+        let now = Instant::now();
+        let mut bucket = TokenBucket::new(60, 30.0, now);
+        assert_eq!(bucket.tokens, 4.0);
+        assert!(!bucket.try_take(5, now), "more than the bucket holds");
+        assert_eq!(bucket.tokens, 4.0, "a refusal takes nothing");
+        assert!(bucket.try_take(3, now));
+        assert_eq!(bucket.tokens, 1.0);
+        assert!(!bucket.try_take(2, now));
+        assert_eq!(bucket.tokens, 1.0);
+        // It refills first: 50 ms at 60 a second is three more.
+        assert!(bucket.try_take(4, now + Duration::from_millis(50)));
+        assert_eq!(bucket.tokens, 0.0);
+        bucket.event(now + Duration::from_millis(50));
+        assert!(!bucket.try_take(1, now + Duration::from_millis(50)));
+        assert!(bucket.try_take(0, now + Duration::from_millis(50)));
     }
 
     #[test]

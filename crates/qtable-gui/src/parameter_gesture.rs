@@ -5,7 +5,7 @@
 //! Continuous and Every Frame, and only on release in On Release, where the drag is held here
 //! as a preview. A double click (`Control::default_to`) publishes the default as a release.
 //! The gesture never decides automation override; the engine does, on the edit it receives
-//! (`parameter-curves-and-model`, section 3).
+//! (the parameter curves design, section 3).
 use crate::app::App;
 use qtable_engine::model::{DeviceRef, FieldRef, SendMode};
 use qtable_engine::scheduler::AutomationValue;

@@ -78,6 +78,7 @@ pub(crate) fn update(app: &mut App, message: Message) -> Task<Message> {
         update_received(app, message)
     };
     app.command_context = previous;
+    crate::device_chain::particles_face::points::follow_selection(app);
     if !entered {
         // Enter's `FieldEntered` follows the field's submit message: it reads how that went.
         app.last_message_rejected = app.status.errors_reported() != reported
@@ -339,6 +340,9 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
                     app, device, parameter, index, position,
                 );
             }
+            if let Some(crate::drafts::DraftKey::Particles(device, _)) = id.field_key() {
+                crate::device_chain::particles_face::focused(app, device);
+            }
             app.control_focus.claim(id)
         }
         Message::TabField(backwards) => {
@@ -551,12 +555,15 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             app.status
                 .poll(&app.snapshot.status, std::time::Instant::now());
             crate::device_chain::monitor_face::poll(app);
+            crate::device_chain::particles_face::points::poll(app);
             crate::capture::on_tick(app);
             app.tick_count = app.tick_count.wrapping_add(1);
             // A learn or a click on a mapped control selects a row; the list follows it here.
             let mappings = crate::map_mode::follow(app);
             return Task::batch([
                 mappings,
+                #[cfg(any(test, feature = "dev-hooks"))]
+                crate::device_chain::monitor_face::inspection::capture(app),
                 // Keys drain synchronously inside their adapter; their nested update's
                 // Task is not scheduled. Follow on Tick for both keys and MIDI.
                 crate::grid::scene_follow::follow(

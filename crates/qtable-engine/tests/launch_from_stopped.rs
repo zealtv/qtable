@@ -1,4 +1,4 @@
-//! Regression coverage for launch-from-stopped-starts-now (2026-10-11).
+//! Regression coverage for launching from stopped starts now (2026-10-11).
 //! Exercise commands through the scheduler thread, not just Planner::launch_at.
 use qtable_engine::engine::{Command, Engine};
 use qtable_engine::model::*;

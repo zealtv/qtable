@@ -1,4 +1,4 @@
-//! complete-clusters-before-frames (proposal revision 3, 2026-10-20): an ordinary frame waits for
+//! Cluster completion before frames (proposal revision 3, 2026-10-20): an ordinary frame waits for
 //! a nearby cluster of clip events to finish, up to a cap, instead of starting part-way through
 //! it. The worker summarises the remaining clip events as a `Chain`; `release` decides.
 use std::time::{Duration, Instant};
@@ -20,7 +20,7 @@ pub(crate) struct Chain {
     pub(crate) horizon: Instant,
     pub(crate) now: Instant,
     /// A command waiting in `Hold` (not a fire), from its arrival: an ordinary frame for a tick
-    /// at or after it yields until the command applies (hold-commands-behind-earlier-frames).
+    /// at or after it yields until the command applies (holding commands behind earlier frames).
     pub(crate) yield_from: Option<Instant>,
 }
 

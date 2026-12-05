@@ -11,7 +11,7 @@ pub(super) const COMMAND_WAIT: Duration = Duration::from_millis(2);
 pub(super) struct Disconnected;
 
 /// A received envelope waiting, with its dequeue instant D: for clip events, or for an earlier ordinary
-/// frame (hold-commands-behind-earlier-frames, 2026-10-20).
+/// frame (holding commands behind earlier frames, 2026-10-20).
 #[derive(Default)]
 pub(super) struct Hold(Option<(Envelope, Instant)>);
 
@@ -137,6 +137,7 @@ pub(super) struct Io<'a> {
     pub(super) resolver: &'a Resolver,
     pub(super) reaper: &'a reaper::Reaper,
     pub(super) oneshots: &'a mut oneshots::Queue,
+    pub(super) streams: &'a mut streams::Streams,
 }
 
 /// Apply one command, making its musical decisions at `effective`: a command held while clip events
@@ -156,8 +157,12 @@ pub(super) fn apply(
         resolver,
         reaper,
         oneshots,
+        streams,
     } = io;
     let was_playing = clock.is_playing();
+    // Streams' gates follow the transport, the valves and Device On, which only these commands
+    // change; a value edit or a fire leaves them as they are.
+    let gates = !matches!(policy(&command), Policy::Values | Policy::NonTemporal);
     let sync_automation = matches!(
         policy(&command),
         Policy::Sync | Policy::Epoch | Policy::Manual(_)
@@ -267,6 +272,7 @@ pub(super) fn apply(
             let updated = planner.update_project(project, clock, effective);
             if updated.is_ok() {
                 oneshots.prune(&planner.project);
+                streams.update(&planner.project, effective);
                 stages.update(
                     &planner.project,
                     parameter_controls::controls(&planner.project),
@@ -320,6 +326,9 @@ pub(super) fn apply(
                 tx.send(SchedulerEvent::Playing(effective));
             }
         }
+    }
+    if gates {
+        streams.gate(&planner.project, clock.is_playing(), effective);
     }
     marks::mark("command.planned");
     // Keep automation history and prepared samples when the command changes no input they read.
@@ -402,6 +411,7 @@ mod tests {
         let resolver = Resolver::spawn(commands).unwrap();
         let reaper = reaper::Reaper::spawn().unwrap();
         let mut oneshots = oneshots::Queue::default();
+        let mut streams = streams::Streams::new(streams::channel().1);
         marks::enable();
         let mut run =
             |command, at, planner: &mut Planner, stages: &mut output_stage::OutputStages| {
@@ -418,6 +428,7 @@ mod tests {
                         resolver: &resolver,
                         reaper: &reaper,
                         oneshots: &mut oneshots,
+                        streams: &mut streams,
                     }
                 ));
                 marks::take()

@@ -131,6 +131,7 @@ pub(crate) fn on_tick(app: &mut crate::app::App) {
     crate::meter_popup::capture::hold(app);
     device_chain::hold_drag(app);
     device_chain::monitor_phase(app);
+    device_chain::particles_phase(app);
     device_chain::reveal_phase(app);
     browser::hold_capture(app);
     inspector::event_editor::content::hold_marker_capture(app);
@@ -172,6 +173,20 @@ pub(crate) fn apply(
     if crate::meter_raster::capture::scene().is_some() {
         app.remote
             .hold_meter(crate::meter_setting::MeterChoice::RasterScope);
+        settings_pane::apply_meter(&app);
+    }
+    // `QTABLE_CAPTURE_METER_KIND=bands|raster` draws that kind on every meter over what the strips
+    // really send, with no simulated traffic held (not saved).
+    match std::env::var("QTABLE_CAPTURE_METER_KIND").as_deref() {
+        Ok("bands") => app
+            .remote
+            .hold_meter(crate::meter_setting::MeterChoice::AddressBands),
+        Ok("raster") => app
+            .remote
+            .hold_meter(crate::meter_setting::MeterChoice::RasterScope),
+        _ => {}
+    }
+    if std::env::var_os("QTABLE_CAPTURE_METER_KIND").is_some() {
         settings_pane::apply_meter(&app);
     }
     // `QTABLE_CAPTURE_METER_POPUP=<scene>` opens the meter popup on the first track (not saved).
@@ -474,6 +489,16 @@ pub(crate) fn apply(
     if std::env::var_os("QTABLE_CAPTURE_PLAY").is_some() {
         let _ = update(&mut app, Message::Play);
     }
+    // Capture-only: play and launch the numbered scene (1-based), as a click on its launch
+    // button would, so a screenshot shows real playback and the meters it lights.
+    if let Some(scene) = std::env::var("QTABLE_CAPTURE_LAUNCH_SCENE")
+        .ok()
+        .and_then(|n| n.parse::<usize>().ok())
+        .and_then(|n| app.project().scenes.get(n.checked_sub(1)?).map(|s| s.id))
+    {
+        let _ = update(&mut app, Message::Play);
+        let _ = update(&mut app, Message::Grid(grid::Action::LaunchScene(scene)));
+    }
     // Capture-only: play the mixed-lanes fixture's clip and change its Level by hand, so
     // the engine reports that argument overridden and its lane shows a grey dot.
     if std::env::var_os("QTABLE_CAPTURE_LANES").is_some()
@@ -600,6 +625,16 @@ pub(crate) fn apply(
         ));
     }
     device_chain::capture(&mut app);
+    // Start a chain capture away from the left edge, before a later source reveal.
+    if let Some(x) = var("QTABLE_CAPTURE_CHAIN_SCROLL").and_then(|x| x.parse::<f32>().ok()) {
+        capture_task = capture_task.chain(iced::widget::operation::scroll_to(
+            iced::widget::Id::new(device_chain::SCROLL),
+            iced::widget::scrollable::AbsoluteOffset {
+                x: Some(x),
+                y: None,
+            },
+        ));
+    }
     browser::capture(&mut app);
     // Native Session header captures use the ordinary update and scroll paths.
     if let Ok(scenario) = std::env::var("QTABLE_CAPTURE_SESSION") {

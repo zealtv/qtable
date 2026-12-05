@@ -1,4 +1,4 @@
-//! cross-output-scheduling (2026-10-20): while one output's frame is part-way out, a clip hit due on
+//! cross-output scheduling (2026-10-20): while one output's frame is part-way out, a clip hit due on
 //! another output goes between its packets, and a hit on the frame's own output still waits for
 //! every parameter before it.
 use qtable_engine::model::*;
@@ -181,7 +181,7 @@ fn a_hit_on_the_frames_own_output_waits_for_every_parameter() {
 
 #[test]
 fn a_hit_due_on_another_output_passes_a_hit_waiting_for_its_frame() {
-    // hits-pass-a-blocked-front: A's hit is due first and waits for A's frame; B's hit, due
+    // hits passing a blocked front: A's hit is due first and waits for A's frame; B's hit, due
     // after it, no longer waits behind it.
     for automated in [false, true] {
         let order = launch_order_with(automated, 0.2, 0.1, false);
@@ -210,7 +210,7 @@ fn a_voice_routed_to_both_outputs_keeps_its_order() {
     }
 }
 
-// backlog-turns-implementation (bundle-off-b-residue validation revision 2, section 2): after A's
+// the backlog turns work (the Bundle Off B residue validation revision 2, section 2): after A's
 // exact jump completes with A's hits due behind it (A's backlog), the frame was A's turn, so a B
 // hit already due goes next, and while the backlog drains the outputs alternate. Asserted only
 // where the recorded timeline shows the case arose; real-time numbers are supporting evidence,

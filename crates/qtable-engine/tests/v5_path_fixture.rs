@@ -75,7 +75,7 @@ fn a_v5_file_saves_as_v6_with_paths_and_no_old_fields() {
         std::env::temp_dir().join(format!("qtable-v5-paths-{}.ron", std::process::id()));
     file::save(&file_path, &p).unwrap();
     let saved = fs::read_to_string(&file_path).unwrap();
-    assert!(saved.contains("version: 15"));
+    assert!(saved.contains("version: 16"));
     for old in ["prefix", "group_prefix", "default_for_new_tracks"] {
         assert!(!saved.contains(old), "{old} still written:\n{saved}");
     }

@@ -667,6 +667,7 @@ impl Automation {
                 parameter_value_flow(
                     &parameter.fields[0].spec,
                     parameter.fields[0].value,
+                    0.0,
                     Some(mapping),
                 )
                 .ok()? as f32,

@@ -55,6 +55,7 @@ kinds!(
     SetDeviceExpanded,
     SetDevicesActive,
     SetMonitor,
+    SetParticles,
     EditTarget,
     SetParameter,
     SetParameters,
@@ -121,6 +122,7 @@ fn kind_of(edit: &ProjectEdit) -> Kind {
         ProjectEdit::SetDeviceExpanded { .. } => Kind::SetDeviceExpanded,
         ProjectEdit::SetDevicesActive { .. } => Kind::SetDevicesActive,
         ProjectEdit::SetMonitor { .. } => Kind::SetMonitor,
+        ProjectEdit::SetParticles { .. } => Kind::SetParticles,
         ProjectEdit::EditTarget { .. } => Kind::EditTarget,
         ProjectEdit::SetParameter { .. } => Kind::SetParameter,
         ProjectEdit::SetParameters(_) => Kind::SetParameters,
@@ -386,7 +388,10 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
             let monitors: Vec<_> = v
                 .devices()
                 .into_iter()
-                .filter(|(_, device)| p.device(*device).is_some_and(|(_, d)| d.target().is_none()))
+                .filter(|(_, device)| {
+                    p.device(*device)
+                        .is_some_and(|(_, d)| matches!(d.kind, DeviceKind::Monitor(_)))
+                })
                 .collect();
             ProjectEdit::SetMonitor {
                 device: rng.pick(&monitors)?.1,
@@ -399,6 +404,30 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                     filter: rng.word(),
                     paused: rng.flip(),
                 },
+            }
+        }
+        Kind::SetParticles => {
+            let particles: Vec<_> = v
+                .devices()
+                .into_iter()
+                .filter(|(_, device)| {
+                    p.device(*device)
+                        .is_some_and(|(_, d)| matches!(d.kind, DeviceKind::Particles(_)))
+                })
+                .collect();
+            let settings = ParticlesSettings {
+                seed: *rng.pick(&[1u64, 2, 99])?,
+                id_offset: *rng.pick(&[0, 10, 1000])?,
+                form: if rng.flip() {
+                    ParticleForm::Frame
+                } else {
+                    ParticleForm::PerPoint
+                },
+                ..ParticlesSettings::default()
+            };
+            ProjectEdit::SetParticles {
+                device: rng.pick(&particles)?.1,
+                settings,
             }
         }
         Kind::EditTarget => {

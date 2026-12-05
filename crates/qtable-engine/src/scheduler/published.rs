@@ -134,6 +134,8 @@ pub struct PublishedState {
     pub clip_positions: Vec<ClipPosition>,
     pub lane_positions: Vec<LanePosition>,
     pub automation: Vec<super::AutomationValue>,
+    /// Each generator's stream: its faults, late ticks and stalls this session.
+    pub generators: Vec<super::GeneratorStatus>,
     /// Set when the scheduler thread died from a panic.
     pub failure: Option<String>,
 }

@@ -1,4 +1,4 @@
-//! complete-clusters-before-frames, gate 1 (proposal revision 3): tests 6–14 on the simulated
+//! Cluster completion before frames, gate 1 (proposal revision 3): tests 6–14 on the simulated
 //! worker (`cluster_sim`) and the planner.
 use std::time::Duration;
 

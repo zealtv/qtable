@@ -79,6 +79,7 @@ mod tests {
             clip_positions: vec![],
             lane_positions: vec![],
             automation: vec![],
+            generators: Vec::new(),
             failure: None,
         });
         let planner = Planner::new(project, std::time::Duration::ZERO).unwrap();

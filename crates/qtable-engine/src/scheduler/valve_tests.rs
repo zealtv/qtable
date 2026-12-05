@@ -1,4 +1,4 @@
-//! track-valve-build (2026-10-22): a muted or soloed-away source sends no parameter OSC from the
+//! the track valve work (2026-10-22): a muted or soloed-away source sends no parameter OSC from the
 //! command's application on, while its automation keeps moving and other sources on the same
 //! output keep theirs; reopening owes every pair its current sample on ordinary frames, whatever
 //! Threshold says, under Budget, at the recipient's delayed time, with no replayed jumps.

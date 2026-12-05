@@ -1,4 +1,4 @@
-//! Content that crosses tracks brings the definitions it plays (target-device design,
+//! Content that crosses tracks brings the definitions it plays (the design for Target devices,
 //! decision 10). An unresolved ref is adopted: it goes to the first event on the new track
 //! with the same path and signature, or to a copy added to that track's first Target. A ref
 //! that resolves to an event with another path than the one it carries is adopted too: ids

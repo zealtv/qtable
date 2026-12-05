@@ -12,9 +12,12 @@ pub(crate) mod chance;
 
 /// Logical pixels chosen for qtable, rather than measurements of Live's font.
 pub const TEXT_SIZE: u32 = 11;
+/// A popup of full message text: maximum width and visible body rows before scrolling.
+pub const MESSAGE_POPUP_MAX_WIDTH: f32 = 520.0;
+pub const MESSAGE_POPUP_ROWS: usize = 16;
 pub const HEADER_SIZE: u32 = 12;
 /// The one compact size: Session strip labels and values, the Mixer Solo and Target face compact
-/// fields (mixer-live-layout, 2026-10-12). Popup lists use `TEXT_SIZE` (menu-kind, 2026-11-02).
+/// fields (the mixer live layout, 2026-10-12). Popup lists use `TEXT_SIZE` (the popup menu work, 2026-11-02).
 pub const COMPACT_TEXT_SIZE: u32 = 10;
 /// A device section heading's dim text, drawn in its `DEVICE_HEADING_ROW`.
 pub const HEADING_TEXT_SIZE: u32 = 10;
@@ -101,8 +104,23 @@ pub const DEVICE_BODY_INSET: f32 = CONTROL_GAP;
 pub const MONITOR_WIDTH: f32 = 640.0;
 /// The Monitor's collapsed face, which shows only the message rate.
 pub const MONITOR_COLLAPSED_WIDTH: f32 = 120.0;
-/// Controls in the Monitor's title strip fit inside the strip and its edge.
-pub const MONITOR_CONTROL_HEIGHT: f32 = DEVICE_CELL_STRIP - 2.0 * DEVICE_CELL_EDGE;
+/// Controls in a cell's title strip fit inside the strip and its edge: the Monitor's toggles and
+/// filter, the Particles face's Motion chooser and message tabs.
+pub const DEVICE_STRIP_CONTROL_HEIGHT: f32 = DEVICE_CELL_STRIP - 2.0 * DEVICE_CELL_EDGE;
+pub const MONITOR_CONTROL_HEIGHT: f32 = DEVICE_STRIP_CONTROL_HEIGHT;
+/// The Particles face's cells wider than one column: the Messages cell holds two columns and
+/// their gap, 232 px of controls.
+pub const PARTICLES_MESSAGES_WIDTH: f32 = 2.0 * DEVICE_CELL_WIDTH + CONTROL_GAP;
+/// The Motion chooser in its cell's strip, and the Messages tabs and On switch in theirs.
+pub const PARTICLES_CHOOSER_WIDTH: f32 = 64.0;
+pub const PARTICLES_TAB_UPDATE_WIDTH: f32 = 44.0;
+pub const PARTICLES_TAB_START_WIDTH: f32 = 34.0;
+pub const PARTICLES_TAB_END_WIDTH: f32 = 28.0;
+pub const PARTICLES_ON_WIDTH: f32 = 26.0;
+/// The View cell's display: a fixed box, so the cell never changes shape, and the room (the
+/// device's bounds) letterboxed inside it at one scale for both axes.
+pub const PARTICLES_DISPLAY_WIDTH: f32 = DEVICE_CONTROL_WIDTH;
+pub const PARTICLES_DISPLAY_HEIGHT: f32 = 84.0;
 /// The Table/Log switch's two halves, Pause and Clear.
 pub const MONITOR_TABLE_WIDTH: f32 = 34.0;
 pub const MONITOR_LOG_WIDTH: f32 = 26.0;
@@ -131,7 +149,7 @@ pub const STRIP_SWITCH_WIDTH: f32 = 46.0;
 pub const MENU_ROW_HEIGHT: f32 = 20.0;
 /// Popup list geometry, measured on Live 12's dark menus (the envelope-point menu and
 /// the sections menu,
-/// sampled 2026-11-02 by `menu-kind`): the check column starts 4 px inside the frame, labels
+/// sampled 2026-11-02 by the popup menu work): the check column starts 4 px inside the frame, labels
 /// at 15 px, and shortcuts end 8 px before it. A separator is a 1 px rule across the whole
 /// width with 4 px above and below. Rows sit flush against the 1 px frame.
 pub const MENU_CHECK_INSET: f32 = 4.0;
@@ -314,7 +332,7 @@ pub fn toggle<'a, M: Clone + 'a>(label: impl text::IntoFragment<'a>, on: bool) -
 }
 
 /// Numeric field shares the existing draft/focus/error handling and aligns values right.
-// Bars.beats.sixteenths fields arrive with clip-view; parsing remains outside style.
+// Bars.beats.sixteenths fields arrive with the clip view; parsing remains outside style.
 #[allow(dead_code)]
 pub fn numeric<'a, M: Clone + 'a>(
     placeholder: &str,

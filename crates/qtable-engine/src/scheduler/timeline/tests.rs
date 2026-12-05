@@ -500,3 +500,157 @@ fn pass_progress_after_loop_off_runs_from_the_take_over_to_end() {
     assert_eq!(timeline.pass_progress(BeatTime(300)), 0.5);
     assert_eq!(timeline.pass_progress(BeatTime(400)), 1.0);
 }
+
+/// `Timeline`'s own arithmetic for regions with an intro or an offset brace, as written before
+/// the elapsed-to-position mapping moved beside `Region`. Frozen, independent of both.
+mod frozen {
+    use super::*;
+
+    fn first(r: Region) -> u64 {
+        (if r.looping { r.loop_end } else { r.end })
+            .0
+            .saturating_sub(r.start.0)
+    }
+    fn repeat_start(r: Region) -> u64 {
+        if r.looping { r.loop_start.0 } else { r.start.0 }
+    }
+    fn period(r: Region) -> u64 {
+        r.length().0
+    }
+
+    pub fn position_at(
+        r: Region,
+        origin: u64,
+        passes: u64,
+        cutoff: Option<BeatTime>,
+        beat: BeatTime,
+    ) -> BeatTime {
+        let beat = cutoff.map_or(beat, |end| beat.min(end));
+        let elapsed = beat.0.saturating_sub(origin);
+        if !r.looping && elapsed >= period(r).saturating_mul(passes) {
+            r.end
+        } else if elapsed < first(r) {
+            BeatTime(r.start.0.saturating_add(elapsed))
+        } else {
+            BeatTime(repeat_start(r) + (elapsed - first(r)) % period(r))
+        }
+    }
+
+    pub fn sample_position(r: Region, origin: u64, end: Option<BeatTime>, ticks: f64) -> f64 {
+        let ticks = end.map_or(ticks, |end| ticks.min(end.0 as f64));
+        let elapsed = (ticks - origin as f64).max(0.0);
+        let first_length = first(r) as f64;
+        if elapsed < first_length {
+            return r.start.0 as f64 + elapsed;
+        }
+        let within = if r.start.0 == repeat_start(r) {
+            elapsed % period(r) as f64
+        } else {
+            (elapsed - first_length) % period(r) as f64
+        };
+        if end.is_some_and(|end| ticks >= end.0 as f64) && within == 0.0 {
+            if r.looping {
+                r.loop_end.0 as f64
+            } else {
+                r.end.0 as f64
+            }
+        } else {
+            repeat_start(r) as f64 + within
+        }
+    }
+
+    pub fn outgoing_position(r: Region, origin: u64, end: Option<BeatTime>, ticks: f64) -> f64 {
+        let ticks = end.map_or(ticks, |end| ticks.min(end.0 as f64));
+        let elapsed = (ticks - origin as f64).max(0.0);
+        let within = if r.start.0 == repeat_start(r) {
+            elapsed % period(r) as f64
+        } else {
+            (elapsed - first(r) as f64) % period(r) as f64
+        };
+        if elapsed > 0.0 && elapsed >= first(r) as f64 && within == 0.0 {
+            if r.looping {
+                r.loop_end.0 as f64
+            } else {
+                r.end.0 as f64
+            }
+        } else {
+            sample_position(r, origin, end, ticks)
+        }
+    }
+
+    pub fn time_at(r: Region, origin: u64, position: u64, pass: u64) -> Option<u64> {
+        if pass == 0 {
+            origin.checked_add(position.checked_sub(r.start.0)?)
+        } else {
+            origin
+                .checked_add(first(r))?
+                .checked_add((pass - 1).checked_mul(period(r))?)?
+                .checked_add(position.checked_sub(repeat_start(r))?)
+        }
+    }
+}
+
+#[test]
+fn timelines_over_intro_and_offset_regions_agree_with_their_frozen_arithmetic() {
+    let mut random = Random(0x51ed);
+    for case in 0..3000 {
+        let loop_start = random.next() % 40;
+        let loop_end = loop_start + 1 + random.next() % 60;
+        let start = match random.next() % 4 {
+            0 => loop_start,
+            1 => random.next() % (loop_start + 1),
+            2 => loop_start + random.next() % (loop_end - loop_start),
+            _ => loop_end + random.next() % 100,
+        };
+        let r = Region {
+            start: BeatTime(start),
+            end: BeatTime(start + 1 + random.next() % 120),
+            loop_start: BeatTime(loop_start),
+            loop_end: BeatTime(loop_end),
+            looping: random.next().is_multiple_of(2),
+        }
+        .normalised();
+        let (launch, origin) = (random.next() % 50, random.next() % 50);
+        let passes = 1 + random.next() % 4;
+        let cutoff =
+            (random.next().is_multiple_of(3)).then(|| BeatTime(origin + random.next() % 400));
+        let timeline = Timeline::new(BeatTime(launch), BeatTime(origin), passes, cutoff, r);
+        let end = timeline.end();
+        let first = r.first_length();
+        for beat in [
+            0,
+            origin,
+            origin + first,
+            origin + first + r.period(),
+            origin + first + 3 * r.period(),
+            cutoff.map_or(origin, |b| b.0),
+            random.next() % (origin + first + 9 * r.period()),
+        ] {
+            let at = BeatTime(beat);
+            assert_eq!(
+                timeline.position_at(at),
+                frozen::position_at(r, origin, passes, cutoff, at),
+                "case {case} {r:?} beat {beat}"
+            );
+            for ticks in [beat as f64, beat as f64 + 0.25] {
+                assert_eq!(
+                    timeline.sample_position(ticks),
+                    frozen::sample_position(r, origin, end, ticks),
+                    "case {case} {r:?} sample {ticks}"
+                );
+                assert_eq!(
+                    timeline.outgoing_position(ticks),
+                    frozen::outgoing_position(r, origin, end, ticks),
+                    "case {case} {r:?} outgoing {ticks}"
+                );
+            }
+            for pass in 0..4 {
+                assert_eq!(
+                    timeline.time_at(at, pass).map(|t| t.0),
+                    frozen::time_at(r, origin, beat, pass),
+                    "case {case} {r:?} time_at {beat} pass {pass}"
+                );
+            }
+        }
+    }
+}

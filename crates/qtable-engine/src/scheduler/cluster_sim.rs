@@ -1,4 +1,4 @@
-//! complete-clusters-before-frames, gate 1: the worker's main path at synthetic instants, with a
+//! Cluster completion before frames, gate 1: the worker's main path at synthetic instants, with a
 //! real `Planner`, real output stages (frames go whole, as built) and the worker's own `chain`.
 //! Hits are recorded, not sent. Costs are fixed, from the 2026-10-20 harness measurements on
 //! the maintainer's Mac (Bundle Off): a datagram ~18 µs, a plan ~50–120 µs.
@@ -39,12 +39,12 @@ pub(super) fn within(a: Instant, b: Instant, tolerance: Duration) -> bool {
     a.max(b) - a.min(b) < tolerance
 }
 
-const DATAGRAM: Duration = Duration::from_micros(18);
-const PLAN: Duration = Duration::from_micros(80);
+pub(super) const DATAGRAM: Duration = Duration::from_micros(18);
+pub(super) const PLAN: Duration = Duration::from_micros(80);
 /// A worker pass with nothing to do.
-const PASS: Duration = Duration::from_micros(2);
-/// A pass while a frame is held back and nothing else is due: the worker spins.
-const SPIN: Duration = Duration::from_micros(10);
+pub(super) const PASS: Duration = Duration::from_micros(2);
+/// A pass while a frame or a command is held back and nothing else is due: the worker spins.
+pub(super) const SPIN: Duration = Duration::from_micros(10);
 
 /// The measurement harness's clip delays (ms): four tracks on A; arm j adds four on B.
 pub(super) const CLIP_DELAYS_MS: [f64; 4] = [0.137, 0.251, 0.373, 0.419];
@@ -175,7 +175,7 @@ pub(super) fn project(bpm: f64, outputs: &[TrackId], tracks: Vec<Track>) -> Proj
     }
 }
 
-/// The harness's arms (envelope-jumps-and-override/harness, 2026-10-20) at `bpm`.
+/// The harness's arms (envelope jumps and override, harness, 2026-10-20) at `bpm`.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Arm {
     /// Four clip tracks and 16 Every Frame levels on A.
@@ -261,8 +261,9 @@ pub(super) struct Sim {
     resolver: Resolver,
     reaper: reaper::Reaper,
     pub(super) oneshots: oneshots::Queue,
-    /// Commands posted and not yet taken, with their postings; the worker takes one only once
-    /// `hold` is empty and stamps its arrival then, as `worker.rs` does.
+    /// Commands posted and not yet taken, with their postings, in posting order; the worker takes
+    /// one only once `hold` is empty and its posting has come, and stamps its arrival then, as
+    /// `worker.rs` does.
     inbox: VecDeque<Envelope>,
     hold: Hold,
     effective_floor: commands::EffectiveFloor,
@@ -285,7 +286,7 @@ pub(super) struct Sim {
     /// Hits completed frames released (`turns::Backlogs`), as the worker keeps them.
     pub(super) backlogs: turns::Backlogs,
     /// Take turns through backlogs, as the worker does; off reproduces the order before
-    /// backlog-turns-implementation, for comparison.
+    /// the backlog turns work, for comparison.
     pub(super) backlog_turns: bool,
     /// E, the horizon of the plan behind `pending`.
     pub(super) horizon: Instant,
@@ -305,6 +306,13 @@ pub(super) struct Sim {
     pub(super) withheld: Vec<(Instant, Instant)>,
     /// Every plan: when, and whether a visibility replan.
     pub(super) plans: Vec<(Instant, bool)>,
+    /// Generator streams, fed by hand through `blocks`; the worker's last-in-line step.
+    pub(super) streams: streams::Streams,
+    pub(super) blocks: mpsc::SyncSender<crate::generator::Block>,
+    /// The horizon of the latest empty plan, until a command clears it, as the worker keeps it.
+    quiet_until: Option<Instant>,
+    /// Every stream packet sent: when it began, its output and how many messages it carried.
+    pub(super) stream_sent: Vec<(Instant, TrackId, usize)>,
 }
 
 impl Sim {
@@ -335,6 +343,10 @@ impl Sim {
         resolver.request(&mut sender, planner.project.configured_destinations());
         let now = start - MS(50);
         stages.sync_automation(&planner, &clock, now);
+        let reaper = reaper::Reaper::spawn().unwrap();
+        let (blocks, block_queue) = streams::channel();
+        let mut streams = streams::Streams::new(block_queue);
+        streams.update(&planner.project, now);
         Self {
             planner,
             clock,
@@ -346,7 +358,7 @@ impl Sim {
             tx: EventSink::new(queue),
             events,
             resolver,
-            reaper: reaper::Reaper::spawn().unwrap(),
+            reaper,
             oneshots: Default::default(),
             inbox: VecDeque::new(),
             hold: Hold::default(),
@@ -370,6 +382,10 @@ impl Sim {
             values: Vec::new(),
             withheld: Vec::new(),
             plans: Vec::new(),
+            streams,
+            blocks,
+            quiet_until: None,
+            stream_sent: Vec::new(),
         }
     }
 
@@ -387,7 +403,17 @@ impl Sim {
     /// ordinary frame is owed. Values use max(posting, command floor); manual commands
     /// use first-dequeue admission, and other commands use dequeue time.
     pub(super) fn send(&mut self, command: SchedulerCommand) {
-        self.inbox.push_back(command.enqueued(self.now));
+        self.post_at(command, self.now);
+    }
+
+    /// A command posted at `at`, now or later (after any posted before it), as a client posts it
+    /// whatever the worker is doing then: the pass running at `at` takes it once its posting has
+    /// come, and its arrival ends a wait, as one on the channel ends the worker's `recv_timeout`.
+    /// (Posting between `run_until` calls instead let a whole frame or a plan carry the posting
+    /// past its instant, so a wait measured from it came out short.)
+    pub(super) fn post_at(&mut self, command: SchedulerCommand, at: Instant) {
+        debug_assert!(self.inbox.back().is_none_or(|last| last.enqueued_at <= at));
+        self.inbox.push_back(command.enqueued(at));
     }
 
     /// Synthetic engine submission with an earlier client receipt, through the
@@ -424,6 +450,7 @@ impl Sim {
         if commands::policy(&command) != commands::Policy::Values {
             self.pending.clear();
             self.backlogs.clear();
+            self.quiet_until = None;
         }
         self.applied.push(self.now);
         if let Some(posted) = self.held_posted.take() {
@@ -442,6 +469,7 @@ impl Sim {
             resolver: &self.resolver,
             reaper: &self.reaper,
             oneshots: &mut self.oneshots,
+            streams: &mut self.streams,
         };
         assert!(apply(
             command,
@@ -464,6 +492,10 @@ impl Sim {
         let (planned, until) = self.planner.plan_until(&self.clock, self.now);
         self.pending = planned.into();
         self.horizon = until;
+        self.quiet_until = self
+            .pending
+            .is_empty()
+            .then(|| self.now + self.planner.lookahead);
         self.plans.push((self.now, visibility));
         self.now += PLAN;
     }
@@ -478,8 +510,17 @@ impl Sim {
             }
         }
         self.backlogs.close_drained(&self.pending);
+        self.streams.receive(self.now);
         let visibility = self.stages.take_replan();
-        if visibility || self.pending.is_empty() {
+        // The worker's rule, with stream packets in flight only: the rig has always planned
+        // whenever `pending` is empty while a frame is part-way out, and keeps doing so.
+        if worker::plans(
+            visibility,
+            self.pending.is_empty(),
+            self.streams.ready(self.now),
+            self.quiet_until,
+            self.now,
+        ) {
             self.plan(visibility);
         }
         if self.check_visibility {
@@ -499,12 +540,15 @@ impl Sim {
         let now = self.now;
         let (inbox, posted) = (&mut self.inbox, &mut self.held_posted);
         let receive = || {
-            Ok(inbox.pop_front().map(|mut envelope| {
-                *posted = Some(envelope.enqueued_at);
-                self.effective_floor
-                    .admit(&mut envelope, now, &self.planner, &self.clock);
-                (envelope, now)
-            }))
+            let posted_by_now = inbox.front().is_some_and(|e| e.enqueued_at <= now);
+            Ok(posted_by_now
+                .then(|| inbox.pop_front().unwrap())
+                .map(|mut envelope| {
+                    *posted = Some(envelope.enqueued_at);
+                    self.effective_floor
+                        .admit(&mut envelope, now, &self.planner, &self.clock);
+                    (envelope, now)
+                }))
         };
         let (stages, project, sender) = (&mut self.stages, &self.planner.project, &self.sender);
         let earlier_frame = |arrived| stages.earlier_frame(project, sender, arrived);
@@ -584,18 +628,68 @@ impl Sim {
             }
             return;
         }
-        // Wait for the next deadline, at most 1 ms; spin while a due frame is held back.
+        // Last in line: one stream packet, while nothing else is due within the clearance.
         let deadline = self.stages.deadline(&self.planner.project, &self.sender);
+        if self.streams.ready(self.now)
+            && worker::stream_clear(
+                self.stages.sending(),
+                self.pending
+                    .front()
+                    .map(|e| e.at)
+                    .into_iter()
+                    .chain(self.oneshots.deadline())
+                    .min(),
+                deadline,
+                self.now,
+            )
+        {
+            let sender = &self.sender;
+            let resolved = |output: &Track| sender.is_resolved(output);
+            let packet = self.streams.next_packet(
+                self.now,
+                &self.planner.project,
+                &mut self.stages,
+                &resolved,
+            );
+            if let Some(packet) = packet {
+                let output = self.planner.project.destination(packet.output).unwrap();
+                self.stages
+                    .stream(
+                        &mut self.sender,
+                        output,
+                        &packet.packet,
+                        packet.kind,
+                        &packet.sources,
+                    )
+                    .unwrap();
+                self.stream_sent
+                    .push((self.now, packet.output, packet.sources.len()));
+                self.now += DATAGRAM;
+                return;
+            }
+        }
+        // Wait for the next deadline, at most 1 ms; spin while a due frame or a command is held
+        // back. The worker never blocks while it holds a command: `Hold::next` calls no `receive`
+        // then, so there is no `recv_timeout`, and the next pass looks at the command again.
+        // (Waiting up to 1 ms here put a command held behind a frame that went whole up to 1 ms
+        // late.) Otherwise the next command's posting ends a wait, as its arrival ends the
+        // worker's `recv_timeout`; one posted during this pass is taken at the next.
         let held = deadline.is_some_and(|due| due <= self.now);
+        let holding = self.held_posted.is_some();
         let next = [
             self.pending.front().map(|e| e.at),
             self.oneshots.deadline(),
             deadline.filter(|_| !held),
+            self.streams.deadline(),
+            self.inbox
+                .front()
+                .filter(|_| !holding)
+                .map(|e| e.enqueued_at),
         ]
         .into_iter()
         .flatten()
         .min();
-        let most = if held { SPIN } else { MS(1) };
+        let most = if held || holding { SPIN } else { MS(1) };
         let step = next.map_or(most, |at| at.saturating_duration_since(self.now).min(most));
         self.now += step.max(PASS);
     }

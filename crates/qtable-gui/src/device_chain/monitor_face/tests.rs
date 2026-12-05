@@ -6,7 +6,7 @@ use qtable_engine::model::NewDevice;
 use qtable_engine::source::Source;
 use std::time::Duration;
 
-fn app() -> (App, DeviceId) {
+pub(super) fn app() -> (App, DeviceId) {
     let mut app = App::new(
         Engine::new(crate::files::new_project()).unwrap(),
         "120".into(),
@@ -37,22 +37,27 @@ fn app() -> (App, DeviceId) {
     (app, id)
 }
 
-fn send(app: &mut App, message: Message) {
+pub(super) fn send(app: &mut App, message: Message) {
     let _ = crate::update::update(app, message);
 }
 
-fn act(app: &mut App, action: Action) {
+pub(super) fn act(app: &mut App, action: Action) {
     send(app, msg(action));
 }
 
-fn settings(app: &App, id: DeviceId) -> MonitorDevice {
+pub(super) fn settings(app: &App, id: DeviceId) -> MonitorDevice {
     match &app.project().device(id).unwrap().1.kind {
         DeviceKind::Monitor(settings) => settings.clone(),
         _ => unreachable!("a Monitor"),
     }
 }
 
-fn row(address: &str, args: Vec<OscType>, last_seen: Instant, at: Instant) -> AddressRow {
+pub(super) fn row(
+    address: &str,
+    args: Vec<OscType>,
+    last_seen: Instant,
+    at: Instant,
+) -> AddressRow {
     let _ = at;
     AddressRow {
         output: TrackId(1),
@@ -65,7 +70,11 @@ fn row(address: &str, args: Vec<OscType>, last_seen: Instant, at: Instant) -> Ad
     }
 }
 
-fn message(address: &str, sent: Instant, track: Option<u64>) -> (SentMessage, SystemTime) {
+pub(super) fn message(
+    address: &str,
+    sent: Instant,
+    track: Option<u64>,
+) -> (SentMessage, SystemTime) {
     (
         SentMessage {
             at: sent,
@@ -82,7 +91,11 @@ fn message(address: &str, sent: Instant, track: Option<u64>) -> (SentMessage, Sy
     )
 }
 
-fn feed(rows: Vec<AddressRow>, log: Vec<(SentMessage, SystemTime)>, at: Instant) -> Feed {
+pub(super) fn feed(
+    rows: Vec<AddressRow>,
+    log: Vec<(SentMessage, SystemTime)>,
+    at: Instant,
+) -> Feed {
     Feed {
         at,
         rows,
@@ -127,6 +140,11 @@ fn table_rows_carry_address_arguments_rate_count_and_age() {
     assert_eq!(
         rows,
         [TableRow {
+            snapshot: inspection::Snapshot {
+                at: start,
+                address: "/a".into(),
+                args: vec![OscType::Float(1.0)],
+            },
             output: TrackId(1),
             address: "/a".into(),
             source: Source::clip(TrackId(1), qtable_engine::model::ClipId(1), 0),

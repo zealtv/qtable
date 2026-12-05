@@ -9,11 +9,13 @@ pub(crate) use activity_dot::ActivityDot;
 pub(crate) mod adjustment;
 pub(crate) mod automation_mark;
 mod bang;
+pub(crate) mod cached;
 mod canvas;
 mod canvas_kinds;
 pub(crate) mod device_layout;
 pub(crate) mod dial;
 mod double_click;
+pub(crate) mod drag_scroll;
 pub(crate) mod height_reserve;
 pub(crate) mod help;
 pub(crate) mod key_gate;
@@ -28,6 +30,7 @@ pub(crate) mod meter_raster;
 pub(crate) mod multi_select;
 mod number_input;
 pub(crate) mod path_field;
+pub(crate) mod points_display;
 pub(crate) mod rule;
 pub(crate) mod slider;
 pub(crate) mod text_field;
@@ -249,7 +252,7 @@ impl SizeRole {
         }
     }
 
-    /// Session strip controls use 10 px regular text with tight padding (mixer-live-layout).
+    /// Session strip controls use 10 px regular text with tight padding (the mixer live layout).
     pub(crate) fn is_compact(self) -> bool {
         matches!(self, Self::Strip | Self::HitBool | Self::Fixed { .. })
     }

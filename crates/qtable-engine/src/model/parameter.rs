@@ -8,7 +8,7 @@ mod identity;
 mod mapping;
 mod output;
 mod routing;
-pub use flow::parameter_value_flow;
+pub use flow::{effective_value, parameter_value_flow};
 pub use host::*;
 pub use identity::*;
 pub use mapping::{Mapping, MappingError};

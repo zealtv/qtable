@@ -2,7 +2,7 @@
 // Each track has a Receiver device that names the events it sends and the arguments they carry.
 #![enable(implicit_some)]
 (
-    version: 15,
+    version: 16,
     project: (
         tempo: (120.0),
         time_signature: (

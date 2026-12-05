@@ -81,6 +81,7 @@ pub(crate) fn run_edit_report(
     draft_key: Option<DraftKey>,
 ) -> Option<EditReport> {
     let submitted = parameter_fields(&command);
+    let notice_before = app.project().particles_notice();
     match submit(app, command) {
         Ok(report) => {
             app.snapshot = app.engine.snapshot();
@@ -94,6 +95,7 @@ pub(crate) fn run_edit_report(
             }
             app.status.clear_transient();
             notify_conversions(app, &report);
+            notify_particles(app, notice_before);
             if let Some(key) = draft_key {
                 app.drafts.forget(key);
             }
@@ -180,6 +182,17 @@ pub(crate) fn move_clip_edit(
         from: (source.track, source.slot),
         to: (target.track, target.slot),
     })
+}
+
+/// Says so when an edit makes a Particles device's frame message outgrow one datagram, as a
+/// notice (the set is valid, and the user may go on). A notice that stood before the edit and
+/// reads the same after it is not repeated on every drag step.
+fn notify_particles(app: &mut App, before: Option<String>) {
+    if let Some(notice) = app.project().particles_notice()
+        && before.as_ref() != Some(&notice)
+    {
+        app.status.show(notice, crate::status::Severity::Notice);
+    }
 }
 
 /// Reports values lost or retyped by an otherwise successful edit.

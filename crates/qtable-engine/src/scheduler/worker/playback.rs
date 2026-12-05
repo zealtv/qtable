@@ -1,11 +1,56 @@
 //! Plan visibility, publication, and the ordered playback pass.
 use super::*;
 
+/// Whether a pass plans: after a grid frame was held back for want of visibility, or once
+/// `pending` has emptied, except that while a frame or stream packet is in flight a plan already
+/// known to be empty isn't repeated before its horizon (`quiet_until`): nothing is due before it
+/// unless a command has come since, and a command clears it. An empty plan before every frame
+/// packet cost ~40 us each in paired timing runs; stream packets were brought under the same guard
+/// on 2026-12-03, before a 64-message tick could pay it 64 times.
+pub(in crate::scheduler) fn plans(
+    visibility: bool,
+    pending_empty: bool,
+    in_flight: bool,
+    quiet_until: Option<Instant>,
+    now: Instant,
+) -> bool {
+    visibility || pending_empty && (!in_flight || quiet_until.is_none_or(|until| now >= until))
+}
+
+/// Whether stream work may go at `now`: no frame is part-way out, and nothing else falls due
+/// within `STREAM_CLEARANCE`: `next_due` is the earliest planned action of any kind
+/// (sends, follow actions, track stops, lifecycle) or manual hit, `frame` the next frame.
+pub(in crate::scheduler) fn stream_clear(
+    sending: bool,
+    next_due: Option<Instant>,
+    frame: Option<Instant>,
+    now: Instant,
+) -> bool {
+    let clear_until = now + streams::STREAM_CLEARANCE;
+    !sending
+        && next_due
+            .into_iter()
+            .chain(frame)
+            .all(|due| due > clear_until)
+}
+
+/// Whether stream housekeeping runs this pass: on a quiet one (no send due within a millisecond),
+/// or, once overdue while streams exist, on a pass that is clear for a stream packet (`clear`,
+/// asked only then). Forced regardless, it could take its few µs just before a clip event.
+pub(in crate::scheduler) fn housekeeps(
+    send_due: bool,
+    overdue: bool,
+    clear: impl FnOnce() -> bool,
+) -> bool {
+    !send_due || overdue && clear()
+}
+
 impl Worker {
     pub(super) fn run(mut self) {
         loop {
             marks::pass(GAP);
             let now = Instant::now();
+            self.streams.receive(now);
             self.plan(now);
             if self.stages.sending() {
                 self.dispatch_turn(now);
@@ -33,21 +78,87 @@ impl Worker {
             if self.dispatch_oneshot() {
                 continue;
             }
-            if let Some(event) = self.pending.front() {
-                if Instant::now() >= event.at {
-                    let index = self
-                        .backlogs
-                        .index(&self.pending, Instant::now())
-                        .unwrap_or(0);
-                    if let Some(event) = self.pending.remove(index) {
-                        self.dispatch_clip(event, jump_applied);
-                    }
-                } else {
-                    std::hint::spin_loop();
+            if let Some(event) = self.pending.front()
+                && Instant::now() >= event.at
+            {
+                let index = self
+                    .backlogs
+                    .index(&self.pending, Instant::now())
+                    .unwrap_or(0);
+                if let Some(event) = self.pending.remove(index) {
+                    self.dispatch_clip(event, jump_applied);
                 }
+                continue;
+            }
+            // Last in line: one stream packet, only while nothing else is due soon.
+            if self.dispatch_stream() {
+                continue;
+            }
+            if !self.pending.is_empty() {
+                std::hint::spin_loop();
             }
         }
+        // Every stream goes: the generator thread sends each one's farewell as its last block,
+        // and the scheduler sends their Ends through the routes as they stood, then the thread
+        // ends (or, hung in a generator, is left behind after a bounded wait).
+        self.streams.depart_all(Instant::now());
+        let streams = &mut self.streams;
+        self.generators.shutdown(|| streams.receive(Instant::now()));
+        self.streams.finish(
+            &self.planner.project,
+            &mut self.stages,
+            &mut self.sender,
+            &self.io.activity,
+            &mut self.io.tx,
+            &self.io.reaper,
+        );
+        self.generators.join();
     }
+
+    /// Send one packet of due stream work, if no frame is part-way out and nothing else falls due
+    /// within `STREAM_CLEARANCE`. With no stream work due it looks at nothing else, so a spin pass
+    /// without streams costs one empty check.
+    fn dispatch_stream(&mut self) -> bool {
+        let Some(due) = self.streams.deadline() else {
+            return false;
+        };
+        let now = Instant::now();
+        if due > now || !self.stream_clear(now) {
+            return false;
+        }
+        let sent = self.streams.dispatch(
+            now,
+            &self.planner.project,
+            &mut self.stages,
+            &mut self.sender,
+            &self.io.activity,
+            &mut self.io.tx,
+        );
+        if let Some(output) = self.streams.unresolved.take()
+            && let Some(output) = self.planner.project.destination(output)
+            && self.report_gate.allow(output.id, now)
+        {
+            self.io
+                .tx
+                .send(SchedulerEvent::Error(unresolved_error(output)));
+        }
+        sent
+    }
+
+    /// Whether stream work may go at `now` (`stream_clear`, from the worker's own state).
+    fn stream_clear(&self, now: Instant) -> bool {
+        // `pending` is in time order: its front is the next planned action of any kind.
+        let next_due = self
+            .pending
+            .front()
+            .map(|event| event.at)
+            .into_iter()
+            .chain(self.oneshots.deadline())
+            .min();
+        let frame = self.stages.deadline(&self.planner.project, &self.sender);
+        stream_clear(self.stages.sending(), next_due, frame, now)
+    }
+
     pub(super) fn plan(&mut self, now: Instant) {
         // A frame that completed since the last pass was its output's turn; the hits
         // due behind it are its backlog.
@@ -62,16 +173,20 @@ impl Worker {
         let visibility = self.stages.take_replan();
         // While a frame is part-way out, don't repeat a plan already known to be empty:
         // nothing is due before its horizon unless a command has come since. An empty
-        // plan before every remaining packet cost ~40 us each (cross-output-scheduling,
+        // plan before every remaining packet cost ~40 us each (cross-output scheduling,
         // pair-v2).
-        if visibility
-            || self.pending.is_empty()
-                && (!self.stages.sending() || self.quiet_until.is_none_or(|until| now >= until))
-        {
+        let in_flight = self.stages.sending() || self.streams.ready(now);
+        if plans(
+            visibility,
+            self.pending.is_empty(),
+            in_flight,
+            self.quiet_until,
+            now,
+        ) {
             // A held bundle can't gain a member from this plan: every event the last
             // plan found has gone, and so has any at the bundle's instant. Send it now
             // rather than after planning (an empty plan and replan delayed it ~85 us,
-            // a full plan ~100 us; bundle-send-timing validation-v1). After a command
+            // a full plan ~100 us; bundle send timing validation-v1). After a command
             // the replan may find events due at that instant, so the bundle waits for
             // it, as does a bundle a manual hit due at its instant can still join.
             // Events still pending may yet join a held bundle.
@@ -138,6 +253,22 @@ impl Worker {
             #[cfg(feature = "dev-hooks")]
             self.diagnostics.drain_marks(&mut self.io.tx);
         }
+        // Stream housekeeping waits for a quiet pass too, but no longer than `HOUSEKEEP_EVERY`
+        // while streams exist, and then only while nothing falls due within `STREAM_CLEARANCE`;
+        // with no stream, only quiet passes run it, as before.
+        if housekeeps(send_due, self.streams.housekeeping_overdue(now), || {
+            self.stream_clear(now)
+        }) {
+            marks::span("streams.begin", "streams.end", HOUSEKEEPING, || {
+                self.streams.housekeep(
+                    now,
+                    &self.planner.project,
+                    &mut self.sender,
+                    &mut self.io.tx,
+                    &self.io.reaper,
+                )
+            });
+        }
         if now.saturating_duration_since(self.automation_published) >= Duration::from_millis(33)
             && !send_due
         {
@@ -151,8 +282,15 @@ impl Worker {
                     marks::span("automation.begin", "automation.end", HOUSEKEEPING, || {
                         self.stages.automation_values(now)
                     });
+                if self.streams.any_live() || !state.generators.is_empty() {
+                    state.generators = self.streams.status();
+                }
                 self.automation_published = now;
             }
+        }
+        // What a full control queue refused goes on a quiet pass.
+        if !send_due && self.generators.owed() {
+            self.generators.flush();
         }
         // Bundled events leave once no event is due at their instant any more.
         self.stages.flush_events(

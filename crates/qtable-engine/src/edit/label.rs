@@ -19,6 +19,7 @@ impl ProjectEdit {
             ProjectEdit::SetDeviceExpanded { .. } => "Expand Device",
             ProjectEdit::SetDevicesActive { .. } => "Set Device Activator",
             ProjectEdit::SetMonitor { .. } => "Set Monitor",
+            ProjectEdit::SetParticles { .. } => "Set Particles",
             ProjectEdit::EditTarget { .. } => "Edit Target",
             ProjectEdit::SetParameter { .. } | ProjectEdit::SetParameters(_) => "Set Value",
             #[cfg(feature = "test-kinds")]

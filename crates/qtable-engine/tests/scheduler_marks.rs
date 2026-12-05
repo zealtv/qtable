@@ -1,4 +1,4 @@
-//! Diagnostics-only phase marks (launch-timing-investigation, 2026-10-20): a launch from stopped
+//! Diagnostics-only phase marks (the launch timing investigation, 2026-10-20): a launch from stopped
 //! reports where its command's time went, and other diagnostics report nothing new.
 use qtable_engine::scheduler::{self, SchedulerCommand, SchedulerEvent};
 use qtable_test_support::TestReceiver;

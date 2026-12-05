@@ -115,11 +115,7 @@ impl Timeline {
         let first = self.first_range(clip, order);
         let repeat = self.repeat_range(clip, order);
         let elapsed = self.elapsed(beat);
-        let position = if pass == 0 {
-            self.region.start.0.saturating_add(elapsed)
-        } else {
-            self.repeat_start().0 + (elapsed - self.first_length()) % self.period()
-        };
+        let position = self.region.position_after(elapsed, self.passes);
         let range = if pass == 0 {
             first.clone()
         } else {

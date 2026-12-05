@@ -244,7 +244,7 @@ fn engine_sends_typed_looping_osc_on_time_with_signed_track_delay() {
     send_timing::assert_send_timing(send_mean, send_max);
     // Arrival includes the OS waking the test receiver, which on a busy machine
     // (e.g. a concurrent build) reached 21 ms while sends stayed < 0.19 ms
-    // (scheduler-realtime notes, 2026-10-10). So arrival is always reported but
+    // (scheduler real-time notes, 2026-10-10). So arrival is always reported but
     // only asserted when QTABLE_ASSERT_ARRIVAL=1, for measuring on a quiet machine.
     if std::env::var_os("QTABLE_ASSERT_ARRIVAL").is_some() {
         assert!(

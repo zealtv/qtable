@@ -222,7 +222,8 @@ fn the_bar_follows_live_and_greys_when_inactive_or_disabled() {
         (look.accent, look.ink),
         (t.value_arc_inactive, t.control_foreground)
     );
-    // Disabled dims the text too.
+    // Disabled dims the text too, and draws the bar in a darker grey than that text: the
+    // inactive twin is the text's own grey, which hid the label wherever the bar ran under it.
     let disabled = State {
         enabled: false,
         ..State::default()
@@ -230,7 +231,11 @@ fn the_bar_follows_live_and_greys_when_inactive_or_disabled() {
     let look = kind.look(&t, disabled, Interaction::Idle);
     assert_eq!(
         (look.accent, look.ink),
-        (t.value_arc_inactive, t.text_disabled)
+        (t.surface_highlight, t.text_disabled)
+    );
+    assert_ne!(
+        look.accent, look.ink,
+        "a disabled label must show over its bar"
     );
 }
 
@@ -270,7 +275,9 @@ fn the_label_draws_inside_the_well_without_touching_its_edge_rows() {
     let lit_rows: Vec<usize> = (0..20)
         .filter(|row| {
             pixels[row * 100 * 4..(row + 1) * 100 * 4]
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .any(|p| p[..3] != [0, 0, 0])
         })
         .collect();

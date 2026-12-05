@@ -43,7 +43,7 @@ fn a_v3_0_stream_set_loads_without_its_volume_and_saves_the_rest_byte_for_byte()
     // Byte for byte apart from the format version, the Volume and the redundant header that
     // older builds prepended. Keep the historical fixture unchanged.
     let source = without_mixer_device(source.strip_prefix("#![enable(implicit_some)]\n").unwrap())
-        .replace("version: 6", "version: 15");
+        .replace("version: 6", "version: 16");
     assert_eq!(fs::read_to_string(&path).unwrap(), source);
     fs::remove_file(path).unwrap();
 }

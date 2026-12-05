@@ -28,7 +28,7 @@ struct Refresh {
 
 pub(super) struct Stage {
     pub(super) output: TrackId,
-    pub(super) automation: std::sync::Arc<crate::scheduler::automation::Automation>,
+    pub(super) values: std::sync::Arc<crate::scheduler::values::Values>,
     pub(super) destination: Destination,
     pub(super) grid: FrameGrid,
     /// In the order the project lists its parameters.
@@ -76,7 +76,7 @@ impl Stage {
     ) -> Self {
         Self {
             output,
-            automation: Default::default(),
+            values: Default::default(),
             destination,
             grid: FrameGrid::new(anchor, rate),
             slots: Vec::new(),
@@ -171,11 +171,9 @@ impl Stage {
         let (mut frame_due, mut start_due) = (None::<Instant>, None::<Instant>);
         for (target, slot) in &self.slots {
             if let Some(from) = automation_after
-                .or(self.automation.anchor())
+                .or(self.values.anchor())
                 .map(|from| from.max(slot.reached))
-                && let Some(at) = self
-                    .automation
-                    .next_frame(target, from, slot.settings.delay_ms)
+                && let Some(at) = self.values.next_frame(target, from, slot.settings.delay_ms)
                 && let Some(tick) = self.grid.tick_at_or_after(at)
             {
                 frame_due = Some(frame_due.map_or(tick, |due| due.min(tick)));
@@ -402,7 +400,7 @@ impl Stage {
             considered += 1;
             // An exact jump sampled this slot at `at` just before its send.
             if !slot.sampled(at)
-                && let Some(value) = self.automation.sample(target, at, slot.settings.delay_ms)
+                && let Some(value) = self.values.sample(target, at, slot.settings.delay_ms)
             {
                 sampled += 1;
                 slot.sample(value, at);

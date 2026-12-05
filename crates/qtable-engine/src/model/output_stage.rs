@@ -1,4 +1,4 @@
-//! How an output paces what it sends (`output-stage-design`, 2026-10-15): the frame clock,
+//! How an output paces what it sends (the output stage design, 2026-10-15): the frame clock,
 //! the Budget, Bundle and Refresh. The settings live on the destination component, so output
 //! tracks and Main share them; the scheduler's output stage reads them.
 use super::*;

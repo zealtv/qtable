@@ -1,6 +1,7 @@
 //! Scene properties supply the shared frame and the same follow layout as Clip.
 use super::clip_panel_update::percent_b;
 use super::follow_controls::FollowControls;
+use super::follow_edit::Owner;
 use super::musical_time::format_duration;
 use super::{Message, choices::action_pair, scene_key};
 use crate::control::{Number, SizeRole, State, Text, TimeField, Toggle};
@@ -25,6 +26,7 @@ pub fn scene_view(
         return Layout::empty("Select a scene to inspect it.");
     };
     let id = scene.id;
+    let owner = Owner::Scene(id);
     let name_key = scene_key(id, SceneField::Name);
     let time_key = scene_key(id, SceneField::FollowTime);
     let value = |key, model: String| drafts.get(&key).cloned().unwrap_or(model);
@@ -56,7 +58,7 @@ pub fn scene_view(
             number(key, SizeRole::Tag, Id::FollowChance),
             &value,
             move |text| Message::SceneDraft(key, text),
-            Message::ScenePercent(id, a, value.clone()),
+            Message::FollowPercent(owner, a, value.clone()),
             None,
         )
     };
@@ -71,18 +73,18 @@ pub fn scene_view(
             )
             .role(SizeRole::Fill)
             .lit(actions.enabled),
-            Message::SceneEnabled(id, !actions.enabled),
+            Message::FollowEnabled(owner, !actions.enabled),
         ),
         actions: action_pair(
             project,
             (controls, View::Scene, ControlOwner::Scene(id)),
             (actions.action_a, actions.action_b),
-            move |choice| Message::SceneAction(id, true, choice.action()),
-            move |choice| Message::SceneAction(id, false, choice.action()),
+            move |choice| choice.to_message(owner, true),
+            move |choice| choice.to_message(owner, false),
         ),
         chances: [chance(true), chance(false)],
         percentage_b: b,
-        on_split: Box::new(move |b| Message::SceneChanceSplit(id, b.round() as u8)),
+        on_split: Box::new(move |b| Message::FollowSplit(owner, b.round() as u8)),
         timing: controls
             .labelled(
                 "Follow Action Time",
@@ -98,7 +100,7 @@ pub fn scene_view(
                         .invalid(errors.contains_key(&time_key)),
                         &time,
                         move |text| Message::SceneDraft(time_key, text),
-                        Message::SceneTime(id, time.clone()),
+                        Message::FollowTime(owner, time.clone()),
                     ),
                 )
                 .width(100),

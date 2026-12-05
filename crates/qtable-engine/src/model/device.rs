@@ -8,8 +8,24 @@ pub use probe::{
     LEVEL as PROBE_LEVEL, ProbeDevice, UNIT_LEVEL as PROBE_UNIT_LEVEL, mode_options, probe_id,
 };
 
+#[cfg(feature = "test-kinds")]
+mod pulse;
+#[cfg(feature = "test-kinds")]
+pub use pulse::{PULSE_BEAT_OUTPUT, PULSE_LEVEL, PULSE_LEVEL_OUTPUT, PulseDevice};
+
 mod monitor;
 pub use monitor::{MonitorDevice, MonitorView};
+
+mod particles;
+pub use particles::{
+    DATAGRAM_LIMIT, MAX_CONSTANT_TEXT, MAX_FRAME_POINT_ARGUMENTS, MAX_POINTS,
+    MAX_TEMPLATE_ARGUMENTS, MAX_UNITS_LABEL, MessageTemplate, ParticleBounds, ParticleEdges,
+    ParticleForm, ParticleMotion, ParticleOutput, ParticleParameter, ParticleValues,
+    ParticlesDevice, ParticlesSettings, PointField, TemplateArgument,
+};
+
+mod stream;
+pub use stream::{StreamClass, StreamDecl, StreamOutput};
 
 pub const DEVICE_ON: &str = "device_on";
 
@@ -43,9 +59,14 @@ pub enum DeviceKind {
     Target(TargetDevice),
     /// Shows the OSC its track sends; a Processor with no parameters (`model/device/monitor.rs`).
     Monitor(MonitorDevice),
+    /// A Generator that moves points and sends a stream of its own (`model/device/particles.rs`).
+    Particles(Box<ParticlesDevice>),
     /// A test-only kind that proves the parameter seam (`model/device/probe.rs`).
     #[cfg(feature = "test-kinds")]
     Probe(ProbeDevice),
+    /// A test-only generator that proves the generator contract (`model/device/pulse.rs`).
+    #[cfg(feature = "test-kinds")]
+    Pulse(PulseDevice),
 }
 
 /// Left-to-right value-flow order of a track's chain.
@@ -99,6 +120,14 @@ impl Device {
     pub fn target_mut(&mut self) -> Option<&mut TargetDevice> {
         self.kind.target_mut()
     }
+
+    /// The Particles device's stored shape, or None for any other kind.
+    pub fn particles(&self) -> Option<&ParticlesDevice> {
+        match &self.kind {
+            DeviceKind::Particles(particles) => Some(particles),
+            _ => None,
+        }
+    }
 }
 
 impl DeviceKind {
@@ -107,18 +136,18 @@ impl DeviceKind {
     pub fn target(&self) -> Option<&TargetDevice> {
         match self {
             Self::Target(target) => Some(target),
-            Self::Monitor(_) => None,
+            Self::Monitor(_) | Self::Particles(_) => None,
             #[cfg(feature = "test-kinds")]
-            Self::Probe(_) => None,
+            Self::Probe(_) | Self::Pulse(_) => None,
         }
     }
 
     pub fn target_mut(&mut self) -> Option<&mut TargetDevice> {
         match self {
             Self::Target(target) => Some(target),
-            Self::Monitor(_) => None,
+            Self::Monitor(_) | Self::Particles(_) => None,
             #[cfg(feature = "test-kinds")]
-            Self::Probe(_) => None,
+            Self::Probe(_) | Self::Pulse(_) => None,
         }
     }
 
@@ -129,8 +158,11 @@ impl DeviceKind {
         match self {
             Self::Target(target) => target,
             Self::Monitor(monitor) => monitor,
+            Self::Particles(particles) => particles.as_ref(),
             #[cfg(feature = "test-kinds")]
             Self::Probe(probe) => probe,
+            #[cfg(feature = "test-kinds")]
+            Self::Pulse(pulse) => pulse,
         }
     }
 
@@ -138,8 +170,11 @@ impl DeviceKind {
         match self {
             Self::Target(target) => target,
             Self::Monitor(monitor) => monitor,
+            Self::Particles(particles) => particles.as_mut(),
             #[cfg(feature = "test-kinds")]
             Self::Probe(probe) => probe,
+            #[cfg(feature = "test-kinds")]
+            Self::Pulse(pulse) => pulse,
         }
     }
 
@@ -148,9 +183,36 @@ impl DeviceKind {
     pub fn events(&self) -> &[EventDef] {
         match self {
             Self::Target(target) => &target.events,
-            Self::Monitor(_) => &[],
+            Self::Monitor(_) | Self::Particles(_) => &[],
             #[cfg(feature = "test-kinds")]
-            Self::Probe(_) => &[],
+            Self::Probe(_) | Self::Pulse(_) => &[],
+        }
+    }
+
+    /// Whether `other` differs from this in nothing but its parameter values. A generator is
+    /// rebuilt only when this is false: the values reach it through the value snapshot, so a
+    /// parameter edit never rebuilds it. A kind that doesn't keep its values apart compares whole.
+    pub fn same_settings(&self, other: &DeviceKind) -> bool {
+        match (self, other) {
+            (Self::Particles(a), Self::Particles(b)) => a.settings == b.settings,
+            // Level is its one parameter.
+            #[cfg(feature = "test-kinds")]
+            (Self::Pulse(a), Self::Pulse(b)) => a.seed == b.seed,
+            _ => self == other,
+        }
+    }
+
+    /// The stream a generating kind declares it sends; None for a kind that generates nothing.
+    /// Like `parameters`, an exhaustive match a new kind must answer. It reads the stored device
+    /// alone, so routes, faces and lanes never wait on a generator having run.
+    pub fn stream(&self) -> Option<StreamDecl> {
+        match self {
+            Self::Target(_) | Self::Monitor(_) => None,
+            Self::Particles(particles) => Some(particles.stream()),
+            #[cfg(feature = "test-kinds")]
+            Self::Probe(_) => None,
+            #[cfg(feature = "test-kinds")]
+            Self::Pulse(pulse) => Some(pulse.stream()),
         }
     }
 
@@ -168,9 +230,22 @@ impl DeviceKind {
                 has_parameters: false,
                 user_defined: false,
             },
+            Self::Particles(_) => DeviceCapabilities {
+                category: DeviceCategory::Generator,
+                has_events: false,
+                has_parameters: true,
+                user_defined: false,
+            },
             #[cfg(feature = "test-kinds")]
             Self::Probe(_) => DeviceCapabilities {
                 category: DeviceCategory::Processor,
+                has_events: false,
+                has_parameters: true,
+                user_defined: false,
+            },
+            #[cfg(feature = "test-kinds")]
+            Self::Pulse(_) => DeviceCapabilities {
+                category: DeviceCategory::Generator,
                 has_events: false,
                 has_parameters: true,
                 user_defined: false,
@@ -182,8 +257,11 @@ impl DeviceKind {
         match self {
             Self::Target(_) => "Target",
             Self::Monitor(_) => "Monitor",
+            Self::Particles(_) => "Particles",
             #[cfg(feature = "test-kinds")]
             Self::Probe(_) => "Probe",
+            #[cfg(feature = "test-kinds")]
+            Self::Pulse(_) => "Pulse",
         }
     }
 }
@@ -230,12 +308,13 @@ impl Device {
 pub enum NewDevice {
     Target,
     Monitor,
+    Particles,
 }
 impl NewDevice {
     /// Every kind a Browser can add, in the order the Browser lists them within a category. A
     /// new kind adds one line here; its category and name come from the kind itself, so the
     /// Browser's divider for a new category appears with no other change.
-    pub const ALL: &'static [NewDevice] = &[Self::Target, Self::Monitor];
+    pub const ALL: &'static [NewDevice] = &[Self::Target, Self::Particles, Self::Monitor];
 
     pub fn category(self) -> DeviceCategory {
         self.kind().capabilities().category
@@ -249,6 +328,7 @@ impl NewDevice {
         match self {
             Self::Target => DeviceKind::Target(TargetDevice::default()),
             Self::Monitor => DeviceKind::Monitor(MonitorDevice::default()),
+            Self::Particles => DeviceKind::Particles(Box::default()),
         }
     }
 
@@ -362,10 +442,13 @@ impl Track {
             require(
                 self.capabilities()
                     .accepts_device(device.kind.capabilities().category),
-                "Targets require a Track with clips; Groups, Outputs and Main cannot host them",
+                device_refusal(device.kind.capabilities().category),
             )?;
             if let Some(target) = device.target() {
                 target.validate_with(address)?;
+            }
+            if let DeviceKind::Particles(particles) = &device.kind {
+                particles.validate_with(address)?;
             }
         }
         Ok(())

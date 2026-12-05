@@ -9,13 +9,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::Project;
 
-pub const FORMAT_VERSION: u32 = 15;
+pub const FORMAT_VERSION: u32 = 16;
 mod legacy;
 mod v10;
 mod v11;
 mod v12;
 mod v13;
 mod v14;
+mod v15;
 mod v2;
 mod v3;
 mod v4;
@@ -68,7 +69,7 @@ struct ProjectFile {
 ///
 /// Bump checklist, in order:
 /// 1. Before reshaping or adding to a stored type, copy its old shape into the previous
-///    format's `file/vN.rs`. Frozen readers (v8 to v14 so far) deserialise some live model types;
+///    format's `file/vN.rs`. Frozen readers (v8 to v15 so far) deserialise some live model types;
 ///    if the live type changes first, every older format silently reads the new shape.
 /// 2. Bump `FORMAT_VERSION` for any new stored field or enum variant, defaulted or not.
 /// 3. Capture a fixture from the previous writer before the bump, and add the new golden.
@@ -92,6 +93,7 @@ enum Loaded {
     V12(v12::Project),
     V13(v13::Project),
     V14(v14::Project),
+    V15(v15::Project),
     Current(Project),
 }
 
@@ -124,6 +126,7 @@ fn read(version: u32, source: &str, options: &ron::Options) -> Result<Loaded, Fi
         12 => Loaded::V12(file_of!(v12::Project)),
         13 => Loaded::V13(file_of!(v13::Project)),
         14 => Loaded::V14(file_of!(v14::Project)),
+        15 => Loaded::V15(file_of!(v15::Project)),
         FORMAT_VERSION => Loaded::Current(
             options
                 .from_str::<ProjectFile>(source)
@@ -151,7 +154,8 @@ fn upgrade(loaded: Loaded) -> Result<Loaded, FileError> {
         Loaded::V11(project) => Loaded::V12(v11::migrate(project)),
         Loaded::V12(project) => Loaded::V13(v12::migrate(project)),
         Loaded::V13(project) => Loaded::V14(v13::migrate(project)),
-        Loaded::V14(project) => Loaded::Current(v14::migrate(project)),
+        Loaded::V14(project) => Loaded::V15(v14::migrate(project)),
+        Loaded::V15(project) => Loaded::Current(v15::migrate(project)),
         current @ Loaded::Current(_) => current,
     })
 }
@@ -464,6 +468,8 @@ mod tests {
             "../../examples/bopos.ron",
             "../../examples/follow-demo.ron",
             "../../examples/grid-demo.ron",
+            "../../examples/particles-small-groups.ron",
+            "../../examples/particles-large-groups.ron",
         ] {
             let project =
                 load(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file)).unwrap();
@@ -515,7 +521,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(seen, 4);
+        assert_eq!(seen, 6);
     }
 
     #[test]

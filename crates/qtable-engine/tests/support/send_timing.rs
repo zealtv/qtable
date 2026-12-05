@@ -1,6 +1,6 @@
 //! Send timing policy for the real-clock integration tests.
 //!
-//! As of 2026-10-11, timed-test-flake records a >1 ms send outlier during a
+//! As of 2026-10-11, the timed-test flake records a >1 ms send outlier during a
 //! concurrent check. Mach scheduling is soft realtime: OS preemption can affect
 //! sends as well as receiver arrivals. Always report samples in the caller;
 //! keep the original strict limits for quiet-machine measurements, without

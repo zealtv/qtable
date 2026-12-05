@@ -32,6 +32,24 @@ pub enum SoloLook {
     On,
 }
 
+/// Whether a generator's stream may send, and if not, why (`Project::stream_valve`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Valve {
+    /// The device is on and its track sends.
+    Open,
+    /// The device's Activator is off (or the device is not on that track).
+    DeviceOff,
+    /// The device is on, but its track doesn't send: its Activator or a group's is off, or
+    /// another track is soloed (`Project::track_sends`).
+    TrackSilent,
+}
+
+impl Valve {
+    pub fn is_open(self) -> bool {
+        self == Self::Open
+    }
+}
+
 impl Project {
     /// Every strip in Live's track order: storage order, a group track just before its
     /// members. Live numbers tracks in this order, group tracks and folded members
@@ -44,6 +62,23 @@ impl Project {
     /// True while any track, group track or receiver selects tracks through Solo.
     pub fn any_solo(&self) -> bool {
         self.tracks.iter().any(|t| t.mixer.solo) || self.outputs.iter().any(|o| o.mixer.solo)
+    }
+
+    /// Whether a generator's stream (the device `device` on track `track`) may send now: the
+    /// one rule the scheduler gates the stream by and a client names a stopped stream's state by.
+    /// The device's own switch comes first, so a device that is off reads Off whatever its track.
+    pub fn stream_valve(&self, track: TrackId, device: DeviceId) -> Valve {
+        let on = self
+            .track(track)
+            .and_then(|track| track.devices.iter().find(|d| d.id == device))
+            .is_some_and(|device| device.active);
+        if !on {
+            Valve::DeviceOff
+        } else if !self.track_sends(track) {
+            Valve::TrackSilent
+        } else {
+            Valve::Open
+        }
     }
 
     /// Whether the track's events leave the engine, from the Activator and Solo rules.

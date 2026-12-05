@@ -57,6 +57,22 @@ pub enum SchedulerEvent {
         messages: usize,
         profile: FrameProfile,
     },
+    /// A generator's stream fell silent for over a second with its gate open
+    /// (decided 2026-12-03). Once per stall; a block arriving clears it. `name` is "track · device".
+    StreamStalled {
+        track: TrackId,
+        device: crate::model::DeviceId,
+        name: String,
+    },
+    /// A generator had a fault of this kind for the first time this session (decided
+    /// 2026-12-03): it panicked (and stopped), fell behind, or emitted what it may not and was cut; or the
+    /// queue to the scheduler was full. Counts go in the snapshot. `name` is "track · device".
+    GeneratorFault {
+        track: TrackId,
+        device: crate::model::DeviceId,
+        name: String,
+        fault: crate::generator::Fault,
+    },
     /// Transport anchor, also useful for measuring intended deadlines in tests.
     Playing(Instant),
     Error(io::Error),
@@ -83,6 +99,23 @@ pub enum SchedulerEvent {
     CommandApplied {
         arrived: Instant,
         applied: Instant,
+    },
+    /// Measurements only (`dev-hooks` feature, with packet diagnostics): one generator tick sent on
+    /// one route, reported once its last message has gone. `due` is the tick's stamp plus the
+    /// route's offset; `first` is the instant just before its first packet's send call (the clip
+    /// `Sent` endpoint), `last` the instant its last packet's send call returned (the `FrameSent`
+    /// endpoint), and `longest` the longest single send call among its packets. They are instants,
+    /// not lateness, so that a send before `due` shows as one.
+    #[cfg(feature = "dev-hooks")]
+    StreamTickSent {
+        output: TrackId,
+        tick: u64,
+        due: Instant,
+        first: Instant,
+        last: Instant,
+        longest: Duration,
+        packets: u32,
+        messages: u32,
     },
 }
 
@@ -162,7 +195,16 @@ pub struct SchedulerHandle {
     throughput: Arc<output_stage::throughput::Published>,
     sent: Mutex<crate::sent::SentLog>,
     sent_switch: Arc<crate::sent::Switch>,
+    /// The generators' views of their points, written by the generator thread (`crate::points`).
+    views: Arc<crate::points::Views>,
     meter: crate::meter::MeterReader,
+    /// Another send end of the block queue the generator thread sends by: the tests' way to
+    /// hand-feed blocks.
+    #[cfg_attr(not(test), allow(dead_code))]
+    blocks: mpsc::SyncSender<crate::generator::Block>,
+    /// Held by the generator thread while it runs.
+    #[cfg(test)]
+    generator_thread: std::sync::Weak<()>,
 }
 
 impl SchedulerHandle {
@@ -181,6 +223,23 @@ impl SchedulerHandle {
     /// from its watchers; direct scheduler clients, such as a measurement harness, do it here.
     pub fn tap_sent(&self, on: bool) {
         self.sent_switch.set(on);
+    }
+
+    /// Have the generator thread write its streams' views for watch `session` (0: stop). `Engine`
+    /// does this from its point watches (`Engine::watch_points`).
+    pub fn watch_points(&self, session: u64) {
+        self.views.set_session(session);
+    }
+
+    /// A copy of a stream's newest view, without waiting (`crate::points`).
+    pub fn points_view(&self, stream: crate::generator::StreamId) -> crate::points::ViewRead {
+        self.views.read(stream)
+    }
+
+    /// The view slots, as the generator thread writes them.
+    #[cfg(test)]
+    pub(crate) fn views(&self) -> &crate::points::Views {
+        &self.views
     }
 
     /// Move the queued copies into the log. `Engine::poll_events` does this; a direct client
@@ -221,6 +280,19 @@ impl SchedulerHandle {
     /// Tracks that sent a packet recently.
     pub fn active_tracks(&self) -> Vec<crate::model::TrackId> {
         self.activity.active_tracks(Instant::now())
+    }
+
+    /// A token this scheduler's generator thread holds while it runs: it can't be upgraded once
+    /// the thread has ended.
+    #[cfg(test)]
+    pub(crate) fn generator_thread(&self) -> std::sync::Weak<()> {
+        self.generator_thread.clone()
+    }
+
+    /// The send end of the queue that carries generator blocks to the scheduler.
+    #[cfg(test)]
+    pub(crate) fn blocks(&self) -> mpsc::SyncSender<crate::generator::Block> {
+        self.blocks.clone()
     }
 
     pub(crate) fn send_with_context(
@@ -270,7 +342,11 @@ pub fn spawn_with_diagnostics(
 
 mod control;
 mod dispatch;
+#[cfg(test)]
+mod housekeeping_tests;
 mod playback;
+#[cfg(test)]
+pub(super) use playback::{housekeeps, plans, stream_clear};
 
 /// State owned exclusively by the playback thread. Clients communicate through WorkerIo.
 struct Worker {
@@ -285,6 +361,9 @@ struct Worker {
     held: commands::Hold,
     effective_floor: commands::EffectiveFloor,
     oneshots: oneshots::Queue,
+    streams: streams::Streams,
+    /// The generator thread, and what it is owed.
+    generators: generators::Generators,
     report_gate: ReportGate,
     late_sends: late::LateSends,
     publisher: publish::Publisher,
@@ -296,6 +375,14 @@ struct Worker {
     plan_consumed: bool,
     /// E: all unconsumed clip events due by this horizon are in pending.
     horizon: Instant,
+}
+
+/// The scheduler's ends of the generator thread: its block queue, the thread's control, and the
+/// queue spent blocks go back by.
+struct Hosting {
+    blocks: Receiver<crate::generator::Block>,
+    generators: generators::Generators,
+    returns: mpsc::SyncSender<streams::Spent>,
 }
 
 struct WorkerIo {
@@ -314,8 +401,14 @@ impl Worker {
         sender: OscSender,
         clock: InternalClock,
         io: WorkerIo,
+        hosting: Hosting,
         diagnostics: measurements::Diagnostics,
     ) -> Self {
+        let Hosting {
+            blocks,
+            mut generators,
+            returns,
+        } = hosting;
         #[cfg(feature = "dev-hooks")]
         diagnostics.start();
         let mut stages = output_stage::OutputStages::for_playback(
@@ -328,6 +421,16 @@ impl Worker {
             .retire(stages.sync_automation(&planner, &clock, Instant::now()));
         let automation_published = Instant::now();
         let late_sends = late::LateSends::new(&planner.project);
+        let mut streams = streams::Streams::new(blocks);
+        streams.recycle_to(returns);
+        streams.update(&planner.project, Instant::now());
+        generators.sync(
+            &mut streams,
+            &planner.project,
+            stages.values(),
+            true,
+            &io.reaper,
+        );
         Self {
             planner,
             sender,
@@ -343,6 +446,8 @@ impl Worker {
             held: commands::Hold::default(),
             effective_floor: commands::EffectiveFloor::default(),
             oneshots: oneshots::Queue::default(),
+            streams,
+            generators,
             report_gate: ReportGate::default(),
             publisher: publish::Publisher::default(),
             quiet_until: None,
@@ -356,6 +461,29 @@ pub(super) fn spawn_configured(
     project: Project,
     lookahead: Duration,
     diagnostics: measurements::Diagnostics,
+) -> io::Result<SchedulerHandle> {
+    spawn_hosting(project, lookahead, diagnostics, crate::generator::build)
+}
+
+/// `spawn_configured`, with the generator thread building generators by `factory`: the tests'
+/// way to host a generator that panics, stalls or overruns.
+pub(super) fn spawn_hosting(
+    project: Project,
+    lookahead: Duration,
+    diagnostics: measurements::Diagnostics,
+    factory: generators::Factory,
+) -> io::Result<SchedulerHandle> {
+    spawn_running(project, lookahead, diagnostics, factory, Worker::run)
+}
+
+/// `spawn_hosting`, with the scheduler thread handing its worker to `run`: `Worker::run`, or a
+/// test's own steps through one worker's pass on the thread that owns it.
+fn spawn_running(
+    project: Project,
+    lookahead: Duration,
+    diagnostics: measurements::Diagnostics,
+    factory: generators::Factory,
+    run: impl FnOnce(Worker) + Send + 'static,
 ) -> io::Result<SchedulerHandle> {
     let planner = Planner::new(project, lookahead.max(Duration::from_millis(12)))?;
     let mut sender = OscSender::new()?;
@@ -391,9 +519,23 @@ pub(super) fn spawn_configured(
         clip_positions: Vec::new(),
         lane_positions: Vec::new(),
         automation: Vec::new(),
+        generators: Vec::new(),
         failure: None,
     }));
     let worker_snapshot = Arc::clone(&snapshot);
+    let (blocks, block_queue) = streams::channel();
+    let (returns, returned) = generators::returns();
+    let views = Arc::new(crate::points::Views::default());
+    let generators = generators::Generators::spawn(
+        generators::Queues {
+            blocks: blocks.clone(),
+            returns: returned,
+            views: Arc::clone(&views),
+        },
+        factory,
+    )?;
+    #[cfg(test)]
+    let generator_thread = generators.alive();
     let worker = thread::Builder::new()
         .name("qtable-scheduler".into())
         .spawn(move || {
@@ -402,7 +544,7 @@ pub(super) fn spawn_configured(
             let outcome = catch_unwind(AssertUnwindSafe(move || {
                 #[cfg(target_os = "macos")]
                 realtime::configure();
-                Worker::new(
+                run(Worker::new(
                     planner,
                     sender,
                     clock,
@@ -415,9 +557,13 @@ pub(super) fn spawn_configured(
                         activity: worker_activity,
                         throughput: worker_throughput,
                     },
+                    Hosting {
+                        blocks: block_queue,
+                        generators,
+                        returns,
+                    },
                     diagnostics,
-                )
-                .run();
+                ));
             }));
             if let Err(payload) = outcome {
                 report_panic(payload.as_ref(), &mut failure_events, &failure_state);
@@ -430,9 +576,13 @@ pub(super) fn spawn_configured(
         throughput,
         sent: Mutex::new(sent),
         sent_switch,
+        views,
         meter,
         events,
         worker: Some(worker),
         snapshot,
+        blocks,
+        #[cfg(test)]
+        generator_thread,
     })
 }

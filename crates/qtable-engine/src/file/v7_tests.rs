@@ -110,7 +110,7 @@ fn save_writes_exactly_one_implicit_some_header() {
     let path = temporary("single-header");
     save(&path, &Project::default()).unwrap();
     let bytes = fs::read(&path).unwrap();
-    assert!(bytes.starts_with(b"#![enable(implicit_some)]\n(\n    version: 15,\n"));
+    assert!(bytes.starts_with(b"#![enable(implicit_some)]\n(\n    version: 16,\n"));
     assert_eq!(
         String::from_utf8(bytes)
             .unwrap()

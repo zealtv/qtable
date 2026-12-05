@@ -703,7 +703,7 @@ pub(crate) fn add_hit(app: &mut App, track: TrackId, slot: usize, position: Beat
 }
 
 /// Test support: give the event a clip lane plays this signature, conforming every hit on
-/// its track, as the Target device's argument edits will (`target-edits`).
+/// its track, as the Target device's argument edits will (the Target device edits).
 #[cfg(test)]
 pub(crate) fn sign_lane(
     app: &mut App,

@@ -31,6 +31,7 @@ fn invalid(message: &str) -> io::Error {
 
 mod automation;
 mod jumps;
+mod values;
 pub use automation::{AutomationState, AutomationValue};
 mod catch_up;
 #[cfg(test)]
@@ -53,6 +54,7 @@ mod marks;
 mod measurements;
 #[cfg(feature = "dev-hooks")]
 pub use measurements::{spawn_with_grid_lead, spawn_with_marks};
+mod generators;
 mod oneshots;
 mod output_stage;
 mod packets;
@@ -60,12 +62,17 @@ mod parameter_controls;
 mod planner;
 mod published;
 mod reaper;
+mod streams;
 mod turns;
 mod wait;
 mod worker;
+/// Measurements only: the generator thread's render record.
+#[cfg(feature = "dev-hooks")]
+pub use generators::renders as generator_renders;
 pub use planner::{DueEvent, PlannedAction, Planner};
 use planner::{PendingStop, Voice};
 pub use published::{ClipPosition, LanePosition, PublishedState, PublishedTrack};
+pub use streams::GeneratorStatus;
 pub use worker::{
     FrameProfile, SchedulerCommand, SchedulerEvent, SchedulerHandle, spawn, spawn_with_diagnostics,
 };
@@ -117,6 +124,8 @@ mod rebase;
 mod rebase_send_path_tests;
 #[cfg(test)]
 mod rebase_tests;
+#[cfg(test)]
+mod stream_sim_tests;
 
 mod scene_follow;
 #[cfg(test)]

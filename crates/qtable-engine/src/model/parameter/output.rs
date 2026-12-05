@@ -28,7 +28,7 @@ impl std::fmt::Display for SendMode {
 }
 
 /// Smallest change from the last value sent that is worth sending, in sent OSC units after
-/// Mapping (`output-stage-design`, open question 6). 0 sends any change.
+/// Mapping (the output stage design, open question 6). 0 sends any change.
 pub const THRESHOLD: ParameterSpec = ParameterSpec {
     name: std::borrow::Cow::Borrowed("Threshold"),
     min: 0.0,

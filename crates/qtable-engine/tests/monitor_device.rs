@@ -363,7 +363,7 @@ fn the_filter_narrows_the_table_and_the_log_and_a_set_with_monitors_saves_and_lo
     file::save(&path, engine.project()).unwrap();
     let saved = std::fs::read_to_string(&path).unwrap();
     assert!(
-        saved.contains("version: 15")
+        saved.contains("version: 16")
             && saved.contains("Monitor(")
             && saved.contains("paused: true")
     );
@@ -429,7 +429,7 @@ fn the_v13_fixture_loads_with_its_monitors_and_saves_its_bytes_under_the_new_ver
     // Format 14 adds only a Monitor's stored Pause, which this fixture sets nowhere.
     let source = std::fs::read_to_string(path)
         .unwrap()
-        .replacen("version: 13", "version: 15", 1);
+        .replacen("version: 13", "version: 16", 1);
     let project = file::load(path).unwrap();
     project.validate().unwrap();
     assert!(project.has_monitor());

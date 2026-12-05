@@ -172,7 +172,10 @@ fn duration_floors_send_nothing_for_clip_length_follow_time_region_length_and_sc
     );
     let _ = super::update(
         &mut app,
-        Message::Inspector(inspector::Message::FollowTime(track, 0, "1".into())),
+        Message::Inspector(inspector::Message::FollowTime(
+            inspector::follow_edit::Owner::Clip(track, 0),
+            "1".into(),
+        )),
     );
     for field in [
         ClipField::Length,
@@ -186,7 +189,10 @@ fn duration_floors_send_nothing_for_clip_length_follow_time_region_length_and_sc
     app.selection.inspector_tab = inspector_panel::Tab::Scene;
     let _ = super::update(
         &mut app,
-        Message::Inspector(inspector::Message::SceneTime(scene, "1".into())),
+        Message::Inspector(inspector::Message::FollowTime(
+            inspector::follow_edit::Owner::Scene(scene),
+            "1".into(),
+        )),
     );
     check_floor(&mut app, DraftKey::scene(scene, SceneField::FollowTime));
 }

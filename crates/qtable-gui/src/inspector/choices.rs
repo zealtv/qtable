@@ -7,7 +7,7 @@ use crate::drafts::{Control, ControlId, Controls, DraftKey};
 use crate::info::Id;
 use crate::style::detail;
 use iced::Element;
-use qtable_engine::model::{FollowAction, LaunchQuantisation, OscArgument, Project, TrackId};
+use qtable_engine::model::{FollowAction, LaunchQuantisation, OscArgument, Project};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LaunchQuantChoice {
@@ -157,12 +157,8 @@ impl FollowChoice {
     pub(super) fn action(self) -> FollowAction {
         self.0
     }
-    pub(super) fn to_message(self, track: TrackId, slot: usize, a: bool) -> Message {
-        if a {
-            Message::FollowA(track, slot, self.0)
-        } else {
-            Message::FollowB(track, slot, self.0)
-        }
+    pub(super) fn to_message(self, owner: super::follow_edit::Owner, a: bool) -> Message {
+        Message::FollowPick(owner, a, self.0)
     }
 }
 

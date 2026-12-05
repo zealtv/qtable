@@ -5,7 +5,7 @@
 // Scene 7 "Scene chain" has a scene Follow Action: Jump to scene 1 after one bar.
 #![enable(implicit_some)]
 (
-    version: 15,
+    version: 16,
     project: (
         tempo: (120.0),
         time_signature: (

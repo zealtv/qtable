@@ -17,17 +17,18 @@ use crate::source::Source;
 pub fn event_packet(event: &Event, resolved_address: &str) -> OscPacket {
     OscPacket::Message(OscMessage {
         addr: resolved_address.to_owned(),
-        args: event
-            .arguments
-            .iter()
-            .map(|argument| match argument {
-                OscArgument::Int(value) => OscType::Int(*value),
-                OscArgument::Float(value) => OscType::Float(*value),
-                OscArgument::String(value) => OscType::String(value.clone()),
-                OscArgument::Bool(value) => OscType::Bool(*value),
-            })
-            .collect(),
+        args: event.arguments.iter().map(osc_type).collect(),
     })
+}
+
+/// One argument as OSC carries it.
+pub(crate) fn osc_type(argument: &OscArgument) -> OscType {
+    match argument {
+        OscArgument::Int(value) => OscType::Int(*value),
+        OscArgument::Float(value) => OscType::Float(*value),
+        OscArgument::String(value) => OscType::String(value.clone()),
+        OscArgument::Bool(value) => OscType::Bool(*value),
+    }
 }
 
 /// A socket bound once, with resolved endpoints retained for its lifetime.

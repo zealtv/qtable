@@ -21,7 +21,7 @@ use crate::info::Id;
 use crate::messages::Message;
 use crate::style::detail;
 use iced::widget::{Space, column, container, mouse_area, row, scrollable, text};
-use iced::{Color, Element, Length};
+use iced::{Color, Element, Length, Task};
 use qtable_engine::activity::FADE_WINDOW;
 use qtable_engine::edit::ProjectEdit;
 use qtable_engine::engine::Command;
@@ -32,6 +32,8 @@ use qtable_engine::sent::{AddressRow, OscType, SentMessage};
 use qtable_engine::source::Source;
 use std::collections::HashMap;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+pub(crate) mod inspection;
 
 /// The newest messages the log reads, and so shows.
 const LOG_LINES: usize = 200;
@@ -49,6 +51,9 @@ pub(crate) fn width(device: &Device) -> f32 {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Action {
+    /// A copy of the message drawn under the right click, independent of later polls.
+    Inspect(inspection::Snapshot),
+    CopyInspection,
     View(DeviceId, MonitorView),
     /// The filter's new text, as typed: a draft, not yet an edit.
     Filter(DeviceId, String),
@@ -267,8 +272,10 @@ fn fetch(app: &mut App, device: DeviceId, log: bool) {
     };
 }
 
-pub(crate) fn update(app: &mut App, action: Action) {
+pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
     match action {
+        Action::Inspect(snapshot) => inspection::open(app, snapshot),
+        Action::CopyInspection => return inspection::copy(app),
         Action::View(id, view) => change(app, id, |settings| settings.view = view),
         Action::Filter(id, filter) => {
             app.drafts.values.insert(DraftKey::Monitor(id), filter);
@@ -296,6 +303,7 @@ pub(crate) fn update(app: &mut App, action: Action) {
             watch.drops_from = watch.feed.dropped;
         }
     }
+    Task::none()
 }
 
 /// Land the filter's draft as one `SetMonitor` edit, and drop the draft.
@@ -347,6 +355,7 @@ fn change(app: &mut App, id: DeviceId, edit: impl FnOnce(&mut MonitorDevice)) {
 /// One table row, as shown.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TableRow {
+    pub(crate) snapshot: inspection::Snapshot,
     /// The Output the row's messages went to (shown on Group and Main Monitors).
     pub(crate) output: TrackId,
     pub(crate) address: String,
@@ -363,6 +372,7 @@ pub(crate) struct TableRow {
 /// One log line, as shown.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LogLine {
+    pub(crate) snapshot: inspection::Snapshot,
     pub(crate) time: String,
     /// The Output the message went to (shown on Group and Main Monitors).
     pub(crate) output: TrackId,
@@ -410,6 +420,11 @@ pub(crate) fn table(
                     .unwrap_or(row.last_seen),
             );
             TableRow {
+                snapshot: inspection::Snapshot {
+                    at: row.last_seen,
+                    address: row.address.clone(),
+                    args: row.last_args.clone(),
+                },
                 output: row.output,
                 address: row.address.clone(),
                 source: row.source,
@@ -439,6 +454,11 @@ pub(crate) fn log(
         .iter()
         .filter(|(sent, _)| settings.admits(&sent.address) && cleared.is_none_or(|at| sent.at > at))
         .map(|(sent, wall)| LogLine {
+            snapshot: inspection::Snapshot {
+                at: sent.at,
+                address: sent.address.clone(),
+                args: sent.args.clone(),
+            },
             time: clock_text(*wall, offset),
             output: sent.output,
             address: sent.address.clone(),
@@ -866,7 +886,14 @@ fn table_body<'a>(
                 .push(column_text(line.age, ink, age, true))
                 .spacing(detail::CONTROL_GAP)
                 .height(detail::DEVICE_LABEL_ROW);
-            revealing(&names, line.source, cells.into())
+            #[cfg(any(test, feature = "dev-hooks"))]
+            let frame = line.snapshot.args.len() == 193;
+            let row = mouse_area(revealing(&names, line.source, cells.into()))
+                .on_right_press(msg(Action::Inspect(line.snapshot)))
+                .into();
+            #[cfg(any(test, feature = "dev-hooks"))]
+            let row = inspection::capture_row(app, device.id, frame, row);
+            row
         })
         .collect();
     let widths = |label: &str| match label {
@@ -935,7 +962,14 @@ fn log_body<'a>(
             let cells = cells
                 .spacing(detail::CONTROL_GAP)
                 .height(detail::DEVICE_LABEL_ROW);
-            revealing(&names, line.source, cells.into())
+            #[cfg(any(test, feature = "dev-hooks"))]
+            let frame = line.snapshot.args.len() == 193;
+            let row = mouse_area(revealing(&names, line.source, cells.into()))
+                .on_right_press(msg(Action::Inspect(line.snapshot)))
+                .into();
+            #[cfg(any(test, feature = "dev-hooks"))]
+            let row = inspection::capture_row(app, device.id, frame, row);
+            row
         })
         .collect();
     let head = log_heads(output)

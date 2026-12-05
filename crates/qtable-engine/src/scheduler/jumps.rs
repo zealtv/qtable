@@ -35,7 +35,12 @@ impl Jumps {
             .lanes
             .iter()
             .filter_map(|lane| lane.envelope())
-            .filter(|e| !e.points.is_empty() && track.argument_axis(&e.target).is_some());
+            .filter(|e| {
+                !e.points.is_empty()
+                    && track.argument_axis(&e.target).is_some()
+                    // A parameter with no address sends nothing, so its jumps plan no frame.
+                    && track.argument_has_address(&e.target)
+            });
         let mut jumps = Self {
             launch: envelopes.clone().map(|e| e.target.on(track.id)).collect(),
             linked: JumpIndex::new(
@@ -506,6 +511,120 @@ mod tests {
             assert_eq!(seen, [Some(0.0), Some(1.0), Some(0.0), Some(1.0)]);
             assert!(sim.frames.is_empty(), "{:?}", sim.frames);
         }
+    }
+
+    /// The base project with a Particles device ahead of the Target, and an envelope on each of
+    /// its Clear (a toggle: it jumps at launch, at its step and at the wrap) and its Rate.
+    fn particles_project() -> Project {
+        let mut project = project(false);
+        project.tracks[0].mixer.active = true;
+        let device = DeviceId(60);
+        let track = &mut project.tracks[0];
+        track.devices.insert(
+            0,
+            Device::new(device, DeviceKind::Particles(Box::default())),
+        );
+        let lane = |key: &str, values: [f64; 2]| {
+            Lane::Envelope(AutomationEnvelope {
+                region: None,
+                target: ArgumentRef {
+                    device: DeviceRef::Chain(device),
+                    parameter: ParameterKey(key.into()),
+                    field: FieldKey("value".into()),
+                },
+                points: [0, 240]
+                    .into_iter()
+                    .zip(values)
+                    .map(|(time, value)| Breakpoint {
+                        time: BeatTime(time),
+                        value,
+                        curve: 0.0,
+                    })
+                    .collect(),
+            })
+        };
+        let lanes = &mut track.slots[0].clip.as_mut().unwrap().lanes;
+        lanes.push(lane("clear", [0.0, 1.0]));
+        lanes.push(lane("rate", [10.0, 40.0]));
+        project.validate().unwrap();
+        project
+    }
+
+    #[test]
+    fn a_parameter_with_no_address_plans_no_jump_but_the_target_beside_it_still_does() {
+        let start = Instant::now();
+        let mut clock = InternalClock::default();
+        clock.play(start);
+        let mut planner = Planner::new(particles_project(), Duration::from_secs(2)).unwrap();
+        planner.launch_at(TrackId(1), 0, BeatTime::ZERO).unwrap();
+        let events = planner.plan(&clock, start);
+        let jumped: Vec<_> = events
+            .iter()
+            .filter_map(|event| match &event.action {
+                PlannedAction::Automate { fields, .. } => Some(fields),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        // The Target's gate jumps at launch and at its step (the control that proves the rig).
+        assert!(
+            jumped.iter().any(|field| field.parameter.key.0 == "gate"),
+            "{jumped:?}"
+        );
+        assert!(
+            jumped
+                .iter()
+                .all(|field| field.parameter.device != DeviceRef::Chain(DeviceId(60))),
+            "a Particles parameter has nothing to send, so it plans no exact jump: {jumped:?}"
+        );
+        // Nor does it keep a voice waiting: with the gate's lane gone nothing is left to plan.
+        let mut project = (*planner.project).clone();
+        project.tracks[0].slots[0]
+            .clip
+            .as_mut()
+            .unwrap()
+            .lanes
+            .retain(|lane| {
+                lane.envelope()
+                    .is_none_or(|envelope| envelope.target.parameter.0 != "gate")
+            });
+        let mut only = Planner::new(project, Duration::from_secs(2)).unwrap();
+        only.launch_at(TrackId(1), 0, BeatTime::ZERO).unwrap();
+        assert!(only.next_jump(&only.voices[0], &clock).is_none());
+        assert!(only.jumps_finished(&only.voices[0]));
+    }
+
+    #[test]
+    fn an_address_less_parameter_has_no_slot_and_its_envelope_value_still_shows() {
+        let mut sim = Sim::new(particles_project(), MS(20), Duration::ZERO).launched();
+        let value = |sim: &Sim, ms: u64, key: &str| {
+            sim.stages
+                .automation_values(sim.start + MS(ms))
+                .into_iter()
+                .find(|value| value.field.parameter.key.0 == key)
+                .map(|value| value.value)
+        };
+        assert!(
+            parameter_controls::controls(&particles_project())
+                .iter()
+                .all(|control| control.target.device != DeviceRef::Chain(DeviceId(60))),
+            "no send slot for a parameter with no address"
+        );
+        let mut clear = Vec::new();
+        for ms in [100, 200, 550, 650] {
+            sim.run_until(sim.start + MS(ms));
+            clear.push(value(&sim, ms, "clear"));
+        }
+        // The same steps the Target's gate takes, so the snapshot follows the envelope.
+        assert_eq!(clear, [Some(0.0), Some(1.0), Some(0.0), Some(1.0)]);
+        assert!(value(&sim, 650, "rate").is_some());
+        let jump_frames = sim
+            .frames
+            .iter()
+            .filter(|frame| frame.profile.jump.is_some())
+            .count();
+        // Only the Target's gate jumps (launch, step, wrap, step); the Particles lanes add none.
+        assert_eq!(jump_frames, 4, "{:?}", sim.frames);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Budget, Bundle and Refresh on the wire (output-stage-design, 2026-10-15).
+//! Budget, Bundle and Refresh on the wire (the output stage design, 2026-10-15).
 use qtable_engine::engine::{Command, Engine};
 use qtable_engine::model::*;
 use qtable_engine::scheduler::{self, SchedulerCommand, SchedulerEvent};

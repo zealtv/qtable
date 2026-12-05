@@ -11,7 +11,7 @@ use super::*;
 use crate::model::FollowActions;
 
 // Status notes moved with the rules from follow.rs; IDs refer to the Live test plan.
-// C01: observed in Live 12, 2026-10-11, live-observations check 1.
+// C01: observed in Live 12, 2026-10-11, the Live observations check 1.
 const PREVIOUS_WRAPS: bool = true;
 const SINGLETON_RESTARTS: bool = true; // C07, C08: documented, Live 12 manual Any/Other include a singleton.
 const EMPTY_JUMP_STOP_BUTTON: bool = true; // C10, C11: guessed, not yet observed.

@@ -1,8 +1,29 @@
-use rosc::{OscBundle, OscError, OscMessage, OscPacket};
+use rosc::{OscBundle, OscError, OscMessage, OscPacket, OscType};
 
 pub(crate) const MTU: usize = 1472;
-const HEADER_SIZE: usize = 16;
+pub(crate) const HEADER_SIZE: usize = 16;
 const ELEMENT_SIZE: usize = 4;
+
+/// What `message` adds to a bundle: its encoding and the element's size field. Counted without
+/// encoding for the four argument types qtable sends; any other is encoded to measure it.
+pub(crate) fn element_size(message: &OscMessage) -> Result<usize, OscError> {
+    fn padded(bytes: usize) -> usize {
+        bytes.div_ceil(4) * 4
+    }
+    let mut size = padded(message.addr.len() + 1) + padded(message.args.len() + 2);
+    for argument in &message.args {
+        size += match argument {
+            OscType::Int(_) | OscType::Float(_) => 4,
+            OscType::Bool(_) => 0,
+            OscType::String(text) => padded(text.len() + 1),
+            _ => {
+                let packet = OscPacket::Message(message.clone());
+                return Ok(ELEMENT_SIZE + rosc::encoder::encode(&packet)?.len());
+            }
+        };
+    }
+    Ok(ELEMENT_SIZE + size)
+}
 
 pub(crate) struct Packed {
     pub(crate) packets: Vec<OscPacket>,
@@ -52,13 +73,18 @@ fn flush(packets: &mut Vec<OscPacket>, content: &mut Vec<OscPacket>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rosc::OscType;
 
     fn message(key: i32, bytes: usize) -> OscMessage {
         OscMessage {
             addr: "/test".into(),
             args: vec![OscType::Int(key), OscType::Blob(vec![0; bytes])],
         }
+    }
+
+    #[test]
+    fn the_model_states_the_same_datagram_limit() {
+        // The Particles device warns about a frame message against this limit.
+        assert_eq!(MTU, crate::model::DATAGRAM_LIMIT);
     }
 
     fn encoded_size(packet: &OscPacket) -> usize {
@@ -72,6 +98,39 @@ mod tests {
         assert_eq!(bundle.timetag, (0, 1).into());
         assert!(!bundle.content.is_empty());
         assert!(encoded_size(packet) <= mtu);
+    }
+
+    #[test]
+    fn element_size_counts_what_the_encoder_writes() {
+        let cases = [
+            OscMessage {
+                addr: "/a".into(),
+                args: vec![],
+            },
+            OscMessage {
+                addr: "/pt/update".into(),
+                args: vec![
+                    OscType::Int(3),
+                    OscType::Float(0.5),
+                    OscType::Bool(true),
+                    OscType::String("abc".into()),
+                    OscType::String("abcd".into()),
+                    OscType::Bool(false),
+                ],
+            },
+            OscMessage {
+                addr: "/xyz".into(),
+                args: vec![OscType::Blob(vec![1, 2, 3])],
+            },
+        ];
+        for message in cases {
+            let encoded = encoded_size(&OscPacket::Message(message.clone()));
+            assert_eq!(
+                element_size(&message).unwrap(),
+                encoded + ELEMENT_SIZE,
+                "{message:?}"
+            );
+        }
     }
 
     #[test]

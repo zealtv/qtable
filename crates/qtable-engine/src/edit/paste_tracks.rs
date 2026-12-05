@@ -156,7 +156,7 @@ fn into_subtrees(tracks: Vec<Track>) -> Result<Vec<Vec<Track>>, ModelError> {
 ///
 // Not yet decided (2026-11-06): a copy carries no mappings. Fresh ids have none, and
 // no mapping is cloned for any level, following the existing policy and the design's
-// recommendation (nested-groups-design section 4).
+// recommendation (the nested groups design section 4).
 fn renew_subtree(subtree: &mut [Track], ids: &mut Ids, destinations: &[TrackId]) {
     let mut renewed: HashMap<TrackId, TrackId> = HashMap::new();
     for (at, track) in subtree.iter_mut().enumerate() {

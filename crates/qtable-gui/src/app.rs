@@ -54,6 +54,8 @@ pub(crate) struct App {
     /// What each Monitor on the shown track last read and whether it is cleared; GUI
     /// session state, kept across track changes.
     pub(crate) monitors: crate::device_chain::monitor_face::Views,
+    /// The watch on the engine's points and the last picture of each Particles device.
+    pub(crate) points: crate::device_chain::particles_face::points::Feed,
     pub(crate) header_actions: crate::header_actions::HeaderActions,
     /// The window region that has keyboard focus; GUI session state, not part of the set.
     pub(crate) focus: crate::focus::Focus,
@@ -146,6 +148,7 @@ impl App {
             device_drag: None,
             device_chain: Default::default(),
             monitors: Default::default(),
+            points: Default::default(),
             header_actions: Default::default(),
             focus: crate::focus::Focus::default(),
             tick_count: 0,
@@ -229,6 +232,8 @@ impl App {
         self.header_gestures = Default::default();
         self.device_chain = Default::default();
         self.monitors = Default::default();
+        // The pictures belong to the old set; the watch stays, so the engine keeps feeding.
+        self.points.forget_pictures();
         self.device_drag = None;
         self.browser = Default::default();
         self.map_mode.reset_for_project();

@@ -1,6 +1,6 @@
 //! Live's automation LED: a small dot on a control whose argument has an envelope in the
 //! playing clip. `AutomationColor` while it follows the envelope, `AutomationDisabled` once a
-//! manual change has overridden it (`parameter-curves-and-model`, section 3, "Look").
+//! manual change has overridden it (the parameter curves design, section 3, "Look").
 use super::Theme;
 use iced::widget::{Space, container, stack};
 use iced::{Border, Color, Element, Length, alignment};

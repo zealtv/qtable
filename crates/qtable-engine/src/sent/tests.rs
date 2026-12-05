@@ -288,6 +288,72 @@ fn the_rate_counts_the_last_second_only() {
     assert_eq!(counted, 3, "the count never fades");
 }
 
+/// An address sending `per_second` messages evenly for one second, read at its end.
+fn dense_rate(per_second: u64) -> f32 {
+    let sends: Vec<_> = (0..per_second)
+        .map(|n| (201, None, "/p", 0.0, n * 1000 / per_second))
+        .collect();
+    let (log, start) = fed(&sends);
+    log.table(&SentScope::All, start + Duration::from_millis(1000))[0].rate
+}
+
+#[test]
+fn a_dense_address_reads_at_its_true_rate_above_what_the_row_holds() {
+    // 64 points at 25 and 60 Hz (the design size): the rate saturated at the 1,024
+    // stamps a row holds before the span rule.
+    for per_second in [1_600, 3_840] {
+        let rate = dense_rate(per_second);
+        let error = (rate - per_second as f32).abs() / per_second as f32;
+        assert!(error < 0.03, "{per_second} a second read as {rate}");
+    }
+    // Below the row's size it is the window's count (the send a full second old falls out).
+    assert!((dense_rate(500) - 500.0).abs() <= 1.0);
+}
+
+/// A stream of `points`-message packets at `hz`, for one second, each packet one stamp, read at
+/// the end of the second: what a Particles stream in its per-point form sends.
+fn packet_rate(points: u64, hz: u64) -> f32 {
+    let sends: Vec<_> = (0..hz * points)
+        .map(|n| (201, None, "/pt", 0.0, n / points * 1000 / hz))
+        .collect();
+    let (log, start) = fed(&sends);
+    log.table(&SentScope::All, start + Duration::from_millis(1000))[0].rate
+}
+
+#[test]
+fn packets_of_messages_sharing_a_stamp_read_at_the_true_rate() {
+    // 64 points at 25 and 60 Hz: 1,600 and 3,840 a second. The oldest packet's messages are
+    // outside the span the stamps cover, so they are not counted in it.
+    for (hz, truth) in [(25, 1_600.0), (60, 3_840.0)] {
+        let rate = packet_rate(64, hz);
+        assert!(
+            (rate - truth).abs() / truth < 0.02,
+            "{hz} Hz: read {rate}, sent {truth}"
+        );
+    }
+}
+
+#[test]
+fn a_burst_that_has_stopped_does_not_read_as_a_rate_it_no_longer_has() {
+    // 1,500 messages in the first 10 ms, then quiet: nearly a second on, the window holds them
+    // all and the rate is what the window says, not 150,000 a second.
+    let sends: Vec<_> = (0..1_500u64)
+        .map(|n| (201, None, "/b", 0.0, n / 150))
+        .collect();
+    let (log, start) = fed(&sends);
+    let rate = log.table(&SentScope::All, start + Duration::from_millis(990))[0].rate;
+    assert!(rate < 2_000.0, "{rate}");
+}
+
+#[test]
+fn a_full_row_of_one_instant_does_not_read_as_infinite() {
+    // A bundle's messages share one stamp.
+    let sends: Vec<_> = (0..2_000).map(|_| (201, None, "/p", 0.0, 0)).collect();
+    let (log, start) = fed(&sends);
+    let rate = log.table(&SentScope::All, start + Duration::from_millis(1))[0].rate;
+    assert!(rate.is_finite() && rate <= 1_024_000.0, "{rate}");
+}
+
 #[test]
 fn a_scope_picks_messages_by_track_or_output() {
     let (log, start) = fed(&[
@@ -401,4 +467,58 @@ fn each_copy_carries_the_kind_its_send_site_gave() {
             ("/b".to_owned(), MessageKind::Parameter),
         ]
     );
+}
+
+/// A probe, not a check: what the tap costs the scheduler thread per message once a Monitor is
+/// on (it copies each message's address and arguments into the queue after its packet left).
+/// Run by hand in release: `cargo test -p qtable-engine --release --lib probe_tap_cost --
+/// --ignored --nocapture`. A 64-point stream's tick is one bundle of 64 messages, each carrying
+/// a point's id and position (the per-point form), or one message of 64 points (the frame form).
+#[test]
+#[ignore = "a measurement, run by hand in release"]
+fn probe_tap_cost_per_message() {
+    let point = |n: i32| {
+        OscPacket::Message(OscMessage {
+            addr: "/particles/update".into(),
+            args: vec![
+                OscType::Int(n),
+                OscType::Float(0.25),
+                OscType::Float(0.75),
+                OscType::Float(0.5),
+            ],
+        })
+    };
+    let frame = OscPacket::Message(OscMessage {
+        addr: "/particles/frame".into(),
+        args: (0..64 * 4).map(|n| OscType::Float(n as f32)).collect(),
+    });
+    let per_point = bundle((0..64).map(point).collect());
+    let source = Source::Output(OUT);
+    for (name, packet, messages) in [
+        ("64 points as one bundle of messages", &per_point, 64usize),
+        ("64 points as one frame message", &frame, 1),
+        ("one hit", &message("/hit", 1.0), 1),
+    ] {
+        let (tap, mut log) = channel(QUEUE);
+        log.switch().set(true);
+        let mut costs = Vec::with_capacity(2000);
+        for round in 0..2000 {
+            let before = Instant::now();
+            tap.record(OUT, MessageKind::Parameter, packet, &mut |_| Some(source));
+            costs.push(before.elapsed());
+            // The engine drains between ticks; drain here so the queue never fills.
+            if round % 8 == 7 {
+                log.drain();
+            }
+        }
+        costs.sort();
+        let at = |p: usize| costs[costs.len() * p / 100];
+        println!(
+            "{name}: per packet median {:?}  p99 {:?}  worst {:?}; per message median {:?}",
+            at(50),
+            at(99),
+            costs[costs.len() - 1],
+            at(50) / messages as u32,
+        );
+    }
 }

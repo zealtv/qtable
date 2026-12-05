@@ -196,7 +196,7 @@ fn off_case(offset_us: i64) -> (Sim, Duration) {
     (sim, c)
 }
 
-/// `off_case` with the order before backlog-turns-implementation, for A's comparison.
+/// `off_case` with the order before the backlog turns work, for A's comparison.
 fn off_case_without_turns(offset_us: i64) -> (Sim, Duration) {
     let others = [(B, 0.2), (B, 0.3)];
     let c = completion(&others, false, OFF_PACKET);

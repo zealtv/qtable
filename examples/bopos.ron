@@ -2,7 +2,7 @@
 // Address prefixes and event paths are placeholders; qtable does not know bopOS's protocol.
 #![enable(implicit_some)]
 (
-    version: 15,
+    version: 16,
     project: (
         tempo: (120.0),
         time_signature: (

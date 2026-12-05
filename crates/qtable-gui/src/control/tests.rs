@@ -512,6 +512,163 @@ fn compact_device_numbers_share_a_cell_and_short_choices_keep_their_text() {
 }
 
 #[test]
+fn a_fixed_role_sets_a_dropdowns_height_open_or_disabled() {
+    let focus = crate::control_focus::ControlFocus::<TestKey>::default();
+    let controls = Controls::new(LIVE_DARK, &focus);
+    let id = crate::control_focus::ControlId::action(View::Track, "strip", ControlOwner::Song);
+    let height = crate::style::detail::DEVICE_STRIP_CONTROL_HEIGHT;
+    for enabled in [true, false] {
+        let mut element: iced::Element<'_, TestMessage> = controls.dropdown(
+            Control::new(id, TestHelp::TargetFieldControl, Dropdown)
+                .role(SizeRole::Fixed {
+                    width: 64.0,
+                    height,
+                })
+                .enabled(enabled),
+            vec!["Orbit"],
+            Some("Orbit"),
+            |_| TestMessage::Focused(id),
+        );
+        let rect = crate::control_focus::test_registry::rectangles::<_, TestKey>(&mut element)[0].1;
+        assert_eq!(
+            (rect.width, rect.height),
+            (64.0, height),
+            "enabled {enabled}"
+        );
+    }
+}
+
+/// The widths of every box the element lays out, in tree order.
+fn node_widths(element: &mut iced::Element<'_, TestMessage>) -> Vec<f32> {
+    fn walk(node: &iced::advanced::layout::Node, out: &mut Vec<f32>) {
+        out.push(node.bounds().width);
+        for child in node.children() {
+            walk(child, out);
+        }
+    }
+    let renderer = crate::grid::test_renderer();
+    let mut tree = iced::advanced::widget::Tree::new(&*element);
+    let node = element.as_widget_mut().layout(
+        &mut tree,
+        &renderer,
+        &iced::advanced::layout::Limits::new(Size::ZERO, Size::new(600.0, 900.0)),
+    );
+    let mut out = Vec::new();
+    walk(&node, &mut out);
+    out
+}
+
+fn text_button(role: SizeRole) -> iced::Element<'static, TestMessage> {
+    let focus = crate::control_focus::ControlFocus::<TestKey>::default();
+    let controls = Controls::new(LIVE_DARK, &focus);
+    let id = crate::control_focus::ControlId::action(View::Track, "add", ControlOwner::Song);
+    controls.button(
+        Control::new(
+            id,
+            TestHelp::TargetFieldControl,
+            Button {
+                face: Face::Text("+ Arg".into()),
+                latched: false,
+            },
+        )
+        .role(role),
+        TestMessage::Focused(id),
+    )
+}
+
+#[test]
+fn a_fixed_text_button_keeps_one_line_and_pads_4_px() {
+    let height = crate::style::detail::CONTROL_HEIGHT;
+    let mut element = text_button(SizeRole::Fixed {
+        width: 40.0,
+        height,
+    });
+    let rect = crate::control_focus::test_registry::rectangles::<_, TestKey>(&mut element)[0].1;
+    assert_eq!(rect.width, 40.0);
+    assert!(
+        rect.height <= height,
+        "{} tall: the label wrapped",
+        rect.height
+    );
+    // The label's box is what 4 px of padding leaves of 40, 32 px (8 px of padding leaves 24).
+    assert!(
+        node_widths(&mut element).contains(&32.0),
+        "{:?}",
+        node_widths(&mut element)
+    );
+}
+
+#[test]
+fn a_fixed_text_buttons_label_sits_in_the_middle_of_its_box() {
+    use iced::advanced::renderer::Headless;
+    use iced::advanced::{Layout, layout, widget::Tree};
+    let (width, height) = (40usize, 20usize);
+    let mut element = text_button(SizeRole::Fixed {
+        width: width as f32,
+        height: height as f32,
+    });
+    let mut renderer = crate::grid::test_renderer();
+    let mut tree = Tree::new(&element);
+    let size = Size::new(width as f32, height as f32);
+    let node = element.as_widget_mut().layout(
+        &mut tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, size),
+    );
+    element.as_widget().draw(
+        &tree,
+        &mut renderer,
+        &iced::Theme::Dark,
+        &iced::advanced::renderer::Style::default(),
+        Layout::new(&node),
+        mouse::Cursor::Unavailable,
+        &iced::Rectangle::with_size(size),
+    );
+    let pixels = renderer.screenshot(Size::new(width as u32, height as u32), 1.0, Color::BLACK);
+    let at = |x: usize, y: usize| pixels[(y * width + x) * 4..][..3].to_vec();
+    // The button's own fill, inside its frame; the glyphs are what differs from it.
+    let fill = at(2, 2);
+    let differs = |x: usize, y: usize| {
+        at(x, y)
+            .iter()
+            .zip(&fill)
+            .map(|(a, b)| (*a as i32 - *b as i32).abs())
+            .sum::<i32>()
+            > 120
+    };
+    let inked: Vec<usize> = (2..width - 2)
+        .filter(|&x| (2..height - 2).any(|y| differs(x, y)))
+        .collect();
+    assert!(!inked.is_empty(), "no glyph drawn");
+    let left = inked[0] as i32;
+    let right = (width - 1 - inked[inked.len() - 1]) as i32;
+    assert!(
+        (left - right).abs() <= 2,
+        "{left} px clear on the left, {right} on the right"
+    );
+}
+
+#[test]
+fn a_text_button_in_another_role_still_wraps_when_squeezed() {
+    // Only a compact role keeps one line: a Content button squeezed to 30 px wraps its label
+    // onto a second line, as it did before compact roles had their own look.
+    let mut element = text_button(SizeRole::Content);
+    let squeezed = crate::control_focus::test_registry::rectangles_in::<_, TestKey>(
+        &mut element,
+        Size::new(30.0, 200.0),
+    )[0]
+    .1;
+    let mut element = text_button(SizeRole::Content);
+    let roomy = crate::control_focus::test_registry::rectangles::<_, TestKey>(&mut element)[0].1;
+    assert!(
+        squeezed.height > roomy.height + 8.0,
+        "squeezed {} tall, roomy {}",
+        squeezed.height,
+        roomy.height
+    );
+}
+
+#[test]
 fn tooltip_leaves_its_trigger_layout_alone() {
     let mut element: iced::Element<'_, TestMessage> = tooltip(
         iced::widget::Space::new().width(40).height(20),

@@ -115,7 +115,8 @@ fn no_track_reports_notice_and_browser_keys_respect_text_focus() {
     send(&mut app, Message::SetFocus(Focus::Browser));
     app.browser.selected = None;
     send(&mut app, key(Named::ArrowDown, true));
-    assert_eq!(app.browser.selected, Some(NewDevice::Target));
+    // The list opens on its first kind, a Generator's.
+    assert_eq!(app.browser.selected, Some(NewDevice::Particles));
     send(&mut app, key(Named::Enter, false));
     assert_eq!(app.project_revision(), revision);
     send(&mut app, key(Named::Enter, true));
@@ -404,17 +405,21 @@ fn no_track_double_click_and_project_replacement_cannot_load_a_stale_drag() {
 
 #[test]
 fn list_groups_kinds_by_category_in_chain_order_one_divider_each() {
-    // Targets and the Monitor (a Processor) are the two categories, in chain order: the
-    // Monitor's arrival took one line in `NewDevice::ALL` and no edit here or in the view.
+    // Particles (a Generator), Targets and the Monitor (a Processor) are the three categories, in
+    // chain order: each arrival took one line in `NewDevice::ALL` and no edit in the view.
     let real = groups(NewDevice::ALL.iter().map(|&item| (category(item), item)));
     assert_eq!(
         real,
         [
+            (DeviceCategory::Generator, vec![NewDevice::Particles]),
             (DeviceCategory::Target, vec![NewDevice::Target]),
             (DeviceCategory::Processor, vec![NewDevice::Monitor]),
         ]
     );
-    assert_eq!(listed(), [NewDevice::Target, NewDevice::Monitor]);
+    assert_eq!(
+        listed(),
+        [NewDevice::Particles, NewDevice::Target, NewDevice::Monitor]
+    );
     // Kinds in two categories, given out of order, give two groups in chain order, each keeping
     // its members' order.
     let two = groups([
@@ -443,13 +448,15 @@ fn arrow_keys_step_through_the_flat_list_and_stop_at_its_ends() {
     };
     app.browser.selected = None;
     send(&mut app, key(Named::ArrowUp));
-    assert_eq!(app.browser.selected, Some(NewDevice::Target));
+    assert_eq!(app.browser.selected, Some(NewDevice::Particles));
     send(&mut app, key(Named::ArrowUp));
     assert_eq!(
         app.browser.selected,
-        Some(NewDevice::Target),
+        Some(NewDevice::Particles),
         "stops at the top"
     );
+    send(&mut app, key(Named::ArrowDown));
+    assert_eq!(app.browser.selected, Some(NewDevice::Target));
     send(&mut app, key(Named::ArrowDown));
     assert_eq!(app.browser.selected, Some(NewDevice::Monitor));
     send(&mut app, key(Named::ArrowDown));

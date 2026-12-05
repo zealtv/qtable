@@ -170,6 +170,9 @@ pub struct Snapshot {
     pub lane_positions: Vec<scheduler::LanePosition>,
     /// Runtime effective values; never written into the saved project.
     pub automation: Vec<scheduler::AutomationValue>,
+    /// Each generator device's stream: the faults its generator has had, its late ticks and
+    /// stalls this session, for the device's face.
+    pub generators: Vec<scheduler::GeneratorStatus>,
     /// Outputs with no usable address yet; their sends are skipped.
     pub unresolved_outputs: Vec<UnresolvedOutput>,
     /// Outputs that sent a packet in the last 150 ms (for activity meters).
@@ -204,6 +207,22 @@ pub struct Engine {
     last_gesture: AtomicU64,
     /// Readers of the sent-message log (`watch_sent`); the scheduler's tap runs while any exist.
     sent_watchers: Arc<AtomicUsize>,
+    /// Displays of the generators' points (`watch_points`); the feed runs while any exist.
+    points_watchers: Arc<AtomicUsize>,
+    /// The points feed's current watch session: a new one each time a watch begins with none
+    /// alive, so a read never shows a view written for an earlier watch.
+    points_session: AtomicU64,
+    /// Replaced schedulers still stopping on threads of their own (`retire`). A load prunes the
+    /// finished ones; dropping the engine waits for the rest, so a quit soon after a load still
+    /// sends the old set's Ends.
+    retiring: Vec<std::thread::JoinHandle<()>>,
+}
+impl Drop for Engine {
+    fn drop(&mut self) {
+        for retiring in self.retiring.drain(..) {
+            let _ = retiring.join();
+        }
+    }
 }
 impl Engine {
     /// A new token for one gesture. Attach it to every command of that gesture with
@@ -402,6 +421,9 @@ impl Engine {
             last_content_id: 0,
             last_gesture: AtomicU64::new(0),
             sent_watchers: Arc::default(),
+            points_watchers: Arc::default(),
+            points_session: AtomicU64::new(0),
+            retiring: Vec::new(),
         })
     }
 
@@ -422,6 +444,37 @@ impl Engine {
         // The tap follows the watchers within one poll, a new scheduler included.
         self.scheduler.tap_sent(self.sent_wanted());
         self.scheduler.drain_sent();
+        self.scheduler.watch_points(self.points_wanted());
+    }
+
+    /// The session the generator thread should write views for: the current one while a
+    /// `watch_points` is alive, else 0.
+    fn points_wanted(&self) -> u64 {
+        if self.points_watchers.load(Ordering::Relaxed) > 0 {
+            self.points_session.load(Ordering::Relaxed)
+        } else {
+            0
+        }
+    }
+
+    /// Ask the generator thread to keep each stream's view of its points (`Generator::view`)
+    /// where `points_view` can read it, until the returned watch drops; the feed stops within one
+    /// `poll_events` after the last one does. Off by default: with no watch the generator thread
+    /// pays one atomic load a pass, and the scheduler thread nothing at all, watched or not.
+    pub fn watch_points(&self) -> crate::points::PointsWatch {
+        let (watch, first) = crate::points::PointsWatch::new(&self.points_watchers);
+        if first {
+            self.points_session.fetch_add(1, Ordering::Relaxed);
+        }
+        self.scheduler.watch_points(self.points_wanted());
+        watch
+    }
+
+    /// A copy of the newest view of the points of the generator on `stream`, without waiting:
+    /// `Missed` when the generator thread held the slot at that instant (keep what you had), and
+    /// `Empty` while nothing watches or before the stream renders a tick in this watch.
+    pub fn points_view(&self, stream: crate::generator::StreamId) -> crate::points::ViewRead {
+        self.scheduler.points_view(stream)
     }
 
     /// Whether anything reads the sent-message log: a `watch_sent` still alive, or a Monitor
@@ -606,8 +659,11 @@ impl Engine {
                 // The new scheduler's meter starts at the default kind; the choice is the
                 // user's, not the project's, so it carries across.
                 scheduler.set_meter_kind(self.scheduler.meter_kind());
+                scheduler.watch_points(self.points_wanted());
                 self.published = Arc::clone(&scheduler.snapshot);
-                self.scheduler = scheduler;
+                self.retiring.retain(|retiring| !retiring.is_finished());
+                let old = std::mem::replace(&mut self.scheduler, scheduler);
+                self.retiring.extend(retire(old));
                 self.generation = Instant::now();
                 *self.log.lock().unwrap_or_else(|e| e.into_inner()) = StatusLog::default();
                 self.project = project;
@@ -739,6 +795,12 @@ impl Engine {
         Ok(())
     }
 
+    /// The running scheduler's generator-thread token (`SchedulerHandle::generator_thread`).
+    #[cfg(test)]
+    pub(crate) fn generator_thread(&self) -> std::sync::Weak<()> {
+        self.scheduler.generator_thread()
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         let state = lock_published(&self.published).clone();
         let now = Instant::now();
@@ -820,6 +882,7 @@ impl Engine {
             clip_positions,
             lane_positions,
             automation: state.automation,
+            generators: state.generators,
             unresolved_outputs: self.scheduler.unresolved_outputs(),
             active_outputs: self.scheduler.active_outputs(),
             active_tracks: self.scheduler.active_tracks(),
@@ -836,6 +899,19 @@ impl Engine {
 
 mod restore;
 
+/// Stop a replaced scheduler on a thread of its own, returning the thread to join. Its shutdown
+/// sends each generator's End messages at their delayed times through the routes as they stood,
+/// about 1.2 s on a +1000 ms route, and the GUI loads a set from its update loop, so waiting for
+/// it here would freeze the window. If no thread can be spawned, it stops here, as before.
+fn retire(scheduler: SchedulerHandle) -> Option<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name("qtable-retire".into())
+        .spawn(move || drop(scheduler))
+        .ok()
+}
+
+#[cfg(test)]
+mod generator_tests;
 #[cfg(test)]
 mod override_tests;
 #[cfg(test)]

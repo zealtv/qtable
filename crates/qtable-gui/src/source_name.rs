@@ -134,6 +134,19 @@ impl<'a> Namer<'a> {
                     format!("clip {}", found.name)
                 })
             }
+            // A generator's stream reads as its device and its declared output: "Particles ·
+            // Update". The declaration comes from the stored device, so the name needs no
+            // generator to be running.
+            Source::Generator { device, key, .. } => {
+                let device = track.devices.iter().find(|d| d.id == device)?;
+                let output = device
+                    .kind
+                    .stream()?
+                    .outputs
+                    .into_iter()
+                    .find(|output| KeyId::of(&output.key) == key)?;
+                Some(format!("{} \u{b7} {}", device.name, output.name))
+            }
             Source::Output(_) => None,
         }
     }

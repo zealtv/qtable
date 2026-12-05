@@ -298,3 +298,55 @@ fn nested_mute_and_solo_gate_explicit_routes_without_changing_switches() {
     p.outputs[0].mixer.active = false;
     assert_eq!(p.sending_outputs(t(3)).count(), 0);
 }
+
+/// The stream valve: the device's own switch first (Off), then whether its track sends (muted,
+/// in a muted group, soloed out), open only when both allow; a device not on that track is closed.
+#[test]
+fn a_streams_valve_reads_the_device_first_then_the_track() {
+    let mut p = project();
+    let device = DeviceId(7);
+    let on_track = t(3);
+    let index = p
+        .tracks
+        .iter()
+        .position(|track| track.id == on_track)
+        .unwrap();
+    p.tracks[index].devices.push(Device {
+        id: device,
+        name: "Particles".into(),
+        active: true,
+        expanded: false,
+        kind: DeviceKind::Particles(Box::default()),
+    });
+    let valve = |p: &Project| p.stream_valve(on_track, device);
+    assert_eq!(valve(&p), Valve::Open);
+    assert!(valve(&p).is_open());
+
+    solo(&mut p, &[t(1)], true, true);
+    assert_eq!(valve(&p), Valve::TrackSilent, "soloed out");
+    solo(&mut p, &[t(1)], false, true);
+    active(&mut p, &[GROUP], false);
+    assert_eq!(valve(&p), Valve::TrackSilent, "its group muted");
+    active(&mut p, &[GROUP], true);
+    active(&mut p, &[t(3)], false);
+    assert_eq!(valve(&p), Valve::TrackSilent, "its track muted");
+
+    p.tracks[index].devices[0].active = false;
+    assert_eq!(valve(&p), Valve::DeviceOff, "Off wins over a muted track");
+    assert!(!valve(&p).is_open());
+    active(&mut p, &[t(3)], true);
+    assert_eq!(valve(&p), Valve::DeviceOff);
+
+    p.tracks[index].devices[0].active = true;
+    assert_eq!(valve(&p), Valve::Open);
+    assert_eq!(
+        p.stream_valve(t(1), device),
+        Valve::DeviceOff,
+        "not on that track"
+    );
+    assert_eq!(
+        p.stream_valve(t(99), device),
+        Valve::DeviceOff,
+        "no such track"
+    );
+}

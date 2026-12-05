@@ -35,7 +35,7 @@ fn mixed_lanes_round_trip_and_invalid_domains_fail() {
     assert!(
         std::fs::read_to_string(&path)
             .unwrap()
-            .contains("version: 15")
+            .contains("version: 16")
     );
     assert_eq!(file::load(&path).unwrap(), p);
     std::fs::remove_file(path).unwrap();

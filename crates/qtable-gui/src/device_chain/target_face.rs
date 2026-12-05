@@ -333,7 +333,7 @@ pub(super) fn move_selection(app: &mut App, delta: isize) -> bool {
     true
 }
 
-fn number(text: &str) -> Result<f64, String> {
+pub(super) fn number(text: &str) -> Result<f64, String> {
     text.trim()
         .parse::<f64>()
         .ok()
@@ -548,7 +548,7 @@ pub(crate) fn submit(app: &mut App, key: DraftKey) {
 #[cfg(test)]
 mod tests;
 
-fn argument(kind: FieldType, text: &str) -> Result<OscArgument, String> {
+pub(super) fn argument(kind: FieldType, text: &str) -> Result<OscArgument, String> {
     match kind {
         FieldType::String => Ok(OscArgument::String(text.into())),
         FieldType::Bool => match text {

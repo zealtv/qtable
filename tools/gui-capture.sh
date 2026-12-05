@@ -25,6 +25,7 @@
 # clip and device thumbnails after the selection flag has run (e.g. --select-first-clip with devices, or
 # --select-first-scene with devices; try examples/grid-demo.ron).
 # QTABLE_CAPTURE_PLAY=1 starts real transport for an Every Frame fixture.
+# QTABLE_CAPTURE_LAUNCH_SCENE=<n> plays and launches scene n (from 1), as its launch button would (the README screenshot).
 # QTABLE_CAPTURE_CONTENT=1 with QTABLE_CAPTURE_REGION=delete|paste|duplicate|sawtooth runs a region edit
 # at startup; with --show-one-lane, sawtooth duplicates a 16th of the Opacity ramp three times.
 # QTABLE_CAPTURE_ZOOM=<start>,<visible> zooms the shown clip's editor to that window in ticks, through the
@@ -32,13 +33,23 @@
 # QTABLE_CAPTURE_ZOOM_SELECT=<start>,<end> (with QTABLE_CAPTURE_ZOOM) selects that tick range on every lane.
 # QTABLE_CAPTURE_SCROLL=<points> scrolls the Events/Overview lane list down that far (clamped to its end),
 # to show the ruler header staying put (try 400 with --show-tab-overview and QTABLE_CAPTURE_WINDOW=1400x600).
+# QTABLE_CAPTURE_CHAIN=drag-monitor[-drop] holds a Browser Monitor at the chain's right edge, then optionally drops it.
+# QTABLE_CAPTURE_WAIT_SECONDS=<seconds> waits after activation before capture (default 2).
+# QTABLE_CAPTURE_CHAIN_SCROLL=<points> starts the device chain scrolled right (clamped to its end).
 # QTABLE_CAPTURE_BROWSER_WIDTH=<points> opens the Browser (the mapping list too) at that width.
 # QTABLE_CAPTURE_WINDOW=<width>x<height> opens the window at that size in points (short-window checks).
 # QTABLE_CAPTURE_CHAIN=monitor-table or monitor-log adds an expanded Monitor to the shown track's chain, plays and
 # launches the first scene (with --select-first-track, --select-first-group or --select-first-output and
 # examples/grid-demo.ron); QTABLE_CAPTURE_MONITOR_FILTER=<text> stores that filter on it.
+# QTABLE_CAPTURE_MONITOR_INSPECT=1 with particles-stream grabs a real 64-point frame (192 values plus count) in the inspector.
 # QTABLE_CAPTURE_MONITOR_SECOND=off|clear adds a second Monitor, and QTABLE_CAPTURE_MONITOR_AT ticks (33 ms, default 100) in turns the first one's Device On
 # off (its rows freeze, dimmed) or presses its Clear (its counts start again), so one capture shows both.
+# QTABLE_CAPTURE_CHAIN=particles-stream adds a Particles device at 64 points and QTABLE_CAPTURE_STREAM_HZ (default 25) with a
+# Monitor after it, plays and launches the first scene: a real stream. QTABLE_CAPTURE_METER_KIND=bands|raster draws that meter
+# kind over real traffic (QTABLE_CAPTURE_METER_BANDS and _RASTER hold simulated traffic instead).
+# QTABLE_CAPTURE_CHAIN=particles-<drift|bounce|orbit|flock>[-open] with QTABLE_CAPTURE_PARTICLES_PLAY=1 plays the transport, so the points move.
+# QTABLE_CAPTURE_PARTICLES_PHASE=held|muted|off|cleared|reopen, QTABLE_CAPTURE_PARTICLES_AT ticks (33 ms, default 90) after launch, stops the
+# transport, mutes the track, turns the device off, turns Clear on, or (reopen) stops, selects the next track and, 45 ticks later, the first again.
 # QTABLE_CAPTURE_THROUGHPUT=1 holds illustrative busy/deferring counters (not measured traffic).
 # QTABLE_CAPTURE_METER=1 holds simulated traffic on the strip meters (streams and separate hits in turn, run through the
 # real ballistics; not measured traffic).
@@ -109,7 +120,7 @@ elif case "${1:-}" in --show-draw-switch | --show-draw-steps | --show-draw-hits)
     shift
     [ $# -gt 0 ] || set -- crates/qtable-gui/tests/fixtures/lanes.ron
 elif case "${1:-}" in --show-points-gestures | --show-points-curvature | --show-points-discrete | --show-points-typed) true ;; *) false ;; esac; then
-    # The same clip after scripted point gestures (point-editing): each leaves a point selected,
+    # The same clip after scripted point gestures (point editing): each leaves a point selected,
     # with the strip's Position, Value and Curve. A drag in flight needs the pointer, so isn't shown.
     export QTABLE_CAPTURE_CLIP=1
     export QTABLE_CAPTURE_LANES=1
@@ -124,7 +135,7 @@ elif [ "${1:-}" = "--show-events-hits" ]; then
     shift
     [ $# -gt 0 ] || set -- crates/qtable-gui/tests/fixtures/lanes.ron
 elif case "${1:-}" in --show-tab-events | --show-tab-envelopes | --show-tab-overview) true ;; *) false ;; esac; then
-    # The clip editor's Events | Envelopes | Overview tabs on the lanes fixture (clip-view-tabs), playing as
+    # The clip editor's Events | Envelopes | Overview tabs on the lanes fixture (clip view tabs), playing as
     # --show-lanes does, with each tab pressed through its own handler. --show-tab-envelopes opens the
     # tab without a remembered pick, so it shows the clip's first envelope.
     export QTABLE_CAPTURE_CLIP=1
@@ -133,7 +144,7 @@ elif case "${1:-}" in --show-tab-events | --show-tab-envelopes | --show-tab-over
     shift
     [ $# -gt 0 ] || set -- crates/qtable-gui/tests/fixtures/lanes.ron
 elif case "${1:-}" in --show-one-lane | --show-one-lane-unlinked | --show-one-lane-level | --show-no-lane | --show-device-chooser | --show-control-chooser | --show-menu-point | --show-menu-space | --show-menu-selection) true ;; *) false ;; esac; then
-    # The clip editor's Envelopes tab on the lanes fixture (lane-chooser-and-one-lane-view), playing as
+    # The clip editor's Envelopes tab on the lanes fixture (lane chooser and one-lane view), playing as
     # --show-lanes does: --show-one-lane chooses BopOS Opacity with its second point selected and the
     # clip's other envelopes as ghosts; --show-one-lane-level chooses Level (overridden, grey);
     # --show-no-lane chooses Position x, which has no lane ("Click to start an envelope");
@@ -171,7 +182,7 @@ elif case "${1:-}" in --show-menu-envelope-enabled | --show-menu-envelope-disabl
     shift
     [ $# -gt 0 ] || set -- crates/qtable-gui/tests/fixtures/lanes.ron
 elif case "${1:-}" in --show-segment-hover | --show-segment-hover-lanes) true ;; *) false ;; esac; then
-    # A pointer three quarters of the band below an envelope segment (segment-hover-band), placed by the canvases
+    # A pointer three quarters of the band below an envelope segment (segment hover band), placed by the canvases
     # themselves with no input: --show-segment-hover in the one-lane view as --show-one-lane does,
     # --show-segment-hover-lanes in All lanes on the first linked envelope row.
     export QTABLE_CAPTURE_CLIP=1
@@ -238,9 +249,9 @@ elif [ "${1:-}" = "--show-output-paste" ]; then
     export QTABLE_CAPTURE_ALL_OUTPUTS=1
     shift
 elif case "${1:-}" in --show-map-mode | --show-map-learn | --show-map-inspect-* | --show-key-map | --show-key-learn | --show-key-inspect) true ;; *) false ;; esac; then
-    # MIDI Map Mode (midi-map-mode): --show-map-mode turns it on with a spread of mappings (the list in
+    # MIDI Map Mode: --show-map-mode turns it on with a spread of mappings (the list in
     # the Browser's place, a Target parameter waiting to learn); --show-map-learn turns it on with nothing mapped.
-    # The mapping inspector's cases (mapping-inspector): --show-map-inspect-cc (absolute CC on a ranged
+    # The mapping inspector's cases (mapping inspector): --show-map-inspect-cc (absolute CC on a ranged
     # Float, Value Scaling), -note (a note on a switch, Gate), -encoder (relative CC at 250 % on an
     # event's Int argument), -trigger (a note on a Bang), -none (nothing selected), and
     # --show-key-inspect (a key on a Bang in Key Map Mode).
@@ -292,7 +303,7 @@ for attempt in {1..30}; do
 done
 [ -n "$wid" ] || { echo "No qtable window appeared for capture" >&2; exit 1; }
 osascript -e "tell application \"System Events\" to set frontmost of (first process whose unix id is $pid) to true" || true
-sleep 2
+sleep "${QTABLE_CAPTURE_WAIT_SECONDS:-2}"
 rm -f "$swiftfile"
 screencapture -x -o -l"$wid" "$out"
 echo "saved $out (window $wid)"

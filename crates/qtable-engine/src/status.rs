@@ -1,6 +1,7 @@
 //! What clients can see of the scheduler's event stream: a bounded digest.
 use std::collections::VecDeque;
 
+use crate::generator::Fault;
 use crate::model::TrackId;
 use crate::scheduler::SchedulerEvent;
 
@@ -55,6 +56,24 @@ impl StatusLog {
                 self.status.last_warning = Some(message.clone());
                 push_bounded(&mut self.warnings, message, RECENT_ERRORS);
             }
+            SchedulerEvent::StreamStalled { name, .. } => {
+                self.status.warning_count = self.status.warning_count.saturating_add(1);
+                let message = format!("{name}: generator stalled; its stream has stopped");
+                self.status.last_warning = Some(message.clone());
+                push_bounded(&mut self.warnings, message, RECENT_ERRORS);
+            }
+            SchedulerEvent::GeneratorFault { name, fault, .. } => {
+                let message = format!("{name}: {}", fault_text(fault));
+                if fault == Fault::Panicked {
+                    self.status.error_count = self.status.error_count.saturating_add(1);
+                    self.status.last_error = Some(message.clone());
+                    push_bounded(&mut self.errors, message, RECENT_ERRORS);
+                } else {
+                    self.status.warning_count = self.status.warning_count.saturating_add(1);
+                    self.status.last_warning = Some(message.clone());
+                    push_bounded(&mut self.warnings, message, RECENT_ERRORS);
+                }
+            }
             SchedulerEvent::TrackSilent(track) => {
                 push_bounded(&mut self.silenced, track, RECENT_SILENCED);
             }
@@ -70,7 +89,9 @@ impl StatusLog {
             | SchedulerEvent::Sent { .. }
             | SchedulerEvent::FrameSent { .. } => {}
             #[cfg(feature = "dev-hooks")]
-            SchedulerEvent::CommandApplied { .. } | SchedulerEvent::Marks(_) => {}
+            SchedulerEvent::CommandApplied { .. }
+            | SchedulerEvent::Marks(_)
+            | SchedulerEvent::StreamTickSent { .. } => {}
         }
     }
 
@@ -89,4 +110,20 @@ fn push_bounded<T>(queue: &mut VecDeque<T>, value: T, cap: usize) {
         queue.pop_front();
     }
     queue.push_back(value);
+}
+
+/// What the status bar says of a generator fault, after the device's name. A panic is an error
+/// (the stream has stopped); the rest are warnings (the stream goes on, minus what was cut).
+fn fault_text(fault: Fault) -> &'static str {
+    match fault {
+        Fault::Panicked => {
+            "generator failed and stopped; change one of its settings or reload the set to restart it"
+        }
+        Fault::Overrun => "generator fell behind; ticks were skipped",
+        Fault::Flood => "generator sent too many messages in one tick; the rest were dropped",
+        Fault::TooManyArgs => "generator sent a message with too many arguments; it was dropped",
+        Fault::UndeclaredOutput => "generator sent to an output it doesn't declare; it was dropped",
+        Fault::NonFinite => "generator sent a number that isn't finite; the message was dropped",
+        Fault::QueueFull => "generator's queue was full; values were dropped",
+    }
 }

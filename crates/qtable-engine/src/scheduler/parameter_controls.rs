@@ -102,6 +102,17 @@ impl SendTemplate {
         spec.check(value.clamp(spec.min, spec.max)).ok()
     }
 
+    /// The control value argument `index` converts, before its mapping: the setter plus the
+    /// offset, clamped by the parameter flow. An Enum ignores the offset, as `sample` does.
+    pub fn effective(&self, index: usize, value: f64, offset: f64) -> f64 {
+        let field = &self.fields[index];
+        if field.enumerated() {
+            value
+        } else {
+            crate::model::effective_value(&field.spec, value, offset)
+        }
+    }
+
     pub fn convert(&self, values: impl IntoIterator<Item = f64>) -> Option<Vec<SendValue>> {
         self.fields
             .iter()
@@ -110,10 +121,19 @@ impl SendTemplate {
             .collect()
     }
 
-    pub fn sample(&self, values: impl IntoIterator<Item = f64>) -> Option<SendValues> {
+    /// One complete sampled message: each argument's setter plus its modulation offset, through
+    /// the parameter flow (the one clamp) and the wire conversion.
+    pub fn sample(
+        &self,
+        values: impl IntoIterator<Item = f64>,
+        offsets: impl IntoIterator<Item = f64>,
+    ) -> Option<SendValues> {
         let mut result = std::array::from_fn(|_| SendValue::Bool(false));
-        for (out, (field, value)) in result.iter_mut().zip(self.fields.iter().zip(values)) {
-            *out = field.convert(value)?;
+        for (out, (field, (value, offset))) in result
+            .iter_mut()
+            .zip(self.fields.iter().zip(values.into_iter().zip(offsets)))
+        {
+            *out = field.convert_offset(value, offset)?;
         }
         Some(SendValues(ValueStorage::Sampled {
             values: result,
@@ -123,13 +143,22 @@ impl SendTemplate {
 }
 impl WireField {
     fn convert(&self, value: f64) -> Option<SendValue> {
+        self.convert_offset(value, 0.0)
+    }
+
+    /// An Enum's value is an option index: past its options it selects nothing, so a frame sends
+    /// nothing rather than the last option; nothing modulates it yet, so it ignores `offset`.
+    /// Every other value takes the pipeline, offset and all.
+    fn enumerated(&self) -> bool {
+        self.conversion.control == crate::model::Control::Enum
+    }
+
+    fn convert_offset(&self, value: f64, offset: f64) -> Option<SendValue> {
         use crate::model::Wire;
-        // An Enum's value is an option index: past its options it selects nothing, so a frame
-        // sends nothing rather than the last option. Every other value takes the pipeline.
-        let value = if self.conversion.control == crate::model::Control::Enum {
+        let value = if self.enumerated() {
             value
         } else {
-            parameter_value_flow(&self.spec, value, self.mapping).ok()?
+            parameter_value_flow(&self.spec, value, offset, self.mapping).ok()?
         };
         Some(match self.conversion.wire(value)? {
             Wire::Float(v) => SendValue::Float(v),

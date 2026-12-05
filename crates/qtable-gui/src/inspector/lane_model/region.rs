@@ -15,13 +15,9 @@ impl EnvelopeRow {
             return self.samples(length, length.0 as f64 / f64::from(pixels).max(1.0));
         };
         let end = length.0.saturating_sub(start.0) as f64;
-        let limit = if region.looping {
-            region.loop_end.0
-        } else {
-            region.end.0
-        };
-        let first = limit.saturating_sub(region.start.0) as f64;
-        let period = (region.loop_end.0 - region.loop_start.0) as f64;
+        let limit = region.limit().0;
+        let first = region.first_length() as f64;
+        let period = region.period() as f64;
         let mut times = vec![0.0, end];
         let step = (end / f64::from(pixels).max(1.0)).max(1.0);
         let mut tick = step;
@@ -73,13 +69,8 @@ impl EnvelopeRow {
         times
             .into_iter()
             .filter_map(|elapsed| {
-                let content = if elapsed < first {
-                    region.start.0 as f64 + elapsed
-                } else if region.looping {
-                    region.loop_start.0 as f64 + (elapsed - first) % period
-                } else {
-                    region.end.0 as f64
-                };
+                // The engine's own mapping, as one launch: a one-shot holds at End after one pass.
+                let content = region.position_after(elapsed, 1);
                 envelope
                     .value_at(content, axis)
                     .map(|value| (start.0 as f64 + elapsed, value))
@@ -93,18 +84,14 @@ impl EnvelopeRow {
         let Some(region) = self.region.map(|r| r.normalised()) else {
             return position;
         };
-        let limit = if region.looping {
-            region.loop_end
-        } else {
-            region.end
-        };
         let elapsed = if position >= region.start {
-            position.0.min(limit.0) - region.start.0
+            region.elapsed_at(position.min(region.limit()), 0)
         } else if region.looping && position >= region.loop_start {
-            limit.0 - region.start.0 + (position.0 - region.loop_start.0)
+            region.elapsed_at(position, 1)
         } else {
-            0
-        };
+            None
+        }
+        .unwrap_or(0);
         BeatTime(start.0 + elapsed)
     }
 

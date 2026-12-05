@@ -6,10 +6,9 @@
 //! already sets, so those actions keep choosing the view as they did. The switch only moves
 //! the tab between the two sides of the Detail View: the clip side (Clip, Scene) and the
 //! device side (Track, Output, Main).
-use std::cell::RefCell;
 use std::rc::Rc;
 
-use iced::widget::canvas::{self, Cache, Canvas, Frame, Geometry, Path, Program, Stroke};
+use iced::widget::canvas::{self, Canvas, Frame, Geometry, Path, Program, Stroke};
 use iced::widget::{container, row, text};
 use iced::{Alignment, Color, Element, Length, Point, Rectangle, Renderer, Size, mouse};
 
@@ -296,33 +295,8 @@ impl Paint for DeviceFace {
 /// changes, so an idle window repaints nothing here.
 type Key<F> = (F, bool, Theme);
 
-struct Cached<F> {
-    cache: Cache,
-    key: RefCell<Option<Key<F>>>,
-}
-
-impl<F> Default for Cached<F> {
-    fn default() -> Self {
-        Self {
-            cache: Cache::new(),
-            key: RefCell::new(None),
-        }
-    }
-}
-
-impl<F: Clone + PartialEq> Cached<F> {
-    /// Drops the geometry when `key` differs from the one it was drawn for.
-    /// Answers whether it did.
-    fn refresh(&self, key: &Key<F>) -> bool {
-        let mut held = self.key.borrow_mut();
-        if held.as_ref() == Some(key) {
-            return false;
-        }
-        *held = Some(key.clone());
-        self.cache.clear();
-        true
-    }
-}
+/// The cached drawing of one thumbnail and what it was made from.
+type Cached<F> = crate::control::cached::Cached<Key<F>>;
 
 /// One thumbnail: a well, its face, and a 1 px frame, orange while its view shows.
 struct Thumbnail<F> {

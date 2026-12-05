@@ -10,8 +10,9 @@
 #
 # Which tests: the engine integration tests that check-fast.sh already names as the real-time worker
 # targets (they run the scheduler thread against a UDP receiver and judge frames, ordering and latency
-# against the wall clock), the scheduler's one wall-clock lib module (plan_cost_tests), and the GUI test
-# that failed with them on 2026-11-30. The scheduler's simulated-time lib tests (cluster_tests,
+# against the wall clock), the scheduler's wall-clock lib modules (plan_cost_tests, and from 2026-12-03 the
+# generator host's tests, which run the scheduler and its generator thread over UDP and judge hit and tick
+# times, with the engine's generator_tests), and the GUI test that failed with them on 2026-11-30. The scheduler's simulated-time lib tests (cluster_tests,
 # held_frame_tests and the rest) are deterministic and stay parallel. Twelve CPU-burning processes (load
 # 22 to 40, 2026-11-30) failed none of the 2,878 tests, nor held_frame_commands, so that load doesn't
 # reproduce what Firefox and the other builds did; this list rests on the earlier failures and the
@@ -26,7 +27,7 @@ timing = { max-threads = 1 }
 [[profile.default.overrides]]
 filter = '''
     binary(/^(cluster_frames|envelope_playback|grid_lead|held_frame_commands|fire_event|sent_tap|meter_feed|monitor_device|cross_output_turns|bundle_flush|launch_quantisation|receive_time_admission|launch_from_stopped|transport_stop|scheduler_marks|parameter_updates|timing)$/)
-    | (binary_id(qtable-engine) & test(/^scheduler::plan_cost_tests::/))
+    | (binary_id(qtable-engine) & test(/^(scheduler::(plan_cost_tests|generators::tests)|engine::generator_tests)::/))
     | (binary_id(qtable-gui::bin/qtable-gui) & test(/::double_click_reset_survives_selection_rebuilds_/))
 '''
 test-group = 'timing'
@@ -38,7 +39,7 @@ inherits = 'default'
 default-filter = '''
     not (
         binary(/^(cluster_frames|envelope_playback|grid_lead|held_frame_commands|fire_event|sent_tap|meter_feed|monitor_device|cross_output_turns|bundle_flush|launch_quantisation|receive_time_admission|launch_from_stopped|transport_stop|scheduler_marks|parameter_updates|timing)$/)
-        | (binary_id(qtable-engine) & test(/^scheduler::plan_cost_tests::/))
+        | (binary_id(qtable-engine) & test(/^(scheduler::(plan_cost_tests|generators::tests)|engine::generator_tests)::/))
         | (binary_id(qtable-gui::bin/qtable-gui) & test(/::double_click_reset_survives_selection_rebuilds_/))
     )
 '''
@@ -48,6 +49,6 @@ default-filter = '''
 inherits = 'default'
 default-filter = '''
     binary(/^(cluster_frames|envelope_playback|grid_lead|held_frame_commands|fire_event|sent_tap|meter_feed|monitor_device|cross_output_turns|bundle_flush|launch_quantisation|receive_time_admission|launch_from_stopped|transport_stop|scheduler_marks|parameter_updates|timing)$/)
-    | (binary_id(qtable-engine) & test(/^scheduler::plan_cost_tests::/))
+    | (binary_id(qtable-engine) & test(/^(scheduler::(plan_cost_tests|generators::tests)|engine::generator_tests)::/))
     | (binary_id(qtable-gui::bin/qtable-gui) & test(/::double_click_reset_survives_selection_rebuilds_/))
 '''

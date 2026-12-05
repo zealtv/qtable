@@ -1,12 +1,11 @@
 //! Clip-panel UI state and complementary percentage edits.
 use super::Message;
+use super::follow_edit::{self, Field, Owner};
 use crate::app::App;
 use crate::drafts::{ClipField, DraftKey};
-use crate::edit_actions::execute_edit;
 use crate::field_focus::Report;
 use crate::inspector_update::execute_inspector_edit;
 use qtable_engine::edit::ProjectEdit;
-use qtable_engine::engine::Command;
 use qtable_engine::model::{Project, TrackId};
 
 pub(super) fn percent_b(a: u32, b: u32) -> Option<u8> {
@@ -30,55 +29,9 @@ pub(crate) fn handle(app: &mut App, message: Message) -> Option<Message> {
             super::field_key(track, slot, ClipField::Name),
             ProjectEdit::RenameClip { track, slot, name },
         ),
-        Message::ChanceSplit(track, slot, b) => set_percent(app, track, slot, b.min(100)),
-        Message::FollowPercent(track, slot, a, input) => {
-            let key = super::field_key(
-                track,
-                slot,
-                if a {
-                    ClipField::PercentA
-                } else {
-                    ClipField::PercentB
-                },
-            );
-            match input.trim().trim_end_matches('%').trim().parse::<u8>() {
-                Ok(percent) if percent <= 100 => {
-                    set_percent(app, track, slot, if a { 100 - percent } else { percent })
-                }
-                _ => {
-                    app.drafts
-                        .errors
-                        .insert(key, "Enter a whole percentage from 0 to 100".into());
-                }
-            }
-        }
         message => return Some(message),
     }
     None
-}
-
-fn set_percent(app: &mut App, track: TrackId, slot: usize, b: u8) {
-    let Some(mut follow_actions) =
-        clip(app.project(), track, slot).map(|c| c.follow_actions.clone())
-    else {
-        return;
-    };
-    follow_actions.actions.chance_a = u32::from(100 - b);
-    follow_actions.actions.chance_b = u32::from(b);
-    let revision = app.project_revision();
-    execute_edit(
-        app,
-        Command::Edit(ProjectEdit::SetClipFollowActions {
-            track,
-            slot,
-            follow_actions,
-        }),
-    );
-    if app.project_revision() != revision {
-        for field in [ClipField::PercentA, ClipField::PercentB] {
-            app.drafts.forget(super::field_key(track, slot, field));
-        }
-    }
 }
 
 pub(crate) fn clip(
@@ -128,11 +81,11 @@ pub(crate) fn commit(
         ClipField::Start | ClipField::End | ClipField::Position => {
             Message::Marker(track, slot, field, value)
         }
-        ClipField::FollowTime => Message::FollowTime(track, slot, value),
-        ClipField::PercentA => Message::FollowPercent(track, slot, true, value),
-        ClipField::PercentB => Message::FollowPercent(track, slot, false, value),
-        ClipField::ChanceA => Message::FollowChance(track, slot, true, value),
-        ClipField::ChanceB => Message::FollowChance(track, slot, false, value),
+        ClipField::FollowTime => commit_follow(track, slot, Field::Time, value),
+        ClipField::PercentA => commit_follow(track, slot, Field::Percent(true), value),
+        ClipField::PercentB => commit_follow(track, slot, Field::Percent(false), value),
+        ClipField::ChanceA => commit_follow(track, slot, Field::Chance(true), value),
+        ClipField::ChanceB => commit_follow(track, slot, Field::Chance(false), value),
         ClipField::Multiplier => Message::Multiplier(track, slot, value),
         ClipField::PointPosition | ClipField::PointValue | ClipField::PointCurve => {
             Message::PointText(track, slot, field, value)
@@ -159,6 +112,10 @@ pub(crate) fn commit(
     Report::Check
 }
 
+fn commit_follow(track: TrackId, slot: usize, field: Field, value: String) -> Message {
+    follow_edit::commit_message(Owner::Clip(track, slot), field, value)
+}
+
 /// The clip field an inspector message submits.
 pub(crate) fn submitted(message: &Message) -> Option<DraftKey> {
     if let Message::Timeline(super::event_editor::Action::LaneRegionText(target, field, _)) =
@@ -172,28 +129,8 @@ pub(crate) fn submitted(message: &Message) -> Option<DraftKey> {
     }
     let (track, slot, field) = match message {
         Message::ClipName(t, s, _) => (t, s, ClipField::Name),
-        Message::FollowPercent(t, s, a, _) => (
-            t,
-            s,
-            if *a {
-                ClipField::PercentA
-            } else {
-                ClipField::PercentB
-            },
-        ),
         Message::Marker(t, s, field, _) => (t, s, *field),
         Message::Length(t, s, _) => (t, s, ClipField::Length),
-        Message::FollowTime(t, s, _) => (t, s, ClipField::FollowTime),
-        Message::FollowChance(t, s, a, _) => (
-            t,
-            s,
-            if *a {
-                ClipField::ChanceA
-            } else {
-                ClipField::ChanceB
-            },
-        ),
-        Message::Multiplier(t, s, _) => (t, s, ClipField::Multiplier),
         Message::PointText(t, s, field, _) => (t, s, *field),
         Message::Argument(t, s, e, a, _, _) => (
             t,
@@ -211,6 +148,8 @@ pub(crate) fn submitted(message: &Message) -> Option<DraftKey> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::edit_actions::execute_edit;
+    use qtable_engine::engine::Command;
     fn app() -> (App, TrackId) {
         let engine = qtable_engine::engine::Engine::new(crate::files::new_project()).unwrap();
         let mut app = App::new(engine, "120".into(), None);
@@ -232,7 +171,7 @@ mod tests {
     #[test]
     fn slider_and_keyboard_edits_commit_complementary_weights_and_keep_rejected_drafts() {
         let (mut app, track) = app();
-        send(&mut app, Message::ChanceSplit(track, 0, 25));
+        send(&mut app, Message::FollowSplit(Owner::Clip(track, 0), 25));
         let actions = &clip(app.project(), track, 0)
             .unwrap()
             .follow_actions
@@ -242,7 +181,7 @@ mod tests {
         send(&mut app, Message::Draft(key, "101".into()));
         send(
             &mut app,
-            Message::FollowPercent(track, 0, true, "101".into()),
+            Message::FollowPercent(Owner::Clip(track, 0), true, "101".into()),
         );
         assert_eq!(app.drafts.values[&key], "101");
         assert!(app.drafts.errors.contains_key(&key));
@@ -301,7 +240,10 @@ mod tests {
         assert_eq!(before.length().ticks(), 7680);
         assert!(before.follow_actions.linked);
         let multiplier = before.follow_actions.multiplier;
-        send(&mut app, Message::FollowTime(track, 0, "1. 2. 0".into()));
+        send(
+            &mut app,
+            Message::FollowTime(Owner::Clip(track, 0), "1. 2. 0".into()),
+        );
         let after = clip(app.project(), track, 0).unwrap();
         assert_eq!(after.follow_actions.time.ticks(), 5760);
         assert!(
@@ -315,7 +257,10 @@ mod tests {
     fn linked_toggle_and_multiplier_keep_the_other_setting() {
         let (mut app, track) = app();
         send(&mut app, Message::Multiplier(track, 0, "1/2x".into()));
-        send(&mut app, Message::FollowTime(track, 0, "1. 0. 0".into()));
+        send(
+            &mut app,
+            Message::FollowTime(Owner::Clip(track, 0), "1. 0. 0".into()),
+        );
         send(&mut app, Message::FollowLinked(track, 0, false));
         let unlinked = clip(app.project(), track, 0)
             .unwrap()
@@ -346,6 +291,8 @@ mod tests {
 #[cfg(test)]
 mod marker_tests {
     use super::*;
+    use crate::edit_actions::execute_edit;
+    use qtable_engine::engine::Command;
     use qtable_engine::model::{BeatTime, GlobalQuantisation};
     fn setup() -> (App, TrackId) {
         let engine = qtable_engine::engine::Engine::new(crate::files::new_project()).unwrap();

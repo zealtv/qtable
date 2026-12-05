@@ -211,7 +211,7 @@ fn a_held_drag_value_shows_only_in_on_release() {
     assert_eq!(shown(&app), 1.0);
 }
 
-/// track-valve-build: the strip's Activator closes everything the track sends while its
+/// The track valve work: the strip's Activator closes everything the track sends while its
 /// envelope keeps moving; a drag while muted overrides without sending, and the Activator's
 /// reopen sends the current (overridden) value at once.
 #[test]

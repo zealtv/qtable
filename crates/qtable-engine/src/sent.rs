@@ -24,9 +24,13 @@ pub const QUEUE: usize = 4096;
 pub const RING: usize = 2000;
 /// The window `AddressRow::rate` counts over.
 pub const RATE_WINDOW: Duration = Duration::from_secs(1);
-/// Send times kept per row for the rate; an address sending faster than this per second reads
-/// as this rate.
+/// Send times kept per row for the rate. An address that sends more than this within
+/// `RATE_WINDOW` has its rate read over the span these stamps cover instead (`Row::rate`), so
+/// a dense stream reads at its true rate, at any density, in bounded memory.
 const RATE_STAMPS: usize = 1024;
+/// The shortest span a full row's rate is read over. A packet's messages share one stamp, so a
+/// full row can hold stamps of a single instant.
+const MIN_SPAN: Duration = Duration::from_millis(1);
 
 /// What a message is, tagged where it is sent: a clip's event (a hit, a note-like cue) or a
 /// value of a target parameter (an envelope's step, a stream, a hand's edit).
@@ -210,6 +214,39 @@ impl Row {
             .partition_point(|at| from.is_some_and(|from| *at <= from));
         self.stamps.len() - outside
     }
+
+    /// Messages per second as of `now`: the count in the last `RATE_WINDOW` over that window.
+    /// When the row is full and its oldest stamp is still inside the window, more were sent in
+    /// the window than the row holds, so the rate is read from the stamps held instead. A
+    /// packet's messages share one stamp, so the oldest stamp's messages are left out of the
+    /// count (they were sent before the span starts, and the others after) and the span runs to
+    /// the newest stamp, or to `now` once the stream has been quiet for longer than twice its
+    /// usual gap between stamps (it has slowed or stopped, and the newest stamp no longer ends
+    /// the span fairly).
+    fn rate(&self, now: Instant) -> f32 {
+        let in_window = self.in_window(now);
+        if in_window == RATE_STAMPS
+            && let (Some(oldest), Some(newest)) = (self.stamps.front(), self.stamps.back())
+        {
+            let after = self.stamps.iter().filter(|at| *at != oldest).count();
+            let instants = 1 + self
+                .stamps
+                .iter()
+                .zip(self.stamps.iter().skip(1))
+                .filter(|(a, b)| a != b)
+                .count();
+            let held = newest.saturating_duration_since(*oldest);
+            let gap = held / (instants.saturating_sub(1).max(1) as u32);
+            let end = if now.saturating_duration_since(*newest) > 2 * gap {
+                now
+            } else {
+                *newest
+            };
+            let span = end.saturating_duration_since(*oldest).max(MIN_SPAN);
+            return after as f32 / span.as_secs_f32();
+        }
+        in_window as f32 / RATE_WINDOW.as_secs_f32()
+    }
 }
 
 /// Rows for one output and track, by address.
@@ -329,7 +366,7 @@ impl SentLog {
     /// `now`. Rows from different tracks to the same address merge: counts and rates add, and
     /// the arguments and the source are the latest message's.
     pub fn table(&self, scope: &SentScope, now: Instant) -> Vec<AddressRow> {
-        let mut merged: HashMap<(TrackId, &str), (u64, usize, &Row)> = HashMap::new();
+        let mut merged: HashMap<(TrackId, &str), (u64, f32, &Row)> = HashMap::new();
         for ((output, track), rows) in &self.table {
             if !scope.admits(*output, *track) {
                 continue;
@@ -337,9 +374,9 @@ impl SentLog {
             for (address, row) in rows {
                 let entry = merged
                     .entry((*output, address.as_str()))
-                    .or_insert((0, 0, row));
+                    .or_insert((0, 0.0, row));
                 entry.0 += row.count;
-                entry.1 += row.in_window(now);
+                entry.1 += row.rate(now);
                 if row.last_seen >= entry.2.last_seen {
                     entry.2 = row;
                 }
@@ -347,17 +384,15 @@ impl SentLog {
         }
         let mut rows: Vec<AddressRow> = merged
             .into_iter()
-            .map(
-                |((output, address), (count, in_window, latest))| AddressRow {
-                    output,
-                    address: address.to_owned(),
-                    last_args: latest.last_args.clone(),
-                    count,
-                    rate: in_window as f32 / RATE_WINDOW.as_secs_f32(),
-                    last_seen: latest.last_seen,
-                    source: latest.source,
-                },
-            )
+            .map(|((output, address), (count, rate, latest))| AddressRow {
+                output,
+                address: address.to_owned(),
+                last_args: latest.last_args.clone(),
+                count,
+                rate,
+                last_seen: latest.last_seen,
+                source: latest.source,
+            })
             .collect();
         rows.sort_by(|a, b| (&a.address, a.output.0).cmp(&(&b.address, b.output.0)));
         rows

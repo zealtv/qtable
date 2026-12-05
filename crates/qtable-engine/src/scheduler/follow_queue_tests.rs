@@ -37,6 +37,7 @@ pub(super) fn published(planner: &Planner, clock: &InternalClock) -> PublishedSt
         clip_positions: vec![],
         lane_positions: vec![],
         automation: vec![],
+        generators: Vec::new(),
         failure: None,
     };
     state.publish(planner, clock, now);

@@ -109,18 +109,18 @@ mod track_kind;
 mod validate;
 pub use address::{PathLevel, resolve_address};
 pub use ancestors::{Ancestor, Ancestors};
-pub use capabilities::{Capabilities, Region};
+pub use capabilities::{Capabilities, Region, device_refusal};
 pub use colour::LIVE_CLIP_PALETTE;
 pub use device::*;
 pub use main_track::Main;
-pub use mixer::{MixerState, SoloLook};
+pub use mixer::{MixerState, SoloLook, Valve};
 pub use osc::*;
 pub use output_stage::{BUDGET, EVERY_FRAME_RATE_NOTICE, FRAME_RATE, OutputStage, REFRESH};
 pub use parameter::{
     ArgumentInfo, DeviceRef, FieldInfo, FieldRef, Mapping, MappingError, OUTPUT_LATENCY, Parameter,
     ParameterHost, ParameterInfo, ParameterKey, ParameterKind, ParameterOutput, ParameterRef,
-    ParameterSpec, STREAM_RATE, SendMode, THRESHOLD, TRACK_DELAY, Unit, format_float,
-    parameter_value_flow,
+    ParameterSpec, STREAM_RATE, SendMode, THRESHOLD, TRACK_DELAY, Unit, effective_value,
+    format_float, parameter_value_flow,
 };
 pub use path::{Path, lead_with_slash};
 pub use project::*;

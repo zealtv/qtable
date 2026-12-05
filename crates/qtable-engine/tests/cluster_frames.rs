@@ -1,4 +1,4 @@
-//! complete-clusters-before-frames (2026-10-20), gate 1 test 16: with frames due every tick, no
+//! Cluster completion before frames (2026-10-20), gate 1 test 16: with frames due every tick, no
 //! clip hit on the frame's output waits behind a frame that started part-way through its cluster,
 //! with Bundle Off or On. Clusters fall every ~15.1 ms against a 16.7 ms frame period, so over a
 //! bar their ticks fall at every phase, including 1 ms before the cluster's middle.

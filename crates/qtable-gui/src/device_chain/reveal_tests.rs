@@ -123,6 +123,44 @@ fn revealing_a_bang_selects_its_track_and_its_event_in_the_device() {
 }
 
 #[test]
+fn revealing_a_generators_stream_selects_its_track_and_opens_its_device() {
+    let (mut app, _) = app();
+    let particles = DeviceId(9);
+    let pad = app.project().track(PAD).unwrap().clone();
+    let mut with = pad.clone();
+    with.devices.insert(
+        0,
+        qtable_engine::model::Device::new(
+            particles,
+            qtable_engine::model::DeviceKind::Particles(Box::default()),
+        ),
+    );
+    let mut project = app.project().clone();
+    project.tracks[1] = with;
+    app = App::new(Engine::new(project).unwrap(), "120".into(), None);
+    // Folded, so the reveal's opening of the device shows.
+    crate::edit_actions::run_edit(
+        &mut app,
+        Command::Edit(ProjectEdit::SetDeviceExpanded {
+            device: particles,
+            expanded: false,
+        }),
+    );
+    assert!(!app.project().device(particles).unwrap().1.expanded);
+    reveal(&mut app, Source::generator(PAD, particles, "update"));
+    assert_eq!(app.selection.tracks, vec![PAD]);
+    assert_eq!(app.selection.inspector_tab, Tab::Track);
+    assert!(app.project().device(particles).unwrap().1.expanded);
+    // A stream whose output the device doesn't declare reveals nothing.
+    send(
+        &mut app,
+        Message::Grid(crate::grid::Action::SelectTrack(LEAD, false)),
+    );
+    reveal(&mut app, Source::generator(PAD, particles, "nope"));
+    assert_eq!(app.selection.tracks, vec![LEAD]);
+}
+
+#[test]
 fn revealing_a_clip_selects_its_slot_and_opens_the_clip_in_the_detail_view() {
     let (mut app, _) = app();
     app.chrome.detail_open = false;

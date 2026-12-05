@@ -35,6 +35,9 @@ fn run(project_path: &Path) -> Result<bool, String> {
     if let Some(notice) = project.every_frame_rate_notice() {
         banner(interactive, notice);
     }
+    if let Some(notice) = project.particles_notice() {
+        banner(interactive, &notice);
+    }
     let mut stdout = io::stdout();
     let mut errors_seen = 0;
     let mut any_failed = false;

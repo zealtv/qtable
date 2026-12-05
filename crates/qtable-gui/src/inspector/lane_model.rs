@@ -1,6 +1,6 @@
 //! The one lane presentation model: every lane of a clip, event or envelope, as a row with a
 //! height, a header and (for envelopes) its curve. Both clip editor views and the lane traits
-//! of `event-lanes-like-tracks` read this; nothing here draws or edits (`polyline` only shapes the path a view strokes).
+//! of the event lanes work read this; nothing here draws or edits (`polyline` only shapes the path a view strokes).
 //!
 //! Event rows follow device/definition order, then the clip's envelopes in stored order.
 //! Generated rows need no clip lane; selection and edits keep their stable EventRef.

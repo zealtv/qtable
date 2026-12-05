@@ -84,6 +84,12 @@ pub enum ProjectEdit {
         device: crate::model::DeviceId,
         settings: crate::model::MonitorDevice,
     },
+    /// Replace a Particles device's stored settings (seed, id offset, bounds, units, form and its
+    /// message templates). Its parameter values stay; `SetParameter` sets those.
+    SetParticles {
+        device: crate::model::DeviceId,
+        settings: crate::model::ParticlesSettings,
+    },
     EditTarget {
         device: crate::model::DeviceId,
         edit: TargetEdit,
@@ -442,6 +448,9 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
                 return Err(err("not a Monitor"));
             };
             *monitor = settings;
+        }
+        ProjectEdit::SetParticles { device, settings } => {
+            report = devices::set_particles(project, device, settings)?;
         }
         ProjectEdit::SetDevicesActive { devices, active } => {
             devices::set_active(project, devices, active)?;

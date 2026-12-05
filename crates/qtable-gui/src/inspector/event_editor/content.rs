@@ -130,7 +130,7 @@ impl Selection {
     }
 }
 
-/// A region gesture is routed here for region-edits to commit. It never falls through to
+/// A region gesture is routed here for region edits to commit. It never falls through to
 /// a one-point or one-hit edit. Identity and revision guard the eventual command.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Move {
@@ -560,7 +560,7 @@ pub(crate) fn capture(app: &mut App) {
                 super::shortcut(app, Shortcut::Paste);
             }
             "duplicate" => super::shortcut(app, Shortcut::Duplicate),
-            // range-copy-samples-edges: a 16th inside a ramp, duplicated three times.
+            // range copy sampling at the edges: a 16th inside a ramp, duplicated three times.
             "sawtooth" => {
                 handle(
                     app,

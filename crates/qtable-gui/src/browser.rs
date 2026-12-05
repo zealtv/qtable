@@ -20,7 +20,7 @@ pub(crate) struct State {
     last_press: Option<(NewDevice, Point, Instant)>,
     pub geometry: Geometry,
     /// The device the Track tab scrolls to.
-    reveal: Option<DeviceId>,
+    reveal: Option<(DeviceId, bool)>,
 }
 
 impl Default for State {
@@ -378,6 +378,7 @@ pub(crate) fn columns<'a, M: 'a>(
                 .collect()
         },
         drag,
+        None,
     )
 }
 
@@ -424,7 +425,7 @@ pub(crate) fn chain<'a>(
                             before,
                         },
                         Rectangle::new(
-                            Point::new((x - 2.0).max(0.0), 0.0),
+                            Point::new((x - 2.0).clamp(0.0, (size.width - 2.0).max(0.0)), 0.0),
                             Size::new(2.0, size.height),
                         ),
                     ))
@@ -432,6 +433,7 @@ pub(crate) fn chain<'a>(
                 .collect()
         },
         app.device_drag.as_ref(),
+        (!track.devices.is_empty()).then(|| app.device_chain.scroll_offset.clone()),
     )
 }
 
@@ -467,6 +469,14 @@ pub(crate) fn ghost<'a>(app: &'a App, content: Element<'a, Message>) -> Element<
         })
     ]
     .into()
+}
+
+/// Start a capture's ordinary press again after native activation has cancelled its drag;
+/// this is a new gesture, so it must not be counted as the second half of a double click.
+#[cfg(any(test, feature = "dev-hooks"))]
+pub(crate) fn capture_press(app: &mut App, item: NewDevice) {
+    app.browser.last_press = None;
+    update(app, Action::Press(item));
 }
 
 /// Unattended Browser capture; loading uses the same action as Return.
@@ -523,14 +533,18 @@ pub(crate) fn hold_capture(app: &mut App) {
 }
 
 pub(crate) fn request_reveal(app: &mut App, device: DeviceId) {
-    app.browser.reveal = Some(device);
+    app.browser.reveal = Some((device, false));
+}
+
+pub(crate) fn request_reveal_if_hidden(app: &mut App, device: DeviceId) {
+    app.browser.reveal = Some((device, true));
 }
 
 pub(crate) fn reveal(app: &mut App) -> iced::Task<Message> {
-    let Some(reveal) = app.browser.reveal.take() else {
+    let Some((reveal, only_if_hidden)) = app.browser.reveal.take() else {
         return iced::Task::none();
     };
-    let Some((track, _)) = app.project().device(reveal) else {
+    let Some((track, device)) = app.project().device(reveal) else {
         return iced::Task::none();
     };
     let x = track
@@ -539,8 +553,16 @@ pub(crate) fn reveal(app: &mut App) -> iced::Task<Message> {
         .take_while(|d| d.id != reveal)
         .map(|d| crate::device_chain::width(d) + crate::style::detail::CHAIN_GAP)
         .sum();
+    let id = iced::widget::Id::new(crate::device_chain::SCROLL);
+    if only_if_hidden {
+        return iced::advanced::widget::operate(crate::control::viewport::reveal_horizontal(
+            id,
+            x,
+            crate::device_chain::width(device),
+        ));
+    }
     iced::widget::operation::scroll_to(
-        iced::widget::Id::new(crate::device_chain::SCROLL),
+        id,
         iced::widget::scrollable::AbsoluteOffset {
             x: Some(x),
             y: None,

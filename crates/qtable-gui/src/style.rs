@@ -8,6 +8,9 @@ use iced::{Border, Color, Theme};
 
 pub(crate) mod detail;
 
+/// Pointer distance from a viewport edge over which held-drag scrolling accelerates.
+pub(crate) const DRAG_SCROLL_ZONE: f32 = 32.0;
+
 /// Portable value weight chosen from 2026-10-12 compact-control references.
 pub(crate) const VALUE_FONT: iced::Font = iced::Font {
     weight: iced::font::Weight::Semibold,

@@ -112,7 +112,7 @@ fn v11_mappings_load_as_before_with_standard_sensitivity_and_no_gate_or_value_sc
 fn a_v11_set_saved_by_the_current_writer_differs_from_its_v11_bytes_by_the_version_line_alone() {
     // And without its three rows that drove Mixer Volume.
     let fixture = without_volume_rows(&read("v11-mappings.ron"));
-    let expected = fixture.replacen("version: 11", "version: 15", 1);
+    let expected = fixture.replacen("version: 11", "version: 16", 1);
     assert_eq!(saved("v11-mappings.ron"), expected);
     // Its golden is the same bytes: the format-11 writer's, with the new version line.
     assert_eq!(golden("engine-v11-mappings.ron"), expected);
@@ -206,7 +206,7 @@ fn the_v12_fixture_saves_its_own_bytes_with_a_new_version_line_and_a_second_save
     // Formats 13 and 14 add only the Monitor device kind and its stored Pause, which this fixture holds none of.
     // Four of its rows drove Mixer Volume, which format 15 removed.
     let fixture =
-        without_volume_rows(&read("v12-mappings.ron")).replacen("version: 12", "version: 15", 1);
+        without_volume_rows(&read("v12-mappings.ron")).replacen("version: 12", "version: 16", 1);
     assert_eq!(saved("v12-mappings.ron"), fixture);
     assert_eq!(golden("engine-v12-mappings.ron"), fixture);
 }
@@ -259,12 +259,12 @@ fn this_build_refuses_a_version_it_does_not_know_with_its_own_number() {
     let path = temp("future");
     std::fs::write(
         &path,
-        read("v12-mappings.ron").replacen("version: 12", "version: 16", 1),
+        read("v12-mappings.ron").replacen("version: 12", "version: 17", 1),
     )
     .unwrap();
     let message = file::load(&path).unwrap_err().to_string();
     assert!(
-        message.contains("unsupported project format version 16; this build supports version 15"),
+        message.contains("unsupported project format version 17; this build supports version 16"),
         "{message}"
     );
     std::fs::remove_file(path).unwrap();

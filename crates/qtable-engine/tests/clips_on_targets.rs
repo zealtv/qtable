@@ -190,7 +190,7 @@ fn current_format_round_trips_and_inactive_devices_resolve_nothing() {
     assert!(
         std::fs::read_to_string(&path)
             .unwrap()
-            .contains("version: 15")
+            .contains("version: 16")
     );
     assert_eq!(file::load(&path).unwrap(), p);
     std::fs::remove_file(path).unwrap();

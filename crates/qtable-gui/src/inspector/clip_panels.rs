@@ -1,5 +1,6 @@
 //! Live-style stacked Clip and Launch sections; GUI state never enters project files.
 use super::clip_panel_update::percent_b;
+use super::follow_edit::Owner;
 use super::musical_time::{format_duration, format_multiplier};
 use super::{Message, choices::LaunchQuantChoice, field_key};
 use crate::control::rule::{Axis, Level};
@@ -360,6 +361,7 @@ fn title_swatch_style(colour: Color) -> container::Style {
 fn launch(project: &Project, clip: &Clip, fields: &Fields<'_>) -> Element<'static, Message> {
     let track = fields.track;
     let slot = fields.slot;
+    let owner = Owner::Clip(track, slot);
     let actions = &clip.follow_actions.actions;
     let enabled = actions.enabled;
     let b = percent_b(actions.chance_a, actions.chance_b);
@@ -380,7 +382,7 @@ fn launch(project: &Project, clip: &Clip, fields: &Fields<'_>) -> Element<'stati
             field,
             &value,
             (SizeRole::Tag, Id::FollowChance),
-            Message::FollowPercent(track, slot, a, value.clone()),
+            Message::FollowPercent(owner, a, value.clone()),
         )
     };
     let signature = project.time_signature;
@@ -389,7 +391,7 @@ fn launch(project: &Project, clip: &Clip, fields: &Fields<'_>) -> Element<'stati
             ("follow-action", Id::FollowEnabled),
             "Follow Action",
             enabled,
-            Message::FollowEnabled(track, slot, !enabled),
+            Message::FollowEnabled(owner, !enabled),
         ),
         actions: super::choices::action_pair(
             project,
@@ -399,12 +401,12 @@ fn launch(project: &Project, clip: &Clip, fields: &Fields<'_>) -> Element<'stati
                 ControlOwner::ClipSlot(track, slot),
             ),
             (actions.action_a, actions.action_b),
-            move |choice| choice.to_message(track, slot, true),
-            move |choice| choice.to_message(track, slot, false),
+            move |choice| choice.to_message(owner, true),
+            move |choice| choice.to_message(owner, false),
         ),
         chances: [percentages(true), percentages(false)],
         percentage_b: b,
-        on_split: Box::new(move |b| Message::ChanceSplit(track, slot, b.round() as u8)),
+        on_split: Box::new(move |b| Message::FollowSplit(owner, b.round() as u8)),
         timing: follow_timing(clip, signature, fields),
     }
     .view(Message::Info);
@@ -483,7 +485,7 @@ fn follow_timing(
             ClipField::FollowTime,
             &text,
             (SizeRole::Fill, Id::FollowTime),
-            Message::FollowTime(track, slot, text.clone()),
+            Message::FollowTime(Owner::Clip(track, slot), text.clone()),
         )
     };
     detail::pair(toggle, value).into()

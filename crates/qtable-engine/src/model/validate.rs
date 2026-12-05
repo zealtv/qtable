@@ -48,7 +48,10 @@ impl Project {
             track.validate_devices_with(address)?;
             for (_, host) in track.hosts() {
                 for parameter in host.parameters() {
-                    parameter.output.validate_with(address)?;
+                    // A parameter with no address keeps no output of its own to check.
+                    if host.address_piece(&parameter.key).is_some() {
+                        parameter.output.validate_with(address)?;
+                    }
                 }
             }
             for target in track.parameters() {

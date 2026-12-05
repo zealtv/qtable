@@ -43,8 +43,25 @@ pub struct Capabilities {
 }
 
 impl Capabilities {
+    /// Whether a device of `category` may sit on this kind of track: a Target needs a track that
+    /// accepts Targets, and a Generator one with clips, so Groups, Outputs and Main hold neither.
     pub fn accepts_device(self, category: DeviceCategory) -> bool {
-        self.device_chain && (category != DeviceCategory::Target || self.target_devices)
+        self.device_chain
+            && match category {
+                DeviceCategory::Target => self.target_devices,
+                DeviceCategory::Generator => self.holds_clips,
+                _ => true,
+            }
+    }
+}
+
+/// What a track that refuses a device of `category` says.
+pub fn device_refusal(category: DeviceCategory) -> &'static str {
+    match category {
+        DeviceCategory::Generator => {
+            "Generators require a Track with clips; Groups, Outputs and Main cannot host them"
+        }
+        _ => "Targets require a Track with clips; Groups, Outputs and Main cannot host them",
     }
 }
 

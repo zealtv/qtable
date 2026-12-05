@@ -249,7 +249,7 @@ impl Worker {
             });
             // Most lifecycle events (a track going silent, a cut-off voice
             // retiring) change no driver still live; re-syncing for them cost
-            // ~2 ms each with 256 driven fields (launch-timing-investigation).
+            // ~2 ms each with 256 driven fields (the launch timing investigation).
             if self
                 .stages
                 .automation_changes(&self.planner, &self.clock, event.at)
@@ -259,6 +259,8 @@ impl Worker {
                     &self.clock,
                     event.at,
                 ));
+                self.generators
+                    .publish(self.stages.values(), &self.io.reaper);
             }
             self.publisher.mark_dirty();
         }

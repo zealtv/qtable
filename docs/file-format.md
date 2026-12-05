@@ -17,6 +17,7 @@ A set (a project) saves as RON text, by convention with the `.ron` extension. Th
 - No build reads a newer format than its own `FORMAT_VERSION`.
 - No build writes an older format. Saving a set always writes the current one, so opening an old set and saving it upgrades it in place. Keep a copy first if you may want to open it with an older build.
 - Format 12 is the first public format. Formats 1 to 11 still load, but no public release ever wrote them.
+- A later format may add a device kind. Format 16 added the Particles device: every older set loads exactly as before, and a set that holds a Particles device needs a build that knows format 16.
 - A later format may remove something a track stored, and an older set that held it loads without it. Format 15 removed the Mixer device: a set from format 14 or earlier loses its tracks' Mixer volume and that volume's output settings, the envelope lanes that automated it and the remote mappings that drove it. Nothing else in the set changes.
 
 ## Unknown fields are errors

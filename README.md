@@ -1,6 +1,6 @@
 # qtable 🛰️🌈
 
-![qtable's Session View: eight colour-coded tracks of clips, two outputs and a column of scenes, with one clip playing and its track's devices shown below](docs/images/session-view.png)
+![qtable's Session View: eight colour-coded tracks of clips, two outputs and a column of scenes, with the Intro scene's clips playing, each strip's meter showing the messages it sends, and the selected clip's events and launch settings in the Detail View below](docs/images/session-view.png)
 
 qtable is a sequencer for [OSC](https://opensoundcontrol.stanford.edu/) (Open Sound Control), laid
 out like the Session View of Ableton Live. Tracks run in columns, scenes in rows, and each slot can

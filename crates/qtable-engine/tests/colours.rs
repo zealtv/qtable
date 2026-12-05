@@ -239,7 +239,14 @@ fn loading_fills_missing_and_explicit_black_from_the_palette() {
 
 #[test]
 fn shipped_examples_load_without_black() {
-    for file in ["bopos", "follow-demo", "generic-receiver", "grid-demo"] {
+    for file in [
+        "bopos",
+        "follow-demo",
+        "generic-receiver",
+        "grid-demo",
+        "particles-small-groups",
+        "particles-large-groups",
+    ] {
         let path = format!("{}/../../examples/{file}.ron", env!("CARGO_MANIFEST_DIR"));
         assert_no_black(&qtable_engine::file::load(path).unwrap());
     }

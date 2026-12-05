@@ -1,5 +1,5 @@
 //! What an edit adopted, removed or converted, for every client to report. None of
-//! these can be undone yet (target-device design, "Undo"), so the status bar says what went.
+//! these can be undone yet (the design for Target devices, "Undo"), so the status bar says what went.
 use crate::model::FieldType;
 
 /// Lane/content removal, definition adoption and value conformance across edits.

@@ -27,7 +27,9 @@
 //!   `Copy` handle every send site fills in: an address fed by two sources shows the one that
 //!   sent last), the rest folded into one "other" entry;
 //! - `RasterScope`: the same table, and a ring of the last `RASTER_WINDOW` of sends (time, row,
-//!   kind, first number), at most `RASTER_CAP` of them per `(output, track)`. A strip that sums
+//!   kind, first number), at most `RASTER_CAP` of them per `(output, track)`, holding the newest
+//!   of each row, kind and `RASTER_WINDOW / RASTER_SLOTS` of time (`Lane::mark`), so a lane
+//!   sending thousands a second still spans the window. A strip that sums
 //!   several of them and holds more than `RASTER_CAP` marks is thinned to the newest mark of each
 //!   row, kind and `RASTER_WINDOW / RASTER_SLOTS` of time, so a dense Output still spans the whole
 //!   window (`thin`).
@@ -274,6 +276,8 @@ impl Slot {
 #[derive(Clone, Copy, Debug)]
 struct RawMark {
     at: Instant,
+    /// The slice of the window it falls in (`slice_of`).
+    slice: u32,
     /// Index into the lane's addresses, or `OTHER`.
     row: u8,
     kind: MessageKind,
@@ -341,6 +345,35 @@ impl Lane {
         self.other.clone_from(&source.other);
         self.ring.clone_from(&source.ring);
         self.stamp = source.stamp;
+    }
+
+    /// Add a mark to the ring. The ring keeps what the raster can tell apart: one mark per row
+    /// and kind in each slice of the window, the newest, as `thin` leaves a strip. A mark that
+    /// shares a slice, row and kind with one already held replaces it, so a lane sending
+    /// thousands of messages a second still holds the whole `RASTER_WINDOW` in about
+    /// `RASTER_SLOTS` marks a row, not the last few milliseconds. Marks older than the window go
+    /// from the front; `RASTER_CAP` still bounds a lane with very many rows.
+    fn mark(&mut self, mark: RawMark) {
+        if let Some(from) = mark.at.checked_sub(RASTER_WINDOW) {
+            while self.ring.front().is_some_and(|front| front.at <= from) {
+                self.ring.pop_front();
+            }
+        }
+        // Marks made in this slice are the ring's last: slices only advance.
+        if let Some(held) = self
+            .ring
+            .iter_mut()
+            .rev()
+            .take_while(|held| held.slice >= mark.slice)
+            .find(|held| held.slice == mark.slice && held.row == mark.row && held.kind == mark.kind)
+        {
+            *held = mark;
+            return;
+        }
+        if self.ring.len() >= RASTER_CAP {
+            self.ring.pop_front();
+        }
+        self.ring.push_back(mark);
     }
 
     fn forget_tables(&mut self) {
@@ -531,11 +564,9 @@ impl Gather {
             lane.addresses[row as usize].record(kind, value, latest, source, at, id);
         }
         if meter == MeterKind::RasterScope {
-            if lane.ring.len() >= RASTER_CAP {
-                lane.ring.pop_front();
-            }
-            lane.ring.push_back(RawMark {
+            lane.mark(RawMark {
                 at,
+                slice: slice_of(at, self.epoch),
                 row,
                 kind,
                 value,
@@ -624,15 +655,21 @@ impl Gather {
     }
 }
 
+/// The slice of time `at` falls in: `RASTER_WINDOW / RASTER_SLOTS` long, counted from `epoch`.
+fn slice_of(at: Instant, epoch: Instant) -> u32 {
+    const SLICE_MICROS: u128 = RASTER_WINDOW.as_micros() / RASTER_SLOTS as u128;
+    let slice = at.saturating_duration_since(epoch).as_micros() / SLICE_MICROS;
+    u32::try_from(slice).unwrap_or(u32::MAX)
+}
+
 /// Thin `marks` (oldest first) to the newest of each row, kind and slice of time. Slices are
 /// counted from `epoch`, not from the newest mark, so a mark that survives one read survives the
 /// next and the picture scrolls without shimmering. At most `rows * 2 * (RASTER_SLOTS + 1)` stay.
 fn thin(marks: &mut Vec<Mark>, epoch: Instant) {
-    let slice = (RASTER_WINDOW.as_micros() / u128::from(RASTER_SLOTS)).max(1);
-    let mut seen: HashSet<(usize, bool, u128)> = HashSet::with_capacity(marks.len().min(4096));
+    let mut seen: HashSet<(usize, bool, u32)> = HashSet::with_capacity(marks.len().min(4096));
     let mut kept: Vec<Mark> = Vec::with_capacity(marks.len().min(4096));
     for mark in marks.iter().rev() {
-        let at = mark.at.saturating_duration_since(epoch).as_micros() / slice;
+        let at = slice_of(mark.at, epoch);
         if seen.insert((mark.row, mark.kind == MessageKind::Event, at)) {
             kept.push(*mark);
         }

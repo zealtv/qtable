@@ -1,4 +1,4 @@
-//! plan-whole-clusters: a plan's horizon extends once, from its first event.
+//! Plan whole clusters: a plan's horizon extends once, from its first event.
 use super::tests::project;
 use super::*;
 use crate::model::*;

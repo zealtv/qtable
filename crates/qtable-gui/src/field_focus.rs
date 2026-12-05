@@ -21,6 +21,9 @@ pub(crate) fn changed_field(message: &Message) -> Option<DraftKey> {
         Message::Device(crate::device_chain::Action::Target(
             crate::device_chain::target_face::Action::Draft(key, _),
         )) => Some(*key),
+        Message::Device(crate::device_chain::Action::Particles(
+            crate::device_chain::particles_face::Action::Draft(key, _),
+        )) => Some(*key),
         Message::TempoChanged(_) => Some(DraftKey::Tempo),
         Message::Edit(EditMessage::PathChanged(id, _)) => {
             Some(DraftKey::Track(*id, TrackField::Path))
@@ -123,6 +126,7 @@ pub(crate) fn commit(app: &mut App) {
             crate::inspector::scene_update::commit(app, scene, field, value)
         }
         DraftKey::Target(..) => crate::device_chain::target_face::submit(app, key),
+        DraftKey::Particles(..) => crate::device_chain::particles_face::submit(app, key),
         DraftKey::Track(track, field) => crate::track_detail::commit(app, track, field, value),
         DraftKey::Output(output, field) => crate::output_detail::commit(app, output, field, value),
         DraftKey::Mapping(mapping, cell) => crate::map_mode::commit(app, mapping, cell),
@@ -143,6 +147,9 @@ pub(crate) fn submitted_field(message: &Message) -> Option<DraftKey> {
         Message::Device(crate::device_chain::Action::Target(
             crate::device_chain::target_face::Action::Submit(key),
         )) => Some(*key),
+        Message::Device(crate::device_chain::Action::Particles(
+            crate::device_chain::particles_face::Action::Submit(key),
+        )) => Some(*key),
         Message::TempoSubmitted => Some(DraftKey::Tempo),
         Message::Edit(EditMessage::PathSubmitted(id, _)) => {
             Some(DraftKey::Track(*id, TrackField::Path))
@@ -154,7 +161,8 @@ pub(crate) fn submitted_field(message: &Message) -> Option<DraftKey> {
         Message::Device(crate::device_chain::Action::Monitor(
             crate::device_chain::monitor_face::Action::Submit(id),
         )) => Some(DraftKey::Monitor(*id)),
-        Message::Inspector(message) => crate::inspector::scene_update::submitted(message)
+        Message::Inspector(message) => crate::inspector::follow_edit::submitted(message)
+            .or_else(|| crate::inspector::scene_update::submitted(message))
             .or_else(|| crate::inspector::clip_panel_update::submitted(message)),
         _ => None,
     }

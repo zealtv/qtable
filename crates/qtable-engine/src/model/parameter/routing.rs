@@ -6,10 +6,20 @@ impl Project {
     /// Where an enabled parameter is configured to send, whatever its source's Activator and
     /// Solo: validation and notices read this, so muting never changes what a set may hold.
     pub fn parameter_recipients(&self, target: &ParameterRef) -> Vec<&Track> {
-        if !self.parameter(target).is_some_and(|p| p.enabled) {
+        if !self.parameter(target).is_some_and(|p| p.enabled) || !self.parameter_has_address(target)
+        {
             return Vec::new();
         }
         self.parameter_outputs(target.track)
+    }
+
+    /// Whether the parameter has an address to send to. A generator's parameter has none: it
+    /// shapes the device's stream and sends nothing itself, so it has no recipients, no send slot
+    /// and no stored output to check.
+    pub fn parameter_has_address(&self, target: &ParameterRef) -> bool {
+        self.track(target.track)
+            .and_then(|track| track.host(target.device))
+            .is_some_and(|host| host.address_piece(&target.key).is_some())
     }
 
     /// Where the parameter sends now: its recipients while its source's valve is open.

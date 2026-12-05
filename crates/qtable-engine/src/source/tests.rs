@@ -50,7 +50,8 @@ fn a_source_finds_its_device_whatever_it_sent() {
         key: EntryKey("bang".into()),
     };
     let control = Source::control(TrackId(3), &event);
-    for source in [parameter, control] {
+    let generator = Source::generator(TrackId(3), DeviceId(9), "update");
+    for source in [parameter, control, generator] {
         assert!(source.is_device(TrackId(3), DeviceId(9)));
         assert!(!source.is_device(TrackId(3), DeviceId(8)));
         assert!(!source.is_device(TrackId(2), DeviceId(9)));
@@ -73,6 +74,22 @@ fn a_clip_names_its_track_clip_and_slot_and_an_output_names_no_track() {
     assert_eq!(clip.track(), Some(TrackId(2)));
     assert_eq!(Source::Output(TrackId(201)).track(), None);
     assert_ne!(clip, Source::clip(TrackId(2), ClipId(5), 4));
+}
+
+#[test]
+fn a_generator_names_its_track_device_and_output() {
+    let update = Source::generator(TrackId(4), DeviceId(7), "update");
+    assert_eq!(
+        update,
+        Source::Generator {
+            track: TrackId(4),
+            device: DeviceId(7),
+            key: KeyId::of("update"),
+        }
+    );
+    assert_eq!(update.track(), Some(TrackId(4)));
+    assert_ne!(update, Source::generator(TrackId(4), DeviceId(7), "start"));
+    assert_ne!(update, Source::generator(TrackId(4), DeviceId(8), "update"));
 }
 
 #[test]

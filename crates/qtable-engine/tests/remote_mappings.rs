@@ -279,7 +279,7 @@ fn round_trip_named(p: &Project, name: &str) {
     let path = std::env::temp_dir().join(format!("qtable-{name}-{}.ron", std::process::id()));
     file::save(&path, p).unwrap();
     let saved = std::fs::read_to_string(&path).unwrap();
-    assert!(saved.contains("version: 15"));
+    assert!(saved.contains("version: 16"));
     assert_eq!(&file::load(&path).unwrap(), p);
     file::save(&path, &file::load(&path).unwrap()).unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
@@ -305,13 +305,13 @@ fn file_loading_rejects_unknown_fields_and_invalid_mapping_data() {
     file::save(&path, &p).unwrap();
     let source = std::fs::read_to_string(&path).unwrap();
     for bad in [
-        source.replacen("version: 15", "future: true, version: 15", 1),
+        source.replacen("version: 16", "future: true, version: 16", 1),
         source.replacen("mappings:", "future: true, mappings:", 1),
         source.replacen("takeover:", "future: true, takeover:", 1),
         source.replacen("channel: 1", "channel: 0", 1),
         source.replacen("min: 0.0", "min: NaN", 1),
         // Even an incorrectly tagged new set cannot lose mappings through the v9 reader.
-        source.replacen("version: 15", "version: 9", 1),
+        source.replacen("version: 16", "version: 9", 1),
     ] {
         assert_ne!(bad, source);
         std::fs::write(&path, bad).unwrap();

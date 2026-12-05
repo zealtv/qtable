@@ -2,7 +2,7 @@
 use std::collections::HashMap;
 
 use crate::control_focus::ControlKey;
-use qtable_engine::model::{DeviceId, SceneId, TrackId};
+use qtable_engine::model::{DeviceId, ParticleOutput, ParticleParameter, SceneId, TrackId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum ClipField {
@@ -37,6 +37,24 @@ pub(crate) enum TargetField {
     EntryPath,
     Definition(usize, DefinitionField),
     Face(bool, usize, usize),
+}
+
+/// A text field of a Particles device's face or editor: a parameter typed as a number, or one of
+/// its settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum ParticlesField {
+    Parameter(ParticleParameter),
+    Seed,
+    IdOffset,
+    XMin,
+    XMax,
+    YMin,
+    YMax,
+    Units,
+    /// A template's address.
+    Address(ParticleOutput),
+    /// The value of a template's constant argument, by its place in the argument list.
+    Constant(ParticleOutput, usize),
 }
 
 /// A property of one ordered field in the selected Target entry.
@@ -96,6 +114,7 @@ pub(crate) enum DraftKey {
         field: SceneField,
     },
     Target(DeviceId, TargetField),
+    Particles(DeviceId, ParticlesField),
     /// A Monitor's address filter while it is typed. The face filters by the draft at once, and
     /// one `SetMonitor` edit lands on Enter, when focus leaves the field or after a short pause.
     Monitor(DeviceId),

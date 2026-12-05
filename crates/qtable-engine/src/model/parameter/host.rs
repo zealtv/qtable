@@ -145,6 +145,14 @@ impl Track {
         Some(self.argument_info(target)?.field().axis)
     }
 
+    /// Whether the argument's parameter has an address to send to. One that has none (a
+    /// generator's parameter shapes its stream and sends nothing itself) has no send slot, and
+    /// an exact jump of its envelope has nothing to send.
+    pub fn argument_has_address(&self, target: &ArgumentRef) -> bool {
+        self.host(target.device)
+            .is_some_and(|host| host.address_piece(&target.parameter).is_some())
+    }
+
     /// The argument's spec, as its device kind defines it.
     pub fn argument_spec(&self, target: &ArgumentRef) -> Option<ParameterSpec> {
         Some(

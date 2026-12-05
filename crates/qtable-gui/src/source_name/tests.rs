@@ -129,6 +129,72 @@ fn an_output_main_or_group_leads_with_the_track_and_its_number() {
     assert_eq!(name_on(&project, PAD, parameter("cutoff")), "Dial cutoff");
 }
 
+/// Pad also holds a Particles device 9, named as the Add menu names it.
+fn with_particles(project: &mut Project) -> DeviceId {
+    let device = DeviceId(9);
+    // A generator sits ahead of the Target, as the chain's category order has it. Start and End
+    // are declared once their templates exist.
+    let mut particles = qtable_engine::model::ParticlesDevice::default();
+    particles.settings.start = Some(particles.settings.update.clone());
+    particles.settings.end = Some(particles.settings.update.clone());
+    project.tracks[1].devices.insert(
+        0,
+        qtable_engine::model::Device::new(
+            device,
+            qtable_engine::model::DeviceKind::Particles(Box::new(particles)),
+        ),
+    );
+    device
+}
+
+#[test]
+fn a_generators_stream_reads_as_its_device_and_the_output_it_declares() {
+    let (mut project, _) = project();
+    let device = with_particles(&mut project);
+    let stream = |key: &str| Source::generator(PAD, device, key);
+    assert_eq!(
+        name_on(&project, PAD, stream("update")),
+        "Particles \u{b7} Update"
+    );
+    assert_eq!(
+        name_on(&project, PAD, stream("start")),
+        "Particles \u{b7} Start"
+    );
+    assert_eq!(
+        name_on(&project, PAD, stream("end")),
+        "Particles \u{b7} End"
+    );
+    // An Output, Main or Group leads with the track, as for any source.
+    assert_eq!(
+        name_on(&project, OUT, stream("update")),
+        "2 Pad \u{b7} Particles \u{b7} Update"
+    );
+    // The device's own name, as the user gave it.
+    project.tracks[1].devices[0].name = "Swarm".into();
+    assert_eq!(
+        name_on(&project, PAD, stream("update")),
+        "Swarm \u{b7} Update"
+    );
+}
+
+#[test]
+fn a_stream_whose_device_or_output_has_gone_reads_gone() {
+    let (mut project, _) = project();
+    let device = with_particles(&mut project);
+    let namer = |project: &Project, source| Namer::for_strip(project, PAD).exists(source);
+    assert!(namer(&project, Source::generator(PAD, device, "update")));
+    assert!(!namer(&project, Source::generator(PAD, device, "nope")));
+    assert_eq!(
+        name_on(&project, PAD, Source::generator(PAD, device, "nope")),
+        GONE
+    );
+    project.tracks[1].devices.remove(0);
+    assert_eq!(
+        name_on(&project, PAD, Source::generator(PAD, device, "update")),
+        GONE
+    );
+}
+
 #[test]
 fn an_outputs_own_send_reads_as_the_output() {
     let (project, _) = project();

@@ -251,7 +251,11 @@ fn scene_view_and_untouched_percentage_do_not_normalize_arbitrary_or_zero_weight
         drop(layout);
         inspector(
             &mut app,
-            inspector::Message::ScenePercent(scene, true, "67 %".into()),
+            inspector::Message::FollowPercent(
+                inspector::follow_edit::Owner::Scene(scene),
+                true,
+                "67 %".into(),
+            ),
         );
         assert_eq!(scene_weights(&app, scene), weights);
         assert_eq!(app.project_revision(), revision);
@@ -262,13 +266,20 @@ fn scene_view_and_untouched_percentage_do_not_normalize_arbitrary_or_zero_weight
 fn scene_percentage_slider_and_blur_edits_are_complementary_and_validate() {
     let mut app = app();
     let scene = app.project().scenes[0].id;
-    inspector(&mut app, inspector::Message::SceneChanceSplit(scene, 25));
+    inspector(
+        &mut app,
+        inspector::Message::FollowSplit(inspector::follow_edit::Owner::Scene(scene), 25),
+    );
     assert_eq!(scene_weights(&app, scene), (75, 25));
     let key = DraftKey::scene(scene, SceneField::PercentA);
     inspector(&mut app, inspector::Message::SceneDraft(key, "101".into()));
     inspector(
         &mut app,
-        inspector::Message::ScenePercent(scene, true, "101".into()),
+        inspector::Message::FollowPercent(
+            inspector::follow_edit::Owner::Scene(scene),
+            true,
+            "101".into(),
+        ),
     );
     assert_eq!(app.drafts.values[&key], "101");
     assert!(app.drafts.errors.contains_key(&key));
@@ -286,10 +297,16 @@ fn scene_time_uses_project_meter_rejects_legacy_beats_and_retains_invalid_text()
     let scene = app.project().scenes[0].id;
     inspector(
         &mut app,
-        inspector::Message::SceneTime(scene, "1. 2. 0".into()),
+        inspector::Message::FollowTime(
+            inspector::follow_edit::Owner::Scene(scene),
+            "1. 2. 0".into(),
+        ),
     );
     assert_eq!(app.project().scenes[0].follow_actions.time, BeatTime(5760));
-    inspector(&mut app, inspector::Message::SceneTime(scene, "1/3".into()));
+    inspector(
+        &mut app,
+        inspector::Message::FollowTime(inspector::follow_edit::Owner::Scene(scene), "1/3".into()),
+    );
     assert_eq!(app.project().scenes[0].follow_actions.time, BeatTime(5760));
     let key = DraftKey::scene(scene, SceneField::FollowTime);
     inspector(&mut app, inspector::Message::SceneDraft(key, "0".into()));

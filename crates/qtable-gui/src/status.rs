@@ -42,6 +42,8 @@ impl StatusLine {
             status.show_error(error.to_string());
         } else if let Some(notice) = project.every_frame_rate_notice() {
             status.show(notice, Severity::Notice);
+        } else if let Some(notice) = project.particles_notice() {
+            status.show(notice, Severity::Notice);
         }
         status
     }
@@ -253,13 +255,13 @@ pub(crate) fn view<'a>(
         ));
     }
     strip = strip.push(crate::detail_switch::view(switch, theme));
-    strip = strip.push(mixer_icon(controls, chrome));
     strip = strip.push(crate::chrome::toggle(
         if chrome.detail_open { "▼" } else { "▲" },
         "Detail View (⌘⌥L)",
         crate::chrome::Region::Detail,
         chrome.detail_open,
     ));
+    strip = strip.push(mixer_icon(controls, chrome));
     container(strip)
         .width(Length::Fill)
         .height(Length::Fixed(24.0))

@@ -2,7 +2,7 @@
 use super::follow_choice::{FollowOutcome, QueuedFollow, scale};
 use super::*;
 // S03: Live 12 check 2 (2026-10-11) observed clip Next wrapping;
-// scene Next remains inferred, as does scene Previous. See live-observations.
+// scene Next remains inferred, as does scene Previous. See the Live observations.
 const WRAP: bool = true;
 const ANY_INCLUDES_SOURCE: bool = true; // S05: inferred from Live 12 Any definition applied to scene groups.
 const SINGLETON_RESTARTS: bool = true; // S09: inferred from Live 12 singleton Other, applied to scenes.
@@ -10,7 +10,7 @@ const SINGLETON_RESTARTS: bool = true; // S09: inferred from Live 12 singleton O
 // earliest boundary across mixed clip quantisations remains guessed.
 const TIMER_AT_FIRST_CLIP_BOUNDARY: bool = true;
 const SCENE_AFTER_CLIP: bool = true; // S11: documented, Live 12 manual: scenes take precedence.
-// Live 12 check 3 (2026-10-11, live-observations): observed scene
+// Live 12 check 3 (2026-10-11, the Live observations): observed scene
 // follow launches after one bar, confirming bypass of global quantisation.
 pub(super) const SCENE_FOLLOW_BYPASS_GLOBAL: bool = true;
 const STOP_ALL_TRACKS: bool = true; // S13: guessed; scene Stop scope needs a Live observation.

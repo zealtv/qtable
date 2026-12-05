@@ -7,6 +7,9 @@ publish = false
 
 [dependencies]
 rosc.workspace = true
+# Portable maths for the particle simulation: `f64::sin` and friends call the platform's library,
+# which may differ in the last bit between macOS and Linux, and golden streams must not.
+libm.workspace = true
 serde.workspace = true
 ron.workspace = true
 
@@ -14,8 +17,9 @@ ron.workspace = true
 # Measurement entry points and timing marks for the timing harness and the tests. Off by default,
 # so release builds and the published library leave them out.
 dev-hooks = []
-# A test-only device kind (`DeviceKind::Probe`) with two parameters, which proves a new kind needs
-# nothing beyond its `ParameterHost` impl. The tests of the engine, the GUI and the remote crate turn
+# Test-only device kinds: `DeviceKind::Probe`, with two parameters, which proves a new kind needs
+# nothing beyond its `ParameterHost` impl; and `DeviceKind::Pulse`, a generator with one parameter
+# and two stream outputs, which proves the generator contract. The tests of the engine, the GUI and the remote crate turn
 # it on through their dev-dependencies; a build for release never does.
 test-kinds = []
 
@@ -23,6 +27,9 @@ test-kinds = []
 qtable-test-support.workspace = true
 # Turn the feature on for this crate's own tests, examples and the harness.
 qtable-engine = { path = ".", features = ["dev-hooks", "test-kinds"] }
+# Property tests with shrinking, for the generator contract and the stream ingress (accepted
+# 2026-12-03). Default features off: no forking or timeouts, so nothing platform-specific.
+proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "=0.2.190"

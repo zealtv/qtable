@@ -7,8 +7,10 @@ pub mod activity;
 pub mod clock;
 pub mod edit;
 pub mod file;
+pub mod generator;
 pub mod meter;
 pub mod model;
+pub mod points;
 
 pub mod resolver;
 

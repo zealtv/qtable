@@ -35,7 +35,7 @@ entries! {
     TargetAddParameter: "Add Parameter", "Add a parameter: one OSC message with held arguments. Define it here and edit its values on the generated face. It starts with one Float argument from 0 to 1.";
     TargetDeleteEntry: "Delete Entry", "Delete the selected event or parameter. An event takes the lanes and hits that play it with it.";
     TargetEvent: "Event", "Click the title, while the Target is expanded, to select this event for editing. Delete removes it with the lanes and hits that play it. Up and Down move the selection.";
-    MonitorView: "Monitor View", "Table shows one row per address with its last arguments, rate, count and age. Log lists the newest messages first, with the time each left.";
+    MonitorView: "Monitor View", "Table lists each address's last values, rate, count and age; Log lists messages and send times. Right-click to inspect or copy every typed argument. Pause first in busy traffic.";
     MonitorFilter: "Monitor Filter", "Show only addresses that contain this text. Empty shows every address. The filter is stored with the Monitor.";
     MonitorPause: "Monitor Pause", "Freeze this Monitor's view. Messages keep arriving and the other Monitors keep moving; unpause to catch up.";
     MonitorClear: "Monitor Clear", "Hide what this Monitor has shown so far. Other Monitors, and what is sent, stay as they are.";
@@ -260,4 +260,24 @@ entries! {
     ArgumentValue: "Argument Value", "Set the value sent with this OSC argument.";
     AddArgument: "Add Argument", "Append an argument to this hit.";
     RemoveArgument: "Remove Argument", "Remove this argument from the hit.";
+    ParticlesValue: "Particles Value", "Drag to change this parameter, or type a number and press Return. Double-click returns it to its default. Right-click for automation.";
+    ParticlesNumber: "Particles Number", "Type a number and press Return, or drag or use the arrow keys. Double-click returns it to its default. Its range follows the bounds where it is a length or position.";
+    ParticlesEnum: "Particles Choice", "Choose an option. For Motion, the cell below shows the chosen mode's parameters; the other modes' stay in the device, where envelopes and mappings still reach them.";
+    ParticlesToggle: "Particles Clear", "On: every point leaves, sending its End message, and nothing more is sent while it stays on. Off: the points come back.";
+    ParticlesBounds: "Bounds", "The rectangle the points move in and are sent in, in the receiver's units. Changing it brings values and envelope points on the device inside the new ranges.";
+    ParticlesUnits: "Units", "A label for what the bounds count, such as m or px. It is shown on the face and sent nowhere.";
+    ParticlesForm: "Message Form", "Per point sends one Update message for each point. Frame sends one message each tick: a count, then every point's arguments in turn.";
+    ParticlesSeed: "Seed", "The same seed, parameters and timeline give the same stream. Changing it restarts the random choices.";
+    ParticlesIdOffset: "Id Offset", "A point's id is this plus its slot, so several devices can share a receiver without clashing.";
+    ParticlesDisplay: "Particles Display", "A room to scale: a disc for each point as wide as its size, a dot at its centre. The cross and ring show Centre and Spread (in Orbit, its centre and radius). x runs right, y down.";
+    ParticlesState: "Particles State", "Why the points stand still: Faulted, Off, Muted (track off, or another soloed), Held (transport stopped) or Cleared (Clear on). Blank while they move; all but Cleared draw them dim.";
+    ParticlesHealth: "Particles Health", "Late: ticks after their time. Skipped: value messages not sent. Overruns: renders over their period. Lost: messages an output dropped. Dashes while no stream runs.";
+    ParticlesTemplate: "Message", "Choose which message to edit: Update for every point at the rate, Start when a point appears, End when one leaves.";
+    ParticlesTemplateOn: "Message On", "Start and End are optional. Switching one off drops its template; undo brings it back. Update is always on.";
+    ParticlesAddress: "Message Address", "Where the message goes, relative to the track's path, or absolute. The dim part is inherited.";
+    ParticlesArgumentSource: "Argument Source", "What the argument carries: one of the point's fields (id, x, y, size, vx, vy, slot) or a constant.";
+    ParticlesArgumentType: "Argument Type", "The OSC wire type this argument is sent as: Float, Int, Bool or String. A point's field converts to it.";
+    ParticlesArgumentValue: "Argument Constant", "The constant sent with every message. Type a value and press Return.";
+    ParticlesArgumentAdd: "Add Argument", "Append an argument to this message. The first point field not yet used is the start.";
+    ParticlesArgumentRemove: "Remove Argument", "Remove this argument from the message.";
 }

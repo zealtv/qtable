@@ -25,6 +25,8 @@ pub(crate) enum Overlay {
     Chooser(crate::inspector::lane_view::chooser::OpenChooser),
     /// A strip's meter popup, from a right-click on the meter.
     MeterPopup(crate::meter_popup::Open),
+    /// A frozen copy of one Monitor message.
+    MonitorMessage(crate::device_chain::monitor_face::inspection::Open),
 }
 
 /// A multi-select list: where it opens and whose choices it edits.
@@ -102,7 +104,7 @@ fn still_valid(app: &App, overlay: &Overlay) -> bool {
             MenuTarget::Scene(id) => project.scenes.iter().any(|s| s.id == *id),
             MenuTarget::Region(_) => true,
         },
-        Overlay::SectionsMenu | Overlay::Settings(_) => true,
+        Overlay::SectionsMenu | Overlay::Settings(_) | Overlay::MonitorMessage(_) => true,
         Overlay::Dropdown(dropdown) => dropdown.owner.still_valid(app),
         Overlay::Chooser(chooser) => chooser.still_valid(app),
         Overlay::MeterPopup(popup) => crate::meter_popup::still_valid(app, popup),
@@ -124,6 +126,9 @@ pub(crate) fn view<'a>(app: &'a App, window: Element<'a, Message>) -> Element<'a
             Some(crate::inspector::lane_view::chooser::view(app, *open))
         }
         Some(Overlay::MeterPopup(open)) => Some(crate::meter_popup::view(app, open.clone())),
+        Some(Overlay::MonitorMessage(open)) => Some(
+            crate::device_chain::monitor_face::inspection::view(app, open.clone()),
+        ),
         Some(Overlay::Dropdown(dropdown)) if !dropdown.anchor_pending => {
             Some(dropdown_layer(app, *dropdown))
         }

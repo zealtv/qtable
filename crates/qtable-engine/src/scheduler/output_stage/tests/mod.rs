@@ -4,8 +4,10 @@ mod deferral;
 mod fields;
 mod frames;
 mod meter;
+mod offsets;
 mod reporting;
 mod sent;
+mod streams;
 mod tap;
 
 use super::*;

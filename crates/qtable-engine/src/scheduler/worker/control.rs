@@ -23,9 +23,13 @@ impl Worker {
             .stages
             .deadline(&self.planner.project, &self.sender)
             .map(|at| at.saturating_duration_since(now));
+        let stream_wait = self
+            .streams
+            .deadline()
+            .map(|at| at.saturating_duration_since(now));
         let receive = || {
             let receive = || {
-                if let Some(coarse) = wait::coarse(wait, frame_wait) {
+                if let Some(coarse) = wait::coarse(wait, frame_wait, stream_wait) {
                     match self.io.rx.recv_timeout(coarse) {
                         Ok(c) => Ok(Some((c, Instant::now()))),
                         Err(mpsc::RecvTimeoutError::Disconnected) => Err(commands::Disconnected),
@@ -62,6 +66,7 @@ impl Worker {
             .launch_admission(&mut self.io.tx, &envelope, arrived);
         let command = envelope.command;
         let values_only = commands::policy(&command) == commands::Policy::Values;
+        let structural = matches!(command, SchedulerCommand::UpdateProject(_));
         if !values_only {
             self.pending.clear();
             self.backlogs.clear();
@@ -81,6 +86,7 @@ impl Worker {
             resolver: &self.io.resolver,
             reaper: &self.io.reaper,
             oneshots: &mut self.oneshots,
+            streams: &mut self.streams,
         };
         if !commands::apply(
             command,
@@ -92,6 +98,15 @@ impl Worker {
         ) {
             return false;
         }
+        // The generator thread learns what the command changed: streams built, rebuilt or gone,
+        // run clocks, values. Nothing while no generator device exists.
+        self.generators.sync(
+            &mut self.streams,
+            &self.planner.project,
+            self.stages.values(),
+            structural,
+            &self.io.reaper,
+        );
         #[cfg(feature = "dev-hooks")]
         self.diagnostics
             .command_applied(&mut self.io.tx, arrived, applied);

@@ -1,4 +1,4 @@
-//! complete-clusters-before-frames, gate 1 test 12a: passes that jump across the horizon E.
+//! Cluster completion before frames, gate 1 test 12a: passes that jump across the horizon E.
 use super::*;
 use crate::scheduler::FrameProfile;
 

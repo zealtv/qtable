@@ -39,7 +39,7 @@ fn ramp(target: ArgumentRef, values: &[(u64, f64, f32)]) -> Lane {
     })
 }
 
-/// The clip the lane-overview captures show: an event lane, then envelopes over Target
+/// The clip the lane overview captures show: an event lane, then envelopes over Target
 /// arguments of Float, Int, Toggle and Enum kinds and a unit Level, plus a second argument
 /// of a two-argument parameter with no points yet.
 /// The argument of the Level parameter the mixed project's lane `level` automates.
@@ -729,6 +729,163 @@ fn unlinked_overview_offsets_launch_and_wraps_by_clip_start_with_intro() {
     assert_eq!(samples.last().unwrap().0, 4800.0);
     // The first wrap is 1200 ticks after launch, on the clip's content axis.
     assert!(samples.iter().any(|(t, _)| *t == 2160.0));
+}
+
+/// The overview mapping as `lane_model/region.rs` computed it before the engine's one mapping
+/// replaced it, frozen here: the whole of `overview_samples`, and `overview_time`.
+mod frozen_overview {
+    use super::*;
+
+    pub fn samples(
+        row: &EnvelopeRow,
+        start: BeatTime,
+        length: BeatTime,
+        pixels: f32,
+    ) -> Vec<(f64, f64)> {
+        let Some(region) = row.region.map(|r| r.normalised()) else {
+            return row.samples(length, length.0 as f64 / f64::from(pixels).max(1.0));
+        };
+        let end = length.0.saturating_sub(start.0) as f64;
+        let limit = if region.looping {
+            region.loop_end.0
+        } else {
+            region.end.0
+        };
+        let first = limit.saturating_sub(region.start.0) as f64;
+        let period = (region.loop_end.0 - region.loop_start.0) as f64;
+        let mut times = vec![0.0, end];
+        let step = (end / f64::from(pixels).max(1.0)).max(1.0);
+        let mut tick = step;
+        while tick < end {
+            times.push(tick);
+            tick += step;
+        }
+        let mut boundaries = vec![first];
+        for point in &row.points {
+            let t = point.time.0;
+            if t >= region.start.0 && t <= limit {
+                boundaries.push((t - region.start.0) as f64);
+            }
+        }
+        if region.looping {
+            let passes = ((end - first).max(0.0) / period)
+                .ceil()
+                .min(f64::from(pixels).max(1.0)) as usize;
+            for pass in 0..=passes {
+                let base = first + pass as f64 * period;
+                boundaries.push(base);
+                for point in &row.points {
+                    if point.time >= region.loop_start && point.time < region.loop_end {
+                        boundaries.push(base + (point.time.0 - region.loop_start.0) as f64);
+                    }
+                }
+            }
+        }
+        for t in boundaries.into_iter().filter(|t| *t >= 0.0 && *t <= end) {
+            if t > 0.0 {
+                times.push(t - 0.001);
+            }
+            times.push(t);
+        }
+        times.sort_by(f64::total_cmp);
+        times.dedup();
+        let envelope = qtable_engine::model::AutomationEnvelope {
+            region: None,
+            target: row.target.clone(),
+            points: row.points.clone(),
+        };
+        let axis = if row.axis == Axis::Stepped {
+            Axis::Continuous
+        } else {
+            row.axis
+        };
+        times
+            .into_iter()
+            .filter_map(|elapsed| {
+                let content = if elapsed < first {
+                    region.start.0 as f64 + elapsed
+                } else if region.looping {
+                    region.loop_start.0 as f64 + (elapsed - first) % period
+                } else {
+                    region.end.0 as f64
+                };
+                envelope
+                    .value_at(content, axis)
+                    .map(|value| (start.0 as f64 + elapsed, value))
+            })
+            .collect()
+    }
+
+    pub fn time(row: &EnvelopeRow, start: BeatTime, position: BeatTime) -> BeatTime {
+        let Some(region) = row.region.map(|r| r.normalised()) else {
+            return position;
+        };
+        let limit = if region.looping {
+            region.loop_end
+        } else {
+            region.end
+        };
+        let elapsed = if position >= region.start {
+            position.0.min(limit.0) - region.start.0
+        } else if region.looping && position >= region.loop_start {
+            limit.0 - region.start.0 + (position.0 - region.loop_start.0)
+        } else {
+            0
+        };
+        BeatTime(start.0 + elapsed)
+    }
+}
+
+#[test]
+fn the_overview_draws_exactly_what_its_own_arithmetic_drew_before_the_shared_mapping() {
+    use qtable_engine::model::region::Region;
+    let project = mixed_project();
+    let model = LaneModel::build(&project, TrackId(1), project.clip(TrackId(1), 0).unwrap());
+    let base = envelope(&model, 1).clone();
+    assert!(!base.points.is_empty());
+    // Intros, Start inside or beyond the brace, a brace past End, Loop on and off.
+    let mut seed = 5_u64;
+    let mut next = |n: u64| {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (seed >> 33) % n
+    };
+    for case in 0..300 {
+        let loop_start = next(1200);
+        let loop_end = loop_start + 1 + next(1600);
+        let start = match next(4) {
+            0 => loop_start,
+            1 => next(loop_start + 1),
+            2 => loop_start + next(loop_end - loop_start),
+            _ => loop_end + next(2000),
+        };
+        let mut row = base.clone();
+        row.region = Some(Region {
+            start: BeatTime(start),
+            end: BeatTime(start + 1 + next(3000)),
+            loop_start: BeatTime(loop_start),
+            loop_end: BeatTime(loop_end),
+            looping: next(2) == 0,
+        });
+        let launch = BeatTime(next(2000));
+        let length = BeatTime(launch.0 + 1 + next(8000));
+        let pixels = [96.0, 384.0, 1024.0][next(3) as usize];
+        assert_eq!(
+            row.overview_samples(launch, length, pixels),
+            frozen_overview::samples(&row, launch, length, pixels),
+            "case {case} {:?}",
+            row.region
+        );
+        for position in [0, start, loop_start, loop_end, next(6000), next(6000)] {
+            assert_eq!(
+                row.overview_time(launch, BeatTime(position)),
+                frozen_overview::time(&row, launch, BeatTime(position)),
+                "case {case} {:?} position {position}",
+                row.region
+            );
+        }
+    }
 }
 
 /// A multi-device track with used, declared-empty and entirely unstored event rows.

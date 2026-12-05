@@ -33,6 +33,7 @@ pub(crate) fn is_open(app: &App) -> bool {
                 | Overlay::SectionsMenu
                 | Overlay::Chooser(_)
                 | Overlay::MeterPopup(_)
+                | Overlay::MonitorMessage(_)
         )
     )
 }
@@ -44,6 +45,12 @@ fn rows(app: &App) -> Option<Rows> {
         // A popup of readings: no row to reach, but it still holds the keyboard until Escape.
         Some(Overlay::MeterPopup(_)) => Some(Rows {
             presses: Vec::new(),
+            current: None,
+        }),
+        Some(Overlay::MonitorMessage(_)) => Some(Rows {
+            presses: vec![Message::Device(crate::device_chain::Action::Monitor(
+                crate::device_chain::monitor_face::Action::CopyInspection,
+            ))],
             current: None,
         }),
         Some(Overlay::Chooser(open)) => {

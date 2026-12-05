@@ -361,7 +361,12 @@ fn first_state(tree: &Tree) -> Option<&State> {
 
 fn pixels_of(image: &[u8], color: Color) -> usize {
     let rgba = color.into_rgba8();
-    image.chunks_exact(4).filter(|pixel| *pixel == rgba).count()
+    image
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|pixel| **pixel == rgba)
+        .count()
 }
 
 #[test]
@@ -405,7 +410,9 @@ fn chrome_selection_has_no_caret_until_typing_then_caret_fades_between_theme_col
     assert_eq!(first_state(&h.tree).unwrap().mode, Mode::Selected);
     assert!(
         selected
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .all(|p| p[0] == p[1] && p[1] == p[2]),
         "Chrome selection is a grey face, with no coloured text-selection region or focus box"
     );
