@@ -84,8 +84,8 @@ pub(crate) struct Outcome {
 }
 
 impl Outcome {
-    /// False if the engine rejected any of the drafts. (A rename that is rejected closes its
-    /// editor and keeps no draft.)
+    /// False if the engine rejected any of the drafts. (A name that is rejected closes its
+    /// editor and keeps no draft; a refused typed message stays open with its text.)
     pub(crate) fn all_committed(&self) -> bool {
         !self.rejected
     }

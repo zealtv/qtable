@@ -16,7 +16,7 @@
 //!
 //! This module names neither the scheduler nor the engine: they import the contract, never the
 //! reverse (`tests/module_boundaries.rs`).
-use crate::model::{DeviceKind, EntryKey, FieldKey, OscArgument, ParameterKey};
+use crate::model::{DeviceKind, EntryKey, FieldKey, KindParameters, OscArgument, ParameterKey};
 use std::any::Any;
 use std::time::Duration;
 
@@ -112,8 +112,11 @@ pub fn build(kind: &DeviceKind, carry: Option<Box<dyn Generator>>) -> Option<Box
 /// the kind lists, in display order. A one-argument parameter takes one index. The host resolves
 /// this once when it builds a generator, so no key is looked up per tick.
 pub fn value_slots(kind: &DeviceKind) -> Vec<(ParameterKey, FieldKey)> {
-    kind.parameters()
-        .parameters()
+    // A generating kind keeps its own parameters; a Target generates nothing.
+    let KindParameters::Own(host) = kind.parameters() else {
+        return Vec::new();
+    };
+    host.parameters()
         .into_iter()
         .flat_map(|parameter| {
             let key = parameter.key;

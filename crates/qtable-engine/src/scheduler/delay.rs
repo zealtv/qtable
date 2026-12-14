@@ -76,6 +76,7 @@ mod tests {
             .update_project(project.clone(), &clock, now)
             .unwrap();
         project.tracks.clear();
+        project.remove_unused_definitions();
         assert_eq!(
             planner.update_project(project, &clock, now).unwrap(),
             [TrackId(1)]

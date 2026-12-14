@@ -5,7 +5,7 @@
 
 use serde::de::{Error as DeError, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 /// One beat is a quarter note. 960 ticks exactly represent common straight,
@@ -88,8 +88,10 @@ mod envelope;
 pub use envelope::*;
 mod grouping;
 mod main_track;
+mod message;
 mod mixer;
 mod osc;
+pub use message::*;
 mod output_checks;
 mod output_stage;
 mod parameter;
@@ -107,7 +109,7 @@ mod topology;
 mod track_facts;
 mod track_kind;
 mod validate;
-pub use address::{PathLevel, resolve_address};
+pub use address::{EntryAddress, PathLevel, resolve_address};
 pub use ancestors::{Ancestor, Ancestors};
 pub use capabilities::{Capabilities, Region, device_refusal};
 pub use colour::LIVE_CLIP_PALETTE;
@@ -116,11 +118,12 @@ pub use main_track::Main;
 pub use mixer::{MixerState, SoloLook, Valve};
 pub use osc::*;
 pub use output_stage::{BUDGET, EVERY_FRAME_RATE_NOTICE, FRAME_RATE, OutputStage, REFRESH};
+pub(crate) use parameter::ParameterRoute;
 pub use parameter::{
-    ArgumentInfo, DeviceRef, FieldInfo, FieldRef, Mapping, MappingError, OUTPUT_LATENCY, Parameter,
-    ParameterHost, ParameterInfo, ParameterKey, ParameterKind, ParameterOutput, ParameterRef,
-    ParameterSpec, STREAM_RATE, SendMode, THRESHOLD, TRACK_DELAY, Unit, effective_value,
-    format_float, parameter_value_flow,
+    ArgumentInfo, DeviceHost, DeviceRef, FieldInfo, FieldRef, Mapping, MappingError,
+    OUTPUT_LATENCY, Parameter, ParameterHost, ParameterInfo, ParameterKey, ParameterKind,
+    ParameterOutput, ParameterRef, ParameterSpec, STREAM_RATE, SendMode, THRESHOLD, TRACK_DELAY,
+    Unit, effective_value, format_float, parameter_value_flow,
 };
 pub use path::{Path, lead_with_slash};
 pub use project::*;
@@ -135,14 +138,18 @@ pub use remote::{
 pub use shape::{Link, MIN_SHAPE_SPAN, Shape, shape_points};
 pub use simplify::{simplify_points, simplify_tolerance, thin};
 pub use target::*;
-pub use time::{BeatTime, Tempo, TimeSignature};
+pub use time::{
+    BeatTime, Meter, SCENE_SIGNATURE_DENOMINATORS, SCENE_SIGNATURE_NUMERATORS, Tempo, TimeSignature,
+};
 pub use topology::{SiblingRun, Topology};
 pub use track_facts::TrackFacts;
 pub use track_kind::TrackKind;
 mod address_validation;
-use address_validation::validate_stored_address;
+use address_validation::{refuse_braces, validate_stored_address};
 pub use address_validation::{validate_address, validate_address_part};
-pub(crate) use validate::{validate_flat_groups, validate_route};
+#[cfg(test)]
+pub(crate) use validate::StoredChecks;
+pub(crate) use validate::validate_route;
 #[cfg(test)]
 mod group_shape_tests;
 #[cfg(test)]

@@ -1,0 +1,118 @@
+{
+  "context": {
+    "http_host": "receiver.local",
+    "http_port": 9000
+  },
+  "expected": {
+    "target": {
+      "path": "",
+      "description": "Receiver geometry",
+      "parameters": [
+        {
+          "key": "position",
+          "name": "position",
+          "description": "Position in spherical coordinates\nAngles use degrees.",
+          "path": "/position",
+          "address_kind": "Absolute",
+          "source_type": "fff",
+          "origin": {
+            "full_path": "/position",
+            "form": "fff"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "Float",
+              "control": "Slider",
+              "range": [
+                0,
+                500
+              ],
+              "options": [],
+              "default": {
+                "type": "Float",
+                "value": 123.0
+              },
+              "value": 123.0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": "distance.m",
+                "extended_type": "position.spherical.r",
+                "clipmode": "both",
+                "synthetic_bounds": [],
+                "seed_source": "observed"
+              }
+            },
+            {
+              "key": "arg_2",
+              "name": "",
+              "description": "",
+              "value_type": "Float",
+              "control": "Slider",
+              "range": [
+                0,
+                360
+              ],
+              "options": [],
+              "default": {
+                "type": "Float",
+                "value": 12.0
+              },
+              "value": 12.0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": "angle.degree",
+                "extended_type": "position.spherical.t",
+                "clipmode": "none",
+                "synthetic_bounds": [],
+                "seed_source": "observed"
+              }
+            },
+            {
+              "key": "arg_3",
+              "name": "",
+              "description": "",
+              "value_type": "Float",
+              "control": "Slider",
+              "range": [
+                0,
+                360
+              ],
+              "options": [],
+              "default": {
+                "type": "Float",
+                "value": 31.0
+              },
+              "value": 31.0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": "angle.degree",
+                "extended_type": "position.spherical.p",
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "observed"
+              }
+            }
+          ],
+          "send_mode": "Continuous"
+        }
+      ],
+      "events": []
+    },
+    "skipped": [],
+    "notices": [],
+    "output": {
+      "name": "receiver.local:9000",
+      "host": "receiver.local",
+      "port": 9000,
+      "mode": "Unicast",
+      "path": ""
+    }
+  }
+}

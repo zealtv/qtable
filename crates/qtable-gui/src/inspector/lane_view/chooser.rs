@@ -98,14 +98,17 @@ pub(crate) fn faces<'a>(
     let device_text = match choice.device {
         None => "—".to_owned(),
         Some(device) => owner
-            .and_then(|t| t.host(device))
+            .and_then(|t| t.host(&project.definitions, device))
             .map(|host| host.host_name().into_owned())
             .unwrap_or_default(),
     };
     let control_text = choice
         .argument
         .as_ref()
-        .and_then(|a| owner.map(|t| crate::inspector::lane_model::argument_names(t, a).1))
+        .and_then(|a| {
+            owner
+                .map(|t| crate::inspector::lane_model::argument_names(&project.definitions, t, a).1)
+        })
         .unwrap_or_else(|| "—".into());
     let face = |name: &'static str, help: Id, (text, led): (String, FaceLed), enabled, which| {
         controls.multi_face(

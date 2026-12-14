@@ -1,0 +1,144 @@
+{
+  "context": {
+    "http_host": "receiver.local",
+    "http_port": 9000
+  },
+  "category_overrides": [
+    {
+      "full_path": "/write-state",
+      "form": "i",
+      "category": "parameter"
+    },
+    {
+      "full_path": "/command",
+      "form": "fs",
+      "category": "event"
+    }
+  ],
+  "expected": {
+    "target": {
+      "path": "",
+      "description": "",
+      "parameters": [
+        {
+          "key": "write_state",
+          "name": "write-state",
+          "description": "",
+          "path": "/write-state",
+          "address_kind": "Absolute",
+          "source_type": "i",
+          "origin": {
+            "full_path": "/write-state",
+            "form": "i"
+          },
+          "category_source": "User",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "Int",
+              "control": "Slider",
+              "range": [
+                0,
+                10
+              ],
+              "options": [],
+              "default": {
+                "type": "Int",
+                "value": 0
+              },
+              "value": 0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "synthesized"
+              }
+            }
+          ],
+          "send_mode": "Continuous"
+        }
+      ],
+      "events": [
+        {
+          "key": "command",
+          "name": "command",
+          "description": "",
+          "path": "/command",
+          "address_kind": "Absolute",
+          "source_type": "fs",
+          "origin": {
+            "full_path": "/command",
+            "form": "fs"
+          },
+          "category_source": "User",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "Float",
+              "control": "Slider",
+              "range": [
+                0,
+                1
+              ],
+              "options": [],
+              "default": {
+                "type": "Float",
+                "value": 0.5
+              },
+              "value": 0.5,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "observed"
+              }
+            },
+            {
+              "key": "arg_2",
+              "name": "",
+              "description": "",
+              "value_type": "String",
+              "control": "Text",
+              "range": null,
+              "options": [],
+              "default": {
+                "type": "String",
+                "value": "go"
+              },
+              "value": null,
+              "text": "go",
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "observed"
+              }
+            }
+          ],
+          "trigger_encoding": "Bare"
+        }
+      ]
+    },
+    "skipped": [],
+    "notices": [],
+    "output": {
+      "name": "receiver.local:9000",
+      "host": "receiver.local",
+      "port": 9000,
+      "mode": "Unicast",
+      "path": ""
+    }
+  }
+}

@@ -16,6 +16,7 @@ fn rig(positions: &[u64]) -> (Planner, InternalClock, Instant) {
         .enumerate()
         .map(|(i, &position)| {
             track.hit(
+                &mut p.definitions,
                 BeatTime(position),
                 OscAddress::Absolute(format!("/h{i}")),
                 vec![],

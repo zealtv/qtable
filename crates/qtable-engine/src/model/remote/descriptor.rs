@@ -91,7 +91,7 @@ pub fn describe_value(project: &Project, control: &ControlRef) -> Option<Control
     Some(match control {
         ControlRef::Argument(field) => argument_value(&project.field(field)?),
         ControlRef::Event { track, event } => {
-            project.track(*track)?.event_def(event)?;
+            project.event_def(*track, event)?;
             ControlValue {
                 kind: ControlKind::Bang,
                 ..ControlValue::trigger()
@@ -102,8 +102,10 @@ pub fn describe_value(project: &Project, control: &ControlRef) -> Option<Control
             event,
             field,
         } => {
-            let (_, def) = project.track(*track)?.event_def(event)?;
-            event_argument_value(def.fields.iter().find(|f| f.key == *field)?)
+            let (device, def) = project.event_def(*track, event)?;
+            let argument = def.fields.iter().find(|f| f.key == *field)?;
+            let target = device.target_view(&project.definitions)?;
+            event_argument_value(argument, target.number(&event.key, argument))
         }
         ControlRef::ClipSlot { track, scene } => {
             let row = project.scenes.iter().position(|s| s.id == *scene)?;
@@ -154,7 +156,7 @@ pub fn describe_control(project: &Project, control: &ControlRef) -> Option<Contr
     let (path, label) = match control {
         ControlRef::Argument(field) => {
             let owner = project.track(field.parameter.track)?;
-            let host = owner.host(field.parameter.device)?;
+            let host = owner.host(&project.definitions, field.parameter.device)?;
             let parameter = host.parameter(&field.parameter.key)?;
             let view = parameter.fields.iter().find(|f| *f.key == field.field)?;
             let path = format!("{} / {}", owner.name, host.host_name());
@@ -166,7 +168,7 @@ pub fn describe_control(project: &Project, control: &ControlRef) -> Option<Contr
         }
         ControlRef::Event { track, event } => {
             let owner = project.track(*track)?;
-            let (device, def) = owner.event_def(event)?;
+            let (device, def) = owner.event_def(&project.definitions, event)?;
             (
                 format!("{} / {}", owner.name, device.name),
                 def.display_name().into(),
@@ -178,7 +180,7 @@ pub fn describe_control(project: &Project, control: &ControlRef) -> Option<Contr
             field,
         } => {
             let owner = project.track(*track)?;
-            let (device, def) = owner.event_def(event)?;
+            let (device, def) = owner.event_def(&project.definitions, event)?;
             let position = def.fields.iter().position(|f| f.key == *field)?;
             let argument = &def.fields[position];
             if facts.kind == ControlKind::Enum {
@@ -288,7 +290,7 @@ fn argument_value(view: &FieldInfo<'_>) -> ControlValue {
 /// An event argument's domain, from its definition: a continuous Float or Int has the range the
 /// argument sets (`None` when it sets none), a Toggle 0–1 and an Enum its choices' indexes. A
 /// Text argument holds no numeric value.
-fn event_argument_value(field: &FieldDef) -> ControlValue {
+fn event_argument_value(field: &FieldDef, value: f64) -> ControlValue {
     let (kind, range) = match (field.control, field.value_type) {
         (Control::Toggle, _) | (_, FieldType::Bool) => (ControlKind::Toggle, Some([0.0, 1.0])),
         (Control::Enum, _) => (
@@ -304,7 +306,6 @@ fn event_argument_value(field: &FieldDef) -> ControlValue {
         range,
         access: ControlAccess::ReadWrite,
         // A field the face has not set yet holds its default, as a Bang would send it.
-        value: (kind != ControlKind::Text)
-            .then(|| field.value.unwrap_or_else(|| field.default_value())),
+        value: (kind != ControlKind::Text).then_some(value),
     }
 }

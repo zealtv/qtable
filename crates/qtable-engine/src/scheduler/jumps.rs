@@ -1,6 +1,6 @@
 //! Exact envelope discontinuities share the voice planner and its per-output clocks.
 use super::*;
-use crate::model::{ArgumentRef, AutomationEnvelope, Axis, FieldRef, Track};
+use crate::model::{ArgumentRef, AutomationEnvelope, Axis, Definitions, FieldRef, Track};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Default, PartialEq)]
@@ -37,15 +37,16 @@ impl Jumps {
             .filter_map(|lane| lane.envelope())
             .filter(|e| {
                 !e.points.is_empty()
-                    && track.argument_axis(&e.target).is_some()
+                    && track.argument_axis(&project.definitions, &e.target).is_some()
                     // A parameter with no address sends nothing, so its jumps plan no frame.
-                    && track.argument_has_address(&e.target)
+                    && track.argument_has_address(&project.definitions, &e.target)
             });
         let mut jumps = Self {
             launch: envelopes.clone().map(|e| e.target.on(track.id)).collect(),
             linked: JumpIndex::new(
                 envelopes.clone().filter(|e| e.region.is_none()),
                 track,
+                &project.definitions,
                 region,
             ),
             unlinked: Vec::new(),
@@ -57,7 +58,12 @@ impl Jumps {
                     .map_or(region.normalised(), |c| c.previous);
                 jumps.unlinked.push((
                     envelope.target.clone(),
-                    JumpIndex::new(std::iter::once(envelope), track, region),
+                    JumpIndex::new(
+                        std::iter::once(envelope),
+                        track,
+                        &project.definitions,
+                        region,
+                    ),
                 ));
             }
         }
@@ -108,12 +114,13 @@ impl JumpIndex {
     fn new<'a>(
         envelopes: impl Iterator<Item = &'a AutomationEnvelope>,
         track: &Track,
+        definitions: &Definitions,
         region: Region,
     ) -> Self {
         let mut points: BTreeMap<u64, Vec<FieldRef>> = BTreeMap::new();
         let mut wrap = Vec::new();
         for envelope in envelopes {
-            let Some(axis) = track.argument_axis(&envelope.target) else {
+            let Some(axis) = track.argument_axis(definitions, &envelope.target) else {
                 continue;
             };
             let target = envelope.target.on(track.id);
@@ -394,8 +401,8 @@ mod tests {
         } else {
             project.tracks[0].mixer.active = false;
         }
-        let track = &mut project.tracks[0];
-        let target = track.devices[0].target_mut().unwrap();
+        let device = project.tracks[0].devices[0].id;
+        let target = project.definition_of_mut(device).unwrap();
         target.parameters.push(ParameterDef {
             key: EntryKey("gate".into()),
             name: String::new(),
@@ -406,7 +413,11 @@ mod tests {
                 true,
             )],
             send_mode: SendMode::OnRelease,
+            description: String::new(),
+            source: None,
         });
+        project.seed_values();
+        let track = &mut project.tracks[0];
         track.slots[0]
             .clip
             .as_mut()
@@ -639,17 +650,20 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let slots = |project: &Project| {
-            parameter_controls::controls(project)
-                .into_iter()
+            let mut outputs = parameter_controls::controls(project)
+                .iter()
                 .map(|control| control.output)
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            outputs.dedup();
+            outputs
         };
         assert_eq!(outputs(&project), vec![TrackId(201)]);
         assert_eq!(outputs(&project), slots(&project));
-        // A disabled device has no slot, but its voice's cursors keep advancing.
+        // A device that is off keeps its slots (each send samples Device On at its beat), and
+        // its voice's cursors keep advancing.
         project.tracks[0].devices[0].active = false;
         assert_eq!(outputs(&project), vec![TrackId(201)]);
-        assert!(slots(&project).is_empty());
+        assert_eq!(outputs(&project), slots(&project));
         project.tracks[0].devices[0].active = true;
         // So does a muted source: its valve closes slots, not the jump timeline.
         project.tracks[0].mixer.active = false;

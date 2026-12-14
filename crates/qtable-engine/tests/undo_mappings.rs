@@ -34,6 +34,8 @@ fn engine() -> Engine {
             id: SceneId(1),
             name: "Scene".into(),
             follow_actions: Default::default(),
+            tempo: None,
+            time_signature: None,
         }],
         ..Project::default()
     })
@@ -449,8 +451,9 @@ fn deleting_a_group_with_a_mapped_track_then_undoing_brings_every_mapping_back()
 
 fn device_engine() -> Engine {
     let mut track = Track::new(TrackId(1), "T1", 2).with_probe();
-    let device = track.first_target_mut_or_insert(|| DeviceId(1));
-    let target = device.target_mut().unwrap();
+    let mut definitions = Definitions::default();
+    let device = track.first_target_mut_or_insert(&mut definitions, || DeviceId(1));
+    let target = device.into_definition();
     target.parameters.push(ParameterDef {
         key: EntryKey("p".into()),
         name: String::new(),
@@ -461,6 +464,8 @@ fn device_engine() -> Engine {
             true,
         )],
         send_mode: SendMode::Continuous,
+        description: String::new(),
+        source: None,
     });
     let second = Track::new(TrackId(2), "T2", 2).with_probe();
     let scenes = (1..=2)
@@ -468,14 +473,18 @@ fn device_engine() -> Engine {
             id: SceneId(n),
             name: format!("S{n}"),
             follow_actions: Default::default(),
+            tempo: None,
+            time_signature: None,
         })
         .collect();
-    Engine::new(Project {
+    let mut project = Project {
         tracks: vec![track, second],
         scenes,
+        definitions,
         ..Project::default()
-    })
-    .unwrap()
+    };
+    project.seed_values();
+    Engine::new(project).unwrap()
 }
 
 #[test]

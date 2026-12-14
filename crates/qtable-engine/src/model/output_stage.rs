@@ -143,7 +143,7 @@ impl Project {
             .iter()
             .chain(&self.outputs)
             .chain([&self.main])
-            .flat_map(Track::parameters)
+            .flat_map(|track| track.parameters(&self.definitions))
             .any(|target| {
                 let Some(rate) = self.parameter(&target).and_then(|p| p.output.stream_rate())
                 else {
@@ -306,9 +306,11 @@ mod tests {
         let mut other_mode = streaming(50.0);
         other_mode.main.probe_mut().level_output.send_mode = SendMode::Continuous;
         assert_eq!(other_mode.every_frame_rate_notice(), None);
-        let mut disabled = streaming(50.0);
-        disabled.main.set_probe_on(false);
-        assert_eq!(disabled.every_frame_rate_notice(), None);
+        // Device On no longer takes a parameter out: an envelope may switch the device back on
+        // during playback, and its stream then follows the frame rate as any other's.
+        let mut off = streaming(50.0);
+        off.main.set_probe_on(false);
+        assert_eq!(off.every_frame_rate_notice(), Some(EVERY_FRAME_RATE_NOTICE));
     }
 
     #[test]

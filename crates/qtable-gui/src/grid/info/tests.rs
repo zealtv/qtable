@@ -29,6 +29,8 @@ fn project() -> Project {
                 id: SceneId(id),
                 name: "Scene".into(),
                 follow_actions: Default::default(),
+                tempo: None,
+                time_signature: None,
             })
             .collect(),
         ..Project::default()
@@ -102,6 +104,7 @@ fn main_canvas_routes_scene_launch_labels_and_stop_all() {
     let project = project();
     let mut master = Master {
         header_h: crate::grid::HEADER_H,
+        shown: Default::default(),
         status_row: false,
         main: &project.main,
         clip: None,
@@ -112,6 +115,7 @@ fn main_canvas_routes_scene_launch_labels_and_stop_all() {
         cell: None,
         last_triggered_scene: None,
         queued_follow_scene: None,
+        scene_follow: None,
         follow_enabled: true,
         blink_on: false,
         revision: 0,

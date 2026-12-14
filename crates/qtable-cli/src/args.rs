@@ -7,6 +7,9 @@ qtable: a headless OSC sequencer that plays a project made in the qtable GUI
 Usage:
   qtable play <project.ron>   Load a project and drive it with commands typed on standard
                               input (type help once it runs)
+  qtable import <project.ron> <url> --track <track>[=<path>] [options]
+                              Add a receiver's OSCQuery namespace to a project and save it
+                              (qtable import --help lists the options)
   qtable --version, -V        Print the version
   qtable --help, -h           Print this help
 
@@ -19,6 +22,8 @@ pub(super) enum Invocation {
     Version,
     Help,
     Play(PathBuf),
+    /// The words after `import`.
+    Import(Vec<String>),
     Usage,
 }
 
@@ -29,6 +34,7 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = String>) -> Invocation {
         [one] if flag(one, "-V", "--version") => Invocation::Version,
         [one] if flag(one, "-h", "--help") => Invocation::Help,
         [play, one] if play == "play" && flag(one, "-h", "--help") => Invocation::Help,
+        [import, rest @ ..] if import == "import" => Invocation::Import(rest.to_vec()),
         [play, path] if play == "play" && !path.starts_with('-') => {
             Invocation::Play(PathBuf::from(path))
         }

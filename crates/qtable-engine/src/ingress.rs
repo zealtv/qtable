@@ -84,3 +84,41 @@ impl ValueEdit {
         Self { project, fields }
     }
 }
+
+/// A structural snapshot whose stored invariants were checked by the command layer.
+///
+/// Scheduler clients can still submit raw `UpdateProject` snapshots; those are validated
+/// on the scheduler. Only the engine can mark an already checked edit for the fast path.
+/// ```compile_fail
+/// use qtable_engine::{engine::ValidatedProject, model::Project};
+/// let edit = ValidatedProject::from_edit(Project::default());
+/// ```
+/// ```compile_fail
+/// use qtable_engine::{engine::ValidatedProject, model::Project};
+/// let edit = ValidatedProject { project: Project::default() };
+/// ```
+#[derive(Clone, Debug)]
+pub struct ValidatedProject {
+    project: Project,
+}
+
+impl ValidatedProject {
+    /// Call only after the complete candidate was checked: by `edit::apply`, or for an undo or redo
+    /// by `validate_stored_since` against the set it replaces.
+    pub(crate) fn from_edit(project: Project) -> Self {
+        Self { project }
+    }
+
+    pub(crate) fn validate(project: Project) -> Result<Self, crate::model::ModelError> {
+        project.validate_stored()?;
+        Ok(Self { project })
+    }
+
+    pub(crate) fn project(&self) -> &Project {
+        &self.project
+    }
+
+    pub(crate) fn into_project(self) -> Project {
+        self.project
+    }
+}

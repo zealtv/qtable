@@ -112,3 +112,36 @@ fn the_window_icon_decodes_and_shows_the_artwork() {
         "the artwork is opaque somewhere"
     );
 }
+
+#[test]
+fn a_typed_slash_reaches_the_grid_whatever_key_makes_it() {
+    use iced::keyboard::{Event as KeyEvent, Key, Location, Modifiers, key};
+    let press = |unmodified: &str, modifiers| {
+        iced::Event::Keyboard(KeyEvent::KeyPressed {
+            key: Key::Character(unmodified.into()),
+            modified_key: Key::Character("/".into()),
+            physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+            location: Location::Standard,
+            modifiers,
+            text: Some("/".into()),
+            repeat: false,
+        })
+    };
+    let ignored = iced::event::Status::Ignored;
+    for (unmodified, modifiers) in [("/", Modifiers::NONE), ("7", Modifiers::SHIFT)] {
+        assert!(
+            matches!(
+                super::window_event(press(unmodified, modifiers), ignored),
+                Some(crate::messages::Message::ClipShortcut(
+                    crate::clip_shortcuts::Shortcut::TypeMessage
+                ))
+            ),
+            "{unmodified} with {modifiers:?}"
+        );
+    }
+    // A field that took the key keeps it: the window sees an ordinary key press.
+    assert!(matches!(
+        super::window_event(press("/", Modifiers::NONE), iced::event::Status::Captured),
+        Some(crate::messages::Message::KeyPressed { ignored: false, .. })
+    ));
+}

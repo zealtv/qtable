@@ -61,8 +61,10 @@ fn overlay_reuses_idle_geometry_but_changes_for_blinks_progress_and_selection() 
     let cache = LayoutCache::default();
     let mut grid = Grid {
         drag: Default::default(),
+        pointer: Default::default(),
         drag_viewport: Default::default(),
         drag_h: 400.,
+        shown: Default::default(),
         status_row: false,
         tracks: &project.tracks,
         scenes: &[],
@@ -82,6 +84,7 @@ fn overlay_reuses_idle_geometry_but_changes_for_blinks_progress_and_selection() 
         layout: cache.get(&project, 0),
         shift_down: false,
         selected: None,
+        selected_clips: Vec::new(),
         selected_scene: None,
         owner: None,
         cell: None,
@@ -216,6 +219,7 @@ fn scene_follow_pulse_changes_icon_and_cache_only_while_queued() {
     let main_track = qtable_engine::model::Track::new_main(qtable_engine::model::TrackId(0));
     let mut master = Master {
         header_h: crate::grid::HEADER_H,
+        shown: Default::default(),
         status_row: false,
         main: &main_track,
         clip: None,
@@ -226,6 +230,7 @@ fn scene_follow_pulse_changes_icon_and_cache_only_while_queued() {
         cell: None,
         last_triggered_scene: Some(source),
         queued_follow_scene: None,
+        scene_follow: None,
         follow_enabled: true,
         blink_on: false,
         revision: 0,
@@ -270,4 +275,144 @@ fn scene_selection_members_invalidate_the_main_cache_without_a_project_edit() {
         qtable_engine::model::SceneId(2),
     ];
     assert_ne!(single, super::MasterKey::new(&master));
+}
+
+/// Three scenes, the second with its follow action pending `progress` of the way through.
+fn scenes() -> Vec<qtable_engine::model::Scene> {
+    let mut project = qtable_engine::model::Project::default();
+    while project.scenes.len() < 3 {
+        let id = qtable_engine::model::SceneId(project.scenes.len() as u64 + 1);
+        project.scenes.push(qtable_engine::model::Scene {
+            id,
+            name: String::new(),
+            follow_actions: Default::default(),
+            tempo: None,
+            time_signature: None,
+        });
+    }
+    project.scenes.truncate(3);
+    project.scenes
+}
+
+#[test]
+fn scene_follow_bar_runs_along_the_cell_bottom_in_the_fill_ink() {
+    use crate::control::{LIVE_DARK, theme::DARK_INK};
+    use crate::grid::{CELL_H, GAP, HEADER_H, MASTER_W};
+    let main = qtable_engine::model::Track::new_main(qtable_engine::model::TrackId(0));
+    let scenes = scenes();
+    let scene = scenes[1].id;
+    let mut master = crate::grid::test_support::master(&main, &scenes);
+    assert_eq!(draw::SceneBar::of(&master), None);
+    master.scene_follow = Some((scene, 0.5));
+    let bar = draw::SceneBar::of(&master).unwrap();
+    let width = ((MASTER_W - GAP) * 0.5).floor();
+    assert_eq!((bar.row, bar.width), (1, width as u32));
+    // The slot bar's geometry: the cell's bottom 2 px, from its left edge.
+    let cell_y = HEADER_H + CELL_H + GAP;
+    assert_eq!(
+        draw::progress_rect(bar.cell(&master), bar.width as f32 / (MASTER_W - GAP)),
+        iced::Rectangle::new(
+            iced::Point::new(0.0, cell_y + CELL_H - 2.0),
+            iced::Size::new(width, 2.0)
+        )
+    );
+    assert_eq!(bar.ink, LIVE_DARK.clip_text_light);
+    // A selected scene's light fill takes the dark ink, as its text does.
+    let selected = [scene];
+    master.selected_scenes = &selected;
+    assert_eq!(
+        draw::scene_fill(&master, 1, scene),
+        LIVE_DARK.selection_background
+    );
+    assert_eq!(draw::SceneBar::of(&master).unwrap().ink, DARK_INK);
+    master.scene_follow = Some((scene, 1.5));
+    assert_eq!(
+        draw::SceneBar::of(&master).unwrap().width,
+        (MASTER_W - GAP) as u32
+    );
+    // Main's status row draws no bar.
+    master.status_row = true;
+    assert_eq!(draw::SceneBar::of(&master), None);
+}
+
+#[test]
+fn scene_follow_bar_redraws_the_overlay_once_a_pixel_and_never_the_text_layer() {
+    let main = qtable_engine::model::Track::new_main(qtable_engine::model::TrackId(0));
+    let scenes = scenes();
+    let mut master = crate::grid::test_support::master(&main, &scenes);
+    let state = super::MasterState::default();
+    let invalidate =
+        |master: &crate::grid::Master<'_>| state.invalidate(master, draw::SceneBar::of(master));
+    assert_eq!(invalidate(&master), (true, true));
+    assert_eq!(invalidate(&master), (false, false));
+    let px = 1.0 / (crate::grid::MASTER_W - crate::grid::GAP);
+    master.scene_follow = Some((scenes[1].id, 0.0));
+    assert_eq!(invalidate(&master), (false, true));
+    // Less than a pixel on: nothing redraws.
+    master.scene_follow = Some((scenes[1].id, px * 0.5));
+    assert_eq!(invalidate(&master), (false, false));
+    for step in 1..4 {
+        master.scene_follow = Some((scenes[1].id, px * step as f32 + px * 0.1));
+        assert_eq!(invalidate(&master), (false, true), "pixel {step}");
+    }
+    master.scene_follow = None;
+    assert_eq!(invalidate(&master), (false, true));
+    assert_eq!(invalidate(&master), (false, false));
+}
+
+/// A region `w` by `h` with its whole height for the slot rows and its whole width for the tracks.
+fn shown(w: u16, h: u16) -> crate::grid::Shown {
+    let size = iced::Size::new(f32::from(w), f32::from(h));
+    crate::grid::Shown::new(size, size.height, size.width, crate::grid::HEADER_H)
+}
+
+/// iced's wgpu renderer clips a cached layer's text to the area visible when it uploads it, and
+/// uploads again only when the drawing or its position changes. Growing the grid's region (a
+/// taller window, a shorter Detail View) must therefore redraw the cached layers, or the rows it
+/// exposes show their clips without names; a steady size keeps the cache.
+#[test]
+fn a_resized_grid_region_redraws_the_cached_text_layers() {
+    let mut project = Project::default();
+    project.tracks.push(Track::new(TrackId(1), "Track", 2));
+    let mut grid = crate::grid::test_support::grid(&project);
+    let state = super::GridState::default();
+    grid.shown = shown(1400, 600);
+    assert!(state.invalidate_base(&grid), "the first frame draws");
+    assert!(
+        !state.invalidate_base(&grid),
+        "an unchanged frame reuses the layer"
+    );
+    grid.shown = shown(1400, 1000);
+    assert!(state.invalidate_base(&grid), "a taller region redraws");
+    assert!(!state.invalidate_base(&grid));
+    grid.shown = shown(1800, 1000);
+    assert!(state.invalidate_base(&grid), "a wider region redraws");
+    assert!(!state.invalidate_base(&grid));
+    // The same region with taller slot rows: a strip row unchecked, or Map Mode left.
+    grid.shown = crate::grid::Shown::new(
+        iced::Size::new(1800.0, 1000.0),
+        1100.0,
+        1800.0,
+        crate::grid::HEADER_H,
+    );
+    assert!(state.invalidate_base(&grid), "taller slot rows redraw");
+    let overlay = OverlayKey::new(&grid);
+    grid.shown = shown(1800, 1200);
+    assert_ne!(overlay, OverlayKey::new(&grid), "the overlay follows too");
+
+    let master_state = super::MasterState::default();
+    let mut master = crate::grid::test_support::master(&project.main, &project.scenes);
+    master.shown = shown(1400, 600);
+    let invalidate = |master: &crate::grid::Master<'_>| {
+        master_state.invalidate(master, draw::SceneBar::of(master))
+    };
+    assert_eq!(invalidate(&master), (true, true));
+    assert_eq!(invalidate(&master), (false, false));
+    master.shown = shown(1400, 1000);
+    assert_eq!(
+        invalidate(&master),
+        (true, true),
+        "Main's scene names redraw"
+    );
+    assert_eq!(invalidate(&master), (false, false));
 }

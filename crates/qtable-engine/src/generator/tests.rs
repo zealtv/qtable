@@ -1,7 +1,7 @@
 use super::*;
 use crate::model::{
-    DeviceId, MonitorDevice, PULSE_BEAT_OUTPUT, PULSE_LEVEL_OUTPUT, PulseDevice, TargetDevice,
-    TrackId,
+    DefinitionId, DeviceId, MonitorDevice, PULSE_BEAT_OUTPUT, PULSE_LEVEL_OUTPUT, PulseDevice,
+    TargetDevice, TrackId,
 };
 use driver::{Driver, Timeline};
 use std::time::Instant;
@@ -177,7 +177,13 @@ fn periods_are_clamped_to_sixty_hertz_and_one_second() {
 
 #[test]
 fn only_generating_kinds_build_a_generator() {
-    assert!(build(&DeviceKind::Target(TargetDevice::default()), None).is_none());
+    assert!(
+        build(
+            &DeviceKind::Target(TargetDevice::new(DefinitionId(1))),
+            None
+        )
+        .is_none()
+    );
     assert!(build(&DeviceKind::Monitor(MonitorDevice::default()), None).is_none());
     assert!(build(&DeviceKind::Pulse(PulseDevice::default()), None).is_some());
 }
@@ -261,4 +267,46 @@ fn a_timeline_applies_changes_at_or_before_the_instant_in_order() {
     assert_eq!(read(ms(9)), [1.0, 2.0]);
     assert_eq!(read(ms(10)), [1.0, 3.0]);
     assert_eq!(read(ms(20)), [6.0, 3.0]);
+}
+
+/// Device On leads every device's parameters in the device host (decided 2026-12-11, generators
+/// included), but a generator reads its own parameters by position from its kind's own list, so
+/// it never shifts their value slots: Pulse's slot 0 is Level, and Particles' slots are its own
+/// parameters' arguments, none of them Device On.
+#[test]
+fn device_on_leading_the_device_host_shifts_no_value_slot() {
+    use crate::model::{
+        DEVICE_ON, Definitions, Device, DeviceHost, DeviceKind, FieldKey, ParameterKey,
+    };
+    let pulse = Device::new(DeviceId(1), DeviceKind::Pulse(PulseDevice::default()));
+    let particles = Device::new(DeviceId(2), DeviceKind::Particles(Box::default()));
+    let definitions = Definitions::default();
+    for device in [&pulse, &particles] {
+        let host = DeviceHost::new(device, &definitions).parameters();
+        assert_eq!(host[0].key.0, DEVICE_ON, "{}", device.name);
+        let KindParameters::Own(own) = device.kind.parameters() else {
+            panic!("a generator keeps its own parameters");
+        };
+        let own: Vec<_> = own
+            .parameters()
+            .into_iter()
+            .flat_map(|p| {
+                let key = p.key;
+                p.fields
+                    .into_iter()
+                    .map(move |f| (key.clone(), f.key.into_owned()))
+            })
+            .collect();
+        let slots = value_slots(&device.kind);
+        assert_eq!(slots, own, "{}", device.name);
+        assert!(
+            slots.iter().all(|(key, _)| key.0 != DEVICE_ON),
+            "{}",
+            device.name
+        );
+    }
+    assert_eq!(
+        value_slots(&pulse.kind),
+        [(ParameterKey("level".into()), FieldKey("value".into()))]
+    );
 }

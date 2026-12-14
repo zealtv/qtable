@@ -1,4 +1,4 @@
-use qtable_engine::edit::{self, ProjectEdit, TargetEdit};
+use qtable_engine::edit::{self, DefinitionEdit, ProjectEdit, TargetEdit};
 use qtable_engine::engine::{Command, Engine};
 use qtable_engine::model::*;
 use qtable_test_support::TestReceiver;
@@ -11,11 +11,15 @@ fn relative(text: &str) -> OscAddress {
 fn key(text: &str) -> EntryKey {
     EntryKey(text.into())
 }
-fn change(p: &mut Project, device: DeviceId, edit: TargetEdit) {
+fn change(p: &mut Project, device: DeviceId, edit: DefinitionEdit) {
+    let edit = ProjectEdit::edit_definition_of(p, device, edit).unwrap();
+    edit::apply(p, edit).unwrap();
+}
+fn instance(p: &mut Project, device: DeviceId, edit: TargetEdit) {
     edit::apply(p, ProjectEdit::EditTarget { device, edit }).unwrap();
 }
-fn target(p: &Project, id: DeviceId) -> &TargetDevice {
-    p.device(id).unwrap().1.target().unwrap()
+fn target(p: &Project, id: DeviceId) -> TargetView<'_> {
+    p.target_view(id).unwrap()
 }
 fn fixture() -> (Project, DeviceId) {
     let mut p = qtable_engine::file::load(concat!(
@@ -27,7 +31,7 @@ fn fixture() -> (Project, DeviceId) {
     change(
         &mut p,
         device,
-        TargetEdit::AddParameter {
+        DefinitionEdit::AddParameter {
             path: relative("/level"),
             name: "Level".into(),
         },
@@ -45,11 +49,11 @@ fn parameter_ref(p: &Project, device: DeviceId) -> ParameterRef {
 #[test]
 fn entries_have_frozen_keys_and_paths_are_normalized() {
     let (mut p, device) = fixture();
-    change(&mut p, device, TargetEdit::SetPath("layer".into()));
+    instance(&mut p, device, TargetEdit::SetPath("layer".into()));
     change(
         &mut p,
         device,
-        TargetEdit::AddEvent {
+        DefinitionEdit::AddEvent {
             path: relative("cue"),
             name: String::new(),
         },
@@ -57,7 +61,7 @@ fn entries_have_frozen_keys_and_paths_are_normalized() {
     change(
         &mut p,
         device,
-        TargetEdit::AddEvent {
+        DefinitionEdit::AddEvent {
             path: relative("cue"),
             name: "Second".into(),
         },
@@ -65,7 +69,7 @@ fn entries_have_frozen_keys_and_paths_are_normalized() {
     change(
         &mut p,
         device,
-        TargetEdit::SetName {
+        DefinitionEdit::SetName {
             key: key("cue"),
             name: "Cue".into(),
         },
@@ -73,7 +77,7 @@ fn entries_have_frozen_keys_and_paths_are_normalized() {
     change(
         &mut p,
         device,
-        TargetEdit::SetEntryPath {
+        DefinitionEdit::SetEntryPath {
             key: key("cue"),
             path: OscAddress::Absolute("show/cue".into()),
         },
@@ -81,7 +85,7 @@ fn entries_have_frozen_keys_and_paths_are_normalized() {
     change(
         &mut p,
         device,
-        TargetEdit::SetName {
+        DefinitionEdit::SetName {
             key: key("level"),
             name: "Opacity".into(),
         },
@@ -89,17 +93,17 @@ fn entries_have_frozen_keys_and_paths_are_normalized() {
     change(
         &mut p,
         device,
-        TargetEdit::SetEntryPath {
+        DefinitionEdit::SetEntryPath {
             key: key("level"),
             path: relative("opacity"),
         },
     );
     let t = target(&p, device);
-    assert_eq!(t.path.as_str(), "/layer");
-    let cue = t.events.iter().find(|e| e.key == key("cue")).unwrap();
+    assert_eq!(t.path().as_str(), "/layer");
+    let cue = t.events().iter().find(|e| e.key == key("cue")).unwrap();
     assert_eq!(cue.path, OscAddress::Absolute("/show/cue".into()));
     assert_eq!(cue.name, "Cue");
-    assert!(t.events.iter().any(|e| e.key == key("cue-2")));
+    assert!(t.events().iter().any(|e| e.key == key("cue-2")));
     let r = parameter_ref(&p, device);
     let view = p.parameter(&r).unwrap();
     assert_eq!(view.fields[0].spec.name, "Opacity");
@@ -118,18 +122,21 @@ fn entries_have_frozen_keys_and_paths_are_normalized() {
         .filter_map(|s| s.clip.as_ref())
         .flat_map(|c| c.events.iter().map(|e| e.definition.clone()))
         .collect();
-    let event_key = original_refs[0].key.clone();
+    let event_key = original_refs[0].event().unwrap().key.clone();
     change(
         &mut p,
         device,
-        TargetEdit::SetEntryPath {
+        DefinitionEdit::SetEntryPath {
             key: event_key.clone(),
             path: relative("changed"),
         },
     );
-    for r in original_refs.iter().filter(|r| r.key == event_key) {
+    for r in original_refs
+        .iter()
+        .filter(|r| r.event().unwrap().key == event_key)
+    {
         assert_eq!(
-            p.event_path(TrackId(1), r),
+            p.event_path(TrackId(1), r.event().unwrap()),
             Some(relative("/layer/changed"))
         );
     }
@@ -152,7 +159,7 @@ fn signature_edits_conform_every_clip_and_remove_the_requested_position() {
         .clone();
     let before_other = p.track(TrackId(2)).unwrap().clone();
     let signature = track
-        .event_def(&reference)
+        .event_def(&p.definitions, reference.event().unwrap())
         .unwrap()
         .1
         .signature()
@@ -160,16 +167,16 @@ fn signature_edits_conform_every_clip_and_remove_the_requested_position() {
     change(
         &mut p,
         device,
-        TargetEdit::AddField {
-            entry: reference.key.clone(),
+        DefinitionEdit::AddField {
+            entry: reference.event().unwrap().key.clone(),
             value_type: FieldType::String,
         },
     );
     change(
         &mut p,
         device,
-        TargetEdit::SetFieldName {
-            entry: reference.key.clone(),
+        DefinitionEdit::SetFieldName {
+            entry: reference.event().unwrap().key.clone(),
             field: qtable_engine::model::FieldKey(format!("f{}", signature.len() + 1)),
             name: "label".into(),
         },
@@ -177,8 +184,8 @@ fn signature_edits_conform_every_clip_and_remove_the_requested_position() {
     change(
         &mut p,
         device,
-        TargetEdit::SetFieldType {
-            entry: reference.key.clone(),
+        DefinitionEdit::SetFieldType {
+            entry: reference.event().unwrap().key.clone(),
             field: qtable_engine::model::FieldKey("f1".into()),
             value_type: FieldType::String,
         },
@@ -203,8 +210,8 @@ fn signature_edits_conform_every_clip_and_remove_the_requested_position() {
     change(
         &mut p,
         device,
-        TargetEdit::RemoveField {
-            entry: reference.key.clone(),
+        DefinitionEdit::RemoveField {
+            entry: reference.event().unwrap().key.clone(),
             field: qtable_engine::model::FieldKey("f1".into()),
         },
     );
@@ -232,13 +239,13 @@ fn signature_edits_conform_every_clip_and_remove_the_requested_position() {
 #[test]
 fn removing_entries_removes_declared_and_derived_lanes_and_hits_only_on_the_owner() {
     let (mut p, device) = fixture();
-    let event_key = target(&p, device).events[0].key.clone();
+    let event_key = target(&p, device).events()[0].key.clone();
     let other = p.track(TrackId(2)).unwrap().clone();
     let slots = p.track(TrackId(1)).unwrap().slots.len();
     change(
         &mut p,
         device,
-        TargetEdit::RemoveEntries {
+        DefinitionEdit::RemoveEntries {
             keys: vec![event_key.clone(), key("level")],
         },
     );
@@ -257,7 +264,8 @@ fn removing_entries_removes_declared_and_derived_lanes_and_hits_only_on_the_owne
         assert!(
             !c.events
                 .iter()
-                .any(|e| e.definition.device == device && e.definition.key == event_key)
+                .any(|e| e.definition.event().unwrap().device == device
+                    && e.definition.event().unwrap().key == event_key)
         );
     }
     assert_eq!(p.track(TrackId(1)).unwrap().slots.len(), slots);
@@ -272,7 +280,7 @@ fn parameter_type_range_value_mode_and_threshold_share_the_parameter_api() {
     change(
         &mut p,
         device,
-        TargetEdit::SetFieldRange {
+        DefinitionEdit::SetFieldRange {
             field: qtable_engine::model::FieldKey("f1".into()),
             entry: key("level"),
             range: Some([-1.2, 3.2]),
@@ -281,7 +289,7 @@ fn parameter_type_range_value_mode_and_threshold_share_the_parameter_api() {
     change(
         &mut p,
         device,
-        TargetEdit::SetFieldDefault {
+        DefinitionEdit::SetFieldDefault {
             entry: key("level"),
             field: FieldKey("f1".into()),
             default: OscArgument::Float(3.2),
@@ -291,19 +299,19 @@ fn parameter_type_range_value_mode_and_threshold_share_the_parameter_api() {
     change(
         &mut p,
         device,
-        TargetEdit::SetFieldType {
+        DefinitionEdit::SetFieldType {
             field: qtable_engine::model::FieldKey("f1".into()),
             entry: key("level"),
             value_type: FieldType::Int,
         },
     );
-    let def = &target(&p, device).parameters[0];
+    let def = &target(&p, device).parameters()[0];
     assert_eq!(
         (
             def.fields[0].spec().min,
             def.fields[0].spec().max,
             def.fields[0].default_value(),
-            def.fields[0].value.unwrap()
+            target(&p, device).number(&key("level"), &def.fields[0])
         ),
         (-2.0, 4.0, 3.0, 3.0)
     );
@@ -312,26 +320,26 @@ fn parameter_type_range_value_mode_and_threshold_share_the_parameter_api() {
     change(
         &mut p,
         device,
-        TargetEdit::SetFieldType {
+        DefinitionEdit::SetFieldType {
             field: qtable_engine::model::FieldKey("f1".into()),
             entry: key("level"),
             value_type: FieldType::Bool,
         },
     );
-    let def = &target(&p, device).parameters[0];
+    let def = &target(&p, device).parameters()[0];
     assert_eq!(
         (
             def.fields[0].spec().min,
             def.fields[0].spec().max,
             def.fields[0].default_value(),
-            def.fields[0].value.unwrap()
+            target(&p, device).number(&key("level"), &def.fields[0])
         ),
         (0.0, 1.0, 1.0, 1.0)
     );
     change(
         &mut p,
         device,
-        TargetEdit::SetFieldType {
+        DefinitionEdit::SetFieldType {
             field: qtable_engine::model::FieldKey("f1".into()),
             entry: key("level"),
             value_type: FieldType::Float,
@@ -340,7 +348,7 @@ fn parameter_type_range_value_mode_and_threshold_share_the_parameter_api() {
     change(
         &mut p,
         device,
-        TargetEdit::SetFieldControl {
+        DefinitionEdit::SetFieldControl {
             entry: key("level"),
             field: FieldKey("f1".into()),
             control: Control::Slider,
@@ -349,7 +357,7 @@ fn parameter_type_range_value_mode_and_threshold_share_the_parameter_api() {
     change(
         &mut p,
         device,
-        TargetEdit::SetFieldDefault {
+        DefinitionEdit::SetFieldDefault {
             entry: key("level"),
             field: FieldKey("f1".into()),
             default: OscArgument::Float(0.0),
@@ -358,7 +366,7 @@ fn parameter_type_range_value_mode_and_threshold_share_the_parameter_api() {
     change(
         &mut p,
         device,
-        TargetEdit::SetFieldRange {
+        DefinitionEdit::SetFieldRange {
             field: qtable_engine::model::FieldKey("f1".into()),
             entry: key("level"),
             range: Some([0.0, 0.4]),
@@ -374,7 +382,7 @@ fn parameter_type_range_value_mode_and_threshold_share_the_parameter_api() {
     change(
         &mut p,
         device,
-        TargetEdit::SetParameterSendMode {
+        DefinitionEdit::SetParameterSendMode {
             key: key("level"),
             mode: SendMode::EveryFrame,
         },
@@ -382,7 +390,7 @@ fn parameter_type_range_value_mode_and_threshold_share_the_parameter_api() {
     change(
         &mut p,
         device,
-        TargetEdit::SetFieldThreshold {
+        DefinitionEdit::SetFieldThreshold {
             field: qtable_engine::model::FieldKey("f1".into()),
             entry: key("level"),
             threshold: 0.2,
@@ -398,60 +406,73 @@ fn parameter_type_range_value_mode_and_threshold_share_the_parameter_api() {
 #[test]
 fn rejected_target_edits_leave_the_project_whole() {
     let (mut p, device) = fixture();
+    let before = p.clone();
+    let bad_path = TargetEdit::SetPath("bad path".into());
+    assert!(
+        edit::apply(
+            &mut p,
+            ProjectEdit::EditTarget {
+                device,
+                edit: bad_path
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(p, before);
     for edit in [
-        TargetEdit::SetPath("bad path".into()),
-        TargetEdit::AddEvent {
+        DefinitionEdit::AddEvent {
             path: relative("bad path"),
             name: String::new(),
         },
-        TargetEdit::SetEntryPath {
+        DefinitionEdit::SetEntryPath {
             key: key("level"),
             path: relative("bad path"),
         },
-        TargetEdit::RemoveEntries { keys: vec![] },
-        TargetEdit::RemoveEntries {
+        DefinitionEdit::RemoveEntries { keys: vec![] },
+        DefinitionEdit::RemoveEntries {
             keys: vec![key("level"), key("missing")],
         },
-        TargetEdit::SetName {
+        DefinitionEdit::SetName {
             key: key("missing"),
             name: String::new(),
         },
-        TargetEdit::AddField {
+        DefinitionEdit::AddField {
             entry: key("missing"),
             value_type: FieldType::Int,
         },
-        TargetEdit::RemoveField {
+        DefinitionEdit::RemoveField {
             entry: key("kick"),
             field: qtable_engine::model::FieldKey("missing".into()),
         },
-        TargetEdit::SetFieldType {
+        DefinitionEdit::SetFieldType {
             entry: key("kick"),
             field: qtable_engine::model::FieldKey("missing".into()),
             value_type: FieldType::Bool,
         },
-        TargetEdit::SetFieldName {
+        DefinitionEdit::SetFieldName {
             entry: key("kick"),
             field: qtable_engine::model::FieldKey("missing".into()),
             name: String::new(),
         },
-        TargetEdit::SetFieldRange {
+        DefinitionEdit::SetFieldRange {
             field: qtable_engine::model::FieldKey("f1".into()),
             entry: key("level"),
             range: Some([1.0, 1.0]),
         },
-        TargetEdit::SetFieldRange {
+        DefinitionEdit::SetFieldRange {
             field: qtable_engine::model::FieldKey("f1".into()),
             entry: key("level"),
             range: Some([0.0, f64::MAX]),
         },
-        TargetEdit::SetFieldThreshold {
+        DefinitionEdit::SetFieldThreshold {
             field: qtable_engine::model::FieldKey("f1".into()),
             entry: key("level"),
             threshold: -1.0,
         },
     ] {
         let before = p.clone();
-        assert!(edit::apply(&mut p, ProjectEdit::EditTarget { device, edit }).is_err());
+        let edit = ProjectEdit::edit_definition_of(&p, device, edit).unwrap();
+        assert!(edit::apply(&mut p, edit).is_err());
         assert_eq!(p, before);
     }
     let before = p.clone();
@@ -490,7 +511,7 @@ fn udp_project(receiver: &TestReceiver) -> (Project, DeviceId, ParameterRef) {
     change(
         &mut p,
         device,
-        TargetEdit::AddParameter {
+        DefinitionEdit::AddParameter {
             path: relative("/level"),
             name: String::new(),
         },
@@ -498,10 +519,9 @@ fn udp_project(receiver: &TestReceiver) -> (Project, DeviceId, ParameterRef) {
     let r = parameter_ref(&p, device);
     (p, device, r)
 }
-fn execute(engine: &mut Engine, device: DeviceId, edit: TargetEdit) {
-    engine
-        .execute(Command::Edit(ProjectEdit::EditTarget { device, edit }))
-        .unwrap();
+fn execute(engine: &mut Engine, device: DeviceId, edit: DefinitionEdit) {
+    let edit = ProjectEdit::edit_definition_of(engine.project(), device, edit).unwrap();
+    engine.execute(Command::Edit(edit)).unwrap();
 }
 fn receive(receiver: &TestReceiver) -> rosc::OscMessage {
     receiver
@@ -531,7 +551,7 @@ fn target_parameters_send_typed_values_start_once_and_gate_the_device() {
     execute(
         &mut engine,
         device,
-        TargetEdit::SetParameterSendMode {
+        DefinitionEdit::SetParameterSendMode {
             key: key("level"),
             mode: SendMode::OnRelease,
         },
@@ -543,7 +563,7 @@ fn target_parameters_send_typed_values_start_once_and_gate_the_device() {
     execute(
         &mut engine,
         device,
-        TargetEdit::SetFieldType {
+        DefinitionEdit::SetFieldType {
             field: qtable_engine::model::FieldKey("f1".into()),
             entry: key("level"),
             value_type: FieldType::Int,
@@ -554,7 +574,7 @@ fn target_parameters_send_typed_values_start_once_and_gate_the_device() {
     execute(
         &mut engine,
         device,
-        TargetEdit::SetFieldType {
+        DefinitionEdit::SetFieldType {
             field: qtable_engine::model::FieldKey("f1".into()),
             entry: key("level"),
             value_type: FieldType::Float,
@@ -564,7 +584,7 @@ fn target_parameters_send_typed_values_start_once_and_gate_the_device() {
     execute(
         &mut engine,
         device,
-        TargetEdit::SetFieldType {
+        DefinitionEdit::SetFieldType {
             field: qtable_engine::model::FieldKey("f1".into()),
             entry: key("level"),
             value_type: FieldType::Bool,
@@ -585,22 +605,26 @@ fn target_parameters_send_typed_values_start_once_and_gate_the_device() {
         .execute(Command::Edit(ProjectEdit::set_value(r, 1.0)))
         .unwrap();
     silent(&receiver);
+    // Turning it back on resends nothing (decided 2026-12-10): sending resumes with the next
+    // change, here a new address, which sends the value the device holds.
     engine
         .execute(Command::Edit(ProjectEdit::SetDevicesActive {
             devices: vec![device],
             active: true,
         }))
         .unwrap();
-    assert_eq!(receive(&receiver).args, vec![OscType::Bool(true)]);
+    silent(&receiver);
     execute(
         &mut engine,
         device,
-        TargetEdit::SetEntryPath {
+        DefinitionEdit::SetEntryPath {
             key: key("level"),
             path: OscAddress::Absolute("/global".into()),
         },
     );
-    assert_eq!(receive(&receiver).addr, "/global");
+    let moved = receive(&receiver);
+    assert_eq!(moved.addr, "/global");
+    assert_eq!(moved.args, vec![OscType::Bool(true)]);
 }
 
 #[test]
@@ -611,7 +635,7 @@ fn target_every_frame_uses_the_output_frame_rate_and_stops() {
     change(
         &mut p,
         device,
-        TargetEdit::SetParameterSendMode {
+        DefinitionEdit::SetParameterSendMode {
             key: key("level"),
             mode: SendMode::EveryFrame,
         },
@@ -654,7 +678,7 @@ fn target_parameters_resolve_on_clip_tracks_and_keep_device_ownership() {
         change(
             &mut p,
             device,
-            TargetEdit::AddParameter {
+            DefinitionEdit::AddParameter {
                 path: relative("level"),
                 name: String::new(),
             },
@@ -662,7 +686,7 @@ fn target_parameters_resolve_on_clip_tracks_and_keep_device_ownership() {
         change(
             &mut p,
             device,
-            TargetEdit::SetFieldType {
+            DefinitionEdit::SetFieldType {
                 entry: key("level"),
                 field: FieldKey("f1".into()),
                 value_type: FieldType::Int,
@@ -672,11 +696,15 @@ fn target_parameters_resolve_on_clip_tracks_and_keep_device_ownership() {
         assert!(
             p.track(id)
                 .unwrap()
-                .parameters()
+                .parameters(&p.definitions)
                 .any(|candidate| candidate == r)
         );
         assert_eq!(
-            p.track(id).unwrap().parameters().last().unwrap(),
+            p.track(id)
+                .unwrap()
+                .parameters(&p.definitions)
+                .last()
+                .unwrap(),
             ParameterRef::probe_level(id)
         );
         assert_eq!(p.parameter(&r).unwrap().fields[0].spec.name, "/level");
@@ -711,7 +739,7 @@ fn integer_sends_preserve_values_beyond_float_precision() {
     change(
         &mut p,
         device,
-        TargetEdit::SetFieldType {
+        DefinitionEdit::SetFieldType {
             field: qtable_engine::model::FieldKey("f1".into()),
             entry: key("level"),
             value_type: FieldType::Int,
@@ -720,7 +748,7 @@ fn integer_sends_preserve_values_beyond_float_precision() {
     change(
         &mut p,
         device,
-        TargetEdit::SetFieldRange {
+        DefinitionEdit::SetFieldRange {
             field: qtable_engine::model::FieldKey("f1".into()),
             entry: key("level"),
             range: Some([f64::from(i32::MIN), f64::from(i32::MAX)]),
@@ -746,55 +774,50 @@ fn every_field_edit_finds_its_entry_and_argument_through_the_resolver() {
         let entry = key(entry);
         let field = field.clone();
         vec![
-            TargetEdit::AddField {
+            DefinitionEdit::AddField {
                 entry: entry.clone(),
                 value_type: FieldType::Float,
             },
-            TargetEdit::RemoveField {
+            DefinitionEdit::RemoveField {
                 entry: entry.clone(),
                 field: field.clone(),
             },
-            TargetEdit::MoveField {
+            DefinitionEdit::MoveField {
                 entry: entry.clone(),
                 field: field.clone(),
                 to: 0,
             },
-            TargetEdit::SetFieldName {
+            DefinitionEdit::SetFieldName {
                 entry: entry.clone(),
                 field: field.clone(),
                 name: "x".into(),
             },
-            TargetEdit::SetFieldType {
+            DefinitionEdit::SetFieldType {
                 entry: entry.clone(),
                 field: field.clone(),
                 value_type: FieldType::Int,
             },
-            TargetEdit::SetFieldControl {
+            DefinitionEdit::SetFieldControl {
                 entry: entry.clone(),
                 field: field.clone(),
                 control: Control::Dial,
             },
-            TargetEdit::SetFieldRange {
+            DefinitionEdit::SetFieldRange {
                 entry: entry.clone(),
                 field: field.clone(),
                 range: Some([0.0, 2.0]),
             },
-            TargetEdit::SetFieldOptions {
+            DefinitionEdit::SetFieldOptions {
                 entry: entry.clone(),
                 field: field.clone(),
                 options: vec![],
             },
-            TargetEdit::SetFieldDefault {
+            DefinitionEdit::SetFieldDefault {
                 entry: entry.clone(),
                 field: field.clone(),
                 default: OscArgument::Float(0.5),
             },
-            TargetEdit::SetFieldValue {
-                entry: entry.clone(),
-                field: field.clone(),
-                value: OscArgument::Float(0.5),
-            },
-            TargetEdit::SetFieldThreshold {
+            DefinitionEdit::SetFieldThreshold {
                 entry,
                 field,
                 threshold: 0.1,
@@ -802,11 +825,26 @@ fn every_field_edit_finds_its_entry_and_argument_through_the_resolver() {
         ]
     };
     let before = p.clone();
-    let error = |p: &mut Project, edit: TargetEdit| {
+    let error = |p: &mut Project, edit: DefinitionEdit| {
+        let edit = ProjectEdit::edit_definition_of(p, device, edit).unwrap();
+        edit::apply(p, edit).unwrap_err().0
+    };
+    // An event argument's current value is the instance's, found the same way.
+    let value = |p: &mut Project, entry: &str, field: &FieldKey| {
+        let edit = TargetEdit::SetFieldValue {
+            entry: key(entry),
+            field: field.clone(),
+            value: OscArgument::Float(0.5),
+        };
         edit::apply(p, ProjectEdit::EditTarget { device, edit })
             .unwrap_err()
             .0
     };
+    assert_eq!(value(&mut p, "missing", &first), "parameter not found");
+    assert_eq!(
+        value(&mut p, "level", &FieldKey("missing".into())),
+        "argument not found"
+    );
     // An entry that doesn't exist.
     for edit in edits("missing", &first) {
         assert_eq!(error(&mut p, edit), "parameter not found");
@@ -818,7 +856,7 @@ fn every_field_edit_finds_its_entry_and_argument_through_the_resolver() {
         .filter(|e| {
             !matches!(
                 e,
-                TargetEdit::AddField { .. } | TargetEdit::RemoveField { .. }
+                DefinitionEdit::AddField { .. } | DefinitionEdit::RemoveField { .. }
             )
         })
     {
@@ -826,16 +864,11 @@ fn every_field_edit_finds_its_entry_and_argument_through_the_resolver() {
     }
     assert_eq!(p, before);
     // A parameter's values are set with SetParameter; its last argument stays.
-    let set = TargetEdit::SetFieldValue {
-        entry: key("level"),
-        field: first.clone(),
-        value: OscArgument::Float(0.5),
-    };
     assert_eq!(
-        error(&mut p, set),
+        value(&mut p, "level", &first),
         "parameter values are set with SetParameter"
     );
-    let remove = TargetEdit::RemoveField {
+    let remove = DefinitionEdit::RemoveField {
         entry: key("level"),
         field: first,
     };
@@ -851,7 +884,7 @@ fn an_events_text_argument_takes_its_text_through_the_same_path() {
     change(
         &mut p,
         device,
-        TargetEdit::AddEvent {
+        DefinitionEdit::AddEvent {
             path: relative("/say"),
             name: String::new(),
         },
@@ -860,14 +893,14 @@ fn an_events_text_argument_takes_its_text_through_the_same_path() {
     change(
         &mut p,
         device,
-        TargetEdit::AddField {
+        DefinitionEdit::AddField {
             entry: say.clone(),
             value_type: FieldType::String,
         },
     );
-    let field = target(&p, device).events.last().unwrap().fields[0].clone();
+    let field = target(&p, device).events().last().unwrap().fields[0].clone();
     assert_eq!(field.control, Control::Text);
-    change(
+    instance(
         &mut p,
         device,
         TargetEdit::SetFieldValue {
@@ -876,10 +909,14 @@ fn an_events_text_argument_takes_its_text_through_the_same_path() {
             value: OscArgument::String("hello".into()),
         },
     );
-    let field = &target(&p, device).events.last().unwrap().fields[0];
-    assert_eq!(field.text.as_deref(), Some("hello"));
+    let view = target(&p, device);
+    let field = &view.events().last().unwrap().fields[0];
     assert_eq!(
-        field.current_argument(),
+        view.current(&say, &field.key),
+        Some(&CurrentValue::Text("hello".into()))
+    );
+    assert_eq!(
+        view.current_argument(&say, field),
         OscArgument::String("hello".into())
     );
 }

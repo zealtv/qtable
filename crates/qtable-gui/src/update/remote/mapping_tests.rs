@@ -41,22 +41,29 @@ fn saved_project(port: u16) -> Project {
             value: OscArgument::Int(value),
         })
         .collect();
-    let mut target = TargetDevice::default();
+    let mut definitions = Definitions::default();
+    let device = NewDevice::Target.build(DeviceId(5), &mut definitions);
+    let target = definitions
+        .get_mut(device.definition_id().unwrap())
+        .unwrap();
     target.parameters.push(ParameterDef {
         key: EntryKey("values".into()),
         name: "Values".into(),
         path: OscAddress::Relative("/values".into()),
         fields,
         send_mode: SendMode::OnRelease,
+        description: String::new(),
+        source: None,
     });
     target.events.push(EventDef {
         key: EntryKey("ping".into()),
         name: "Ping".into(),
         path: OscAddress::Relative("/ping".into()),
         fields: Vec::new(),
+        description: String::new(),
+        source: None,
+        trigger_encoding: Default::default(),
     });
-    let mut device = NewDevice::Target.build(DeviceId(5));
-    device.kind = DeviceKind::Target(target);
     let mut track = Track::new(TrackId(1), "Mapped", 1);
     track.route = Route::single(TrackId(2));
     track.devices.push(device);
@@ -79,10 +86,14 @@ fn saved_project(port: u16) -> Project {
             id: SceneId(10),
             name: "Scene".into(),
             follow_actions: Default::default(),
+            tempo: None,
+            time_signature: None,
         }],
         global_quantisation: GlobalQuantisation::None,
+        definitions,
         ..Project::default()
     };
+    project.seed_values();
     let mut add = |message, control: ControlRef, min, max| {
         let mut mapping = RemoteMapping::new(
             MappingId(project.mappings.len() as u64 + 1),

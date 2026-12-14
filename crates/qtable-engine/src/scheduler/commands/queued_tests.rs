@@ -6,10 +6,11 @@ use crate::scheduler::cluster_sim::*;
 #[test]
 fn queued_value_history_reaches_each_output_with_its_own_delay() {
     let mut track = ramp_track(3840);
-    let target = track.devices[0].target_mut().unwrap();
-    for parameter in &mut target.parameters {
-        parameter.send_mode = SendMode::EveryFrame;
-    }
+    edit_built(track.devices[0].id.0, |target| {
+        for parameter in &mut target.parameters {
+            parameter.send_mode = SendMode::EveryFrame;
+        }
+    });
     track.delay_ms = 500.0;
     track.route = Route::Outputs(vec![A, B]);
     let mut project = project(120.0, &[A, B], vec![track]);

@@ -1,0 +1,80 @@
+{
+  "tree": {
+    "FULL_PATH": "/",
+    "CONTENTS": {
+      "p": {
+        "FULL_PATH": "/p",
+        "CONTENTS": {
+          "x": {
+            "FULL_PATH": "/p/x",
+            "TYPE": "f",
+            "ACCESS": 3,
+            "VALUE": [
+              0.2
+            ],
+            "RANGE": [
+              {
+                "MIN": 0,
+                "MAX": 1
+              }
+            ],
+            "DESCRIPTION": "Current level",
+            "OVERLOADS": [
+              {
+                "TYPE": "fs",
+                "ACCESS": 2,
+                "DESCRIPTION": "Go to level in fixed duration",
+                "RANGE": [
+                  {
+                    "MIN": 0,
+                    "MAX": 1
+                  },
+                  {
+                    "VALS": [
+                      "250ms"
+                    ]
+                  }
+                ]
+              },
+              {
+                "TYPE": "fi",
+                "VALUE": [
+                  0.2,
+                  1
+                ],
+                "RANGE": [
+                  {
+                    "MIN": 0,
+                    "MAX": 1
+                  },
+                  {
+                    "MIN": 0,
+                    "MAX": 2
+                  }
+                ]
+              },
+              {
+                "TYPE": "ff",
+                "RANGE": [
+                  {
+                    "MIN": 0,
+                    "MAX": 1
+                  },
+                  {
+                    "MIN": 0,
+                    "MAX": 1
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "host_info": {
+    "NAME": "Dashboard",
+    "OSC_PORT": 5552,
+    "OSC_TRANSPORT": "UDP"
+  }
+}

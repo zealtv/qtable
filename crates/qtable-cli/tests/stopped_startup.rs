@@ -52,8 +52,13 @@ impl Cli {
         .unwrap();
         let mut track = Track::new(TrackId(1), "test", 1);
         let startup = OscAddress::Absolute("/startup".into());
-        clip.events
-            .push(track.hit(BeatTime::ZERO, startup, vec![], || DeviceId(1)));
+        clip.events.push(track.hit(
+            &mut project.definitions,
+            BeatTime::ZERO,
+            startup,
+            vec![],
+            || DeviceId(1),
+        ));
         track.route = Route::single(TrackId(201));
         track.slots[0].clip = Some(clip);
         project.tracks.push(track);
@@ -61,6 +66,8 @@ impl Cli {
             id: SceneId(1),
             name: "first".into(),
             follow_actions: SceneFollowActions::default(),
+            tempo: None,
+            time_signature: None,
         });
         let path =
             std::env::temp_dir().join(format!("qtable-cli-{name}-{}.ron", std::process::id()));

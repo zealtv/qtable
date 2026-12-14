@@ -33,15 +33,17 @@ fn edits_inside_one_frame_merge_and_wait_for_the_frame() {
 }
 
 #[test]
-fn disabling_or_rerouting_cancels_and_enabling_sends_the_current_value() {
+fn rerouting_cancels_and_device_off_keeps_the_slot_for_the_frame_to_gate() {
     let mut p = at_50_hz(project(SendMode::Continuous, 0.0));
     let mut rig = Rig::new(&p);
     set_level(&mut p, 0.4);
     rig.update(&p, 1);
+    // Device On doesn't decide the slots: the frame samples it at the send's beat
+    // (`device_on_tests`), so the slot and its pending value stay.
     let mut disabled = p.clone();
     disabled.tracks[0].set_probe_on(false);
     rig.update(&disabled, 2);
-    assert_eq!(rig.deadline(&disabled), None);
+    assert_eq!(rig.deadline(&disabled), Some(ms(rig.anchor, 20)));
     rig.update(&p, 3);
     assert_eq!(rig.values(&p, 20), vec![0.4]);
     let mut rerouted = p.clone();

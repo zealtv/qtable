@@ -1,0 +1,159 @@
+{
+  "context": {
+    "http_host": "receiver.local",
+    "http_port": 9000
+  },
+  "expected": {
+    "target": {
+      "path": "",
+      "description": "",
+      "parameters": [
+        {
+          "key": "colour",
+          "name": "colour",
+          "description": "",
+          "path": "/colour",
+          "address_kind": "Absolute",
+          "source_type": "ffff",
+          "origin": {
+            "full_path": "/colour",
+            "form": "ffff"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "R",
+              "description": "",
+              "value_type": "Float",
+              "control": "Slider",
+              "range": [
+                0,
+                1
+              ],
+              "options": [],
+              "default": {
+                "type": "Float",
+                "value": 0.9803921580314636
+              },
+              "value": 0.9803921580314636,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": "color.rgba.r",
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "observed"
+              }
+            },
+            {
+              "key": "arg_2",
+              "name": "G",
+              "description": "",
+              "value_type": "Float",
+              "control": "Slider",
+              "range": [
+                0,
+                1
+              ],
+              "options": [],
+              "default": {
+                "type": "Float",
+                "value": 0.3921568691730499
+              },
+              "value": 0.3921568691730499,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": "color.rgba.g",
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "observed"
+              }
+            },
+            {
+              "key": "arg_3",
+              "name": "B",
+              "description": "",
+              "value_type": "Float",
+              "control": "Slider",
+              "range": [
+                0,
+                1
+              ],
+              "options": [],
+              "default": {
+                "type": "Float",
+                "value": 0.19607843458652496
+              },
+              "value": 0.19607843458652496,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": "color.rgba.b",
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "observed"
+              }
+            },
+            {
+              "key": "arg_4",
+              "name": "A",
+              "description": "",
+              "value_type": "Float",
+              "control": "Slider",
+              "range": [
+                0,
+                1
+              ],
+              "options": [],
+              "default": {
+                "type": "Float",
+                "value": 1.0
+              },
+              "value": 1.0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": "color.rgba.a",
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "observed"
+              }
+            }
+          ],
+          "send_mode": "Continuous"
+        }
+      ],
+      "events": []
+    },
+    "skipped": [
+      {
+        "path": "/colour",
+        "source_type": "r",
+        "reason": "unsupported_type"
+      }
+    ],
+    "notices": [
+      {
+        "path": "/colour",
+        "code": "parameter_overload_selected"
+      },
+      {
+        "path": "/colour",
+        "code": "alternate_value_form_retained"
+      }
+    ],
+    "output": {
+      "name": "receiver.local:9000",
+      "host": "receiver.local",
+      "port": 9000,
+      "mode": "Unicast",
+      "path": ""
+    }
+  }
+}

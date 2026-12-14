@@ -2,34 +2,6 @@ use qtable_engine::{file, model::*};
 use std::fs;
 
 #[test]
-fn v4_main_migrates_without_a_destination_and_round_trips_as_v6() {
-    let path = std::env::temp_dir().join(format!("qtable-main-v4-{}.ron", std::process::id()));
-    fs::write(
-        &path,
-        r#"#![enable(implicit_some)]
-(version: 4, project: Project(
-    main: (delay_ms: 5.0),
-    tracks: [Track(id: TrackId(1), name: "Cue", route: Outputs([TrackId(2)]), slots: [])],
-    outputs: [Track(id: TrackId(2), kind: Output, name: "Lights", slots: [],
-        output: (default_for_new_tracks: true, destination: (host: "localhost", port: 9001)))],
-))"#,
-    )
-    .unwrap();
-    let p = file::load(&path).unwrap();
-    assert_eq!(p.main.id, TrackId(3));
-    assert_eq!(p.main.kind, TrackKind::Main);
-    assert_eq!(p.main.delay_ms, 5.0);
-    assert!(p.main.output.is_none());
-    assert_eq!(p.tracks[0].route, Route::single(TrackId(2)));
-    file::save(&path, &p).unwrap();
-    let saved = fs::read_to_string(&path).unwrap();
-    assert!(saved.contains("version: 16") && saved.contains("kind: Main"));
-    assert!(!saved.contains("default_for_new_tracks"));
-    assert_eq!(file::load(&path).unwrap(), p);
-    fs::remove_file(path).unwrap();
-}
-
-#[test]
 fn main_cannot_be_removed_or_placed() {
     use qtable_engine::edit::{ProjectEdit, apply};
     let mut p = Project::default();
@@ -83,7 +55,7 @@ fn defaults_use_main_and_invalid_destinations_are_rejected_atomically() {
         &mut p,
         ProjectEdit::SetDestination {
             output: main.id,
-            destination: main.output,
+            destination: main.output.clone(),
         },
     )
     .unwrap();
@@ -193,7 +165,7 @@ fn main_has_no_route_to_edit() {
     }
 }
 
-fn load_v4(name: &str, body: &str) -> Project {
+fn load_text(name: &str, body: &str) -> Project {
     let path = std::env::temp_dir().join(format!("qtable-{name}-{}.ron", std::process::id()));
     fs::write(&path, body).unwrap();
     let p = file::load(&path).unwrap();
@@ -202,28 +174,20 @@ fn load_v4(name: &str, body: &str) -> Project {
 }
 
 #[test]
-fn v4_output_id_colliding_with_a_track_is_renumbered_and_main_lands_above_it() {
-    let p = load_v4(
+fn an_output_id_colliding_with_a_track_is_renumbered_and_its_routes_follow() {
+    let p = load_text(
         "collide",
-        r#"#![enable(implicit_some)]
-(version: 4, project: Project(
-    tracks: [Track(id: TrackId(1), name: "Cue", route: Outputs([TrackId(1)]), slots: [])],
-    outputs: [Track(id: TrackId(1), kind: Output, name: "Lights", slots: [],
-        output: (default_for_new_tracks: false, destination: (host: "localhost", port: 9001)))],
+        &format!(
+            r#"#![enable(implicit_some)]
+(version: {}, project: (
+    tracks: [(id: (1), name: "Cue", route: Outputs([(1)]), slots: [])],
+    outputs: [(id: (1), kind: Output, name: "Lights", slots: [],
+        output: (destination: (host: "localhost", port: 9001)))],
 ))"#,
+            file::FORMAT_VERSION
+        ),
     );
     let output = p.outputs[0].id;
     assert_ne!(output, p.tracks[0].id);
-    assert!(p.main.id.0 > output.0 && p.main.id.0 > p.tracks[0].id.0);
-    assert!(p.main.output.is_none());
-}
-
-#[test]
-fn an_empty_v4_project_gives_main_the_first_id() {
-    let p = load_v4(
-        "empty",
-        "#![enable(implicit_some)]\n(version: 4, project: Project())",
-    );
-    assert_eq!(p.main.id, TrackId(1));
-    assert!(p.main.output.is_none());
+    assert_eq!(p.tracks[0].route, Route::single(output));
 }

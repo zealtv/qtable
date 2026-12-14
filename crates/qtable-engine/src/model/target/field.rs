@@ -150,22 +150,23 @@ pub struct FieldDef {
     pub key: FieldKey,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
+    /// Plain text about this argument; shown by Info View, edited in the argument inspector.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
     pub value_type: FieldType,
     pub control: Control,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<[f64; 2]>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<EnumOption>,
+    /// What a new hit and a new Target's current value start from. A Target's current values
+    /// are per track, in its `TargetValues`.
     pub default: OscArgument,
-    /// The current numeric control value (an Enum's option index), held by parameter fields
-    /// and by event fields other than Text. The default only seeds new hits.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub value: Option<f64>,
-    /// The current value of a Text event field, which has no numeric control value.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub text: Option<String>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub threshold: f64,
+    /// What an imported argument records about its source; None for one typed by hand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<FieldSource>,
 }
 fn is_zero(v: &f64) -> bool {
     *v == 0.0
@@ -192,37 +193,17 @@ impl FieldDef {
             .first()
             .map(|o: &EnumOption| o.value.clone())
             .unwrap_or_else(|| value_type.default_argument());
-        let mut field = Self {
+        Self {
             key,
             name: String::new(),
+            description: String::new(),
             value_type,
             control: value_type.default_control(parameter, range.is_some()),
             range,
             options,
             default,
-            value: None,
-            text: None,
             threshold: 0.0,
-        };
-        field.seed_current();
-        field
-    }
-    /// Give the field a current value from its default where it holds none, and drop the
-    /// kind of value its control does not use.
-    pub fn seed_current(&mut self) {
-        if self.control == Control::Text {
-            self.value = None;
-            if self.text.is_none() {
-                self.text = Some(match &self.default {
-                    OscArgument::String(v) => v.clone(),
-                    _ => String::new(),
-                });
-            }
-        } else {
-            self.text = None;
-            if self.value.is_none() {
-                self.value = Some(self.default_value());
-            }
+            source: None,
         }
     }
     /// How an unnamed argument at the 0-based `position` reads: `Arg 1`, `Arg 2`, ... The word marks a
@@ -245,14 +226,14 @@ impl FieldDef {
             option_count: self.options.len(),
         }
     }
-    /// The argument a bang sends: the current value, or the default for a field that holds none
-    /// or whose value selects nothing.
-    pub fn current_argument(&self) -> OscArgument {
-        if let Some(text) = &self.text {
-            return OscArgument::String(text.clone());
+    /// The argument a bang sends: the `current` value a Target holds for this field, or the
+    /// default for none or a value that selects nothing.
+    pub fn current_argument(&self, current: Option<&CurrentValue>) -> OscArgument {
+        match current {
+            Some(CurrentValue::Text(text)) => OscArgument::String(text.clone()),
+            Some(CurrentValue::Number(value)) => self.argument_at(*value),
+            None => self.default.clone(),
         }
-        self.value
-            .map_or_else(|| self.default.clone(), |value| self.argument_at(value))
     }
     /// The argument that holds `value`: how a number from a controller becomes the OSC argument
     /// a face edit stores. A value that selects nothing (an Enum index past its options, a
@@ -403,8 +384,8 @@ impl FieldDef {
         }
         if self.control == Control::Enum {
             require(
-                self.options.len() >= if parameter { 2 } else { 1 } && self.options.len() <= 64,
-                "Enum needs 2–64 options for parameters or 1–64 for events",
+                (1..=64).contains(&self.options.len()),
+                "Enum needs 1–64 options",
             )?;
             for option in &self.options {
                 require(
@@ -453,15 +434,7 @@ impl FieldDef {
                 default
             };
             check(default)?;
-            if let Some(value) = self.value {
-                check(value)?;
-            }
         }
-        require(
-            self.value.is_some() == (self.control != Control::Text)
-                && self.text.is_some() == (self.control == Control::Text),
-            "an argument holds the current value its control uses",
-        )?;
         THRESHOLD.check(self.threshold).map_err(ModelError)?;
         require(
             parameter || self.threshold == 0.0,

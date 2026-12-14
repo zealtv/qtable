@@ -1,0 +1,78 @@
+{
+  "tree": {
+    "TYPE": "r",
+    "VALUE": [
+      "#FA6432FF"
+    ],
+    "OVERLOADS": [
+      {
+        "TYPE": "ffff",
+        "VALUE": [
+          0.980392156862745,
+          0.392156862745098,
+          0.196078431372549,
+          1.0
+        ],
+        "RANGE": [
+          {
+            "MIN": 0.0,
+            "MAX": 1.0
+          },
+          {
+            "MIN": 0.0,
+            "MAX": 1.0
+          },
+          {
+            "MIN": 0.0,
+            "MAX": 1.0
+          },
+          {
+            "MIN": 0.0,
+            "MAX": 1.0
+          }
+        ],
+        "EXTENDED_TYPE": [
+          "color.rgba.r",
+          "color.rgba.g",
+          "color.rgba.b",
+          "color.rgba.a"
+        ]
+      },
+      {
+        "TYPE": "iiii",
+        "VALUE": [
+          250,
+          100,
+          50,
+          255
+        ],
+        "RANGE": [
+          {
+            "MIN": 0,
+            "MAX": 255
+          },
+          {
+            "MIN": 0,
+            "MAX": 255
+          },
+          {
+            "MIN": 0,
+            "MAX": 255
+          },
+          {
+            "MIN": 0,
+            "MAX": 255
+          }
+        ],
+        "EXTENDED_TYPE": [
+          "color.rgba.r",
+          "color.rgba.g",
+          "color.rgba.b",
+          "color.rgba.a"
+        ]
+      }
+    ],
+    "FULL_PATH": "/colour"
+  },
+  "host_info": {}
+}

@@ -88,9 +88,24 @@ fn paste(
     before: Option<u64>,
     group: Option<u64>,
 ) -> Result<edit::EditReport, ModelError> {
+    let from = p.definitions.clone();
+    paste_from(p, &from, tracks, before, group)
+}
+
+/// Paste `tracks` copied from a project whose definitions were `from`, as the clipboard carries
+/// them when the source has since gone.
+fn paste_from(
+    p: &mut Project,
+    from: &Definitions,
+    tracks: Vec<Track>,
+    before: Option<u64>,
+    group: Option<u64>,
+) -> Result<edit::EditReport, ModelError> {
+    let definitions = from.used_by(tracks.iter().flat_map(|t| &t.devices));
     edit::apply(
         p,
         ProjectEdit::PasteTracks {
+            definitions,
             tracks,
             before: before.map(t),
             group: group.map(t),
@@ -189,7 +204,11 @@ fn a_nested_forest_pastes_with_fresh_ids_remapped_at_every_level() {
                 .all(|d| before[original].devices.iter().all(|o| o.id != d.id))
         );
         for clip in copy.slots.iter().filter_map(|s| s.clip.as_ref()) {
-            assert!(clip.events.iter().all(|e| e.definition.device == device));
+            assert!(
+                clip.events
+                    .iter()
+                    .all(|e| e.definition.event().unwrap().device == device)
+            );
         }
     }
     assert_eq!(p[t(1)], before[t(1)], "the source stays untouched");
@@ -291,13 +310,13 @@ fn a_copy_outlives_its_source_parent() {
     // The copied root still names the deleted Outer; it pastes as a plain subtree.
     assert_eq!(source[0].group, Some(t(10)));
     let mut top = p.clone();
-    paste(&mut top, source.clone(), None, None).unwrap();
+    paste_from(&mut top, &before.definitions, source.clone(), None, None).unwrap();
     let new = fresh(&p, &top);
     assert_eq!(new[0].group, None);
     assert_eq!(new[0].route, Route::single(top.main.id));
     top.validate().unwrap();
     let mut inside = p.clone();
-    paste(&mut inside, source, Some(4), Some(40)).unwrap();
+    paste_from(&mut inside, &before.definitions, source, Some(4), Some(40)).unwrap();
     let new = fresh(&p, &inside);
     assert_eq!(
         (new[0].group, new[0].route.clone()),

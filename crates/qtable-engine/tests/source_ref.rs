@@ -22,7 +22,9 @@ fn project(receiver: &TestReceiver) -> (Project, EventRef) {
     track.path = Path::new("/track").unwrap();
     let mut clip = Clip::new(ClipId(7), "Clip", BeatTime(3840), LIVE_CLIP_PALETTE[0]).unwrap();
     clip.looping = false;
+    let mut definitions = Definitions::default();
     let hit = track.hit(
+        &mut definitions,
         BeatTime::ZERO,
         OscAddress::Relative("/cue".into()),
         vec![OscArgument::Float(0.5)],
@@ -42,10 +44,13 @@ fn project(receiver: &TestReceiver) -> (Project, EventRef) {
                 id: SceneId(1),
                 name: "Scene".into(),
                 follow_actions: Default::default(),
+                tempo: None,
+                time_signature: None,
             }],
+            definitions,
             ..Project::default()
         },
-        hit.definition,
+        hit.definition.event().unwrap().clone(),
     )
 }
 

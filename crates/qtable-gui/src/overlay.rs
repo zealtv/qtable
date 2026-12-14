@@ -100,6 +100,9 @@ fn still_valid(app: &App, overlay: &Overlay) -> bool {
                     && crate::parameter_gesture::subject_field(app, subject).is_some()
             }
             MenuTarget::Device(id) => project.device(*id).is_some(),
+            MenuTarget::UseDefinition(id) => {
+                project.device(*id).is_some_and(|(_, d)| d.is_target())
+            }
             MenuTarget::Header(owner) => project.track_capabilities(*owner).is_some(),
             MenuTarget::Scene(id) => project.scenes.iter().any(|s| s.id == *id),
             MenuTarget::Region(_) => true,

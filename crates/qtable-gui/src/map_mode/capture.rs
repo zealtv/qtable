@@ -133,7 +133,7 @@ pub(crate) fn capture(app: &mut App, scenario: &str) {
 fn first_parameter(app: &App, track: TrackId) -> Option<ControlRef> {
     app.project()
         .track(track)?
-        .fields()
+        .fields(&app.project().definitions)
         .next()
         .map(ControlRef::Argument)
 }
@@ -168,16 +168,20 @@ fn event_argument(app: &App, track: TrackId) -> Option<(EventRef, FieldKey)> {
         .devices
         .iter()
         .find_map(|device| {
-            device.target()?.events.iter().find_map(|event| {
-                let field = event.fields.first()?;
-                Some((
-                    EventRef {
-                        device: device.id,
-                        key: event.key.clone(),
-                    },
-                    field.key.clone(),
-                ))
-            })
+            device
+                .target_view(&app.project().definitions)?
+                .events()
+                .iter()
+                .find_map(|event| {
+                    let field = event.fields.first()?;
+                    Some((
+                        EventRef {
+                            device: device.id,
+                            key: event.key.clone(),
+                        },
+                        field.key.clone(),
+                    ))
+                })
         })
 }
 

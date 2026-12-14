@@ -69,7 +69,7 @@ impl Rig {
     }
 
     fn update(&mut self, p: &Project, at: u64) {
-        self.stages.update(p, controls(p), ms(self.anchor, at));
+        self.stages.update_project(p, ms(self.anchor, at));
     }
 
     fn deadline(&self, p: &Project) -> Option<Instant> {

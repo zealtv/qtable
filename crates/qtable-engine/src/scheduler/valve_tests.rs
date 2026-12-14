@@ -16,10 +16,11 @@ const LEVEL_TRACK: TrackId = TrackId(11);
 fn ramp(delay_ms: f64, threshold: f64) -> Track {
     let mut track = ramp_track(3840);
     track.delay_ms = delay_ms;
-    let target = track.devices[0].target_mut().unwrap();
-    for parameter in &mut target.parameters {
-        parameter.fields[0].threshold = threshold;
-    }
+    edit_built(track.devices[0].id.0, |target| {
+        for parameter in &mut target.parameters {
+            parameter.fields[0].threshold = threshold;
+        }
+    });
     track
 }
 

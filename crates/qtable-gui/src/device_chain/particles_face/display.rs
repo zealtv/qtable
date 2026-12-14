@@ -3,8 +3,9 @@
 //!
 //! The display is a fixed box, so the cell never changes shape; the control layer draws it
 //! (`control::points_display`) from the scene `points` builds. The state word comes from the
-//! engine's one valve rule (`Project::stream_valve`), so the face and the scheduler agree on
-//! what Off and Muted mean.
+//! engine's one valve rule (`Project::stream_valve_on`), with Device On as the switch shows it
+//! (as playback has it), so the face and the scheduler agree on what Off and Muted mean, an
+//! envelope's off included.
 use super::readout;
 use crate::app::App;
 use crate::control::rule::{Axis, Level, rule};
@@ -61,7 +62,9 @@ pub(super) fn standing(
     let faulted = readout::counts(app, device.id).is_some_and(|counts| counts.faulted);
     standing_of(
         faulted,
-        app.project().stream_valve(track, device.id),
+        app.project().stream_valve_on(track, device.id, |device| {
+            super::super::shown_on(app, device)
+        }),
         app.snapshot.playing,
         // Clear as the face shows it, so an envelope that turns it on reads Cleared too.
         crate::parameter_gesture::shown_value(

@@ -28,6 +28,9 @@ pub const HEADER_HEIGHT: f32 = 22.0;
 /// One tab of a view switch (the clip editor's Events | Envelopes | Overview): equal widths that
 /// fit "Envelopes" with Live's side margins.
 pub const VIEW_TAB_WIDTH: f32 = 68.0;
+/// The clip editor's Message field at its widest: room for a typical message with its values,
+/// while the bar stays a bar (design of 2026-12-13, mockup 1).
+pub const MESSAGE_FIELD_WIDTH: f32 = 430.0;
 /// The Envelopes tab's value scale: the only room left of its lane, as Live's Envelopes editor
 /// keeps only its +24 … -24 scale there. Fits
 /// "100.00" or a short level name at `TEXT_SIZE`.

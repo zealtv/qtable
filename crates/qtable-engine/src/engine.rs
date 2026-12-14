@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use crate::edit::{EditReport, ProjectEdit};
 use crate::history::{History, Joined, Step};
 use crate::ingress::Submission;
-pub use crate::ingress::{CommandContext, Gesture, Receipt, ValueEdit};
+pub use crate::ingress::{CommandContext, Gesture, Receipt, ValidatedProject, ValueEdit};
 use crate::model::{
     BeatTime, EventRef, GlobalQuantisation, Project, SceneId, TICKS_PER_BEAT, Tempo, TrackId,
 };
@@ -28,6 +28,7 @@ pub enum Command {
     Play,
     Stop,
     SetTempo(f64),
+    SetTimeSignature(crate::model::TimeSignature),
     SetGlobalQuantisation(GlobalQuantisation),
     SetFollowActionsEnabled(bool),
     /// Send the event once with its field defaults, including while stopped.
@@ -148,11 +149,42 @@ pub struct TrackSnapshot {
     /// True when the resolved route contains no outputs.
     pub empty_route: bool,
 }
+/// How far the pending scene follow action has run, worked out at `Snapshot::current_beat`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SceneFollowProgress {
+    pub scene: SceneId,
+    /// The beat the scene's clips started, and the beat its follow action falls due.
+    pub launch_beat: BeatTime,
+    pub due_beat: BeatTime,
+    /// 0.0 to 1.0 through the follow time; 0.0 until the clips start.
+    pub progress: f64,
+    /// Ticks left until the follow action falls due; the whole follow time until the clips start.
+    pub remaining: BeatTime,
+}
+
+impl SceneFollowProgress {
+    fn at(span: scheduler::SceneFollowSpan, current: BeatTime) -> Self {
+        let from = current.max(span.launch);
+        let total = span.due.ticks().saturating_sub(span.launch.ticks()).max(1);
+        let elapsed = from.ticks().saturating_sub(span.launch.ticks());
+        Self {
+            scene: span.scene,
+            launch_beat: span.launch,
+            due_beat: span.due,
+            progress: (elapsed as f64 / total as f64).clamp(0.0, 1.0),
+            remaining: BeatTime(span.due.ticks().saturating_sub(from.ticks())),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Snapshot {
     pub playing: bool,
     pub tempo_bpm: f64,
     pub time_signature: crate::model::TimeSignature,
+    /// `time_signature` and where its bar counting began: a scene that changes the signature
+    /// starts its first bar where its clips start, and bar numbers count on from there.
+    pub meter: crate::model::Meter,
     pub current_beat: BeatTime,
     pub global_quantisation: GlobalQuantisation,
     /// Track stop boundaries in musical time; empty after dispatch.
@@ -163,6 +195,9 @@ pub struct Snapshot {
     pub last_triggered_scene: Option<SceneId>,
     /// Output of the armed scene follow action, chosen at scene launch.
     pub queued_follow_scene: Option<SceneId>,
+    /// The pending scene follow action, while one will do something when it falls due. Runtime
+    /// state only: the Session grid and the scene's Detail View draw it and time nothing.
+    pub scene_follow: Option<SceneFollowProgress>,
     pub tracks: Vec<TrackSnapshot>,
     /// Content positions for playing clips and the last position of stopped clips.
     pub clip_positions: Vec<scheduler::ClipPosition>,
@@ -188,6 +223,10 @@ pub struct Snapshot {
     pub status: EngineStatus,
 }
 
+/// The undo step a tempo change by hand makes (`Command::SetTempo`).
+pub(crate) const SET_TEMPO: &str = "Set Tempo";
+pub(crate) const SET_TIME_SIGNATURE: &str = "Set Time Signature";
+
 pub struct Engine {
     generation: Instant,
     submission_identity: u64,
@@ -198,6 +237,9 @@ pub struct Engine {
     #[cfg(feature = "dev-hooks")]
     measurement_grid_lead: Option<Duration>,
     published: Arc<Mutex<PublishedState>>,
+    /// How many scene tempo and signature changes the set has taken (`follow_transport`), of
+    /// the running scheduler's.
+    scene_changes_seen: u64,
     log: Mutex<StatusLog>,
     project_revision: u64,
     history: History,
@@ -241,20 +283,22 @@ impl Engine {
         fields: Vec<crate::model::FieldRef>,
         step: Option<&'static str>,
         gesture: Option<Gesture>,
+        quiet: bool,
     ) -> Result<(), EngineError> {
         // `edit::apply` has checked the candidate: structural edits validate
         // the whole project; SetParameter(s) atomically check only named values.
         // Resolution happens on the scheduler's resolver thread; unresolved
         // outputs never block or reject an edit.
+        let command = if fields.is_empty() {
+            // The send controls are built here, from those of the last project sent, so the
+            // scheduler only merges the changed strips' slots.
+            self.scheduler
+                .prepare(ValidatedProject::from_edit(project.clone()), quiet)
+        } else {
+            scheduler::SchedulerCommand::UpdateParameters(ValueEdit::new(project.clone(), fields))
+        };
         self.scheduler
-            .send(if fields.is_empty() {
-                scheduler::SchedulerCommand::UpdateProject(project.clone())
-            } else {
-                scheduler::SchedulerCommand::UpdateParameters(ValueEdit::new(
-                    project.clone(),
-                    fields,
-                ))
-            })
+            .send(command)
             .map_err(EngineError::Scheduler)?;
         self.commit(project, step, gesture);
         Ok(())
@@ -346,6 +390,12 @@ impl Engine {
     pub fn project_revision(&self) -> u64 {
         self.project_revision
     }
+    /// What an edit would do to the current project, without doing it (`edit::preview`): its
+    /// report, or why it would be refused. Nothing changes and no undo step is made.
+    pub fn preview(&self, edit: ProjectEdit) -> Result<EditReport, EngineError> {
+        crate::edit::preview(&self.project, edit).map_err(EngineError::Project)
+    }
+
     /// The project currently owned by this engine.
     pub fn project(&self) -> &Project {
         &self.project
@@ -414,6 +464,7 @@ impl Engine {
             #[cfg(feature = "dev-hooks")]
             measurement_grid_lead: grid_lead,
             published,
+            scene_changes_seen: 0,
             log: Mutex::new(StatusLog::default()),
             project_revision: 0,
             history: History::default(),
@@ -478,9 +529,30 @@ impl Engine {
     }
 
     /// Whether anything reads the sent-message log: a `watch_sent` still alive, or a Monitor
-    /// that is on anywhere in the set. An off Monitor stops reading, so the tap can stop.
+    /// that is on anywhere in the set, as playback has its Device On (`device_on`). An off
+    /// Monitor stops reading, so the tap can stop.
     fn sent_wanted(&self) -> bool {
-        self.sent_watchers.load(Ordering::Relaxed) > 0 || self.project.has_active_monitor()
+        if self.sent_watchers.load(Ordering::Relaxed) > 0 {
+            return true;
+        }
+        if !self.project.has_monitor() {
+            return false;
+        }
+        let published = lock_published(&self.published);
+        self.project.has_active_monitor(|track, device| {
+            crate::scheduler::device_on_in(&published.automation, track, device)
+        })
+    }
+
+    /// Whether `device` stands on now, as playback has it: the value an envelope or a hand gives
+    /// its Device On in the published automation, else its stored switch. False for a device the
+    /// set doesn't hold.
+    pub fn device_on(&self, device: crate::model::DeviceId) -> bool {
+        let Some((track, device)) = self.project.device(device) else {
+            return false;
+        };
+        let published = lock_published(&self.published);
+        crate::scheduler::device_on_in(&published.automation, track.id, device)
     }
 
     /// Ask the scheduler to copy every message it sends into the log, until the returned watch
@@ -598,11 +670,37 @@ impl Engine {
     }
 
     /// Preserve local receipt through client selection, parsing and validation work.
+    /// Keep the set's tempo and signature in step with what launched scenes set on the
+    /// transport, so a save keeps them, as Live saves the tempo a scene launch set. The change
+    /// is no undo step: in Live a scene launch isn't an edit (decided 2026-12-10). Clients call
+    /// this each frame or prompt, and every command calls it first. True when the set changed.
+    pub fn follow_transport(&mut self) -> bool {
+        let set = lock_published(&self.published).scene_set;
+        if set.changes == self.scene_changes_seen {
+            return false;
+        }
+        self.scene_changes_seen = set.changes;
+        let mut project = self.project.clone();
+        if let Some(tempo) = set.tempo {
+            project.tempo = tempo;
+        }
+        if let Some(signature) = set.signature {
+            project.time_signature = signature;
+        }
+        if project == self.project {
+            return false;
+        }
+        self.commit(project, None, None);
+        true
+    }
+
     pub fn execute_with_context(
         &mut self,
         command: Command,
         context: CommandContext,
     ) -> Result<EditReport, EngineError> {
+        // A command reads and edits the set as the transport has left it.
+        self.follow_transport();
         let submitted_at = Instant::now();
         self.submission_identity = self.submission_identity.wrapping_add(1);
         let submission = Submission {
@@ -639,10 +737,11 @@ impl Engine {
                     _ => Vec::new(),
                 };
                 let step = edit.makes_step().then(|| edit.label());
+                let quiet = edit.imports();
                 let mut project = self.project.clone();
                 let report =
                     crate::edit::apply(&mut project, edit).map_err(EngineError::Project)?;
-                self.apply_parameter_edit(project, fields, step, context.gesture)?;
+                self.apply_parameter_edit(project, fields, step, context.gesture, quiet)?;
                 return Ok(report);
             }
             Command::LoadProject(mut project) => {
@@ -661,6 +760,7 @@ impl Engine {
                 scheduler.set_meter_kind(self.scheduler.meter_kind());
                 scheduler.watch_points(self.points_wanted());
                 self.published = Arc::clone(&scheduler.snapshot);
+                self.scene_changes_seen = 0;
                 self.retiring.retain(|retiring| !retiring.is_finished());
                 let old = std::mem::replace(&mut self.scheduler, scheduler);
                 self.retiring.extend(retire(old));
@@ -681,7 +781,18 @@ impl Engine {
                 // Keep the owned project current so a save writes the new tempo.
                 let mut project = self.project.clone();
                 project.tempo = tempo;
-                self.commit(project, Some("Set Tempo"), context.gesture);
+                self.commit(project, Some(SET_TEMPO), context.gesture);
+            }
+            Command::SetTimeSignature(signature) => {
+                signature
+                    .check_transport_range()
+                    .map_err(EngineError::Project)?;
+                self.scheduler
+                    .send(scheduler::SchedulerCommand::SetTimeSignature(signature))
+                    .map_err(EngineError::Scheduler)?;
+                let mut project = self.project.clone();
+                project.time_signature = signature;
+                self.commit(project, Some(SET_TIME_SIGNATURE), context.gesture);
             }
             Command::SetFollowActionsEnabled(value) => {
                 self.scheduler
@@ -701,12 +812,7 @@ impl Engine {
                 self.commit(project, Some("Set Global Quantisation"), context.gesture);
             }
             Command::FireEvent { track, event } => {
-                if self
-                    .project
-                    .track(track)
-                    .and_then(|t| t.event_def(&event))
-                    .is_none()
-                {
+                if self.project.event_def(track, &event).is_none() {
                     return Err(EngineError::UnknownEvent { track, event });
                 }
                 self.scheduler
@@ -871,13 +977,17 @@ impl Engine {
         Snapshot {
             playing: state.playing,
             tempo_bpm: state.tempo.bpm(),
-            time_signature: state.signature,
+            time_signature: state.meter.signature,
+            meter: state.meter,
             current_beat: current,
             global_quantisation: state.global_quantisation,
             pending_stops: state.pending_stops,
             pending_stop_slots: state.pending_stop_slots,
             last_triggered_scene: state.last_triggered_scene,
             queued_follow_scene: state.queued_follow_scene,
+            scene_follow: state
+                .scene_follow
+                .map(|span| SceneFollowProgress::at(span, current)),
             tracks,
             clip_positions,
             lane_positions,
@@ -917,6 +1027,54 @@ mod override_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// An undo is checked and its send controls built on the engine's thread, as an edit's are:
+    /// the scheduler only merges. The engine's control cache then matches the restored set, so
+    /// the next edit builds only its own track's controls again.
+    #[test]
+    fn an_undo_builds_its_controls_here_and_keeps_the_cache_in_step() {
+        use crate::edit::ProjectEdit;
+        use crate::model::*;
+        use crate::scheduler::built_controls as built;
+        use qtable_test_support::TestReceiver;
+        let receiver = TestReceiver::bind().unwrap();
+        let mut project = Project {
+            outputs: vec![Track::new_output(
+                TrackId(201),
+                "test",
+                "127.0.0.1",
+                receiver.addr().port(),
+            )],
+            ..Project::default()
+        };
+        for id in 1..=2 {
+            let mut track = Track::new(TrackId(id), format!("t{id}"), 0).with_probe();
+            track.set_probe_on(true);
+            track.route = Route::single(TrackId(201));
+            project.tracks.push(track);
+        }
+        let mut engine = Engine::new(project).unwrap();
+        let rename = |track: u64, name: &str| {
+            Command::Edit(ProjectEdit::RenameTrack {
+                track: TrackId(track),
+                name: name.into(),
+            })
+        };
+        built::reset();
+        engine.execute(rename(1, "renamed")).unwrap();
+        let one = built::controls();
+        assert!(one > 0, "track 1 sends something");
+        built::reset();
+        engine.execute(Command::Undo).unwrap();
+        assert_eq!(engine.project.tracks[0].name, "t1");
+        assert_eq!(built::controls(), one, "track 1's controls, built here");
+        built::reset();
+        engine.execute(rename(2, "renamed")).unwrap();
+        assert_eq!(
+            built::controls(),
+            one,
+            "track 2's controls alone: the cache already holds track 1 as restored"
+        );
+    }
     #[test]
     fn measurement_host_exposes_application_timestamps_after_project_reload() {
         use crate::scheduler::SchedulerEvent;

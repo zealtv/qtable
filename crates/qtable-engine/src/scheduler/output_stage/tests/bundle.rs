@@ -134,7 +134,7 @@ fn held_events_before_update(remove: bool) {
         panic!("update should be released")
     };
     assert_eq!(stamp, arrived);
-    rig.stages.update(&edited, controls(&edited), stamp);
+    rig.stages.update(&edited, controls(&edited), stamp, false);
     rig.stages
         .flush_events(&edited, &mut rig.sender, &mut tx, None);
     assert!(rig.read().is_empty());

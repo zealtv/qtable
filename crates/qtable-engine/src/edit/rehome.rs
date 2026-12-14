@@ -3,31 +3,60 @@
 //! with the same path and signature, or to a copy added to that track's first Target. A ref
 //! that resolves to an event with another path than the one it carries is adopted too: ids
 //! are reused and every set numbers its devices from 1, so a ref alone can name another event.
+//! Before either, a ref whose source Target's definition a Target on the new track also uses
+//! re-points to that Target, adding nothing (decided 2026-12-06): a clip copied between two
+//! tracks that share a definition plays the same entry on the other track.
 use super::EditReport;
 use crate::model::*;
+use std::collections::BTreeMap;
 
-/// A definition that travels with content from another track, keyed by its ref there.
+/// A definition that travels with content from another track, keyed by its ref there, with the
+/// current values its Target held for it there.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Carried {
     Event {
         from: EventRef,
         definition: EventDef,
+        values: BTreeMap<FieldKey, CurrentValue>,
+        /// The definition the source Target used. It is trusted only with the entry: a Target
+        /// on the new track that uses a definition of this id must hold this entry under the same
+        /// key, path and signature, since a copy may be pasted into another set, whose ids
+        /// name other definitions.
+        source: Option<DefinitionId>,
     },
     Parameter {
         from: ArgumentRef,
         definition: ParameterDef,
+        values: BTreeMap<FieldKey, CurrentValue>,
+        /// As for an event.
+        source: Option<DefinitionId>,
     },
+    /// A message lane as its clip held it, under that clip's key, for hits pasted without
+    /// their lane. The clip they land in reuses a lane with the same message, or gains a copy
+    /// under a fresh key: a key alone names a lane only in its own clip. A whole clip, or a
+    /// pasted lane, carries its message lanes itself and needs none.
+    Message(MessageLane),
 }
 
 impl Carried {
-    /// The definitions `clip` plays on `track`, to carry with a copy of it.
-    pub fn from_clip(track: &Track, clip: &Clip) -> Vec<Carried> {
+    /// The definitions `clip` plays on `track`, with their current values, to carry with a copy
+    /// of it. An entry adopted as a new copy on another track keeps these values; one that
+    /// reuses a matching entry there keeps that entry's own.
+    pub fn from_clip(definitions: &Definitions, track: &Track, clip: &Clip) -> Vec<Carried> {
+        let held = |device: &Device, key: &EntryKey| {
+            device
+                .target_view(definitions)
+                .and_then(|t| t.instance.values.entry(key))
+                .unwrap_or_default()
+        };
         clip.lane_refs()
             .into_iter()
             .filter_map(|from| {
-                let (_, definition) = track.event_def(&from)?;
+                let (device, definition) = track.event_def(definitions, &from)?;
                 Some(Carried::Event {
                     definition: definition.clone(),
+                    values: held(device, &from.key),
+                    source: device.definition_id(),
                     from,
                 })
             })
@@ -36,14 +65,71 @@ impl Carried {
                     .iter()
                     .filter_map(Lane::envelope)
                     .filter_map(|e| {
-                        let definition = parameter_definition(track, &e.target)?;
+                        let (device, definition) =
+                            track.argument_parameter(definitions, &e.target)?;
                         Some(Carried::Parameter {
                             from: e.target.clone(),
                             definition: definition.clone(),
+                            values: held(device, &definition.key),
+                            source: device.definition_id(),
                         })
                     }),
             )
+            .chain(
+                clip.lanes
+                    .iter()
+                    .filter_map(Lane::message)
+                    .cloned()
+                    .map(Carried::Message),
+            )
             .collect()
+    }
+
+    /// The message lane carried under `key`, if any.
+    pub(super) fn message<'a>(carried: &'a [Carried], key: &MessageKey) -> Option<&'a MessageLane> {
+        carried.iter().find_map(|c| match c {
+            Carried::Message(lane) if lane.key == *key => Some(lane),
+            _ => None,
+        })
+    }
+}
+
+/// The key `lane`'s message plays under in `clip`: a lane there that holds the same message, or
+/// else a copy of `lane` added under a fresh key. Nothing on any track is adopted for it.
+pub(super) fn adopt_message(clip: &mut Clip, lane: &MessageLane) -> MessageKey {
+    if let Some(found) = clip
+        .lanes
+        .iter()
+        .filter_map(Lane::message)
+        .find(|l| l.same_message(lane))
+    {
+        return found.key.clone();
+    }
+    let key = clip.fresh_message_key();
+    let at = super::lane_list::message_insertion(clip);
+    clip.lanes.insert(
+        at,
+        Lane::Message(MessageLane {
+            key: key.clone(),
+            ..lane.clone()
+        }),
+    );
+    key
+}
+
+/// Hold `values` for the new entry `key` of Target `device`, over the defaults it was seeded
+/// with: an adopted copy keeps the values its source held.
+fn keep_values(
+    track: &mut Track,
+    device: DeviceId,
+    key: &EntryKey,
+    values: &BTreeMap<FieldKey, CurrentValue>,
+) {
+    let Some(target) = track.device_mut(device).and_then(Device::target_mut) else {
+        return;
+    };
+    for (field, value) in values {
+        target.values.set(key, field, value.clone());
     }
 }
 
@@ -58,29 +144,45 @@ pub(crate) fn rehome_clip(
     carried: &[Carried],
 ) -> Result<EditReport, ModelError> {
     let device = project.next_device_id();
-    let track = project
-        .track_mut(track)
+    let (track, definitions) = project
+        .track_and_definitions_mut(track)
         .ok_or_else(|| ModelError("unknown track".into()))?;
     let mut report = EditReport::default();
     let mut adopted: Vec<(EventRef, EventRef)> = Vec::new();
     let mut kept: Vec<(EventRef, Vec<FieldType>)> = Vec::new();
     for reference in clip.lane_refs() {
         let carried = carried.iter().find_map(|c| match c {
-            Carried::Event { from, definition } if *from == reference => Some(definition),
+            Carried::Event {
+                from,
+                definition,
+                values,
+                source,
+            } if *from == reference => Some((definition, values, *source)),
             _ => None,
         });
-        if let Some((_, current)) = track.event_def(&reference)
-            && carried.is_none_or(|c| c.path == current.path)
+        if let Some((_, current)) = track.event_def(definitions, &reference)
+            && carried.is_none_or(|(c, ..)| {
+                c.path == current.path && c.trigger_encoding == current.trigger_encoding
+            })
         {
             kept.push((reference, current.signature().collect()));
             continue;
         }
-        let definition = carried
-            .ok_or_else(|| ModelError("the clip plays an event this track doesn't have".into()))?
-            .clone();
-        let new = match track.find_event_like(&definition) {
+        let (definition, values, source) = carried
+            .ok_or_else(|| ModelError("the clip plays an event this track doesn't have".into()))?;
+        if let Some((new, signature)) = shared_event(track, definitions, source, definition) {
+            // Its hits conform to the entry as it stands, as on the track they came from.
+            kept.push((reference.clone(), signature));
+            adopted.push((reference, new));
+            continue;
+        }
+        let new = match track.find_event_like(definitions, definition) {
             Some(new) => new,
-            None => track.add_event(definition, || device),
+            None => {
+                let new = track.add_event(definitions, definition.clone(), || device);
+                keep_values(track, new.device, &new.key, values);
+                new
+            }
         };
         adopted.push((reference, new));
     }
@@ -98,8 +200,54 @@ pub(crate) fn rehome_clip(
         if let Some((_, signature)) = kept.iter().find(|(kept, _)| *kept == event.definition) {
             report.converted(usize::from(event.conform(signature)), signature);
         }
-        renew(&mut event.definition);
+        if let Some(reference) = event.definition.event_mut() {
+            renew(reference);
+        }
     }
+    // A pinned path-variable value stays only where the hit's Target here declares the same key
+    // and the value fits; elsewhere the hit follows that Target.
+    for event in clip.events.iter_mut().filter(|e| !e.variables.is_empty()) {
+        let Some(reference) = event.definition.event() else {
+            continue;
+        };
+        let dropped = match track.device(reference.device).and_then(Device::target) {
+            Some(target) => target.conform_pins(&mut event.variables),
+            None => {
+                event.variables.clear();
+                true
+            }
+        };
+        report.unpinned_hits += usize::from(dropped);
+    }
+    // A lane on a path variable stays only where its Target is on this track and declares the
+    // variable; its points then fit that variable's set. Elsewhere it goes, as a pin does: the
+    // variable belongs to the Target instance, which no definition carries. A Device On lane
+    // likewise stays only where its device is on this track: the switch belongs to the device.
+    let lanes = clip.lanes.len();
+    clip.lanes.retain_mut(|lane| {
+        let Lane::Envelope(envelope) = lane else {
+            return true;
+        };
+        if envelope.target.parameter.0 == DEVICE_ON {
+            let DeviceRef::Chain(device) = envelope.target.device;
+            return track.device(device).is_some();
+        }
+        if envelope.target.parameter.0 != TARGET_PATH {
+            return true;
+        }
+        let DeviceRef::Chain(device) = envelope.target.device;
+        let key = VariableKey(envelope.target.field.0.clone());
+        let Some(variable) = track
+            .device(device)
+            .and_then(Device::target)
+            .and_then(|t| t.variable(&key))
+        else {
+            return false;
+        };
+        super::envelopes::conform_variable_points(envelope, None, &variable.values, &mut report);
+        true
+    });
+    report.removed_lanes += lanes - clip.lanes.len();
     for envelope in clip.lanes.iter_mut().filter_map(|l| match l {
         Lane::Envelope(e) => Some(e),
         _ => None,
@@ -108,23 +256,33 @@ pub(crate) fn rehome_clip(
         // kind with no definition) needs nothing carried: it resolves through the seam wherever
         // its device exists. Moved to a track without that device, the lane finds no source and
         // the edit is refused below, as an unresolved Target lane is.
-        if track.argument_parameter(&envelope.target).is_none()
-            && track.argument_info(&envelope.target).is_some()
+        if track
+            .argument_parameter(definitions, &envelope.target)
+            .is_none()
+            && track.argument_info(definitions, &envelope.target).is_some()
         {
             continue;
         }
-        let source = carried.iter().find_map(|c| match c {
-            Carried::Parameter { from, definition } if *from == envelope.target => Some(definition),
+        let (source, values, shared) = match carried.iter().find_map(|c| match c {
+            Carried::Parameter {
+                from,
+                definition,
+                values,
+                source,
+            } if *from == envelope.target => Some((definition, values, *source)),
             _ => None,
-        });
+        }) {
+            Some((source, values, shared)) => (Some(source), Some(values), shared),
+            None => (None, None, None),
+        };
         if source.is_some_and(|p| p.field(&envelope.target.field).is_none()) {
             return Err(ModelError(
                 "carried parameter is missing the automated argument".into(),
             ));
         }
-        let current = parameter_definition(track, &envelope.target);
+        let current = parameter_definition(track, definitions, &envelope.target);
         if current.is_some_and(|p| source.is_none_or(|s| s.path == p.path))
-            && track.argument_spec(&envelope.target).is_some()
+            && track.argument_spec(definitions, &envelope.target).is_some()
         {
             let new = current.unwrap().field(&envelope.target.field).unwrap();
             let old = source.and_then(|p| p.field(&envelope.target.field));
@@ -134,29 +292,39 @@ pub(crate) fn rehome_clip(
         let source = source.ok_or_else(|| {
             ModelError("the clip automates an argument this track doesn't have".into())
         })?;
-        let found = track.targets().find_map(|(d, t)| {
-            t.parameters
-                .iter()
-                .find(|p| p.path == source.path && p.field(&envelope.target.field).is_some())
-                .map(|p| (d.id, p.key.clone()))
-        });
+        let found = shared_parameter(track, definitions, shared, source, &envelope.target.field)
+            .or_else(|| {
+                track.targets(definitions).find_map(|t| {
+                    t.parameters()
+                        .iter()
+                        .find(|p| {
+                            p.path == source.path && p.field(&envelope.target.field).is_some()
+                        })
+                        .map(|p| (t.id(), p.key.clone()))
+                })
+            });
         let (id, key) = found.unwrap_or_else(|| {
-            let d = track.first_target_mut_or_insert(|| device);
-            let t = d
-                .target_mut()
-                .expect("first_target_mut_or_insert returns a Target");
-            let key = t.fresh_key(&source.path);
-            t.parameters.push(ParameterDef {
+            let target = track.first_target_mut_or_insert(definitions, || device);
+            let id = target.id();
+            let (instance, entries) = target.into_split();
+            let key = entries.fresh_key(&source.path);
+            for field in &source.fields {
+                instance.values.seed(&key, field);
+            }
+            entries.parameters.push(ParameterDef {
                 key: key.clone(),
                 ..source.clone()
             });
-            (d.id, key)
+            if let Some(values) = values {
+                keep_values(track, id, &key, values);
+            }
+            (id, key)
         });
         report.adopted_lanes += 1;
         let old = source.field(&envelope.target.field);
         envelope.target.device = DeviceRef::Chain(id);
         envelope.target.parameter = ParameterKey(key.0);
-        let new = parameter_definition(track, &envelope.target)
+        let new = parameter_definition(track, definitions, &envelope.target)
             .unwrap()
             .field(&envelope.target.field)
             .unwrap();
@@ -166,14 +334,79 @@ pub(crate) fn rehome_clip(
     Ok(report)
 }
 
-/// One lane per event or argument. Coalesced event lanes retain distinct hits;
-/// the first envelope wins. Existing destination content takes priority.
+/// The entry `carried` names on a Target of `track` that uses definition `source`, the one its
+/// source Target used: the two tracks share that definition, so the ref re-points there and
+/// nothing is added. The id alone isn't trusted: the entry there must have the carried key, path
+/// and trigger encoding. Its arguments may have changed since the copy (as they may on the track
+/// the clip came from), so it returns the entry's signature too, for the hits to conform to.
+fn shared_event(
+    track: &Track,
+    definitions: &Definitions,
+    source: Option<DefinitionId>,
+    carried: &EventDef,
+) -> Option<(EventRef, Vec<FieldType>)> {
+    let source = source?;
+    track
+        .targets(definitions)
+        .filter(|t| t.instance.definition == source)
+        .find_map(|t| {
+            let event = t.event(&carried.key)?;
+            (event.path == carried.path && event.trigger_encoding == carried.trigger_encoding).then(
+                || {
+                    let reference = EventRef {
+                        device: t.id(),
+                        key: event.key.clone(),
+                    };
+                    (reference, event.signature().collect())
+                },
+            )
+        })
+}
+
+/// `shared_event` for an automated parameter argument: the Target that uses definition `source`
+/// and holds the carried parameter under its key and path, with the automated argument.
+fn shared_parameter(
+    track: &Track,
+    definitions: &Definitions,
+    source: Option<DefinitionId>,
+    carried: &ParameterDef,
+    field: &FieldKey,
+) -> Option<(DeviceId, EntryKey)> {
+    let source = source?;
+    track
+        .targets(definitions)
+        .filter(|t| t.instance.definition == source)
+        .find_map(|t| {
+            let parameter = t
+                .definition
+                .parameters
+                .iter()
+                .find(|p| p.key == carried.key)?;
+            (parameter.path == carried.path && parameter.field(field).is_some())
+                .then(|| (t.id(), parameter.key.clone()))
+        })
+}
+
+/// One lane per event, message or argument. Coalesced event and message lanes retain distinct
+/// hits; the first envelope wins. Existing destination content takes priority. A message lane
+/// coalesces with one that holds the same message, whatever their keys; one whose key is
+/// already taken by another message takes a fresh key, and its hits follow it.
 pub(super) fn retain_unique_lanes(
     clip: &mut Clip,
     existing: &[Lane],
     existing_hits: &[Event],
     report: &mut EditReport,
 ) {
+    let mut messages: Vec<MessageLane> =
+        existing.iter().filter_map(Lane::message).cloned().collect();
+    let mut keys: Vec<MessageKey> = messages
+        .iter()
+        .chain(clip.lanes.iter().filter_map(Lane::message))
+        .map(|l| l.key.clone())
+        .collect();
+    // Each copied key's key in the result, where it changed.
+    let mut renamed: Vec<(MessageKey, MessageKey)> = Vec::new();
+    let mut coalesced_messages = Vec::new();
     let mut events: Vec<_> = existing
         .iter()
         .filter_map(Lane::event)
@@ -185,7 +418,7 @@ pub(super) fn retain_unique_lanes(
         .map(|e| e.target.clone())
         .collect();
     let mut coalesced_events = Vec::new();
-    clip.lanes.retain(|lane| {
+    clip.lanes.retain_mut(|lane| {
         let duplicate = match lane {
             Lane::Events(l) => {
                 let duplicate = events.contains(&l.definition);
@@ -194,6 +427,22 @@ pub(super) fn retain_unique_lanes(
                     coalesced_events.push(l.definition.clone());
                 }
                 duplicate
+            }
+            Lane::Message(l) => {
+                if let Some(found) = messages.iter().find(|m| m.same_message(l)) {
+                    renamed.push((l.key.clone(), found.key.clone()));
+                    coalesced_messages.push(found.key.clone());
+                    true
+                } else {
+                    if messages.iter().any(|m| m.key == l.key) {
+                        let fresh = MessageKey::fresh(&keys);
+                        keys.push(fresh.clone());
+                        renamed.push((l.key.clone(), fresh.clone()));
+                        l.key = fresh;
+                    }
+                    messages.push(l.clone());
+                    false
+                }
             }
             Lane::Envelope(e) => {
                 let duplicate = arguments.contains(&e.target);
@@ -207,12 +456,23 @@ pub(super) fn retain_unique_lanes(
         report.removed_lanes += usize::from(duplicate);
         !duplicate
     });
+    for hit in &mut clip.events {
+        if let HitRef::Message(key) = &mut hit.definition
+            && let Some((_, new)) = renamed.iter().find(|(old, _)| old == key)
+        {
+            *key = new.clone();
+        }
+    }
     // Compare after adoption/conformance, when distinct source refs may name the
     // same destination event. Preserve existing hits, even deliberate repeats.
-    if !coalesced_events.is_empty() {
+    if !coalesced_events.is_empty() || !coalesced_messages.is_empty() {
         let mut kept = existing_hits.to_vec();
         clip.events.retain(|hit| {
-            if !coalesced_events.contains(&hit.definition) {
+            let coalesced = match &hit.definition {
+                HitRef::Event(r) => coalesced_events.contains(r),
+                HitRef::Message(key) => coalesced_messages.contains(key),
+            };
+            if !coalesced {
                 return true;
             }
             if kept.contains(hit) {
@@ -229,6 +489,10 @@ pub(super) fn retain_unique_lanes(
     }
 }
 
-fn parameter_definition<'a>(track: &'a Track, target: &ArgumentRef) -> Option<&'a ParameterDef> {
-    Some(track.argument_parameter(target)?.1)
+fn parameter_definition<'a>(
+    track: &'a Track,
+    definitions: &'a Definitions,
+    target: &ArgumentRef,
+) -> Option<&'a ParameterDef> {
+    Some(track.argument_parameter(definitions, target)?.1)
 }

@@ -15,6 +15,8 @@ fn project() -> Project {
         id: SceneId(id),
         name: format!("Scene {id}"),
         follow_actions: Default::default(),
+        tempo: None,
+        time_signature: None,
     }));
     for t in &mut p.tracks {
         t.slots.resize_with(24, Default::default);
@@ -464,6 +466,105 @@ fn header_scroll_cancellation_and_resize_never_use_stale_hover() {
                 .any(|a| matches!(a, Action::PlaceTrack { .. }))
         );
     }
+}
+
+#[test]
+fn scrolling_under_a_stationary_scene_press_does_not_start_a_drag() {
+    let mut h = Harness::new(true);
+    let (rows, _, main) = h.bounds();
+    let header_h = h
+        .app
+        .grid_layout
+        .get(h.app.project(), h.app.project_revision())
+        .header_h;
+    h.redraw();
+    // No pointer movement occurs between this press and release. A wheel or
+    // trackpad scroll changes content coordinates, not the physical gesture.
+    h.press(Point::new(
+        main.x + main.width - 10.,
+        rows.y + header_h + (CELL_H + GAP) + 10.,
+    ));
+    let revision = h.app.project_revision();
+    h.send(Event::Mouse(mouse::Event::WheelScrolled {
+        delta: mouse::ScrollDelta::Lines { x: 0., y: -5. },
+    }));
+    h.redraw();
+    assert!(h.y_offset > 0, "the rows must actually scroll");
+    h.release();
+    assert!(
+        !h.actions
+            .iter()
+            .any(|a| matches!(a, Action::MoveScenes { .. })),
+        "scrolling without a pointer move must not move scenes: {:?}",
+        h.actions
+    );
+    assert_eq!(h.app.project_revision(), revision);
+}
+
+#[test]
+fn scrolling_under_a_stationary_track_press_does_not_start_a_drag() {
+    let mut h = Harness::new(true);
+    let (rows, tracks, _) = h.bounds();
+    h.redraw();
+    h.press(Point::new(tracks.x + 15., rows.y + 35.));
+    let revision = h.app.project_revision();
+    h.send(Event::Mouse(mouse::Event::WheelScrolled {
+        delta: mouse::ScrollDelta::Lines { x: -5., y: 0. },
+    }));
+    h.redraw();
+    assert!(h.app.grid_scroll_x > 0, "the columns must actually scroll");
+    h.release();
+    assert!(
+        !h.actions
+            .iter()
+            .any(|a| matches!(a, Action::PlaceTrack { .. } | Action::PlaceTracks { .. })),
+        "scrolling without a pointer move must not move tracks: {:?}",
+        h.actions
+    );
+    assert_eq!(h.app.project_revision(), revision);
+}
+
+#[test]
+fn scrolling_under_a_stationary_clip_press_does_not_start_a_drag() {
+    let mut h = Harness::new(true);
+    // Put one clip in the first visible column, above the later scroll destination.
+    let mut project = h.app.project().clone();
+    project.tracks[0].slots[1].clip = Some(
+        Clip::new(
+            qtable_engine::model::ClipId(900),
+            "Clip",
+            qtable_engine::model::BeatTime(3840),
+            project.tracks[0].colour,
+        )
+        .unwrap(),
+    );
+    h.app = App::new(Engine::new(project).unwrap(), "120".into(), None);
+    let (rows, tracks, _) = h.bounds();
+    let header_h = h
+        .app
+        .grid_layout
+        .get(h.app.project(), h.app.project_revision())
+        .header_h;
+    h.redraw();
+    h.press(Point::new(
+        tracks.x + 60.,
+        rows.y + header_h + CELL_H + GAP + 10.,
+    ));
+    let revision = h.app.project_revision();
+    h.send(Event::Mouse(mouse::Event::WheelScrolled {
+        delta: mouse::ScrollDelta::Lines { x: 0., y: -5. },
+    }));
+    h.redraw();
+    assert!(h.y_offset > 0, "the rows must actually scroll");
+    h.release();
+    assert!(
+        !h.actions
+            .iter()
+            .any(|a| matches!(a, Action::DropClip { .. } | Action::DropClips { .. })),
+        "scrolling without a pointer move must not move clips: {:?}",
+        h.actions
+    );
+    assert_eq!(h.app.project_revision(), revision);
 }
 
 #[test]

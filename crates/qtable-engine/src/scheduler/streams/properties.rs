@@ -94,7 +94,7 @@ fn run(
 ) -> Vec<Sent> {
     let t0 = Instant::now();
     let mut stream: Stream = stream_with(&routes(delays));
-    stream.gate(true, true, t0);
+    stream.gate(true, true, true, t0);
     let mut sent = Vec::new();
     let mut next_block = 0;
     let mut next_gate = 0;
@@ -108,7 +108,7 @@ fn run(
                 arrive(&mut stream, &planned[next_block], t0);
                 next_block += 1;
             }
-            stream.gate(playing, true, t0 + at);
+            stream.gate(playing, true, true, t0 + at);
             next_gate += 1;
         }
         while next_block < planned.len() && planned[next_block].arrival <= pass {

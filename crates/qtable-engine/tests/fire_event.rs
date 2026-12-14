@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use qtable_engine::edit::{ProjectEdit, TargetEdit};
+use qtable_engine::edit::{DefinitionEdit, ProjectEdit, TargetEdit};
 use qtable_engine::engine::{Command, Engine, EngineError};
 use qtable_engine::model::*;
 use qtable_test_support::TestReceiver;
@@ -10,7 +10,9 @@ fn project(receiver: &TestReceiver) -> (Project, EventRef) {
     let mut track = Track::new(TrackId(1), "Track", 0);
     track.route = Route::single(TrackId(2));
     track.path = Path::new("/track").unwrap();
+    let mut definitions = Definitions::default();
     let hit = track.hit(
+        &mut definitions,
         BeatTime::ZERO,
         OscAddress::Relative("/cue".into()),
         vec![
@@ -21,24 +23,30 @@ fn project(receiver: &TestReceiver) -> (Project, EventRef) {
         ],
         || DeviceId(1),
     );
-    let definition = track.event_def_mut(&hit.definition).unwrap();
+    let definition = track
+        .event_def_mut(&mut definitions, hit.definition.event().unwrap())
+        .unwrap();
     for (field, value) in definition.fields.iter_mut().zip(hit.arguments) {
         field.default = value;
-        field.value = None;
-        field.text = None;
-        field.seed_current();
     }
     let target = track.devices[0].target_mut().unwrap();
     target.path = Path::new("/target").unwrap();
+    // The current values start at the new defaults.
+    target.values = TargetValues::default();
     let mut output = Track::new_output(TrackId(2), "Out", "127.0.0.1", receiver.addr().port());
     output.path = Path::new("/out").unwrap();
     (
-        Project {
-            tracks: vec![track],
-            outputs: vec![output],
-            ..Project::default()
+        {
+            let mut p = Project {
+                tracks: vec![track],
+                outputs: vec![output],
+                definitions,
+                ..Project::default()
+            };
+            p.seed_values();
+            p
         },
-        hit.definition,
+        hit.definition.event().unwrap().clone(),
     )
 }
 
@@ -179,9 +187,13 @@ fn bundled_manual_hits_report_sent_once_each_after_they_go() {
 fn absolute_zero_field_event_uses_event_budget_and_bundle_while_stopped() {
     let receiver = TestReceiver::bind().unwrap();
     let (mut p, event) = project(&receiver);
-    let definition = p.tracks[0].event_def_mut(&event).unwrap();
+    let definition = p.event_def_mut(TrackId(1), &event).unwrap();
     definition.path = OscAddress::Absolute("/bang".into());
     definition.fields.clear();
+    // The event has no arguments now, so the Target holds no values for it.
+    let mut target = p.target_view_mut(event.device).unwrap();
+    target.instance_mut().values = TargetValues::default();
+    p.seed_values();
     let settings = &mut p.outputs[0].output.as_mut().unwrap().stage;
     settings.frame_rate = 1.0;
     settings.bundle = true;
@@ -269,14 +281,16 @@ fn queued_values_survive_edits_and_transport_stop() {
     fire(&mut engine, &event);
     engine
         .execute(Command::Edit(
-            qtable_engine::edit::ProjectEdit::EditTarget {
-                device: event.device,
-                edit: qtable_engine::edit::TargetEdit::SetFieldDefault {
+            qtable_engine::edit::ProjectEdit::edit_definition_of(
+                engine.project(),
+                event.device,
+                qtable_engine::edit::DefinitionEdit::SetFieldDefault {
                     entry: event.key.clone(),
                     field: FieldKey("f1".into()),
                     default: OscArgument::Int(99),
                 },
-            },
+            )
+            .unwrap(),
         ))
         .unwrap();
     engine.execute(Command::Stop).unwrap();
@@ -321,7 +335,7 @@ fn the_bang_sends_edited_current_values_and_leaves_the_defaults() {
         "f4",
         OscArgument::String("edited".into()),
     );
-    let (_, definition) = engine.project().tracks[0].event_def(&event).unwrap();
+    let (_, definition) = engine.project().event_def(TrackId(1), &event).unwrap();
     let defaults: Vec<_> = definition
         .fields
         .iter()
@@ -386,24 +400,32 @@ fn deleting_event_cancels_delayed_hit_even_when_its_key_is_reused() {
         let mut engine = Engine::new(p).unwrap();
         fire(&mut engine, &event);
         engine
-            .execute(Command::Edit(ProjectEdit::EditTarget {
-                device: event.device,
-                edit: TargetEdit::RemoveEntries {
-                    keys: vec![event.key.clone()],
-                },
-            }))
+            .execute(Command::Edit(
+                ProjectEdit::edit_definition_of(
+                    engine.project(),
+                    event.device,
+                    DefinitionEdit::RemoveEntries {
+                        keys: vec![event.key.clone()],
+                    },
+                )
+                .unwrap(),
+            ))
             .unwrap();
         if recreate {
             engine
-                .execute(Command::Edit(ProjectEdit::EditTarget {
-                    device: event.device,
-                    edit: TargetEdit::AddEvent {
-                        path: OscAddress::Relative("/cue".into()),
-                        name: String::new(),
-                    },
-                }))
+                .execute(Command::Edit(
+                    ProjectEdit::edit_definition_of(
+                        engine.project(),
+                        event.device,
+                        DefinitionEdit::AddEvent {
+                            path: OscAddress::Relative("/cue".into()),
+                            name: String::new(),
+                        },
+                    )
+                    .unwrap(),
+                ))
                 .unwrap();
-            assert!(engine.project().tracks[0].event_def(&event).is_some());
+            assert!(engine.project().event_def(TrackId(1), &event).is_some());
         }
         assert!(
             receiver
@@ -427,6 +449,7 @@ fn replacing_device_with_reused_id_cancels_delayed_hit() {
     let (mut p, event) = project(&receiver);
     p.tracks[0].delay_ms = 500.0;
     let device = p.tracks[0].devices[0].clone();
+    let definitions = p.definitions.used_by([&device]);
     let mut engine = Engine::new(p).unwrap();
     fire(&mut engine, &event);
     engine
@@ -438,10 +461,11 @@ fn replacing_device_with_reused_id_cancels_delayed_hit() {
         .execute(Command::Edit(ProjectEdit::PasteDevices {
             track: TrackId(1),
             devices: vec![device],
+            definitions,
             before: None,
         }))
         .unwrap();
-    assert!(engine.project().tracks[0].event_def(&event).is_some());
+    assert!(engine.project().event_def(TrackId(1), &event).is_some());
     assert!(
         receiver
             .wait_for_messages(1, Duration::from_millis(650))
@@ -497,40 +521,26 @@ fn replacing_output_with_reused_id_cancels_delayed_hit() {
 fn a_set_saved_without_event_values_loads_with_them_seeded_from_the_defaults() {
     let receiver = TestReceiver::bind().unwrap();
     let (mut p, event) = project(&receiver);
-    let (_, definition) = p.tracks[0].event_def(&event).unwrap();
-    assert_eq!(definition.fields[0].value, Some(7.0));
+    let view = p.target_view(event.device).unwrap();
+    assert_eq!(view.value(&event.key, &FieldKey("f1".into())), Some(7.0));
     let dir = std::env::temp_dir().join(format!("qtable-seed-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("set.qtable");
-    p.tracks[0].event_def_mut(&event).unwrap().fields[2].default = OscArgument::Bool(false);
-    p.tracks[0].event_def_mut(&event).unwrap().fields[2].value = Some(0.0);
+    p.event_def_mut(TrackId(1), &event).unwrap().fields[2].default = OscArgument::Bool(false);
+    // A hand-written set may leave a Target's values out.
+    p.tracks[0].devices[0].target_mut().unwrap().values = TargetValues::default();
     qtable_engine::file::save(&path, &p).unwrap();
     let stored = std::fs::read_to_string(&path).unwrap();
-    let mut dropped = 0;
-    let stripped: String = stored
-        .lines()
-        .filter(|line| {
-            let drop = [
-                "value: 7.0,",
-                "value: 0.25,",
-                "value: 0.0,",
-                "text: \"fire\",",
-            ]
-            .contains(&line.trim());
-            dropped += usize::from(drop);
-            !drop
-        })
-        .map(|line| format!("{line}\n"))
-        .collect();
-    assert_eq!(dropped, 4, "{stored}");
-    std::fs::write(&path, stripped).unwrap();
+    assert!(!stored.contains("values:"), "{stored}");
     let loaded = qtable_engine::file::load(&path).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
-    let (_, definition) = loaded.tracks[0].event_def(&event).unwrap();
-    let current: Vec<_> = definition
+    let view = loaded.target_view(event.device).unwrap();
+    let current: Vec<_> = view
+        .event(&event.key)
+        .unwrap()
         .fields
         .iter()
-        .map(|f| f.current_argument())
+        .map(|f| view.current_argument(&event.key, f))
         .collect();
     assert_eq!(
         current,
@@ -541,4 +551,5 @@ fn a_set_saved_without_event_values_loads_with_them_seeded_from_the_defaults() {
             OscArgument::String("fire".into())
         ]
     );
+    loaded.validate().unwrap();
 }

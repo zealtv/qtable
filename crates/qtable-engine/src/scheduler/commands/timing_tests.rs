@@ -82,7 +82,7 @@ fn unadmitted_commands_keep_dequeue_time_and_only_temporal_commands_move_floor()
             Policy::Timing,
         ),
         (
-            SchedulerCommand::FireEvent(TrackId(1), event),
+            SchedulerCommand::FireEvent(TrackId(1), event.event().unwrap().clone()),
             Policy::NonTemporal,
         ),
         (

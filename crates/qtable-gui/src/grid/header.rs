@@ -107,6 +107,8 @@ pub(super) struct ColumnDrag {
     pub key: ColumnKey,
     pub selected: Vec<TrackId>,
     pub collapse_on_click: bool,
+    /// The press in window coordinates. Only pointer motion away from it starts the drag:
+    /// scrolling under a still pointer moves `cursor` through the content, never the gesture.
     pub origin: Point,
     pub cursor: Point,
     pub revision: u64,
@@ -115,7 +117,10 @@ pub(super) struct ColumnDrag {
 }
 impl ColumnDrag {
     pub fn dragging(&self) -> bool {
-        self.started || crate::selection::header_dragging(self.origin, self.cursor)
+        self.started
+    }
+    pub(super) fn moved(&mut self, window: Point) {
+        self.started |= crate::selection::header_dragging(self.origin, window);
     }
 }
 
@@ -205,6 +210,8 @@ pub(super) struct Surface {
     pub bounds: Rectangle,
     pub visible: Option<Rectangle>,
     pub pinned: bool,
+    /// The pointer in window coordinates.
+    pub window: Option<Point>,
 }
 
 impl Surface {
@@ -222,6 +229,8 @@ impl Surface {
 pub(crate) struct Gestures {
     pub(super) tracks: Gesture,
     pub(super) outputs: Gesture,
+    /// Reported by the window's root widget; every grid drag measures its threshold here.
+    pub(crate) pointer: crate::control::pointer::Pointer,
 }
 
 impl Gestures {
@@ -301,6 +310,11 @@ pub(super) fn shared_drag_update(
             return Some(canvas::Action::request_redraw());
         }
         refresh_cursor(current, at.unwrap(), bounds, visible);
+        if gesture.capture.get().is_some() {
+            // The startup hook's synthetic pointer moves in content coordinates.
+            let cursor = current.cursor;
+            current.moved(cursor);
+        }
         if let Some(dropping) = finish_capture {
             #[cfg(any(test, feature = "dev-hooks"))]
             let preview = drop_selected_at(
@@ -372,6 +386,11 @@ pub(super) fn shared_drag_update(
     } else {
         mouse::Cursor::Unavailable
     };
+    if let canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) = event
+        && let Some((current, window)) = drag.as_mut().zip(surface.window)
+    {
+        current.moved(window);
+    }
     let action = drag_update(model, cols, xs, &mut drag, event, release_cursor, bounds);
     if let Some(current) = drag.as_mut() {
         if let Some(at) = at {
@@ -388,7 +407,6 @@ pub(super) fn shared_drag_update(
 
 fn refresh_cursor(drag: &mut ColumnDrag, at: Point, bounds: Rectangle, visible: Rectangle) {
     drag.cursor = Point::new(at.x - bounds.x, at.y - bounds.y);
-    drag.started |= crate::selection::header_dragging(drag.origin, drag.cursor);
     drag.inside = visible.contains(at);
 }
 
@@ -407,12 +425,13 @@ pub(super) fn drag_update(
         return Some(canvas::Action::request_redraw());
     }
     match event {
-        canvas::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+        canvas::Event::Mouse(mouse::Event::CursorMoved { position }) => {
+            // The event keeps window coordinates, whatever the scroll.
+            drag.moved(*position);
             // Scrollable levitates its child cursor outside the visible viewport.
             // land() keeps its translated content coordinates so hidden boundaries remain reachable.
             drag.inside = cursor.land().position().is_some_and(|point| {
                 drag.cursor = Point::new(point.x - bounds.x, point.y - bounds.y);
-                drag.started |= crate::selection::header_dragging(drag.origin, drag.cursor);
                 drag.cursor.x >= 0.0
                     && drag.cursor.x <= bounds.width
                     && drag.cursor.y >= 0.0
@@ -624,6 +643,7 @@ pub(crate) fn capture_session(app: &mut crate::app::App, scenario: &str) {
     let bounds = Rectangle::with_size(Size::new(layout.end() + super::TRACK_W, layout.header_h));
     if let Some(current) = drag.as_mut() {
         current.cursor = at;
+        current.moved(at);
     }
     if scenario.ends_with("-drop") {
         let action = drag.as_mut().and_then(|current| {

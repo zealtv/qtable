@@ -197,7 +197,7 @@ fn a_browser_monitor_drag_scrolls_and_releases_at_the_new_chain_end() {
     let mut h = Harness::new();
     let _ = crate::update::update(
         &mut h.app,
-        Message::Browser(crate::browser::Action::Press(NewDevice::Monitor)),
+        Message::Browser(crate::browser::Action::Press(NewDevice::Monitor.into())),
     );
     h.move_to(Point::new(SIZE.width - 5.0, 30.0));
     // No later pointer move: redraws must scroll and refresh the release geometry.
@@ -225,7 +225,7 @@ fn leaving_the_chain_stops_scrolling_and_an_outside_release_adds_nothing() {
     let mut h = Harness::new();
     let _ = crate::update::update(
         &mut h.app,
-        Message::Browser(crate::browser::Action::Press(NewDevice::Monitor)),
+        Message::Browser(crate::browser::Action::Press(NewDevice::Monitor.into())),
     );
     h.move_to(Point::new(SIZE.width - 5.0, 30.0));
     h.hold(20);

@@ -87,12 +87,16 @@ pub fn view(
         model
     };
     let live = model.live(project, &state.editor.automation);
+    let context_message = state.editor.message_for(key, clip);
+    // The Message row's line; Envelopes reads out its chosen argument after the choosers.
+    let line = super::message_line::of_tab(project, &state.editor, key, clip, &choice);
     let context = super::event_timeline::Context {
         events_only: choice.tab == EditorTab::Events,
         content: state.editor.content.clone(),
         lane_range: super::event_editor::lanes::range(
             &state.editor,
             key,
+            &project.definitions,
             project.track(track),
             clip,
         ),
@@ -102,6 +106,8 @@ pub fn view(
         command_down: state.editor.command_down,
         draw: state.editor.draw.on,
         focused: state.editor.focused,
+        pins: super::event_timeline::pin_texts(project, track, clip),
+        message: context_message.clone(),
         // One window for the clip, shared by all three tabs.
         window: state.editor.zooms.window(
             track,
@@ -208,16 +214,25 @@ pub fn view(
             project,
             key,
             state.editor.revision,
-            (&choice, live_chosen),
+            (
+                &choice,
+                live_chosen,
+                context_message.as_ref(),
+                line.as_ref()
+            ),
             &fields,
             state
                 .editor
                 .content
                 .as_ref()
-                .and_then(|s| s.summary(project.time_signature))
+                .and_then(|s| s
+                    .summary(project.time_signature)
+                    .map(|text| (text, &s.hits)))
                 .map_or_else(
                     || super::event_strip::view(project, clip, &fields, selection),
-                    |summary| detail::panel(text(summary).size(detail::TEXT_SIZE)).into()
+                    |(summary, hits)| super::event_strip::several(
+                        project, clip, &fields, summary, hits
+                    )
                 ),
         ),
     ]
@@ -238,13 +253,16 @@ pub fn view(
 }
 
 /// What an empty Events or Overview says: why it is empty and how to fill it, in one sentence.
-/// Rows come from the track's Target devices (`lanes-come-from-the-device-not-the-clip`), so the
-/// way in is the device, or for Overview also an envelope drawn on the Envelopes tab.
+/// Event rows come from the track's Target devices and message lanes from the Message field
+/// below, so the ways in are typing a message, the device, or for Overview also an envelope drawn
+/// on the Envelopes tab.
 pub(super) fn empty_hint(tab: EditorTab) -> &'static str {
     match tab {
-        EditorTab::Events => "No events yet. Add one to a Target device on this track.",
+        EditorTab::Events => {
+            "No events yet. Type a message below, or add an event to a Target device on this track."
+        }
         _ => {
-            "No events or envelopes yet. Add events to a Target device, or draw an envelope on the Envelopes tab."
+            "No events or envelopes yet. Type a message below, add events to a Target device, or draw an envelope on the Envelopes tab."
         }
     }
 }

@@ -10,6 +10,7 @@ pub mod file;
 pub mod generator;
 pub mod meter;
 pub mod model;
+pub mod oscquery;
 pub mod points;
 
 pub mod resolver;

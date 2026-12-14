@@ -2,7 +2,7 @@
 // Each track has a Receiver device that defines the events its clips send; "Level" events carry a Float.
 #![enable(implicit_some)]
 (
-    version: 16,
+    version: 24,
     project: (
         tempo: (112.0),
         time_signature: (
@@ -137,38 +137,15 @@
                         id: (1),
                         name: "Receiver",
                         kind: Target((
-                            events: [
-                                (
-                                    key: ("kick"),
-                                    name: "Kick",
-                                    path: Relative("/kick"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            name: "Value",
-                                            value_type: Int,
-                                            control: NumberBox,
-                                            default: Int(1),
-                                            value: 1.0,
-                                        ),
-                                    ],
-                                ),
-                                (
-                                    key: ("level"),
-                                    name: "Level",
-                                    path: Relative("/kick/level"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            name: "Value",
-                                            value_type: Float,
-                                            control: NumberBox,
-                                            default: Float(0.3),
-                                            value: 0.30000001192092896,
-                                        ),
-                                    ],
-                                ),
-                            ],
+                            definition: (1),
+                            values: {
+                                ("kick"): {
+                                    ("f1"): 1.0,
+                                },
+                                ("level"): {
+                                    ("f1"): 0.30000001192092896,
+                                },
+                            },
                         )),
                     ),
                 ],
@@ -619,38 +596,15 @@
                         id: (2),
                         name: "Receiver",
                         kind: Target((
-                            events: [
-                                (
-                                    key: ("snare"),
-                                    name: "Snare",
-                                    path: Relative("/snare"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            name: "Value",
-                                            value_type: Int,
-                                            control: NumberBox,
-                                            default: Int(2),
-                                            value: 2.0,
-                                        ),
-                                    ],
-                                ),
-                                (
-                                    key: ("level"),
-                                    name: "Level",
-                                    path: Relative("/snare/level"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            name: "Value",
-                                            value_type: Float,
-                                            control: NumberBox,
-                                            default: Float(0.35),
-                                            value: 0.3499999940395355,
-                                        ),
-                                    ],
-                                ),
-                            ],
+                            definition: (2),
+                            values: {
+                                ("level"): {
+                                    ("f1"): 0.3499999940395355,
+                                },
+                                ("snare"): {
+                                    ("f1"): 2.0,
+                                },
+                            },
                         )),
                     ),
                 ],
@@ -1101,38 +1055,15 @@
                         id: (3),
                         name: "Receiver",
                         kind: Target((
-                            events: [
-                                (
-                                    key: ("percussion"),
-                                    name: "Percussion",
-                                    path: Relative("/percussion"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            name: "Value",
-                                            value_type: Int,
-                                            control: NumberBox,
-                                            default: Int(3),
-                                            value: 3.0,
-                                        ),
-                                    ],
-                                ),
-                                (
-                                    key: ("level"),
-                                    name: "Level",
-                                    path: Relative("/percussion/level"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            name: "Value",
-                                            value_type: Float,
-                                            control: NumberBox,
-                                            default: Float(0.4),
-                                            value: 0.4000000059604645,
-                                        ),
-                                    ],
-                                ),
-                            ],
+                            definition: (3),
+                            values: {
+                                ("level"): {
+                                    ("f1"): 0.4000000059604645,
+                                },
+                                ("percussion"): {
+                                    ("f1"): 3.0,
+                                },
+                            },
                         )),
                     ),
                 ],
@@ -1583,38 +1514,15 @@
                         id: (4),
                         name: "Receiver",
                         kind: Target((
-                            events: [
-                                (
-                                    key: ("bass"),
-                                    name: "Bass",
-                                    path: Relative("/bass"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            name: "Value",
-                                            value_type: Int,
-                                            control: NumberBox,
-                                            default: Int(4),
-                                            value: 4.0,
-                                        ),
-                                    ],
-                                ),
-                                (
-                                    key: ("level"),
-                                    name: "Level",
-                                    path: Relative("/bass/level"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            name: "Value",
-                                            value_type: Float,
-                                            control: NumberBox,
-                                            default: Float(0.45),
-                                            value: 0.44999998807907104,
-                                        ),
-                                    ],
-                                ),
-                            ],
+                            definition: (4),
+                            values: {
+                                ("bass"): {
+                                    ("f1"): 4.0,
+                                },
+                                ("level"): {
+                                    ("f1"): 0.44999998807907104,
+                                },
+                            },
                         )),
                     ),
                 ],
@@ -2064,38 +1972,15 @@
                         id: (5),
                         name: "Receiver",
                         kind: Target((
-                            events: [
-                                (
-                                    key: ("synth"),
-                                    name: "Synth",
-                                    path: Relative("/synth"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            name: "Value",
-                                            value_type: Int,
-                                            control: NumberBox,
-                                            default: Int(5),
-                                            value: 5.0,
-                                        ),
-                                    ],
-                                ),
-                                (
-                                    key: ("level"),
-                                    name: "Level",
-                                    path: Relative("/synth/level"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            name: "Value",
-                                            value_type: Float,
-                                            control: NumberBox,
-                                            default: Float(0.5),
-                                            value: 0.5,
-                                        ),
-                                    ],
-                                ),
-                            ],
+                            definition: (5),
+                            values: {
+                                ("level"): {
+                                    ("f1"): 0.5,
+                                },
+                                ("synth"): {
+                                    ("f1"): 5.0,
+                                },
+                            },
                         )),
                     ),
                 ],
@@ -2662,38 +2547,15 @@
                         id: (6),
                         name: "Receiver",
                         kind: Target((
-                            events: [
-                                (
-                                    key: ("lead"),
-                                    name: "Lead",
-                                    path: Relative("/lead"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            name: "Value",
-                                            value_type: Int,
-                                            control: NumberBox,
-                                            default: Int(6),
-                                            value: 6.0,
-                                        ),
-                                    ],
-                                ),
-                                (
-                                    key: ("level"),
-                                    name: "Level",
-                                    path: Relative("/lead/level"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            name: "Value",
-                                            value_type: Float,
-                                            control: NumberBox,
-                                            default: Float(0.55),
-                                            value: 0.550000011920929,
-                                        ),
-                                    ],
-                                ),
-                            ],
+                            definition: (6),
+                            values: {
+                                ("lead"): {
+                                    ("f1"): 6.0,
+                                },
+                                ("level"): {
+                                    ("f1"): 0.550000011920929,
+                                },
+                            },
                         )),
                     ),
                 ],
@@ -3144,38 +3006,15 @@
                         id: (7),
                         name: "Receiver",
                         kind: Target((
-                            events: [
-                                (
-                                    key: ("pads"),
-                                    name: "Pads",
-                                    path: Relative("/pads"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            name: "Value",
-                                            value_type: Int,
-                                            control: NumberBox,
-                                            default: Int(7),
-                                            value: 7.0,
-                                        ),
-                                    ],
-                                ),
-                                (
-                                    key: ("level"),
-                                    name: "Level",
-                                    path: Relative("/pads/level"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            name: "Value",
-                                            value_type: Float,
-                                            control: NumberBox,
-                                            default: Float(0.6),
-                                            value: 0.6000000238418579,
-                                        ),
-                                    ],
-                                ),
-                            ],
+                            definition: (7),
+                            values: {
+                                ("level"): {
+                                    ("f1"): 0.6000000238418579,
+                                },
+                                ("pads"): {
+                                    ("f1"): 7.0,
+                                },
+                            },
                         )),
                     ),
                 ],
@@ -3626,38 +3465,15 @@
                         id: (8),
                         name: "Receiver",
                         kind: Target((
-                            events: [
-                                (
-                                    key: ("lights"),
-                                    name: "Lights",
-                                    path: Relative("/lights"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            name: "Value",
-                                            value_type: Int,
-                                            control: NumberBox,
-                                            default: Int(8),
-                                            value: 8.0,
-                                        ),
-                                    ],
-                                ),
-                                (
-                                    key: ("level"),
-                                    name: "Level",
-                                    path: Relative("/lights/level"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            name: "Value",
-                                            value_type: Float,
-                                            control: NumberBox,
-                                            default: Float(0.65),
-                                            value: 0.6499999761581421,
-                                        ),
-                                    ],
-                                ),
-                            ],
+                            definition: (8),
+                            values: {
+                                ("level"): {
+                                    ("f1"): 0.6499999761581421,
+                                },
+                                ("lights"): {
+                                    ("f1"): 8.0,
+                                },
+                            },
                         )),
                     ),
                 ],
@@ -4108,38 +3924,15 @@
                         id: (9),
                         name: "Receiver",
                         kind: Target((
-                            events: [
-                                (
-                                    key: ("visuals"),
-                                    name: "Visuals",
-                                    path: Relative("/visuals"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            name: "Value",
-                                            value_type: Int,
-                                            control: NumberBox,
-                                            default: Int(9),
-                                            value: 9.0,
-                                        ),
-                                    ],
-                                ),
-                                (
-                                    key: ("level"),
-                                    name: "Level",
-                                    path: Relative("/visuals/level"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            name: "Value",
-                                            value_type: Float,
-                                            control: NumberBox,
-                                            default: Float(0.7),
-                                            value: 0.699999988079071,
-                                        ),
-                                    ],
-                                ),
-                            ],
+                            definition: (9),
+                            values: {
+                                ("level"): {
+                                    ("f1"): 0.699999988079071,
+                                },
+                                ("visuals"): {
+                                    ("f1"): 9.0,
+                                },
+                            },
                         )),
                     ),
                 ],
@@ -4589,38 +4382,15 @@
                         id: (10),
                         name: "Receiver",
                         kind: Target((
-                            events: [
-                                (
-                                    key: ("aux"),
-                                    name: "Aux",
-                                    path: Relative("/aux"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            name: "Value",
-                                            value_type: Int,
-                                            control: NumberBox,
-                                            default: Int(10),
-                                            value: 10.0,
-                                        ),
-                                    ],
-                                ),
-                                (
-                                    key: ("level"),
-                                    name: "Level",
-                                    path: Relative("/aux/level"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            name: "Value",
-                                            value_type: Float,
-                                            control: NumberBox,
-                                            default: Float(0.75),
-                                            value: 0.75,
-                                        ),
-                                    ],
-                                ),
-                            ],
+                            definition: (10),
+                            values: {
+                                ("aux"): {
+                                    ("f1"): 10.0,
+                                },
+                                ("level"): {
+                                    ("f1"): 0.75,
+                                },
+                            },
                         )),
                     ),
                 ],
@@ -5181,5 +4951,347 @@
             ),
             slots: [],
         ),
+        definitions: [
+            (
+                id: (1),
+                name: "Receiver",
+                events: [
+                    (
+                        key: ("kick"),
+                        name: "Kick",
+                        path: Relative("/kick"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                name: "Value",
+                                value_type: Int,
+                                control: NumberBox,
+                                default: Int(1),
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("level"),
+                        name: "Level",
+                        path: Relative("/kick/level"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                name: "Value",
+                                value_type: Float,
+                                control: NumberBox,
+                                default: Float(0.3),
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+            (
+                id: (2),
+                name: "Receiver",
+                events: [
+                    (
+                        key: ("snare"),
+                        name: "Snare",
+                        path: Relative("/snare"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                name: "Value",
+                                value_type: Int,
+                                control: NumberBox,
+                                default: Int(2),
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("level"),
+                        name: "Level",
+                        path: Relative("/snare/level"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                name: "Value",
+                                value_type: Float,
+                                control: NumberBox,
+                                default: Float(0.35),
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+            (
+                id: (3),
+                name: "Receiver",
+                events: [
+                    (
+                        key: ("percussion"),
+                        name: "Percussion",
+                        path: Relative("/percussion"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                name: "Value",
+                                value_type: Int,
+                                control: NumberBox,
+                                default: Int(3),
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("level"),
+                        name: "Level",
+                        path: Relative("/percussion/level"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                name: "Value",
+                                value_type: Float,
+                                control: NumberBox,
+                                default: Float(0.4),
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+            (
+                id: (4),
+                name: "Receiver",
+                events: [
+                    (
+                        key: ("bass"),
+                        name: "Bass",
+                        path: Relative("/bass"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                name: "Value",
+                                value_type: Int,
+                                control: NumberBox,
+                                default: Int(4),
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("level"),
+                        name: "Level",
+                        path: Relative("/bass/level"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                name: "Value",
+                                value_type: Float,
+                                control: NumberBox,
+                                default: Float(0.45),
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+            (
+                id: (5),
+                name: "Receiver",
+                events: [
+                    (
+                        key: ("synth"),
+                        name: "Synth",
+                        path: Relative("/synth"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                name: "Value",
+                                value_type: Int,
+                                control: NumberBox,
+                                default: Int(5),
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("level"),
+                        name: "Level",
+                        path: Relative("/synth/level"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                name: "Value",
+                                value_type: Float,
+                                control: NumberBox,
+                                default: Float(0.5),
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+            (
+                id: (6),
+                name: "Receiver",
+                events: [
+                    (
+                        key: ("lead"),
+                        name: "Lead",
+                        path: Relative("/lead"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                name: "Value",
+                                value_type: Int,
+                                control: NumberBox,
+                                default: Int(6),
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("level"),
+                        name: "Level",
+                        path: Relative("/lead/level"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                name: "Value",
+                                value_type: Float,
+                                control: NumberBox,
+                                default: Float(0.55),
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+            (
+                id: (7),
+                name: "Receiver",
+                events: [
+                    (
+                        key: ("pads"),
+                        name: "Pads",
+                        path: Relative("/pads"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                name: "Value",
+                                value_type: Int,
+                                control: NumberBox,
+                                default: Int(7),
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("level"),
+                        name: "Level",
+                        path: Relative("/pads/level"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                name: "Value",
+                                value_type: Float,
+                                control: NumberBox,
+                                default: Float(0.6),
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+            (
+                id: (8),
+                name: "Receiver",
+                events: [
+                    (
+                        key: ("lights"),
+                        name: "Lights",
+                        path: Relative("/lights"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                name: "Value",
+                                value_type: Int,
+                                control: NumberBox,
+                                default: Int(8),
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("level"),
+                        name: "Level",
+                        path: Relative("/lights/level"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                name: "Value",
+                                value_type: Float,
+                                control: NumberBox,
+                                default: Float(0.65),
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+            (
+                id: (9),
+                name: "Receiver",
+                events: [
+                    (
+                        key: ("visuals"),
+                        name: "Visuals",
+                        path: Relative("/visuals"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                name: "Value",
+                                value_type: Int,
+                                control: NumberBox,
+                                default: Int(9),
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("level"),
+                        name: "Level",
+                        path: Relative("/visuals/level"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                name: "Value",
+                                value_type: Float,
+                                control: NumberBox,
+                                default: Float(0.7),
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+            (
+                id: (10),
+                name: "Receiver",
+                events: [
+                    (
+                        key: ("aux"),
+                        name: "Aux",
+                        path: Relative("/aux"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                name: "Value",
+                                value_type: Int,
+                                control: NumberBox,
+                                default: Int(10),
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("level"),
+                        name: "Level",
+                        path: Relative("/aux/level"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                name: "Value",
+                                value_type: Float,
+                                control: NumberBox,
+                                default: Float(0.75),
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+        ],
     ),
 )

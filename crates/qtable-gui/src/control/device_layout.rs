@@ -111,7 +111,7 @@ pub(crate) fn cell_with<'a, M: 'a>(
 /// A section heading over a run of cells: dim text, a 1 px rule, then the gap to the cells.
 pub(crate) fn section_heading<'a, M: 'a>(
     theme: Theme,
-    label: &'a str,
+    label: impl text::IntoFragment<'a>,
     content: impl Into<Element<'a, M>>,
 ) -> Element<'a, M> {
     use iced::widget::Space;

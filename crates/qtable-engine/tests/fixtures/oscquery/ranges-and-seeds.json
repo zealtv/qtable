@@ -1,0 +1,133 @@
+{
+  "tree": {
+    "FULL_PATH": "/",
+    "CONTENTS": {
+      "unbounded": {
+        "FULL_PATH": "/unbounded",
+        "TYPE": "f",
+        "ACCESS": 3,
+        "VALUE": [
+          2
+        ]
+      },
+      "min-only": {
+        "FULL_PATH": "/min-only",
+        "TYPE": "i",
+        "ACCESS": 3,
+        "RANGE": [
+          {
+            "MIN": 5
+          }
+        ]
+      },
+      "max-only": {
+        "FULL_PATH": "/max-only",
+        "TYPE": "f",
+        "ACCESS": 3,
+        "RANGE": [
+          {
+            "MAX": -2
+          }
+        ],
+        "VALUE": [
+          -3
+        ]
+      },
+      "enum": {
+        "FULL_PATH": "/enum",
+        "TYPE": "i",
+        "ACCESS": 3,
+        "RANGE": [
+          {
+            "VALS": [
+              10,
+              30,
+              20
+            ]
+          }
+        ],
+        "VALUE": [
+          30
+        ]
+      },
+      "constant": {
+        "FULL_PATH": "/constant",
+        "TYPE": "i",
+        "ACCESS": 3,
+        "RANGE": [
+          {
+            "MIN": 7,
+            "MAX": 7
+          }
+        ]
+      },
+      "singleton": {
+        "FULL_PATH": "/singleton",
+        "TYPE": "s",
+        "ACCESS": 3,
+        "RANGE": [
+          {
+            "VALS": [
+              "stop"
+            ]
+          }
+        ]
+      },
+      "toggle": {
+        "FULL_PATH": "/toggle",
+        "TYPE": "i",
+        "ACCESS": 3,
+        "RANGE": [
+          {
+            "MIN": 0,
+            "MAX": 1
+          }
+        ],
+        "VALUE": [
+          1
+        ]
+      },
+      "outside": {
+        "FULL_PATH": "/outside",
+        "TYPE": "f",
+        "ACCESS": 3,
+        "RANGE": [
+          {
+            "MIN": 0,
+            "MAX": 1
+          }
+        ],
+        "VALUE": [
+          5
+        ]
+      },
+      "duplicate": {
+        "FULL_PATH": "/duplicate",
+        "TYPE": "i",
+        "ACCESS": 3,
+        "RANGE": [
+          {
+            "VALS": [
+              3,
+              3,
+              9
+            ]
+          }
+        ]
+      },
+      "no-current": {
+        "FULL_PATH": "/no-current",
+        "TYPE": "f",
+        "ACCESS": 3,
+        "RANGE": [
+          {
+            "MIN": 0,
+            "MAX": 1
+          }
+        ],
+        "VALUE": {}
+      }
+    }
+  },
+  "host_info": {}
+}

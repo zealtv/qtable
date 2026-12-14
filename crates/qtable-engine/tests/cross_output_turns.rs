@@ -10,18 +10,22 @@ const A: TrackId = TrackId(1001);
 const B: TrackId = TrackId(1002);
 const PARAMETERS: u64 = 200;
 
-fn clip_track(id: u64, output: TrackId, delay_ms: f64) -> Track {
+fn clip_track(definitions: &mut Definitions, id: u64, output: TrackId, delay_ms: f64) -> Track {
     let mut track = Track::new(TrackId(id), "hits", 1);
     track.route = Route::single(output);
     track.delay_ms = delay_ms;
-    let definition = track.ensure_event(OscAddress::Relative(format!("/hit/{id}")), &[], || {
-        DeviceId(id)
-    });
+    let definition = track.ensure_event(
+        definitions,
+        OscAddress::Relative(format!("/hit/{id}")),
+        &[],
+        || DeviceId(id),
+    );
     let mut clip = Clip::new(ClipId(id), "hit", BeatTime(3840), LIVE_CLIP_PALETTE[0]).unwrap();
     clip.events = vec![Event {
         position: BeatTime::ZERO,
-        definition,
+        definition: definition.into(),
         arguments: vec![],
+        variables: Default::default(),
     }];
     track.slots[0].clip = Some(clip);
     track
@@ -47,6 +51,8 @@ fn launch_order_with(automated: bool, b_delay: f64, a_delay: f64, shared: bool) 
             id: SceneId(1),
             name: "one".into(),
             follow_actions: SceneFollowActions::default(),
+            tempo: None,
+            time_signature: None,
         }],
         ..Project::default()
     };
@@ -56,21 +62,25 @@ fn launch_order_with(automated: bool, b_delay: f64, a_delay: f64, shared: bool) 
             .push(Track::new_output(output, "rx", "127.0.0.1", port));
     }
     if shared {
-        let mut track = clip_track(1, A, a_delay);
+        let mut track = clip_track(&mut project.definitions, 1, A, a_delay);
         track.route = Route::Outputs(vec![A, B]);
         project.tracks.push(track);
         project.outputs[1].delay_ms = b_delay - a_delay;
     } else {
-        project.tracks.push(clip_track(1, B, b_delay));
-        project.tracks.push(clip_track(2, A, a_delay));
+        project
+            .tracks
+            .push(clip_track(&mut project.definitions, 1, B, b_delay));
+        project
+            .tracks
+            .push(clip_track(&mut project.definitions, 2, A, a_delay));
     }
     if automated {
         for (n, keys) in [(0, 0..PARAMETERS / 2), (1, PARAMETERS / 2..PARAMETERS)] {
             let device_id = DeviceId(500 + n);
             let mut track = Track::new(TrackId(500 + n), "envelopes", 1);
             track.route = Route::single(A);
-            let device = track.first_target_mut_or_insert(|| device_id);
-            let target = device.target_mut().unwrap();
+            let device = track.first_target_mut_or_insert(&mut project.definitions, || device_id);
+            let target = device.into_definition();
             let mut clip = Clip::new(
                 ClipId(500 + n),
                 "automation",
@@ -90,6 +100,8 @@ fn launch_order_with(automated: bool, b_delay: f64, a_delay: f64, shared: bool) 
                         true,
                     )],
                     send_mode: SendMode::Continuous,
+                    description: String::new(),
+                    source: None,
                 });
                 clip.lanes.push(Lane::Envelope(AutomationEnvelope {
                     region: None,
@@ -118,6 +130,7 @@ fn launch_order_with(automated: bool, b_delay: f64, a_delay: f64, shared: bool) 
             project.tracks.push(track);
         }
     }
+    project.seed_values();
     let handle =
         scheduler::spawn_with_diagnostics(project, Duration::from_millis(5), true).unwrap();
     std::thread::sleep(Duration::from_millis(100));
@@ -229,8 +242,8 @@ fn b_delays() -> Vec<f64> {
     (1..=40).map(|i| i as f64 * 0.1).collect()
 }
 
-fn looping_track(id: u64, output: TrackId, delay_ms: f64) -> Track {
-    let mut track = clip_track(id, output, delay_ms);
+fn looping_track(definitions: &mut Definitions, id: u64, output: TrackId, delay_ms: f64) -> Track {
+    let mut track = clip_track(definitions, id, output, delay_ms);
     let clip = track.slots[0].clip.as_mut().unwrap();
     clip.end = BeatTime(WRAP);
     clip.loop_end = BeatTime(WRAP);
@@ -244,6 +257,8 @@ fn backlog_project(port: u16, bundle: bool) -> Project {
             id: SceneId(1),
             name: "one".into(),
             follow_actions: SceneFollowActions::default(),
+            tempo: None,
+            time_signature: None,
         }],
         ..Project::default()
     };
@@ -253,16 +268,26 @@ fn backlog_project(port: u16, bundle: bool) -> Project {
         project.outputs.push(track);
     }
     for (i, delay) in a_delays().into_iter().enumerate() {
-        project.tracks.push(looping_track(i as u64 + 1, A, delay));
+        project.tracks.push(looping_track(
+            &mut project.definitions,
+            i as u64 + 1,
+            A,
+            delay,
+        ));
     }
     for (i, delay) in b_delays().into_iter().enumerate() {
-        project.tracks.push(looping_track(i as u64 + 100, B, delay));
+        project.tracks.push(looping_track(
+            &mut project.definitions,
+            i as u64 + 100,
+            B,
+            delay,
+        ));
     }
     let device_id = DeviceId(500);
     let mut track = Track::new(TrackId(500), "envelopes", 1);
     track.route = Route::single(A);
-    let device = track.first_target_mut_or_insert(|| device_id);
-    let target = device.target_mut().unwrap();
+    let device = track.first_target_mut_or_insert(&mut project.definitions, || device_id);
+    let target = device.into_definition();
     let mut clip = Clip::new(ClipId(500), "ramp", BeatTime(WRAP), LIVE_CLIP_PALETTE[0]).unwrap();
     for i in 0..16 {
         let key = format!("p{i}");
@@ -276,6 +301,8 @@ fn backlog_project(port: u16, bundle: bool) -> Project {
                 true,
             )],
             send_mode: SendMode::Continuous,
+            description: String::new(),
+            source: None,
         });
         clip.lanes.push(Lane::Envelope(AutomationEnvelope {
             region: None,
@@ -300,6 +327,7 @@ fn backlog_project(port: u16, bundle: bool) -> Project {
     }
     track.slots[0].clip = Some(clip);
     project.tracks.push(track);
+    project.seed_values();
     project
 }
 

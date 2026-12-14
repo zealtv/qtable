@@ -144,10 +144,10 @@ fn no_parameter_has_an_address_a_recipient_or_a_stored_output_to_check() {
     project.tracks[0].route = Route::Outputs(vec![TrackId(2)]);
     project.tracks[0]
         .devices
-        .push(NewDevice::Particles.build(DeviceId(1)));
+        .push(NewDevice::Particles.build(DeviceId(1), &mut Definitions::default()));
     // The device's own output (disabled, with an empty address) would fail a send's validation.
     project.validate().unwrap();
-    let device = &project.tracks[0].devices[0];
+    let device = DeviceHost::new(&project.tracks[0].devices[0], &project.definitions);
     for info in device.parameters() {
         assert_eq!(device.address_piece(&info.key), None, "{}", info.key.0);
         let target = ParameterRef {
@@ -157,7 +157,6 @@ fn no_parameter_has_an_address_a_recipient_or_a_stored_output_to_check() {
         };
         assert!(!project.parameter_has_address(&target));
         assert!(project.parameter_recipients(&target).is_empty());
-        assert!(project.sending_parameter_recipients(&target).is_empty());
         assert_eq!(project.parameter_address(&target, TrackId(2)), None);
     }
 }
@@ -186,7 +185,7 @@ fn a_set_through_the_project_checks_the_range_and_the_steps() {
     project.tracks.push(Track::new(TrackId(1), "Track", 0));
     project.tracks[0]
         .devices
-        .push(NewDevice::Particles.build(DeviceId(1)));
+        .push(NewDevice::Particles.build(DeviceId(1), &mut Definitions::default()));
     let target = |key: &str| ParameterRef {
         track: TrackId(1),
         device: DeviceRef::Chain(DeviceId(1)),
@@ -572,7 +571,7 @@ fn values_the_new_bounds_leave_out_of_range_are_brought_in_and_the_rest_stay() {
 fn the_project_checks_a_parameter_against_the_bounds_of_its_own_device() {
     let mut project = Project::default();
     project.tracks.push(Track::new(TrackId(1), "Track", 0));
-    let mut device = NewDevice::Particles.build(DeviceId(1));
+    let mut device = NewDevice::Particles.build(DeviceId(1), &mut Definitions::default());
     if let DeviceKind::Particles(particles) = &mut device.kind {
         particles.settings.bounds = bounds(0.0, 4.0, 0.0, 3.0);
         particles.values = ParticleValues::for_bounds(&particles.settings.bounds);
@@ -655,7 +654,7 @@ fn a_longer_template_lowers_the_capacity_and_a_shorter_one_raises_it() {
 fn the_project_names_the_device_whose_frame_outgrows_a_datagram() {
     let mut project = Project::default();
     project.tracks.push(Track::new(TrackId(1), "Track", 0));
-    let mut device = NewDevice::Particles.build(DeviceId(1));
+    let mut device = NewDevice::Particles.build(DeviceId(1), &mut Definitions::default());
     device.name = "Room points".into();
     project.tracks[0].devices.push(device);
     assert_eq!(project.particles_notice(), None);
@@ -681,7 +680,7 @@ fn frame_project(count: f64, output_path: &str, track_path: &str) -> Project {
     project.tracks.push(Track::new(TrackId(1), "Track", 0));
     project.tracks[0].route = Route::Outputs(vec![TrackId(2)]);
     project.tracks[0].path = Path::new(track_path).unwrap();
-    let mut device = NewDevice::Particles.build(DeviceId(1));
+    let mut device = NewDevice::Particles.build(DeviceId(1), &mut Definitions::default());
     if let DeviceKind::Particles(particles) = &mut device.kind {
         particles.settings.form = ParticleForm::Frame;
         particles.values.count = count;
@@ -730,6 +729,8 @@ fn the_notice_counts_the_most_an_envelope_or_a_mapping_can_make_the_count() {
         id: SceneId(1),
         name: "scene".into(),
         follow_actions: SceneFollowActions::default(),
+        tempo: None,
+        time_signature: None,
     });
     let track = &mut project.tracks[0];
     track.slots = vec![Slot::default()];
@@ -793,7 +794,7 @@ fn it_is_a_generator_with_parameters_and_no_events() {
     let capabilities = kind.capabilities();
     assert_eq!(capabilities.category, DeviceCategory::Generator);
     assert!(capabilities.has_parameters && !capabilities.has_events);
-    assert!(kind.events().is_empty());
+    assert!(kind.events(&Definitions::default()).is_empty());
     assert!(kind.target().is_none());
     assert_eq!(kind.default_name(), "Particles");
     assert!(NewDevice::ALL.contains(&NewDevice::Particles));
@@ -807,10 +808,10 @@ fn a_generator_goes_before_a_target_and_only_on_a_track_with_clips() {
     project.tracks.push(Track::new(TrackId(1), "Track", 0));
     project.tracks[0]
         .devices
-        .push(NewDevice::Particles.build(DeviceId(1)));
+        .push(NewDevice::Particles.build(DeviceId(1), &mut Definitions::default()));
     project.tracks[0]
         .devices
-        .push(NewDevice::Target.build(DeviceId(2)));
+        .push(NewDevice::Target.build(DeviceId(2), &mut project.definitions));
     project.validate().unwrap();
     // Out of category order.
     project.tracks[0].devices.reverse();

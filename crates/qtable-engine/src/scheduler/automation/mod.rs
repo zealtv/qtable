@@ -78,6 +78,20 @@ impl Driver {
     }
 }
 
+/// Whether `device` on `track` stands on, as a client reads it from the published automation:
+/// the value an envelope or a hand gives its Device On (`DEVICE_ON`) there, else its stored
+/// switch. The one reading the engine's Monitor tap and its clients share.
+pub fn device_on_in(automation: &[AutomationValue], track: TrackId, device: &Device) -> bool {
+    automation
+        .iter()
+        .find(|value| {
+            value.field.parameter.track == track
+                && value.field.parameter.device == DeviceRef::Chain(device.id)
+                && value.field.parameter.key.0 == DEVICE_ON
+        })
+        .map_or(device.active, |value| value.value >= 0.5)
+}
+
 #[derive(Clone)]
 struct Override {
     value: f64,
@@ -164,6 +178,9 @@ struct State {
     clock: InternalClock,
     fields: HashMap<FieldRef, Arc<Field>>,
     parameters: HashMap<ParameterRef, Arc<Driven>>,
+    /// The Device On parameters among `parameters` (`DEVICE_ON`), found by device without
+    /// building a key: almost always none or a few.
+    switches: Arc<[ParameterRef]>,
 }
 impl State {
     fn held_value(&self, field: &FieldRef, at: Instant) -> Option<f64> {
@@ -273,9 +290,11 @@ impl Automation {
         self.history.last().map(|s| s.at)
     }
 
-    /// Whether a sync at `at` would change any value from `at` on. Only a command changes the
-    /// clock or the project, and a command always syncs; a consumed event can only add, end or
-    /// remove voices. A voice whose end has passed holds its end value either way.
+    /// Whether a sync at `at` would change any value from `at` on, as far as voices go. A
+    /// command changes the clock or the project and always syncs; a consumed scene follow action
+    /// that changes the tempo or signature changes the clock too, and the worker syncs for it
+    /// without asking here. Otherwise a consumed event can only add, end or remove voices. A
+    /// voice whose end has passed holds its end value either way.
     pub fn changes(&self, planner: &Planner, clock: &InternalClock, at: Instant) -> bool {
         let (Some(project), Some(ticks)) = (&self.project, clock.fractional_ticks_at(at)) else {
             return true;
@@ -349,7 +368,7 @@ impl Automation {
             };
             let Some(axis) = project
                 .track(source.track)
-                .and_then(|t| t.argument_axis(&envelope.target))
+                .and_then(|t| t.argument_axis(&project.definitions, &envelope.target))
             else {
                 continue;
             };
@@ -431,12 +450,18 @@ impl Automation {
                 parameters.insert(target.clone(), driven);
             }
         }
+        let switches = parameters
+            .keys()
+            .filter(|parameter| parameter.key.0 == DEVICE_ON)
+            .cloned()
+            .collect();
         self.history.push(Arc::new(State {
             project: Arc::clone(project),
             at,
             clock: clock.clone(),
             fields,
             parameters,
+            switches,
         }));
         let largest = project
             .tracks
@@ -617,6 +642,27 @@ impl Automation {
         })
     }
 
+    /// Whether Device On of `device` on `track` stands on at the musical instant `musical`: what
+    /// sets it there where a state indexes it (the override, else the envelope, else the held
+    /// value), else the stored switch of the project in force then. None where nothing knows the
+    /// device. Allocates nothing.
+    pub fn device_on(&self, track: TrackId, device: DeviceId, musical: Instant) -> Option<bool> {
+        let state = self.state(musical);
+        if let Some(parameter) = state.and_then(|state| {
+            state
+                .switches
+                .iter()
+                .find(|p| p.track == track && p.device == DeviceRef::Chain(device))
+        }) {
+            let mut values = [0.0; FieldDef::MAX_ARGUMENTS];
+            if self.setters(parameter, musical, &mut values).is_some() {
+                return Some(values[0] >= 0.5);
+            }
+        }
+        let project = state.map(|s| &s.project).or(self.project.as_ref())?;
+        Some(project.track(track)?.device(device)?.active)
+    }
+
     /// `field`'s stored value at the musical instant `musical` where `setters` has no state or no
     /// index for its parameter: from the state in force, or the latest project where no state
     /// reaches back that far. None where the parameter is indexed there (so `setters` returned
@@ -635,8 +681,17 @@ impl Automation {
     /// (which allocates): None where the parameter is indexed there. A reader that remembers the
     /// value it read from this project need not read it again.
     pub fn stored_in(&self, field: &FieldRef, musical: Instant) -> Option<&Arc<Project>> {
+        self.stored_project(&field.parameter, musical)
+    }
+
+    /// `stored_in` for every argument of `parameter`.
+    pub fn stored_project(
+        &self,
+        parameter: &ParameterRef,
+        musical: Instant,
+    ) -> Option<&Arc<Project>> {
         let state = self.state(musical);
-        if state.is_some_and(|state| state.parameters.contains_key(&field.parameter)) {
+        if state.is_some_and(|state| state.parameters.contains_key(parameter)) {
             return None;
         }
         state.map(|s| &s.project).or(self.project.as_ref())

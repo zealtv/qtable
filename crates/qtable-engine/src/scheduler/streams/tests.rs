@@ -107,7 +107,7 @@ use StreamClass::{Event as E, Value as V};
 fn values_of_older_due_ticks_are_superseded_and_every_event_still_goes_in_order() {
     let t0 = Instant::now();
     let mut stream = stream_with(&[(OUT, 0.0)]);
-    stream.gate(true, true, t0);
+    stream.gate(true, true, true, t0);
     for k in 0..3u64 {
         let n = k as i32 * 10;
         let at = MS(10 * k);
@@ -132,7 +132,7 @@ fn values_of_older_due_ticks_are_superseded_and_every_event_still_goes_in_order(
 fn an_older_ticks_values_never_follow_a_newer_ticks() {
     let t0 = Instant::now();
     let mut stream = stream_with(&[(OUT, 0.0)]);
-    stream.gate(true, true, t0);
+    stream.gate(true, true, true, t0);
     stream.arrive(block(5, MS(50), MS(60), &[(VALUE, 50)]), t0);
     stream.stamp(t0 + MS(55));
     assert_eq!(send_all(&mut stream, 0, t0 + MS(55), None), [(5, 50, V)]);
@@ -149,7 +149,7 @@ fn an_older_ticks_values_never_follow_a_newer_ticks() {
 fn a_newer_tick_falling_due_supersedes_the_rest_of_a_part_sent_one() {
     let t0 = Instant::now();
     let mut stream = stream_with(&[(OUT, 0.0)]);
-    stream.gate(true, true, t0);
+    stream.gate(true, true, true, t0);
     let first = [(VALUE, 1), (VALUE, 2), (EVENT, 3), (VALUE, 4)];
     stream.arrive(block(0, MS(0), MS(10), &first), t0);
     stream.arrive(block(1, MS(10), MS(20), &[(VALUE, 11)]), t0);
@@ -168,7 +168,7 @@ fn a_newer_tick_falling_due_supersedes_the_rest_of_a_part_sent_one() {
 fn nothing_leaves_before_its_stamp_plus_offset_and_negative_delay_counts_as_zero() {
     let t0 = Instant::now();
     let mut stream = stream_with(&[(OUT, 5.0), (TrackId(202), -5.0)]);
-    stream.gate(true, true, t0);
+    stream.gate(true, true, true, t0);
     stream.arrive(block(0, MS(10), MS(20), &[(EVENT, 1)]), t0);
     let ns = Duration::from_nanos(1);
     stream.stamp(t0 + MS(10) - ns);
@@ -185,7 +185,7 @@ fn nothing_leaves_before_its_stamp_plus_offset_and_negative_delay_counts_as_zero
 fn a_new_route_starts_at_the_next_tick_and_replays_nothing() {
     let t0 = Instant::now();
     let mut stream = stream_with(&[(OUT, 100.0)]);
-    stream.gate(true, true, t0);
+    stream.gate(true, true, true, t0);
     stream.arrive(block(0, MS(0), MS(10), &[(EVENT, 1)]), t0);
     stream.arrive(block(1, MS(10), MS(20), &[(EVENT, 2)]), t0);
     stream.stamp(t0);
@@ -212,14 +212,14 @@ fn stop_sends_the_delayed_tail_and_holds_the_rest_and_a_closing_valve_discards_i
     for valve_closes in [false, true] {
         let t0 = Instant::now();
         let mut stream = stream_with(&[(OUT, 100.0)]);
-        stream.gate(true, true, t0);
+        stream.gate(true, true, true, t0);
         stream.arrive(block(0, MS(10), MS(30), &[(EVENT, 1)]), t0);
         stream.arrive(block(1, MS(30), MS(50), &[(EVENT, 2)]), t0);
         // Tick 0 fell due just before the close; it is stamped before the clock freezes.
         if valve_closes {
-            stream.gate(true, false, t0 + MS(20));
+            stream.gate(true, false, true, t0 + MS(20));
         } else {
-            stream.gate(false, true, t0 + MS(20));
+            stream.gate(false, true, true, t0 + MS(20));
         }
         assert_eq!(
             stream.run_time(t0 + MS(500)),
@@ -233,7 +233,7 @@ fn stop_sends_the_delayed_tail_and_holds_the_rest_and_a_closing_valve_discards_i
         }
         // Tick 1 waits; it goes 10 ms of run time after the reopening, plus the delay.
         let reopen = t0 + MS(1000);
-        stream.gate(true, true, reopen);
+        stream.gate(true, true, true, reopen);
         stream.stamp(reopen + MS(10));
         assert!(send_all(&mut stream, 0, reopen + MS(109), None).is_empty());
         assert_eq!(
@@ -247,15 +247,15 @@ fn stop_sends_the_delayed_tail_and_holds_the_rest_and_a_closing_valve_discards_i
 fn a_block_arriving_after_it_fell_due_is_stamped_at_its_own_time() {
     let t0 = Instant::now();
     let mut stream = stream_with(&[(OUT, 50.0)]);
-    stream.gate(true, true, t0);
+    stream.gate(true, true, true, t0);
     stream.arrive(block(0, MS(10), MS(20), &[(EVENT, 1)]), t0 + MS(30));
     stream.stamp(t0 + MS(30));
     assert!(send_all(&mut stream, 0, t0 + MS(59), None).is_empty());
     assert_eq!(send_all(&mut stream, 0, t0 + MS(60), None), [(0, 1, E)]);
     // One due before a Stop but arriving after it is stamped back from the close.
     let mut stream = stream_with(&[(OUT, 50.0)]);
-    stream.gate(true, true, t0);
-    stream.gate(false, true, t0 + MS(20));
+    stream.gate(true, true, true, t0);
+    stream.gate(false, true, true, t0 + MS(20));
     stream.arrive(block(0, MS(10), MS(20), &[(EVENT, 1)]), t0 + MS(40));
     stream.stamp(t0 + MS(40));
     assert!(send_all(&mut stream, 0, t0 + MS(59), None).is_empty());
@@ -269,7 +269,7 @@ fn a_block_arriving_after_it_fell_due_is_stamped_at_its_own_time() {
 fn a_declaration_edit_hands_on_to_a_successor_and_the_old_shapes_events_still_go() {
     let t0 = Instant::now();
     let mut stream = stream_with(&[(OUT, 100.0)]);
-    stream.gate(true, true, t0);
+    stream.gate(true, true, true, t0);
     stream.arrive(block(0, MS(0), MS(10), &[(VALUE, 9), (EVENT, 1)]), t0);
     stream.arrive(block(1, MS(50), MS(60), &[(EVENT, 2)]), t0);
     stream.stamp(t0 + MS(10));
@@ -324,7 +324,7 @@ fn a_declaration_edit_hands_on_to_a_successor_and_the_old_shapes_events_still_go
 fn a_restored_device_takes_no_block_rendered_for_the_removed_one() {
     let t0 = Instant::now();
     let mut rig = Rig::new(project(0.0), t0);
-    rig.streams.gate(&rig.project, true, t0);
+    rig.streams.gate_stored(&rig.project, true, t0);
     let old_epoch = rig.streams.stream(ID).unwrap().epoch;
     let device = rig.project.tracks[0].devices.clone();
     rig.edit(|p| p.tracks[0].devices.clear(), true, t0 + MS(1));
@@ -380,7 +380,7 @@ fn the_watchdog_counts_an_overdue_tick_late_once_and_reports_a_stall_once() {
     let t0 = Instant::now();
     let mut stream = stream_with(&[(OUT, 0.0)]);
     assert!(!stream.watchdog(t0), "nothing expected yet");
-    stream.gate(true, true, t0);
+    stream.gate(true, true, true, t0);
     stream.arrive(block(0, MS(0), MS(40), &[(EVENT, 1)]), t0);
     assert!(!stream.watchdog(t0 + MS(40)));
     assert_eq!(stream.counts.late, 0, "due, not overdue");
@@ -393,9 +393,9 @@ fn the_watchdog_counts_an_overdue_tick_late_once_and_reports_a_stall_once() {
     assert_eq!(stream.counts.stalls, 1);
     // A block clears the stall; a closed gate stops the watchdog.
     stream.arrive(block(1, MS(40), MS(80), &[]), t0 + MS(42) + STALL);
-    stream.gate(false, true, t0 + MS(50));
+    stream.gate(false, true, true, t0 + MS(50));
     assert!(!stream.watchdog(t0 + 10 * STALL));
-    stream.gate(true, true, t0 + 10 * STALL);
+    stream.gate(true, true, true, t0 + 10 * STALL);
     assert!(stream.watchdog(t0 + 11 * STALL + MS(31)));
     assert_eq!(stream.counts.stalls, 2);
 }
@@ -406,7 +406,7 @@ fn budget_takes_a_ticks_values_all_or_none_and_yields_to_waiting_changes_and_eve
     // 60 a second at 30 Hz: room for 4.
     let mut bucket = TokenBucket::new(60, 30.0, t0);
     let mut stream = stream_with(&[(OUT, 0.0)]);
-    stream.gate(true, true, t0);
+    stream.gate(true, true, true, t0);
     let five = [
         (VALUE, 1),
         (VALUE, 2),
@@ -446,7 +446,7 @@ fn budget_takes_a_ticks_values_all_or_none_and_yields_to_waiting_changes_and_eve
 fn a_going_stream_sends_every_event_it_holds_then_its_last_blocks_ends_at_their_due_times() {
     let t0 = Instant::now();
     let mut stream = stream_with(&[(OUT, 100.0)]);
-    stream.gate(true, true, t0);
+    stream.gate(true, true, true, t0);
     stream.arrive(block(0, MS(0), MS(10), &[(VALUE, 9), (EVENT, 1)]), t0);
     stream.arrive(block(1, MS(50), MS(60), &[(VALUE, 8), (EVENT, 2)]), t0);
     stream.stamp(t0 + MS(10));
@@ -498,7 +498,7 @@ fn a_going_stream_sends_every_event_it_holds_then_its_last_blocks_ends_at_their_
     assert!(stream.is_gone(t0 + FINAL_WAIT));
     // Behind a closed valve, only the Ends go (decided 2026-12-04).
     let mut stream = ended_stream_with(&[(OUT, 0.0)]);
-    stream.gate(true, false, t0);
+    stream.gate(true, false, true, t0);
     stream.depart(t0);
     let mut last = block(0, MS(0), MS(10), &[(VALUE, 7), (EVENT, 1), (END, 2)]);
     last.last = true;
@@ -546,7 +546,7 @@ pub(super) fn ended_stream_with(routes: &[(TrackId, f64)]) -> Stream {
 fn a_stream_removed_behind_a_closed_valve_sends_its_ends_and_nothing_else() {
     let t0 = Instant::now();
     let mut stream = ended_stream_with(&[(OUT, 100.0)]);
-    stream.gate(true, true, t0);
+    stream.gate(true, true, true, t0);
     stream.arrive(
         block(0, MS(0), MS(40), &[(VALUE, 9), (EVENT, 1), (END, 2)]),
         t0,
@@ -556,7 +556,7 @@ fn a_stream_removed_behind_a_closed_valve_sends_its_ends_and_nothing_else() {
         t0,
     );
     stream.stamp(t0 + MS(10));
-    stream.gate(true, false, t0 + MS(20));
+    stream.gate(true, false, true, t0 + MS(20));
     let removed = t0 + MS(30);
     stream.depart(removed);
     let mut last = block(1, MS(40), MS(80), &[(EVENT, 5), (END, 6), (END, 7)]);
@@ -593,14 +593,14 @@ fn a_stream_removed_behind_a_closed_valve_sends_its_ends_and_nothing_else() {
 fn a_closing_valve_keeps_the_stamped_ends_and_discards_the_rest() {
     let t0 = Instant::now();
     let mut stream = ended_stream_with(&[(OUT, 100.0)]);
-    stream.gate(true, true, t0);
+    stream.gate(true, true, true, t0);
     stream.arrive(
         block(0, MS(0), MS(10), &[(VALUE, 9), (EVENT, 1), (END, 2)]),
         t0,
     );
     stream.arrive(block(1, MS(10), MS(20), &[(VALUE, 8), (EVENT, 3)]), t0);
     stream.stamp(t0 + MS(15));
-    stream.gate(true, false, t0 + MS(20));
+    stream.gate(true, false, true, t0 + MS(20));
     assert_eq!(
         stream.routes[0].counts.discarded, 2,
         "the block without an End, at the closing"
@@ -613,7 +613,7 @@ fn a_closing_valve_keeps_the_stamped_ends_and_discards_the_rest() {
     );
     assert!(send_all(&mut stream, 0, t0 + MS(150), None).is_empty());
     assert_eq!(stream.routes[0].counts.discarded, 4);
-    stream.gate(true, true, t0 + MS(200));
+    stream.gate(true, true, true, t0 + MS(200));
     stream.arrive(
         block(2, MS(30), MS(40), &[(VALUE, 7), (EVENT, 5), (END, 6)]),
         t0 + MS(200),
@@ -633,10 +633,10 @@ fn a_closing_valve_keeps_the_stamped_ends_and_discards_the_rest() {
 fn a_stream_removed_while_stopped_sends_its_held_events_at_once_then_its_ends() {
     let t0 = Instant::now();
     let mut stream = stream_with(&[(OUT, 100.0)]);
-    stream.gate(true, true, t0);
+    stream.gate(true, true, true, t0);
     stream.arrive(block(0, MS(10), MS(40), &[(EVENT, 1)]), t0);
     stream.arrive(block(1, MS(40), MS(70), &[(VALUE, 8), (EVENT, 2)]), t0);
-    stream.gate(false, true, t0 + MS(20));
+    stream.gate(false, true, true, t0 + MS(20));
     assert_eq!(
         send_all(&mut stream, 0, t0 + MS(110), None),
         [(0, 1, E)],
@@ -668,7 +668,7 @@ fn a_going_stream_waits_for_its_last_block_from_when_the_thread_was_told() {
     let t0 = Instant::now();
     let told = t0 + MS(150);
     let mut stream = stream_with(&[(OUT, 0.0)]);
-    stream.gate(true, true, t0);
+    stream.gate(true, true, true, t0);
     stream.depart(t0);
     stream.wait_from(told);
     assert!(!stream.is_gone(told + FINAL_WAIT - Duration::from_nanos(1)));
@@ -682,7 +682,7 @@ fn a_going_stream_waits_for_its_last_block_from_when_the_thread_was_told() {
     );
     assert!(stream.is_gone(told + MS(60)));
     let mut stream = stream_with(&[(OUT, 0.0)]);
-    stream.gate(true, true, t0);
+    stream.gate(true, true, true, t0);
     stream.depart(t0);
     let mut last = block(0, MS(0), MS(10), &[(EVENT, 1)]);
     last.last = true;
@@ -699,7 +699,7 @@ fn a_going_stream_waits_for_its_last_block_from_when_the_thread_was_told() {
 fn a_full_route_skips_its_oldest_values_and_keeps_its_events() {
     let t0 = Instant::now();
     let mut stream = stream_with(&[(OUT, 1000.0)]);
-    stream.gate(true, true, t0);
+    stream.gate(true, true, true, t0);
     let ticks = route::ROUTE_CAP as u64 + 2;
     for k in 0..ticks {
         let at = MS(k);
@@ -735,7 +735,7 @@ fn a_full_route_skips_its_oldest_values_and_keeps_its_events() {
 fn a_stream_counts_the_values_it_skipped_and_the_messages_a_far_behind_route_lost() {
     let t0 = Instant::now();
     let mut stream = stream_with(&[(OUT, 0.0)]);
-    stream.gate(true, true, t0);
+    stream.gate(true, true, true, t0);
     for k in 0..3u64 {
         let at = MS(10 * k);
         stream.arrive(block(k, at, at + MS(10), &[(VALUE, 0), (EVENT, 1)]), t0);
@@ -753,7 +753,7 @@ fn a_stream_counts_the_values_it_skipped_and_the_messages_a_far_behind_route_los
     // A route that waits a second on a delay, while ticks keep coming: past its hard cap it
     // drops its oldest blocks whole, events included.
     let mut stream = stream_with(&[(OUT, 1000.0)]);
-    stream.gate(true, true, t0);
+    stream.gate(true, true, true, t0);
     let ticks = route::ROUTE_HARD_CAP as u64 + 3;
     for k in 0..ticks {
         let at = MS(k);
@@ -813,13 +813,9 @@ impl Rig {
     /// Apply a project edit at `at` as `commands::apply` does: routes first, then the gates.
     fn edit(&mut self, edit: impl FnOnce(&mut Project), playing: bool, at: Instant) {
         edit(&mut self.project);
-        self.stages.update(
-            &self.project,
-            parameter_controls::controls(&self.project),
-            at,
-        );
+        self.stages.update_project(&self.project, at);
         self.streams.update(&self.project, at);
-        self.streams.gate(&self.project, playing, at);
+        self.streams.gate_stored(&self.project, playing, at);
     }
 
     fn feed(&mut self, block: Block, now: Instant) {
@@ -897,7 +893,7 @@ fn a_closed_valve_sends_nothing_discards_stamped_ticks_and_reopening_resumes_at_
     for (case, close) in closes {
         let t0 = Instant::now();
         let mut rig = Rig::new(project(50.0), t0);
-        rig.streams.gate(&rig.project, true, t0);
+        rig.streams.gate_stored(&rig.project, true, t0);
         rig.feed(block(0, MS(0), MS(20), &[(EVENT, 1)]), t0);
         rig.feed(block(1, MS(20), MS(40), &[(EVENT, 2)]), t0);
         rig.feed(block(2, MS(40), MS(60), &[(EVENT, 3)]), t0);
@@ -942,7 +938,7 @@ fn a_closed_valve_sends_nothing_discards_stamped_ticks_and_reopening_resumes_at_
 fn a_path_edit_reaches_the_next_packet_of_a_tick() {
     let t0 = Instant::now();
     let mut rig = Rig::new(project(0.0), t0);
-    rig.streams.gate(&rig.project, true, t0);
+    rig.streams.gate_stored(&rig.project, true, t0);
     rig.feed(block(0, MS(0), MS(20), &[(EVENT, 1), (EVENT, 2)]), t0);
     let first = rig
         .streams
@@ -969,7 +965,7 @@ fn bundle_on_packs_one_class_per_datagram_in_emitted_order() {
     let mut project = project(0.0);
     project.outputs[0].output.as_mut().unwrap().stage.bundle = true;
     let mut rig = Rig::new(project, t0);
-    rig.streams.gate(&rig.project, true, t0);
+    rig.streams.gate_stored(&rig.project, true, t0);
     let messages = [(EVENT, 1), (EVENT, 2), (VALUE, 3), (VALUE, 4), (EVENT, 5)];
     rig.feed(block(0, MS(0), MS(20), &messages), t0);
     let packets = rig.packets(t0);
@@ -990,7 +986,7 @@ fn bundle_on_packs_one_class_per_datagram_in_emitted_order() {
 fn an_unresolved_output_passes_its_due_ticks_unsent_and_is_named_for_the_report() {
     let t0 = Instant::now();
     let mut rig = Rig::new(project(0.0), t0);
-    rig.streams.gate(&rig.project, true, t0);
+    rig.streams.gate_stored(&rig.project, true, t0);
     rig.feed(block(0, MS(0), MS(20), &[(EVENT, 1), (VALUE, 2)]), t0);
     let packet = rig
         .streams
@@ -1009,7 +1005,7 @@ fn removing_the_device_sends_its_stamped_events_and_last_blocks_ends_once_throug
  {
     let t0 = Instant::now();
     let mut rig = Rig::new(project(100.0), t0);
-    rig.streams.gate(&rig.project, true, t0);
+    rig.streams.gate_stored(&rig.project, true, t0);
     rig.feed(block(0, MS(0), MS(20), &[(EVENT, 1)]), t0);
     rig.feed(block(1, MS(20), MS(40), &[(VALUE, 8), (EVENT, 2)]), t0);
     assert!(rig.messages(t0 + MS(25)).is_empty());
@@ -1048,7 +1044,7 @@ fn removing_the_device_sends_its_stamped_events_and_last_blocks_ends_once_throug
 fn removing_the_track_keeps_the_route_it_had_for_the_last_block() {
     let t0 = Instant::now();
     let mut rig = Rig::new(project(0.0), t0);
-    rig.streams.gate(&rig.project, true, t0);
+    rig.streams.gate_stored(&rig.project, true, t0);
     rig.edit(|p| p.tracks.retain(|track| track.id != TRACK), true, t0);
     let mut last = block(0, MS(0), MS(20), &[(EVENT, 7)]);
     last.last = true;
@@ -1063,7 +1059,7 @@ fn removing_the_track_keeps_the_route_it_had_for_the_last_block() {
 fn each_instance_of_a_deleted_restored_and_deleted_device_sends_its_own_ends() {
     let t0 = Instant::now();
     let mut rig = Rig::new(project(200.0), t0);
-    rig.streams.gate(&rig.project, true, t0);
+    rig.streams.gate_stored(&rig.project, true, t0);
     let first = rig.streams.stream(ID).unwrap().epoch;
     let device = rig.project.tracks[0].devices.clone();
     rig.edit(|p| p.tracks[0].devices.clear(), true, t0 + MS(1));
@@ -1105,7 +1101,7 @@ fn an_address_edit_sends_the_ends_already_rendered_to_the_old_address_at_their_t
     const END: u8 = 1;
     let t0 = Instant::now();
     let mut rig = Rig::new(particles_project(100.0), t0);
-    rig.streams.gate(&rig.project, true, t0);
+    rig.streams.gate_stored(&rig.project, true, t0);
     let old = rig.streams.stream(ID).unwrap().epoch;
     rig.feed(block(0, MS(0), MS(40), &[(UPDATE, 1), (END, 2)]), t0);
     rig.feed(block(1, MS(40), MS(80), &[(UPDATE, 1), (END, 3)]), t0);
@@ -1151,7 +1147,7 @@ fn after_a_stall_the_old_shapes_due_events_go_before_its_successors() {
     const END: u8 = 1;
     let t0 = Instant::now();
     let mut rig = Rig::new(particles_project(100.0), t0);
-    rig.streams.gate(&rig.project, true, t0);
+    rig.streams.gate_stored(&rig.project, true, t0);
     let old = rig.streams.stream(ID).unwrap().epoch;
     let mut first = block(0, MS(0), MS(40), &[(UPDATE, 1), (END, 2)]);
     first.epoch = old;
@@ -1189,11 +1185,11 @@ fn a_late_block_stamped_behind_a_closed_valve_passes_its_ends_only() {
     for stopped in [false, true] {
         let t0 = Instant::now();
         let mut stream = ended_stream_with(&[(OUT, 0.0)]);
-        stream.gate(true, true, t0);
+        stream.gate(true, true, true, t0);
         if stopped {
-            stream.gate(false, true, t0 + MS(30));
+            stream.gate(false, true, true, t0 + MS(30));
         }
-        stream.gate(!stopped, false, t0 + MS(35));
+        stream.gate(!stopped, false, true, t0 + MS(35));
         stream.arrive(
             block(0, MS(20), MS(40), &[(VALUE, 9), (EVENT, 1), (END, 2)]),
             t0 + MS(40),
@@ -1215,14 +1211,14 @@ fn a_late_block_stamped_behind_a_closed_valve_passes_its_ends_only() {
 fn a_valve_closing_on_a_part_sent_block_sends_its_remaining_ends_once() {
     let t0 = Instant::now();
     let mut stream = ended_stream_with(&[(OUT, 0.0)]);
-    stream.gate(true, true, t0);
+    stream.gate(true, true, true, t0);
     stream.arrive(
         block(0, MS(0), MS(10), &[(END, 1), (EVENT, 2), (END, 3)]),
         t0,
     );
     stream.stamp(t0);
     assert_eq!(send_some(&mut stream, 0, t0, 1, None), [(0, 1, E)]);
-    stream.gate(true, false, t0 + MS(1));
+    stream.gate(true, false, true, t0 + MS(1));
     assert_eq!(
         send_all(&mut stream, 0, t0 + MS(1), None),
         [(0, 3, E)],
@@ -1231,12 +1227,12 @@ fn a_valve_closing_on_a_part_sent_block_sends_its_remaining_ends_once() {
     assert_eq!(stream.routes[0].counts.discarded, 1);
 
     let mut stream = ended_stream_with(&[(OUT, 0.0)]);
-    stream.gate(true, true, t0);
+    stream.gate(true, true, true, t0);
     stream.arrive(block(0, MS(0), MS(10), &[(END, 1), (EVENT, 2)]), t0);
     stream.arrive(block(1, MS(0), MS(10), &[(END, 4), (END, 5)]), t0);
     stream.stamp(t0);
     assert_eq!(send_some(&mut stream, 0, t0, 1, None), [(0, 1, E)]);
-    stream.gate(true, false, t0 + MS(1));
+    stream.gate(true, false, true, t0 + MS(1));
     assert_eq!(
         send_all(&mut stream, 0, t0 + MS(1), None),
         [(1, 4, E), (1, 5, E)],
@@ -1295,7 +1291,7 @@ fn removing_a_muted_or_off_particles_device_sends_its_ends_and_nothing_else() {
             let case = format!("{removed} deleted, {closed}");
             let t0 = Instant::now();
             let mut rig = Rig::new(started_particles_project(100.0), t0);
-            rig.streams.gate(&rig.project, true, t0);
+            rig.streams.gate_stored(&rig.project, true, t0);
             let epoch = rig.streams.stream(ID).unwrap().epoch;
             rig.feed(
                 block(0, MS(0), MS(40), &[(P_UPDATE, 1), (P_START, 2), (P_END, 3)]),
@@ -1350,7 +1346,7 @@ fn a_declaration_edit_behind_a_closed_valve_sends_the_old_shapes_ends_only() {
     for (case, close) in closes {
         let t0 = Instant::now();
         let mut rig = Rig::new(started_particles_project(100.0), t0);
-        rig.streams.gate(&rig.project, true, t0);
+        rig.streams.gate_stored(&rig.project, true, t0);
         let open = rig.project.clone();
         rig.feed(
             block(0, MS(0), MS(40), &[(P_UPDATE, 1), (P_START, 2), (P_END, 3)]),
@@ -1425,7 +1421,7 @@ fn an_old_shape_follows_a_valve_closed_just_after_the_edit_but_for_its_ends() {
     for (case, close) in closes {
         let t0 = Instant::now();
         let mut rig = Rig::new(started_particles_project(100.0), t0);
-        rig.streams.gate(&rig.project, true, t0);
+        rig.streams.gate_stored(&rig.project, true, t0);
         rig.feed(block(0, MS(0), MS(40), &[(P_UPDATE, 1), (P_START, 2)]), t0);
         rig.feed(
             block(
@@ -1463,7 +1459,7 @@ fn an_old_shape_follows_a_valve_closed_just_after_the_edit_but_for_its_ends() {
 fn a_removed_devices_stream_follows_a_later_mute_of_its_track_but_for_its_ends() {
     let t0 = Instant::now();
     let mut rig = Rig::new(started_particles_project(100.0), t0);
-    rig.streams.gate(&rig.project, true, t0);
+    rig.streams.gate_stored(&rig.project, true, t0);
     let epoch = rig.streams.stream(ID).unwrap().epoch;
     rig.feed(
         block(0, MS(0), MS(40), &[(P_UPDATE, 1), (P_START, 2), (P_END, 3)]),

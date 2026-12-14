@@ -77,6 +77,24 @@ pub(crate) fn commit(
             super::lane_view::region::commit(app, track, slot, field, value);
             return Report::Check;
         }
+        ClipField::HitPath { place, .. } => {
+            // The draft belongs to the strip's current selection: find its field again there.
+            let hits = super::hit_path::selected_hits(app, track, slot);
+            let Some(field) = super::hit_path::fields(app.project(), track, clip, &hits)
+                .into_iter()
+                .nth(place)
+            else {
+                return Report::Settled;
+            };
+            Message::HitPath(
+                track,
+                slot,
+                field.hits.clone(),
+                field.reference(place),
+                value,
+            )
+        }
+        ClipField::Message => Message::TypedLane(track, slot, value),
         ClipField::Length => Message::Length(track, slot, value),
         ClipField::Start | ClipField::End | ClipField::Position => {
             Message::Marker(track, slot, field, value)
@@ -132,6 +150,16 @@ pub(crate) fn submitted(message: &Message) -> Option<DraftKey> {
         Message::Marker(t, s, field, _) => (t, s, *field),
         Message::Length(t, s, _) => (t, s, ClipField::Length),
         Message::PointText(t, s, field, _) => (t, s, *field),
+        Message::TypedLane(t, s, _) => (t, s, ClipField::Message),
+        // A Path field's draft is keyed by the first hit it edits and the field's place.
+        Message::HitPath(t, s, hits, field, _) => (
+            t,
+            s,
+            ClipField::HitPath {
+                event: *hits.first()?,
+                place: field.place,
+            },
+        ),
         Message::Argument(t, s, e, a, _, _) => (
             t,
             s,
@@ -235,6 +263,8 @@ mod tests {
     #[test]
     fn musical_edits_use_the_meter_and_explicit_follow_time_preserves_the_multiplier() {
         let (mut app, track) = app();
+        // A new clip starts with Loop off; Length edits the loop length only with Loop on.
+        send(&mut app, Message::ToggleLoop(track, 0));
         send(&mut app, Message::Length(track, 0, "2. 0. 0".into()));
         let before = clip(app.project(), track, 0).unwrap();
         assert_eq!(before.length().ticks(), 7680);
@@ -316,6 +346,10 @@ mod marker_tests {
     #[test]
     fn box_fields_are_independent_and_rejected_drafts_keep_the_model() {
         let (mut app, t) = setup();
+        // A newly created clip starts with Loop off; the Loop toggle turns it on.
+        assert!(!app.project().clip(t, 0).unwrap().looping);
+        send(&mut app, Message::ToggleLoop(t, 0));
+        assert!(app.project().clip(t, 0).unwrap().looping);
         send(
             &mut app,
             Message::Marker(t, 0, ClipField::End, "5. 1. 1".into()),

@@ -204,6 +204,7 @@ mod tests {
                 owner: None,
                 cell: None,
                 selected: None,
+                selected_clips: Vec::new(),
                 selected_scene: None,
                 selected_scenes: &[],
                 selected_tracks: &[],

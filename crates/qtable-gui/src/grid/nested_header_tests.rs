@@ -14,6 +14,8 @@ pub(crate) fn project() -> Project {
                 id: SceneId(id),
                 name: format!("Scene {id}"),
                 follow_actions: Default::default(),
+                tempo: None,
+                time_signature: None,
             })
             .collect(),
         ..Project::default()

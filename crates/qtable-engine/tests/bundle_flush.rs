@@ -12,18 +12,22 @@ const A: TrackId = TrackId(1001);
 const B: TrackId = TrackId(1002);
 
 /// A one-bar clip of sixteenths on `output`, sent to `/hit/<id>`.
-fn sixteenths(id: u64, output: TrackId) -> Track {
+fn sixteenths(definitions: &mut Definitions, id: u64, output: TrackId) -> Track {
     let mut track = Track::new(TrackId(id), "hits", 2);
     track.route = Route::single(output);
-    let definition = track.ensure_event(OscAddress::Relative(format!("/hit/{id}")), &[], || {
-        DeviceId(id)
-    });
+    let definition = track.ensure_event(
+        definitions,
+        OscAddress::Relative(format!("/hit/{id}")),
+        &[],
+        || DeviceId(id),
+    );
     let mut clip = Clip::new(ClipId(id), "hits", BeatTime(3840), LIVE_CLIP_PALETTE[0]).unwrap();
     clip.events = (0..16)
         .map(|step| Event {
             position: BeatTime(step * 240),
-            definition: definition.clone(),
+            definition: definition.clone().into(),
             arguments: vec![],
+            variables: Default::default(),
         })
         .collect();
     track.slots[0].clip = Some(clip);
@@ -39,6 +43,8 @@ fn project(port: u16) -> Project {
                 id: SceneId(id),
                 name: format!("scene {id}"),
                 follow_actions: SceneFollowActions::default(),
+                tempo: None,
+                time_signature: None,
             })
             .collect(),
         ..Project::default()
@@ -49,10 +55,12 @@ fn project(port: u16) -> Project {
         project.outputs.push(track);
     }
     for (id, output) in [(1, A), (2, A), (3, B), (4, B)] {
-        project.tracks.push(sixteenths(id, output));
+        project
+            .tracks
+            .push(sixteenths(&mut project.definitions, id, output));
     }
     // Not in scene 1: slot 1 holds a clip with one hit on the downbeat, launched by test.
-    let mut late = sixteenths(5, A);
+    let mut late = sixteenths(&mut project.definitions, 5, A);
     let mut clip = late.slots[0].clip.take().unwrap();
     clip.events.truncate(1);
     late.slots[1].clip = Some(clip);

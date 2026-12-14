@@ -211,3 +211,96 @@ fn clicking_elsewhere_mid_rename_keeps_the_typed_name() {
     assert_eq!(clip_name(&app, 0).as_deref(), Some("Verse"));
     assert!(app.clip_actions.renaming.is_none());
 }
+
+/// A track with clips in slots 0-2 (slot 3 stays empty), none yet selected together.
+fn app_with_three_clips() -> (App, TrackId) {
+    let (mut app, track) = app_with_clip();
+    for slot in 1..3 {
+        select(&mut app, track, slot);
+        send(&mut app, EditMessage::CreateSelectedClip);
+    }
+    (app, track)
+}
+
+fn click(app: &mut App, track: TrackId, slot: usize, range: bool) {
+    let _ = update(
+        app,
+        Message::Grid(grid::Action::ClickClip { track, slot, range }),
+    );
+}
+
+fn clip_colours(app: &App) -> Vec<qtable_engine::model::Colour> {
+    (0..3)
+        .map(|slot| {
+            app.project()
+                .clip(app.project().tracks[0].id, slot)
+                .unwrap()
+                .colour
+        })
+        .collect()
+}
+
+#[test]
+fn a_colour_pick_recolours_every_selected_clip_in_one_undo_step() {
+    let (mut app, track) = app_with_three_clips();
+    let before = clip_colours(&app);
+    select(&mut app, track, 0);
+    click(&mut app, track, 2, true);
+    assert_eq!(app.selection.selected_clips().len(), 3);
+    // A right-click on one of them keeps the whole selection.
+    right_click(&mut app, track, 1);
+    assert_eq!(app.selection.selected_clips().len(), 3);
+    let colour = qtable_engine::model::LIVE_CLIP_PALETTE[20];
+    // The click that chose the swatch ended the earlier span, so the pick is a step of its own.
+    let _ = update(&mut app, Message::ReleaseKeys);
+    send(&mut app, EditMessage::RecolourSelected(colour));
+    assert_eq!(clip_colours(&app), [colour; 3]);
+    assert_eq!(app.engine.undo_label(), Some("Recolour Clips"));
+    app.engine
+        .execute(qtable_engine::engine::Command::Undo)
+        .unwrap();
+    assert_eq!(clip_colours(&app), before);
+}
+
+#[test]
+fn a_right_click_outside_the_selection_collapses_it_and_recolours_only_that_clip() {
+    let (mut app, track) = app_with_three_clips();
+    let before = clip_colours(&app);
+    select(&mut app, track, 0);
+    click(&mut app, track, 1, true);
+    right_click(&mut app, track, 2);
+    assert_eq!(app.selection.selected_clips().len(), 1);
+    let colour = qtable_engine::model::LIVE_CLIP_PALETTE[21];
+    send(&mut app, EditMessage::RecolourSelected(colour));
+    let after = clip_colours(&app);
+    assert_eq!(
+        [after[0], after[1], after[2]],
+        [before[0], before[1], colour]
+    );
+}
+
+#[test]
+fn the_detail_view_swatch_recolours_the_whole_selection() {
+    let (mut app, track) = app_with_three_clips();
+    select(&mut app, track, 0);
+    click(&mut app, track, 2, true);
+    let colour = qtable_engine::model::LIVE_CLIP_PALETTE[22];
+    let _ = update(
+        &mut app,
+        Message::Inspector(crate::inspector::Message::Colour(track, 0, colour)),
+    );
+    assert_eq!(clip_colours(&app), [colour; 3]);
+}
+
+#[test]
+fn an_empty_slot_in_the_selection_is_skipped() {
+    let (mut app, track) = app_with_three_clips();
+    select(&mut app, track, 0);
+    // Slots 0-2 hold clips; give the selection a member whose clip has gone.
+    let gone = grid::Selection { track, slot: 3 };
+    app.selection.clips.members.push(gone);
+    let colour = qtable_engine::model::LIVE_CLIP_PALETTE[23];
+    send(&mut app, EditMessage::RecolourSelected(colour));
+    assert_eq!(clip_colours(&app)[0], colour);
+    assert!(app.project().clip(track, 3).is_none());
+}

@@ -39,6 +39,8 @@ mod grid_key_tests;
 #[cfg(test)]
 mod header_action_tests;
 #[cfg(test)]
+mod insert_scene_tests;
+#[cfg(test)]
 mod legato_tests;
 #[cfg(test)]
 mod mixer_tests;
@@ -56,6 +58,8 @@ mod route_tests;
 mod tests;
 #[cfg(test)]
 mod time_field_tests;
+#[cfg(test)]
+mod typed_slot_tests;
 
 pub(crate) fn update(app: &mut App, message: Message) -> Task<Message> {
     let message = match message {
@@ -245,14 +249,15 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
         Message::Browser(action) => {
             if matches!(action, crate::browser::Action::Release) {
                 app.dividers.end();
-                crate::browser::update(app, action);
+                let dropped = crate::browser::update(app, action);
                 return Task::batch([
+                    dropped,
                     crate::field_focus::check(app),
                     crate::device_chain::check_rename(app),
                     crate::device_chain::target_face::check_exact(app),
                 ]);
             }
-            crate::browser::update(app, action);
+            return crate::browser::update(app, action);
         }
         Message::Device(action) => return crate::device_chain::update(app, action),
         Message::ToggleDetailSection(tab, section) => {
@@ -260,7 +265,8 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
         }
         Message::CommitField => {
             app.device_chain.drag = None;
-            crate::browser::update(app, crate::browser::Action::Cancel);
+            app.device_chain.entry_drag = None;
+            crate::browser::cancel(app);
             crate::typing::commit(app, &[Draft::Field, Draft::TargetFace]);
             app.info.update(crate::info::Hover::Clear);
         }
@@ -322,7 +328,8 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             crate::device_chain::target_face::reset_face(app);
             app.device_chain.renaming = None;
             app.device_chain.drag = None;
-            crate::browser::update(app, crate::browser::Action::Cancel);
+            app.device_chain.entry_drag = None;
+            crate::browser::cancel(app);
             crate::clip_actions::cancel_rename(app);
             crate::header_actions::cancel_rename(app);
             crate::field_focus::cancel(app)
@@ -348,11 +355,7 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
         Message::TabField(backwards) => {
             crate::typing::commit(app, &[Draft::Field]);
             app.control_focus.clear();
-            return if backwards {
-                iced::widget::operation::focus_previous()
-            } else {
-                iced::widget::operation::focus_next()
-            };
+            return crate::inspector::argument_cycle::tab(app, backwards);
         }
         Message::SetFocus(focus) => {
             app.focus = focus;
@@ -360,7 +363,7 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
                 app.chrome.browser_open = true;
             }
         }
-        Message::GridKey(key) => grid_keys::update(app, key),
+        Message::GridKey(key) => return grid_keys::update(app, key),
         Message::KeyPressed {
             key,
             modifiers,
@@ -436,8 +439,10 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
                 app.device_chain.renaming = None;
                 return Task::none();
             }
-            if key_modifiers_none(modifiers) && crate::browser::keyboard(app, &key, ignored) {
-                return Task::none();
+            if key_modifiers_none(modifiers)
+                && let Some(task) = crate::browser::keyboard(app, &key, ignored)
+            {
+                return task;
             }
             if key_modifiers_none(modifiers) && crate::device_chain::arrow(app, &key, ignored) {
                 return Task::none();
@@ -509,7 +514,7 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
         Message::ToggleRegion(region) => {
             app.close_overlay();
             app.chrome.toggle(region);
-            crate::browser::update(app, crate::browser::Action::Cancel);
+            crate::browser::cancel(app);
             if region != crate::chrome::Region::Info {
                 app.info.update(crate::info::Hover::Clear);
             }
@@ -517,7 +522,7 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
         Message::ShowDetailView(view) => {
             app.close_overlay();
             crate::detail_switch::show(app, view);
-            crate::browser::update(app, crate::browser::Action::Cancel);
+            crate::browser::cancel(app);
             app.info.update(crate::info::Hover::Clear);
         }
         Message::ToggleSectionsMenu => {
@@ -531,7 +536,17 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
         // `update` keeps a press to the gesture bookkeeping; nothing reaches here.
         Message::PointerPressed => {}
         Message::Tick => {
+            crate::dock_icon::install_once();
             app.engine.poll_events();
+            // A launched scene's tempo moves the transport: the Tempo field follows, unless it
+            // is being typed in. A command since the last Tick may have taken the change into
+            // the set already, so compare with the tempo the field last followed.
+            app.engine.follow_transport();
+            let bpm = app.project().tempo.bpm();
+            if bpm != app.tempo_shown && app.pending_field != Some(crate::drafts::DraftKey::Tempo) {
+                app.tempo_input = crate::fields::format_tempo(bpm);
+                app.tempo_shown = bpm;
+            }
             app.snapshot = app.engine.snapshot();
             let now = std::time::Instant::now();
             app.meter_flows.update(&app.snapshot.meters, now);
@@ -641,9 +656,14 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
         }
         Message::Remote(action) => remote::update(app, action),
         Message::Settings(action) => crate::settings_pane::update(app, action),
+        Message::Receivers(action) => return crate::browser::receivers::update(app, action),
         Message::Play => execute(app, Command::Play),
         Message::Stop => execute(app, Command::Stop),
         Message::GlobalQuantisation(value) => execute(app, Command::SetGlobalQuantisation(value)),
+        Message::SignatureChanged(key, value) => {
+            app.drafts.values.insert(key, value);
+        }
+        Message::SignatureSubmitted(key) => crate::transport::commit_signature(app, key),
         Message::TempoChanged(value) => {
             // The draft marks an explicit edit, so typing the shown text still applies it.
             app.drafts

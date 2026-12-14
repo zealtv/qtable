@@ -1,7 +1,7 @@
 # qtable on the command line
 
 `qtable` is a headless client of the engine: it loads a project, plays it and sends its OSC, and
-you drive it by typing commands. It doesn't edit or save projects; make and change sets in the GUI.
+you drive it by typing commands. Playing doesn't edit or save projects; make and change sets in the GUI. One subcommand, `import`, adds a receiver's OSCQuery namespace to a set and saves it (below).
 
 **Unstable.** The command words, the `status` text and the exit statuses may change before the
 command line reaches 1.0. Scripts written against them today may need updating; the words below
@@ -35,6 +35,8 @@ cargo run --release -p qtable-cli -- play examples/generic-receiver.ron
 
 ```text
 qtable play <project.ron>   load a project and take commands on standard input
+qtable import <project.ron> <url> --track <track>[=<path>] [options]
+                            add a receiver's OSCQuery namespace to a project and save it
 qtable --version, -V        print the version and exit
 qtable --help, -h           print the usage and exit
 ```
@@ -98,6 +100,34 @@ A track, group or scene can be given by its name or by its 1-based position: `la
   so positions count within that kind of track, not across the whole set.
 
 A selector by id may come later without changing these.
+
+## Importing a receiver
+
+```sh
+qtable import set.ron http://192.168.1.20:5678/ --track Music
+```
+
+reads the receiver's OSCQuery tree and `HOST_INFO` over HTTP (`http://` only, no TLS), maps it onto a
+Target definition, and adds to the set, as one edit: the definition, a Target using it on each chosen
+track, an Output for the receiver's OSC destination, and a route from each chosen track to it. Then it
+saves the set, replacing the file whole, so keep a copy of a set you care about. It prints what it
+found (entries, forms it left out and why, notices) and what it did. Nothing is sent to the receiver
+but the two HTTP requests, and no OSC.
+
+| Option | What it does |
+| --- | --- |
+| `--track <track>[=<path>]` | A clip track, by name or 1-based position among the clip tracks, to place the Target on, with the Target Path it drives (`--track Brass=/brass`). Repeat it for more tracks; at least one is needed. A name can't hold `=`. |
+| `--pick <path>` | Import only the subtree at this address (`/strings`), not the whole tree. |
+| `--template` | With `--pick`: make the definition relative to the picked subtree, so every chosen track shares one definition and its Target Path picks which of the receiver's identical targets it drives. Each track's path defaults to the picked subtree. The import is refused, naming the addresses, if a track, group or Output Path would move one, and refused, naming the first path that differs, if a track's path is a node the receiver lists that doesn't hold the same addresses in the same forms as the picked subtree, or if the picked subtree is a single method with nothing under it to share. |
+| `--form <path>:<type>` | Also import the form of the address at `<path>` with this OSCQuery `TYPE` (`--form /p/x:ff`; `--form /p/x:` for an empty one) as an event. An address imports its own form only: the other forms a receiver lists for it (its `OVERLOADS`) are left out unless named here, and the report lists them. Where an address's own form can't be imported, its first usable overload stands in for it unasked. Repeat it for more forms. |
+| `--output new\|none\|<name>` | The Output to send to: a new one from `HOST_INFO` (the default; its name is made unique), none, or one already in the set, by name, whose destination is left as it is. The chosen tracks route to the Output; with `none` their routes stay as they are. |
+| `--dry-run` | Do everything but save, to see the report and whether the edit is accepted. |
+
+The receiver's OSC destination is its `HOST_INFO` `OSC_IP` and `OSC_PORT`, or the URL's host and the
+HTTP port where it names none. qtable sends over UDP and IPv4 only: a receiver that asks for TCP, names
+an IPv6 address or something that isn't a host gets no Output, and the report says why. A tree with
+nothing qtable can send is refused, with the forms listed. A failed import (an unreachable receiver, an
+unknown track, a refused template) saves nothing and exits with status 1.
 
 ## Watching the OSC
 

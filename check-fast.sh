@@ -54,6 +54,8 @@ cargo test -p qtable-engine \
     --test receive_time_admission \
     --test launch_from_stopped \
     --test transport_stop \
+    --test message_playback \
     --test scheduler_marks \
     --test parameter_updates \
+    --test scene_tempo_playback \
     --test timing

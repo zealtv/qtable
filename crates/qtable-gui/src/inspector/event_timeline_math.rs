@@ -223,14 +223,21 @@ mod tests {
     fn headers_and_hits_distinguish_absolute_from_relative_and_ignore_ruler_labels_and_gaps() {
         use qtable_engine::model::{DeviceId, OscAddress, Track, TrackId};
         let mut track = Track::new(TrackId(1), "t", 0);
-        let mut hit = |ticks, path| track.hit(BeatTime(ticks), path, vec![], || DeviceId(1));
+        let mut definitions = qtable_engine::model::Definitions::default();
+        let mut hit = |ticks, path| {
+            track.hit(&mut definitions, BeatTime(ticks), path, vec![], || {
+                DeviceId(1)
+            })
+        };
         let events = vec![
             hit(0, OscAddress::Relative("/x".into())),
             hit(960, OscAddress::Absolute("/x".into())),
             hit(0, OscAddress::Relative("/x".into())),
         ];
-        let lanes =
-            LaneModel::of_events(&[events[0].definition.clone(), events[1].definition.clone()]);
+        let lanes = LaneModel::of_events(&[
+            events[0].definition.event().unwrap().clone(),
+            events[1].definition.event().unwrap().clone(),
+        ]);
         let g = geometry();
         assert_eq!(
             g.hit(Point::new(LABEL_WIDTH, 50.0), &events, &lanes),

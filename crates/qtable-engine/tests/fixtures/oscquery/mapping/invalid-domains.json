@@ -1,0 +1,54 @@
+{
+  "context": {
+    "http_host": "receiver.local",
+    "http_port": 9000
+  },
+  "expected": {
+    "target": {
+      "path": "",
+      "description": "",
+      "parameters": [],
+      "events": []
+    },
+    "skipped": [
+      {
+        "path": "/fraction-bound",
+        "source_type": "i",
+        "reason": "invalid_bounds"
+      },
+      {
+        "path": "/descending",
+        "source_type": "f",
+        "reason": "invalid_bounds"
+      },
+      {
+        "path": "/vals-conflict",
+        "source_type": "i",
+        "reason": "inconsistent_domain"
+      },
+      {
+        "path": "/array-short",
+        "source_type": "ff",
+        "reason": "attribute_shape"
+      },
+      {
+        "path": "/string-bounds",
+        "source_type": "s",
+        "reason": "string_bounds_unsupported"
+      },
+      {
+        "path": "/rounded-options",
+        "source_type": "f",
+        "reason": "option_rounding_collision"
+      }
+    ],
+    "notices": [],
+    "output": {
+      "name": "receiver.local:9000",
+      "host": "receiver.local",
+      "port": 9000,
+      "mode": "Unicast",
+      "path": ""
+    }
+  }
+}

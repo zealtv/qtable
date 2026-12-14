@@ -7,7 +7,17 @@ use crate::selection::ColumnOwner;
 use crate::{grid, inspector_panel};
 use qtable_engine::edit::ProjectEdit;
 use qtable_engine::engine::Command;
-use qtable_engine::model::Region;
+use qtable_engine::model::{Region, TrackId};
+
+/// A click on a launch button selects what it launches, as a click on the clip, group slot or
+/// scene does, so the arrow keys move on from there. Live selects a scene launched by its button
+/// (recorded in Live 12, 2026-11-06). A click on an empty slot's stop square keeps the selection,
+/// as it did in the same recording. Like the arrow keys, the click cancels a pending "Move clip…"
+/// rather than dropping the clip on the launched slot.
+fn select_launched(app: &mut App, selection: grid::Action) {
+    app.selection.move_clip = false;
+    update(app, selection);
+}
 
 pub(crate) fn update(app: &mut App, action: grid::Action) {
     match action {
@@ -16,11 +26,21 @@ pub(crate) fn update(app: &mut App, action: grid::Action) {
         | grid::Action::DragScrollScenes { .. }
         | grid::Action::Info(_)
         | grid::Action::ControlFocused(_) => {}
-        grid::Action::LaunchClip(track, slot) => execute(app, Command::LaunchClip { track, slot }),
+        grid::Action::LaunchClip(track, slot) => {
+            select_launched(app, grid::Action::Select(track, slot));
+            execute(app, Command::LaunchClip { track, slot })
+        }
         grid::Action::LaunchGroupSlot(group, slot) => {
+            select_launched(
+                app,
+                grid::Action::SelectColumn(ColumnOwner::Group(group), Some(slot)),
+            );
             execute(app, Command::LaunchGroupSlot { group, slot })
         }
-        grid::Action::LaunchScene(scene) => execute(app, Command::LaunchScene { scene }),
+        grid::Action::LaunchScene(scene) => {
+            select_launched(app, grid::Action::SelectScene(scene));
+            execute(app, Command::LaunchScene { scene })
+        }
         grid::Action::SelectBlankColumn(owner) => {
             update(app, grid::Action::SelectColumn(owner, None));
             app.selection.clear_cell();
@@ -77,6 +97,7 @@ pub(crate) fn update(app: &mut App, action: grid::Action) {
                 .select_column(ColumnOwner::Track(track), Some(slot));
             app.selection.inspector_tab = inspector_panel::Tab::Clip;
             let destination = grid::Selection { track, slot };
+            app.selection.clips.single(destination);
             if app.selection.move_clip {
                 if let Some(source) = app.selection.clip
                     && let Some(edit) = move_clip_edit(source, destination)
@@ -93,6 +114,7 @@ pub(crate) fn update(app: &mut App, action: grid::Action) {
                 app.selection.clip = Some(destination)
             }
         }
+        grid::Action::ClickClip { track, slot, range } => click_clip(app, track, slot, range),
         grid::Action::OpenDetail(selection) => {
             update(app, *selection);
             app.chrome.detail_open = true;
@@ -102,7 +124,16 @@ pub(crate) fn update(app: &mut App, action: grid::Action) {
             app.chrome.detail_open = true;
         }
         grid::Action::ContextMenu(track, slot) => {
+            // A right-click inside a multi-clip selection keeps it, as in Live 12.1 (checked
+            // 2026-12-11), so a colour pick reaches every selected clip.
+            let at = grid::Selection { track, slot };
+            let kept = Some(app.selection.selected_clips())
+                .filter(|clips| clips.len() > 1 && clips.contains(&at))
+                .map(|_| app.selection.clips.clone());
             update(app, grid::Action::Select(track, slot));
+            if let Some(clips) = kept {
+                app.selection.clips = clips;
+            }
             app.open_overlay(crate::overlay::Overlay::Context(
                 crate::context_menu::OpenMenu {
                     at: app.cursor,
@@ -285,7 +316,11 @@ pub(crate) fn update(app: &mut App, action: grid::Action) {
                 ProjectEdit::PasteClip {
                     track: to.track,
                     slot: to.slot,
-                    carried: qtable_engine::edit::Carried::from_clip(track, &clip),
+                    carried: qtable_engine::edit::Carried::from_clip(
+                        &app.project().definitions,
+                        track,
+                        &clip,
+                    ),
                     clip: Box::new(clip),
                 }
             } else {
@@ -299,6 +334,12 @@ pub(crate) fn update(app: &mut App, action: grid::Action) {
                 update(app, grid::Action::Select(to.track, to.slot));
             }
         }
+        grid::Action::DropClips {
+            from,
+            slots,
+            offset,
+            copy,
+        } => drop_clips(app, from, slots, offset, copy),
         grid::Action::PlaceTracks {
             tracks,
             before,
@@ -324,4 +365,77 @@ pub(crate) fn update(app: &mut App, action: grid::Action) {
             }),
         ),
     }
+}
+
+/// A Shift or Command press on a clip: Live's range or toggle, within the clip's track. A press
+/// in another track starts a new selection there.
+fn click_clip(app: &mut App, track: TrackId, slot: usize, range: bool) {
+    let at = grid::Selection { track, slot };
+    let Some(model) = app.project().track(track) else {
+        return;
+    };
+    let order: Vec<_> = (0..model.slots.len())
+        .filter(|&s| model.clip(s).is_some())
+        .map(|slot| grid::Selection { track, slot })
+        .collect();
+    if app.selection.move_clip || !order.contains(&at) {
+        return update(app, grid::Action::Select(track, slot));
+    }
+    // Extend the current set only while it stands and lies in this track.
+    let mut clips = crate::selection::ClipSelection::default();
+    if let Some(clip) = app.selection.clip.filter(|c| c.track == track) {
+        if app.selection.clips.members.contains(&clip) {
+            clips = app.selection.clips.clone();
+        } else {
+            clips.single(clip);
+        }
+    }
+    let primary = clips.click(&order, at, range, !range);
+    let shown = primary.unwrap_or(at);
+    update(app, grid::Action::Select(shown.track, shown.slot));
+    app.selection.clips = clips;
+    if primary.is_none() {
+        // Command took the last clip out: nothing stays selected, as for scenes.
+        app.selection.clip = None;
+        app.selection.clear_cell();
+    }
+}
+
+/// Moves (or copies) several clips of one track by whole rows as one edit, then selects them
+/// where they landed, keeping the Detail View on the clip it showed.
+fn drop_clips(app: &mut App, from: grid::Selection, slots: Vec<usize>, offset: isize, copy: bool) {
+    let track = from.track;
+    let shifted = |slot: usize| {
+        slot.checked_add_signed(offset)
+            .map(|slot| grid::Selection { track, slot })
+    };
+    let edit = ProjectEdit::MoveClips {
+        track,
+        slots: slots.clone(),
+        offset,
+        copy,
+    };
+    let primary = app
+        .selection
+        .clip
+        .filter(|c| c.track == track && slots.contains(&c.slot))
+        .unwrap_or(from);
+    let anchor = app
+        .selection
+        .clips
+        .anchor
+        .filter(|a| a.track == track && slots.contains(&a.slot))
+        .unwrap_or(primary);
+    if !execute_structural_edit(app, Command::Edit(edit)) {
+        return;
+    }
+    app.selection.move_clip = false;
+    let Some(shown) = shifted(primary.slot) else {
+        return;
+    };
+    update(app, grid::Action::Select(track, shown.slot));
+    app.selection.clips.set(
+        slots.into_iter().filter_map(shifted).collect(),
+        shifted(anchor.slot),
+    );
 }

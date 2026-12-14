@@ -199,7 +199,9 @@ mod tests {
         clip.looping = false;
         assert_eq!(extent(&clip, TimeSignature::default()), BeatTime(7680));
         let mut track = qtable_engine::model::Track::new(TrackId(1), "t", 0);
+        let mut definitions = qtable_engine::model::Definitions::default();
         clip.events.push(track.hit(
+            &mut definitions,
             BeatTime(9000),
             qtable_engine::model::OscAddress::Relative("/hit".into()),
             vec![],

@@ -23,6 +23,8 @@ fn project() -> Project {
             id: SceneId(1),
             name: "Scene".into(),
             follow_actions: Default::default(),
+            tempo: None,
+            time_signature: None,
         }],
         ..Project::default()
     }
@@ -48,6 +50,8 @@ fn publish_holds_overdue_stream_housekeeping_back_from_a_clip_send_within_the_cl
                     action: PlannedAction::Send {
                         output: TrackId(100),
                         packet: None,
+                        follows: None,
+                        switch: None,
                     },
                     voice: 0,
                     cursor: 0,

@@ -1,0 +1,65 @@
+{
+  "tree": {
+    "FULL_PATH": "/",
+    "CONTENTS": {
+      "position": {
+        "FULL_PATH": "/position",
+        "TYPE": "fff",
+        "ACCESS": 3,
+        "VALUE": [
+          123,
+          12,
+          31
+        ],
+        "RANGE": [
+          {
+            "MIN": 0,
+            "MAX": 500
+          },
+          {
+            "MIN": 0,
+            "MAX": 360
+          },
+          {
+            "MIN": 0,
+            "MAX": 360
+          }
+        ],
+        "EXTENDED_TYPE": [
+          "position.spherical.r",
+          "position.spherical.t",
+          "position.spherical.p"
+        ],
+        "UNIT": [
+          "distance.m",
+          "angle.degree",
+          "angle.degree"
+        ],
+        "CLIPMODE": [
+          "both",
+          "none",
+          null
+        ],
+        "DESCRIPTION": "Position in spherical coordinates\nAngles use degrees.",
+        "TAGS": [
+          "geometry",
+          "position"
+        ],
+        "X_VENDOR": {
+          "note": "preserve unknown keys"
+        }
+      }
+    },
+    "DESCRIPTION": "Receiver geometry"
+  },
+  "host_info": {
+    "EXTENSIONS": {
+      "DESCRIPTION": true,
+      "UNIT": true,
+      "EXTENDED_TYPE": true,
+      "X_VENDOR": true,
+      "LISTEN": true,
+      "PATH_RENAMED": false
+    }
+  }
+}

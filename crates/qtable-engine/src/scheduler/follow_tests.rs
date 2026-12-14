@@ -17,6 +17,8 @@ pub(super) fn setup_seeded(
             id: SceneId(100 + i),
             name: i.to_string(),
             follow_actions: Default::default(),
+            tempo: None,
+            time_signature: None,
         })
         .collect();
     let template = project.tracks[0].slots[0].clip.clone().unwrap();

@@ -168,7 +168,7 @@ fn effect(
             event,
             field,
         } => {
-            let (_, definition) = project.track(*track)?.event_def(event)?;
+            let (_, definition) = project.event_def(*track, event)?;
             let definition = definition.fields.iter().find(|f| f.key == *field)?;
             // Match the face's snapping now, so the next relative move starts at the value
             // the edit will store, including several moves in one drain. A Float argument is

@@ -142,18 +142,37 @@ pub(crate) fn commit_draft(app: &mut App) {
     }
 }
 
+/// A colour pick on a header recolours every selected track that can take one, when the header
+/// belongs to the selection (as in Live 12.1, checked 2026-12-11); otherwise only that header.
+/// Members of another region (Main, Outputs) never join a Tracks-region pick, and a track
+/// that cannot be recoloured is skipped.
 pub(crate) fn recolour(app: &mut App, owner: TrackId, colour: Colour) {
-    if app
-        .project()
-        .track_capabilities(owner)
-        .is_some_and(|caps| caps.recolourable)
-    {
-        let track = owner;
-        execute_edit(
-            app,
-            Command::Edit(ProjectEdit::RecolourTrack { track, colour }),
-        );
-    }
+    let project = app.project();
+    let Some(region) = project.track_capabilities(owner).map(|caps| caps.region) else {
+        return;
+    };
+    let in_selection = app.selection.tracks.contains(&owner)
+        && app.selection.clip.is_none()
+        && app.selection.scene.is_none();
+    let wanted = if in_selection {
+        app.selection.tracks.clone()
+    } else {
+        vec![owner]
+    };
+    let tracks: Vec<TrackId> = wanted
+        .into_iter()
+        .filter(|id| {
+            project
+                .track_capabilities(*id)
+                .is_some_and(|caps| caps.recolourable && caps.region == region)
+        })
+        .collect();
+    let edit = match tracks.as_slice() {
+        [] => return,
+        &[track] => ProjectEdit::RecolourTrack { track, colour },
+        _ => ProjectEdit::RecolourTracks { tracks, colour },
+    };
+    execute_edit(app, Command::Edit(edit));
 }
 
 /// Menu and keyboard deletion share one atomic engine edit and UI cleanup.
@@ -223,7 +242,7 @@ fn delete_tracks(app: &mut App, mut tracks: Vec<TrackId>) {
             app.selection.clear_cell();
         }
         app.header_actions.renaming = None;
-        app.clip_actions.renaming = None;
+        crate::clip_actions::cancel_rename(app);
     }
 }
 

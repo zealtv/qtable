@@ -104,7 +104,7 @@ fn every_forbidden_character_is_rejected_in_a_part_and_all_address_fields() {
         );
         // A hit can only play an event its track defines.
         let mut stray = p[TrackId(1)].slots[0].clip.as_ref().unwrap().events[0].clone();
-        stray.definition.key = EntryKey("stray".into());
+        stray.definition.event_mut().unwrap().key = EntryKey("stray".into());
         assert!(
             edit::apply(
                 &mut p,
@@ -127,49 +127,42 @@ fn every_forbidden_character_is_rejected_in_a_part_and_all_address_fields() {
 }
 
 #[test]
-fn old_v5_and_v6_values_load_round_trip_and_can_be_repaired_independently() {
+fn a_set_holding_forbidden_characters_loads_round_trips_and_can_be_repaired_independently() {
     let path =
         std::env::temp_dir().join(format!("qtable-address-compat-{}.ron", std::process::id()));
-    let v5 = fs::read_to_string(concat!(
+    let fixture = fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/v5-prefixes.ron"
     ))
     .unwrap();
-    let clip = r#"(id: (1), name: "Cue", length: 4.0, events: [
-        (position: 0.0, address: Relative("/play")),
-    ])"#;
-    let v5 = v5.replace(
-        "group: (10), slots: [()]",
-        &format!("group: (10), slots: [(clip: {clip})]"),
-    );
-    for character in FORBIDDEN {
-        let source = v5
+    // Braces are the exception: from 2026-12-10 a brace outside a Target Path is refused on
+    // load (`path_variables::loading_refuses_a_brace_outside_the_target_path_and_says_where`),
+    // since it would reach the wire as text.
+    for character in FORBIDDEN.into_iter().filter(|c| !matches!(c, '{' | '}')) {
+        let source = fixture
             .replace("/bop", &format!("/bo{character}p"))
             .replace("/kites", &format!("/ki{character}tes"))
-            .replace("/show", &format!("/sho{character}w"))
-            .replace("/play", &format!("/pla{character}y"))
-            .replace("/vol\"", &format!("/vo{character}l\""));
+            .replace("/show", &format!("/sho{character}w"));
         fs::write(&path, source).unwrap();
         let mut p = file::load(&path).unwrap();
-        // Version 6 added ordinary-track paths and explicit empty lanes as well.
-        p.tracks
-            .iter_mut()
-            .find(|t| t.id == TrackId(1))
-            .unwrap()
-            .path = ron::from_str(&format!("\"/track{character}path\"")).unwrap();
+        p[TrackId(1)].path = ron::from_str(&format!("\"/track{character}path\"")).unwrap();
+        // A clip with a hit on `/pla?y` in its first lane, and an empty lane on `/empty?lane`.
+        let play = OscAddress::Relative(format!("/pla{character}y"));
+        let play = p.ensure_event(TrackId(1), play, &[]).unwrap();
         let empty = OscAddress::Absolute(format!("/empty{character}lane"));
-        let definition = p.ensure_event(TrackId(1), empty, &[]).unwrap();
-        let clip = p
-            .tracks
-            .iter_mut()
-            .find(|t| t.id == TrackId(1))
-            .unwrap()
-            .slots[0]
-            .clip
-            .as_mut()
-            .unwrap();
+        let empty = p.ensure_event(TrackId(1), empty, &[]).unwrap();
+        let mut clip = Clip::new(ClipId(1), "Cue", BeatTime(3840), LIVE_CLIP_PALETTE[0]).unwrap();
+        clip.events.push(Event {
+            position: BeatTime::ZERO,
+            definition: play.clone().into(),
+            arguments: vec![],
+            variables: Default::default(),
+        });
         clip.lanes
-            .push(qtable_engine::model::Lane::Events(EventLane { definition }));
+            .push(Lane::Events(EventLane { definition: play }));
+        clip.lanes
+            .push(Lane::Events(EventLane { definition: empty }));
+        p[TrackId(1)].slots[0].clip = Some(clip);
         assert!(p.validate().is_err());
         file::save(&path, &p).unwrap();
         assert_eq!(file::load(&path).unwrap(), p);

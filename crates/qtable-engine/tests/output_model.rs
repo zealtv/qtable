@@ -28,7 +28,7 @@ fn defaults_routes_and_output_edits_are_validated_atomically() {
         &mut p,
         ProjectEdit::SetDestination {
             output: output.id,
-            destination: output.output,
+            destination: output.output.clone(),
         },
     )
     .unwrap();

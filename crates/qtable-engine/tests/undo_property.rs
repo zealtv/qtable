@@ -5,7 +5,10 @@
 //! The generator matches exhaustively on `Kind`, and `kind_of` matches exhaustively on
 //! `ProjectEdit`, so a new edit fails to compile here until it has a case.
 use qtable_engine::{
-    edit::{Carried, EnvelopeEdit, LaneEdit, MappingEdit, ProjectEdit, TargetEdit},
+    edit::{
+        Carried, DefinitionEdit, EnvelopeEdit, ImportOutput, ImportReceiver, ImportTarget,
+        LaneEdit, MappingEdit, NewTarget, PlacedDefinition, ProjectEdit, TargetEdit,
+    },
     engine::{Command, Engine, EngineError},
     model::*,
 };
@@ -57,6 +60,10 @@ kinds!(
     SetMonitor,
     SetParticles,
     EditTarget,
+    EditDefinition,
+    ReplaceDefinition,
+    PlaceTargets,
+    ImportReceiver,
     SetParameter,
     SetParameters,
     SetParameterOutput,
@@ -71,6 +78,7 @@ kinds!(
     RemoveTracks,
     RenameTrack,
     RecolourTrack,
+    RecolourTracks,
     MoveTrack,
     PlaceTrack,
     PlaceTracks,
@@ -80,18 +88,24 @@ kinds!(
     UngroupTracks,
     SetGroupFolded,
     AddScene,
+    AddSceneBelow,
     RemoveScene,
     RemoveScenes,
     RenameScene,
     SetSceneFollowActions,
+    SetSceneTempo,
+    SetSceneTimeSignature,
     MoveScenes,
     MoveScene,
     CreateClip,
+    CreateMessageClip,
     DeleteClip,
     DuplicateClip,
     PasteClip,
     MoveClip,
+    MoveClips,
     RecolourClip,
+    RecolourClips,
     RenameClip,
     SetClipMarkers,
     SetClipLength,
@@ -102,6 +116,7 @@ kinds!(
     AddEvent,
     RemoveEvent,
     UpdateEvent,
+    SetHitsVariable,
     EditLane,
     SetSlotStopButton,
     SetActive,
@@ -124,6 +139,10 @@ fn kind_of(edit: &ProjectEdit) -> Kind {
         ProjectEdit::SetMonitor { .. } => Kind::SetMonitor,
         ProjectEdit::SetParticles { .. } => Kind::SetParticles,
         ProjectEdit::EditTarget { .. } => Kind::EditTarget,
+        ProjectEdit::EditDefinition { .. } => Kind::EditDefinition,
+        ProjectEdit::ReplaceDefinition { .. } => Kind::ReplaceDefinition,
+        ProjectEdit::PlaceTargets { .. } => Kind::PlaceTargets,
+        ProjectEdit::ImportReceiver(_) => Kind::ImportReceiver,
         ProjectEdit::SetParameter { .. } => Kind::SetParameter,
         ProjectEdit::SetParameters(_) => Kind::SetParameters,
         ProjectEdit::SetParameterOutput { .. } => Kind::SetParameterOutput,
@@ -138,6 +157,7 @@ fn kind_of(edit: &ProjectEdit) -> Kind {
         ProjectEdit::RemoveTracks { .. } => Kind::RemoveTracks,
         ProjectEdit::RenameTrack { .. } => Kind::RenameTrack,
         ProjectEdit::RecolourTrack { .. } => Kind::RecolourTrack,
+        ProjectEdit::RecolourTracks { .. } => Kind::RecolourTracks,
         ProjectEdit::MoveTrack { .. } => Kind::MoveTrack,
         ProjectEdit::PlaceTrack { .. } => Kind::PlaceTrack,
         ProjectEdit::PlaceTracks { .. } => Kind::PlaceTracks,
@@ -147,18 +167,24 @@ fn kind_of(edit: &ProjectEdit) -> Kind {
         ProjectEdit::UngroupTracks { .. } => Kind::UngroupTracks,
         ProjectEdit::SetGroupFolded { .. } => Kind::SetGroupFolded,
         ProjectEdit::AddScene { .. } => Kind::AddScene,
+        ProjectEdit::AddSceneBelow { .. } => Kind::AddSceneBelow,
         ProjectEdit::RemoveScene { .. } => Kind::RemoveScene,
         ProjectEdit::RemoveScenes { .. } => Kind::RemoveScenes,
         ProjectEdit::RenameScene { .. } => Kind::RenameScene,
         ProjectEdit::SetSceneFollowActions { .. } => Kind::SetSceneFollowActions,
+        ProjectEdit::SetSceneTempo { .. } => Kind::SetSceneTempo,
+        ProjectEdit::SetSceneTimeSignature { .. } => Kind::SetSceneTimeSignature,
         ProjectEdit::MoveScenes { .. } => Kind::MoveScenes,
         ProjectEdit::MoveScene { .. } => Kind::MoveScene,
         ProjectEdit::CreateClip { .. } => Kind::CreateClip,
+        ProjectEdit::CreateMessageClip { .. } => Kind::CreateMessageClip,
         ProjectEdit::DeleteClip { .. } => Kind::DeleteClip,
         ProjectEdit::DuplicateClip { .. } => Kind::DuplicateClip,
         ProjectEdit::PasteClip { .. } => Kind::PasteClip,
         ProjectEdit::MoveClip { .. } => Kind::MoveClip,
+        ProjectEdit::MoveClips { .. } => Kind::MoveClips,
         ProjectEdit::RecolourClip { .. } => Kind::RecolourClip,
+        ProjectEdit::RecolourClips { .. } => Kind::RecolourClips,
         ProjectEdit::RenameClip { .. } => Kind::RenameClip,
         ProjectEdit::SetClipMarkers { .. } => Kind::SetClipMarkers,
         ProjectEdit::SetClipLength { .. } => Kind::SetClipLength,
@@ -169,6 +195,7 @@ fn kind_of(edit: &ProjectEdit) -> Kind {
         ProjectEdit::AddEvent { .. } => Kind::AddEvent,
         ProjectEdit::RemoveEvent { .. } => Kind::RemoveEvent,
         ProjectEdit::UpdateEvent { .. } => Kind::UpdateEvent,
+        ProjectEdit::SetHitsVariable { .. } => Kind::SetHitsVariable,
         ProjectEdit::EditLane { .. } => Kind::EditLane,
         ProjectEdit::SetSlotStopButton { .. } => Kind::SetSlotStopButton,
         ProjectEdit::SetActive { .. } => Kind::SetActive,
@@ -356,15 +383,118 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
         },
         Kind::PasteDevices => {
             let (_, device) = *rng.pick(&v.devices())?;
+            let device = p.device(device)?.1.clone();
             ProjectEdit::PasteDevices {
                 track: *rng.pick(&tracks)?,
-                devices: vec![p.device(device)?.1.clone()],
+                definitions: p.definitions.used_by([&device]),
+                devices: vec![device],
                 before: None,
             }
         }
         Kind::DuplicateDevices => ProjectEdit::DuplicateDevices {
             devices: vec![rng.pick(&v.devices())?.1],
         },
+        Kind::PlaceTargets => {
+            // One new definition on two tracks, each with its own Target Path, and one more
+            // Target on a definition already in the set where there is one.
+            let mut definition = DefinitionData::new(DefinitionId(0), rng.word());
+            let path = OscAddress::Relative(format!("/{}", rng.word()));
+            definition.events.push(EventDef {
+                key: definition.fresh_key(&path),
+                path,
+                name: String::new(),
+                fields: vec![],
+                description: String::new(),
+                source: None,
+                trigger_encoding: Default::default(),
+            });
+            let mut targets = vec![];
+            for _ in 0..2 {
+                targets.push(NewTarget {
+                    track: *rng.pick(&tracks)?,
+                    definition: PlacedDefinition::New(0),
+                    path: Path::new(format!("/{}", rng.word())).ok()?,
+                    before: None,
+                });
+            }
+            let existing: Vec<_> = p.definitions.iter().map(|d| d.id).collect();
+            if let Some(id) = rng.pick(&existing) {
+                targets.push(NewTarget {
+                    track: *rng.pick(&tracks)?,
+                    definition: PlacedDefinition::Existing(*id),
+                    path: Path::default(),
+                    before: None,
+                });
+            }
+            ProjectEdit::PlaceTargets {
+                definitions: vec![definition],
+                targets,
+            }
+        }
+        Kind::ImportReceiver => {
+            // A receiver's definition (one entry, with its snapshot) on one or two tracks, as a
+            // template under `/mnt` half the time, with a new Output, an existing one or none.
+            let template = rng.flip();
+            let mut definition = DefinitionData::new(DefinitionId(0), rng.word());
+            let address = if template {
+                format!("/mnt/{}", rng.word())
+            } else {
+                format!("/{}", rng.word())
+            };
+            let path = OscAddress::Absolute(address);
+            definition.events.push(EventDef {
+                key: definition.fresh_key(&path),
+                path,
+                name: String::new(),
+                fields: vec![],
+                description: String::new(),
+                source: None,
+                trigger_encoding: Default::default(),
+            });
+            definition.source = Some(DefinitionSource {
+                snapshot: Some(std::sync::Arc::new(SourceSnapshot {
+                    url: "http://127.0.0.1:1/".into(),
+                    pick: String::new(),
+                    tree: rng.word(),
+                    host_info: None,
+                    fetched_at: Some(rng.next() >> 40),
+                })),
+                ..DefinitionSource::default()
+            });
+            let mut targets = vec![ImportTarget {
+                track: *rng.pick(&tracks)?,
+                path: Path::default(),
+                before: None,
+                values: Vec::new(),
+            }];
+            if rng.flip() {
+                targets.push(ImportTarget {
+                    track: *rng.pick(&tracks)?,
+                    path: Path::new(format!("/{}", rng.word())).ok()?,
+                    before: None,
+                    values: Vec::new(),
+                });
+            }
+            let destination = Destination {
+                host: "127.0.0.1".into(),
+                port: 9300 + rng.below(100) as u16,
+                mode: UdpMode::Unicast,
+            };
+            let output = match rng.below(3) {
+                0 => ImportOutput::New {
+                    name: rng.word(),
+                    destination,
+                },
+                1 => ImportOutput::Existing(*rng.pick(&outputs)?),
+                _ => ImportOutput::None,
+            };
+            ProjectEdit::ImportReceiver(Box::new(ImportReceiver {
+                output,
+                definition,
+                targets,
+                template: template.then(|| Path::new("/mnt").unwrap()),
+            }))
+        }
         Kind::MoveDevice => ProjectEdit::MoveDevice {
             device: rng.pick(&v.devices())?.1,
             before: rng.pick(&v.devices()).map(|d| d.1),
@@ -430,41 +560,103 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                 settings,
             }
         }
-        Kind::EditTarget => {
+        Kind::EditTarget | Kind::EditDefinition | Kind::ReplaceDefinition => {
             let targets: Vec<_> = v
                 .devices()
                 .into_iter()
                 .filter(|(_, device)| p.device(*device).is_some_and(|(_, d)| d.target().is_some()))
                 .collect();
-            let (track, device) = *rng.pick(&targets)?;
-            let target = p.device(device)?.1.target().unwrap();
+            let (_, device) = *rng.pick(&targets)?;
+            let id = p.device(device)?.1.definition_id()?;
+            let target = p.definition_of(device)?;
             let entries: Vec<EntryKey> = target
                 .events
                 .iter()
                 .map(|e| e.key.clone())
                 .chain(target.parameters.iter().map(|e| e.key.clone()))
                 .collect();
-            let _ = track;
             let path = OscAddress::Relative(format!("/{}", rng.word()));
-            let edit = match (rng.below(5), rng.pick(&entries)) {
-                (1, _) => TargetEdit::AddParameter {
-                    path,
-                    name: rng.word(),
-                },
-                (2, _) => TargetEdit::SetPath(rng.word()),
-                (3, Some(key)) => TargetEdit::SetName {
-                    key: key.clone(),
-                    name: rng.word(),
-                },
-                (4, Some(key)) => TargetEdit::RemoveEntries {
-                    keys: vec![key.clone()],
-                },
-                _ => TargetEdit::AddEvent {
-                    path,
-                    name: rng.word(),
-                },
-            };
-            ProjectEdit::EditTarget { device, edit }
+            match kind {
+                Kind::EditTarget => {
+                    let others: Vec<_> = p
+                        .definitions
+                        .iter()
+                        .map(|d| d.id)
+                        .filter(|other| *other != id)
+                        .collect();
+                    let shared = p.users_of(id).len() > 1;
+                    let variable = p
+                        .target_view(device)
+                        .and_then(|t| t.variables().first().cloned());
+                    // A Target that declares a variable mostly gets a variable edit.
+                    let edit = match (variable, rng.below(4)) {
+                        (Some(v), 0) => TargetEdit::RemoveVariable(v.key),
+                        (Some(v), 1) => TargetEdit::RenameVariable {
+                            variable: v.key,
+                            name: rng.word(),
+                        },
+                        (Some(v), 2) => TargetEdit::SetVariableValues {
+                            variable: v.key,
+                            values: VariableValues::range(0, rng.below(4) as u32),
+                        },
+                        _ => match (rng.below(4), rng.pick(&others)) {
+                            (1, Some(other)) => TargetEdit::UseDefinition(*other),
+                            (2, _) if shared => TargetEdit::MakeUnique,
+                            (3, _) => TargetEdit::AddVariable {
+                                name: rng.word(),
+                                values: VariableValues::range(0, 1 + rng.below(4) as u32),
+                            },
+                            _ => TargetEdit::SetPath(rng.word()),
+                        },
+                    };
+                    ProjectEdit::EditTarget { device, edit }
+                }
+                Kind::EditDefinition => {
+                    let edit = match (rng.below(5), rng.pick(&entries)) {
+                        (1, _) => DefinitionEdit::AddParameter {
+                            path,
+                            name: rng.word(),
+                        },
+                        (2, _) => DefinitionEdit::Rename(rng.word()),
+                        (3, Some(key)) => DefinitionEdit::SetName {
+                            key: key.clone(),
+                            name: rng.word(),
+                        },
+                        (4, Some(key)) => DefinitionEdit::RemoveEntries {
+                            keys: vec![key.clone()],
+                        },
+                        _ => DefinitionEdit::AddEvent {
+                            path,
+                            name: rng.word(),
+                        },
+                    };
+                    ProjectEdit::EditDefinition {
+                        definition: id,
+                        edit,
+                    }
+                }
+                _ => {
+                    // A refresh: one entry goes, and one new event comes.
+                    let mut with = DefinitionData::clone(target);
+                    if let Some(key) = rng.pick(&entries) {
+                        with.events.retain(|e| e.key != *key);
+                        with.parameters.retain(|e| e.key != *key);
+                    }
+                    with.events.push(EventDef {
+                        key: with.fresh_key(&path),
+                        path,
+                        name: rng.word(),
+                        fields: vec![],
+                        description: String::new(),
+                        source: None,
+                        trigger_encoding: Default::default(),
+                    });
+                    ProjectEdit::ReplaceDefinition {
+                        definition: id,
+                        with,
+                    }
+                }
+            }
         }
         Kind::SetParameter => {
             let track = *rng.pick(&probed)?;
@@ -546,6 +738,19 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
             track: *rng.pick(&strips)?,
             colour: colour(rng),
         },
+        Kind::RecolourTracks => {
+            let mut picked = Vec::new();
+            for _ in 0..=rng.below(3) {
+                let track = *rng.pick(&strips)?;
+                if !picked.contains(&track) {
+                    picked.push(track);
+                }
+            }
+            ProjectEdit::RecolourTracks {
+                tracks: picked,
+                colour: colour(rng),
+            }
+        }
         Kind::MoveTrack => ProjectEdit::MoveTrack {
             from: rng.below(p.tracks.len()),
             to: rng.below(p.tracks.len()),
@@ -563,6 +768,7 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
         Kind::PasteTracks => {
             let track = p.track(*rng.pick(&tracks)?)?.clone();
             ProjectEdit::PasteTracks {
+                definitions: p.definitions.used_by(&track.devices),
                 tracks: vec![track],
                 before: None,
                 group: None,
@@ -590,6 +796,10 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
             at: rng.below(scenes.len() + 1),
             name: rng.word(),
         },
+        Kind::AddSceneBelow => ProjectEdit::AddSceneBelow {
+            below: *rng.pick(&scenes)?,
+            name: rng.word(),
+        },
         Kind::RemoveScene => ProjectEdit::RemoveScene {
             scene: *rng.pick(&scenes)?,
         },
@@ -607,6 +817,22 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                 ..Default::default()
             },
         },
+        Kind::SetSceneTempo => ProjectEdit::SetSceneTempo {
+            scene: *rng.pick(&scenes)?,
+            tempo: rng
+                .flip()
+                .then(|| Tempo::new(20.0 + rng.below(980) as f64).unwrap()),
+        },
+        Kind::SetSceneTimeSignature => ProjectEdit::SetSceneTimeSignature {
+            scene: *rng.pick(&scenes)?,
+            time_signature: rng.flip().then(|| {
+                TimeSignature::new(
+                    1 + rng.below(99) as u16,
+                    *rng.pick(&[1, 2, 4, 8, 16]).unwrap(),
+                )
+                .unwrap()
+            }),
+        },
         Kind::MoveScenes => ProjectEdit::MoveScenes {
             scenes: vec![*rng.pick(&scenes)?],
             boundary: rng.below(scenes.len() + 1),
@@ -623,6 +849,14 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                 length: BeatTime(960 * (1 + rng.below(8) as u64)),
             }
         }
+        Kind::CreateMessageClip => {
+            let (track, slot) = *rng.pick(&v.empty_slots())?;
+            ProjectEdit::CreateMessageClip {
+                track,
+                slot,
+                text: format!("/{} {}", rng.word(), rng.below(100)),
+            }
+        }
         Kind::DeleteClip => {
             let (track, slot) = *rng.pick(&clips)?;
             ProjectEdit::DeleteClip { track, slot }
@@ -637,7 +871,7 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
             ProjectEdit::PasteClip {
                 track: at.0,
                 slot: at.1,
-                carried: Carried::from_clip(p.track(from.0)?, &clip),
+                carried: Carried::from_clip(&p.definitions, p.track(from.0)?, &clip),
                 clip: Box::new(clip),
             }
         }
@@ -645,11 +879,42 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
             from: *rng.pick(&clips)?,
             to: *rng.pick(&v.slots())?,
         },
+        Kind::MoveClips => {
+            // Every clip of one track, moved by an offset that keeps them all on the grid.
+            let track = rng.pick(&clips)?.0;
+            let slots: Vec<usize> = clips
+                .iter()
+                .filter(|(t, _)| *t == track)
+                .map(|(_, s)| *s)
+                .collect();
+            let len = p.track(track)?.slots.len() as isize;
+            let (low, high) = (*slots.iter().min()? as isize, *slots.iter().max()? as isize);
+            let offset = -low + rng.below((len - (high - low)) as usize) as isize;
+            ProjectEdit::MoveClips {
+                track,
+                slots,
+                offset,
+                copy: rng.flip(),
+            }
+        }
         Kind::RecolourClip => {
             let (track, slot) = *rng.pick(&clips)?;
             ProjectEdit::RecolourClip {
                 track,
                 slot,
+                colour: colour(rng),
+            }
+        }
+        Kind::RecolourClips => {
+            let mut picked = Vec::new();
+            for _ in 0..=rng.below(3) {
+                let at = *rng.pick(&clips)?;
+                if !picked.contains(&at) {
+                    picked.push(at);
+                }
+            }
+            ProjectEdit::RecolourClips {
+                clips: picked,
                 colour: colour(rng),
             }
         }
@@ -722,21 +987,36 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
             let (track, slot) = *rng.pick(&clips)?;
             let clip = p.clip(track, slot)?;
             // Hits of any clip on this track play definitions it owns.
-            let known: Vec<Event> = p
+            // A message hit names its lane by its own clip's key, so it carries that lane.
+            let known: Vec<(Event, Option<Carried>)> = p
                 .track(track)?
                 .slots
                 .iter()
                 .filter_map(|s| s.clip.as_ref())
-                .flat_map(|c| c.events.iter().cloned())
+                .flat_map(|c| {
+                    c.events.iter().map(|e| {
+                        let lane = match &e.definition {
+                            HitRef::Message(key) => c
+                                .lanes
+                                .iter()
+                                .filter_map(Lane::message)
+                                .find(|l| l.key == *key)
+                                .cloned()
+                                .map(Carried::Message),
+                            HitRef::Event(_) => None,
+                        };
+                        (e.clone(), lane)
+                    })
+                })
                 .collect();
-            let mut event = rng.pick(&known)?.clone();
+            let (mut event, carried) = rng.pick(&known)?.clone();
             event.position = BeatTime(rng.below(clip.end.0.max(1) as usize) as u64);
             match kind {
                 Kind::AddEvent => ProjectEdit::AddEvent {
                     track,
                     slot,
                     event,
-                    carried: None,
+                    carried: carried.map(Box::new),
                 },
                 Kind::UpdateEvent => ProjectEdit::UpdateEvent {
                     track,
@@ -751,10 +1031,50 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                 },
             }
         }
+        Kind::SetHitsVariable => {
+            // A hit whose Target declares a path variable, in any clip: pin one of its values,
+            // or clear it.
+            let pinnable: Vec<(TrackId, usize, usize, PathVariable)> = clips
+                .iter()
+                .filter_map(|&(track, slot)| Some((track, slot, p.clip(track, slot)?)))
+                .flat_map(|(track, slot, clip)| {
+                    clip.events.iter().enumerate().filter_map(move |(i, hit)| {
+                        let target = p.target_view(hit.definition.event()?.device)?;
+                        Some((track, slot, i, target.variables().first()?.clone()))
+                    })
+                })
+                .collect();
+            let (track, slot, event, variable) = rng.pick(&pinnable)?.clone();
+            let [ValuePart::Range(_, last)] = variable.values.parts() else {
+                return None;
+            };
+            let last = *last;
+            ProjectEdit::SetHitsVariable {
+                track,
+                slot,
+                events: vec![event],
+                variable: variable.key,
+                value: rng
+                    .flip()
+                    .then(|| PathValue::Int(rng.below(last as usize + 1) as u32)),
+            }
+        }
         Kind::EditLane => {
             let (track, slot) = *rng.pick(&clips)?;
-            let lanes = p.clip(track, slot)?.lanes.len();
-            let edit = match (rng.below(3), lanes) {
+            let clip = p.clip(track, slot)?;
+            let lanes = clip.lanes.len();
+            let messages: Vec<_> = clip
+                .lanes
+                .iter()
+                .filter_map(Lane::message)
+                .map(|l| l.key.clone())
+                .collect();
+            let edit = match (rng.below(5), lanes) {
+                (3, _) => LaneEdit::AddMessage(format!("/{} {}", rng.word(), rng.unit())),
+                (4, _) if !messages.is_empty() => LaneEdit::SetMessage {
+                    lane: rng.pick(&messages)?.clone(),
+                    text: format!("abs /{} {}", rng.word(), rng.flip()),
+                },
                 (1, 1..) => LaneEdit::RemoveMany {
                     lanes: vec![rng.below(lanes)],
                 },
@@ -864,6 +1184,41 @@ fn seed_set() -> Project {
     {
         *track = track.clone().with_probe();
         track.set_probe_on(true);
+    }
+    // Every Target places a path variable, and the first hit of each clip pins it, so the
+    // variable edits find something to remove, rename, retype and unpin.
+    let targets: Vec<DeviceId> = p
+        .tracks
+        .iter()
+        .flat_map(|t| t.devices.iter().filter(|d| d.is_target()).map(|d| d.id))
+        .collect();
+    for device in targets {
+        let edit = TargetEdit::AddVariable {
+            name: "box".into(),
+            values: VariableValues::range(0, 3),
+        };
+        qtable_engine::edit::apply(&mut p, ProjectEdit::EditTarget { device, edit }).unwrap();
+    }
+    let clips: Vec<(TrackId, usize)> = p
+        .tracks
+        .iter()
+        .flat_map(|t| {
+            t.slots
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| s.clip.as_ref().is_some_and(|c| !c.events.is_empty()))
+                .map(move |(slot, _)| (t.id, slot))
+        })
+        .collect();
+    for (track, slot) in clips {
+        let edit = ProjectEdit::SetHitsVariable {
+            track,
+            slot,
+            events: vec![0],
+            variable: VariableKey("box".into()),
+            value: Some(PathValue::Int(1)),
+        };
+        qtable_engine::edit::apply(&mut p, edit).unwrap();
     }
     p
 }

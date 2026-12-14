@@ -219,11 +219,32 @@ impl Clip {
             .map(|l| l.definition.clone())
             .collect();
         for event in &self.events {
-            if !lanes.contains(&event.definition) {
-                lanes.push(event.definition.clone());
+            if let Some(reference) = event.definition.event()
+                && !lanes.contains(reference)
+            {
+                lanes.push(reference.clone());
             }
         }
         lanes
+    }
+
+    /// What a client shows for the clip: its name, or with none, the text of its first message
+    /// lane. A clip typed into an empty slot has no name and reads as its message (decided
+    /// 2026-12-13); computed each time, so it follows every later edit of that lane. Empty when
+    /// the clip has neither.
+    pub fn label(&self) -> std::borrow::Cow<'_, str> {
+        if !self.name.is_empty() {
+            return self.name.as_str().into();
+        }
+        self.lanes
+            .iter()
+            .find_map(Lane::message)
+            .map_or("".into(), |lane| lane.text().into())
+    }
+
+    /// A key for a new message lane that none of this clip's lanes holds (`m1`, `m2`, ...).
+    pub fn fresh_message_key(&self) -> MessageKey {
+        MessageKey::fresh(self.lanes.iter().filter_map(Lane::message).map(|l| &l.key))
     }
 
     /// The checks that need no track; `Track::validate_clip` checks the refs.
@@ -235,7 +256,31 @@ impl Clip {
         for envelope in self.lanes.iter().filter_map(Lane::envelope) {
             envelope.validate()?;
         }
+        let mut keys = HashSet::new();
+        let mut messages = Vec::new();
+        for lane in self.lanes.iter().filter_map(Lane::message) {
+            lane.validate()?;
+            require(keys.insert(&lane.key), "duplicate message lane key")?;
+            require(
+                !messages
+                    .iter()
+                    .any(|other: &&MessageLane| other.same_message(lane)),
+                "another lane already holds that message",
+            )?;
+            messages.push(lane);
+        }
         for event in &self.events {
+            if let HitRef::Message(key) = &event.definition {
+                require(keys.contains(key), "a hit names a missing message lane")?;
+                require(
+                    event.arguments.is_empty(),
+                    "a message hit must hold no arguments",
+                )?;
+                require(
+                    event.variables.is_empty(),
+                    "a message hit must hold no path variable pins",
+                )?;
+            }
             for arg in &event.arguments {
                 if let OscArgument::String(value) = arg {
                     require(!value.contains('\0'), "OSC string must not contain NUL")?;
@@ -278,8 +323,8 @@ impl Slot {
 /// `Project.tracks`, holds no clips (its slots stay empty) and carries the group's
 /// route, mixer, delay and fold state.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Track {
+#[serde(rename = "Track", deny_unknown_fields)]
+pub struct TrackData {
     pub id: TrackId,
     #[serde(default, skip_serializing_if = "TrackKind::is_track")]
     pub kind: TrackKind,
@@ -314,9 +359,55 @@ pub struct Track {
     pub output: Option<Output>,
 }
 
+/// One track shared by project snapshots, copied only when a caller mutates it.
+/// Serialization delegates directly to the original track shape.
+#[derive(Clone, Debug)]
+pub struct Track(std::sync::Arc<TrackData>);
+
+/// Two handles on one stored track are equal without comparing its fields: the commit path
+/// compares whole projects whose tracks are mostly shared.
+impl PartialEq for Track {
+    fn eq(&self, other: &Self) -> bool {
+        self.ptr_eq(other) || *self.0 == *other.0
+    }
+}
+
+impl std::ops::Deref for Track {
+    type Target = TrackData;
+    fn deref(&self) -> &TrackData {
+        &self.0
+    }
+}
+impl std::ops::DerefMut for Track {
+    fn deref_mut(&mut self) -> &mut TrackData {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+impl Track {
+    /// Whether two handles share one stored track (no copy happened between them).
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl From<TrackData> for Track {
+    fn from(data: TrackData) -> Self {
+        Self(std::sync::Arc::new(data))
+    }
+}
+impl Serialize for Track {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.as_ref().serialize(serializer)
+    }
+}
+impl<'de> Deserialize<'de> for Track {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        TrackData::deserialize(deserializer).map(Self::from)
+    }
+}
+
 impl Track {
     pub fn new(id: TrackId, name: impl Into<String>, scene_count: usize) -> Self {
-        Self {
+        TrackData {
             id,
             kind: TrackKind::Track,
             name: name.into(),
@@ -331,13 +422,13 @@ impl Track {
             slots: vec![Slot::default(); scene_count],
             output: None,
         }
+        .into()
     }
 
     pub fn new_group(id: TrackId, name: impl Into<String>, scene_count: usize) -> Self {
-        Self {
-            kind: TrackKind::Group,
-            ..Self::new(id, name, scene_count)
-        }
+        let mut track = Self::new(id, name, scene_count);
+        track.kind = TrackKind::Group;
+        track
     }
 
     pub fn is_group(&self) -> bool {
@@ -350,13 +441,33 @@ impl Track {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scene {
     pub id: SceneId,
     pub name: String,
     #[serde(default)]
     pub follow_actions: SceneFollowActions,
+    /// LOM `Scene.tempo`: the tempo the transport takes when the scene launches, at the beat
+    /// its clips start; None leaves the tempo alone (format 22).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tempo: Option<Tempo>,
+    /// LOM `Scene.time_signature_numerator`/`_denominator`: the signature the transport takes
+    /// with the scene, its first bar starting where the scene's clips do; None leaves it alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_signature: Option<TimeSignature>,
+}
+
+impl Scene {
+    pub fn new(id: SceneId, name: impl Into<String>) -> Self {
+        Self {
+            id,
+            name: name.into(),
+            follow_actions: SceneFollowActions::default(),
+            tempo: None,
+            time_signature: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -380,6 +491,12 @@ pub struct Project {
     /// Remote bindings in list order. Sources and controls may occur in several rows.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub mappings: Vec<RemoteMapping>,
+    /// Receiver definitions that Target devices reference, as Live's `Song.groove_pool` holds
+    /// the grooves clips point at (format 17). Creation order, which is id order; ids never
+    /// change. Every definition has a user: an edit that removes a definition's last Target
+    /// removes it too.
+    #[serde(default, skip_serializing_if = "Definitions::is_empty")]
+    pub definitions: Definitions,
 }
 
 impl Default for Project {
@@ -396,6 +513,7 @@ impl Default for Project {
             scenes: Vec::new(),
             main: Track::new_main(TrackId(0)),
             mappings: Vec::new(),
+            definitions: Definitions::default(),
         }
     }
 }

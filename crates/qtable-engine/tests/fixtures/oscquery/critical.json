@@ -1,0 +1,20 @@
+{
+  "tree": {
+    "FULL_PATH": "/",
+    "CONTENTS": {
+      "important": {
+        "FULL_PATH": "/important",
+        "TYPE": "f",
+        "ACCESS": 3,
+        "CRITICAL": true,
+        "RANGE": [
+          {
+            "MIN": 0,
+            "MAX": 1
+          }
+        ]
+      }
+    }
+  },
+  "host_info": {}
+}

@@ -242,14 +242,20 @@ pub(crate) fn mark(state: AutomationState) -> Option<crate::control::automation_
     }
 }
 
-/// The track an automatable control belongs to.
-pub(crate) fn subject_track(subject: &crate::info::Subject) -> qtable_engine::model::TrackId {
+/// The track an automatable control belongs to; None for a Browser row, which has none.
+pub(crate) fn subject_track(
+    subject: &crate::info::Subject,
+) -> Option<qtable_engine::model::TrackId> {
     use crate::info::Subject;
     match subject {
-        Subject::Path(track) | Subject::TargetPath(track, _) | Subject::Lane { track, .. } => {
-            *track
-        }
-        Subject::TargetField(entry, _) | Subject::TargetEntry(entry) => entry.track(),
+        Subject::Path(track)
+        | Subject::TargetPath(track, _)
+        | Subject::Lane { track, .. }
+        | Subject::Hit { track, .. }
+        | Subject::Message { track, .. } => Some(*track),
+        Subject::Line(source) => Some(source.track),
+        Subject::TargetField(entry, _) | Subject::TargetEntry(entry) => Some(entry.track()),
+        Subject::Receiver(_) | Subject::ReceiverNode(_) | Subject::ReceiverForm(..) => None,
     }
 }
 

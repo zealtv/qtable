@@ -23,6 +23,15 @@ pub struct PublishedTrack {
     pub(super) lanes: Vec<(ArgumentRef, Timeline)>,
 }
 
+/// The pending scene follow action: its scene, the beat its clips started and the beat it falls
+/// due, in musical time so a tempo change needs no correction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SceneFollowSpan {
+    pub scene: SceneId,
+    pub launch: BeatTime,
+    pub due: BeatTime,
+}
+
 /// Last content position of a clip, retained when it stops.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClipPosition {
@@ -120,7 +129,11 @@ fn remember(positions: &mut Vec<ClipPosition>, value: ClipPosition) {
 pub struct PublishedState {
     pub playing: bool,
     pub tempo: Tempo,
-    pub signature: crate::model::TimeSignature,
+    /// The signature and where its bar counting began.
+    pub meter: crate::model::Meter,
+    /// What launched scenes have set, for the engine to keep the set's tempo and signature in
+    /// step with.
+    pub scene_set: crate::clock::SceneSet,
     pub global_quantisation: GlobalQuantisation,
     pub pending_stops: Vec<(TrackId, BeatTime)>,
     /// Empty slots whose stop buttons are pending, resolved against current scene order.
@@ -128,6 +141,8 @@ pub struct PublishedState {
     pub last_triggered_scene: Option<SceneId>,
     /// Destination of the armed scene follow action, chosen at scene launch.
     pub queued_follow_scene: Option<SceneId>,
+    /// The pending scene follow action, while the transport plays.
+    pub scene_follow: Option<SceneFollowSpan>,
     pub beat: BeatTime,
     pub anchor: Instant,
     pub tracks: Vec<PublishedTrack>,
@@ -183,12 +198,17 @@ impl PublishedState {
         self.lane_positions.retain(|p| exists(p.track, p.clip));
         self.playing = clock.is_playing();
         self.tempo = clock.tempo();
-        self.signature = clock.time_signature();
+        self.meter = clock.meter_at(beat);
+        self.scene_set = clock.scene_set();
         self.global_quantisation = planner.project.global_quantisation;
         self.last_triggered_scene = planner.last_triggered_scene;
         self.queued_follow_scene = clock
             .is_playing()
             .then(|| planner.queued_follow_scene())
+            .flatten();
+        self.scene_follow = clock
+            .is_playing()
+            .then(|| planner.scene_follow_span())
             .flatten();
         self.pending_stops = planner
             .stops

@@ -1,8 +1,10 @@
 #!/bin/bash
 # Capture the qtable GUI window, unattended, with no clicks or key input (the machine stays in use meanwhile).
-#   tools/gui-capture.sh <output.png> [--show-map-mode | --show-map-learn | --show-map-inspect-cc | --show-map-inspect-note | --show-map-inspect-encoder | --show-map-inspect-trigger | --show-map-inspect-none | --show-key-map | --show-key-learn | --show-key-inspect | --show-events-hits | --show-lanes | --show-tab-events | --show-tab-envelopes | --show-tab-overview | --show-one-lane | --show-one-lane-unlinked | --show-one-lane-level | --show-segment-hover | --show-segment-hover-lanes | --show-no-lane | --show-device-chooser | --show-control-chooser | --show-menu-point | --show-menu-space | --show-menu-selection | --show-menu-envelope-enabled | --show-menu-envelope-disabled | --show-envelope | --show-points-gestures | --show-points-curvature | --show-points-discrete | --show-points-typed | --show-draw-switch | --show-draw-steps | --show-draw-hits | --select-first-clip | --select-first-scene | --select-first-track | --select-first-group | --select-first-output | --select-main | --show-launch | --show-hit-menu | --show-hit-copy | --show-menu | --show-menu-empty | --show-menu-track | --show-menu-group | --show-menu-output | --show-menu-main | --show-route-dropdown | --show-track-paste | --show-group-paste | --show-output-paste | --show-menu-track-paste | --show-track-duplicate | --show-group-duplicate | --show-output-duplicate | --show-undo | --show-redo | --show-shortcut-settings | --show-shortcut-settings-typing | --show-shortcut-save-rejected | --show-shortcut-save-as] [project.ron]
+#   tools/gui-capture.sh <output.png> [--show-map-mode | --show-map-learn | --show-map-inspect-cc | --show-map-inspect-note | --show-map-inspect-encoder | --show-map-inspect-trigger | --show-map-inspect-none | --show-key-map | --show-key-learn | --show-key-inspect | --show-events-hits | --show-message-lanes | --show-lanes | --show-tab-events | --show-tab-envelopes | --show-tab-overview | --show-one-lane | --show-one-lane-unlinked | --show-one-lane-level | --show-segment-hover | --show-segment-hover-lanes | --show-no-lane | --show-device-chooser | --show-control-chooser | --show-menu-point | --show-menu-space | --show-menu-selection | --show-menu-envelope-enabled | --show-menu-envelope-disabled | --show-envelope | --show-points-gestures | --show-points-curvature | --show-points-discrete | --show-points-typed | --show-draw-switch | --show-draw-steps | --show-draw-hits | --show-multi-clip-selected | --show-multi-clip-moved | --select-first-clip | --select-first-scene | --select-first-track | --select-first-group | --select-first-output | --select-main | --show-typed-slot-open | --show-typed-slot-made | --show-typed-slot-refused | --show-launch | --show-hit-menu | --show-hit-copy | --show-menu | --show-menu-empty | --show-menu-track | --show-menu-group | --show-menu-output | --show-menu-main | --show-route-dropdown | --show-track-paste | --show-group-paste | --show-output-paste | --show-menu-track-paste | --show-track-duplicate | --show-group-duplicate | --show-output-duplicate | --show-undo | --show-redo | --show-shortcut-settings | --show-shortcut-settings-typing | --show-shortcut-save-rejected | --show-shortcut-save-as] [project.ron]
 # Builds the debug GUI with the dev-hooks feature (release builds have none of the hooks), opens it (with the project if given), brings it to the front for ~5 s,
 # captures just its window, then quits it. Run from anywhere; paths are relative to the repo root.
+# --show-multi-clip-selected selects three clips of the first track (A, B on rows 1-2, C on row 4) with a click, a Shift-click and a
+# Command-click; --show-multi-clip-moved then drops them two rows down, C replacing Y on row 6 and X on row 5 staying.
 # --select-lone-member groups then selects the first track through ordinary startup messages.
 # --show-single-track-group groups the first track through the ordinary message at startup.
 # --show-hit-arguments selects the first clip and gives Detail View enough height for its hit row;
@@ -25,15 +27,20 @@
 # clip and device thumbnails after the selection flag has run (e.g. --select-first-clip with devices, or
 # --select-first-scene with devices; try examples/grid-demo.ron).
 # QTABLE_CAPTURE_PLAY=1 starts real transport for an Every Frame fixture.
-# QTABLE_CAPTURE_LAUNCH_SCENE=<n> plays and launches scene n (from 1), as its launch button would (the README screenshot).
+# QTABLE_CAPTURE_LAUNCH_SCENE=<n> plays and launches scene n (from 1), as its launch button would (the README screenshot:
+# with --select-first-clip, which keeps that clip selected after the launch).
 # QTABLE_CAPTURE_CONTENT=1 with QTABLE_CAPTURE_REGION=delete|paste|duplicate|sawtooth runs a region edit
 # at startup; with --show-one-lane, sawtooth duplicates a 16th of the Opacity ramp three times.
+# QTABLE_CAPTURE_LINE=header|point (with --select-first-clip, --show-tab-events or --show-tab-overview) selects the clip's first
+# row by its header, or its first envelope row with that envelope's second point, so the Message row reads out that lane's
+# message; a selected hit is the startup selection (crates/qtable-gui/tests/fixtures/paths.ron shows two outputs).
 # QTABLE_CAPTURE_ZOOM=<start>,<visible> zooms the shown clip's editor to that window in ticks, through the
 # ordinary zoom action (try 960,1920 with --show-tab-events, --show-one-lane or --show-tab-overview).
 # QTABLE_CAPTURE_ZOOM_SELECT=<start>,<end> (with QTABLE_CAPTURE_ZOOM) selects that tick range on every lane.
 # QTABLE_CAPTURE_SCROLL=<points> scrolls the Events/Overview lane list down that far (clamped to its end),
 # to show the ruler header staying put (try 400 with --show-tab-overview and QTABLE_CAPTURE_WINDOW=1400x600).
 # QTABLE_CAPTURE_CHAIN=drag-monitor[-drop] holds a Browser Monitor at the chain's right edge, then optionally drops it.
+# QTABLE_CAPTURE_CHAIN=drag-right[-drop] holds a Browser Monitor far right of a Target in a wide window (try QTABLE_CAPTURE_WINDOW=1600x800), then optionally drops it.
 # QTABLE_CAPTURE_WAIT_SECONDS=<seconds> waits after activation before capture (default 2).
 # QTABLE_CAPTURE_CHAIN_SCROLL=<points> starts the device chain scrolled right (clamped to its end).
 # QTABLE_CAPTURE_BROWSER_WIDTH=<points> opens the Browser (the mapping list too) at that width.
@@ -47,9 +54,32 @@
 # QTABLE_CAPTURE_CHAIN=particles-stream adds a Particles device at 64 points and QTABLE_CAPTURE_STREAM_HZ (default 25) with a
 # Monitor after it, plays and launches the first scene: a real stream. QTABLE_CAPTURE_METER_KIND=bands|raster draws that meter
 # kind over real traffic (QTABLE_CAPTURE_METER_BANDS and _RASTER hold simulated traffic instead).
+# QTABLE_CAPTURE_CHAIN=shared[-edit|-menu|-choice] (with --select-first-track and examples/grid-demo.ron) adds a "Video sampler" Target, a
+# second one on the same track and one on the second track that use its definition (Use Definition…), so three Targets share it: the
+# editor's Definition row ("used by 3 Targets"; the row shows only while a definition is shared); -edit adds an event to it; -menu opens
+# the second Target's menu (Make Unique, Use Definition…); -choice opens the Use Definition… list.
+# QTABLE_CAPTURE_RECEIVERS=empty|discovery|open|server|forms|drag|imported|siblings-drag|siblings opens the Browser and the Info View; from open on it starts a stub OSCQuery receiver
+# in the app (crates/qtable-gui/tests/fixtures/receivers.json) and adds it by its typed address: open (/strings and /strings/p opened, the dim
+# /strings/p/wide chosen with its reason in the Info View); server (its row chosen, the grouped notices shown); drag (/strings held over the
+# second track); imported (/strings dropped on the first track of its own three-track set, whose Output already sends there and is reused);
+# siblings-drag (/strings, /brass and /all chosen together, held over the second of four tracks); siblings (dropped there: three Targets, one definition).
+# `discovery` leaves the list to the network search (servers advertising _oscjson._tcp, bopOS when it runs); the other steps silence it.
+# Refused drops: QTABLE_CAPTURE_DROP_OVER=last|title|blank|<x>,<y> holds the drag that QTABLE_CAPTURE_RECEIVERS=drag|siblings-drag or
+# QTABLE_CAPTURE_BROWSER=grid-drag makes over the last track, the last track's title, the blank area right of the last track, or a window point
+# in points (500,15 is the transport bar, where nothing takes a drop) instead of over the second track, so its label says why it would
+# be refused; QTABLE_CAPTURE_DROP_RELEASE=1 lets go there a few ticks in, so the status bar shows the message instead
+# (e.g. siblings-drag with last: two nodes on the last of four tracks; with blank: several nodes right of the last track).
+# QTABLE_CAPTURE_RECEIVER_ADDRESS=<host:port> uses a real receiver instead; QTABLE_CAPTURE_RECEIVER_OPEN=<a>,<b> the containers to open and
+# QTABLE_CAPTURE_RECEIVER_NODE=<address> the node to choose, hold or drop, or for the siblings steps <a>,<b>,… the siblings (e.g. bopOS: 127.0.0.1:5552, /all,/all/trig, /all).
+# QTABLE_CAPTURE_RECEIVERS=forms clicks the chip of that node (one with OVERLOADS, e.g. bopOS's /all/trig/gain; the stub has none) and shows the
+# Info View on its form number QTABLE_CAPTURE_RECEIVER_FORM; QTABLE_CAPTURE_RECEIVER_TICK=<n>,<n> ticks those forms first (imported then drops them).
 # QTABLE_CAPTURE_CHAIN=particles-<drift|bounce|orbit|flock>[-open] with QTABLE_CAPTURE_PARTICLES_PLAY=1 plays the transport, so the points move.
 # QTABLE_CAPTURE_PARTICLES_PHASE=held|muted|off|cleared|reopen, QTABLE_CAPTURE_PARTICLES_AT ticks (33 ms, default 90) after launch, stops the
 # transport, mutes the track, turns the device off, turns Clear on, or (reopen) stops, selects the next track and, 45 ticks later, the first again.
+# QTABLE_CAPTURE_CHAIN=boxes-var|-editor|-mixed|-hits|-play (with --select-first-track and no project) builds the path-variable test
+# on the new set's track through the editor's own actions: a Target with event /debug/id, + Var (-var stops there), the variable named box
+# (-editor), its Values typed as 0..3, all, g1 (-mixed stops there), or else a clip of four hits pinned 0..3 by their Path field with all four selected (-hits), or played with hit 2 selected (-play),
+# which sends /0/debug/id … /3/debug/id to 127.0.0.1:9000 (run tools/osc-monitor.py 9000 alongside).
 # QTABLE_CAPTURE_THROUGHPUT=1 holds illustrative busy/deferring counters (not measured traffic).
 # QTABLE_CAPTURE_METER=1 holds simulated traffic on the strip meters (streams and separate hits in turn, run through the
 # real ballistics; not measured traffic).
@@ -73,6 +103,13 @@ if [ "${1:-}" = "--focus-path" ]; then
     export QTABLE_CAPTURE_FOCUS_PATH=1
     export QTABLE_CAPTURE_TRACK=1
     shift
+elif case "${1:-}" in --show-typed-slot-open | --show-typed-slot-made | --show-typed-slot-refused) true ;; *) false ;; esac; then
+    # Typing a message into an empty slot on crates/qtable-gui/tests/fixtures/typed-slot.ron: open
+    # presses / on the third slot and types; made then presses Return (the new clip shows its
+    # message); refused types an unclosed quote and presses Return (outline and status bar).
+    export QTABLE_CAPTURE_TYPED_SLOT="${1#--show-typed-slot-}"
+    shift
+    [ $# -gt 0 ] || set -- crates/qtable-gui/tests/fixtures/typed-slot.ron
 elif [ "${1:-}" = "--show-status-error" ]; then
     export QTABLE_CAPTURE_PATHS=error
     shift
@@ -90,6 +127,15 @@ elif [ "${1:-}" = "--show-lane-info" ]; then
     export QTABLE_CAPTURE_CLIP=1
     export QTABLE_CAPTURE_INFO=lane
     set -- --show-info "${@:2}"
+elif [ "${1:-}" = "--show-message-lanes" ]; then
+    # The clip editor's Events tab on crates/qtable-gui/tests/fixtures/messages.ron: a Target's two event
+    # rows, then three message lanes, the second selected by its hit, its text in the Message field and
+    # its whole message in the Info View.
+    export QTABLE_CAPTURE_CLIP=message
+    export QTABLE_CAPTURE_INFO=message
+    export QTABLE_CAPTURE_VIEW=tab-events
+    set -- --show-info "${@:2}"
+    [ $# -gt 1 ] || set -- --show-info crates/qtable-gui/tests/fixtures/messages.ron
 elif [ "${1:-}" = "--show-hit-arguments" ]; then
     export QTABLE_CAPTURE_CLIP=1
     export QTABLE_CAPTURE_HIT_ARGUMENTS=1
@@ -199,6 +245,9 @@ elif [ "${1:-}" = "--show-hit-menu" ]; then
     shift
 elif [ "${1:-}" = "--show-hit-copy" ]; then
     export QTABLE_CAPTURE_CLIP=hit-copy
+    shift
+elif case "${1:-}" in --show-multi-clip-selected | --show-multi-clip-moved) true ;; *) false ;; esac; then
+    export QTABLE_CAPTURE_CLIPS="${1#--show-multi-clip-}"
     shift
 elif [ "${1:-}" = "--select-first-scene" ]; then
     export QTABLE_CAPTURE_SCENE=1

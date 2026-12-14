@@ -450,6 +450,7 @@ fn d11_deleting_b_mid_backlog_leaves_no_state_behind() {
         project.outputs.retain(|o| o.id != B);
         // B's tracks are 5–7 (`workload`).
         project.tracks.retain(|t| !(5..=7).contains(&t.id.0));
+        project.remove_unused_definitions();
         SchedulerCommand::UpdateProject(project)
     });
     let bar = sim.start + BAR;

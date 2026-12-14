@@ -1,6 +1,6 @@
 #![enable(implicit_some)]
 (
-    version: 8,
+    version: 24,
     project: (
         tempo: (120.0),
         time_signature: (
@@ -94,135 +94,25 @@
                         id: (1),
                         name: "Receiver",
                         kind: Target((
+                            definition: (1),
                             path: "/target",
-                            events: [
-                                (
-                                    key: ("cue"),
-                                    name: "Typed cue",
-                                    path: Relative("/cue"),
-                                    fields: [
-                                        (
-                                            key: ("number"),
-                                            value_type: Int,
-                                            control: NumberBox,
-                                            range: (0.0, 1.0),
-                                            default: Int(0),
-                                            value: 0.0,
-                                        ),
-                                        (
-                                            key: ("slider"),
-                                            value_type: Float,
-                                            control: Slider,
-                                            range: (0.0, 1.0),
-                                            default: Float(0.0),
-                                            value: 0.25,
-                                        ),
-                                        (
-                                            key: ("dial"),
-                                            value_type: Float,
-                                            control: Dial,
-                                            range: (0.0, 1.0),
-                                            default: Float(0.0),
-                                            value: 0.75,
-                                        ),
-                                        (
-                                            key: ("choice"),
-                                            value_type: String,
-                                            control: Enum,
-                                            options: [
-                                                (
-                                                    label: "One",
-                                                    value: String("One"),
-                                                ),
-                                                (
-                                                    label: "Two",
-                                                    value: String("Two"),
-                                                ),
-                                            ],
-                                            default: String("One"),
-                                            value: 0.0,
-                                        ),
-                                        (
-                                            key: ("toggle"),
-                                            value_type: Bool,
-                                            control: Toggle,
-                                            default: Bool(false),
-                                            value: 0.0,
-                                        ),
-                                        (
-                                            key: ("text"),
-                                            value_type: String,
-                                            control: Text,
-                                            default: String("default cue"),
-                                            text: "current cue",
-                                        ),
-                                    ],
-                                ),
-                                (
-                                    key: ("bang"),
-                                    name: "Bang",
-                                    path: Absolute("/go"),
-                                ),
-                            ],
-                            parameters: [
-                                (
-                                    key: ("values"),
-                                    name: "Values",
-                                    path: Relative("/values"),
-                                    fields: [
-                                        (
-                                            key: ("number"),
-                                            value_type: Int,
-                                            control: NumberBox,
-                                            range: (0.0, 1.0),
-                                            default: Int(0),
-                                            value: 0.0,
-                                        ),
-                                        (
-                                            key: ("slider"),
-                                            value_type: Float,
-                                            control: Slider,
-                                            range: (0.0, 1.0),
-                                            default: Float(0.0),
-                                            value: 0.25,
-                                            threshold: 0.01,
-                                        ),
-                                        (
-                                            key: ("dial"),
-                                            value_type: Float,
-                                            control: Dial,
-                                            range: (0.0, 1.0),
-                                            default: Float(0.0),
-                                            value: 0.75,
-                                        ),
-                                        (
-                                            key: ("choice"),
-                                            value_type: String,
-                                            control: Enum,
-                                            options: [
-                                                (
-                                                    label: "One",
-                                                    value: String("One"),
-                                                ),
-                                                (
-                                                    label: "Two",
-                                                    value: String("Two"),
-                                                ),
-                                            ],
-                                            default: String("One"),
-                                            value: 0.0,
-                                        ),
-                                        (
-                                            key: ("toggle"),
-                                            value_type: Bool,
-                                            control: Toggle,
-                                            default: Bool(false),
-                                            value: 0.0,
-                                        ),
-                                    ],
-                                    send_mode: OnRelease,
-                                ),
-                            ],
+                            values: {
+                                ("cue"): {
+                                    ("choice"): 0.0,
+                                    ("dial"): 0.75,
+                                    ("number"): 0.0,
+                                    ("slider"): 0.25,
+                                    ("text"): "current cue",
+                                    ("toggle"): 0.0,
+                                },
+                                ("values"): {
+                                    ("choice"): 0.0,
+                                    ("dial"): 0.75,
+                                    ("number"): 0.0,
+                                    ("slider"): 0.25,
+                                    ("toggle"): 0.0,
+                                },
+                            },
                         )),
                     ),
                 ],
@@ -238,7 +128,10 @@
                                 green: 178,
                                 blue: 123,
                             ),
-                            length: 4.0,
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
                             looping: true,
                             quantisation: Global,
                             follow_actions: (
@@ -262,33 +155,6 @@
                                         device: (1),
                                         key: ("cue"),
                                     ),
-                                )),
-                                Envelope((
-                                    target: (
-                                        device: Mixer,
-                                        parameter: "volume",
-                                        field: ("value"),
-                                    ),
-                                    points: [
-                                        (
-                                            time: 0.0,
-                                            value: 0.25,
-                                            curve: 0.5,
-                                        ),
-                                        (
-                                            time: 2.0,
-                                            value: 0.75,
-                                        ),
-                                        (
-                                            time: 2.0,
-                                            value: 0.5,
-                                            curve: -0.5,
-                                        ),
-                                        (
-                                            time: 4.0,
-                                            value: 1.0,
-                                        ),
-                                    ],
                                 )),
                                 Events((
                                     definition: (
@@ -441,20 +307,6 @@
                 active: true,
                 solo: false,
             ),
-            mixer_device: (
-                volume: 0.75,
-                volume_output: (
-                    enabled: false,
-                    send_mode: Continuous,
-                    address: "/volume",
-                    mapping: (
-                        input: (0.0, 1.0),
-                        output: (0.0, 1.0),
-                        exponent: 1.0,
-                        bias: 0.0,
-                    ),
-                ),
-            ),
             slots: [],
             output: (
                 destination: (
@@ -472,5 +324,128 @@
                 ),
             ),
         ),
+        definitions: [
+            (
+                id: (1),
+                name: "Receiver",
+                events: [
+                    (
+                        key: ("cue"),
+                        name: "Typed cue",
+                        path: Relative("/cue"),
+                        fields: [
+                            (
+                                key: ("number"),
+                                value_type: Int,
+                                control: NumberBox,
+                                range: (0.0, 1.0),
+                                default: Int(0),
+                            ),
+                            (
+                                key: ("slider"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.0),
+                            ),
+                            (
+                                key: ("dial"),
+                                value_type: Float,
+                                control: Dial,
+                                range: (0.0, 1.0),
+                                default: Float(0.0),
+                            ),
+                            (
+                                key: ("choice"),
+                                value_type: String,
+                                control: Enum,
+                                options: [
+                                    (
+                                        label: "One",
+                                        value: String("One"),
+                                    ),
+                                    (
+                                        label: "Two",
+                                        value: String("Two"),
+                                    ),
+                                ],
+                                default: String("One"),
+                            ),
+                            (
+                                key: ("toggle"),
+                                value_type: Bool,
+                                control: Toggle,
+                                default: Bool(false),
+                            ),
+                            (
+                                key: ("text"),
+                                value_type: String,
+                                control: Text,
+                                default: String("default cue"),
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("bang"),
+                        name: "Bang",
+                        path: Absolute("/go"),
+                    ),
+                ],
+                parameters: [
+                    (
+                        key: ("values"),
+                        name: "Values",
+                        path: Relative("/values"),
+                        fields: [
+                            (
+                                key: ("number"),
+                                value_type: Int,
+                                control: NumberBox,
+                                range: (0.0, 1.0),
+                                default: Int(0),
+                            ),
+                            (
+                                key: ("slider"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.0),
+                                threshold: 0.01,
+                            ),
+                            (
+                                key: ("dial"),
+                                value_type: Float,
+                                control: Dial,
+                                range: (0.0, 1.0),
+                                default: Float(0.0),
+                            ),
+                            (
+                                key: ("choice"),
+                                value_type: String,
+                                control: Enum,
+                                options: [
+                                    (
+                                        label: "One",
+                                        value: String("One"),
+                                    ),
+                                    (
+                                        label: "Two",
+                                        value: String("Two"),
+                                    ),
+                                ],
+                                default: String("One"),
+                            ),
+                            (
+                                key: ("toggle"),
+                                value_type: Bool,
+                                control: Toggle,
+                                default: Bool(false),
+                            ),
+                        ],
+                        send_mode: OnRelease,
+                    ),
+                ],
+            ),
+        ],
     ),
 )

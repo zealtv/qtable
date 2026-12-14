@@ -387,6 +387,8 @@ fn routed() -> qtable_engine::model::Project {
             id: SceneId(1),
             name: "scene".into(),
             follow_actions: SceneFollowActions::default(),
+            tempo: None,
+            time_signature: None,
         }],
         tracks: ["one", "two", "three", "four"]
             .iter()
@@ -620,6 +622,50 @@ fn an_off_monitor_keeps_its_last_view_and_turning_it_on_reads_again() {
 }
 
 #[test]
+fn an_envelope_turns_the_monitor_off_and_its_switch_overrides_the_envelope() {
+    // Device On is a parameter (decided 2026-12-10): the switch shows it as playback has it,
+    // with the automation LED, and an off Monitor reads nothing. A click sets it as shown
+    // flipped, overriding the envelope, so the Monitor reads again. (A Tick would replace the
+    // snapshot with the idle engine's, so the reads here are the poll's, under the snapshot.)
+    use qtable_engine::scheduler::{AutomationState, AutomationValue};
+    let (mut app, id) = app();
+    let now = Instant::now();
+    app.monitors.entry(id).feed = feed(vec![row("/a", vec![], now, now)], vec![], now);
+    let track = app.project().tracks[0].id;
+    let device = app.project().device(id).unwrap().1.clone();
+    let field = crate::device_chain::device_on_field(track, &device);
+    app.snapshot.automation = vec![AutomationValue {
+        field: field.clone(),
+        value: 0.0,
+        state: AutomationState::Following,
+    }];
+    let shown = |app: &App| {
+        let device = app.project().device(id).unwrap().1;
+        crate::device_chain::shown_on(app, device)
+    };
+    assert!(device.active, "stored on");
+    assert!(!shown(&app), "the envelope has it off");
+    assert_eq!(
+        crate::parameter_gesture::mark(crate::parameter_gesture::automation_state(&app, &field)),
+        Some(crate::control::automation_mark::Mark::Following),
+        "the switch wears the LED"
+    );
+    super::poll(&mut app);
+    assert_eq!(app.monitors.get(id).unwrap().feed.rows.len(), 1, "frozen");
+    let _ = crate::update::update(
+        &mut app,
+        Message::Device(crate::device_chain::Action::Toggle(id)),
+    );
+    assert!(app.project().device(id).unwrap().1.active);
+    assert!(shown(&app), "the click turned it on as shown");
+    super::poll(&mut app);
+    assert!(
+        app.monitors.get(id).unwrap().feed.rows.is_empty(),
+        "reads the engine again"
+    );
+}
+
+#[test]
 fn a_tick_reads_each_monitor_on_the_shown_track_and_forgets_deleted_ones() {
     let (mut app, id) = app();
     assert!(app.monitors.get(id).is_none());
@@ -717,13 +763,20 @@ fn playing() -> (App, DeviceId, qtable_test_support::TestReceiver) {
     let out = TrackId(1001);
     let mut track = Track::new(TrackId(1), "hits", 1);
     track.route = Route::single(out);
-    let definition = track.ensure_event(OscAddress::Relative("/hit".into()), &[], || DeviceId(1));
+    let mut definitions = qtable_engine::model::Definitions::default();
+    let definition = track.ensure_event(
+        &mut definitions,
+        OscAddress::Relative("/hit".into()),
+        &[],
+        || DeviceId(1),
+    );
     let mut clip = Clip::new(ClipId(1), "hits", BeatTime(3840), LIVE_CLIP_PALETTE[0]).unwrap();
     clip.events = (0..16)
         .map(|step| Event {
             position: BeatTime(step * 240),
-            definition: definition.clone(),
+            definition: definition.clone().into(),
             arguments: vec![],
+            variables: Default::default(),
         })
         .collect();
     track.slots[0].clip = Some(clip);
@@ -733,6 +786,8 @@ fn playing() -> (App, DeviceId, qtable_test_support::TestReceiver) {
             id: SceneId(1),
             name: "scene".into(),
             follow_actions: SceneFollowActions::default(),
+            tempo: None,
+            time_signature: None,
         }],
         tracks: vec![track],
         outputs: vec![Track::new_output(
@@ -741,6 +796,7 @@ fn playing() -> (App, DeviceId, qtable_test_support::TestReceiver) {
             "127.0.0.1",
             receiver.addr().port(),
         )],
+        definitions,
         ..Project::default()
     };
     let mut app = App::new(Engine::new(project).unwrap(), "240".into(), None);
@@ -851,13 +907,16 @@ fn pausing_in_table_then_switching_to_log_shows_the_frozen_log() {
 fn widths_follow_the_fold() {
     let (app, id) = app();
     let device = app.project().device(id).unwrap().1.clone();
-    assert_eq!(super::super::face::width(&device), detail::MONITOR_WIDTH);
+    assert_eq!(
+        super::super::face::width(&device, &app.project().definitions),
+        detail::MONITOR_WIDTH
+    );
     let collapsed = Device {
         expanded: false,
         ..device
     };
     assert_eq!(
-        super::super::face::width(&collapsed),
+        super::super::face::width(&collapsed, &app.project().definitions),
         detail::MONITOR_COLLAPSED_WIDTH
     );
 }

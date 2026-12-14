@@ -5,8 +5,10 @@ use qtable_engine::model::{Project, Scene, Track};
 pub(super) fn grid(project: &Project) -> Grid<'_> {
     Grid {
         drag: Default::default(),
+        pointer: Default::default(),
         drag_viewport: Default::default(),
         drag_h: 400.,
+        shown: Default::default(),
         status_row: false,
         tracks: &project.tracks,
         scenes: &project.scenes,
@@ -35,6 +37,7 @@ pub(super) fn grid(project: &Project) -> Grid<'_> {
         layout: LayoutCache::default().get(project, 0),
         shift_down: false,
         selected: None,
+        selected_clips: Vec::new(),
         selected_scene: None,
         owner: None,
         cell: None,
@@ -45,6 +48,7 @@ pub(super) fn grid(project: &Project) -> Grid<'_> {
 pub(super) fn master<'a>(main: &'a Track, scenes: &'a [Scene]) -> Master<'a> {
     Master {
         header_h: crate::grid::HEADER_H,
+        shown: Default::default(),
         status_row: false,
         main,
         clip: None,
@@ -55,6 +59,7 @@ pub(super) fn master<'a>(main: &'a Track, scenes: &'a [Scene]) -> Master<'a> {
         cell: None,
         last_triggered_scene: None,
         queued_follow_scene: None,
+        scene_follow: None,
         follow_enabled: true,
         blink_on: false,
         revision: 0,

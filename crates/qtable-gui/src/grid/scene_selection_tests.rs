@@ -14,6 +14,8 @@ fn click_cell(kind: &str) {
                 id: SceneId(id),
                 name: format!("Scene {id}"),
                 follow_actions: Default::default(),
+                tempo: None,
+                time_signature: None,
             })
             .collect(),
         ..Project::default()
@@ -162,6 +164,8 @@ fn scene_drag_through_composed_grid_preserves_block_until_one_drop_command() {
                 id: SceneId(id),
                 name: format!("Scene {id}"),
                 follow_actions: Default::default(),
+                tempo: None,
+                time_signature: None,
             })
             .collect(),
         ..Project::default()

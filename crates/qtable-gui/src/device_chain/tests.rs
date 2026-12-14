@@ -154,7 +154,7 @@ fn device_clipboard_survives_replacement_and_pastes_on_grid_columns() {
     send(&mut app, Message::Files(crate::messages::FileMessage::New));
     assert!(matches!(
         app.clip_actions.clipboard,
-        Some(GridClipboard::Devices(_))
+        Some(GridClipboard::Devices { .. })
     ));
     let track = app.project().tracks[0].id;
     send(
@@ -202,6 +202,69 @@ fn device_clipboard_survives_replacement_and_pastes_on_grid_columns() {
     );
 }
 
+/// The clipboard holds the copied Targets' definitions as they were at copy time, so a paste
+/// after the source is gone, or after it changed, still builds the Target that was copied, on a
+/// definition of its own.
+#[test]
+fn copied_targets_paste_their_definitions_after_the_source_changes_or_goes() {
+    let mut app = app();
+    let id = ids(&app)[0];
+    let event = |app: &mut App, path: &str| {
+        crate::edit_actions::run_edit(
+            app,
+            Command::Edit(
+                ProjectEdit::edit_definition_of(
+                    app.project(),
+                    id,
+                    qtable_engine::edit::DefinitionEdit::AddEvent {
+                        path: qtable_engine::model::OscAddress::Relative(path.into()),
+                        name: String::new(),
+                    },
+                )
+                .unwrap(),
+            ),
+        )
+    };
+    assert!(event(&mut app, "/cue"));
+    action(&mut app, Action::Select(id));
+    send(&mut app, Message::ClipShortcut(Shortcut::Copy));
+    // Edited after the copy, then removed with its definition.
+    assert!(event(&mut app, "/later"));
+    let source = app.project().device(id).unwrap().1.definition_id().unwrap();
+    send(&mut app, Message::ClipShortcut(Shortcut::Delete));
+    assert!(app.project().device(id).is_none());
+    assert!(app.project().definitions.get(source).is_none());
+    let before = ids(&app);
+    action(&mut app, Action::Select(before[0]));
+    send(&mut app, Message::ClipShortcut(Shortcut::Paste));
+    let pasted = *ids(&app)
+        .iter()
+        .find(|d| !before.contains(d))
+        .expect("the paste adds a device");
+    assert_ne!(pasted, id);
+    let paths: Vec<_> = app
+        .project()
+        .definition_of(pasted)
+        .unwrap()
+        .events
+        .iter()
+        .map(|e| e.path.clone())
+        .collect();
+    assert_eq!(
+        paths,
+        [qtable_engine::model::OscAddress::Relative("/cue".into())]
+    );
+    let definitions: std::collections::HashSet<_> = ids(&app)
+        .iter()
+        .map(|d| app.project().device(*d).unwrap().1.definition_id())
+        .collect();
+    assert_eq!(
+        definitions.len(),
+        3,
+        "each Target keeps a definition of its own"
+    );
+}
+
 #[test]
 fn menu_uses_one_overlay_and_closes_when_device_disappears() {
     let mut app = app();
@@ -211,14 +274,25 @@ fn menu_uses_one_overlay_and_closes_when_device_disappears() {
         app.menu_target(),
         Some(crate::context_menu::MenuTarget::Device(id))
     );
-    let labels: Vec<_> = menu_entries(&app)
+    let labels: Vec<_> = menu_entries(&app, id)
         .iter()
         .filter_map(|e| match e {
             crate::context_menu::Entry::Command { label, .. } => Some(*label),
             _ => None,
         })
         .collect();
-    assert_eq!(labels, ["Rename", "Copy", "Paste", "Duplicate", "Delete"]);
+    assert_eq!(
+        labels,
+        [
+            "Rename",
+            "Copy",
+            "Paste",
+            "Duplicate",
+            "Delete",
+            "Make Unique",
+            "Use Definition…"
+        ]
+    );
     app.engine
         .execute(Command::Edit(ProjectEdit::RemoveDevices {
             devices: vec![id],
@@ -302,6 +376,7 @@ fn chain_pointer_host_hit_tests_titles_bodies_and_clipped_devices() {
         .spacing(4)
         .height(Length::Fill),
         track,
+        &app.project().definitions,
         &app.device_chain,
         Point::new(20.0, 30.0),
     );
@@ -346,6 +421,81 @@ fn chain_pointer_host_hit_tests_titles_bodies_and_clipped_devices() {
     );
     assert!(messages.is_empty());
     assert_eq!(host::insertion_index(track, track.devices[0].id, None), 3);
+}
+
+#[test]
+fn a_moved_device_dropped_right_of_the_last_device_goes_to_the_end() {
+    let mut app = app();
+    let ids = ids(&app);
+    let track = app.project().tracks[0].clone();
+    action(&mut app, Action::Begin(ids[0], Point::ORIGIN));
+    app.device_chain.drag.as_mut().unwrap().moved = true;
+    let renderer = crate::grid::test_renderer();
+    let mut widget = host::region(
+        row(track
+            .devices
+            .iter()
+            .map(|d| frame::device(&app, d, crate::control_focus::View::Track)))
+        .spacing(4)
+        .height(Length::Fill),
+        &track,
+        &app.project().definitions,
+        &app.device_chain,
+        Point::ORIGIN,
+    );
+    let mut tree = Tree::new(&widget);
+    let node = widget.as_widget_mut().layout(
+        &mut tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(5000.0, 200.0)),
+    );
+    let content_width = Layout::new(&node).bounds().width;
+    let overs = |widget: &mut Element<'_, Message>, tree: &mut Tree, event: Event, x: f32| {
+        let mut messages = vec![];
+        widget.as_widget_mut().update(
+            tree,
+            &event,
+            Layout::new(&node),
+            mouse::Cursor::Available(Point::new(x, 50.0)),
+            &renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut Shell::new(&mut messages),
+            &Rectangle::with_size(Size::new(5000.0, 200.0)),
+        );
+        messages
+            .into_iter()
+            .filter_map(|m| match m {
+                Message::Device(Action::Over(over)) => Some(over),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let moved = || {
+        Event::Mouse(mouse::Event::CursorMoved {
+            position: Point::ORIGIN,
+        })
+    };
+    // Right of the content, inside the viewport: the end of the chain.
+    assert_eq!(
+        overs(&mut widget, &mut tree, moved(), content_width + 300.0),
+        [Some(None)]
+    );
+    // The left half of the second device: before it.
+    assert_eq!(
+        overs(
+            &mut widget,
+            &mut tree,
+            moved(),
+            face::width(&track.devices[0], &app.project().definitions) + detail::CHAIN_GAP + 20.0
+        ),
+        [Some(Some(ids[1]))]
+    );
+    // Released there, the pointer right of the content still names the end.
+    let release = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+    assert_eq!(
+        overs(&mut widget, &mut tree, release, content_width + 300.0),
+        [Some(None)]
+    );
 }
 
 #[test]

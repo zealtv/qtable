@@ -1,6 +1,6 @@
 //! Saved mapping rows, atomic edits, and cleanup follow stable control identities.
 use qtable_engine::{
-    edit::{self, MappingEdit, ProjectEdit, TargetEdit},
+    edit::{self, DefinitionEdit, MappingEdit, ProjectEdit},
     file,
     model::*,
 };
@@ -8,7 +8,7 @@ use qtable_engine::{
 fn project() -> Project {
     let mut project = file::load(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/v9-markers.ron"
+        "/tests/fixtures/v8-envelopes.ron"
     ))
     .unwrap();
     project
@@ -190,9 +190,10 @@ fn stored_duplicate_targets_of_each_source_kind_are_rejected() {
                 std::process::id()
             ));
             assert!(file::save(&path, &p).is_err());
-            // Bypass the validated writer to test an invalid format 10 file.
+            // Bypass the validated writer to test an invalid file.
             let body = ron::ser::to_string_pretty(&p, ron::ser::PrettyConfig::default()).unwrap();
-            std::fs::write(&path, format!("(version: 10, project: {body})")).unwrap();
+            let version = file::FORMAT_VERSION;
+            std::fs::write(&path, format!("(version: {version}, project: {body})")).unwrap();
             let error = file::load(&path).unwrap_err();
             assert!(
                 matches!(error, file::FileError::Model(ref error)
@@ -205,7 +206,7 @@ fn stored_duplicate_targets_of_each_source_kind_are_rejected() {
 }
 
 #[test]
-fn every_source_mode_and_control_survives_a_format10_round_trip() {
+fn every_source_mode_and_control_survives_a_round_trip() {
     let mut p = project();
     let controls = [
         argument("slider"),
@@ -271,7 +272,7 @@ fn every_source_mode_and_control_survives_a_format10_round_trip() {
 }
 
 fn round_trip(p: &Project) {
-    round_trip_named(p, "format10-mappings");
+    round_trip_named(p, "mappings");
 }
 
 /// Tests run in parallel, so each round trip needs a file name of its own.
@@ -279,20 +280,10 @@ fn round_trip_named(p: &Project, name: &str) {
     let path = std::env::temp_dir().join(format!("qtable-{name}-{}.ron", std::process::id()));
     file::save(&path, p).unwrap();
     let saved = std::fs::read_to_string(&path).unwrap();
-    assert!(saved.contains("version: 16"));
+    assert!(saved.contains(&format!("version: {}", qtable_engine::file::FORMAT_VERSION)));
     assert_eq!(&file::load(&path).unwrap(), p);
     file::save(&path, &file::load(&path).unwrap()).unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
-    // Optional real pre-bump binary, captured before compiling format 10.
-    if let Some(reader) = std::env::var_os("QTABLE_FORMAT9_READER") {
-        assert!(
-            std::process::Command::new(reader)
-                .arg(&path)
-                .status()
-                .unwrap()
-                .success()
-        );
-    }
     std::fs::remove_file(path).unwrap();
 }
 
@@ -304,14 +295,15 @@ fn file_loading_rejects_unknown_fields_and_invalid_mapping_data() {
         std::env::temp_dir().join(format!("qtable-mapping-guard-{}.ron", std::process::id()));
     file::save(&path, &p).unwrap();
     let source = std::fs::read_to_string(&path).unwrap();
+    let version = format!("version: {}", file::FORMAT_VERSION);
     for bad in [
-        source.replacen("version: 16", "future: true, version: 16", 1),
+        source.replacen(&version, &format!("future: true, {version}"), 1),
         source.replacen("mappings:", "future: true, mappings:", 1),
         source.replacen("takeover:", "future: true, takeover:", 1),
         source.replacen("channel: 1", "channel: 0", 1),
         source.replacen("min: 0.0", "min: NaN", 1),
-        // Even an incorrectly tagged new set cannot lose mappings through the v9 reader.
-        source.replacen("version: 16", "version: 9", 1),
+        // A set tagged with an older format is refused by its version, so it can't lose mappings.
+        source.replacen(&version, "version: 9", 1),
     ] {
         assert_ne!(bad, source);
         std::fs::write(&path, bad).unwrap();
@@ -456,22 +448,26 @@ fn invalid_mapping_edits_are_atomic_and_do_not_silently_drop_rows() {
 fn deleting_controls_removes_only_their_mappings_and_reports_each_row() {
     for (deletion, controls) in [
         (
-            ProjectEdit::EditTarget {
-                device: DeviceId(1),
-                edit: TargetEdit::RemoveField {
+            ProjectEdit::edit_definition_of(
+                &project(),
+                DeviceId(1),
+                DefinitionEdit::RemoveField {
                     entry: EntryKey("values".into()),
                     field: FieldKey("slider".into()),
                 },
-            },
+            )
+            .unwrap(),
             vec![argument("slider")],
         ),
         (
-            ProjectEdit::EditTarget {
-                device: DeviceId(1),
-                edit: TargetEdit::RemoveEntries {
+            ProjectEdit::edit_definition_of(
+                &project(),
+                DeviceId(1),
+                DefinitionEdit::RemoveEntries {
                     keys: vec![EntryKey("values".into()), EntryKey("cue".into())],
                 },
-            },
+            )
+            .unwrap(),
             vec![argument("slider"), event()],
         ),
         (
@@ -596,14 +592,16 @@ fn mappings_follow_scene_and_device_ids_and_survive_clip_and_range_edits() {
             device: DeviceId(1),
             before: Some(added),
         },
-        ProjectEdit::EditTarget {
-            device: DeviceId(1),
-            edit: TargetEdit::SetFieldRange {
+        ProjectEdit::edit_definition_of(
+            &p,
+            DeviceId(1),
+            DefinitionEdit::SetFieldRange {
                 entry: EntryKey("values".into()),
                 field: FieldKey("slider".into()),
                 range: Some([0.25, 0.75]),
             },
-        },
+        )
+        .unwrap(),
     ] {
         let report = edit::apply(&mut p, edit.clone()).unwrap();
         assert_eq!(report.removed_mappings, 0, "{edit:?}");
@@ -797,19 +795,23 @@ fn event_argument(field: &str) -> ControlRef {
 #[test]
 fn deleting_an_event_argument_event_device_or_track_removes_only_its_mappings() {
     for deletion in [
-        ProjectEdit::EditTarget {
-            device: DeviceId(1),
-            edit: TargetEdit::RemoveField {
+        ProjectEdit::edit_definition_of(
+            &project(),
+            DeviceId(1),
+            DefinitionEdit::RemoveField {
                 entry: EntryKey("cue".into()),
                 field: FieldKey("slider".into()),
             },
-        },
-        ProjectEdit::EditTarget {
-            device: DeviceId(1),
-            edit: TargetEdit::RemoveEntries {
+        )
+        .unwrap(),
+        ProjectEdit::edit_definition_of(
+            &project(),
+            DeviceId(1),
+            DefinitionEdit::RemoveEntries {
                 keys: vec![EntryKey("cue".into())],
             },
-        },
+        )
+        .unwrap(),
         ProjectEdit::RemoveDevices {
             devices: vec![DeviceId(1)],
         },
@@ -826,8 +828,8 @@ fn deleting_an_event_argument_event_device_or_track_removes_only_its_mappings() 
         // the event, its device or its track takes all three.
         let only_the_argument = matches!(
             deletion,
-            ProjectEdit::EditTarget {
-                edit: TargetEdit::RemoveField { .. },
+            ProjectEdit::EditDefinition {
+                edit: DefinitionEdit::RemoveField { .. },
                 ..
             }
         );
@@ -860,18 +862,17 @@ fn a_gate_mapping_does_not_block_retyping_its_event_argument() {
         },
     );
     // A String argument holds no value; the row stays, inert, as a Latch row would.
-    edit::apply(
-        &mut p,
-        ProjectEdit::EditTarget {
-            device: DeviceId(1),
-            edit: TargetEdit::SetFieldType {
-                entry: EntryKey("cue".into()),
-                field: FieldKey("slider".into()),
-                value_type: FieldType::String,
-            },
+    let retype = ProjectEdit::edit_definition_of(
+        &p,
+        DeviceId(1),
+        DefinitionEdit::SetFieldType {
+            entry: EntryKey("cue".into()),
+            field: FieldKey("slider".into()),
+            value_type: FieldType::String,
         },
     )
     .unwrap();
+    edit::apply(&mut p, retype).unwrap();
     assert_eq!(p.mappings.len(), 1);
     assert_eq!(p.mappings[0].mode, SourceMode::Gate);
     p.validate().unwrap();

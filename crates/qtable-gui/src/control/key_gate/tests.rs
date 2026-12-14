@@ -37,7 +37,7 @@ fn actual_focused_untouched_field_keeps_enter_and_command_keys() {
             .on_submit(Msg::Submit)
             .width(150)
     ];
-    let mut element = key_gate(content, |_, _, _, _| true, key_msg);
+    let mut element = key_gate(content, |_, _, _, _| true, key_msg, Default::default());
     let mut tree = Tree::new(&element);
     let size = Size::new(200.0, 100.0);
     let node = element.as_widget_mut().layout(
@@ -84,7 +84,7 @@ fn a_captured_key_runs_before_a_latched_button_and_repeat_is_forwarded() {
         |_| Msg::Submit,
         Msg::Submit,
     );
-    let mut element = key_gate(button, |_, _, _, _| true, key_msg);
+    let mut element = key_gate(button, |_, _, _, _| true, key_msg, Default::default());
     let renderer = crate::grid::test_renderer();
     let mut tree = Tree::new(&element);
     let size = Size::new(200.0, 100.0);

@@ -1,0 +1,24 @@
+{
+  "tree": {
+    "FULL_PATH": "/",
+    "CONTENTS": {
+      "gain": {
+        "FULL_PATH": "/gain",
+        "TYPE": "f",
+        "ACCESS": 3,
+        "RANGE": [
+          {
+            "MIN": 0,
+            "MAX": 1
+          }
+        ],
+        "VALUE": [
+          0.5
+        ]
+      }
+    }
+  },
+  "host_info": {
+    "OSC_TRANSPORT": "TCP"
+  }
+}

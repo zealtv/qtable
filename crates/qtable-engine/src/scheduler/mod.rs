@@ -32,7 +32,8 @@ fn invalid(message: &str) -> io::Error {
 mod automation;
 mod jumps;
 mod values;
-pub use automation::{AutomationState, AutomationValue};
+mod variable_address;
+pub use automation::{AutomationState, AutomationValue, device_on_in};
 mod catch_up;
 #[cfg(test)]
 mod catch_up_tests;
@@ -54,11 +55,16 @@ mod marks;
 mod measurements;
 #[cfg(feature = "dev-hooks")]
 pub use measurements::{spawn_with_grid_lead, spawn_with_marks};
+mod following;
 mod generators;
 mod oneshots;
 mod output_stage;
 mod packets;
 mod parameter_controls;
+/// Test only: send controls built on this thread, so the engine's tests can see where they are
+/// built.
+#[cfg(test)]
+pub(crate) use parameter_controls::built as built_controls;
 mod planner;
 mod published;
 mod reaper;
@@ -71,7 +77,7 @@ mod worker;
 pub use generators::renders as generator_renders;
 pub use planner::{DueEvent, PlannedAction, Planner};
 use planner::{PendingStop, Voice};
-pub use published::{ClipPosition, LanePosition, PublishedState, PublishedTrack};
+pub use published::{ClipPosition, LanePosition, PublishedState, PublishedTrack, SceneFollowSpan};
 pub use streams::GeneratorStatus;
 pub use worker::{
     FrameProfile, SchedulerCommand, SchedulerEvent, SchedulerHandle, spawn, spawn_with_diagnostics,
@@ -87,6 +93,8 @@ mod legato_tests;
 #[cfg(test)]
 mod quantisation_tests;
 
+#[cfg(test)]
+mod scene_tempo_tests;
 #[cfg(test)]
 mod scene_tests;
 
@@ -135,7 +143,10 @@ mod scene_follow_tests;
 mod follow_grid_tests;
 
 #[cfg(test)]
-mod plan_cost_tests;
+pub(crate) mod plan_cost_tests;
+
+#[cfg(test)]
+mod dirty_controls_tests;
 
 mod silence;
 #[cfg(test)]

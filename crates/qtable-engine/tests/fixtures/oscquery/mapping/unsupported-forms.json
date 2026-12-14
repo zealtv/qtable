@@ -1,0 +1,109 @@
+{
+  "context": {
+    "http_host": "receiver.local",
+    "http_port": 9000
+  },
+  "expected": {
+    "target": {
+      "path": "",
+      "description": "",
+      "parameters": [],
+      "events": []
+    },
+    "skipped": [
+      {
+        "path": "/type-1",
+        "source_type": "d",
+        "reason": "unsupported_type"
+      },
+      {
+        "path": "/type-2",
+        "source_type": "h",
+        "reason": "unsupported_type"
+      },
+      {
+        "path": "/type-3",
+        "source_type": "S",
+        "reason": "unsupported_type"
+      },
+      {
+        "path": "/type-4",
+        "source_type": "c",
+        "reason": "unsupported_type"
+      },
+      {
+        "path": "/type-5",
+        "source_type": "r",
+        "reason": "unsupported_type"
+      },
+      {
+        "path": "/type-6",
+        "source_type": "b",
+        "reason": "unsupported_type"
+      },
+      {
+        "path": "/type-7",
+        "source_type": "m",
+        "reason": "unsupported_type"
+      },
+      {
+        "path": "/type-8",
+        "source_type": "t",
+        "reason": "unsupported_type"
+      },
+      {
+        "path": "/type-9",
+        "source_type": "fI",
+        "reason": "unsupported_constant_slots"
+      },
+      {
+        "path": "/type-10",
+        "source_type": "II",
+        "reason": "unsupported_constant_slots"
+      },
+      {
+        "path": "/type-11",
+        "source_type": "E",
+        "reason": "unsupported_type"
+      },
+      {
+        "path": "/type-12",
+        "source_type": "fffffffffffffffff",
+        "reason": "arity_limit"
+      },
+      {
+        "path": "/type-13",
+        "source_type": "[f]",
+        "reason": "unsupported_array"
+      },
+      {
+        "path": "/type-14",
+        "source_type": "[[i]]",
+        "reason": "unsupported_array"
+      },
+      {
+        "path": "/free-text",
+        "source_type": "s",
+        "reason": "string_parameter_needs_options"
+      },
+      {
+        "path": "/empty-options",
+        "source_type": "s",
+        "reason": "empty_vals"
+      },
+      {
+        "path": "/large-options",
+        "source_type": "s",
+        "reason": "enum_limit"
+      }
+    ],
+    "notices": [],
+    "output": {
+      "name": "receiver.local:9000",
+      "host": "receiver.local",
+      "port": 9000,
+      "mode": "Unicast",
+      "path": ""
+    }
+  }
+}

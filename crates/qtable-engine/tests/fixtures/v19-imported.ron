@@ -1,0 +1,177 @@
+#![enable(implicit_some)]
+(
+    version: 24,
+    project: (
+        tempo: (120.0),
+        time_signature: (
+            numerator: 4,
+            denominator: 4,
+        ),
+        global_quantisation: Value(Bars(1)),
+        follow_actions_enabled: true,
+        random_seed: 0,
+        next_colour_index: 0,
+        outputs: [],
+        tracks: [
+            (
+                id: (1),
+                name: "Receiver",
+                route: Outputs([]),
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (1),
+                        name: "Target",
+                        expanded: true,
+                        kind: Target((
+                            definition: (1),
+                            values: {
+                                ("mode"): {
+                                    ("arg_1"): 0.0,
+                                },
+                                ("position"): {
+                                    ("arg_1"): 0.0,
+                                },
+                            },
+                        )),
+                    ),
+                ],
+                slots: [],
+            ),
+        ],
+        scenes: [],
+        main: (
+            id: (0),
+            kind: Main,
+            name: "Main",
+            route: Outputs([]),
+            colour: (
+                red: 70,
+                green: 70,
+                blue: 70,
+            ),
+            delay_ms: 0.0,
+            mixer: (
+                active: true,
+                solo: false,
+            ),
+            slots: [],
+            output: (
+                destination: (
+                    host: "127.0.0.1",
+                    port: 9000,
+                    mode: Unicast,
+                ),
+            ),
+        ),
+        definitions: [
+            (
+                id: (1),
+                name: "Receiver",
+                description: "Receiver geometry",
+                events: [
+                    (
+                        key: ("nil"),
+                        name: "nil",
+                        path: Absolute("/nil"),
+                        description: "Does nil\nTwice",
+                        trigger_encoding: Nil,
+                        source: (
+                            origin: (
+                                full_path: "/nil",
+                                form: "N",
+                            ),
+                            source_type: "N",
+                        ),
+                    ),
+                    (
+                        key: ("impulse"),
+                        name: "impulse",
+                        path: Absolute("/impulse"),
+                        description: "Does impulse\nTwice",
+                        trigger_encoding: Impulse,
+                        source: (
+                            origin: (
+                                full_path: "/impulse",
+                                form: "I",
+                            ),
+                            source_type: "I",
+                        ),
+                    ),
+                    (
+                        key: ("bare"),
+                        name: "bare",
+                        path: Absolute("/bare"),
+                        description: "Does bare\nTwice",
+                    ),
+                ],
+                parameters: [
+                    (
+                        key: ("position"),
+                        name: "position",
+                        path: Absolute("/position"),
+                        description: "Position in spherical coordinates",
+                        fields: [
+                            (
+                                key: ("arg_1"),
+                                description: "Angle in degrees",
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 360.0),
+                                default: Float(0.0),
+                                source: (
+                                    unit: "angle.degree",
+                                    extended_type: "position.spherical.t",
+                                    clipmode: "none",
+                                    synthetic_bounds: [
+                                        Max,
+                                    ],
+                                    seed_source: Observed,
+                                ),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                        source: (
+                            origin: (
+                                full_path: "/position",
+                                form: "f",
+                            ),
+                            source_type: "f",
+                            category: User,
+                        ),
+                    ),
+                    (
+                        key: ("mode"),
+                        name: "mode",
+                        path: Absolute("/mode"),
+                        fields: [
+                            (
+                                key: ("arg_1"),
+                                value_type: Int,
+                                control: Enum,
+                                range: (-2147483648.0, 2147483647.0),
+                                options: [
+                                    (
+                                        label: "7",
+                                        value: Int(7),
+                                    ),
+                                ],
+                                default: Int(7),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
+            ),
+        ],
+    ),
+)

@@ -23,6 +23,8 @@ fn project() -> Project {
             id: SceneId(1),
             name: "Scene 1".into(),
             follow_actions: Default::default(),
+            tempo: None,
+            time_signature: None,
         }],
         ..Project::default()
     };

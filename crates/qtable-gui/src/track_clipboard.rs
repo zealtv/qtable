@@ -9,7 +9,7 @@ use crate::messages::Message;
 use crate::selection::ColumnOwner;
 use qtable_engine::edit::ProjectEdit;
 use qtable_engine::engine::Command;
-use qtable_engine::model::{Region, Track, TrackId};
+use qtable_engine::model::{Definitions, Region, Track, TrackId};
 use std::collections::HashSet;
 
 /// Copies the selected columns, in project order, as one family. Main, a selection of
@@ -17,9 +17,11 @@ use std::collections::HashSet;
 pub(crate) fn copy(app: &mut App) {
     let tracks = selected_columns(app);
     if !tracks.is_empty() {
+        let definitions = used_by(app, &tracks);
         app.clip_actions.clipboard = Some(GridClipboard::Tracks {
             generation: app.project_generation,
             tracks,
+            definitions,
         });
     }
 }
@@ -90,13 +92,20 @@ pub(crate) fn paste_held(app: &mut App) {
 
 /// Pastes before the leftmost selected column of the clipboard's family, else at the end of
 /// its region, then selects the copies.
-pub(crate) fn paste(app: &mut App, tracks: Vec<Track>) {
+pub(crate) fn paste(app: &mut App, tracks: Vec<Track>, definitions: Definitions) {
     let Some(first) = tracks.first() else {
         return;
     };
     let region = first.capabilities().region;
     let (before, group) = target(app, region);
-    submit(app, tracks, before, group);
+    submit(app, tracks, definitions, before, group);
+}
+
+/// The definitions the Targets on `tracks` use: what a copy of them carries.
+fn used_by(app: &App, tracks: &[Track]) -> Definitions {
+    app.project()
+        .definitions
+        .used_by(tracks.iter().flat_map(|t| &t.devices))
 }
 
 /// ⌘D on a header selection: copies the selected columns right after the source block as one
@@ -107,6 +116,7 @@ pub(crate) fn duplicate(app: &mut App) {
     let Some(last) = tracks.last() else {
         return;
     };
+    let definitions = used_by(app, &tracks);
     let project = app.project();
     let (before, group) = if last.capabilities().region == Region::Outputs {
         let at = project.outputs.iter().position(|t| t.id == last.id);
@@ -129,16 +139,23 @@ pub(crate) fn duplicate(app: &mut App) {
             project.track(root).and_then(|t| t.group),
         )
     };
-    submit(app, tracks, before, group);
+    submit(app, tracks, definitions, before, group);
 }
 
 /// Submits one `PasteTracks` edit and selects the columns it added.
-fn submit(app: &mut App, tracks: Vec<Track>, before: Option<TrackId>, group: Option<TrackId>) {
+fn submit(
+    app: &mut App,
+    tracks: Vec<Track>,
+    definitions: Definitions,
+    before: Option<TrackId>,
+    group: Option<TrackId>,
+) {
     let known: HashSet<TrackId> = column_ids(app).into_iter().collect();
     if !execute_structural_edit(
         app,
         Command::Edit(ProjectEdit::PasteTracks {
             tracks,
+            definitions,
             before,
             group,
         }),

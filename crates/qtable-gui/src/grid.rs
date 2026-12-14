@@ -40,7 +40,7 @@ use layout::{hit_test, track_columns};
 pub use view::view;
 pub(crate) use view::{Extras, NameEditor, RenameEditor};
 pub use view::{ViewState, view_with_outputs};
-pub(crate) use view::{scroll_columns, scroll_scenes};
+pub(crate) use view::{reveal_column, scroll_columns, scroll_scenes};
 
 /// Shared Session View width for tracks, group tracks, outputs and Main.
 /// Fixed for now; a later narrow mode can collapse labels at this geometry boundary.
@@ -111,6 +111,13 @@ pub enum Action {
     /// Click on Main's global Follow Actions button.
     ToggleFollowActions,
     Select(TrackId, usize),
+    /// A Shift (`range`) or Command press on a clip: extends or toggles the clip selection
+    /// within that clip's track. A plain press is `Select`.
+    ClickClip {
+        track: TrackId,
+        slot: usize,
+        range: bool,
+    },
     /// Double-click on an empty slot: select it and create a clip there.
     CreateClip(TrackId, usize),
     /// Double-click on an existing clip: select it and open the Detail View on it.
@@ -147,6 +154,14 @@ pub enum Action {
     DropClip {
         from: Selection,
         to: Selection,
+        copy: bool,
+    },
+    /// Several selected clips of one track dragged together by `offset` rows; `from` is the
+    /// clip the pointer held.
+    DropClips {
+        from: Selection,
+        slots: Vec<usize>,
+        offset: isize,
         copy: bool,
     },
     /// Horizontal scroll of the clips (`footer: false`) or of the pinned stop row and band.
@@ -228,9 +243,35 @@ fn follow_queued(state: Option<&TrackSnapshot>, slot: usize, status: CellStatus)
         && state.is_some_and(|state| state.queued_follow_slot == Some(slot))
 }
 
+/// What the grid's canvases show, in whole points: the region's size, the slot rows' visible
+/// height and the track columns' visible width, and the header row's height. The slot rows and
+/// track columns can grow while the region's size stays put (a strip row unchecked, Map Mode
+/// left, the output columns narrowed), so each is part of the key.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Shown {
+    size: (u32, u32),
+    body_h: u32,
+    track_viewport: u32,
+    header_h: u32,
+}
+
+impl Shown {
+    fn new(size: iced::Size, body_h: f32, track_viewport: f32, header_h: f32) -> Self {
+        let whole = |v: f32| v.round() as u32;
+        Self {
+            size: (whole(size.width), whole(size.height)),
+            body_h: whole(body_h),
+            track_viewport: whole(track_viewport),
+            header_h: whole(header_h),
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Master<'a> {
     header_h: f32,
+    /// What the canvases show on screen, as [`Grid`]'s.
+    shown: Shown,
     status_row: bool,
     main: &'a Track,
     clip: Option<Selection>,
@@ -241,6 +282,8 @@ struct Master<'a> {
     cell: Option<crate::selection::ColumnCell>,
     last_triggered_scene: Option<SceneId>,
     queued_follow_scene: Option<SceneId>,
+    /// The scene whose follow action is pending, and how far it has run (0.0 to 1.0).
+    scene_follow: Option<(SceneId, f32)>,
     follow_enabled: bool,
     blink_on: bool,
     revision: u64,
@@ -346,8 +389,14 @@ impl Program<Action> for Master<'_> {
 #[derive(Clone)]
 struct Grid<'a> {
     drag: header::Gesture,
+    pointer: crate::control::pointer::Pointer,
     drag_viewport: crate::control::viewport::Viewport,
     drag_h: f32,
+    /// What the canvases show on screen. The cached layers key on it: iced's wgpu renderer clips a
+    /// cached layer's text to the area visible when it uploads that text, and uploads it again
+    /// only when the drawing or its position changes, so text in rows or columns newly shown
+    /// would stay missing until something else redrew the layer.
+    shown: Shown,
     status_row: bool,
     tracks: &'a [Track],
     scenes: &'a [Scene],
@@ -360,6 +409,8 @@ struct Grid<'a> {
     layout: std::rc::Rc<Layout>,
     shift_down: bool,
     selected: Option<Selection>,
+    /// Every selected clip, `selected` among them; a drag on one of them carries them all.
+    selected_clips: Vec<Selection>,
     selected_scene: Option<SceneId>,
     owner: Option<crate::selection::ColumnOwner>,
     cell: Option<crate::selection::ColumnCell>,
@@ -448,6 +499,7 @@ impl Program<Action> for Grid<'_> {
                     },
                     visible: self.drag_viewport.get(),
                     pinned: bounds.height <= self.layout.header_h,
+                    window: self.pointer.at(cursor),
                 },
             )
         {
@@ -472,8 +524,11 @@ impl Program<Action> for Grid<'_> {
         }
         if !self.status_row && p.y < self.layout.header_h {
             let (ci, col) = column_at(cols, &self.layout.xs, p.x)?;
-            let (action, drag) =
+            let (action, mut drag) =
                 header::press(col, p, self.layout.xs[ci], self.shift_down, self.revision);
+            if let Some(drag) = drag.as_mut() {
+                drag.origin = self.pointer.at(cursor)?;
+            }
             self.drag.set(drag);
             return Some(canvas::Action::publish(
                 if matches!(action, Action::ToggleGroup(_)) {
@@ -520,14 +575,23 @@ impl Program<Action> for Grid<'_> {
             Hit::ClipName(t, s) => {
                 let track = self.tracks.get(t)?.id;
                 let has_clip = self.cells.get(t)?.get(s)?.clip.is_some();
-                if has_clip {
-                    state.clip_drag = Some(clip_drag::ClipDrag::new(
-                        Selection { track, slot: s },
-                        self.tracks.get(t)?.slots.get(s)?.clip.as_ref()?.id,
-                        p,
-                    ));
-                }
-                if has_clip {
+                if has_clip && (state.modifiers.shift() || state.modifiers.command()) {
+                    // As for scenes, a modified press only changes the selection; it drags nothing.
+                    state.clip_drag = None;
+                    Action::ClickClip {
+                        track,
+                        slot: s,
+                        range: state.modifiers.shift(),
+                    }
+                } else if has_clip {
+                    let window = self.pointer.at(cursor)?;
+                    let drag = self.press_clip(t, s, (p, window), double_click)?;
+                    let deferred = drag.deferred;
+                    state.clip_drag = Some(drag);
+                    if deferred {
+                        // Selecting just this clip waits for the release, so a drag carries the set.
+                        return Some(canvas::Action::request_redraw());
+                    }
                     detail_open::click(
                         Action::Select(track, s),
                         crate::inspector_panel::Tab::Clip,
@@ -585,6 +649,8 @@ mod focus;
 #[cfg(test)]
 mod test_support;
 
+#[cfg(test)]
+mod label_tests;
 #[cfg(test)]
 mod stopping_tests;
 

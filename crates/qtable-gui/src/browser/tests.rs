@@ -15,7 +15,10 @@ fn send(app: &mut App, message: Message) {
     let _ = crate::update::update(app, message);
 }
 fn press(app: &mut App) {
-    send(app, Message::Browser(Action::Press(NewDevice::Target)));
+    send(
+        app,
+        Message::Browser(Action::Press(NewDevice::Target.into())),
+    );
 }
 fn draw<M>(
     mut element: Element<'_, M>,
@@ -81,7 +84,10 @@ fn double_click_loads_one_empty_target_and_reveals_it() {
     assert_eq!(app.project_revision(), revision + 1);
     let device = &app.project().track(track).unwrap().devices[0];
     assert_eq!(device.name, "Target");
-    assert_eq!(device.kind, NewDevice::Target.build(device.id).kind);
+    // A fresh Target: no entries, no Target Path and no values.
+    let target = device.target_view(&app.project().definitions).unwrap();
+    assert!(target.events().is_empty() && target.parameters().is_empty());
+    assert!(target.path().is_empty() && target.instance.values.is_empty());
     assert_eq!(app.selection.devices, [device.id]);
     assert_eq!(app.selection.anchor, Some(track));
     assert_eq!(app.selection.inspector_tab, Tab::Track);
@@ -116,7 +122,10 @@ fn no_track_reports_notice_and_browser_keys_respect_text_focus() {
     app.browser.selected = None;
     send(&mut app, key(Named::ArrowDown, true));
     // The list opens on its first kind, a Generator's.
-    assert_eq!(app.browser.selected, Some(NewDevice::Particles));
+    assert_eq!(
+        app.browser.selected,
+        Some(Item::Device(NewDevice::Particles))
+    );
     send(&mut app, key(Named::Enter, false));
     assert_eq!(app.project_revision(), revision);
     send(&mut app, key(Named::Enter, true));
@@ -157,8 +166,8 @@ fn drops_load_only_on_tracks_with_clips() {
             zone(&app, target);
             send(&mut app, Message::CursorMoved(Point::new(120.0, 120.0)));
             assert!(app.device_drag.as_ref().unwrap().over.is_none());
-            assert!(app.device_drag.as_ref().unwrap().refused);
-            assert!(!accepts(&app, NewDevice::Target, target));
+            assert!(app.device_drag.as_ref().unwrap().refused.is_some());
+            assert!(refusal(&app, &NewDevice::Target.into(), target).is_some());
             send(&mut app, Message::Browser(Action::Release));
             assert_eq!(app.project_revision(), revision);
             assert!(app.project().track(id).unwrap().devices.is_empty());
@@ -174,7 +183,7 @@ fn drops_load_only_on_tracks_with_clips() {
                 None,
             )),
         );
-        update(&mut app, Action::Load);
+        let _ = update(&mut app, Action::Load);
         assert!(
             app.status
                 .message()
@@ -182,6 +191,115 @@ fn drops_load_only_on_tracks_with_clips() {
                 .contains("Targets require a Track")
         );
     }
+}
+
+/// Hold a Target from the Browser over `at`, with no zone under it, and let go.
+fn drop_at(app: &mut App, at: Point) {
+    app.cursor = Point::ORIGIN;
+    press(app);
+    send(app, Message::CursorMoved(at));
+    assert!(app.device_drag.as_ref().unwrap().moved);
+    send(app, Message::Browser(Action::Release));
+}
+
+#[test]
+fn a_refused_drop_says_why_in_the_status_bar() {
+    let mut app = app();
+    let track = app.project().tracks[0].id;
+    crate::edit_actions::run_edit(
+        &mut app,
+        Command::Edit(ProjectEdit::CreateGroup {
+            tracks: vec![track],
+        }),
+    );
+    let group = app.project().group_tracks().next().unwrap().id;
+    let revision = app.project_revision();
+    app.cursor = Point::ORIGIN;
+    press(&mut app);
+    zone(&app, DropTarget::Column(group));
+    send(&mut app, Message::CursorMoved(Point::new(120.0, 120.0)));
+    send(&mut app, Message::Browser(Action::Release));
+    assert_eq!(app.project_revision(), revision);
+    assert_eq!(
+        app.status.message(),
+        Some("Targets require a Track with clips")
+    );
+    assert_eq!(app.status.severity(), crate::status::Severity::Error);
+}
+
+#[test]
+fn the_blank_area_right_of_the_last_track_says_there_is_no_track() {
+    let mut app = app();
+    let cols = crate::grid::layout::columns(app.project(), qtable_engine::model::Region::Tracks);
+    let track = app.project().tracks[0].id;
+    let content: Element<'_, Message> = Space::new().width(400).height(300).into();
+    let geometry = app.browser.geometry.clone();
+    let element = columns(
+        content,
+        "tracks",
+        Some(geometry.clone()),
+        &cols,
+        &[20.0],
+        None,
+    );
+    let viewport = Rectangle::new(Point::ORIGIN, Size::new(600.0, 400.0));
+    draw(
+        element,
+        &geometry,
+        Size::new(400.0, 300.0),
+        Point::ORIGIN,
+        viewport,
+    );
+    assert_eq!(
+        hit(&geometry, Point::new(30.0, 60.0)),
+        Some(DropTarget::Column(track))
+    );
+    let blank = Point::new(390.0, 60.0);
+    assert_eq!(hit(&geometry, blank), Some(DropTarget::Empty));
+
+    let revision = app.project_revision();
+    app.browser.geometry = geometry;
+    app.cursor = Point::ORIGIN;
+    press(&mut app);
+    send(&mut app, Message::CursorMoved(blank));
+    let held = app.device_drag.as_ref().unwrap();
+    assert_eq!(held.over, None);
+    assert_eq!(
+        held.refused.as_deref(),
+        Some("No track here: drop on a track")
+    );
+    send(&mut app, Message::Browser(Action::Release));
+    assert_eq!(app.project_revision(), revision, "nothing placed");
+    assert_eq!(app.status.message(), Some("No track here: drop on a track"));
+    assert_eq!(app.status.severity(), crate::status::Severity::Error);
+}
+
+#[test]
+fn letting_go_where_nothing_takes_a_drop_says_so_except_over_the_browser() {
+    let mut app = app();
+    let revision = app.project_revision();
+    app.chrome.browser_open = true;
+    let width = app.dividers.browser_width();
+    // Back over the Browser: the drag just ends.
+    drop_at(&mut app, Point::new(width / 2.0, 200.0));
+    assert_eq!(app.status.message(), None);
+    // Anywhere else with no zone: the drag says why while held, and the bar on release.
+    app.cursor = Point::ORIGIN;
+    press(&mut app);
+    send(
+        &mut app,
+        Message::CursorMoved(Point::new(width + 50.0, 200.0)),
+    );
+    assert_eq!(
+        app.device_drag.as_ref().unwrap().refused.as_deref(),
+        Some("Drop on a track or its device chain")
+    );
+    send(&mut app, Message::Browser(Action::Release));
+    assert_eq!(
+        app.status.message(),
+        Some("Drop on a track or its device chain")
+    );
+    assert_eq!(app.project_revision(), revision);
 }
 
 #[test]
@@ -318,6 +436,63 @@ fn rendered_empty_and_populated_chains_exclude_the_mixer() {
 }
 
 #[test]
+fn a_chain_drop_far_right_of_the_last_device_appends_and_a_left_half_inserts_before() {
+    let mut app = app();
+    let track = app.project().tracks[0].id;
+    for _ in 0..2 {
+        crate::edit_actions::run_edit(
+            &mut app,
+            Command::Edit(ProjectEdit::AddDevice {
+                track,
+                kind: NewDevice::Target,
+                before: None,
+            }),
+        );
+    }
+    let devices: Vec<_> = app
+        .project()
+        .track(track)
+        .unwrap()
+        .devices
+        .iter()
+        .map(|d| d.id)
+        .collect();
+    let geometry = app.browser.geometry.clone();
+    let element = crate::device_chain::view(
+        &app,
+        app.project().track(track).unwrap(),
+        crate::control_focus::View::Track,
+    );
+    draw(
+        element,
+        &geometry,
+        Size::new(1600.0, 300.0),
+        Point::ORIGIN,
+        Rectangle::new(Point::ORIGIN, Size::new(1600.0, 300.0)),
+    );
+    let chain = |before| Some(DropTarget::Chain { track, before });
+    // Left half of the first device: before it.
+    assert_eq!(
+        hit(&geometry, Point::new(20.0, 50.0)),
+        chain(Some(devices[0]))
+    );
+    // Right of the last device, well past its midpoint: the end of the chain.
+    let definitions = &app.project().definitions;
+    let content: f32 = app
+        .project()
+        .track(track)
+        .unwrap()
+        .devices
+        .iter()
+        .map(|d| crate::device_chain::width(d, definitions) + crate::style::detail::CHAIN_GAP)
+        .sum();
+    assert!(content + 100.0 < 1500.0, "the test chain must leave room");
+    for x in [content + 20.0, content + 100.0, 1500.0] {
+        assert_eq!(hit(&geometry, Point::new(x, 50.0)), chain(None), "x = {x}");
+    }
+}
+
+#[test]
 fn window_geometry_registers_all_regions_and_drops_hidden_columns() {
     let mut app = app();
     let track = app.project().tracks[0].id;
@@ -448,30 +623,33 @@ fn arrow_keys_step_through_the_flat_list_and_stop_at_its_ends() {
     };
     app.browser.selected = None;
     send(&mut app, key(Named::ArrowUp));
-    assert_eq!(app.browser.selected, Some(NewDevice::Particles));
+    assert_eq!(
+        app.browser.selected,
+        Some(Item::Device(NewDevice::Particles))
+    );
     send(&mut app, key(Named::ArrowUp));
     assert_eq!(
         app.browser.selected,
-        Some(NewDevice::Particles),
+        Some(Item::Device(NewDevice::Particles)),
         "stops at the top"
     );
     send(&mut app, key(Named::ArrowDown));
-    assert_eq!(app.browser.selected, Some(NewDevice::Target));
+    assert_eq!(app.browser.selected, Some(Item::Device(NewDevice::Target)));
     send(&mut app, key(Named::ArrowDown));
-    assert_eq!(app.browser.selected, Some(NewDevice::Monitor));
+    assert_eq!(app.browser.selected, Some(Item::Device(NewDevice::Monitor)));
     send(&mut app, key(Named::ArrowDown));
     assert_eq!(
         app.browser.selected,
-        Some(NewDevice::Monitor),
+        Some(Item::Device(NewDevice::Monitor)),
         "stops at the bottom"
     );
     send(&mut app, key(Named::ArrowUp));
-    assert_eq!(app.browser.selected, Some(NewDevice::Target));
+    assert_eq!(app.browser.selected, Some(Item::Device(NewDevice::Target)));
 }
 
 /// Every text widget in `element`, laid out by the test renderer, as the widget reports it to
 /// an `Operation`.
-fn rendered_texts(mut element: Element<'_, Message>) -> Vec<String> {
+pub(super) fn rendered_texts(mut element: Element<'_, Message>) -> Vec<String> {
     use iced::advanced::widget::Operation;
     struct Texts(Vec<String>);
     impl Operation for Texts {

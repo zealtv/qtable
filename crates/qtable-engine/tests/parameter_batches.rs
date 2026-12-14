@@ -15,33 +15,40 @@ fn field(target: &ParameterRef, key: &str) -> FieldRef {
 
 fn fixture() -> (Project, ParameterRef, ParameterRef) {
     let mut track = Track::new(TrackId(1), "Target", 0);
+    let mut definitions = Definitions::default();
+    let definition = definitions.add(DefinitionData {
+        parameters: vec![ParameterDef {
+            key: EntryKey("xy".into()),
+            name: "XY".into(),
+            path: OscAddress::Relative("/xy".into()),
+            fields: vec![
+                FieldDef::new(FieldKey("x".into()), FieldType::Float, true),
+                FieldDef::new(FieldKey("y".into()), FieldType::Bool, true),
+            ],
+            send_mode: SendMode::Continuous,
+            description: String::new(),
+            source: None,
+        }],
+        ..DefinitionData::new(DefinitionId(0), "Target")
+    });
     track.devices.push(Device {
         id: DeviceId(1),
         name: "Target".into(),
         active: true,
         expanded: false,
-        kind: DeviceKind::Target(TargetDevice {
-            parameters: vec![ParameterDef {
-                key: EntryKey("xy".into()),
-                name: "XY".into(),
-                path: OscAddress::Relative("/xy".into()),
-                fields: vec![
-                    FieldDef::new(FieldKey("x".into()), FieldType::Float, true),
-                    FieldDef::new(FieldKey("y".into()), FieldType::Bool, true),
-                ],
-                send_mode: SendMode::Continuous,
-            }],
-            ..TargetDevice::default()
-        }),
+        kind: DeviceKind::Target(TargetDevice::new(definition)),
     });
+    let mut project = Project {
+        tracks: vec![
+            track.with_probe(),
+            Track::new(TrackId(2), "Probe", 0).with_probe(),
+        ],
+        definitions,
+        ..Project::default()
+    };
+    project.seed_values();
     (
-        Project {
-            tracks: vec![
-                track.with_probe(),
-                Track::new(TrackId(2), "Probe", 0).with_probe(),
-            ],
-            ..Project::default()
-        },
+        project,
         ParameterRef {
             track: TrackId(1),
             device: DeviceRef::Chain(DeviceId(1)),
@@ -133,9 +140,9 @@ fn batch_spans_tracks_and_fields_snaps_values_and_preserves_saved_snapshot() {
         (target, vec![(FieldKey("x".into()), 0.75)]),
     ];
     let mut expected = before.clone();
-    let definition = expected.tracks[0].devices[0].target_mut().unwrap();
-    definition.parameters[0].fields[0].value = Some(0.75);
-    definition.parameters[0].fields[1].value = Some(1.0);
+    let values = &mut expected.tracks[0].devices[0].target_mut().unwrap().values;
+    values.set_number(&EntryKey("xy".into()), &FieldKey("x".into()), 0.75);
+    values.set_number(&EntryKey("xy".into()), &FieldKey("y".into()), 1.0);
     expected.tracks[1].probe_mut().level = 0.4;
     let mut direct = before.clone();
     assert_eq!(
@@ -168,6 +175,8 @@ fn unchanged_batch_values_override_only_the_named_automation_fields() {
         id: SceneId(1),
         name: "Scene".into(),
         follow_actions: Default::default(),
+        tempo: None,
+        time_signature: None,
     });
     project.global_quantisation = GlobalQuantisation::None;
     let named = [field(&target, "x"), field(&mixer, "value")];

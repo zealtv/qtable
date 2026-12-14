@@ -33,7 +33,7 @@ entries! {
     TargetPath: "Target Path", "The Target's own path piece, between the track's path and each relative entry path. The parent is mid-grey; older ancestors are dim. Two Targets of one receiver differ only here.";
     TargetAddEvent: "Add Event", "Add an event: a momentary message with typed arguments that clips play. It starts with a free path to change.";
     TargetAddParameter: "Add Parameter", "Add a parameter: one OSC message with held arguments. Define it here and edit its values on the generated face. It starts with one Float argument from 0 to 1.";
-    TargetDeleteEntry: "Delete Entry", "Delete the selected event or parameter. An event takes the lanes and hits that play it with it.";
+    TargetDeleteEntry: "Delete", "Delete the selected event, parameter or path variable. An event takes its lanes and hits with it; a variable takes its braces, and its hits follow.";
     TargetEvent: "Event", "Click the title, while the Target is expanded, to select this event for editing. Delete removes it with the lanes and hits that play it. Up and Down move the selection.";
     MonitorView: "Monitor View", "Table lists each address's last values, rate, count and age; Log lists messages and send times. Right-click to inspect or copy every typed argument. Pause first in busy traffic.";
     MonitorFilter: "Monitor Filter", "Show only addresses that contain this text. Empty shows every address. The filter is stored with the Monitor.";
@@ -43,6 +43,11 @@ entries! {
     TargetValue: "Argument Value", "Drag to change this argument, or type a number and press Return for exact entry. Escape cancels. Parameters send the whole message; event controls edit defaults for new hits and triggers.";
     TargetFire: "Trigger Event", "Sends once now, as a clip hit would.";
     TargetParameter: "Parameter", "Click the title, while the Target is expanded, to select this parameter for editing. Delete removes it. Up and Down move the selection.";
+    TargetVariable: "Path Variable", "Its value fills its braces in the Target Path. Hits that pin no value and the bang send there; envelopes and mappings move it. A change sends nothing.";
+    TargetAddVariable: "Add Path Variable", "Add a path variable named var with values 0..3, and place it at the end of the Target Path as /{var}. Hits then pin a value or follow it.";
+    TargetVariableName: "Variable Name", "Lower-case letters, digits, _ and -. Renaming rewrites its braces in the Target Path; hits keep their values.";
+    TargetVariableValues: "Variable Values", "Ranges and names, by commas, in order: 0..48, all, g1 is 0 to 48 (both ends), then all and g1. The first is the default. Hits outside a new set follow again.";
+    HitPath: "Path Value", "This hit's value for the path variable: it forms the address and is never sent as an argument. Empty follows the Target, shown dim. Applies to every selected hit.";
     TargetEnum: "Argument Enum", "Choose an option. Parameters send the whole message; event controls edit defaults for new hits and triggers.";
     TargetNumber: "Argument Number", "Type a number and press Return to apply. Escape cancels. Parameters send the whole message; event controls edit defaults for new hits and triggers.";
     TargetText: "Argument Text", "Type text and press Return to apply the event argument default for new hits and triggers. Escape cancels.";
@@ -73,6 +78,10 @@ entries! {
     PasteDevice: "Paste Devices", "Paste copied devices after the selected devices, or at the end of their category when nothing is selected.";
     DuplicateDevice: "Duplicate Devices", "Duplicate selected devices after the last selected device, with fresh ids and the same definitions.";
     DeleteDevice: "Delete Devices", "Remove selected devices and the clip lanes and hits that play their events.";
+    MakeUnique: "Make Unique", "Give this Target its own copy of its definition, so edits to its entries stop reaching the other Targets that use it. Available while another Target uses it.";
+    UseDefinition: "Use Definition…", "List the other definitions in this set and point this Target at the one you choose. Clips, envelopes and values keep what it also has, by entry.";
+    UseDefinitionChoice: "Use This Definition", "Point this Target at this definition. Clips, envelopes and values keep what it also has, matched by entry; the rest is removed. Undo restores it.";
+    DefinitionName: "Definition", "What the receiver is called, shown once other Targets use it too. Renaming it renames it for every Target that uses it; \"used by N Targets\" counts them.";
 
     SceneLaunchSection: "Scene Launch", "Show or hide this scene's follow actions. Choose actions and chances, then set the time in bars.beats.sixteenths.";
     DetailOutputSection: "Output", "Show or hide the selected output's destination.";
@@ -120,6 +129,10 @@ entries! {
     Save: "Save Set", "Save changes to the current set.";
     SaveAs: "Save Set As", "Save this set under a new name.";
     Settings: "Settings", "Open the Settings pane: settings kept for this computer, in tabs. Click again to close it.";
+    ReceiverServer: "Receiver", "An OSCQuery server. ▶ asks it for its namespace and opens it in place. Drag its row onto a track to import the whole tree. Its notices are listed below.";
+    ReceiverNode: "Receiver Node", "Drag onto a track or into a chain to import this part as a Target, or double-click. Dim rows make no entry. A chip counts other forms: click it to list and tick them.";
+    ReceiverForm: "Receiver Form", "Another form of this method, which a receiver lists as an overload. Tick it to import it as an event when its node is dropped; unticked, it adds nothing.";
+    ReceiverAddress: "Receiver Address", "An OSCQuery server's address, such as 192.168.1.20:9000; a path after the port reads part of its tree. Return adds and opens it for this session.";
     SettingsClose: "Close Settings", "Close the Settings pane. A click outside it closes it too.";
     SettingsMidi: "MIDI Settings", "MIDI input ports on this computer. Switch Remote on for a port to let its controller drive qtable.";
     SettingsDisplay: "Display Settings", "How qtable looks on this computer. Kept with this computer's settings, not in any project.";
@@ -128,6 +141,8 @@ entries! {
     MainTrack: "Main Track", "Select Main to view its output, mixer, launch quantisation and global follow actions. Scene cells select their scene; clicking the title keeps a ghost scene cell.";
     Tempo: "Tempo", "Set the transport speed in beats per minute. Press Return to apply.";
     Meter: "Time Signature", "The number of beats in a bar and the note value of each beat.";
+    SignatureNumerator: "Time Signature Numerator", "Set the number of beats in a bar, from 1 to 99. Applies at once; press Return to confirm typing.";
+    SignatureDenominator: "Time Signature Denominator", "Set the note value of each beat: 1, 2, 4, 8 or 16. Applies at once; press Return to confirm typing.";
     GlobalQuantisation: "Global Launch Quantisation", "Choose when clips and stop buttons take effect. None launches immediately.";
     Position: "Transport Position", "The current transport position in bars, beats and sixteenths.";
     DrawMode: "Draw Mode", "Paint steps on envelopes and hits on event lanes instead of selecting. B toggles it; hold B for a temporary toggle.";
@@ -138,8 +153,8 @@ entries! {
     TrackStop: "Track Stop Button", "Stop this track's clips at the next global quantisation boundary.";
     StopAll: "Stop All Clips", "Stop every track's clips at the next global quantisation boundary. The transport keeps running.";
     FollowActionsToggle: "Follow Actions Toggle", "Turn every clip and scene Follow Action on or off together. Dim means all Follow Actions are off.";
-    ClipSlot: "Clip Slot", "Select to edit; drag the body to move. Option-drag (Ctrl on Windows) copies; drops replace clips. In the active grid (Option-1), arrows select, Return launches, Command-arrows move tracks/scenes.";
-    EmptySlot: "Empty Clip Slot", "Select this slot, then use Insert Clip (⇧⌘M, the right-click menu, or a double-click) to add a clip. Empty slots separate Follow Action groups.";
+    ClipSlot: "Clip Slot", "Shift/Command-click selects more in its track; drag to move, Option-drag (Ctrl on Windows) to copy; drops replace. Grid (Option-1): arrows select, Return launches, Command-arrows move tracks/scenes.";
+    EmptySlot: "Empty Clip Slot", "Double-click, ⇧⌘M or the right-click menu adds a clip; or select it, press / and type a message, then Return, to make a clip that sends it. Empty slots separate Follow Action groups.";
     MapSceneLaunch: "Scene Launch", "Assign this to a MIDI controller or keyboard key to launch the highlighted scene.";
     MapSceneCancel: "Cancel Scene Launch", "Assign this to a MIDI controller or keyboard key to cancel the launch of a triggered scene.";
     MapSceneUp: "Scene Up", "Assign this to a MIDI controller or keyboard key to move the highlighted scene selection up.";
@@ -154,14 +169,14 @@ entries! {
     GroupLaunch: "Launch Group Slot", "Launch this row across the group's tracks only; other tracks keep playing. Empty slots with stop buttons stop their tracks.";
     GroupSlot: "Group Slot", "Striped where the group's tracks have clips in this row. Click to select one of them.";
     AddTrack: "Add Track", "Add a track to the right of the existing tracks (⌘T, or Insert Track in a track's right-click menu).";
-    AddScene: "Add Scene", "Add a scene below the existing scenes (⌘I, or Insert Scene in a scene's right-click menu).";
+    AddScene: "Add Scene", "Insert a scene below the selected scene or clip slot (⌘I, or Insert Scene in a scene's right-click menu). It keeps that scene's name, tempo and time signature.";
     GroupTracks: "Group Tracks", "Put one or more selected adjacent plain tracks in a group (⌘G, or a track's right-click menu). Members route to Group.";
     CreateClip: "Create Clip", "Create an empty OSC clip in the selected slot (⇧⌘M).";
     DeleteClip: "Delete Clip", "Remove the clip from the selected slot. Delete or Backspace does the same while the grid has focus.";
     ToggleSlotStop: "Slot Stop Button", "Add or remove the selected empty slot's stop button. Without it, scene launches leave this track playing. ⌘E or the right-click menu toggles it.";
     TrackName: "Track Name", "Rename the selected track. Press Return to apply.";
-    TrackColour: "Track Colour", "Choose a colour for the selected track.";
-    ClipName: "Clip Name", "Rename the selected clip. Command-R starts renaming in the grid; Return applies the name.";
+    TrackColour: "Track Colour", "Choose a colour for the selected track. With several tracks selected, the colour goes to all of them in one undo step; Main cannot be recoloured.";
+    ClipName: "Clip Name", "Rename the selected clip. Command-R starts renaming in the grid; Return applies the name. A clip with no name shows its first message.";
     DuplicateClip: "Duplicate Clip", "Copy this clip directly below it, adding a scene if needed. Command-D does the same in the grid.";
     CutClip: "Cut Clip", "Copy this clip to the clipboard and remove it from its slot. Command-X does the same in the grid.";
     CopyClip: "Copy Clip", "Copy this clip to the clipboard. Command-C does the same in the grid.";
@@ -174,7 +189,7 @@ entries! {
     DuplicateTrack: "Duplicate Track", "Copy the selected tracks, a group with its tracks, or outputs right after the source, and select the copy. Command-D does the same in the grid. The clipboard is untouched. Main cannot be duplicated.";
     DeleteTrack: "Delete Track", "Remove this track and its clips, or a group with its members. Delete or Backspace deletes selected headers together. A set needs at least one track.";
     MoveClip: "Move Clip", "Choose a destination slot in the grid to move the selected clip there.";
-    ClipColour: "Clip Colour", "Choose a colour for the selected clip.";
+    ClipColour: "Clip Colour", "Choose a colour for the selected clip. With several clips selected, the colour goes to all of them in one undo step.";
     AddOutput: "Insert Output", "Add an output: a UDP receiver address and port. Command-Option-T does the same.";
     RemoveOutput: "Remove Output", "Remove this output from the set and from track and group routes. Delete or Backspace deletes selected headers.";
     OutputHost: "Output Host", "Enter the receiver's IP address or host name.";
@@ -206,6 +221,8 @@ entries! {
     GroupColour: "Group Colour", "Cycle through the colours for this group.";
     Ungroup: "Ungroup Tracks", "Remove the group and keep its tracks (⇧⌘G with the group header selected).";
     SceneName: "Scene Name", "Rename this scene. Select it and press ⌘R to type over its name in Main; Return applies.";
+    SceneTempo: "Scene Tempo", "The tempo the transport takes when this scene launches, at the beat its clips start. Empty leaves it as it is.";
+    SceneSignature: "Scene Time Signature", "The time signature the transport takes when this scene launches, such as 7/8, its first bar where the scene's clips start. Empty leaves it as it is.";
     ClipLength: "Loop Length", "Set the loop brace length, independently of Start and End.";
     ClipStart: "Clip Start", "Set where playback begins when the clip launches.";
     ClipEnd: "Clip End", "Set where playback stops with Loop off. This marker is ignored while looping.";
@@ -225,6 +242,7 @@ entries! {
     FollowChance: "Follow Action Chance", "Set the relative chances of Action A and Action B. Zero excludes an action; two zeros do nothing.";
     FollowTime: "Follow Action Time", "When Unlinked, the Follow Action is triggered after the clip has played for this time, in bars, beats and sixteenths.";
     SceneFollowTime: "Scene Follow Action Time", "Set bars.beats.sixteenths from the scene's launch to its Follow Action. A pasted 5 means five bars.";
+    SceneFollowRemaining: "Scene Follow Action Remaining", "The time left until this scene's Follow Action, in bars.beats.sixteenths, rounded up to a sixteenth. Empty while no Follow Action of this scene is pending.";
     FollowLink: "Follow Action Linked", "Linked fires the Follow Action at the end of the clip, or after the loops set by the Multiplier. Unlinked fires it after the Follow Action Time.";
     FollowMultiplier: "Follow Action Multiplier", "This sets the number of loops that the clip will play before the Follow Action is triggered.";
     CutContent: "Cut", "Copy the selected time range to the content clipboard and clear it from the lanes it covers. ⌘X.";
@@ -243,6 +261,13 @@ entries! {
     PointValue: "Point Value", "The selected point's value, in the argument's own control. Whole numbers for a stepped argument; a level for a toggle or enum.";
     PointCurve: "Point Curve", "Bend the segment leaving this point, from -1 to 1. Positive starts slowly, negative starts quickly. Off for toggles and enums, and for the last point.";
     RemoveEvent: "Remove Hit", "Remove this hit from its lane.";
+    MessageLane: "Message lane", "Every hit on this lane sends this message.";
+    MessageHit: "Message hit", "This hit sends its lane's message; it holds no values of its own.";
+    EventLane: "Event lane", "Every hit on this lane sends this event of its Target, each with its own values.";
+    EventHit: "Hit", "This hit sends its lane's event with its own values. The row below edits them.";
+    EnvelopeLane: "Envelope lane", "This envelope moves one argument of a parameter. The parameter sends all its arguments together, the others at their current values.";
+    MessageField: "Message", "An address, then its values: 1 an Int, 1.0 a Float, true a Bool, else a String; quotes keep a String. abs skips every Path. Return adds a lane, or retypes the selected message lane.";
+    MessageLine: "Message", "What the selected lane (on Envelopes, the chosen argument) sends: older Paths dim, the Target's Path mid-grey, its own path bright, then its values. Its Target defines the path and types.";
     EditorTabEvents: "Events Tab", "Show this clip's event lanes, one row per event, as Live's Notes tab. Select a hit to edit it below.";
     EditorTabEnvelopes: "Envelopes Tab", "Edit one envelope at full height. Choose it with the Device and Control choosers; with no choice yet, the clip's first envelope shows.";
     EditorTabOverview: "Overview Tab", "Show every lane of this clip stacked, events and envelopes.";

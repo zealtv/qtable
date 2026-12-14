@@ -1,5 +1,6 @@
 //! Due hits, exact jumps, lifecycle events and packet turns.
 use super::*;
+use crate::model::ParameterRef;
 use crate::source::Source;
 
 /// Where a clip hit goes and what it reports.
@@ -11,19 +12,25 @@ struct Hit<'a> {
 }
 
 /// Send one due clip hit. An output deleted (or Main unset) since planning has nothing to send to,
-/// and a hit on an inactive device sends nothing; the caller still consumes the event. The output
-/// stage reports it `Sent` (with diagnostics) when its datagram goes.
+/// and the caller passes no packet for a hit whose device is off at its beat (`hit_switched_on`);
+/// it still consumes the event. The output stage reports it `Sent` (with diagnostics) when its
+/// datagram goes.
 fn send_clip_hit(
     event: &DueEvent,
     output: TrackId,
-    packet: Option<&OscPacket>,
+    (packet, follows): (Option<&OscPacket>, Option<&ParameterRef>),
     planner: &Planner,
     stages: &mut output_stage::OutputStages,
     hit: Hit,
 ) {
-    let Some(packet) = packet else {
+    let Some(planned) = packet else {
         return;
     };
+    // A hit that takes a path variable from its Target goes where the variable stands now.
+    let following = follows.and_then(|parameter| {
+        planner.following_packet(stages.values(), event, output, planned, parameter)
+    });
+    let packet = following.as_ref().unwrap_or(planned);
     let Some(output) = planner
         .project
         .destination(output)
@@ -45,6 +52,26 @@ fn send_clip_hit(
         stages,
         hit,
     );
+}
+
+/// Whether a due hit's device is on at the hit's beat: Device On sampled as a parameter is, at
+/// the send instant less the route's delay, so an envelope that switches the device applies
+/// from its own beat on every output alike.
+fn hit_switched_on(
+    event: &DueEvent,
+    output: TrackId,
+    switch: Option<(TrackId, crate::model::DeviceId)>,
+    planner: &Planner,
+    stages: &output_stage::OutputStages,
+) -> bool {
+    switch.is_none_or(|(track, device)| {
+        stages.values().device_on(
+            track,
+            device,
+            event.at,
+            planner.project.send_delay_ms(track, output),
+        )
+    })
 }
 
 /// The shared send-and-report path for planned clip hits and queued manual hits. Eligibility
@@ -160,6 +187,12 @@ impl Worker {
                     .project
                     .event_path(shot.track, &shot.event)
                     .is_some()
+                && self.stages.values().device_on(
+                    shot.track,
+                    shot.event.device,
+                    shot.at,
+                    self.planner.project.send_delay_ms(shot.track, shot.output),
+                )
                 && let Some(output) = self
                     .planner
                     .project
@@ -196,7 +229,10 @@ impl Worker {
         match &event.action {
             PlannedAction::Automate { .. } => {
                 let lateness = Instant::now().saturating_duration_since(event.at);
-                if self.late_sends.discard(&mut self.planner, &event, lateness) {
+                if self
+                    .late_sends
+                    .discard(&mut self.planner, &event, lateness, true)
+                {
                     self.flush_late_drops();
                     return;
                 }
@@ -207,9 +243,19 @@ impl Worker {
                     self.dispatch_frames(Some(&event));
                 }
             }
-            PlannedAction::Send { output, packet } => {
+            PlannedAction::Send {
+                output,
+                packet,
+                follows,
+                switch,
+            } => {
                 let lateness = Instant::now().saturating_duration_since(event.at);
-                if self.late_sends.discard(&mut self.planner, &event, lateness) {
+                let on = hit_switched_on(&event, *output, *switch, &self.planner, &self.stages);
+                let sends = packet.is_some() && on;
+                if self
+                    .late_sends
+                    .discard(&mut self.planner, &event, lateness, sends)
+                {
                     self.flush_late_drops();
                     return;
                 }
@@ -217,7 +263,7 @@ impl Worker {
                 send_clip_hit(
                     &event,
                     *output,
-                    packet.as_ref(),
+                    (packet.as_ref().filter(|_| on), follows.as_ref()),
                     &self.planner,
                     &mut self.stages,
                     Hit {
@@ -234,7 +280,7 @@ impl Worker {
             | PlannedAction::Follow { .. }
             | PlannedAction::SceneFollow { .. } => {}
         }
-        self.consume(&event);
+        let adopted = self.consume(&event);
         if !matches!(
             event.action,
             PlannedAction::Send { .. } | PlannedAction::Automate { .. }
@@ -250,26 +296,60 @@ impl Worker {
             // Most lifecycle events (a track going silent, a cut-off voice
             // retiring) change no driver still live; re-syncing for them cost
             // ~2 ms each with 256 driven fields (the launch timing investigation).
-            if self
-                .stages
-                .automation_changes(&self.planner, &self.clock, event.at)
+            // A scene follow action that changed the tempo or signature moves every
+            // envelope's beats from its instant on, so it always syncs.
+            if adopted
+                || self
+                    .stages
+                    .automation_changes(&self.planner, &self.clock, event.at)
             {
-                self.io.reaper.retire(self.stages.sync_automation(
-                    &self.planner,
-                    &self.clock,
-                    event.at,
-                ));
-                self.generators
-                    .publish(self.stages.values(), &self.io.reaper);
+                self.sync_automation(event.at);
             }
             self.publisher.mark_dirty();
         }
     }
-    pub(super) fn consume(&mut self, event: &DueEvent) {
+
+    /// Rebuild automation's drivers against the clock and project as they stand at `at`, and
+    /// hand the generators the new values. Device On changes due by `at` apply first, by the
+    /// automation they were due under; then every stream samples its Device On again at `at`, a
+    /// beat (decided 2026-12-11). The generator thread hears any run clock that moved, as after
+    /// a command.
+    pub(super) fn sync_automation(&mut self, at: Instant) {
+        let turned = self.streams.turn(self.stages.values(), at);
+        self.io
+            .reaper
+            .retire(self.stages.sync_automation(&self.planner, &self.clock, at));
+        let resampled = self.streams.resample(self.stages.values(), at);
+        if turned || resampled {
+            self.sync_generators();
+        } else {
+            self.generators
+                .publish(self.stages.values(), &self.io.reaper);
+        }
+    }
+
+    /// Tell the generator thread what changed outside a command: run clocks a beat moved, and the
+    /// values.
+    pub(super) fn sync_generators(&mut self) {
+        self.generators.sync(
+            &mut self.streams,
+            &self.planner.project,
+            self.stages.values(),
+            false,
+            &self.io.reaper,
+        );
+    }
+
+    /// Consume `event`; true when it launched a scene whose tempo or signature change the clock
+    /// has now taken on.
+    pub(super) fn consume(&mut self, event: &DueEvent) -> bool {
         let (silent, error) = self.planner.consume_with_error(event);
+        // A scene follow action's launch hands its tempo and signature change to the clock.
+        let adopted = self.planner.adopt_transport_change(&mut self.clock);
         silence::report(silent, &mut self.io.tx);
         if let Some(error) = error {
             self.io.tx.send(SchedulerEvent::Error(error));
         }
+        adopted
     }
 }

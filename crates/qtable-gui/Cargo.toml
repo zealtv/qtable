@@ -19,6 +19,15 @@ iced = { workspace = true, features = ["tokio", "canvas", "advanced"] }
 rfd.workspace = true
 # The local clock offset for a Monitor log line's time.
 libc = "=0.2.190"
+# Finds OSCQuery servers (`_oscjson._tcp`) for the Browser's Receivers; pure Rust, so no system library.
+mdns-sd = "=0.22.1"
+
+# The Dock and Cmd+Tab icon of a binary run outside an app bundle (`src/dock_icon.rs`). Same
+# versions as winit's, so no second copy of AppKit's bindings is built; Linux builds none of it.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "=0.5.3"
+objc2-app-kit = { version = "=0.2.2", default-features = false, features = ["std", "NSApplication", "NSImage"] }
+objc2-foundation = { version = "=0.2.2", default-features = false, features = ["std", "NSData"] }
 
 [dev-dependencies]
 # Execute the app's returned widget tasks in retained-tree interaction tests.

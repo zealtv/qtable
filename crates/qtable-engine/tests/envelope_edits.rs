@@ -1,5 +1,5 @@
 use qtable_engine::{
-    edit::{self, Carried, EnvelopeEdit, LaneEdit, ProjectEdit, TargetEdit},
+    edit::{self, Carried, DefinitionEdit, EnvelopeEdit, LaneEdit, ProjectEdit},
     model::*,
 };
 
@@ -9,11 +9,13 @@ fn setup() -> (Project, ArgumentRef) {
         id: SceneId(1),
         name: "Scene".into(),
         follow_actions: Default::default(),
+        tempo: None,
+        time_signature: None,
     });
     p.tracks.push(Track::new(TrackId(1), "Source", 1));
     p.tracks.push(Track::new(TrackId(2), "Destination", 1));
-    let device = p.tracks[0].first_target_mut_or_insert(|| DeviceId(1));
-    let t = device.target_mut().unwrap();
+    let device = p.tracks[0].first_target_mut_or_insert(&mut p.definitions, || DeviceId(1));
+    let t = device.into_definition();
     let mut field = FieldDef::new(FieldKey("x".into()), FieldType::Float, true);
     field.range = Some([0.0, 100.0]);
     t.parameters.push(ParameterDef {
@@ -22,6 +24,8 @@ fn setup() -> (Project, ArgumentRef) {
         path: OscAddress::Relative("/position".into()),
         fields: vec![field],
         send_mode: SendMode::Continuous,
+        description: String::new(),
+        source: None,
     });
     let target = ArgumentRef {
         device: DeviceRef::Chain(DeviceId(1)),
@@ -78,15 +82,9 @@ fn env(p: &Project) -> &AutomationEnvelope {
         .find_map(Lane::envelope)
         .unwrap()
 }
-fn definition(p: &mut Project, edit: TargetEdit) -> edit::EditReport {
-    edit::apply(
-        p,
-        ProjectEdit::EditTarget {
-            device: DeviceId(1),
-            edit,
-        },
-    )
-    .unwrap()
+fn definition(p: &mut Project, edit: DefinitionEdit) -> edit::EditReport {
+    let edit = ProjectEdit::edit_definition_of(p, DeviceId(1), edit).unwrap();
+    edit::apply(p, edit).unwrap()
 }
 
 #[test]
@@ -133,7 +131,7 @@ fn definition_changes_clamp_and_threshold_at_the_old_midpoint() {
     let (mut p, _) = setup();
     let report = definition(
         &mut p,
-        TargetEdit::SetFieldControl {
+        DefinitionEdit::SetFieldControl {
             entry: EntryKey("position".into()),
             field: FieldKey("x".into()),
             control: Control::Toggle,
@@ -151,7 +149,7 @@ fn definition_changes_clamp_and_threshold_at_the_old_midpoint() {
     let (mut p, _) = setup();
     let report = definition(
         &mut p,
-        TargetEdit::SetFieldRange {
+        DefinitionEdit::SetFieldRange {
             entry: EntryKey("position".into()),
             field: FieldKey("x".into()),
             range: Some([30.0, 60.0]),
@@ -168,7 +166,7 @@ fn definition_changes_clamp_and_threshold_at_the_old_midpoint() {
 fn cross_track_copy_adopts_the_parameter_without_duplicate_definitions() {
     let (mut p, _) = setup();
     let clip = p.tracks[0].slots[0].clip.clone().unwrap();
-    let carried = Carried::from_clip(&p.tracks[0], &clip);
+    let carried = Carried::from_clip(&p.definitions, &p.tracks[0], &clip);
     for _ in 0..2 {
         edit::apply(
             &mut p,
@@ -182,7 +180,12 @@ fn cross_track_copy_adopts_the_parameter_without_duplicate_definitions() {
         .unwrap();
     }
     let dest = &p.tracks[1];
-    assert_eq!(dest.targets().flat_map(|(_, t)| &t.parameters).count(), 1);
+    assert_eq!(
+        dest.targets(&p.definitions)
+            .flat_map(|t| t.parameters())
+            .count(),
+        1
+    );
     let lanes = &dest.slots[0].clip.as_ref().unwrap().lanes;
     assert_eq!(lanes.len(), 1);
     assert_ne!(
@@ -253,17 +256,17 @@ fn removing_argument_or_parameter_removes_envelopes() {
         let (mut p, _) = setup();
         definition(
             &mut p,
-            TargetEdit::AddField {
+            DefinitionEdit::AddField {
                 entry: EntryKey("position".into()),
                 value_type: FieldType::Float,
             },
         );
         let edit = if whole {
-            TargetEdit::RemoveEntries {
+            DefinitionEdit::RemoveEntries {
                 keys: vec![EntryKey("position".into())],
             }
         } else {
-            TargetEdit::RemoveField {
+            DefinitionEdit::RemoveField {
                 entry: EntryKey("position".into()),
                 field: FieldKey("x".into()),
             }
@@ -278,7 +281,7 @@ fn enum_options_follow_wire_values_and_removed_options_use_default() {
     let (mut p, target) = setup();
     definition(
         &mut p,
-        TargetEdit::SetFieldControl {
+        DefinitionEdit::SetFieldControl {
             entry: EntryKey("position".into()),
             field: FieldKey("x".into()),
             control: Control::Enum,
@@ -301,7 +304,7 @@ fn enum_options_follow_wire_values_and_removed_options_use_default() {
         .collect();
     definition(
         &mut p,
-        TargetEdit::SetFieldOptions {
+        DefinitionEdit::SetFieldOptions {
             entry: EntryKey("position".into()),
             field: FieldKey("x".into()),
             options,
@@ -320,7 +323,7 @@ fn enum_options_follow_wire_values_and_removed_options_use_default() {
         .collect();
     definition(
         &mut p,
-        TargetEdit::SetFieldOptions {
+        DefinitionEdit::SetFieldOptions {
             entry: EntryKey("position".into()),
             field: FieldKey("x".into()),
             options,
@@ -335,8 +338,8 @@ fn enum_options_follow_wire_values_and_removed_options_use_default() {
 #[test]
 fn cross_track_matching_conforms_and_move_renews_target() {
     let (mut p, target) = setup();
-    let device = p.tracks[1].first_target_mut_or_insert(|| DeviceId(2));
-    let t = device.target_mut().unwrap();
+    let device = p.tracks[1].first_target_mut_or_insert(&mut p.definitions, || DeviceId(2));
+    let t = device.into_definition();
     let mut field = FieldDef::new(target.field.clone(), FieldType::Int, true);
     field.range = Some([0.0, 40.0]);
     t.parameters.push(ParameterDef {
@@ -345,6 +348,8 @@ fn cross_track_matching_conforms_and_move_renews_target() {
         path: OscAddress::Relative("/position".into()),
         fields: vec![field],
         send_mode: SendMode::Continuous,
+        description: String::new(),
+        source: None,
     });
     let report = edit::apply(
         &mut p,
@@ -403,7 +408,7 @@ fn moving_an_envelope_uses_mixed_lane_indices_and_rejects_invalid_indices() {
 fn malformed_carried_parameter_is_rejected_atomically() {
     let (mut p, _) = setup();
     let clip = p.tracks[0].slots[0].clip.clone().unwrap();
-    let mut carried = Carried::from_clip(&p.tracks[0], &clip);
+    let mut carried = Carried::from_clip(&p.definitions, &p.tracks[0], &clip);
     let Carried::Parameter { definition, .. } = &mut carried[0] else {
         unreachable!()
     };

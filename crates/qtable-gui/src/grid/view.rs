@@ -14,6 +14,8 @@ use std::rc::Rc;
 
 pub struct ViewState<'a> {
     pub selected: Option<Selection>,
+    /// Every selected clip, `selected` among them (`SelectionState::selected_clips`).
+    pub selected_clips: Vec<Selection>,
     pub ghost: Option<Selection>,
     pub owner: Option<crate::selection::ColumnOwner>,
     pub cell: Option<crate::selection::ColumnCell>,
@@ -108,6 +110,54 @@ pub fn view_with_outputs<'a>(
     )
 }
 
+/// Where the grid region's space goes at one size.
+#[derive(Debug, PartialEq)]
+struct Areas {
+    navigation_h: f32,
+    /// The checked strip rows that fit.
+    open_rows: Vec<Row>,
+    band_h: f32,
+    footer_h: f32,
+    /// The slot rows' visible height.
+    body_h: f32,
+    /// The track columns' visible width.
+    track_viewport: f32,
+    /// What the cached layers key on, so text in rows or columns newly shown is drawn whatever
+    /// made the room (see `Grid::shown`).
+    shown: super::Shown,
+}
+
+impl Areas {
+    /// The region at `size`, with the strip rows `checked` (none when the window draws no
+    /// strip), Map Mode's navigation row if on, and the output columns `between_width` wide.
+    fn of(
+        size: iced::Size,
+        map_mode: bool,
+        checked: &[Row],
+        scenes: usize,
+        header_h: f32,
+        between_width: f32,
+    ) -> Self {
+        let navigation_h = if map_mode { CELL_H } else { 0.0 };
+        // A short window hides whole sections in Live's order; the checks are not touched.
+        let open_rows = band::fitting(checked, size.height - navigation_h, scenes, header_h);
+        let band_h = band::rows_height(&open_rows);
+        let footer_h = FOOTER_H + navigation_h;
+        let column_h = size.height.max(footer_h + band_h);
+        let body_h = (column_h - footer_h - band_h).max(0.0);
+        let track_viewport = (size.width - between_width - MASTER_W - 2.0 * REGION_GAP).max(0.0);
+        Self {
+            navigation_h,
+            open_rows,
+            band_h,
+            footer_h,
+            body_h,
+            track_viewport,
+            shown: super::Shown::new(size, body_h, track_viewport, header_h),
+        }
+    }
+}
+
 /// One vertically scrolling scene region above a pinned footer for each column region.
 fn build<'a, M: 'a>(
     project: &'a Project,
@@ -131,6 +181,7 @@ fn build<'a, M: 'a>(
 ) -> Element<'a, M> {
     let ViewState {
         selected,
+        selected_clips,
         ghost,
         owner,
         cell,
@@ -172,6 +223,10 @@ fn build<'a, M: 'a>(
                                 track: track.id,
                                 slot,
                             })
+                            || selected_clips.contains(&Selection {
+                                track: track.id,
+                                slot,
+                            })
                             || (matches!(owner, Some(crate::selection::ColumnOwner::Group(_)))
                                 && cell.is_some_and(|c| c.active && c.row == slot)
                                 && selected_tracks.contains(&track.id)
@@ -183,8 +238,10 @@ fn build<'a, M: 'a>(
         .collect();
     let grid = Grid {
         drag: Rc::clone(&header_gestures.tracks),
+        pointer: header_gestures.pointer.clone(),
         drag_viewport: Default::default(),
         drag_h: 0.,
+        shown: Default::default(),
         status_row: false,
         tracks: &project.tracks,
         scenes: &project.scenes,
@@ -206,6 +263,7 @@ fn build<'a, M: 'a>(
         layout: Rc::clone(&layout),
         shift_down,
         selected: selected.or(ghost),
+        selected_clips,
         selected_scene,
         owner,
         cell,
@@ -228,6 +286,7 @@ fn build<'a, M: 'a>(
     });
     let scene_area = super::scene_area::OutputArea {
         drag: Rc::clone(&header_gestures.outputs),
+        pointer: header_gestures.pointer.clone(),
         drag_viewport: Default::default(),
         drag_h: 0.,
         revision,
@@ -243,6 +302,7 @@ fn build<'a, M: 'a>(
     };
     let master = Master {
         header_h,
+        shown: Default::default(),
         status_row: false,
         main: &project.main,
         clip: selected,
@@ -253,6 +313,9 @@ fn build<'a, M: 'a>(
         cell,
         last_triggered_scene: snapshot.last_triggered_scene,
         queued_follow_scene: snapshot.queued_follow_scene,
+        scene_follow: snapshot
+            .scene_follow
+            .map(|follow| (follow.scene, follow.progress as f32)),
         follow_enabled: project.follow_actions_enabled,
         blink_on,
         revision,
@@ -261,32 +324,38 @@ fn build<'a, M: 'a>(
     responsive(move |size| {
         // Scene rows scroll vertically together. Each region mirrors its horizontal
         // position between the canvas and its pinned footer.
-        // A short window hides whole sections in Live's order; the checks are not touched.
-        let navigation_h = if map_mode { CELL_H } else { 0.0 };
-        let fitted = if band_cell.is_some() {
-            band::fitting(
-                &band_rows,
-                size.height - navigation_h,
-                project.scenes.len(),
-                header_h,
-            )
-        } else {
-            Vec::new()
-        };
+        let Areas {
+            navigation_h,
+            open_rows: fitted,
+            band_h,
+            footer_h,
+            body_h,
+            track_viewport,
+            shown,
+        } = Areas::of(
+            size,
+            map_mode,
+            if band_cell.is_some() {
+                &band_rows[..]
+            } else {
+                &[]
+            },
+            project.scenes.len(),
+            header_h,
+            between_width,
+        );
         let open_rows: &[Row] = &fitted;
-        let band_h = band::rows_height(open_rows);
-        let footer_h = FOOTER_H + navigation_h;
-        let column_h = size.height.max(footer_h + band_h);
-        let body_h = (column_h - footer_h - band_h).max(0.0);
         let mut grid = grid.clone();
         grid.drag_h = body_h;
+        grid.shown = shown;
+        let mut master = master.clone();
+        master.shown = shown;
         let mut scene_area = scene_area.clone();
         scene_area.drag_h = body_h;
         if let Some(viewport) = &scene_viewport {
             viewport.set((body_h, header_h));
         }
         let content_h = (header_h + project.scenes.len() as f32 * (CELL_H + GAP)).max(body_h);
-        let track_viewport = (size.width - between_width - MASTER_W - 2.0 * REGION_GAP).max(0.0);
         // The hint's gap only adds scroll range once the tracks overflow; until then the
         // blank space right of the last track already holds the hint.
         let width = if width > track_viewport {
@@ -461,6 +530,7 @@ fn build<'a, M: 'a>(
                 crate::control::viewport::report(
                     iced::widget::canvas(super::scene_drag::SceneDrag {
                         viewport: viewport.clone(),
+                        pointer: header_gestures.pointer.clone(),
                         header_h,
                         scenes: &project.scenes,
                         selected: selected_scenes,
@@ -634,8 +704,9 @@ fn main_column<'a, M: 'a>(
     }
 }
 
-/// The rename field, placed over the name area of the slot being renamed: right of the
-/// launch square, filling the cell. None when the slot's track is folded away.
+/// The cell's field, placed over the name area of the clip being renamed: right of the
+/// launch square, filling the cell. An empty slot being typed into has no launch square to
+/// keep, so its field fills the whole cell. None when the slot's track is folded away.
 fn rename_layer<'a, M: 'a>(
     project: &Project,
     layout: &Layout,
@@ -648,11 +719,16 @@ fn rename_layer<'a, M: 'a>(
         .iter()
         .position(|c| c.track() == Some(track))?;
     let top = layout.header_h + sel.slot as f32 * (CELL_H + GAP);
+    let launch = if project.clip(sel.track, sel.slot).is_some() {
+        CELL_H
+    } else {
+        0.0
+    };
     Some(place(
         editor,
-        layout.xs[ci] + CELL_H,
+        layout.xs[ci] + launch,
         top,
-        layout.columns[ci].width - CELL_H,
+        layout.columns[ci].width - launch,
     ))
 }
 
@@ -744,6 +820,33 @@ pub(crate) fn scroll_columns(
     }))
 }
 
+/// Scroll the track columns just far enough to show `track`'s whole column, or not at all when
+/// it already shows (or isn't a shown track column). The header row, the slot rows and the footer
+/// each read their own offset and width, which they share, so they move together.
+pub(crate) fn reveal_column(project: &Project, track: TrackId) -> iced::Task<Message> {
+    let columns = super::layout::columns(project, qtable_engine::model::Region::Tracks);
+    let Some(index) = columns
+        .iter()
+        .position(|column| column.key == super::layout::ColumnKey::Track(track))
+    else {
+        return iced::Task::none();
+    };
+    // The gaps either side come along, so the first column scrolls fully home.
+    let left = super::layout::x_positions(&columns)[index] - super::GAP;
+    let width = columns[index].width + 2.0 * super::GAP;
+    iced::Task::batch(
+        scroll_targets(qtable_engine::model::Region::Tracks)
+            .iter()
+            .map(|target| {
+                iced::advanced::widget::operate(crate::control::viewport::reveal_horizontal(
+                    iced::widget::Id::new(target),
+                    left,
+                    width,
+                ))
+            }),
+    )
+}
+
 /// Scroll the scene rows to this offset in px, below the pinned header row.
 pub(crate) fn scroll_scenes(offset: f32) -> iced::Task<crate::messages::Message> {
     iced::widget::operation::scroll_to(
@@ -764,5 +867,7 @@ fn scroll_targets(region: qtable_engine::model::Region) -> &'static [&'static st
     }
 }
 
+#[cfg(test)]
+mod arrow_tests;
 #[cfg(test)]
 mod tests;

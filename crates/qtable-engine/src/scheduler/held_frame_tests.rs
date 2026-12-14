@@ -50,12 +50,14 @@ fn current(sim: &Sim) -> Project {
 
 fn fire(sim: &Sim, track: u64) -> SchedulerCommand {
     let track = sim.planner.project.track(TrackId(track)).unwrap();
-    let target = track.devices[0].target().unwrap();
+    let target = track.devices[0]
+        .target_view(&sim.planner.project.definitions)
+        .unwrap();
     SchedulerCommand::FireEvent(
         track.id,
         EventRef {
             device: track.devices[0].id,
-            key: target.events[0].key.clone(),
+            key: target.events()[0].key.clone(),
         },
     )
 }
@@ -504,9 +506,12 @@ fn with_second_scene(ticks: &[u64], quantisation: GlobalQuantisation) -> Project
         id: SceneId(2),
         name: "two".into(),
         follow_actions: SceneFollowActions::default(),
+        tempo: None,
+        time_signature: None,
     });
     let mut launched = clip_track(50, A, 0.0, 3840, &[0]);
-    launched.slots.insert(0, launched.slots[0].clone());
+    let slot = launched.slots[0].clone();
+    launched.slots.insert(0, slot);
     launched.slots[0].clip = None;
     for track in &mut project.tracks {
         let mut second = track.slots[0].clone();

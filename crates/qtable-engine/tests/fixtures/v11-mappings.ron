@@ -1,6 +1,6 @@
 #![enable(implicit_some)]
 (
-    version: 11,
+    version: 24,
     project: (
         tempo: (120.0),
         time_signature: (
@@ -34,268 +34,60 @@
                         id: (1),
                         name: "Target",
                         kind: Target((
-                            events: [
-                                (
-                                    key: ("e_float_slider"),
-                                    path: Relative("/e_float_slider"),
-                                    fields: [
-                                        (
-                                            key: ("value"),
-                                            value_type: Float,
-                                            control: Slider,
-                                            range: (0.0, 8.0),
-                                            default: Float(0.0),
-                                            value: 0.0,
-                                        ),
-                                    ],
-                                ),
-                                (
-                                    key: ("e_float_dial"),
-                                    path: Relative("/e_float_dial"),
-                                    fields: [
-                                        (
-                                            key: ("value"),
-                                            value_type: Float,
-                                            control: Dial,
-                                            range: (0.0, 8.0),
-                                            default: Float(0.0),
-                                            value: 0.0,
-                                        ),
-                                    ],
-                                ),
-                                (
-                                    key: ("e_float_box"),
-                                    path: Relative("/e_float_box"),
-                                    fields: [
-                                        (
-                                            key: ("value"),
-                                            value_type: Float,
-                                            control: NumberBox,
-                                            range: (0.0, 8.0),
-                                            default: Float(0.0),
-                                            value: 0.0,
-                                        ),
-                                    ],
-                                ),
-                                (
-                                    key: ("e_int_slider"),
-                                    path: Relative("/e_int_slider"),
-                                    fields: [
-                                        (
-                                            key: ("value"),
-                                            value_type: Int,
-                                            control: Slider,
-                                            range: (0.0, 8.0),
-                                            default: Int(0),
-                                            value: 0.0,
-                                        ),
-                                    ],
-                                ),
-                                (
-                                    key: ("e_int_box"),
-                                    path: Relative("/e_int_box"),
-                                    fields: [
-                                        (
-                                            key: ("value"),
-                                            value_type: Int,
-                                            control: NumberBox,
-                                            range: (0.0, 8.0),
-                                            default: Int(0),
-                                            value: 0.0,
-                                        ),
-                                    ],
-                                ),
-                                (
-                                    key: ("e_bool_toggle"),
-                                    path: Relative("/e_bool_toggle"),
-                                    fields: [
-                                        (
-                                            key: ("value"),
-                                            value_type: Bool,
-                                            control: Toggle,
-                                            default: Bool(false),
-                                            value: 0.0,
-                                        ),
-                                    ],
-                                ),
-                                (
-                                    key: ("e_string_enum"),
-                                    path: Relative("/e_string_enum"),
-                                    fields: [
-                                        (
-                                            key: ("value"),
-                                            value_type: String,
-                                            control: Enum,
-                                            options: [
-                                                (
-                                                    label: "One",
-                                                    value: String("One"),
-                                                ),
-                                                (
-                                                    label: "Two",
-                                                    value: String("Two"),
-                                                ),
-                                            ],
-                                            default: String("One"),
-                                            value: 0.0,
-                                        ),
-                                    ],
-                                ),
-                                (
-                                    key: ("e_float_unranged"),
-                                    path: Relative("/e_float_unranged"),
-                                    fields: [
-                                        (
-                                            key: ("value"),
-                                            value_type: Float,
-                                            control: NumberBox,
-                                            default: Float(0.0),
-                                            value: 0.0,
-                                        ),
-                                    ],
-                                ),
-                                (
-                                    key: ("e_int_unranged"),
-                                    path: Relative("/e_int_unranged"),
-                                    fields: [
-                                        (
-                                            key: ("value"),
-                                            value_type: Int,
-                                            control: NumberBox,
-                                            default: Int(0),
-                                            value: 0.0,
-                                        ),
-                                    ],
-                                ),
-                                (
-                                    key: ("e_string_text"),
-                                    path: Relative("/e_string_text"),
-                                    fields: [
-                                        (
-                                            key: ("value"),
-                                            value_type: String,
-                                            control: Text,
-                                            default: String(""),
-                                            text: "",
-                                        ),
-                                    ],
-                                ),
-                            ],
-                            parameters: [
-                                (
-                                    key: ("p_float_slider"),
-                                    path: Relative("/p_float_slider"),
-                                    fields: [
-                                        (
-                                            key: ("value"),
-                                            value_type: Float,
-                                            control: Slider,
-                                            range: (0.0, 8.0),
-                                            default: Float(0.0),
-                                            value: 0.0,
-                                        ),
-                                    ],
-                                    send_mode: Continuous,
-                                ),
-                                (
-                                    key: ("p_float_dial"),
-                                    path: Relative("/p_float_dial"),
-                                    fields: [
-                                        (
-                                            key: ("value"),
-                                            value_type: Float,
-                                            control: Dial,
-                                            range: (0.0, 8.0),
-                                            default: Float(0.0),
-                                            value: 0.0,
-                                        ),
-                                    ],
-                                    send_mode: Continuous,
-                                ),
-                                (
-                                    key: ("p_float_box"),
-                                    path: Relative("/p_float_box"),
-                                    fields: [
-                                        (
-                                            key: ("value"),
-                                            value_type: Float,
-                                            control: NumberBox,
-                                            range: (0.0, 8.0),
-                                            default: Float(0.0),
-                                            value: 0.0,
-                                        ),
-                                    ],
-                                    send_mode: Continuous,
-                                ),
-                                (
-                                    key: ("p_int_slider"),
-                                    path: Relative("/p_int_slider"),
-                                    fields: [
-                                        (
-                                            key: ("value"),
-                                            value_type: Int,
-                                            control: Slider,
-                                            range: (0.0, 8.0),
-                                            default: Int(0),
-                                            value: 0.0,
-                                        ),
-                                    ],
-                                    send_mode: Continuous,
-                                ),
-                                (
-                                    key: ("p_int_box"),
-                                    path: Relative("/p_int_box"),
-                                    fields: [
-                                        (
-                                            key: ("value"),
-                                            value_type: Int,
-                                            control: NumberBox,
-                                            range: (0.0, 8.0),
-                                            default: Int(0),
-                                            value: 0.0,
-                                        ),
-                                    ],
-                                    send_mode: Continuous,
-                                ),
-                                (
-                                    key: ("p_bool_toggle"),
-                                    path: Relative("/p_bool_toggle"),
-                                    fields: [
-                                        (
-                                            key: ("value"),
-                                            value_type: Bool,
-                                            control: Toggle,
-                                            default: Bool(false),
-                                            value: 0.0,
-                                        ),
-                                    ],
-                                    send_mode: Continuous,
-                                ),
-                                (
-                                    key: ("p_string_enum"),
-                                    path: Relative("/p_string_enum"),
-                                    fields: [
-                                        (
-                                            key: ("value"),
-                                            value_type: String,
-                                            control: Enum,
-                                            options: [
-                                                (
-                                                    label: "One",
-                                                    value: String("One"),
-                                                ),
-                                                (
-                                                    label: "Two",
-                                                    value: String("Two"),
-                                                ),
-                                            ],
-                                            default: String("One"),
-                                            value: 0.0,
-                                        ),
-                                    ],
-                                    send_mode: Continuous,
-                                ),
-                            ],
+                            definition: (1),
+                            values: {
+                                ("e_bool_toggle"): {
+                                    ("value"): 0.0,
+                                },
+                                ("e_float_box"): {
+                                    ("value"): 0.0,
+                                },
+                                ("e_float_dial"): {
+                                    ("value"): 0.0,
+                                },
+                                ("e_float_slider"): {
+                                    ("value"): 0.0,
+                                },
+                                ("e_float_unranged"): {
+                                    ("value"): 0.0,
+                                },
+                                ("e_int_box"): {
+                                    ("value"): 0.0,
+                                },
+                                ("e_int_slider"): {
+                                    ("value"): 0.0,
+                                },
+                                ("e_int_unranged"): {
+                                    ("value"): 0.0,
+                                },
+                                ("e_string_enum"): {
+                                    ("value"): 0.0,
+                                },
+                                ("e_string_text"): {
+                                    ("value"): "",
+                                },
+                                ("p_bool_toggle"): {
+                                    ("value"): 0.0,
+                                },
+                                ("p_float_box"): {
+                                    ("value"): 0.0,
+                                },
+                                ("p_float_dial"): {
+                                    ("value"): 0.0,
+                                },
+                                ("p_float_slider"): {
+                                    ("value"): 0.0,
+                                },
+                                ("p_int_box"): {
+                                    ("value"): 0.0,
+                                },
+                                ("p_int_slider"): {
+                                    ("value"): 0.0,
+                                },
+                                ("p_string_enum"): {
+                                    ("value"): 0.0,
+                                },
+                            },
                         )),
                     ),
                 ],
@@ -627,25 +419,6 @@
         ),
         mappings: [
             (
-                id: (1),
-                source: Midi((
-                    channel: 1,
-                    message: Cc(1),
-                )),
-                control: Argument((
-                    parameter: (
-                        track: (1),
-                        device: Mixer,
-                        key: "volume",
-                    ),
-                    field: ("value"),
-                )),
-                min: 0.0,
-                max: 1.0,
-                mode: Absolute,
-                takeover: r#None,
-            ),
-            (
                 id: (2),
                 source: Midi((
                     channel: 1,
@@ -757,44 +530,6 @@
                 max: 10.0,
                 mode: Absolute,
                 takeover: r#None,
-            ),
-            (
-                id: (8),
-                source: Midi((
-                    channel: 1,
-                    message: Cc(5),
-                )),
-                control: Argument((
-                    parameter: (
-                        track: (20),
-                        device: Mixer,
-                        key: "volume",
-                    ),
-                    field: ("value"),
-                )),
-                min: 0.9,
-                max: 0.1,
-                mode: Absolute,
-                takeover: r#None,
-            ),
-            (
-                id: (9),
-                source: Midi((
-                    channel: 1,
-                    message: Cc(6),
-                )),
-                control: Argument((
-                    parameter: (
-                        track: (22),
-                        device: Mixer,
-                        key: "volume",
-                    ),
-                    field: ("value"),
-                )),
-                min: 0.5,
-                max: 0.5,
-                mode: Absolute,
-                takeover: PickUp,
             ),
             (
                 id: (10),
@@ -917,6 +652,257 @@
                 max: 1.0,
                 mode: Relative(BinOffset),
                 takeover: r#None,
+            ),
+        ],
+        definitions: [
+            (
+                id: (1),
+                name: "Target",
+                events: [
+                    (
+                        key: ("e_float_slider"),
+                        path: Relative("/e_float_slider"),
+                        fields: [
+                            (
+                                key: ("value"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 8.0),
+                                default: Float(0.0),
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("e_float_dial"),
+                        path: Relative("/e_float_dial"),
+                        fields: [
+                            (
+                                key: ("value"),
+                                value_type: Float,
+                                control: Dial,
+                                range: (0.0, 8.0),
+                                default: Float(0.0),
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("e_float_box"),
+                        path: Relative("/e_float_box"),
+                        fields: [
+                            (
+                                key: ("value"),
+                                value_type: Float,
+                                control: NumberBox,
+                                range: (0.0, 8.0),
+                                default: Float(0.0),
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("e_int_slider"),
+                        path: Relative("/e_int_slider"),
+                        fields: [
+                            (
+                                key: ("value"),
+                                value_type: Int,
+                                control: Slider,
+                                range: (0.0, 8.0),
+                                default: Int(0),
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("e_int_box"),
+                        path: Relative("/e_int_box"),
+                        fields: [
+                            (
+                                key: ("value"),
+                                value_type: Int,
+                                control: NumberBox,
+                                range: (0.0, 8.0),
+                                default: Int(0),
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("e_bool_toggle"),
+                        path: Relative("/e_bool_toggle"),
+                        fields: [
+                            (
+                                key: ("value"),
+                                value_type: Bool,
+                                control: Toggle,
+                                default: Bool(false),
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("e_string_enum"),
+                        path: Relative("/e_string_enum"),
+                        fields: [
+                            (
+                                key: ("value"),
+                                value_type: String,
+                                control: Enum,
+                                options: [
+                                    (
+                                        label: "One",
+                                        value: String("One"),
+                                    ),
+                                    (
+                                        label: "Two",
+                                        value: String("Two"),
+                                    ),
+                                ],
+                                default: String("One"),
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("e_float_unranged"),
+                        path: Relative("/e_float_unranged"),
+                        fields: [
+                            (
+                                key: ("value"),
+                                value_type: Float,
+                                control: NumberBox,
+                                default: Float(0.0),
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("e_int_unranged"),
+                        path: Relative("/e_int_unranged"),
+                        fields: [
+                            (
+                                key: ("value"),
+                                value_type: Int,
+                                control: NumberBox,
+                                default: Int(0),
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("e_string_text"),
+                        path: Relative("/e_string_text"),
+                        fields: [
+                            (
+                                key: ("value"),
+                                value_type: String,
+                                control: Text,
+                                default: String(""),
+                            ),
+                        ],
+                    ),
+                ],
+                parameters: [
+                    (
+                        key: ("p_float_slider"),
+                        path: Relative("/p_float_slider"),
+                        fields: [
+                            (
+                                key: ("value"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 8.0),
+                                default: Float(0.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("p_float_dial"),
+                        path: Relative("/p_float_dial"),
+                        fields: [
+                            (
+                                key: ("value"),
+                                value_type: Float,
+                                control: Dial,
+                                range: (0.0, 8.0),
+                                default: Float(0.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("p_float_box"),
+                        path: Relative("/p_float_box"),
+                        fields: [
+                            (
+                                key: ("value"),
+                                value_type: Float,
+                                control: NumberBox,
+                                range: (0.0, 8.0),
+                                default: Float(0.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("p_int_slider"),
+                        path: Relative("/p_int_slider"),
+                        fields: [
+                            (
+                                key: ("value"),
+                                value_type: Int,
+                                control: Slider,
+                                range: (0.0, 8.0),
+                                default: Int(0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("p_int_box"),
+                        path: Relative("/p_int_box"),
+                        fields: [
+                            (
+                                key: ("value"),
+                                value_type: Int,
+                                control: NumberBox,
+                                range: (0.0, 8.0),
+                                default: Int(0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("p_bool_toggle"),
+                        path: Relative("/p_bool_toggle"),
+                        fields: [
+                            (
+                                key: ("value"),
+                                value_type: Bool,
+                                control: Toggle,
+                                default: Bool(false),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("p_string_enum"),
+                        path: Relative("/p_string_enum"),
+                        fields: [
+                            (
+                                key: ("value"),
+                                value_type: String,
+                                control: Enum,
+                                options: [
+                                    (
+                                        label: "One",
+                                        value: String("One"),
+                                    ),
+                                    (
+                                        label: "Two",
+                                        value: String("Two"),
+                                    ),
+                                ],
+                                default: String("One"),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
             ),
         ],
     ),

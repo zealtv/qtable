@@ -19,6 +19,8 @@ fn app() -> App {
                 id: SceneId(n * 10),
                 name: format!("Scene {n}"),
                 follow_actions: Default::default(),
+                tempo: None,
+                time_signature: None,
             })
             .collect(),
         tracks: vec![Track::new(TrackId(1), "Track", 7)],

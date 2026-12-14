@@ -41,7 +41,7 @@ impl Selection {
             *ordinal += 1;
             all.push((
                 Item {
-                    lane: lanes::Identity::Event(event.definition.clone()),
+                    lane: lanes::Identity::of_hit(&event.definition),
                     time: event.position,
                     ordinal: occurrence,
                 },
@@ -96,7 +96,9 @@ impl Selection {
             );
             if chosen {
                 match item.lane {
-                    lanes::Identity::Event(_) => self.hits.push(index),
+                    lanes::Identity::Event(_) | lanes::Identity::Message(_) => {
+                        self.hits.push(index)
+                    }
                     lanes::Identity::Envelope(target) => self.points.push((target, index)),
                 }
             }
@@ -189,10 +191,10 @@ pub(super) fn apply(app: &mut App, mut selection: Selection) {
     editor.lanes = None;
     editor.selected = None;
     editor.point = None;
-    editor.focused = true;
     editor.hover = None;
     editor.content = Some(selection);
     sync(editor, clip, project);
+    super::focus(app);
 }
 
 /// Carry visible event selections into Events, leaving hidden envelopes out of edits and fields.
@@ -210,9 +212,7 @@ pub(crate) fn events_only(app: &mut App, track: TrackId, slot: usize) {
         }
     }
     if let Some(selection) = &mut editor.lanes {
-        selection
-            .items
-            .retain(|id| matches!(id, lanes::Identity::Event(_)));
+        selection.items.retain(|id| id.hit_ref().is_some());
         if let Some(first) = selection.items.first() {
             if !selection.items.contains(&selection.anchor) {
                 selection.anchor = first.clone();
@@ -235,17 +235,17 @@ pub(super) fn sync(editor: &mut State, clip: &Clip, project: &qtable_engine::mod
     {
         content
             .lanes
-            .retain(|id| matches!(id, lanes::Identity::Event(_)));
+            .retain(|id| !matches!(id, lanes::Identity::Envelope(_)));
         if let Some(picks) = &mut content.picks {
-            picks.retain(|p| matches!(p.lane, lanes::Identity::Event(_)));
+            picks.retain(|p| !matches!(p.lane, lanes::Identity::Envelope(_)));
         }
     }
-    let ids = lanes::displayed(project.track(content.key.track), clip);
+    let ids = lanes::displayed(&project.definitions, project.track(content.key.track), clip);
     content.lanes.retain(|id| match id {
-        lanes::Identity::Event(_) => ids.contains(id),
+        lanes::Identity::Event(_) | lanes::Identity::Message(_) => ids.contains(id),
         lanes::Identity::Envelope(t) => project
             .track(content.key.track)
-            .is_some_and(|track| track.argument_spec(t).is_some()),
+            .is_some_and(|track| track.argument_spec(&project.definitions, t).is_some()),
     });
     // Unlinked content has launch-time coordinates in the overview and is editable only
     // in its source-coordinate One lane view, including keyboard range operations.
@@ -384,7 +384,11 @@ pub(crate) fn keyboard(
                 .editor
                 .views
                 .choice(app.project(), track, id)
-                .visible_lanes(app.project().track(track), &clip);
+                .visible_lanes(
+                    &app.project().definitions,
+                    app.project().track(track),
+                    &clip,
+                );
             apply(
                 app,
                 Selection::time(
@@ -457,7 +461,7 @@ fn move_insert(app: &mut App, named: iced::keyboard::key::Named) -> bool {
             editor
                 .views
                 .choice(app.project(), track, id)
-                .visible_lanes(app.project().track(track), clip)
+                .visible_lanes(&app.project().definitions, app.project().track(track), clip)
                 .into_iter()
                 .take(1)
                 .collect()
@@ -532,7 +536,11 @@ pub(crate) fn capture(app: &mut App) {
         .editor
         .views
         .choice(app.project(), track, id)
-        .visible_lanes(app.project().track(track), &clip);
+        .visible_lanes(
+            &app.project().definitions,
+            app.project().track(track),
+            &clip,
+        );
     let Some(first) = lanes.first().cloned() else {
         return;
     };
@@ -603,10 +611,13 @@ pub(crate) fn capture_markers(app: &mut App, scenario: &str) {
     let Some(clip) = clip_owned(app, key) else {
         return;
     };
-    let Some(lane) = lanes::displayed(app.project().track(track), &clip)
-        .first()
-        .cloned()
-    else {
+    let Some(lane) = lanes::displayed(
+        &app.project().definitions,
+        app.project().track(track),
+        &clip,
+    )
+    .first()
+    .cloned() else {
         return;
     };
     let at = if scenario == "stopped-again" {

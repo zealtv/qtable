@@ -44,7 +44,13 @@ fn click(app: &App, key: ClipKey) -> menu::Click {
     menu::Click {
         key,
         revision: app.project_revision(),
-        lane: lanes::Identity::Event(clip_owned(app, key).unwrap().events[0].definition.clone()),
+        lane: lanes::Identity::Event(
+            clip_owned(app, key).unwrap().events[0]
+                .definition
+                .event()
+                .unwrap()
+                .clone(),
+        ),
         under: menu::Under::Hit(0),
     }
 }
@@ -206,17 +212,19 @@ fn lane_repoint_shows_the_engine_conversion_notice() {
     let (mut app, owner) = setup();
     let device = clip(app.project(), owner.track, 0).unwrap().events[0]
         .definition
+        .event()
+        .unwrap()
         .device;
-    run_edit(
-        &mut app,
-        Command::Edit(ProjectEdit::EditTarget {
-            device,
-            edit: qtable_engine::edit::TargetEdit::AddEvent {
-                path: OscAddress::Absolute("/bang".into()),
-                name: String::new(),
-            },
-        }),
-    );
+    let edit = ProjectEdit::edit_definition_of(
+        app.project(),
+        device,
+        qtable_engine::edit::DefinitionEdit::AddEvent {
+            path: OscAddress::Absolute("/bang".into()),
+            name: String::new(),
+        },
+    )
+    .unwrap();
+    run_edit(&mut app, Command::Edit(edit));
     run_edit(
         &mut app,
         Command::Edit(ProjectEdit::EditLane {
@@ -292,9 +300,14 @@ fn a_hit_menu_ends_with_go_to_device_which_reveals_the_hit_s_definition() {
         app.selection.inspector_tab,
         crate::inspector_panel::Tab::Track
     );
-    assert_eq!(app.selection.devices, vec![definition.device]);
     assert_eq!(
-        app.device_chain.entry.get(&definition.device),
-        Some(&definition.key)
+        app.selection.devices,
+        vec![definition.event().unwrap().device]
+    );
+    assert_eq!(
+        app.device_chain
+            .entry
+            .get(&definition.event().unwrap().device),
+        Some(&definition.event().unwrap().key)
     );
 }

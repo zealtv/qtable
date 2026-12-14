@@ -221,6 +221,7 @@ fn repainting_jump_boundaries_commits_the_new_step() {
                     range: r.range,
                     lanes: vec![(LaneKey::Envelope(target()), LaneContent::Points(r.points))],
                     point_policy: PointReplacement::KeepEdges,
+                    carried: Vec::new(),
                 },
             }))
             .unwrap();

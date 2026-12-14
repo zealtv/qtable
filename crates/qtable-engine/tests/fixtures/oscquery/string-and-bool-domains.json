@@ -1,0 +1,31 @@
+{
+  "tree": {
+    "FULL_PATH": "/",
+    "CONTENTS": {
+      "text": {
+        "FULL_PATH": "/text",
+        "TYPE": "s",
+        "ACCESS": 3,
+        "VALUE": "hello"
+      },
+      "trigger-text": {
+        "FULL_PATH": "/trigger-text",
+        "TYPE": "s",
+        "ACCESS": 2
+      },
+      "one-bool": {
+        "FULL_PATH": "/one-bool",
+        "TYPE": "T",
+        "ACCESS": 3,
+        "RANGE": [
+          {
+            "VALS": [
+              true
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "host_info": {}
+}

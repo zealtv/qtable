@@ -19,8 +19,14 @@ fn level(track: u64) -> FieldRef {
 /// Three tracks with a clip on the first, each Level mapped to its own CC (1, 2, 3, absolute,
 /// no pick-up) and track 1's Solo to note 60.
 fn app() -> App {
+    let mut definitions = Definitions::default();
     let mut tracks: Vec<_> = (1..=3)
-        .map(|n| crate::test_level::with_level(Track::new(TrackId(n), format!("T{n}"), 1)))
+        .map(|n| {
+            crate::test_level::with_level(
+                Track::new(TrackId(n), format!("T{n}"), 1),
+                &mut definitions,
+            )
+        })
         .collect();
     tracks[0].slots[0].clip = Some(
         Clip::new(
@@ -37,7 +43,10 @@ fn app() -> App {
             id: SceneId(10),
             name: "Scene".into(),
             follow_actions: Default::default(),
+            tempo: None,
+            time_signature: None,
         }],
+        definitions,
         ..Project::default()
     };
     let mut map = |message, control| {

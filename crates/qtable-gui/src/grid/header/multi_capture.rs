@@ -55,6 +55,7 @@ pub(super) fn setup(app: &mut App, scenario: &str) -> bool {
     let mut drag = app.header_gestures.tracks.get().unwrap();
     if !scenario.ends_with("-before") {
         drag.cursor = at;
+        drag.moved(at);
     }
     let preview = drop_selected_at(
         &app.project().tracks,

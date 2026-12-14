@@ -16,6 +16,8 @@ fn project() -> Project {
                 id: SceneId(id),
                 name: String::new(),
                 follow_actions: Default::default(),
+                tempo: None,
+                time_signature: None,
             })
             .collect(),
         ..Project::default()
@@ -26,6 +28,7 @@ fn project() -> Project {
 
 fn engine_with_udp_marker(mut project: Project, scene: SceneId, port: u16) -> Engine {
     let row = project.scenes.iter().position(|s| s.id == scene).unwrap();
+    let definitions = &mut project.definitions;
     let track = project
         .tracks
         .iter_mut()
@@ -35,6 +38,7 @@ fn engine_with_udp_marker(mut project: Project, scene: SceneId, port: u16) -> En
     let mut clip = Clip::new(ClipId(1), "Marker", BeatTime(960), LIVE_CLIP_PALETTE[0]).unwrap();
     clip.looping = false;
     clip.events.push(track.hit(
+        definitions,
         BeatTime::ZERO,
         OscAddress::Absolute("/receipt/owner".into()),
         vec![],

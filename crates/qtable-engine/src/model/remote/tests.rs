@@ -7,7 +7,7 @@ fn relative(path: &str) -> OscAddress {
 /// Two scenes; track 1 holds a Target (device 5) with a Cutoff parameter, a Mode enum and a
 /// Ping event; track 2 is a plain track; group 3 and output 9 test the kind limits.
 pub(super) fn project() -> Project {
-    let mut target = TargetDevice::default();
+    let mut target = DefinitionData::new(DefinitionId(0), "Synth");
     target.parameters.push(ParameterDef {
         key: EntryKey("cutoff".into()),
         name: "Cutoff".into(),
@@ -15,10 +15,11 @@ pub(super) fn project() -> Project {
         fields: vec![FieldDef {
             name: "Cutoff".into(),
             range: Some([20.0, 20_000.0]),
-            value: Some(440.0),
             ..FieldDef::new(FieldKey("f1".into()), FieldType::Float, true)
         }],
         send_mode: SendMode::EveryFrame,
+        description: String::new(),
+        source: None,
     });
     let mut mode = FieldDef::new(FieldKey("f1".into()), FieldType::Int, true);
     mode.control = Control::Enum;
@@ -31,36 +32,52 @@ pub(super) fn project() -> Project {
         })
         .collect();
     mode.default = OscArgument::Int(0);
-    mode.value = Some(1.0);
     target.parameters.push(ParameterDef {
         key: EntryKey("mode".into()),
         name: "Mode".into(),
         path: relative("/mode"),
         fields: vec![mode],
         send_mode: SendMode::OnRelease,
+        description: String::new(),
+        source: None,
     });
     target.events.push(EventDef {
         key: EntryKey("ping".into()),
         name: "Ping".into(),
         path: relative("/ping"),
         fields: Vec::new(),
+        description: String::new(),
+        source: None,
+        trigger_encoding: Default::default(),
     });
+    let mut definitions = Definitions::default();
+    let mut instance = TargetDevice::new(definitions.add(target));
+    let f1 = FieldKey("f1".into());
+    instance
+        .values
+        .set_number(&EntryKey("cutoff".into()), &f1, 440.0);
+    instance
+        .values
+        .set_number(&EntryKey("mode".into()), &f1, 1.0);
     let mut first = Track::new(TrackId(1), "Lead", 2);
-    let mut device = NewDevice::Target.build(DeviceId(5));
+    let mut device = Device::new(DeviceId(5), DeviceKind::Target(instance));
     device.name = "Synth".into();
-    device.kind = DeviceKind::Target(target);
     first.devices.push(device);
-    Project {
+    let mut project = Project {
         scenes: vec![
             Scene {
                 id: SceneId(10),
                 name: String::new(),
                 follow_actions: SceneFollowActions::default(),
+                tempo: None,
+                time_signature: None,
             },
             Scene {
                 id: SceneId(11),
                 name: "Drop".into(),
                 follow_actions: SceneFollowActions::default(),
+                tempo: None,
+                time_signature: None,
             },
         ],
         tracks: vec![
@@ -69,8 +86,11 @@ pub(super) fn project() -> Project {
             Track::new_group(TrackId(3), "Group", 2),
         ],
         outputs: vec![Track::new_output(TrackId(9), "Out", "localhost", 9000)],
+        definitions,
         ..Project::default()
-    }
+    };
+    project.seed_values();
+    project
 }
 
 pub(super) fn field(parameter: &str, field: &str) -> ControlRef {
@@ -119,8 +139,8 @@ fn a_parameter_with_several_arguments_names_each_after_parameter_and_argument() 
     let mut x = FieldDef::new(FieldKey("x".into()), FieldType::Float, true);
     x.name = "x".into();
     let y = FieldDef::new(FieldKey("y".into()), FieldType::Float, true);
-    project.tracks[0].devices[0]
-        .target_mut()
+    project
+        .definition_of_mut(DeviceId(5))
         .unwrap()
         .parameters
         .push(ParameterDef {
@@ -129,6 +149,8 @@ fn a_parameter_with_several_arguments_names_each_after_parameter_and_argument() 
             path: relative("/position"),
             fields: vec![x, y],
             send_mode: SendMode::EveryFrame,
+            description: String::new(),
+            source: None,
         });
     let label = |field: &str| {
         describe_control(&project, &self::field("position", field))
@@ -228,10 +250,9 @@ fn transport_controls_describe_their_current_values() {
 /// The project with a Hit event on track 1 (device 5) holding one argument of each kind.
 fn project_with_hit_event() -> Project {
     let mut project = project();
-    let float = |key: &str, control: Control, range: Option<[f64; 2]>, value: f64| FieldDef {
+    let float = |key: &str, control: Control, range: Option<[f64; 2]>| FieldDef {
         control,
         range,
-        value: Some(value),
         ..FieldDef::new(FieldKey(key.into()), FieldType::Float, false)
     };
     let mut pick = FieldDef::new(FieldKey("pick".into()), FieldType::String, false);
@@ -244,23 +265,16 @@ fn project_with_hit_event() -> Project {
         })
         .collect();
     pick.default = OscArgument::String("One".into());
-    pick.seed_current();
-    pick.value = Some(2.0);
     let mut text = FieldDef::new(FieldKey("words".into()), FieldType::String, false);
     text.control = Control::Text;
-    text.seed_current();
     let mut flag = FieldDef::new(FieldKey("flag".into()), FieldType::Bool, false);
     flag.control = Control::Toggle;
-    flag.seed_current();
-    flag.value = Some(1.0);
     let mut count = FieldDef::new(FieldKey("count".into()), FieldType::Int, false);
     count.control = Control::NumberBox;
-    count.seed_current();
-    count.value = Some(3.0);
-    let mut named = float("ranged", Control::Slider, Some([0.0, 10.0]), 4.0);
+    let mut named = float("ranged", Control::Slider, Some([0.0, 10.0]));
     named.name = "Velocity".into();
-    project.tracks[0].devices[0]
-        .target_mut()
+    project
+        .definition_of_mut(DeviceId(5))
         .unwrap()
         .events
         .push(EventDef {
@@ -269,13 +283,28 @@ fn project_with_hit_event() -> Project {
             path: relative("/hit"),
             fields: vec![
                 named,
-                float("free", Control::NumberBox, None, 0.5),
+                float("free", Control::NumberBox, None),
                 count,
                 flag,
                 pick,
                 text,
             ],
+            description: String::new(),
+            source: None,
+            trigger_encoding: Default::default(),
         });
+    project.seed_values();
+    let hit = EntryKey("hit".into());
+    let values = &mut project.tracks[0].devices[0].target_mut().unwrap().values;
+    for (field, value) in [
+        ("ranged", 4.0),
+        ("free", 0.5),
+        ("count", 3.0),
+        ("flag", 1.0),
+        ("pick", 2.0),
+    ] {
+        values.set_number(&hit, &FieldKey(field.into()), value);
+    }
     project
 }
 
@@ -369,7 +398,7 @@ fn an_event_argument_stops_describing_when_its_event_argument_or_track_goes() {
     }
     let flag = event_argument("flag");
     assert!(describe_value(&project, &flag).is_some());
-    let events = &mut project.tracks[0].devices[0].target_mut().unwrap().events;
+    let events = &mut project.definition_of_mut(DeviceId(5)).unwrap().events;
     events
         .last_mut()
         .unwrap()
@@ -408,8 +437,8 @@ fn an_event_argument_follows_the_stored_value_and_validates_as_a_mapping_target(
     };
     project.mappings.push(bang);
     project.validate_mappings().unwrap();
-    let events = &mut project.tracks[0].devices[0].target_mut().unwrap().events;
-    events.last_mut().unwrap().fields[0].value = Some(9.0);
+    let values = &mut project.tracks[0].devices[0].target_mut().unwrap().values;
+    values.set_number(&EntryKey("hit".into()), &FieldKey("ranged".into()), 9.0);
     assert_eq!(
         describe_value(&project, &event_argument("ranged"))
             .unwrap()
@@ -463,6 +492,8 @@ fn a_clip_slot_follows_its_scene_when_a_scene_is_inserted() {
             id: SceneId(12),
             name: String::new(),
             follow_actions: SceneFollowActions::default(),
+            tempo: None,
+            time_signature: None,
         },
     );
     project.tracks[1].slots.insert(0, Slot::default());
@@ -500,7 +531,7 @@ fn every_kind_of_control_round_trips_through_its_canonical_address() {
 #[test]
 fn label_free_facts_match_display_descriptors_for_each_control_kind() {
     let mut project = project_with_hit_event();
-    let target = project.tracks[0].devices[0].target_mut().unwrap();
+    let target = project.definition_of_mut(DeviceId(5)).unwrap();
     for (key, value_type, control) in [
         ("integer", FieldType::Int, Control::NumberBox),
         ("boolean", FieldType::Bool, Control::Toggle),
@@ -508,10 +539,10 @@ fn label_free_facts_match_display_descriptors_for_each_control_kind() {
     ] {
         target.parameters[0].fields.push(FieldDef {
             control,
-            value: Some(0.0),
             ..FieldDef::new(FieldKey(key.into()), value_type, true)
         });
     }
+    project.seed_values();
     let mut controls = vec![
         field("cutoff", "f1"),
         field("mode", "f1"),

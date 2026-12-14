@@ -4,9 +4,9 @@ use std::time::Duration;
 use qtable_engine::edit::{Carried, ProjectEdit};
 use qtable_engine::engine::{Command, Engine};
 use qtable_engine::model::{
-    BeatTime, ClipFollowActions, DeviceId, FollowAction, FollowActions, FollowMultiplier,
-    GlobalQuantisation, LaunchQuantisation, OscAddress, OscArgument, QuantisationValue,
-    SceneFollowActions, SceneId, Track, TrackId,
+    BeatTime, ClipFollowActions, Definitions, DeviceId, FollowAction, FollowActions,
+    FollowMultiplier, GlobalQuantisation, LaunchQuantisation, OscAddress, OscArgument,
+    QuantisationValue, SceneFollowActions, SceneId, Track, TrackId,
 };
 use qtable_test_support::TestReceiver;
 use rosc::OscType;
@@ -15,15 +15,22 @@ use rosc::OscType;
 /// clip: the engine adopts it into the track's Target.
 fn hit(track: TrackId, slot: usize, path: OscAddress, arguments: Vec<OscArgument>) -> ProjectEdit {
     let mut source = Track::new(TrackId(999), "source", 0);
-    let event = source.hit(BeatTime::ZERO, path, arguments, || DeviceId(999));
-    let (_, definition) = source.event_def(&event.definition).unwrap();
+    let definitions = &mut Definitions::default();
+    let event = source.hit(definitions, BeatTime::ZERO, path, arguments, || {
+        DeviceId(999)
+    });
+    let (_, definition) = source
+        .event_def(definitions, event.definition.event().unwrap())
+        .unwrap();
     ProjectEdit::AddEvent {
         track,
         slot,
-        carried: Some(Carried::Event {
-            from: event.definition.clone(),
+        carried: Some(Box::new(Carried::Event {
+            from: event.definition.event().unwrap().clone(),
             definition: definition.clone(),
-        }),
+            values: Default::default(),
+            source: None,
+        })),
         event,
     }
 }

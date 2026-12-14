@@ -13,6 +13,7 @@ pub(crate) fn view(app: &App) -> Element<'_, Message> {
         &app.snapshot,
         grid::ViewState {
             selected: app.selection.clip,
+            selected_clips: app.selection.selected_clips(),
             ghost: app.selection.ghost_clip,
             owner: app.selection.owner,
             cell: app.selection.cell,
@@ -59,6 +60,7 @@ pub(crate) fn view(app: &App) -> Element<'_, Message> {
             crate::map_mode::keys::captures(app, key, modified_key, modifiers, pressed)
         },
         Message::MappedKey,
+        app.header_gestures.pointer.clone(),
     )
 }
 
@@ -76,6 +78,7 @@ pub(crate) fn detail_view(app: &App) -> Element<'_, Message> {
         inspector_panel::Tab::Scene => inspector::scene_view(
             app.project(),
             app.selection.scene,
+            app.snapshot.scene_follow,
             &app.drafts.values,
             &app.drafts.errors,
             &app.detail_layout,

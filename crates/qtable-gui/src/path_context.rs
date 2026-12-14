@@ -39,10 +39,10 @@ pub(crate) fn inherited(
     if let PathLevel::Device(id) = level {
         let device = own.device(id)?;
         // Only a Target holds a path of its own.
-        if let Some(target) = device.target() {
+        if let Some(target) = device.target_view(&project.definitions) {
             segments.push(Segment::new(
                 "Target",
-                target.path.as_str(),
+                target.path().as_str(),
                 Ownership::Inherited,
             ));
         }
@@ -103,7 +103,8 @@ mod tests {
         let mut track = Track::new(TrackId(1), "Kick", 0).with_path("/kick");
         track.group = Some(group.id);
         track.route = Route::Group;
-        let mut device = qtable_engine::model::NewDevice::Target.build(DeviceId(1));
+        let mut device =
+            qtable_engine::model::NewDevice::Target.build(DeviceId(1), &mut project.definitions);
         let target = device.target_mut().unwrap();
         target.path = qtable_engine::model::Path::new("/mypath").unwrap();
         track.devices.push(device);

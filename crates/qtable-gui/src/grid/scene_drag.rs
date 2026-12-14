@@ -10,6 +10,7 @@ pub(super) struct SceneDrag<'a> {
     pub selected: &'a [SceneId],
     pub revision: u64,
     pub viewport: crate::control::viewport::Viewport,
+    pub pointer: crate::control::pointer::Pointer,
 }
 
 pub(super) struct State {
@@ -33,6 +34,8 @@ impl Default for State {
 }
 struct Drag {
     scene: SceneId,
+    /// The press in window coordinates. Only pointer motion away from it starts the drag:
+    /// scrolling under a still pointer moves `cursor` through the content, never the gesture.
     origin: Point,
     cursor: Point,
     started: bool,
@@ -57,8 +60,10 @@ impl Drag {
     }
     fn refresh(&mut self, at: Point, bounds: Rectangle, visible: Rectangle) {
         self.cursor = Point::new(at.x - bounds.x, at.y - bounds.y);
-        self.started |= crate::selection::header_dragging(self.origin, self.cursor);
         self.inside = visible.contains(at);
+    }
+    fn moved(&mut self, window: Point) {
+        self.started |= crate::selection::header_dragging(self.origin, window);
     }
 }
 
@@ -187,7 +192,7 @@ impl Program<Action> for SceneDrag<'_> {
                 state.edge = Default::default();
                 state.drag = (!modified).then_some(Drag::new(
                     scene,
-                    at,
+                    self.pointer.at(cursor)?,
                     self.revision,
                     deferred,
                     double_click,
@@ -203,7 +208,7 @@ impl Program<Action> for SceneDrag<'_> {
                     .and_capture()
                 })
             }
-            canvas::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+            canvas::Event::Mouse(mouse::Event::CursorMoved { position }) => {
                 let drag = state.drag.as_mut()?;
                 let Some(at) = cursor.land().position() else {
                     state.drag = None;
@@ -211,6 +216,7 @@ impl Program<Action> for SceneDrag<'_> {
                     return Some(redraw());
                 };
                 drag.refresh(at, bounds, visible);
+                drag.moved(*position);
                 if !drag.inside {
                     state.edge = Default::default();
                 }
@@ -243,6 +249,11 @@ impl Program<Action> for SceneDrag<'_> {
                     return Some(canvas::Action::request_redraw());
                 };
                 drag.refresh(at, bounds, visible);
+                if sample.is_some() {
+                    // The startup hook's synthetic pointer moves in content coordinates.
+                    let cursor = drag.cursor;
+                    drag.moved(cursor);
+                }
                 if !drag.started || !drag.inside {
                     state.edge = Default::default();
                     return None;
@@ -293,6 +304,9 @@ impl Program<Action> for SceneDrag<'_> {
                     return Some(redraw());
                 };
                 drag.refresh(at, bounds, visible);
+                if let Some(window) = self.pointer.at(cursor) {
+                    drag.moved(window);
+                }
                 if !drag.inside {
                     return Some(redraw());
                 }
@@ -346,6 +360,8 @@ mod tests {
                 id: SceneId(id),
                 name: format!("Scene {id}"),
                 follow_actions: Default::default(),
+                tempo: None,
+                time_signature: None,
             })
             .collect()
     }
@@ -378,6 +394,7 @@ mod tests {
                 selected: selection,
                 revision: 1,
                 viewport: Default::default(),
+                pointer: Default::default(),
             };
             let mut state = State::default();
             for double_click in [false, true] {
@@ -420,6 +437,7 @@ mod tests {
             selected: &selected,
             revision: 1,
             viewport: Default::default(),
+            pointer: Default::default(),
         };
         let mut state = State::default();
         let press = canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
@@ -457,6 +475,7 @@ mod tests {
             selected: &[],
             revision: 1,
             viewport: Default::default(),
+            pointer: Default::default(),
         };
         let mut state = State::default();
         let press = canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));

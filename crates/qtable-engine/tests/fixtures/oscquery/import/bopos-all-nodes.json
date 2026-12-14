@@ -1,0 +1,283 @@
+{
+ "tree": {
+  "FULL_PATH": "/all",
+  "DESCRIPTION": "bopOS /all: one command to every Seat. 15 methods in four nodes, as read from the live tree on 2026-12-09",
+  "CONTENTS": {
+   "trig": {
+    "FULL_PATH": "/all/trig",
+    "DESCRIPTION": "Controls under trig",
+    "CONTENTS": {
+     "play": {
+      "FULL_PATH": "/all/trig/play",
+      "TYPE": "sfffi",
+      "ACCESS": 2,
+      "ARGUMENT_NAMES": [
+       "folder",
+       "density",
+       "gain",
+       "fade",
+       "play2end"
+      ],
+      "DESCRIPTION": "start playing a sound, on every Seat",
+      "RANGE": [
+       null,
+       {
+        "MIN": 0,
+        "MAX": 1
+       },
+       {
+        "MIN": 0,
+        "MAX": 1
+       },
+       {
+        "MIN": 0,
+        "MAX": 1
+       },
+       {
+        "MIN": 0,
+        "MAX": 1
+       }
+      ]
+     },
+     "stop": {
+      "FULL_PATH": "/all/trig/stop",
+      "TYPE": "",
+      "ACCESS": 2,
+      "ARGUMENT_NAMES": [],
+      "DESCRIPTION": "trig/stop, on every Seat. No arguments."
+     },
+     "gain": {
+      "FULL_PATH": "/all/trig/gain",
+      "TYPE": "f",
+      "ACCESS": 3,
+      "VALUE": [
+       1.0
+      ],
+      "RANGE": [
+       {
+        "MIN": 0,
+        "MAX": 1
+       }
+      ],
+      "ARGUMENT_NAMES": [
+       "value"
+      ],
+      "DESCRIPTION": ""
+     }
+    }
+   },
+   "tilt": {
+    "FULL_PATH": "/all/tilt",
+    "DESCRIPTION": "Controls under tilt",
+    "CONTENTS": {
+     "start": {
+      "FULL_PATH": "/all/tilt/start",
+      "TYPE": "s",
+      "ACCESS": 2,
+      "ARGUMENT_NAMES": [
+       "folder"
+      ],
+      "DESCRIPTION": "start the tilt sound",
+      "RANGE": [
+       null
+      ]
+     },
+     "stop": {
+      "FULL_PATH": "/all/tilt/stop",
+      "TYPE": "",
+      "ACCESS": 2,
+      "ARGUMENT_NAMES": [],
+      "DESCRIPTION": "tilt/stop, on every Seat. No arguments."
+     },
+     "gain": {
+      "FULL_PATH": "/all/tilt/gain",
+      "TYPE": "f",
+      "ACCESS": 3,
+      "VALUE": [
+       0.37
+      ],
+      "RANGE": [
+       {
+        "MIN": 0,
+        "MAX": 1
+       }
+      ],
+      "ARGUMENT_NAMES": [
+       "value"
+      ],
+      "DESCRIPTION": ""
+     },
+     "slope": {
+      "FULL_PATH": "/all/tilt/slope",
+      "TYPE": "f",
+      "ACCESS": 3,
+      "VALUE": [
+       0.19
+      ],
+      "RANGE": [
+       {
+        "MIN": 0,
+        "MAX": 1
+       }
+      ],
+      "ARGUMENT_NAMES": [
+       "value"
+      ],
+      "DESCRIPTION": ""
+     },
+     "angle": {
+      "FULL_PATH": "/all/tilt/angle",
+      "TYPE": "f",
+      "ACCESS": 3,
+      "VALUE": [
+       0.55
+      ],
+      "RANGE": [
+       {
+        "MIN": 0,
+        "MAX": 1
+       }
+      ],
+      "ARGUMENT_NAMES": [
+       "value"
+      ],
+      "DESCRIPTION": ""
+     }
+    }
+   },
+   "bg": {
+    "FULL_PATH": "/all/bg",
+    "DESCRIPTION": "Controls under bg",
+    "CONTENTS": {
+     "start": {
+      "FULL_PATH": "/all/bg/start",
+      "TYPE": "s",
+      "ACCESS": 2,
+      "ARGUMENT_NAMES": [
+       "folder"
+      ],
+      "DESCRIPTION": "start the bg sound",
+      "RANGE": [
+       null
+      ]
+     },
+     "stop": {
+      "FULL_PATH": "/all/bg/stop",
+      "TYPE": "",
+      "ACCESS": 2,
+      "ARGUMENT_NAMES": [],
+      "DESCRIPTION": "bg/stop, on every Seat. No arguments."
+     },
+     "gain": {
+      "FULL_PATH": "/all/bg/gain",
+      "TYPE": "f",
+      "ACCESS": 3,
+      "VALUE": [
+       1.0
+      ],
+      "RANGE": [
+       {
+        "MIN": 0,
+        "MAX": 1
+       }
+      ],
+      "ARGUMENT_NAMES": [
+       "value"
+      ],
+      "DESCRIPTION": ""
+     }
+    }
+   },
+   "point": {
+    "FULL_PATH": "/all/point",
+    "DESCRIPTION": "Controls under point",
+    "CONTENTS": {
+     "start": {
+      "FULL_PATH": "/all/point/start",
+      "TYPE": "is",
+      "ACCESS": 2,
+      "ARGUMENT_NAMES": [
+       "n",
+       "file"
+      ],
+      "DESCRIPTION": "start a point sound",
+      "RANGE": [
+       {
+        "MIN": 0,
+        "MAX": 127
+       },
+       null
+      ]
+     },
+     "stop": {
+      "FULL_PATH": "/all/point/stop",
+      "TYPE": "",
+      "ACCESS": 2,
+      "ARGUMENT_NAMES": [],
+      "DESCRIPTION": "point/stop, on every Seat. No arguments."
+     },
+     "gain0": {
+      "FULL_PATH": "/all/point/gain0",
+      "TYPE": "f",
+      "ACCESS": 3,
+      "VALUE": [
+       1.0
+      ],
+      "RANGE": [
+       {
+        "MIN": 0,
+        "MAX": 1
+       }
+      ],
+      "ARGUMENT_NAMES": [
+       "value"
+      ],
+      "DESCRIPTION": ""
+     },
+     "gain1": {
+      "FULL_PATH": "/all/point/gain1",
+      "TYPE": "f",
+      "ACCESS": 3,
+      "VALUE": [
+       1.0
+      ],
+      "RANGE": [
+       {
+        "MIN": 0,
+        "MAX": 1
+       }
+      ],
+      "ARGUMENT_NAMES": [
+       "value"
+      ],
+      "DESCRIPTION": ""
+     }
+    }
+   }
+  }
+ },
+ "host_info": {
+  "NAME": "bopOS",
+  "OSC_PORT": 5552,
+  "OSC_TRANSPORT": "UDP",
+  "EXTENSIONS": {
+   "ACCESS": true,
+   "VALUE": true,
+   "RANGE": true,
+   "DESCRIPTION": true,
+   "OVERLOADS": true,
+   "ARGUMENT_NAMES": true,
+   "TAGS": false,
+   "EXTENDED_TYPE": false,
+   "UNIT": false,
+   "CRITICAL": false,
+   "CLIPMODE": false,
+   "HTML": false,
+   "LISTEN": false,
+   "PATH_CHANGED": false,
+   "PATH_RENAMED": false,
+   "PATH_REMOVED": false,
+   "PATH_ADDED": false
+  }
+ }
+}

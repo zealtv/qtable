@@ -25,8 +25,11 @@ fn large_grid_view_construction_budget() {
             id: SceneId(i + 1),
             name: format!("Scene {}", i + 1),
             follow_actions: Default::default(),
+            tempo: None,
+            time_signature: None,
         })
         .collect();
+    let mut definitions = qtable_engine::model::Definitions::default();
     let tracks = (0..64)
         .map(|ti| {
             let mut track = Track::new(TrackId(ti + 1), format!("Track {}", ti + 1), 128);
@@ -34,7 +37,7 @@ fn large_grid_view_construction_budget() {
             let events: Vec<_> = (0..16)
                 .map(|i| {
                     let cue = OscAddress::Relative("/cue".into());
-                    track.hit(BeatTime(i * 240), cue, vec![], || device)
+                    track.hit(&mut definitions, BeatTime(i * 240), cue, vec![], || device)
                 })
                 .collect();
             for (si, slot) in track.slots.iter_mut().enumerate() {
@@ -54,6 +57,7 @@ fn large_grid_view_construction_budget() {
     let project = Project {
         scenes,
         tracks,
+        definitions,
         ..Project::default()
     };
     let cache = LayoutCache::default();
@@ -67,6 +71,7 @@ fn large_grid_view_construction_budget() {
                 cell: None,
                 ghost: None,
                 selected: None,
+                selected_clips: Vec::new(),
                 selected_scene: None,
                 selected_scenes: &[],
                 selected_tracks: &[],
@@ -208,6 +213,8 @@ fn master_program_maps_canvas_clicks_to_scene_ids_and_rejects_blank_space() {
         id: SceneId(42),
         name: "Scene".into(),
         follow_actions: Default::default(),
+        tempo: None,
+        time_signature: None,
     }];
     let main_track = qtable_engine::model::Track::new_main(qtable_engine::model::TrackId(0));
     let bounds = Rectangle::new(Point::new(250.0, 100.0), iced::Size::new(MASTER_W, 160.0));
@@ -215,6 +222,7 @@ fn master_program_maps_canvas_clicks_to_scene_ids_and_rejects_blank_space() {
     {
         let master = Master {
             header_h: crate::grid::HEADER_H,
+            shown: Default::default(),
             status_row: false,
             main: &main_track,
             clip: None,
@@ -225,6 +233,7 @@ fn master_program_maps_canvas_clicks_to_scene_ids_and_rejects_blank_space() {
             cell: None,
             last_triggered_scene: None,
             queued_follow_scene: None,
+            scene_follow: None,
             follow_enabled: true,
             blink_on: false,
             revision: 0,
@@ -474,4 +483,20 @@ fn group_slot_launches_whole_group_and_empty_controls_follow_member_flags() {
             Some(0)
         ))
     );
+}
+
+#[test]
+fn a_scene_cell_shows_the_tempo_and_signature_it_sets() {
+    use super::draw::scene_meter;
+    use qtable_engine::model::{Scene, SceneId, Tempo, TimeSignature};
+    let mut scene = Scene::new(SceneId(1), "B");
+    assert_eq!(scene_meter(&scene), None);
+    scene.tempo = Some(Tempo::new(90.0).unwrap());
+    assert_eq!(scene_meter(&scene).as_deref(), Some("90"));
+    scene.time_signature = Some(TimeSignature::new(7, 8).unwrap());
+    assert_eq!(scene_meter(&scene).as_deref(), Some("90 7/8"));
+    scene.tempo = Some(Tempo::new(128.25).unwrap());
+    assert_eq!(scene_meter(&scene).as_deref(), Some("128.25 7/8"));
+    scene.tempo = None;
+    assert_eq!(scene_meter(&scene).as_deref(), Some("7/8"));
 }

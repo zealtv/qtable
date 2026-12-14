@@ -17,6 +17,8 @@ fn wheel_over_tracks_outputs_and_main_scrolls_the_same_rows_without_a_main_rail(
                     id: SceneId(id),
                     name: format!("Scene {id}"),
                     follow_actions: Default::default(),
+                    tempo: None,
+                    time_signature: None,
                 })
                 .collect(),
             tracks: vec![Track::new(TrackId(1), "Track", 16)],

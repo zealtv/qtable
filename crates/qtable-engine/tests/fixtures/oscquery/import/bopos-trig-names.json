@@ -1,0 +1,187 @@
+{
+  "tree": {
+    "FULL_PATH": "/all/trig",
+    "DESCRIPTION": "Controls under trig",
+    "CONTENTS": {
+      "play": {
+        "FULL_PATH": "/all/trig/play",
+        "TYPE": "sfffi",
+        "ACCESS": 2,
+        "RANGE": [
+          null,
+          {
+            "MIN": 0,
+            "MAX": 1
+          },
+          {
+            "MIN": 0,
+            "MAX": 1
+          },
+          {
+            "MIN": 0,
+            "MAX": 1
+          },
+          {
+            "MIN": 0,
+            "MAX": 1
+          }
+        ],
+        "ARGUMENT_NAMES": [
+          "folder",
+          "density",
+          "gain",
+          "fade",
+          "play2end"
+        ],
+        "DESCRIPTION": "start playing a tilt sound, on every Seat. Fields: folder (text); density (float 0 to 1); gain (float 0 to 1); fade (float 0 to 1); play2end (toggle: 0 off, 1 on). Numbers outside a declared range are clamped. Text is 1 to 255 printable ASCII characters with no spaces, or the message is rejected. The dashboard adds the time: the Seats fire it together, after the event lead (/bop/lead)."
+      },
+      "stop": {
+        "FULL_PATH": "/all/trig/stop",
+        "TYPE": "",
+        "ACCESS": 2,
+        "ARGUMENT_NAMES": [],
+        "DESCRIPTION": "trig/stop, on every Seat. No arguments. The dashboard adds the time: the Seats fire it together, after the event lead (/bop/lead)."
+      },
+      "gain": {
+        "FULL_PATH": "/all/trig/gain",
+        "TYPE": "f",
+        "ACCESS": 3,
+        "VALUE": [
+          1.0
+        ],
+        "RANGE": [
+          {
+            "MIN": 0,
+            "MAX": 1
+          }
+        ],
+        "ARGUMENT_NAMES": [
+          "value"
+        ],
+        "DESCRIPTION": "trig/gain, on every Seat (float 0 to 1). One value sets it. Each message replaces whatever was driving this parameter. Also accepted, typed by hand: durations as strings (250ms, 10s, 1.5m, 2h) in place of milliseconds; segment lists <a> <dur> <b> <dur> ...; loop before a fade; a trailing curve c:<n>; LFO options p:<0..1> and f.",
+        "OVERLOADS": [
+          {
+            "TYPE": "ff",
+            "ACCESS": 2,
+            "DESCRIPTION": "Fade to a value over a duration in milliseconds, from the current value",
+            "RANGE": [
+              {
+                "MIN": 0,
+                "MAX": 1
+              },
+              {
+                "MIN": 0
+              }
+            ],
+            "ARGUMENT_NAMES": [
+              "to",
+              "duration_ms"
+            ]
+          },
+          {
+            "TYPE": "fff",
+            "ACCESS": 2,
+            "DESCRIPTION": "Fade from the first value to the second over a duration in milliseconds",
+            "RANGE": [
+              {
+                "MIN": 0,
+                "MAX": 1
+              },
+              {
+                "MIN": 0,
+                "MAX": 1
+              },
+              {
+                "MIN": 0
+              }
+            ],
+            "ARGUMENT_NAMES": [
+              "from",
+              "to",
+              "duration_ms"
+            ]
+          },
+          {
+            "TYPE": "s",
+            "ACCESS": 2,
+            "DESCRIPTION": "Stop: freeze at the current output",
+            "RANGE": [
+              {
+                "VALS": [
+                  "stop"
+                ]
+              }
+            ],
+            "ARGUMENT_NAMES": [
+              "command"
+            ]
+          },
+          {
+            "TYPE": "ssfff",
+            "ACCESS": 2,
+            "DESCRIPTION": "LFO: shape, minimum, maximum, period in milliseconds (above 0)",
+            "RANGE": [
+              {
+                "VALS": [
+                  "lfo"
+                ]
+              },
+              {
+                "VALS": [
+                  "sine",
+                  "tri",
+                  "saw",
+                  "square",
+                  "sh",
+                  "drift"
+                ]
+              },
+              {
+                "MIN": 0,
+                "MAX": 1
+              },
+              {
+                "MIN": 0,
+                "MAX": 1
+              },
+              {
+                "MIN": 1
+              }
+            ],
+            "ARGUMENT_NAMES": [
+              "command",
+              "shape",
+              "min",
+              "max",
+              "period_ms"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "host_info": {
+    "NAME": "bopOS",
+    "OSC_PORT": 5552,
+    "OSC_TRANSPORT": "UDP",
+    "EXTENSIONS": {
+      "ACCESS": true,
+      "VALUE": true,
+      "RANGE": true,
+      "DESCRIPTION": true,
+      "OVERLOADS": true,
+      "ARGUMENT_NAMES": true,
+      "TAGS": false,
+      "EXTENDED_TYPE": false,
+      "UNIT": false,
+      "CRITICAL": false,
+      "CLIPMODE": false,
+      "HTML": false,
+      "LISTEN": false,
+      "PATH_CHANGED": false,
+      "PATH_RENAMED": false,
+      "PATH_REMOVED": false,
+      "PATH_ADDED": false
+    }
+  }
+}

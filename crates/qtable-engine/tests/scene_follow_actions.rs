@@ -18,6 +18,8 @@ fn three_scenes_advance_with_timed_udp() {
         id: SceneId(3),
         name: "three".into(),
         follow_actions: Default::default(),
+        tempo: None,
+        time_signature: None,
     });
     let mut third = project.tracks[0].slots[0].clone();
     third.clip.as_mut().unwrap().id = ClipId(3);

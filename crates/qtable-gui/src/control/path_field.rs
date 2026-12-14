@@ -119,9 +119,9 @@ pub(crate) fn shorten(full: &str, budget: f32, width: impl Fn(&str) -> f32) -> S
     "...".to_owned()
 }
 
-type Para = <Renderer as text::Renderer>::Paragraph;
+pub(super) type Para = <Renderer as text::Renderer>::Paragraph;
 
-fn paragraph(content: &str, size: Pixels, bounds: Size) -> Para {
+pub(super) fn paragraph(content: &str, size: Pixels, bounds: Size) -> Para {
     Para::with_text(text::Text {
         content,
         bounds,
@@ -170,27 +170,38 @@ impl PrefixText {
     }
 
     fn shown_spans(&self, budget: f32) -> Vec<(String, Ownership)> {
-        let full: String = self.segments.iter().map(|s| s.path.as_str()).collect();
-        let shown = shorten(&full, budget, |s| measure(s, self.size));
-        let omitted = if shown == full {
-            0
-        } else {
-            full.len() - (shown.len() - 3)
-        };
-        let mut spans = Vec::new();
-        if omitted > 0 {
-            spans.push(("...".to_owned(), Ownership::Inherited));
-        }
-        let mut offset = 0;
-        for segment in &self.segments {
-            let start = omitted.saturating_sub(offset).min(segment.path.len());
-            if start < segment.path.len() {
-                spans.push((segment.path[start..].to_owned(), segment.ownership));
-            }
-            offset += segment.path.len();
-        }
-        spans
+        shown_spans(&self.segments, budget, self.size)
     }
+}
+
+/// The segments as they fit `budget`, each in its ownership: whole leading segments give way to
+/// a dim `...` (`shorten`), so the nearest pieces stay readable. Shared by the path field's
+/// prefix and the path read-out.
+pub(crate) fn shown_spans(
+    segments: &[Segment],
+    budget: f32,
+    size: Pixels,
+) -> Vec<(String, Ownership)> {
+    let full: String = segments.iter().map(|s| s.path.as_str()).collect();
+    let shown = shorten(&full, budget, |s| measure(s, size));
+    let omitted = if shown == full {
+        0
+    } else {
+        full.len() - (shown.len() - 3)
+    };
+    let mut spans = Vec::new();
+    if omitted > 0 {
+        spans.push(("...".to_owned(), Ownership::Inherited));
+    }
+    let mut offset = 0;
+    for segment in segments {
+        let start = omitted.saturating_sub(offset).min(segment.path.len());
+        if start < segment.path.len() {
+            spans.push((segment.path[start..].to_owned(), segment.ownership));
+        }
+        offset += segment.path.len();
+    }
+    spans
 }
 
 impl<M> Widget<M, iced::Theme, Renderer> for PrefixText {

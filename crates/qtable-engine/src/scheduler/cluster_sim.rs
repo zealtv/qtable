@@ -2,7 +2,8 @@
 //! real `Planner`, real output stages (frames go whole, as built) and the worker's own `chain`.
 //! Hits are recorded, not sent. Costs are fixed, from the 2026-10-20 harness measurements on
 //! the maintainer's Mac (Bundle Off): a datagram ~18 µs, a plan ~50–120 µs.
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
 use std::net::UdpSocket;
 
 use super::commands::{Hold, Io, apply};
@@ -50,6 +51,63 @@ pub(super) const SPIN: Duration = Duration::from_micros(10);
 pub(super) const CLIP_DELAYS_MS: [f64; 4] = [0.137, 0.251, 0.373, 0.419];
 pub(super) const B_CLIP_DELAYS_MS: [f64; 4] = [0.2, 0.3, 0.4, 0.5];
 
+thread_local! {
+    /// The definitions of the Targets this module's track builders made on this thread, by id
+    /// (each the id of its device). Built tracks stand alone until a project holds them, so
+    /// `project` and `Sim::new` adopt the definitions their Targets use from here.
+    static BUILT: RefCell<BTreeMap<u64, DefinitionData>> =
+        const { RefCell::new(BTreeMap::new()) };
+}
+
+/// A Target numbered `id` on `track`, using `definition` (registered under the same id).
+fn add_target(track: &mut Track, id: u64, mut definition: DefinitionData) {
+    definition.id = DefinitionId(id);
+    BUILT.with(|built| built.borrow_mut().insert(id, definition));
+    let device = Device::new(
+        DeviceId(id),
+        DeviceKind::Target(TargetDevice::new(DefinitionId(id))),
+    );
+    let index = track.insert_index(DeviceCategory::Target, None);
+    track.devices.insert(index, device);
+}
+
+/// Edit the definition a built Target uses, before a project adopts it.
+pub(super) fn edit_built(id: u64, edit: impl FnOnce(&mut DefinitionData)) {
+    BUILT.with(|built| edit(built.borrow_mut().get_mut(&id).expect("a built Target")));
+}
+
+/// Give `project` the definitions its built Targets use and it lacks, then seed their values.
+pub(super) fn adopt_built(project: &mut Project) {
+    let missing: Vec<DefinitionData> = BUILT.with(|built| {
+        let built = built.borrow();
+        project
+            .tracks
+            .iter()
+            .chain(&project.outputs)
+            .chain([&project.main])
+            .flat_map(|track| &track.devices)
+            .filter_map(Device::definition_id)
+            .filter(|id| project.definitions.get(*id).is_none())
+            .map(|id| id.0)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .filter_map(|id| built.get(&id).cloned())
+            .collect()
+    });
+    if missing.is_empty() {
+        return;
+    }
+    let mut all: Vec<DefinitionData> = project
+        .definitions
+        .iter()
+        .map(|d| DefinitionData::clone(d))
+        .chain(missing)
+        .collect();
+    all.sort_by_key(|d| d.id.0);
+    project.definitions = Definitions::kept(all);
+    project.seed_values();
+}
+
 /// A clip track on `output`, delayed `delay_ms`, with a looping clip `length` ticks long and a
 /// hit at each of `positions`.
 pub(super) fn clip_track(
@@ -62,16 +120,35 @@ pub(super) fn clip_track(
     let mut track = Track::new(TrackId(id), "clips", 1);
     track.route = Route::single(output);
     track.delay_ms = delay_ms;
-    let definition = track.ensure_event(OscAddress::Relative(format!("/clip/t{id}")), &[], || {
-        DeviceId(id)
-    });
+    let key = EntryKey(format!("t{id}"));
+    add_target(
+        &mut track,
+        id,
+        DefinitionData {
+            events: vec![EventDef {
+                key: key.clone(),
+                name: String::new(),
+                path: OscAddress::Relative(format!("/clip/t{id}")),
+                fields: vec![],
+                description: String::new(),
+                source: None,
+                trigger_encoding: Default::default(),
+            }],
+            ..DefinitionData::new(DefinitionId(id), "Target")
+        },
+    );
+    let definition = EventRef {
+        device: DeviceId(id),
+        key,
+    };
     let mut clip = Clip::new(ClipId(id), "hits", BeatTime(length), LIVE_CLIP_PALETTE[0]).unwrap();
     clip.events = positions
         .iter()
         .map(|&position| Event {
             position: BeatTime(position),
-            definition: definition.clone(),
+            definition: definition.clone().into(),
             arguments: vec![],
+            variables: Default::default(),
         })
         .collect();
     track.slots[0].clip = Some(clip);
@@ -93,8 +170,7 @@ pub(super) fn ramp_track(length: u64) -> Track {
 pub(super) fn ramp_track_on(output: TrackId, id: u64, length: u64) -> Track {
     let mut track = Track::new(TrackId(id), "envelopes", 1);
     track.route = Route::single(output);
-    let device = track.first_target_mut_or_insert(|| DeviceId(id));
-    let target = device.target_mut().unwrap();
+    let mut target = DefinitionData::new(DefinitionId(id), "Target");
     let mut clip = Clip::new(
         ClipId(id),
         "automation",
@@ -114,6 +190,8 @@ pub(super) fn ramp_track_on(output: TrackId, id: u64, length: u64) -> Track {
                 true,
             )],
             send_mode: SendMode::Continuous,
+            description: String::new(),
+            source: None,
         });
         clip.lanes.push(Lane::Envelope(AutomationEnvelope {
             region: None,
@@ -136,6 +214,7 @@ pub(super) fn ramp_track_on(output: TrackId, id: u64, length: u64) -> Track {
             ],
         }));
     }
+    add_target(&mut track, id, target);
     track.slots[0].clip = Some(clip);
     track
 }
@@ -155,12 +234,14 @@ pub(super) fn every_frame_levels() -> impl Iterator<Item = Track> {
 
 /// A project of `outputs` at 60 Hz, Bundle Off, holding `tracks`, with one scene.
 pub(super) fn project(bpm: f64, outputs: &[TrackId], tracks: Vec<Track>) -> Project {
-    Project {
+    let mut project = Project {
         tempo: Tempo::new(bpm).unwrap(),
         scenes: vec![Scene {
             id: SceneId(1),
             name: "scene".into(),
             follow_actions: SceneFollowActions::default(),
+            tempo: None,
+            time_signature: None,
         }],
         outputs: outputs
             .iter()
@@ -172,7 +253,9 @@ pub(super) fn project(bpm: f64, outputs: &[TrackId], tracks: Vec<Track>) -> Proj
             .collect(),
         tracks,
         ..Project::default()
-    }
+    };
+    adopt_built(&mut project);
+    project
 }
 
 /// The harness's arms (envelope jumps and override, harness, 2026-10-20) at `bpm`.
@@ -320,6 +403,7 @@ impl Sim {
     /// transport's start (and so before every even sixteenth at 120 BPM). Stopped, at 50 ms before
     /// the start.
     pub(super) fn new(mut project: Project, lookahead: Duration, lead: Duration) -> Self {
+        adopt_built(&mut project);
         let mut receivers = Vec::new();
         for output in &mut project.outputs {
             let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -587,7 +671,7 @@ impl Sim {
             let index = self.backlogs.index(&self.pending, self.now).unwrap_or(0);
             let event = self.pending.remove(index).unwrap();
             match &event.action {
-                PlannedAction::Send { packet, output } => {
+                PlannedAction::Send { packet, output, .. } => {
                     self.backlogs.served(*output);
                     if packet.is_some() {
                         self.sent.push(Sent {
@@ -702,7 +786,7 @@ impl Sim {
         match index.and_then(|index| self.pending.remove(index)) {
             Some(event) => {
                 match &event.action {
-                    PlannedAction::Send { packet, output } => {
+                    PlannedAction::Send { packet, output, .. } => {
                         self.backlogs.served(*output);
                         if packet.is_some() {
                             self.sent.push(Sent {

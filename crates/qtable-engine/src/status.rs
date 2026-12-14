@@ -90,6 +90,7 @@ impl StatusLog {
             | SchedulerEvent::FrameSent { .. } => {}
             #[cfg(feature = "dev-hooks")]
             SchedulerEvent::CommandApplied { .. }
+            | SchedulerEvent::ProjectApplied { .. }
             | SchedulerEvent::Marks(_)
             | SchedulerEvent::StreamTickSent { .. } => {}
         }

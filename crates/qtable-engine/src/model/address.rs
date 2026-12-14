@@ -1,5 +1,5 @@
 //! Pure OSC composition shared by playback and previews.
-use super::{Ancestor, DeviceId, OscAddress, Project, Track, TrackId};
+use super::{Ancestor, DefinitionId, DeviceId, EntryKey, OscAddress, Project, Track, TrackId};
 
 /// Trim boundary slashes only; preserve interior slashes and root suffixes.
 /// Absolute addresses bypass the path verbatim.
@@ -66,7 +66,9 @@ impl Project {
             .chain(under)
             .fold(String::new(), |all, path| all + path.as_str());
         match level {
-            PathLevel::Device(id) => Some(namespace + own.device(id)?.target()?.path.as_str()),
+            PathLevel::Device(id) => {
+                Some(namespace + own.target_view(&self.definitions, id)?.path().as_str())
+            }
             _ => Some(namespace),
         }
     }
@@ -93,5 +95,56 @@ impl Project {
             return Some(address.clone());
         }
         Some(resolve_address(&namespace, address))
+    }
+}
+
+/// One address an entry of a definition resolves to for one Target that uses it, at one of its
+/// recipients: what a receiver sees. `Project::entry_addresses` lists them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EntryAddress {
+    pub track: TrackId,
+    pub device: DeviceId,
+    /// The destination (an Output track, or Main) the address is resolved for.
+    pub recipient: TrackId,
+    pub entry: EntryKey,
+    pub address: String,
+}
+
+impl Project {
+    /// Every address the entries of `definition` resolve to, for each Target that uses it and
+    /// each destination its track's paths resolve at (`path_destinations`, active or not),
+    /// events first. The composition is the one playback uses: the Target's own piece
+    /// (`TargetView::piece`), then `resolve_event_address`. An edit that must leave what
+    /// receivers see unchanged lists these before and after.
+    pub fn entry_addresses(&self, definition: DefinitionId) -> Vec<EntryAddress> {
+        let mut all = Vec::new();
+        for (track, device) in self.users_of(definition) {
+            let Some(view) = self.target_view(device) else {
+                continue;
+            };
+            let entries = view
+                .events()
+                .iter()
+                .map(|e| (&e.key, &e.path))
+                .chain(view.parameters().iter().map(|p| (&p.key, &p.path)))
+                .collect::<Vec<_>>();
+            for destination in self.path_destinations(track) {
+                for (key, path) in &entries {
+                    let Some(address) =
+                        self.resolve_event_address(track, destination.id, &view.piece(path))
+                    else {
+                        continue;
+                    };
+                    all.push(EntryAddress {
+                        track,
+                        device,
+                        recipient: destination.id,
+                        entry: (*key).clone(),
+                        address,
+                    });
+                }
+            }
+        }
+        all
     }
 }

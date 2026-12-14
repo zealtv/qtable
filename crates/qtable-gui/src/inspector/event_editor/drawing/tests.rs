@@ -38,7 +38,11 @@ fn send(app: &mut App, draw: Draw) {
     );
 }
 fn lane(app: &App, key: ClipKey) -> EventRef {
-    clip_owned(app, key).unwrap().events[0].definition.clone()
+    clip_owned(app, key).unwrap().events[0]
+        .definition
+        .event()
+        .unwrap()
+        .clone()
 }
 fn positions(app: &App, key: ClipKey) -> Vec<u64> {
     clip_owned(app, key)
@@ -52,7 +56,7 @@ fn hits(app: &App, key: ClipKey, span: Range<u64>, at: &[u64]) -> Draw {
     Draw::Hits {
         key,
         revision: app.project_revision(),
-        lane: lane(app, key),
+        lane: lane(app, key).into(),
         span: BeatTime(span.start)..BeatTime(span.end),
         positions: at.iter().map(|&t| BeatTime(t)).collect(),
     }

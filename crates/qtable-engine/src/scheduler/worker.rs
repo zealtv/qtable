@@ -14,9 +14,14 @@ pub enum SchedulerCommand {
     Play,
     Stop,
     SetTempo(Tempo),
+    SetTimeSignature(crate::model::TimeSignature),
     SetGlobalQuantisation(GlobalQuantisation),
     SetFollowActionsEnabled(bool),
+    /// Raw snapshots are checked on the scheduler thread.
     UpdateProject(Project),
+    /// Already checked by the engine, with its send controls built on the engine's thread; the
+    /// opaque payload prevents bypass by clients.
+    UpdateValidatedProject(parameter_controls::PreparedProject),
     /// Engine-validated snapshot differing only in the named stored values. Structural,
     /// routing, definition and output-setting edits must use UpdateProject instead.
     UpdateParameters(crate::ingress::ValueEdit),
@@ -99,6 +104,13 @@ pub enum SchedulerEvent {
     CommandApplied {
         arrived: Instant,
         applied: Instant,
+    },
+    /// Measurements only: one structural command, from handler entry through completion.
+    #[cfg(feature = "dev-hooks")]
+    ProjectApplied {
+        started: Instant,
+        completed: Instant,
+        cpu: Option<Duration>,
     },
     /// Measurements only (`dev-hooks` feature, with packet diagnostics): one generator tick sent on
     /// one route, reported once its last message has gone. `due` is the tick's stamp plus the
@@ -205,9 +217,24 @@ pub struct SchedulerHandle {
     /// Held by the generator thread while it runs.
     #[cfg(test)]
     generator_thread: std::sync::Weak<()>,
+    /// The send controls last handed to the scheduler, which the next prepared project's are
+    /// built from: each strip's are built again only where what they read changed.
+    controls: parameter_controls::Controls,
 }
 
 impl SchedulerHandle {
+    /// An engine-checked project for `UpdateValidatedProject`, with its send controls built here,
+    /// on the caller's thread, so the scheduler only merges the changed strips' slots. A `quiet`
+    /// update's new slots owe no send (an import, its undo and its redo).
+    pub(crate) fn prepare(
+        &mut self,
+        project: crate::ingress::ValidatedProject,
+        quiet: bool,
+    ) -> SchedulerCommand {
+        let prepared = self.controls.prepare(project);
+        SchedulerCommand::UpdateValidatedProject(if quiet { prepared.quiet() } else { prepared })
+    }
+
     /// Outputs the scheduler cannot send to yet, with the reason.
     pub fn unresolved_outputs(&self) -> Vec<crate::resolver::UnresolvedOutput> {
         crate::resolver::list(&self.unresolved)
@@ -398,6 +425,7 @@ struct WorkerIo {
 impl Worker {
     fn new(
         planner: Planner,
+        controls: parameter_controls::Controls,
         sender: OscSender,
         clock: InternalClock,
         io: WorkerIo,
@@ -411,11 +439,8 @@ impl Worker {
         } = hosting;
         #[cfg(feature = "dev-hooks")]
         diagnostics.start();
-        let mut stages = output_stage::OutputStages::for_playback(
-            &planner.project,
-            parameter_controls::controls(&planner.project),
-            Instant::now(),
-        );
+        let mut stages =
+            output_stage::OutputStages::for_playback(&planner.project, controls, Instant::now());
         diagnostics.configure(&mut stages);
         io.reaper
             .retire(stages.sync_automation(&planner, &clock, Instant::now()));
@@ -486,6 +511,9 @@ fn spawn_running(
     run: impl FnOnce(Worker) + Send + 'static,
 ) -> io::Result<SchedulerHandle> {
     let planner = Planner::new(project, lookahead.max(Duration::from_millis(12)))?;
+    // Built here, off the scheduler thread; the handle keeps the same ones to build the next from.
+    let controls = parameter_controls::controls(&planner.project);
+    let worker_controls = controls.clone();
     let mut sender = OscSender::new()?;
     let (tap, sent) = crate::sent::channel(crate::sent::QUEUE);
     sender.set_tap(tap);
@@ -507,12 +535,14 @@ fn spawn_running(
     let snapshot = Arc::new(Mutex::new(PublishedState {
         playing: false,
         tempo: planner.project.tempo,
-        signature: planner.project.time_signature,
+        meter: planner.project.time_signature.into(),
+        scene_set: Default::default(),
         global_quantisation: planner.project.global_quantisation,
         pending_stops: Vec::new(),
         pending_stop_slots: Vec::new(),
         last_triggered_scene: None,
         queued_follow_scene: None,
+        scene_follow: None,
         beat: BeatTime::ZERO,
         anchor: Instant::now(),
         tracks: Vec::new(),
@@ -546,6 +576,7 @@ fn spawn_running(
                 realtime::configure();
                 run(Worker::new(
                     planner,
+                    worker_controls,
                     sender,
                     clock,
                     WorkerIo {
@@ -584,5 +615,6 @@ fn spawn_running(
         blocks,
         #[cfg(test)]
         generator_thread,
+        controls,
     })
 }

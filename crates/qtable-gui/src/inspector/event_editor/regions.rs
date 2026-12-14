@@ -2,7 +2,7 @@
 use super::*;
 use crate::clip_shortcuts::Shortcut;
 use crate::inspector::lane_model::{LaneModel, RowKind};
-use qtable_engine::edit::{LaneContent, LaneKey, PointReplacement};
+use qtable_engine::edit::{Carried, LaneContent, LaneKey, PointReplacement};
 use qtable_engine::model::{Axis, curve_after};
 use std::ops::Range;
 
@@ -13,18 +13,49 @@ pub(crate) struct Clipboard {
     /// Copied from a time range: each envelope's points start with the curve's value at the
     /// range start and end, at `duration`, with its value arriving at the range end.
     pub ranged: bool,
+    /// The message lanes the copied hits name, as their own clip held them, so a paste into
+    /// another clip lands each hit on the lane holding its message.
+    pub carried: Vec<Carried>,
 }
 
 fn lane_key(identity: &lanes::Identity) -> LaneKey {
     match identity {
         lanes::Identity::Event(r) => LaneKey::Events(r.clone()),
+        lanes::Identity::Message(k) => LaneKey::Message(k.clone()),
         lanes::Identity::Envelope(t) => LaneKey::Envelope(t.clone()),
     }
 }
-fn identity(key: &LaneKey) -> lanes::Identity {
+fn identity(key: &LaneKey) -> Option<lanes::Identity> {
     match key {
-        LaneKey::Events(r) => lanes::Identity::Event(r.clone()),
-        LaneKey::Envelope(t) => lanes::Identity::Envelope(t.clone()),
+        LaneKey::Events(r) => Some(lanes::Identity::Event(r.clone())),
+        LaneKey::Message(k) => Some(lanes::Identity::Message(k.clone())),
+        LaneKey::Envelope(t) => Some(lanes::Identity::Envelope(t.clone())),
+    }
+}
+/// What a copied lane's hits name in `clip`: a message lane resolves by its message, as the
+/// engine lands it, so a copied key may name another lane there, or none.
+fn landing(clip: &Clip, carried: &[Carried], key: &LaneKey) -> Option<HitRef> {
+    let LaneKey::Message(copied) = key else {
+        return hit_of(key);
+    };
+    let Some(lane) = carried.iter().find_map(|c| match c {
+        Carried::Message(lane) if lane.key == *copied => Some(lane),
+        _ => None,
+    }) else {
+        return hit_of(key);
+    };
+    clip.lanes
+        .iter()
+        .filter_map(qtable_engine::model::Lane::message)
+        .find(|l| l.same_message(lane))
+        .map(|l| HitRef::Message(l.key.clone()))
+}
+/// What the hits of a lane name: a Target's event or a message lane; `None` for an envelope.
+fn hit_of(key: &LaneKey) -> Option<HitRef> {
+    match key {
+        LaneKey::Events(r) => Some(HitRef::Event(r.clone())),
+        LaneKey::Message(k) => Some(HitRef::Message(k.clone())),
+        LaneKey::Envelope(_) => None,
     }
 }
 fn points(clip: &Clip, target: &ArgumentRef) -> Vec<Breakpoint> {
@@ -154,17 +185,17 @@ pub(super) fn copy(
     } else {
         selection.range.end.ticks().saturating_sub(start)
     };
-    let lanes = selection
+    let lanes: Vec<(LaneKey, LaneContent)> = selection
         .lanes
         .iter()
         .map(|id| {
             let value = match id {
-                lanes::Identity::Event(r) => LaneContent::Hits(
+                lanes::Identity::Event(_) | lanes::Identity::Message(_) => LaneContent::Hits(
                     selection
                         .hits
                         .iter()
                         .filter_map(|i| clip.events.get(*i))
-                        .filter(|e| e.definition == *r)
+                        .filter(|e| Some(&e.definition) == id.hit_ref().as_ref())
                         .map(|e| {
                             let mut e = e.clone();
                             e.position = BeatTime(e.position.ticks() - start);
@@ -195,10 +226,22 @@ pub(super) fn copy(
             (lane_key(id), value)
         })
         .collect();
+    let carried = clip
+        .lanes
+        .iter()
+        .filter_map(qtable_engine::model::Lane::message)
+        .filter(|m| {
+            lanes
+                .iter()
+                .any(|(k, _)| *k == LaneKey::Message(m.key.clone()))
+        })
+        .map(|m| Carried::Message(m.clone()))
+        .collect();
     Clipboard {
         duration,
         lanes,
         ranged: selection.picks.is_none(),
+        carried,
     }
 }
 
@@ -206,14 +249,27 @@ pub(super) fn submit(
     app: &mut App,
     key: ClipKey,
     range: Range<BeatTime>,
-    lanes: Vec<(LaneKey, LaneContent)>,
+    (lanes, carried): (Vec<(LaneKey, LaneContent)>, Vec<Carried>),
     point_policy: PointReplacement,
     selection: content::Selection,
 ) {
-    if lanes.is_empty() || range.is_empty() {
-        return;
+    if replace(app, key, range, (lanes, carried), point_policy) {
+        content::apply(app, selection);
     }
-    if run_edit(
+}
+
+/// One `ReplaceRange` edit; whether it landed.
+fn replace(
+    app: &mut App,
+    key: ClipKey,
+    range: Range<BeatTime>,
+    (lanes, carried): (Vec<(LaneKey, LaneContent)>, Vec<Carried>),
+    point_policy: PointReplacement,
+) -> bool {
+    if lanes.is_empty() || range.is_empty() {
+        return false;
+    }
+    run_edit(
         app,
         Command::Edit(ProjectEdit::EditLane {
             track: key.track,
@@ -222,11 +278,10 @@ pub(super) fn submit(
                 range,
                 lanes,
                 point_policy,
+                carried,
             },
         }),
-    ) {
-        content::apply(app, selection);
-    }
+    )
 }
 
 fn point_policy(selection: &content::Selection) -> PointReplacement {
@@ -250,12 +305,12 @@ fn deletion(
         .iter()
         .map(|id| {
             let data = match id {
-                lanes::Identity::Event(r) => LaneContent::Hits(
+                lanes::Identity::Event(_) | lanes::Identity::Message(_) => LaneContent::Hits(
                     clip.events
                         .iter()
                         .enumerate()
                         .filter(|(i, e)| {
-                            e.definition == *r
+                            Some(&e.definition) == id.hit_ref().as_ref()
                                 && range.contains(&e.position)
                                 && !selection.hits.contains(i)
                         })
@@ -345,7 +400,7 @@ fn delete(app: &mut App, clip: &Clip, selection: content::Selection) {
         selection.range.start..selection.range.start,
         selection.lanes,
     );
-    submit(app, selection.key, range, lanes, policy, marker);
+    submit(app, selection.key, range, (lanes, vec![]), policy, marker);
 }
 pub(super) fn paste(app: &mut App, key: ClipKey, at: BeatTime, mut copied: Clipboard, remap: bool) {
     let Some(end) = at.ticks().checked_add(copied.duration).map(BeatTime) else {
@@ -359,9 +414,7 @@ pub(super) fn paste(app: &mut App, key: ClipKey, at: BeatTime, mut copied: Clipb
         .tab
         == super::super::lane_view::EditorTab::Events;
     if events_only {
-        copied
-            .lanes
-            .retain(|(key, _)| matches!(key, LaneKey::Events(_)));
+        copied.lanes.retain(|(key, _)| hit_of(key).is_some());
         if copied.lanes.is_empty() {
             app.status.show(
                 "Events can only paste event hits",
@@ -436,34 +489,59 @@ pub(super) fn paste(app: &mut App, key: ClipKey, at: BeatTime, mut copied: Clipb
                         reach,
                     );
                 }
-                (LaneKey::Events(r), LaneContent::Hits(hits)) if reach => hits.extend(
-                    clip.events
-                        .iter()
-                        .filter(|e| e.definition == *r && e.position == end)
-                        .cloned(),
-                ),
+                (lane, LaneContent::Hits(hits)) if reach => {
+                    // What stands at the end on the lane this copy lands on, named as the copy
+                    // names it; a lane the clip lacks has nothing there to keep.
+                    let (Some(here), Some(copied)) =
+                        (landing(&clip, &copied.carried, lane), hit_of(lane))
+                    else {
+                        continue;
+                    };
+                    hits.extend(
+                        clip.events
+                            .iter()
+                            .filter(|e| e.definition == here && e.position == end)
+                            .map(|e| Event {
+                                definition: copied.clone(),
+                                ..e.clone()
+                            }),
+                    )
+                }
                 _ => {}
             }
         }
     }
-    let selection = content::Selection::time(
-        key,
-        at..end,
-        copied.lanes.iter().map(|(k, _)| identity(k)).collect(),
-    );
     let range = if reach {
         at..BeatTime(end.ticks() + 1)
     } else {
         at..end
     };
-    submit(
+    let copied_keys: Vec<_> = copied.lanes.iter().map(|(k, _)| k.clone()).collect();
+    let carried = copied.carried.clone();
+    if replace(
         app,
         key,
         range,
-        copied.lanes,
+        (copied.lanes, copied.carried),
         PointReplacement::KeepEdges,
-        selection,
-    );
+    ) {
+        // Select the lanes the paste landed on, found by message after the edit: a copied key
+        // may name another lane here, or a lane the paste added under a fresh key.
+        let Some(clip) = clip_owned(app, key) else {
+            return;
+        };
+        let lanes = copied_keys
+            .iter()
+            .filter_map(|k| match k {
+                LaneKey::Message(_) => match landing(&clip, &carried, k)? {
+                    HitRef::Message(key) => Some(lanes::Identity::Message(key)),
+                    HitRef::Event(_) => None,
+                },
+                _ => identity(k),
+            })
+            .collect();
+        content::apply(app, content::Selection::time(key, at..end, lanes));
+    }
 }
 
 /// Join a pasted range copy to the lane it lands on with a jump pair at each end: the lane's
@@ -578,13 +656,14 @@ fn plan_move(
         .iter()
         .map(|id| {
             let data = match id {
-                lanes::Identity::Event(r) => {
+                lanes::Identity::Event(_) | lanes::Identity::Message(_) => {
+                    let r = id.hit_ref();
                     let mut hits: Vec<_> = clip
                         .events
                         .iter()
                         .enumerate()
                         .filter(|(i, e)| {
-                            e.definition == *r
+                            Some(&e.definition) == r.as_ref()
                                 && range.contains(&e.position)
                                 && (copy || !selection.hits.contains(i))
                                 && !dest.contains(&e.position)
@@ -596,7 +675,7 @@ fn plan_move(
                             .hits
                             .iter()
                             .filter_map(|i| clip.events.get(*i))
-                            .filter(|e| e.definition == *r)
+                            .filter(|e| Some(&e.definition) == r.as_ref())
                             .map(|e| {
                                 let mut e = e.clone();
                                 e.position = shifted(e.position, dt);
@@ -681,7 +760,7 @@ fn plan_move(
                     // Destination boundary points survive and sort before the moved picks. Event
                     // destinations are half-open and are overwritten, so their ordinal starts at zero.
                     let retained = match &pick.lane {
-                        lanes::Identity::Event(_) => 0,
+                        lanes::Identity::Event(_) | lanes::Identity::Message(_) => 0,
                         lanes::Identity::Envelope(t) => points(clip, t)
                             .iter()
                             .enumerate()
@@ -743,7 +822,7 @@ pub(super) fn commit_move(app: &mut App, gesture: content::Move) {
         app,
         gesture.key,
         range,
-        lanes,
+        (lanes, vec![]),
         point_policy(&selection),
         next,
     );
@@ -770,7 +849,7 @@ pub(super) fn move_hit(app: &mut App, target: HitTarget, at: BeatTime, copy: boo
         app,
         target.key,
         range,
-        lanes,
+        (lanes, vec![]),
         point_policy(&selection),
         next,
     );
@@ -789,9 +868,10 @@ pub(crate) fn preview(
     let mut clip = clip.clone();
     for (key, data) in data {
         match (key, data) {
-            (LaneKey::Events(r), LaneContent::Hits(hits)) => {
+            (lane, LaneContent::Hits(hits)) => {
+                let r = hit_of(&lane);
                 clip.events
-                    .retain(|e| e.definition != r || !range.contains(&e.position));
+                    .retain(|e| Some(&e.definition) != r.as_ref() || !range.contains(&e.position));
                 clip.events.extend(hits);
             }
             (LaneKey::Envelope(t), LaneContent::Points(points)) => {

@@ -12,7 +12,7 @@ const GROUP: TrackId = TrackId(100);
 const MAIN: TrackId = TrackId(0);
 
 /// A one-bar clip of sixteenths, each step to its own address when `spread`, else one.
-fn sixteenths(id: u64, route: Route, spread: bool) -> Track {
+fn sixteenths(definitions: &mut Definitions, id: u64, route: Route, spread: bool) -> Track {
     let mut track = Track::new(TrackId(id), "hits", 2);
     track.route = route;
     let mut events = Vec::new();
@@ -22,11 +22,15 @@ fn sixteenths(id: u64, route: Route, spread: bool) -> Track {
         } else {
             format!("/hit/{id}")
         };
-        let definition = track.ensure_event(OscAddress::Relative(address), &[], || DeviceId(id));
+        let definition =
+            track.ensure_event(definitions, OscAddress::Relative(address), &[], || {
+                DeviceId(id)
+            });
         events.push(Event {
             position: BeatTime(step * 240),
-            definition,
+            definition: definition.into(),
             arguments: vec![],
+            variables: Default::default(),
         });
     }
     let mut clip = Clip::new(ClipId(id), "hits", BeatTime(3840), LIVE_CLIP_PALETTE[0]).unwrap();
@@ -37,10 +41,11 @@ fn sixteenths(id: u64, route: Route, spread: bool) -> Track {
 
 /// Tracks 1 and 2 in a group sent to OUT; track 3 alone, sent to Main. All to one receiver.
 fn project(port: u16, spread: bool) -> Project {
+    let mut definitions = Definitions::default();
     let mut group = Track::new_group(GROUP, "group", 2);
     group.route = Route::single(OUT);
-    let mut one = sixteenths(1, Route::Group, spread);
-    let mut two = sixteenths(2, Route::Group, spread);
+    let mut one = sixteenths(&mut definitions, 1, Route::Group, spread);
+    let mut two = sixteenths(&mut definitions, 2, Route::Group, spread);
     one.group = Some(GROUP);
     two.group = Some(GROUP);
     let mut project = Project {
@@ -50,10 +55,18 @@ fn project(port: u16, spread: bool) -> Project {
                 id: SceneId(id),
                 name: format!("scene {id}"),
                 follow_actions: SceneFollowActions::default(),
+                tempo: None,
+                time_signature: None,
             })
             .collect(),
-        tracks: vec![group, one, two, sixteenths(3, Route::single(MAIN), spread)],
+        tracks: vec![
+            group,
+            one,
+            two,
+            sixteenths(&mut definitions, 3, Route::single(MAIN), spread),
+        ],
         outputs: vec![Track::new_output(OUT, "rx", "127.0.0.1", port)],
+        definitions,
         ..Project::default()
     };
     project.main.destination_mut().unwrap().port = port;

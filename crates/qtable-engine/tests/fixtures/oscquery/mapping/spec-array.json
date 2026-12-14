@@ -1,0 +1,29 @@
+{
+  "context": {
+    "http_host": "receiver.local",
+    "http_port": 9000
+  },
+  "expected": {
+    "target": {
+      "path": "",
+      "description": "",
+      "parameters": [],
+      "events": []
+    },
+    "skipped": [
+      {
+        "path": "/array",
+        "source_type": "i[ff]i",
+        "reason": "unsupported_array"
+      }
+    ],
+    "notices": [],
+    "output": {
+      "name": "receiver.local:9000",
+      "host": "receiver.local",
+      "port": 9000,
+      "mode": "Unicast",
+      "path": ""
+    }
+  }
+}

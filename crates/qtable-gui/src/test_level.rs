@@ -6,9 +6,9 @@ use crate::device_chain::Action as DeviceAction;
 use crate::device_chain::target_face::{Action, FaceField};
 use crate::messages::Message;
 use qtable_engine::model::{
-    Control, Device, DeviceId, DeviceKind, DeviceRef, EntryKey, FieldDef, FieldKey, FieldRef,
-    FieldType, OscAddress, ParameterDef, ParameterKey, ParameterRef, SendMode, TargetDevice, Track,
-    TrackId,
+    Control, DefinitionData, DefinitionId, Definitions, Device, DeviceId, DeviceKind, DeviceRef,
+    EntryKey, FieldDef, FieldKey, FieldRef, FieldType, OscAddress, ParameterDef, ParameterKey,
+    ParameterRef, SendMode, TargetDevice, Track, TrackId,
 };
 
 /// The id of the Target `with_level` puts on `track`.
@@ -16,37 +16,47 @@ pub(crate) const fn device_id(track: TrackId) -> DeviceId {
     DeviceId(500 + track.0)
 }
 
-/// `track` with a Target on its chain holding the Level parameter, sending in `mode`.
-pub(crate) fn with_level_in(mut track: Track, mode: SendMode) -> Track {
+/// `track` with a Target on its chain holding the Level parameter, sending in `mode`, its
+/// definition added to `definitions`.
+pub(crate) fn with_level_in(
+    mut track: Track,
+    mode: SendMode,
+    definitions: &mut Definitions,
+) -> Track {
     let mut value = FieldDef::new(FieldKey("value".into()), FieldType::Float, true);
     value.control = Control::Slider;
     value.range = Some([0.0, 1.0]);
     value.default = qtable_engine::model::OscArgument::Float(1.0);
-    value.value = Some(1.0);
+    let id = device_id(track.id);
+    let mut definition = DefinitionData::new(DefinitionId(0), "Target");
+    definition.parameters.push(ParameterDef {
+        key: EntryKey("level".into()),
+        name: "Level".into(),
+        path: OscAddress::Relative("/level".into()),
+        fields: vec![value],
+        send_mode: mode,
+        description: String::new(),
+        source: None,
+    });
+    let mut target = TargetDevice::new(definitions.add(definition));
+    target
+        .values
+        .set_number(&EntryKey("level".into()), &FieldKey("value".into()), 1.0);
     track.devices.insert(
         0,
         Device {
-            id: device_id(track.id),
+            id,
             name: "Target".into(),
             active: true,
             expanded: false,
-            kind: DeviceKind::Target(TargetDevice {
-                parameters: vec![ParameterDef {
-                    key: EntryKey("level".into()),
-                    name: "Level".into(),
-                    path: OscAddress::Relative("/level".into()),
-                    fields: vec![value],
-                    send_mode: mode,
-                }],
-                ..TargetDevice::default()
-            }),
+            kind: DeviceKind::Target(target),
         },
     );
     track
 }
 
-pub(crate) fn with_level(track: Track) -> Track {
-    with_level_in(track, SendMode::Continuous)
+pub(crate) fn with_level(track: Track, definitions: &mut Definitions) -> Track {
+    with_level_in(track, SendMode::Continuous, definitions)
 }
 
 /// Level's argument on `track`.

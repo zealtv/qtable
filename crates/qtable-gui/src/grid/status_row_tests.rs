@@ -21,6 +21,8 @@ fn status_controls_are_pinned_while_scene_rows_scroll_above_them() {
                     id: SceneId(id),
                     name: format!("Scene {id}"),
                     follow_actions: Default::default(),
+                    tempo: None,
+                    time_signature: None,
                 })
                 .collect();
             project.tracks = (1..=16)
@@ -44,6 +46,7 @@ fn status_controls_are_pinned_while_scene_rows_scroll_above_them() {
                     cell: None,
                     ghost: None,
                     selected: None,
+                    selected_clips: Vec::new(),
                     selected_scene: None,
                     selected_scenes: &[],
                     selected_tracks: &[],

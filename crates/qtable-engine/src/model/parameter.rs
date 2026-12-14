@@ -13,6 +13,7 @@ pub use host::*;
 pub use identity::*;
 pub use mapping::{Mapping, MappingError};
 pub use output::*;
+pub(crate) use routing::ParameterRoute;
 
 use super::*;
 

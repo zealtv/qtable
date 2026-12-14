@@ -163,7 +163,7 @@ fn settle_on_item(
     let picked = selection.is_some_and(|s| {
         s.picks.is_some()
             && match lane {
-                lanes::Identity::Event(_) => s.hits.contains(&index),
+                lanes::Identity::Event(_) | lanes::Identity::Message(_) => s.hits.contains(&index),
                 lanes::Identity::Envelope(target) => s.points.contains(&(target.clone(), index)),
             }
     });

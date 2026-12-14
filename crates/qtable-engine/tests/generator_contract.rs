@@ -8,8 +8,9 @@ use qtable_engine::generator::{
     driver::{Driver, Timeline},
 };
 use qtable_engine::model::{
-    DeviceId, DeviceKind, MonitorDevice, OscAddress, OscArgument, ProbeDevice, PulseDevice,
-    StreamClass, StreamDecl, StreamOutput, TargetDevice, TrackId,
+    DefinitionId, Definitions, Device, DeviceHost, DeviceId, DeviceKind, MonitorDevice, OscAddress,
+    OscArgument, ProbeDevice, PulseDevice, StreamClass, StreamDecl, StreamOutput, TargetDevice,
+    TrackId,
 };
 use std::time::{Duration, Instant};
 
@@ -20,7 +21,10 @@ const STREAM: StreamId = StreamId {
 
 #[test]
 fn only_a_generating_kind_declares_a_stream() {
-    assert_eq!(DeviceKind::Target(TargetDevice::default()).stream(), None);
+    assert_eq!(
+        DeviceKind::Target(TargetDevice::new(DefinitionId(1))).stream(),
+        None
+    );
     assert_eq!(DeviceKind::Monitor(MonitorDevice::default()).stream(), None);
     assert_eq!(DeviceKind::Probe(ProbeDevice::default()).stream(), None);
     let pulse = DeviceKind::Pulse(PulseDevice {
@@ -40,9 +44,9 @@ fn only_a_generating_kind_declares_a_stream() {
         ]
     );
     // A generator's parameters send nothing themselves.
+    let device = Device::new(DeviceId(4), pulse);
     assert!(
-        pulse
-            .parameters()
+        DeviceHost::new(&device, &Definitions::default())
             .address_piece(&qtable_engine::model::ParameterKey("level".into()))
             .is_none()
     );

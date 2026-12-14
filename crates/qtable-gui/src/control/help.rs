@@ -7,7 +7,7 @@
 //! each id its text, and the Info View only renders what the hovers report.
 mod area;
 
-pub(crate) use area::{region, region_declaring, widget, widget_about, widget_with};
+pub(crate) use area::{region, region_about, region_declaring, widget, widget_about, widget_with};
 use iced::Element;
 use qtable_engine::model::ControlRef;
 use std::fmt::Debug;

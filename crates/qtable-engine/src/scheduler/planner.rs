@@ -1,5 +1,6 @@
 //! Pure musical state, candidate generation and speculative consumption.
 use super::*;
+use crate::model::ParameterRef;
 
 #[derive(Clone, Debug)]
 pub enum PlannedAction {
@@ -11,9 +12,17 @@ pub enum PlannedAction {
     Send {
         /// Looked up in the project at dispatch, so the send follows edits to the output.
         output: TrackId,
-        /// None for a hit whose event doesn't resolve or whose device is off: it is still
-        /// consumed on time, so the voice keeps its place and sends nothing.
+        /// None for a hit whose event doesn't resolve: it is still consumed on time, so the
+        /// voice keeps its place and sends nothing.
         packet: Option<OscPacket>,
+        /// The track and device whose Device On the hit asks at its own beat when it is sent
+        /// (`Values::device_on`): while the device is off the hit is consumed and sends nothing.
+        /// None sends regardless.
+        switch: Option<(TrackId, crate::model::DeviceId)>,
+        /// The hit takes a path variable from its Target: its address is resolved again when it
+        /// is sent, at the variable's value at the hit's own beat (`Planner::following_packet`).
+        /// Holds the Target's `TARGET_PATH` parameter, built here so dispatch builds no key.
+        follows: Option<ParameterRef>,
     },
     TrackSilent(TrackId),
     /// Retire a cut-off voice after its positively delayed tail, including dummy clips.
@@ -23,7 +32,8 @@ pub enum PlannedAction {
         beat: BeatTime,
         /// Timer position, or the current beat when stale; clamped timers are spent.
         launch_beat: BeatTime,
-        signature: crate::model::TimeSignature,
+        /// The signature and bar origin at `launch_beat`, a scheduled scene change included.
+        meter: crate::model::Meter,
     },
     SceneFollow {
         scene: SceneId,
@@ -31,8 +41,9 @@ pub enum PlannedAction {
         beat: BeatTime,
         /// Timer position, or the current beat when stale; clamped timers are spent.
         launch_beat: BeatTime,
+        /// Tempo, signature and bar origin at `launch_beat`, a scheduled scene change included.
         tempo: Tempo,
-        signature: crate::model::TimeSignature,
+        meter: crate::model::Meter,
     },
     /// A global-quantised track stop, independent of track delay.
     StopTrack(TrackId),
@@ -206,6 +217,10 @@ pub struct Planner {
     pub(super) scene_voices: Vec<u64>,
     pub(super) scene_queued: Option<super::follow_choice::QueuedFollow>,
     pub(super) scene_timer: Option<(SceneId, BeatTime)>,
+    /// The tempo and signature change of the last scene launched, for the clock to schedule:
+    /// a scene follow action launches against a clock of its own, so its change waits here
+    /// (`adopt_transport_change`).
+    pub(super) transport_change: Option<crate::clock::TransportChange>,
     /// Late-send drops not yet handed to the meters, by `(track, output)`. `LateSends` fills it
     /// as it skips and discards; the worker drains it after each, so it stays short.
     pub(super) late_drops: Vec<LateDrop>,
@@ -267,6 +282,7 @@ impl Planner {
             last_triggered_scene: None,
             scene_voices: Vec::new(),
             scene_timer: None,
+            transport_change: None,
             late_drops: Vec::new(),
             scene_queued: None,
         })
@@ -304,7 +320,7 @@ impl Planner {
                 action: PlannedAction::Follow {
                     beat,
                     launch_beat,
-                    signature: clock.time_signature(),
+                    meter: clock.meter_at(launch_beat),
                 },
                 voice: voice.id,
                 cursor: voice.cursor,
@@ -333,18 +349,34 @@ impl Planner {
         self.plan_until(clock, now).0
     }
 
+    /// Hand the last scene launch's tempo and signature change to `clock`, which applies it at
+    /// the scene's beat. A launch's change replaces one still to come. True when there was one:
+    /// the clock's mapping of beats ahead has changed, so automation must sync to it.
+    pub fn adopt_transport_change(&mut self, clock: &mut impl TempoClock) -> bool {
+        let Some(change) = self.transport_change.take() else {
+            return false;
+        };
+        clock.schedule(change);
+        true
+    }
+
     /// As `plan`, with the horizon it planned to: every unconsumed event due by it is in the plan.
-    pub fn plan_until(&self, clock: &impl TempoClock, now: Instant) -> (Vec<DueEvent>, Instant) {
+    pub fn plan_until<C: TempoClock>(&self, clock: &C, now: Instant) -> (Vec<DueEvent>, Instant) {
         let Some(mut end) = now.checked_add(self.lookahead) else {
             return (Vec::new(), now);
         };
         let mut copy = self.clone();
+        // A scene follow action that launches a scene with a tempo or signature changes the
+        // clock from its beat on; plan what follows it against that clock, as dispatch will.
+        let mut changed: Option<C> = None;
         let mut result = Vec::new();
         // One candidate per voice. Consuming a send or silence changes only its
         // own voice, so only that candidate is rebuilt; other actions can launch,
         // retire or cut off several voices, so they rebuild all of them.
         let mut candidates = Candidates::new(&copy, clock, now);
+        let original = clock;
         loop {
+            let clock = changed.as_ref().unwrap_or(original);
             let voice_event = candidates.earliest();
             let stop_event = copy
                 .stops
@@ -378,7 +410,12 @@ impl Planner {
             }
             // Simulate failures on the copy; only real dispatch reports them to clients.
             let _ = copy.consume_action(&event);
-            candidates.refresh(&copy, &event, clock, now);
+            if let Some(change) = copy.transport_change.take() {
+                let mut next = clock.clone();
+                next.schedule(change);
+                changed = Some(next);
+            }
+            candidates.refresh(&copy, &event, changed.as_ref().unwrap_or(original), now);
             result.push(event);
         }
         (result, end)
@@ -387,6 +424,31 @@ impl Planner {
     /// Retain deadlines from elapsed tempo segments: InternalClock intentionally
     /// discards their mapping, but positively delayed packets may still be pending.
     pub fn set_tempo(&mut self, clock: &mut impl TempoClock, tempo: Tempo, now: Instant) -> bool {
+        self.retain_elapsed(clock, now);
+        clock.set_tempo(tempo, now)
+    }
+
+    /// Take a scene's tempo or signature change that has come due by `now`, as
+    /// `TempoClock::settle` does, keeping the deadlines of the segment it ends as `set_tempo`
+    /// does: once the clock re-anchors at the change, a beat before it has no instant, but a
+    /// positively delayed send from before the change may still be to come. True when a change
+    /// was taken.
+    pub fn settle(&mut self, clock: &mut impl TempoClock, now: Instant) -> bool {
+        if clock.pending_change().is_none() {
+            return false;
+        }
+        let mut settled = clock.clone();
+        if !settled.settle(now) {
+            return false;
+        }
+        self.retain_elapsed(clock, now);
+        *clock = settled;
+        true
+    }
+
+    /// Record the instants of sends, jumps, cutoffs and silences whose musical time has passed
+    /// by `now`, while `clock` can still map their beats.
+    fn retain_elapsed(&mut self, clock: &impl TempoClock, now: Instant) {
         let mut copy = self.clone();
         let positive = self
             .project
@@ -446,8 +508,6 @@ impl Planner {
                 voice.silent_deadline = Some(end);
             }
         }
-
-        clock.set_tempo(tempo, now)
     }
 
     pub(super) fn consume_action(&mut self, event: &DueEvent) -> io::Result<()> {
@@ -457,13 +517,13 @@ impl Planner {
                 beat,
                 launch_beat,
                 tempo,
-                signature,
-            } => self.apply_scene_follow(scene, beat, launch_beat, tempo, signature, event.at),
+                meter,
+            } => self.apply_scene_follow(scene, beat, launch_beat, tempo, meter, event.at),
             PlannedAction::Follow {
                 beat,
                 launch_beat,
-                signature,
-            } => self.apply_follow(event.voice, beat, launch_beat, signature),
+                meter,
+            } => self.apply_follow(event.voice, beat, launch_beat, meter),
             PlannedAction::StopTrack(track) => {
                 if let Some(beat) = self.stops.get(&track).map(|stop| stop.beat) {
                     self.stop_at(track, beat, Some(event.at));

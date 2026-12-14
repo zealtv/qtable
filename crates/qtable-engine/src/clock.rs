@@ -2,23 +2,69 @@
 
 use std::time::{Duration, Instant};
 
-use crate::model::{BeatTime, TICKS_PER_BEAT, Tempo, TimeSignature};
+use crate::model::{BeatTime, Meter, TICKS_PER_BEAT, Tempo, TimeSignature};
+
+/// A scene's tempo and signature, due at the beat its clips start (`TempoClock::schedule`).
+/// With neither set the scene changes nothing, but scheduling it still withdraws an earlier
+/// scene's change that hasn't come due: that scene's launch was replaced.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TransportChange {
+    pub beat: BeatTime,
+    pub tempo: Option<Tempo>,
+    pub signature: Option<TimeSignature>,
+}
+
+impl TransportChange {
+    fn changes_nothing(&self) -> bool {
+        self.tempo.is_none() && self.signature.is_none()
+    }
+}
+
+/// What launched scenes have set, so a client can keep the set's saved tempo and signature in
+/// step with the transport.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SceneSet {
+    /// How many scene changes have come due on this clock.
+    pub changes: u64,
+    /// The tempo the transport runs at because a scene set it: None once a tempo change by
+    /// hand (`set_tempo`) came after, or while no scene has set one.
+    pub tempo: Option<Tempo>,
+    /// The last signature a scene set.
+    pub signature: Option<TimeSignature>,
+}
 
 /// Scheduler-facing seam for internal or externally synchronised transport.
 /// All mutation timestamps must be at or after the current playback anchor.
-pub trait TempoClock {
+pub trait TempoClock: Clone {
     /// Starts at zero when stopped; repeated play while playing is a no-op.
     fn play(&mut self, at: Instant);
     /// Freezes at the supplied time. Returns false for a time before the anchor.
+    /// A scene change not yet due is dropped with the launch it belonged to.
     fn stop(&mut self, at: Instant) -> bool;
     fn is_playing(&self) -> bool;
     /// Moves a stopped clock back to beat zero; a playing clock is untouched.
     fn rewind(&mut self);
+    /// The tempo now, before any scene change still to come.
     fn tempo(&self) -> Tempo;
     /// Preserves the current tick position; false leaves state unchanged.
     fn set_tempo(&mut self, tempo: Tempo, at: Instant) -> bool;
+    /// The signature now, before any scene change still to come.
     fn time_signature(&self) -> TimeSignature;
     fn set_time_signature(&mut self, signature: TimeSignature);
+    /// The tempo at `beat`, a scheduled scene change included.
+    fn tempo_at(&self, beat: BeatTime) -> Tempo;
+    /// The signature and bar origin at `beat`, a scheduled scene change included.
+    fn meter_at(&self, beat: BeatTime) -> Meter;
+    /// The scene change still to come, if any.
+    fn pending_change(&self) -> Option<TransportChange>;
+    /// Change tempo and signature at `change.beat`, keeping the beat continuous: the beat
+    /// runs on at the new tempo from that beat's instant. Replaces any change still to come.
+    /// A stopped clock takes it at once.
+    fn schedule(&mut self, change: TransportChange);
+    /// Take a scheduled change that has come due by `now`. True when one did.
+    fn settle(&mut self, now: Instant) -> bool;
+    /// What launched scenes have set so far.
+    fn scene_set(&self) -> SceneSet;
     /// Stopped clocks return their frozen position regardless of the query time.
     /// Playing clocks return None before the latest anchor or on tick overflow.
     fn beat_at(&self, at: Instant) -> Option<BeatTime>;
@@ -33,40 +79,87 @@ pub trait TempoClock {
 /// whole tick's deadline under the old tempo, retaining elapsed sub-tick wall
 /// time instead of dropping it. That deadline rounds upward to a nanosecond;
 /// the retained wall-time phase runs at the new tempo. Earlier tempo segments
-/// are not retained. No method reads the system clock or sleeps.
+/// are not retained. A scheduled scene change is the one later segment kept: it
+/// starts at its beat's deadline under the current tempo, as a tempo change made
+/// then would. No method reads the system clock or sleeps.
 #[derive(Clone, Debug)]
 pub struct InternalClock {
     tempo: Tempo,
-    signature: TimeSignature,
+    meter: Meter,
     anchor: Option<Instant>,
     position: BeatTime,
+    /// A scene change to come and the instant its beat falls due; only while playing.
+    pending: Option<(TransportChange, Instant)>,
+    scene_set: SceneSet,
 }
 
 impl InternalClock {
-    pub(crate) fn at_position(
-        tempo: Tempo,
-        signature: TimeSignature,
-        position: BeatTime,
-        at: Instant,
-    ) -> Self {
+    pub(crate) fn at_position(tempo: Tempo, meter: Meter, position: BeatTime, at: Instant) -> Self {
         Self {
             tempo,
-            signature,
+            meter,
             position,
             anchor: Some(at),
+            pending: None,
+            scene_set: SceneSet::default(),
         }
     }
     pub fn new(tempo: Tempo, signature: TimeSignature) -> Self {
         Self {
             tempo,
-            signature,
+            meter: signature.into(),
             anchor: None,
             position: BeatTime::ZERO,
+            pending: None,
+            scene_set: SceneSet::default(),
         }
+    }
+
+    /// The clock as it runs from the scheduled change on.
+    fn after_change(&self) -> Option<Self> {
+        let (change, at) = self.pending?;
+        Some(Self {
+            tempo: change.tempo.unwrap_or(self.tempo),
+            meter: change.signature.map_or(self.meter, |signature| {
+                self.meter.changed_at(change.beat, signature)
+            }),
+            anchor: Some(at),
+            position: change.beat,
+            pending: None,
+            scene_set: SceneSet {
+                changes: self.scene_set.changes.saturating_add(1),
+                tempo: change.tempo.or(self.scene_set.tempo),
+                signature: change.signature.or(self.scene_set.signature),
+            },
+        })
+    }
+
+    /// The segment that holds `beat`: the change's once it has begun.
+    fn segment_of(&self, beat: BeatTime) -> Option<Self> {
+        self.pending
+            .filter(|(change, _)| beat >= change.beat)
+            .and_then(|_| self.after_change())
+    }
+
+    /// The segment running at `at`.
+    fn segment_at(&self, at: Instant) -> Option<Self> {
+        self.pending
+            .filter(|(_, due)| at >= *due)
+            .and_then(|_| self.after_change())
+    }
+
+    /// Work out again when the change's beat falls due, after the anchor or tempo moved.
+    fn retime_pending(&mut self) {
+        self.pending = self
+            .pending
+            .and_then(|(change, _)| Some((change, self.base_instant_at(change.beat)?)));
     }
 
     /// Fractional content time for frame sampling; event scheduling still uses exact ticks.
     pub(crate) fn fractional_ticks_at(&self, at: Instant) -> Option<f64> {
+        if let Some(segment) = self.segment_at(at) {
+            return segment.fractional_ticks_at(at);
+        }
         let elapsed = match self.anchor {
             Some(anchor) => {
                 at.checked_duration_since(anchor)?.as_secs_f64()
@@ -97,67 +190,9 @@ impl InternalClock {
             Some(ticks as u64)
         }
     }
-}
 
-impl Default for InternalClock {
-    fn default() -> Self {
-        Self::new(Tempo::default(), TimeSignature::default())
-    }
-}
-
-impl TempoClock for InternalClock {
-    fn play(&mut self, at: Instant) {
-        if self.anchor.is_none() {
-            self.position = BeatTime::ZERO;
-            self.anchor = Some(at);
-        }
-    }
-
-    fn stop(&mut self, at: Instant) -> bool {
-        let Some(position) = self.beat_at(at) else {
-            return false;
-        };
-        self.position = position;
-        self.anchor = None;
-        true
-    }
-
-    fn is_playing(&self) -> bool {
-        self.anchor.is_some()
-    }
-
-    fn rewind(&mut self) {
-        if self.anchor.is_none() {
-            self.position = BeatTime::ZERO;
-        }
-    }
-    fn tempo(&self) -> Tempo {
-        self.tempo
-    }
-
-    fn set_tempo(&mut self, tempo: Tempo, at: Instant) -> bool {
-        let Some(position) = self.beat_at(at) else {
-            return false;
-        };
-        if self.is_playing() && tempo != self.tempo {
-            let Some(anchor) = self.instant_at(position) else {
-                return false;
-            };
-            self.position = position;
-            self.anchor = Some(anchor);
-        }
-        self.tempo = tempo;
-        true
-    }
-
-    fn time_signature(&self) -> TimeSignature {
-        self.signature
-    }
-    fn set_time_signature(&mut self, signature: TimeSignature) {
-        self.signature = signature;
-    }
-
-    fn beat_at(&self, at: Instant) -> Option<BeatTime> {
+    /// `beat_at` within the current segment, ignoring a scheduled change.
+    fn base_beat_at(&self, at: Instant) -> Option<BeatTime> {
         let Some(anchor) = self.anchor else {
             return Some(self.position);
         };
@@ -165,7 +200,8 @@ impl TempoClock for InternalClock {
         self.position.ticks().checked_add(ticks).map(BeatTime)
     }
 
-    fn instant_at(&self, beat: BeatTime) -> Option<Instant> {
+    /// `instant_at` within the current segment, ignoring a scheduled change.
+    fn base_instant_at(&self, beat: BeatTime) -> Option<Instant> {
         let anchor = self.anchor?;
         let ticks = beat.ticks().checked_sub(self.position.ticks())?;
         if ticks == 0 {
@@ -198,7 +234,148 @@ impl TempoClock for InternalClock {
         let duration = Duration::new((low / 1_000_000_000) as u64, (low % 1_000_000_000) as u32);
         let at = anchor.checked_add(duration)?;
         // Some enormous tempos skip ticks even within one nanosecond.
-        (self.beat_at(at)? == beat).then_some(at)
+        (self.base_beat_at(at)? == beat).then_some(at)
+    }
+
+    /// Take `change` now, on a stopped clock: the next play starts its first bar at zero.
+    fn apply_stopped(&mut self, change: TransportChange) {
+        if change.changes_nothing() {
+            return;
+        }
+        if let Some(tempo) = change.tempo {
+            self.tempo = tempo;
+        }
+        if let Some(signature) = change.signature {
+            self.meter = signature.into();
+        }
+        self.scene_set = SceneSet {
+            changes: self.scene_set.changes.saturating_add(1),
+            tempo: change.tempo.or(self.scene_set.tempo),
+            signature: change.signature.or(self.scene_set.signature),
+        };
+    }
+}
+
+impl Default for InternalClock {
+    fn default() -> Self {
+        Self::new(Tempo::default(), TimeSignature::default())
+    }
+}
+
+impl TempoClock for InternalClock {
+    fn play(&mut self, at: Instant) {
+        if self.anchor.is_none() {
+            self.position = BeatTime::ZERO;
+            self.meter = self.meter.signature.into();
+            self.anchor = Some(at);
+        }
+    }
+
+    fn stop(&mut self, at: Instant) -> bool {
+        self.settle(at);
+        let Some(position) = self.beat_at(at) else {
+            return false;
+        };
+        self.position = position;
+        self.anchor = None;
+        self.pending = None;
+        true
+    }
+
+    fn is_playing(&self) -> bool {
+        self.anchor.is_some()
+    }
+
+    fn rewind(&mut self) {
+        if self.anchor.is_none() {
+            self.position = BeatTime::ZERO;
+            self.meter = self.meter.signature.into();
+        }
+    }
+    fn tempo(&self) -> Tempo {
+        self.tempo
+    }
+
+    fn set_tempo(&mut self, tempo: Tempo, at: Instant) -> bool {
+        self.settle(at);
+        let Some(position) = self.beat_at(at) else {
+            return false;
+        };
+        if self.is_playing() && tempo != self.tempo {
+            let Some(anchor) = self.base_instant_at(position) else {
+                return false;
+            };
+            self.position = position;
+            self.anchor = Some(anchor);
+        }
+        self.tempo = tempo;
+        self.scene_set.tempo = None;
+        self.retime_pending();
+        true
+    }
+
+    fn time_signature(&self) -> TimeSignature {
+        self.meter.signature
+    }
+    fn set_time_signature(&mut self, signature: TimeSignature) {
+        self.meter.signature = signature;
+        self.scene_set.signature = None;
+    }
+
+    fn tempo_at(&self, beat: BeatTime) -> Tempo {
+        self.segment_of(beat).map_or(self.tempo, |s| s.tempo)
+    }
+
+    fn meter_at(&self, beat: BeatTime) -> Meter {
+        self.segment_of(beat).map_or(self.meter, |s| s.meter)
+    }
+
+    fn pending_change(&self) -> Option<TransportChange> {
+        self.pending.map(|(change, _)| change)
+    }
+
+    fn schedule(&mut self, change: TransportChange) {
+        self.pending = None;
+        if !self.is_playing() {
+            self.apply_stopped(change);
+            return;
+        }
+        if change.changes_nothing() {
+            return;
+        }
+        let change = TransportChange {
+            beat: change.beat.max(self.position),
+            ..change
+        };
+        self.pending = self.base_instant_at(change.beat).map(|due| (change, due));
+    }
+
+    fn settle(&mut self, now: Instant) -> bool {
+        match self.segment_at(now) {
+            Some(segment) => {
+                *self = segment;
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn scene_set(&self) -> SceneSet {
+        self.scene_set
+    }
+
+    fn beat_at(&self, at: Instant) -> Option<BeatTime> {
+        match self.segment_at(at) {
+            Some(segment) => segment.base_beat_at(at),
+            None => self.base_beat_at(at),
+        }
+    }
+
+    fn instant_at(&self, beat: BeatTime) -> Option<Instant> {
+        match self.segment_of(beat) {
+            Some(segment) => segment.base_instant_at(beat),
+            None => self.base_instant_at(beat),
+        }
     }
 }
 
@@ -340,6 +517,141 @@ mod tests {
             clock.beat_at(start + Duration::from_secs(1)),
             Some(BeatTime(1920))
         );
+    }
+
+    fn change(beat: u64, bpm: Option<f64>, signature: Option<(u16, u16)>) -> TransportChange {
+        TransportChange {
+            beat: BeatTime(beat),
+            tempo: bpm.map(|bpm| Tempo::new(bpm).unwrap()),
+            signature: signature.map(|(n, d)| TimeSignature::new(n, d).unwrap()),
+        }
+    }
+
+    #[test]
+    fn a_scheduled_change_keeps_the_beat_continuous_and_runs_on_at_its_tempo() {
+        let start = Instant::now();
+        let mut clock = InternalClock::default();
+        clock.play(start);
+        clock.schedule(change(3840, Some(90.0), Some((7, 8))));
+        let at = start + Duration::from_secs(2);
+        // Before the change: the old tempo, signature and grid; from it on, the new ones.
+        assert_eq!(clock.instant_at(BeatTime(3840)), Some(at));
+        assert_eq!(
+            clock.beat_at(at - Duration::from_nanos(1)),
+            Some(BeatTime(3839))
+        );
+        assert_eq!(clock.beat_at(at), Some(BeatTime(3840)));
+        assert_eq!(
+            clock.beat_at(at + Duration::from_secs(2)),
+            Some(BeatTime(3840 + 2880))
+        );
+        assert_eq!(
+            clock.instant_at(BeatTime(3840 + 2880)),
+            Some(at + Duration::from_secs(2))
+        );
+        assert_eq!(clock.tempo_at(BeatTime(3839)).bpm(), 120.0);
+        assert_eq!(clock.tempo_at(BeatTime(3840)).bpm(), 90.0);
+        assert_eq!(clock.meter_at(BeatTime(3839)), Meter::default());
+        let meter = clock.meter_at(BeatTime(3840));
+        assert_eq!(meter.signature, TimeSignature::new(7, 8).unwrap());
+        assert_eq!((meter.origin, meter.bars_before), (BeatTime(3840), 1));
+        // Nothing moves until it comes due.
+        assert_eq!(clock.tempo().bpm(), 120.0);
+        assert!(!clock.settle(at - Duration::from_nanos(1)));
+        assert_eq!(clock.scene_set(), SceneSet::default());
+        assert!(clock.settle(at + Duration::from_millis(5)));
+        assert_eq!(clock.tempo().bpm(), 90.0);
+        assert_eq!(clock.time_signature(), TimeSignature::new(7, 8).unwrap());
+        assert_eq!(clock.pending_change(), None);
+        assert_eq!(
+            clock.beat_at(at + Duration::from_secs(2)),
+            Some(BeatTime(3840 + 2880)),
+            "settling moves nothing"
+        );
+        assert_eq!(
+            clock.scene_set(),
+            SceneSet {
+                changes: 1,
+                tempo: Some(Tempo::new(90.0).unwrap()),
+                signature: Some(TimeSignature::new(7, 8).unwrap()),
+            }
+        );
+        // A tempo set by hand afterwards is no longer the scene's.
+        assert!(clock.set_tempo(Tempo::new(100.0).unwrap(), at + Duration::from_secs(3)));
+        assert_eq!(clock.scene_set().tempo, None);
+        assert_eq!(clock.scene_set().changes, 1);
+    }
+
+    #[test]
+    fn a_tempo_change_before_the_scene_change_moves_its_instant_not_its_beat() {
+        let start = Instant::now();
+        let mut clock = InternalClock::default();
+        clock.play(start);
+        clock.schedule(change(3840, Some(90.0), None));
+        // Twice as fast from beat 2: beat 4 comes half a second sooner.
+        assert!(clock.set_tempo(Tempo::new(240.0).unwrap(), start + Duration::from_secs(1)));
+        assert_eq!(
+            clock.instant_at(BeatTime(3840)),
+            Some(start + Duration::from_millis(1500))
+        );
+        assert!(clock.settle(start + Duration::from_millis(1500)));
+        assert_eq!(clock.tempo().bpm(), 90.0);
+        assert_eq!(clock.scene_set().tempo, Some(Tempo::new(90.0).unwrap()));
+    }
+
+    #[test]
+    fn a_change_due_by_a_tempo_change_or_stop_is_taken_first() {
+        let start = Instant::now();
+        let mut clock = InternalClock::default();
+        clock.play(start);
+        clock.schedule(change(3840, Some(90.0), None));
+        assert!(clock.set_tempo(Tempo::new(60.0).unwrap(), start + Duration::from_secs(3)));
+        // Beat 4 at two seconds, then one second at 90 BPM: beat 5.5.
+        assert_eq!(
+            clock.beat_at(start + Duration::from_secs(3)),
+            Some(BeatTime(3840 + 1440))
+        );
+        assert_eq!(clock.scene_set().tempo, None, "the hand's tempo came last");
+        let mut clock = InternalClock::default();
+        clock.play(start);
+        clock.schedule(change(3840, Some(90.0), None));
+        assert!(clock.stop(start + Duration::from_secs(3)));
+        assert_eq!(clock.beat_at(start), Some(BeatTime(3840 + 1440)));
+        assert_eq!(clock.tempo().bpm(), 90.0);
+    }
+
+    #[test]
+    fn stop_drops_a_waiting_change_and_an_empty_one_withdraws_it() {
+        let start = Instant::now();
+        let mut clock = InternalClock::default();
+        clock.play(start);
+        clock.schedule(change(3840, Some(90.0), Some((3, 4))));
+        assert!(clock.stop(start + Duration::from_secs(1)));
+        assert_eq!(clock.pending_change(), None);
+        assert_eq!(clock.tempo().bpm(), 120.0);
+        clock.play(start + Duration::from_secs(5));
+        clock.schedule(change(3840, Some(90.0), None));
+        clock.schedule(change(7680, None, None));
+        assert_eq!(clock.pending_change(), None);
+        assert!(!clock.settle(start + Duration::from_secs(60)));
+        assert_eq!(clock.scene_set().changes, 0);
+    }
+
+    #[test]
+    fn a_stopped_clock_takes_a_change_at_once_and_play_restarts_bar_counting() {
+        let start = Instant::now();
+        let mut clock = InternalClock::default();
+        clock.schedule(change(0, Some(90.0), Some((7, 8))));
+        assert_eq!(clock.pending_change(), None);
+        assert_eq!(clock.tempo().bpm(), 90.0);
+        assert_eq!(clock.meter_at(BeatTime::ZERO).origin, BeatTime::ZERO);
+        assert_eq!(clock.scene_set().changes, 1);
+        clock.play(start);
+        clock.schedule(change(3360, None, Some((4, 4))));
+        assert!(clock.stop(start + Duration::from_secs(10)));
+        assert_eq!(clock.meter_at(BeatTime(20_000)).origin, BeatTime(3360));
+        clock.rewind();
+        assert_eq!(clock.meter_at(BeatTime(20_000)), Meter::default());
     }
 
     #[test]

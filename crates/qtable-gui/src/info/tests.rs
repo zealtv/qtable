@@ -291,7 +291,7 @@ fn hovering_a_path_field_records_its_subject_and_the_view_builds() {
     assert_eq!(state.id(), Id::Path);
     assert_eq!(state.subject(), Some(&Subject::Path(track)));
     let project = two_destination_project();
-    let _ = view(&state, &project);
+    let _ = view(&state, &project, &Default::default());
 }
 
 #[test]
@@ -330,9 +330,8 @@ fn breakdowns_share_ordered_levels_and_absolute_entries_skip_the_ancestors() {
         strip[0].breakdown,
         "Output /bop · Group /drums · Track /kick"
     );
-    let device = project.device_mut(reference.device).unwrap();
-    let target = device.target_mut().unwrap();
-    target.events[0].path = OscAddress::Absolute("/direct".into());
+    project.definition_of_mut(reference.device).unwrap().events[0].path =
+        OscAddress::Absolute("/direct".into());
     let absolute = address_details(&project, &subject).unwrap();
     assert_eq!(absolute.len(), 1);
     assert_eq!(absolute[0].address, "/direct");
@@ -349,4 +348,284 @@ fn breakdowns_omit_empty_pieces_and_do_not_repeat_a_destinations_own_path() {
     project.tracks[0].path = Path::default();
     let lines = address_details(&project, &Subject::Path(TrackId(1))).unwrap();
     assert_eq!(lines[0].breakdown, "Output /bop");
+}
+
+#[test]
+fn info_reads_the_descriptions_a_definition_holds_as_plain_text() {
+    use qtable_engine::model::{DeviceId, TrackId};
+    let project =
+        qtable_engine::file::load("../qtable-engine/tests/fixtures/v19-imported.ron").unwrap();
+    let (track, device) = (TrackId(1), DeviceId(1));
+    let entry = |parameter: bool, key: &str| {
+        EntryRef::target(parameter, track, device, &EntryKey(key.into()))
+    };
+    // An event shows its own description, line break kept.
+    let nil = Subject::TargetEntry(entry(false, "nil"));
+    assert_eq!(descriptions(&project, &nil), ["Does nil\nTwice"]);
+    // An argument shows its own, then its entry's.
+    let angle = Subject::TargetField(entry(true, "position"), FieldKey("arg_1".into()));
+    assert_eq!(
+        descriptions(&project, &angle),
+        ["Angle in degrees", "Position in spherical coordinates"]
+    );
+    // An entry without one says nothing, and a Target's Path shows the definition's.
+    let mode = Subject::TargetEntry(entry(true, "mode"));
+    assert!(descriptions(&project, &mode).is_empty());
+    assert_eq!(
+        descriptions(&project, &Subject::TargetPath(track, device)),
+        ["Receiver geometry"]
+    );
+    // A stale subject, and one that stands for no definition, show nothing.
+    let gone = Subject::TargetEntry(entry(false, "gone"));
+    assert!(descriptions(&project, &gone).is_empty());
+    assert!(descriptions(&project, &Subject::Path(track)).is_empty());
+    // The panel builds around it.
+    let mut state = State::default();
+    state.show(Id::InfoView, angle);
+    let _ = view(&state, &project, &Default::default());
+}
+
+#[test]
+fn the_info_view_tells_a_variable_s_span_and_a_hit_s_value_and_address() {
+    let project = crate::inspector::hit_path::tests::example();
+    let track = project.tracks[0].id;
+    let device = project.tracks[0].devices[0].id;
+    // The Target Path: its addresses show the braces as typed, then the variable's span.
+    let path = Subject::TargetPath(track, device);
+    assert_eq!(addresses(&project, &path).unwrap(), ["Boxes: /{box}"]);
+    assert_eq!(
+        variable_spans(&project, &path),
+        ["box: 0 to 3, 4 addresses"]
+    );
+    let event = Subject::TargetEntry(EntryRef::target(
+        false,
+        track,
+        device,
+        &EntryKey("id".into()),
+    ));
+    assert_eq!(
+        variable_spans(&project, &event),
+        ["box: 0 to 3, 4 addresses"]
+    );
+    // The variable itself (its PATH cell, Name and Values).
+    let variable = Subject::TargetField(
+        EntryRef::target(true, track, device, &EntryKey(TARGET_PATH.into())),
+        FieldKey("box".into()),
+    );
+    assert_eq!(
+        variable_lines(&project, &variable),
+        ["Path variable box", "box: 0 to 3, 4 addresses", "Value: 0"]
+    );
+    // A pinned hit, and a following one: the second clip's hits follow under a stepped
+    // envelope, which gives hit 2 the value 2 at its beat.
+    let hit = |slot, hits: &[usize]| Subject::Hit {
+        track,
+        slot,
+        hits: hits.to_vec(),
+        variable: VariableKey("box".into()),
+    };
+    assert_eq!(
+        variable_lines(&project, &hit(0, &[2])),
+        ["Path variable box", "This hit: 2"]
+    );
+    assert_eq!(
+        addresses(&project, &hit(0, &[2])).unwrap(),
+        ["Boxes: /2/debug/id"]
+    );
+    // One hit's address is the whole line: no breakdown repeats it.
+    assert!(
+        address_details(&project, &hit(0, &[2]))
+            .unwrap()
+            .iter()
+            .all(|line| line.breakdown.is_empty())
+    );
+    assert_eq!(
+        variable_lines(&project, &hit(1, &[2])),
+        [
+            "Path variable box",
+            "This hit: follows the Target, 2 by this clip's envelope"
+        ]
+    );
+    assert_eq!(
+        addresses(&project, &hit(1, &[2])).unwrap(),
+        ["Boxes: /2/debug/id"]
+    );
+    // Several hits say so, and show the address with its braces.
+    assert_eq!(
+        variable_lines(&project, &hit(0, &[0, 1, 2, 3])),
+        ["Path variable box", "4 selected hits: their values differ"]
+    );
+    assert_eq!(
+        addresses(&project, &hit(0, &[0, 1, 2, 3])).unwrap(),
+        ["Boxes: /{box}/debug/id"]
+    );
+    assert_eq!(
+        variable_lines(&project, &hit(1, &[0, 3])),
+        ["Path variable box", "2 selected hits follow the Target"]
+    );
+    let mut pinned_alike = project.clone();
+    for event in &mut pinned_alike.tracks[0].slots[0]
+        .clip
+        .as_mut()
+        .unwrap()
+        .events
+    {
+        event.variables.insert(
+            VariableKey("box".into()),
+            qtable_engine::model::PathValue::Int(2),
+        );
+    }
+    assert_eq!(
+        variable_lines(&pinned_alike, &hit(0, &[1, 3])),
+        ["Path variable box", "2 selected hits: 2"]
+    );
+    // Without an envelope a following hit takes the stored value.
+    let mut bare = project.clone();
+    bare.tracks[0].slots[1]
+        .clip
+        .as_mut()
+        .unwrap()
+        .lanes
+        .retain(|lane| !matches!(lane, qtable_engine::model::Lane::Envelope(_)));
+    assert_eq!(
+        variable_lines(&bare, &hit(1, &[2])),
+        ["Path variable box", "This hit: follows the Target (0)"]
+    );
+    assert_eq!(
+        addresses(&bare, &hit(1, &[2])).unwrap(),
+        ["Boxes: /0/debug/id"]
+    );
+    // A parameter under the variable path shows the span, as an event does: it follows the
+    // variable, so there is no "for now" line.
+    let add = qtable_engine::edit::ProjectEdit::edit_definition_of(
+        &project,
+        device,
+        qtable_engine::edit::DefinitionEdit::AddParameter {
+            path: OscAddress::Relative("/gain".into()),
+            name: "Gain".into(),
+        },
+    )
+    .unwrap();
+    let mut engine = Engine::new(project).unwrap();
+    engine
+        .execute(qtable_engine::engine::Command::Edit(add))
+        .unwrap();
+    let mut project = engine.project().clone();
+    let gain = target_of(&project, track, device)
+        .unwrap()
+        .1
+        .parameters()
+        .iter()
+        .find(|p| p.name == "Gain")
+        .map(|p| p.key.clone())
+        .unwrap();
+    assert_eq!(
+        variable_spans(
+            &project,
+            &Subject::TargetEntry(EntryRef::target(true, track, device, &gain))
+        ),
+        ["box: 0 to 3, 4 addresses"]
+    );
+    // A long list of names shows its first few and counts the rest, on one short line.
+    let mut many = project.clone();
+    many.tracks[0].devices[0]
+        .kind
+        .target_mut()
+        .unwrap()
+        .variables[0]
+        .values = qtable_engine::model::VariableValues::names((1..=256).map(|n| format!("n{n}")));
+    assert_eq!(
+        variable_spans(&many, &path),
+        ["box: n1, n2, n3, n4, n5, n6 and 250 more, 256 addresses"]
+    );
+    // Mixed values read part by part, a range as its ends; past six parts the rest is counted
+    // in values.
+    for (values, said) in [
+        ("0..49, all, g1", "box: 0 to 49, all, g1, 52 addresses"),
+        (
+            "a, b, c, d, e, 0..9, f, 10..19",
+            "box: a, b, c, d, e, 0 to 9 and 11 more, 26 addresses",
+        ),
+    ] {
+        many.tracks[0].devices[0]
+            .kind
+            .target_mut()
+            .unwrap()
+            .variables[0]
+            .values = qtable_engine::model::VariableValues::parse(values).unwrap();
+        assert_eq!(variable_spans(&many, &path), [said], "{values}");
+    }
+    // A huge range is counted, never listed.
+    let target = project.tracks[0].devices[0].kind.target_mut().unwrap();
+    target.variables[0].values = qtable_engine::model::VariableValues::range(0, u32::MAX);
+    assert_eq!(
+        variable_spans(&project, &path),
+        ["box: 0 to 4294967295, 4294967296 addresses"]
+    );
+}
+
+fn messages_fixture() -> qtable_engine::model::Project {
+    qtable_engine::file::load(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/messages.ron"),
+    )
+    .unwrap()
+}
+
+fn message_subject(key: &str) -> Subject {
+    Subject::Message {
+        track: TrackId(1),
+        slot: 0,
+        key: MessageKey(key.into()),
+    }
+}
+
+#[test]
+fn a_message_lane_lists_its_whole_message_per_destination_and_what_it_sends() {
+    let project = messages_fixture();
+    let relative = message_subject("m2");
+    let lines = address_details(&project, &relative).unwrap();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(
+        lines[0].address,
+        "bopOS: /all/trig/gain lfo sine 0.2 1.0 4s"
+    );
+    assert_eq!(lines[0].breakdown, "Track /all · Message /trig/gain");
+    assert_eq!(
+        message_sends(&project, &relative).as_deref(),
+        Some("Sends s s f f s: lfo, sine, 0.2, 1.0, 4s")
+    );
+    // An absolute lane skips every Path; Ints and Bools show their own tags.
+    let absolute = message_subject("m3");
+    let lines = address_details(&project, &absolute).unwrap();
+    assert_eq!(lines[0].address, "/bop/master 0.8");
+    assert_eq!(lines[0].breakdown, "Message /bop/master (Absolute)");
+    assert_eq!(
+        message_sends(&project, &message_subject("m1")).as_deref(),
+        Some("Sends i i i: 0, 1, 2000")
+    );
+    // A lane that has gone resolves to nothing.
+    assert!(address_details(&project, &message_subject("m9")).is_none());
+    assert!(message_sends(&project, &message_subject("m9")).is_none());
+}
+
+#[test]
+fn a_message_lane_shows_control_characters_as_their_pictures() {
+    let mut project = messages_fixture();
+    let clip = project.clip_mut(TrackId(1), 0).unwrap();
+    let Some(qtable_engine::model::Lane::Message(lane)) = clip.lanes.get_mut(0) else {
+        panic!("the fixture's first lane is a message");
+    };
+    lane.arguments = vec![
+        qtable_engine::model::OscArgument::String("two\nlines".into()),
+        qtable_engine::model::OscArgument::Bool(true),
+    ];
+    let subject = message_subject("m1");
+    assert_eq!(
+        message_sends(&project, &subject).as_deref(),
+        Some("Sends s T: two␊lines, true")
+    );
+    assert_eq!(
+        address_details(&project, &subject).unwrap()[0].address,
+        "bopOS: /all/trig/gain \"two␊lines\" true"
+    );
 }

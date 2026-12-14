@@ -17,6 +17,7 @@ pub(super) enum ParsedCommand {
     StartTransport,
     StopTransport,
     Tempo(f64),
+    Signature(TimeSignature),
     Quantisation(GlobalQuantisation),
     Follow(bool),
     Status,
@@ -47,6 +48,18 @@ pub(super) fn parse_command(line: &str) -> Result<ParsedCommand, String> {
             .map(ParsedCommand::Tempo)
             .map_err(|_| "tempo expects a positive BPM number".to_owned()),
         "tempo" => Err("usage: tempo <bpm>".to_owned()),
+        "signature" if rest.len() == 1 => {
+            let usage = "usage: signature <numerator>/<denominator>";
+            let (n, d) = rest[0].split_once('/').ok_or(usage)?;
+            let signature =
+                TimeSignature::new(n.parse().map_err(|_| usage)?, d.parse().map_err(|_| usage)?)
+                    .map_err(|error| error.to_string())?;
+            signature
+                .check_transport_range()
+                .map_err(|error| error.to_string())?;
+            Ok(ParsedCommand::Signature(signature))
+        }
+        "signature" => Err("usage: signature <numerator>/<denominator>".into()),
         "follow-actions" | "follow" if rest == ["on"] => Ok(ParsedCommand::Follow(true)),
         "follow-actions" | "follow" if rest == ["off"] => Ok(ParsedCommand::Follow(false)),
         "follow-actions" | "follow" => Err("usage: follow-actions on|off".into()),

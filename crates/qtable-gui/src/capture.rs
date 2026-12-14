@@ -109,6 +109,8 @@ pub(crate) fn window_size() -> Option<iced::Size> {
 pub(crate) fn fixture_project() -> Option<qtable_engine::model::Project> {
     if var("QTABLE_CAPTURE_CLIP").as_deref() == Some("route-dropdown") {
         Some(output_band::capture_project())
+    } else if let Some(project) = browser::receivers::capture::project() {
+        Some(project)
     } else if mixer_band::capture_wants_states_fixture() {
         Some(mixer_band::states_fixture())
     } else if track_clipboard::capture_wants_fixture() {
@@ -163,6 +165,9 @@ pub(crate) fn apply(
         };
         app.open_overlay(overlay::Overlay::Settings(tab));
     }
+    // `QTABLE_CAPTURE_RECEIVERS=empty|open|server|drag|imported` drives the Browser's Receivers
+    // against a stub receiver started in this process (see `browser::receivers::capture`).
+    browser::receivers::capture::apply(&mut app);
     // `QTABLE_CAPTURE_METER_BANDS=<scene>` draws Address bands on every meter (not saved).
     if meter_bands::capture::scene().is_some() {
         app.remote
@@ -239,18 +244,47 @@ pub(crate) fn apply(
                 epoch: app.clip_view.editor.epoch,
             };
             let clip = clip.clone();
-            // The second hit sits on the absolute lane of the paths fixture.
-            let hit =
-                usize::from(std::env::var("QTABLE_CAPTURE_CLIP").as_deref() == Ok("absolute-lane"));
+            // The second hit sits on the absolute lane of the paths fixture; `message` picks the
+            // first hit of the clip's second message lane (the messages fixture, mockup 1).
+            let second_message = clip
+                .lanes
+                .iter()
+                .filter_map(|l| l.message())
+                .nth(1)
+                .map(|m| qtable_engine::model::HitRef::Message(m.key.clone()));
+            let hit = match std::env::var("QTABLE_CAPTURE_CLIP").as_deref() {
+                Ok("absolute-lane") => 1,
+                Ok("message") => clip
+                    .events
+                    .iter()
+                    .position(|e| Some(&e.definition) == second_message.as_ref())
+                    .unwrap_or(0),
+                _ => 0,
+            };
+            if std::env::var("QTABLE_CAPTURE_CLIP").as_deref() == Ok("message") {
+                app.dividers.capture_lanes();
+            }
             app.clip_view.editor.select_hit(&clip, key, Some(hit));
+            // Capture-only: show the Info View on that message lane.
+            if std::env::var("QTABLE_CAPTURE_INFO").as_deref() == Ok("message")
+                && let qtable_engine::model::HitRef::Message(lane) = &clip.events[hit].definition
+            {
+                let subject = info::Subject::Message {
+                    track: selected.track,
+                    slot: selected.slot,
+                    key: lane.clone(),
+                };
+                app.info.show(info::Id::MessageLane, subject);
+            }
             // Capture-only: show the Info View on that hit's lane.
             if std::env::var("QTABLE_CAPTURE_INFO").as_deref() == Ok("lane")
                 && let Some(scene) = app.project().scenes.get(selected.slot).map(|s| s.id)
+                && let Some(reference) = clip.events[hit].definition.event()
             {
                 let subject = info::Subject::Lane {
                     track: selected.track,
                     scene,
-                    event: clip.events[hit].definition.clone(),
+                    event: reference.clone(),
                 };
                 app.info.show(info::Id::TargetEntryPath, subject);
             }
@@ -298,10 +332,11 @@ pub(crate) fn apply(
             }
         }
     }
-    if std::env::var_os("QTABLE_CAPTURE_SCENE").is_some() {
-        app.selection.clip = None;
-        app.selection.scene = app.project().scenes.first().map(|scene| scene.id);
-        app.selection.inspector_tab = inspector_panel::Tab::Scene;
+    // Select the first scene as a click on its name does, so its cell takes the selection fill.
+    if std::env::var_os("QTABLE_CAPTURE_SCENE").is_some()
+        && let Some(scene) = app.project().scenes.first().map(|scene| scene.id)
+    {
+        let _ = update(&mut app, Message::Grid(grid::Action::SelectScene(scene)));
     }
     // The lanes capture plays the clip it selected even when QTABLE_CAPTURE_TRACK then
     // selects the track, so the device chain shows automation marks.
@@ -392,6 +427,9 @@ pub(crate) fn apply(
             let _ = update(&mut app, Message::Grid(action));
         }
     }
+    if let Ok(scenario) = std::env::var("QTABLE_CAPTURE_CLIPS") {
+        multi_clip(&mut app, &scenario);
+    }
     if std::env::var_os("QTABLE_CAPTURE_MIXER").is_some() {
         for tab in [
             inspector_panel::Tab::Track,
@@ -440,6 +478,36 @@ pub(crate) fn apply(
         if kind == "redo" {
             let shifted = iced::keyboard::Modifiers::COMMAND | iced::keyboard::Modifiers::SHIFT;
             let _ = update(&mut app, key(shifted));
+        }
+    }
+    // Typing a message into an empty slot (design of 2026-12-13, mockup 2), on the third slot of
+    // the first track: `open` presses `/` there and types, `made` then presses Return, and
+    // `refused` types a message with an unclosed quote and presses Return. The ordinary
+    // messages, as the key and the field send them; the field's own typing is tested headless.
+    if let Ok(kind) = std::env::var("QTABLE_CAPTURE_TYPED_SLOT")
+        && let Some(track) = first_track
+    {
+        let _ = update(&mut app, Message::Grid(grid::Action::Select(track, 2)));
+        capture_task = capture_task.chain(update(
+            &mut app,
+            Message::ClipShortcut(clip_shortcuts::Shortcut::TypeMessage),
+        ));
+        let typed = if kind == "refused" {
+            "/trig/gain \"lfo sine 0.2"
+        } else {
+            "/trig/gain lfo sine 0.2 1 4s"
+        };
+        let _ = update(
+            &mut app,
+            Message::Edit(crate::messages::EditMessage::RenameDraftChanged(
+                typed.into(),
+            )),
+        );
+        if kind != "open" {
+            let _ = update(
+                &mut app,
+                Message::Edit(crate::messages::EditMessage::CommitRenameClip(typed.into())),
+            );
         }
     }
     // Capture ⌘, ⌘S and ⇧⌘S through the ordinary key message, with no desktop input.
@@ -498,6 +566,16 @@ pub(crate) fn apply(
     {
         let _ = update(&mut app, Message::Play);
         let _ = update(&mut app, Message::Grid(grid::Action::LaunchScene(scene)));
+        // A launch selects the scene, as a click on its button does; with a clip flag the
+        // capture selects that clip again, so the Detail View shows it during playback.
+        if std::env::var_os("QTABLE_CAPTURE_CLIP").is_some()
+            && let Some(clip) = lanes_clip
+        {
+            let _ = update(
+                &mut app,
+                Message::Grid(grid::Action::Select(clip.track, clip.slot)),
+            );
+        }
     }
     // Capture-only: play the mixed-lanes fixture's clip and change its Level by hand, so
     // the engine reports that argument overridden and its lane shows a grey dot.
@@ -551,6 +629,9 @@ pub(crate) fn apply(
             app.selection.clip = lanes_clip;
         }
         inspector::lane_view::capture(&mut app, &scenario);
+    }
+    if let Ok(scenario) = std::env::var("QTABLE_CAPTURE_LINE") {
+        inspector::message_field::capture(&mut app, &scenario);
     }
     if let Ok(window) = std::env::var("QTABLE_CAPTURE_ZOOM") {
         inspector::event_editor::capture_zoom(&mut app, &window);
@@ -674,4 +755,62 @@ pub(crate) fn apply(
         }
     }
     (app, capture_task)
+}
+
+/// `QTABLE_CAPTURE_CLIPS=selected|moved`: on the first clip track, clips A, B and C on rows 1, 2
+/// and 4 and X and Y on rows 5 and 6 (made through ordinary edits), selected by a click on A, a
+/// Shift-click on B and a Command-click on C; `moved` then drops them as a drag of B two rows
+/// down publishes it. No pointer input.
+#[cfg(any(test, feature = "dev-hooks"))]
+fn multi_clip(app: &mut crate::app::App, scenario: &str) {
+    use qtable_engine::edit::ProjectEdit;
+    use qtable_engine::engine::Command;
+    use qtable_engine::model::BeatTime;
+    let Some(track) = app.project().clip_tracks().next().map(|t| t.id) else {
+        return;
+    };
+    for (slot, name) in [(0, "A"), (1, "B"), (3, "C"), (4, "X"), (5, "Y")] {
+        if app.project().clip(track, slot).is_none() {
+            edit_actions::execute_edit(
+                app,
+                Command::Edit(ProjectEdit::CreateClip {
+                    track,
+                    slot,
+                    length: BeatTime::from_beats(4).unwrap_or(BeatTime(0)),
+                }),
+            );
+        }
+        edit_actions::execute_edit(
+            app,
+            Command::Edit(ProjectEdit::RenameClip {
+                track,
+                slot,
+                name: name.into(),
+            }),
+        );
+    }
+    for action in [
+        grid::Action::Select(track, 0),
+        grid::Action::ClickClip {
+            track,
+            slot: 1,
+            range: true,
+        },
+        grid::Action::ClickClip {
+            track,
+            slot: 3,
+            range: false,
+        },
+    ] {
+        let _ = update(app, Message::Grid(action));
+    }
+    if scenario == "moved" {
+        let action = grid::Action::DropClips {
+            from: grid::Selection { track, slot: 1 },
+            slots: vec![0, 1, 3],
+            offset: 2,
+            copy: false,
+        };
+        let _ = update(app, Message::Grid(action));
+    }
 }

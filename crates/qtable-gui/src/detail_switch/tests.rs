@@ -548,7 +548,10 @@ fn one_block_per_device_as_wide_in_proportion_as_the_real_one() {
     let shown = shown_blocks(&app);
     assert_eq!(shown.len(), 2);
     for (block, device) in shown.iter().zip(devices) {
-        assert_eq!(block.width, crate::device_chain::device_width(device));
+        assert_eq!(
+            block.width,
+            crate::device_chain::device_width(device, &app.project().definitions)
+        );
     }
     // The Target's face is wider than the collapsed Monitor, and so is its block.
     let placed = layout(&shown);
@@ -669,10 +672,37 @@ fn the_device_thumbnail_key_holds_still_while_nothing_it_shows_changes() {
 }
 
 #[test]
+fn a_block_shows_the_switch_as_playback_has_it_not_as_stored() {
+    use qtable_engine::scheduler::{AutomationState, AutomationValue};
+    let mut app = chain_app();
+    let track = app.project().track(TrackId(1)).unwrap();
+    let device = track.devices[0].clone();
+    assert!(device.active, "stored on");
+    let field = crate::device_chain::device_on_field(track.id, &device);
+    // An envelope holds the Target off while its stored switch stays on.
+    app.snapshot.automation = vec![AutomationValue {
+        field,
+        value: 0.0,
+        state: AutomationState::Following,
+    }];
+    let shown = shown_blocks(&app);
+    assert!(!shown[0].on, "the miniature dims as the device face does");
+    assert!(
+        shown[1].on,
+        "a device nothing drives keeps its stored switch"
+    );
+}
+
+#[test]
 fn blocks_read_the_devices_and_the_selection_they_are_given() {
     let app = chain_app();
     let devices = &app.project().track(TrackId(1)).unwrap().devices;
-    let picked = blocks(devices, &[devices[1].id]);
+    let picked = blocks(
+        devices,
+        &app.project().definitions,
+        &[devices[1].id],
+        |device| device.active,
+    );
     assert!(!picked[0].selected && picked[1].selected);
 }
 
@@ -738,7 +768,7 @@ fn the_columns_come_from_the_face_the_chain_lays_out() {
     let app = chain_app();
     let theme = crate::control::LIVE_DARK;
     let target = &app.project().track(TrackId(1)).unwrap().devices[0];
-    let columns = crate::device_chain::device_columns(target);
+    let columns = crate::device_chain::device_columns(target, &app.project().definitions);
     assert!(
         columns >= 2,
         "the mixed project's Target has events and parameters"

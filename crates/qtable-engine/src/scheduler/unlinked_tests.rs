@@ -362,9 +362,9 @@ fn unlinked_flat_stretch_wakes_at_own_wrap_and_delayed_samples_keep_their_phase(
 fn unlinked_and_linked_jumps_coalesce_but_each_samples_its_own_time() {
     let mut project = fixture(Some(region(2, 8, 2, 5, true)), &[(0, 0.0), (10, 1.0)], 0.0);
     let track = &mut project.tracks[0];
-    let device = track.first_target_mut_or_insert(|| DeviceId(99));
-    let id = device.id;
-    let target = device.target_mut().unwrap();
+    let device = track.first_target_mut_or_insert(&mut project.definitions, || DeviceId(99));
+    let id = device.id();
+    let target = device.into_definition();
     target.parameters.push(ParameterDef {
         key: EntryKey("other".into()),
         name: String::new(),
@@ -375,6 +375,8 @@ fn unlinked_and_linked_jumps_coalesce_but_each_samples_its_own_time() {
             true,
         )],
         send_mode: SendMode::Continuous,
+        description: String::new(),
+        source: None,
     });
     track.slots[0]
         .clip
@@ -397,6 +399,7 @@ fn unlinked_and_linked_jumps_coalesce_but_each_samples_its_own_time() {
                 })
                 .collect(),
         }));
+    project.seed_values();
     let (p, c, a, start) = rig(project);
     let at = c.instant_at(BeatTime(6 * B)).unwrap();
     let events: Vec<_> = p

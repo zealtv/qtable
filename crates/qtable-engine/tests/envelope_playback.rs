@@ -6,14 +6,20 @@ use qtable_test_support::TestReceiver;
 use rosc::OscType;
 use std::time::{Duration, Instant};
 
+/// `p` with a current value for each argument an edit of its definitions added.
+fn seeded(mut p: Project) -> Project {
+    p.seed_values();
+    p
+}
+
 fn project(receiver: &TestReceiver) -> Project {
     let mut track = Track::new(TrackId(1), "Automated", 1);
     track.route = Route::single(TrackId(2));
-    let device = track.first_target_mut_or_insert(|| DeviceId(1));
-    let target = device.target_mut().unwrap();
+    let mut definitions = Definitions::default();
+    let device = track.first_target_mut_or_insert(&mut definitions, || DeviceId(1));
+    let target = device.into_definition();
     let mut y = FieldDef::new(FieldKey("y".into()), FieldType::Int, true);
     y.range = Some([0.0, 10.0]);
-    y.value = Some(7.0);
     target.parameters.push(ParameterDef {
         key: EntryKey("xy".into()),
         name: String::new(),
@@ -23,6 +29,8 @@ fn project(receiver: &TestReceiver) -> Project {
             y,
         ],
         send_mode: SendMode::OnRelease,
+        description: String::new(),
+        source: None,
     });
     let mut clip = Clip::new(ClipId(1), "Ramp", BeatTime(960), LIVE_CLIP_PALETTE[0]).unwrap();
     clip.looping = false;
@@ -47,7 +55,7 @@ fn project(receiver: &TestReceiver) -> Project {
         ],
     }));
     track.slots[0].clip = Some(clip);
-    Project {
+    let mut p = Project {
         tracks: vec![track],
         outputs: vec![Track::new_output(
             TrackId(2),
@@ -59,9 +67,16 @@ fn project(receiver: &TestReceiver) -> Project {
             id: SceneId(1),
             name: "Scene".into(),
             follow_actions: Default::default(),
+            tempo: None,
+            time_signature: None,
         }],
+        definitions,
         ..Project::default()
-    }
+    };
+    p.seed_values();
+    let values = &mut p.tracks[0].devices[0].target_mut().unwrap().values;
+    values.set_number(&EntryKey("xy".into()), &FieldKey("y".into()), 7.0);
+    p
 }
 
 #[test]
@@ -145,7 +160,7 @@ fn curved_target_and_mapped_probe_level_share_the_same_frame_in_on_release() {
     mixer.target = ArgumentRef::probe_level(TrackId(1));
     mixer.points[0].curve = -0.25;
     clip.lanes.push(Lane::Envelope(mixer));
-    let mut engine = Engine::new(p).unwrap();
+    let mut engine = Engine::new(seeded(p)).unwrap();
     let before = engine.project().clone();
     let revision = engine.project_revision();
     engine
@@ -192,7 +207,7 @@ fn curved_target_and_mapped_probe_level_share_the_same_frame_in_on_release() {
 fn discrete_arguments_and_continuous_values_share_one_complete_message() {
     let receiver = TestReceiver::bind().unwrap();
     let mut p = project(&receiver);
-    let target = p.tracks[0].devices[0].target_mut().unwrap();
+    let target = p.definition_of_mut(DeviceId(1)).unwrap();
     target.parameters[0].fields.push(FieldDef::new(
         FieldKey("gate".into()),
         FieldType::Bool,
@@ -230,7 +245,7 @@ fn discrete_arguments_and_continuous_values_share_one_complete_message() {
                 ],
             }));
     }
-    let mut engine = Engine::new(p).unwrap();
+    let mut engine = Engine::new(seeded(p)).unwrap();
     engine
         .execute(Command::LaunchClip {
             track: TrackId(1),
@@ -260,9 +275,9 @@ fn discrete_arguments_and_continuous_values_share_one_complete_message() {
 fn threshold_holds_ramp_samples_but_delivers_the_final_value() {
     let receiver = TestReceiver::bind().unwrap();
     let mut p = project(&receiver);
-    let target = p.tracks[0].devices[0].target_mut().unwrap();
+    let target = p.definition_of_mut(DeviceId(1)).unwrap();
     target.parameters[0].fields[0].threshold = 1.0;
-    let mut engine = Engine::new(p).unwrap();
+    let mut engine = Engine::new(seeded(p)).unwrap();
     engine
         .execute(Command::LaunchClip {
             track: TrackId(1),
@@ -288,7 +303,7 @@ fn threshold_holds_ramp_samples_but_delivers_the_final_value() {
 fn off_grid_jump_project(receiver: &TestReceiver) -> Project {
     let mut p = project(receiver);
     p.outputs[0].output.as_mut().unwrap().stage.frame_rate = 1.0;
-    let target = p.tracks[0].devices[0].target_mut().unwrap();
+    let target = p.definition_of_mut(DeviceId(1)).unwrap();
     target.parameters[0].fields.push(FieldDef::new(
         FieldKey("gate".into()),
         FieldType::Bool,
@@ -372,7 +387,7 @@ fn closed_sources_send_nothing_while_automation_runs_and_reopen_with_the_current
             };
             (active(false), active(true))
         };
-        let mut engine = Engine::new(p).unwrap();
+        let mut engine = Engine::new(seeded(p)).unwrap();
         let launched = Instant::now();
         engine
             .execute(Command::LaunchClip {
@@ -457,7 +472,7 @@ fn command_override_and_reenable_are_runtime_only_and_per_argument() {
                 },
             ],
         }));
-    let mut engine = Engine::new(p).unwrap();
+    let mut engine = Engine::new(seeded(p)).unwrap();
     let key = FieldRef {
         parameter: ParameterRef {
             track: TrackId(1),
@@ -566,7 +581,7 @@ fn worker_sends_unlinked_wraps_then_holds_own_end_while_clip_keeps_playing() {
     };
     envelope.region = Some(own);
     let lane = qtable_engine::edit::LaneKey::Envelope(envelope.target.clone());
-    let mut engine = Engine::new(p).unwrap();
+    let mut engine = Engine::new(seeded(p)).unwrap();
     engine
         .execute(Command::LaunchClip {
             track: TrackId(1),

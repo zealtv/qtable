@@ -229,12 +229,13 @@ fn paused(app: &App, device: DeviceId) -> bool {
     )
 }
 
-/// Read one Monitor's feed now, whether or not its view is paused, if Device On is on.
+/// Read one Monitor's feed now, whether or not its view is paused, if Device On is on (as
+/// playback has it: an envelope may switch it off).
 fn fetch(app: &mut App, device: DeviceId, log: bool) {
     if app
         .project()
         .device(device)
-        .is_none_or(|(_, device)| !device.active)
+        .is_none_or(|(_, device)| !super::shown_on(app, device))
     {
         return;
     }
@@ -609,9 +610,13 @@ pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Elem
         settings.paused,
     );
     if !device.expanded {
-        return container(theme_text(app, format!("{rate:.0} msg/s"), device.active))
-            .center(Length::Fill)
-            .into();
+        return container(theme_text(
+            app,
+            format!("{rate:.0} msg/s"),
+            super::shown_on(app, device),
+        ))
+        .center(Length::Fill)
+        .into();
     }
     let strip = strip(
         app,
@@ -743,7 +748,11 @@ fn strip<'a>(
     .align_y(iced::Alignment::Center)
     .height(Length::Fill);
     if let Some(count) = dropped {
-        strip = strip.push(theme_text(app, format!("{count} dropped"), device.active));
+        strip = strip.push(theme_text(
+            app,
+            format!("{count} dropped"),
+            super::shown_on(app, device),
+        ));
     }
     strip.into()
 }
@@ -856,10 +865,11 @@ fn table_body<'a>(
     let rate = Length::Fixed(detail::MONITOR_RATE_WIDTH);
     let count = Length::Fixed(detail::MONITOR_COUNT_WIDTH);
     let age = Length::Fixed(detail::MONITOR_AGE_WIDTH);
+    let on = super::shown_on(app, device);
     let lines = shown
         .into_iter()
         .map(|line| {
-            let ink = if device.active {
+            let ink = if on {
                 theme::blend(rest, lit, line.level)
             } else {
                 app.theme.text_disabled
@@ -926,7 +936,7 @@ fn log_body<'a>(
     lines: Vec<LogLine>,
     output: bool,
 ) -> Element<'a, Message> {
-    let ink = if device.active {
+    let ink = if super::shown_on(app, device) {
         app.theme.control_foreground
     } else {
         app.theme.text_disabled

@@ -4,6 +4,7 @@
 use super::canvas::Hosted;
 use super::help::{self, HelpId, Hover, Identity};
 use super::path_field::{CURSOR_FLOOR, PathFrame, PrefixText, measure};
+use super::path_readout::{PathReadout, SpanLine};
 use super::text_field::TextField;
 use super::{
     Activator, Button, Control, ControlKind, Dropdown, Face, Glyph, Interaction, LIVE_DARK, Look,
@@ -657,7 +658,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         let changed = on_input.clone();
         let drafted = on_input.clone();
         let reset_input = move |text: String| drafted(text);
-        let mut widget = field(looks, control.kind.placeholder, value).width(control.role.width());
+        let mut widget = field(looks, &control.kind.placeholder, value).width(control.role.width());
         if control.state.enabled {
             widget = widget
                 .on_input(move |s| changed(s))
@@ -682,7 +683,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         let number = super::number_input::NumberInput::new(
             widget,
             value,
-            control.kind.placeholder,
+            control.kind.placeholder.clone(),
             looks,
             control.kind.surface,
             if control.role.is_compact() {
@@ -751,14 +752,14 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         size: u32,
     ) -> Element<'e, M> {
         let looks = Looks::of(&control.kind, &self.theme, control.state);
-        let input = field(looks, control.kind.placeholder, value)
+        let input = field(looks, &control.kind.placeholder, value)
             .width(control.role.width())
             .size(size)
             .align_x(alignment::Horizontal::Right);
         let widget = super::number_input::NumberInput::new(
             input,
             value,
-            control.kind.placeholder,
+            control.kind.placeholder.clone(),
             looks,
             control.kind.surface,
             size,
@@ -851,7 +852,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
     pub(crate) fn path<
         'e,
         M: ControlMessage<Key> + 'e,
-        S: Clone + Into<<Key::Help as HelpId>::Subject>,
+        S: Clone + Into<Option<<Key::Help as HelpId>::Subject>>,
     >(
         &self,
         control: Control<PathField<S>, Key>,
@@ -964,7 +965,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         let element = help::widget_with(
             Element::from(frame),
             control.identity.clone(),
-            Some(control.kind.subject.clone().into()),
+            control.kind.subject.clone().into(),
             M::info,
         );
         self.focus.wrap(
@@ -973,6 +974,35 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
             control.state.invalid,
             element,
             M::focused,
+        )
+    }
+
+    /// A path read-out: a composed message as flat text in the path inks, inset as a path
+    /// field's text sits so nothing shifts when a row swaps one for the other. It takes no
+    /// focus; hovering gives the Info View its entry and subject.
+    pub(crate) fn path_readout<
+        'e,
+        M: ControlMessage<Key> + 'e,
+        S: Clone + Into<Option<<Key::Help as HelpId>::Subject>>,
+    >(
+        &self,
+        control: Control<PathReadout<S>, Key>,
+    ) -> Element<'e, M> {
+        let line = SpanLine::new(&control.kind, TEXT_SIZE, self.theme, control.state.enabled);
+        // The path field's 1 px frame and 4 px lead.
+        let face = container(
+            iced::widget::row![Space::new().width(5), Element::from(line)]
+                .align_y(alignment::Vertical::Center),
+        )
+        .width(control.role.width())
+        .height(CONTROL_HEIGHT)
+        .align_y(alignment::Vertical::Center)
+        .clip(true);
+        help::widget_with(
+            face,
+            control.identity.clone(),
+            control.kind.subject.clone().into(),
+            M::info,
         )
     }
 
@@ -1079,10 +1109,44 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         T: ToString + PartialEq + Clone + 'e,
         L: Borrow<[T]> + 'e,
     {
+        self.dropdown_inner(control, options, selected, None, on_select)
+    }
+
+    /// `dropdown`, showing `placeholder` in disabled ink while nothing is chosen.
+    pub(crate) fn dropdown_with_placeholder<'e, T, L, M: ControlMessage<Key> + 'e>(
+        &self,
+        control: Control<Dropdown, Key>,
+        options: L,
+        selected: Option<T>,
+        placeholder: String,
+        on_select: impl Fn(T) -> M + 'e,
+    ) -> Element<'e, M>
+    where
+        T: ToString + PartialEq + Clone + 'e,
+        L: Borrow<[T]> + 'e,
+    {
+        self.dropdown_inner(control, options, selected, Some(placeholder), on_select)
+    }
+
+    fn dropdown_inner<'e, T, L, M: ControlMessage<Key> + 'e>(
+        &self,
+        control: Control<Dropdown, Key>,
+        options: L,
+        selected: Option<T>,
+        placeholder: Option<String>,
+        on_select: impl Fn(T) -> M + 'e,
+    ) -> Element<'e, M>
+    where
+        T: ToString + PartialEq + Clone + 'e,
+        L: Borrow<[T]> + 'e,
+    {
         let looks = Looks::of(&control.kind, &self.theme, control.state);
         if !control.state.enabled {
             // A pick list cannot be disabled, so show its closed face without the list.
-            let face = selected.map(|value| value.to_string()).unwrap_or_default();
+            let face = selected
+                .map(|value| value.to_string())
+                .or(placeholder)
+                .unwrap_or_default();
             let widget = button(
                 iced::widget::row![
                     text(face).size(TEXT_SIZE).font(VALUE_FONT),
@@ -1105,6 +1169,9 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
             return self.finish(&control, widget);
         }
         let mut widget = picker(looks, options, selected, on_select).width(control.role.width());
+        if let Some(placeholder) = placeholder {
+            widget = widget.placeholder(placeholder);
+        }
         if let Some(height) = control.role.height() {
             // A fixed role (a title strip's 16 px) sets the closed face's height: a pixel of
             // padding above and below, and a line as tall as what remains.

@@ -91,7 +91,9 @@ pub(super) fn policy(command: &SchedulerCommand) -> Policy {
         SchedulerCommand::Play
         | SchedulerCommand::Stop
         | SchedulerCommand::SetTempo(_)
-        | SchedulerCommand::UpdateProject(_) => Policy::Epoch,
+        | SchedulerCommand::SetTimeSignature(_)
+        | SchedulerCommand::UpdateProject(_)
+        | SchedulerCommand::UpdateValidatedProject(_) => Policy::Epoch,
         SchedulerCommand::CancelSceneLaunch | SchedulerCommand::ReEnableAutomation(_) => {
             Policy::Sync
         }
@@ -159,10 +161,38 @@ pub(super) fn apply(
         oneshots,
         streams,
     } = io;
+    // Preserve the public raw-snapshot boundary, but do not recheck engine edits.
+    let command = match command {
+        SchedulerCommand::UpdateProject(project) => {
+            match crate::ingress::ValidatedProject::validate(project) {
+                Ok(project) => {
+                    // Splits a raw project's validation from its controls in the phase marks.
+                    marks::mark("update.validated");
+                    SchedulerCommand::UpdateValidatedProject(
+                        parameter_controls::PreparedProject::on_scheduler(
+                            project,
+                            stages.controls(),
+                        ),
+                    )
+                }
+                Err(error) => {
+                    tx.send(SchedulerEvent::Error(invalid(&error.to_string())));
+                    return true;
+                }
+            }
+        }
+        command => command,
+    };
+    // A scene's tempo or signature change due by now is the clock's own before any command
+    // reads or moves it. The planner keeps the deadlines of delayed sends from before it.
+    planner.settle(clock, effective);
     let was_playing = clock.is_playing();
-    // Streams' gates follow the transport, the valves and Device On, which only these commands
-    // change; a value edit or a fire leaves them as they are.
-    let gates = !matches!(policy(&command), Policy::Values | Policy::NonTemporal);
+    // Device On changes an envelope makes by the command's instant apply first, at their own
+    // beats, so the streams' run clocks move in time order (decided 2026-12-11).
+    streams.turn(stages.values(), effective);
+    // Streams' gates follow the transport, the valves and Device On, which any command but a fire
+    // may change: a value edit sets Device On by hand or by mapping.
+    let gates = policy(&command) != Policy::NonTemporal;
     let sync_automation = matches!(
         policy(&command),
         Policy::Sync | Policy::Epoch | Policy::Manual(_)
@@ -185,6 +215,10 @@ pub(super) fn apply(
                 debug_assert!(
                     {
                         let mut expected = (*planner.project).clone();
+                        // A scene launch moves the transport's tempo and signature, and the
+                        // engine's set takes them a frame later: not a value this update names.
+                        expected.tempo = project.tempo;
+                        expected.time_signature = project.time_signature;
                         fields.iter().all(|key| {
                             expected
                                 .set_parameter_values(
@@ -205,7 +239,7 @@ pub(super) fn apply(
         }
         SchedulerCommand::ReEnableAutomation(field) => reenable = Some(field),
         SchedulerCommand::FireEvent(track, event) => {
-            oneshots.fire(&planner.project, track, &event, effective);
+            oneshots.fire(&planner.project, stages.values(), track, &event, effective);
         }
         SchedulerCommand::Play => {
             if !clock.is_playing() {
@@ -254,6 +288,12 @@ pub(super) fn apply(
                 tx.send(SchedulerEvent::Error(invalid("tempo change failed")));
             }
         }
+        SchedulerCommand::SetTimeSignature(signature) => {
+            // Any representable signature, as the project takes: the range check belongs to the
+            // hand entry, and undo or redo may restore one only a set file can hold.
+            clock.set_time_signature(signature);
+            Arc::make_mut(&mut planner.project).time_signature = signature;
+        }
         SchedulerCommand::SetFollowActionsEnabled(value) => {
             Arc::make_mut(&mut planner.project).follow_actions_enabled = value;
         }
@@ -265,19 +305,24 @@ pub(super) fn apply(
         SchedulerCommand::Resolved(output, address) => {
             sender.insert_resolved(&output, address);
         }
-        SchedulerCommand::UpdateProject(project) => {
-            resolver.request(sender, project.configured_destinations());
+        SchedulerCommand::UpdateProject(_) => unreachable!("raw projects checked above"),
+        SchedulerCommand::UpdateValidatedProject(prepared) => {
+            resolver.request(sender, prepared.project().configured_destinations());
+            let (project, controls, quiet) = prepared.into_parts();
             // Keep a reference so the reaper thread frees the old project.
             let previous = Arc::clone(&planner.project);
-            let updated = planner.update_project(project, clock, effective);
+            marks::mark("update.begin");
+            let updated = planner.update_validated_project(project, clock, effective);
+            marks::mark("update.planner");
             if updated.is_ok() {
                 oneshots.prune(&planner.project);
                 streams.update(&planner.project, effective);
-                stages.update(
-                    &planner.project,
-                    parameter_controls::controls(&planner.project),
-                    effective,
-                );
+                marks::mark("update.streams");
+                // Built before the command came: on the engine's thread for an engine edit, or
+                // above, after validation, for a raw project.
+                marks::mark("update.controls");
+                reaper.retire(stages.update(&planner.project, controls, effective, quiet));
+                marks::mark("update.stages");
             }
             reaper.retire(previous);
             match updated {
@@ -300,7 +345,16 @@ pub(super) fn apply(
                 }
             }
         }
-        SchedulerCommand::CancelSceneLaunch => planner.cancel_scene_launch(clock, effective),
+        SchedulerCommand::CancelSceneLaunch => {
+            planner.cancel_scene_launch(clock, effective);
+            // The scene's tempo and signature change goes with its launches, unless it has
+            // already come due.
+            clock.schedule(crate::clock::TransportChange {
+                beat: BeatTime::ZERO,
+                tempo: None,
+                signature: None,
+            });
+        }
         SchedulerCommand::LaunchScene(scene) => {
             let stopped = !clock.is_playing();
             match planner.launch_scene(scene, clock, effective) {
@@ -327,8 +381,13 @@ pub(super) fn apply(
             }
         }
     }
-    if gates {
-        streams.gate(&planner.project, clock.is_playing(), effective);
+    if gates && !sync_automation {
+        streams.gate(
+            &planner.project,
+            stages.values(),
+            clock.is_playing(),
+            effective,
+        );
     }
     marks::mark("command.planned");
     // Keep automation history and prepared samples when the command changes no input they read.
@@ -342,6 +401,14 @@ pub(super) fn apply(
         &[],
         reenable.as_ref(),
     ));
+    // After the sync, so Device On reads as the command left playback: a launch, a Re-Enable
+    // Automation or an edit of its lane turns it by command.
+    streams.gate(
+        &planner.project,
+        stages.values(),
+        clock.is_playing(),
+        effective,
+    );
     if !was_playing && clock.is_playing() {
         stages.start(effective);
         marks::mark("start.end");
@@ -554,3 +621,6 @@ mod timing_tests;
 
 #[cfg(test)]
 mod queued_tests;
+
+#[cfg(test)]
+mod signature;

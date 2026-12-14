@@ -1,0 +1,55 @@
+{
+  "tree": {
+    "FULL_PATH": "/",
+    "CONTENTS": {
+      "parent": {
+        "FULL_PATH": "/parent",
+        "TYPE": "f",
+        "ACCESS": 3,
+        "VALUE": [
+          0.5
+        ],
+        "RANGE": [
+          {
+            "MIN": 0,
+            "MAX": 1
+          }
+        ],
+        "CONTENTS": {
+          "child": {
+            "FULL_PATH": "/parent/child",
+            "TYPE": "i",
+            "ACCESS": 2
+          }
+        }
+      },
+      "readonly": {
+        "FULL_PATH": "/readonly",
+        "TYPE": "f",
+        "ACCESS": 1,
+        "VALUE": [
+          0
+        ]
+      },
+      "novalue": {
+        "FULL_PATH": "/novalue",
+        "TYPE": "I",
+        "ACCESS": 0
+      },
+      "unknown": {
+        "FULL_PATH": "/unknown"
+      },
+      "wrong": {
+        "FULL_PATH": "/wrong",
+        "TYPE": "f",
+        "ACCESS": 5
+      },
+      "mismatch": {
+        "FULL_PATH": "/different",
+        "TYPE": "i",
+        "ACCESS": 3
+      }
+    }
+  },
+  "host_info": {}
+}

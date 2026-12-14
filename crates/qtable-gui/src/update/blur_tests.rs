@@ -100,6 +100,11 @@ fn group_path_blur_updates_preview_and_keeps_rejected_draft() {
 fn every_clip_and_scene_field_commits_on_focus_loss() {
     let mut app = app();
     let track = app.project().tracks[0].id;
+    // The Length field edits the loop length only with Loop on, and a new clip starts with it off.
+    send(
+        &mut app,
+        Message::Inspector(inspector::Message::ToggleLoop(track, 0)),
+    );
     let scene = app.project().scenes[0].id;
     let cases = [
         (DraftKey::clip(track, 0, ClipField::Length), "8"),

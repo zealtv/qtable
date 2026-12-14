@@ -3,12 +3,13 @@ use super::{Action, State};
 use crate::messages::Message;
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer, widget};
 use iced::{Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, Vector};
-use qtable_engine::model::{DeviceId, Track};
+use qtable_engine::model::{Definitions, DeviceId, Track};
 use widget::Tree;
 
 struct Region<'a> {
     content: Element<'a, Message>,
     track: &'a Track,
+    definitions: &'a Definitions,
     state: &'a State,
     cursor_position: Point,
 }
@@ -16,12 +17,14 @@ struct Region<'a> {
 pub(super) fn region<'a>(
     content: impl Into<Element<'a, Message>>,
     track: &'a Track,
+    definitions: &'a Definitions,
     state: &'a State,
     cursor_position: Point,
 ) -> Element<'a, Message> {
     Element::new(Region {
         content: content.into(),
         track,
+        definitions,
         state,
         cursor_position,
     })
@@ -87,14 +90,20 @@ impl Widget<Message, Theme, Renderer> for Region<'_> {
             .position()
             .filter(|p| viewport.contains(*p) && bounds.contains(*p));
         let local = point.map(|p| p - Vector::new(bounds.x, bounds.y));
+        // A moved device lands anywhere in the chain's viewport, including the empty area right
+        // of the last device, which the content's own bounds don't reach.
+        let drop_point = cursor
+            .position()
+            .filter(|p| viewport.contains(*p))
+            .map(|p| p - Vector::new(bounds.x, bounds.y));
         let device = local.and_then(|p| {
             self.track
                 .devices
                 .iter()
                 .enumerate()
                 .find(|(i, d)| {
-                    let x = offset(self.track, *i);
-                    p.x >= x && p.x < x + super::face::width(d)
+                    let x = offset(self.track, self.definitions, *i);
+                    p.x >= x && p.x < x + super::face::width(d, self.definitions)
                 })
                 .map(|(i, d)| (i, d.id))
         });
@@ -106,7 +115,7 @@ impl Widget<Message, Theme, Renderer> for Region<'_> {
             {
                 if let Some((index, id)) = device {
                     let p = local.unwrap();
-                    if p.y < 20.0 && p.x >= offset(self.track, index) + 24.0 {
+                    if p.y < 20.0 && p.x >= offset(self.track, self.definitions, index) + 24.0 {
                         publish(shell, Action::Begin(id, self.cursor_position));
                     } else {
                         publish(shell, Action::Select(id));
@@ -126,14 +135,7 @@ impl Widget<Message, Theme, Renderer> for Region<'_> {
             | Event::Window(iced::window::Event::RedrawRequested(_))
                 if self.state.drag.is_some() =>
             {
-                let over = local.map(|p| {
-                    self.track
-                        .devices
-                        .iter()
-                        .enumerate()
-                        .find(|(i, d)| p.x < offset(self.track, *i) + super::face::width(d) / 2.0)
-                        .map(|(_, d)| d.id)
-                });
+                let over = drop_point.map(|p| self.before(p.x));
                 if self
                     .state
                     .drag
@@ -146,14 +148,7 @@ impl Widget<Message, Theme, Renderer> for Region<'_> {
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
                 if self.state.drag.is_some() =>
             {
-                let over = local.map(|p| {
-                    self.track
-                        .devices
-                        .iter()
-                        .enumerate()
-                        .find(|(i, d)| p.x < offset(self.track, *i) + super::face::width(d) / 2.0)
-                        .map(|(_, d)| d.id)
-                });
+                let over = drop_point.map(|p| self.before(p.x));
                 publish(shell, Action::Over(over));
                 publish(shell, Action::Finish);
             }
@@ -208,7 +203,8 @@ impl Widget<Message, Theme, Renderer> for Region<'_> {
             let bounds = layout.bounds();
             let bar = Rectangle {
                 x: bounds.x
-                    + (offset(self.track, index) - 2.0).clamp(0.0, (bounds.width - 2.0).max(0.0)),
+                    + (offset(self.track, self.definitions, index) - 2.0)
+                        .clamp(0.0, (bounds.width - 2.0).max(0.0)),
                 y: bounds.y,
                 width: 2.0,
                 height: bounds.height,
@@ -243,10 +239,26 @@ impl Widget<Message, Theme, Renderer> for Region<'_> {
     }
 }
 
-fn offset(track: &Track, index: usize) -> f32 {
+impl Region<'_> {
+    /// The device a drop at `x` (in the chain's coordinates) goes before: the first whose
+    /// midpoint lies right of it; none past the last midpoint, which appends.
+    fn before(&self, x: f32) -> Option<DeviceId> {
+        self.track
+            .devices
+            .iter()
+            .enumerate()
+            .find(|(i, d)| {
+                x < offset(self.track, self.definitions, *i)
+                    + super::face::width(d, self.definitions) / 2.0
+            })
+            .map(|(_, d)| d.id)
+    }
+}
+
+fn offset(track: &Track, definitions: &Definitions, index: usize) -> f32 {
     track.devices[..index]
         .iter()
-        .map(|d| super::face::width(d) + crate::style::detail::CHAIN_GAP)
+        .map(|d| super::face::width(d, definitions) + crate::style::detail::CHAIN_GAP)
         .sum()
 }
 

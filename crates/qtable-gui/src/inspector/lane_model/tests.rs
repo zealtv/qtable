@@ -1,8 +1,8 @@
 use super::*;
 use qtable_engine::model::{
-    AutomationEnvelope, ClipId, DeviceId, DeviceRef, EntryKey, EnumOption, FieldDef, FieldKey,
-    FieldType, Lane, OscAddress, OscArgument, ParameterDef, ParameterKey, ParameterRef, SceneId,
-    SendMode, Track,
+    AutomationEnvelope, ClipId, DeviceId, DeviceRef, EntryKey, EnumOption, EventRef, FieldDef,
+    FieldKey, FieldType, Lane, OscAddress, OscArgument, ParameterDef, ParameterKey, ParameterRef,
+    SceneId, SendMode, Track,
 };
 use qtable_engine::scheduler::{AutomationState, AutomationValue};
 
@@ -21,6 +21,8 @@ fn parameter(key: &str, name: &str, fields: Vec<FieldDef>) -> ParameterDef {
         path: OscAddress::Relative(format!("/{key}")),
         fields,
         send_mode: SendMode::Continuous,
+        description: String::new(),
+        source: None,
     }
 }
 
@@ -53,6 +55,8 @@ pub(crate) fn mixed_project() -> Project {
         id: SceneId(1),
         name: "Scene 1".into(),
         follow_actions: Default::default(),
+        tempo: None,
+        time_signature: None,
     });
     p.tracks.push(Track::new(TrackId(1), "Visuals", 1));
     let kick = p
@@ -67,10 +71,11 @@ pub(crate) fn mixed_project() -> Project {
         position: BeatTime(t),
         ..kick.clone()
     });
-    let track = &mut p.tracks[0];
-    track.devices[0].name = "BopOS".into();
-    let device_id = track.devices[0].id;
-    let device = track.devices[0].target_mut().unwrap();
+    p.tracks[0].devices[0].name = "BopOS".into();
+    let device_id = p.tracks[0].devices[0].id;
+    let device = p.definition_of_mut(device_id).unwrap();
+    // Named after its device, as format 17's rewrite of a format-16 set names it.
+    device.name = "BopOS".into();
     let float = {
         let mut f = FieldDef::new(FieldKey("value".into()), FieldType::Float, true);
         f.range = Some([0.0, 1.0]);
@@ -104,7 +109,6 @@ pub(crate) fn mixed_project() -> Project {
         let mut f = FieldDef::new(FieldKey("value".into()), FieldType::Float, true);
         f.range = Some([0.0, 1.0]);
         f.default = OscArgument::Float(1.0);
-        f.value = Some(1.0);
         f
     };
     device.parameters = vec![
@@ -126,7 +130,7 @@ pub(crate) fn mixed_project() -> Project {
     clip.events = hits.to_vec();
     clip.lanes = vec![
         Lane::Events(qtable_engine::model::EventLane {
-            definition: kick.definition,
+            definition: kick.definition.event().unwrap().clone(),
         }),
         ramp(
             argument(device_ref, "opacity", "value"),
@@ -161,6 +165,8 @@ pub(crate) fn mixed_project() -> Project {
         ),
     ];
     p.tracks[0].slots[0].clip = Some(clip);
+    // Every argument holds its default as its current value; Level's is 1.
+    p.seed_values();
     p.validate().unwrap();
     p
 }
@@ -290,20 +296,20 @@ fn a_lane_header_and_the_remote_descriptor_name_every_argument_alike() {
     let (project, _) = model();
     let track = project.track(TrackId(1)).unwrap();
     let mut seen = 0;
-    for field in track.fields() {
+    for field in track.fields(&project.definitions) {
         let argument = ArgumentRef {
             device: field.parameter.device,
             parameter: field.parameter.key.clone(),
             field: field.field.clone(),
         };
-        let (device, name) = argument_names(track, &argument);
+        let (device, name) = argument_names(&project.definitions, track, &argument);
         let described = describe_control(&project, &ControlRef::Argument(field)).unwrap();
         assert_eq!(described.label, name, "{argument:?}");
         assert!(described.path.ends_with(&device), "{argument:?}");
         seen += 1;
     }
-    // Opacity, Steps, Strobe, Mode, Position x and y, and Volume.
-    assert_eq!(seen, 7);
+    // Device On, Opacity, Steps, Strobe, Mode, Position x and y, and Volume.
+    assert_eq!(seen, 8);
 }
 
 #[test]
@@ -325,12 +331,8 @@ fn value_labels_come_from_the_seam_for_toggles_enums_and_nothing_else() {
 fn a_lane_takes_its_threshold_only_where_the_parameter_has_no_mapping() {
     let (mut project, _) = model();
     let device = DeviceRef::Chain(project.tracks[0].devices[0].id);
-    project.tracks[0].devices[0]
-        .target_mut()
-        .unwrap()
-        .parameters[0]
-        .fields[0]
-        .threshold = 0.25;
+    let id = project.tracks[0].devices[0].id;
+    project.definition_of_mut(id).unwrap().parameters[0].fields[0].threshold = 0.25;
     project.tracks[0] = project.tracks[0].clone().with_probe();
     let output = &mut project.tracks[0].probe_mut().level_output;
     output.mapping =
@@ -892,27 +894,37 @@ fn the_overview_draws_exactly_what_its_own_arithmetic_drew_before_the_shared_map
 pub(crate) fn track_event_rows_project() -> Project {
     use qtable_engine::model::{EventDef, EventLane, NewDevice};
     let mut project = mixed_project();
-    let track = &mut project.tracks[0];
-    let target = track.devices[0].target_mut().unwrap();
-    target.events.extend(
+    let first = project.tracks[0].devices[0].id;
+    project.definition_of_mut(first).unwrap().events.extend(
         [("snare", "Snare"), ("hat", "Hi-hat")].map(|(key, name)| EventDef {
             key: EntryKey(key.into()),
             name: name.into(),
             path: OscAddress::Relative(format!("/{key}")),
             fields: vec![],
+            description: String::new(),
+            source: None,
+            trigger_encoding: Default::default(),
         }),
     );
-    let mut second = NewDevice::Target.build(DeviceId(2));
+    let mut second = NewDevice::Target.build(DeviceId(2), &mut project.definitions);
     second.name = "Lights".into();
-    let target = second.target_mut().unwrap();
-    target.events = [("kick", "Flash"), ("blackout", "Blackout")]
+    let definition = project
+        .definitions
+        .get_mut(second.definition_id().unwrap())
+        .unwrap();
+    definition.name = "Lights".into();
+    definition.events = [("kick", "Flash"), ("blackout", "Blackout")]
         .map(|(key, name)| EventDef {
             key: EntryKey(key.into()),
             name: name.into(),
             path: OscAddress::Relative(format!("/{key}")),
             fields: vec![],
+            description: String::new(),
+            source: None,
+            trigger_encoding: Default::default(),
         })
         .to_vec();
+    let track = &mut project.tracks[0];
     track.devices.push(second);
     let clip = track.slots[0].clip.as_mut().unwrap();
     clip.name = "Device event rows".into();
@@ -920,9 +932,11 @@ pub(crate) fn track_event_rows_project() -> Project {
         definition: EventRef {
             device: DeviceId(2),
             key: EntryKey("kick".into()),
-        },
+        }
+        .into(),
         position: BeatTime(480),
         arguments: vec![],
+        variables: Default::default(),
     });
     // A deliberately different stored order must never change display order.
     clip.lanes.insert(
@@ -964,20 +978,20 @@ fn every_device_event_has_a_row_in_definition_order_before_clip_envelopes() {
         events.rows[1].kind,
         RowKind::Event {
             index: None,
-            reference: EventRef {
+            reference: HitRef::Event(EventRef {
                 device: DeviceId(1),
                 key: EntryKey("snare".into())
-            }
+            })
         }
     );
     assert_eq!(
         events.rows[4].kind,
         RowKind::Event {
             index: None,
-            reference: EventRef {
+            reference: HitRef::Event(EventRef {
                 device: DeviceId(2),
                 key: EntryKey("blackout".into())
-            }
+            })
         }
     );
     assert!(
@@ -1090,4 +1104,82 @@ fn fitted_sampling_keeps_the_sample_times_it_always_had() {
             assert_eq!(times, wanted, "row {index} step {step}");
         }
     }
+}
+
+/// The mixed project with two message lanes stored among its envelopes, as typing one after
+/// an envelope was drawn leaves them, and one hit on the second.
+pub(crate) fn with_messages() -> Project {
+    let mut p = mixed_project();
+    let clip = p.tracks[0].slots[0].clip.as_mut().unwrap();
+    let message = |key: &str, text: &str| {
+        Lane::Message(
+            qtable_engine::model::MessageLane::parse(
+                qtable_engine::model::MessageKey(key.into()),
+                text,
+            )
+            .unwrap(),
+        )
+    };
+    clip.lanes.insert(2, message("m1", "/trig/gain 0 1 2000"));
+    clip.lanes.push(message("m2", "abs /bop/master 0.8"));
+    clip.events.push(qtable_engine::model::Event {
+        position: BeatTime(480),
+        definition: HitRef::Message(qtable_engine::model::MessageKey("m2".into())),
+        arguments: vec![],
+        variables: Default::default(),
+    });
+    p
+}
+
+#[test]
+fn message_lanes_follow_the_event_rows_and_precede_every_envelope() {
+    let p = with_messages();
+    let clip = p.clip(TrackId(1), 0).unwrap();
+    let model = LaneModel::build(&p, TrackId(1), clip);
+    let m = |key: &str| HitRef::Message(qtable_engine::model::MessageKey(key.into()));
+    // Stored as [kick, opacity, m1, …, m2]; shown as kick, m1, m2, then the envelopes.
+    assert!(
+        matches!(&model.rows[1].kind, RowKind::Event { index: None, reference } if *reference == m("m1"))
+    );
+    assert!(
+        matches!(&model.rows[2].kind, RowKind::Event { index: None, reference } if *reference == m("m2"))
+    );
+    assert!(
+        model.rows[3..]
+            .iter()
+            .all(|r| matches!(r.kind, RowKind::Envelope(_)))
+    );
+    assert_eq!(model.rows[1].height, EVENT_LANE_HEIGHT);
+    // The header reads the address in text ink and the arguments in parent ink.
+    assert_eq!(
+        (model.rows[1].name.as_str(), model.rows[1].device.as_str()),
+        ("/trig/gain", "0 1 2000")
+    );
+    assert_eq!(
+        (model.rows[2].name.as_str(), model.rows[2].device.as_str()),
+        ("abs /bop/master", "0.8")
+    );
+    assert_eq!(model.event_row(&m("m2")), Some(2));
+    // The Events tab keeps them, closing up the envelopes' gaps.
+    let events = model.events();
+    assert_eq!(events.rows.len(), 3);
+    assert_eq!(events.event_row(&m("m2")), Some(2));
+    assert_eq!(events.rows[2].top, 2.0 * EVENT_LANE_HEIGHT);
+}
+
+#[test]
+fn message_text_shows_an_underflowing_float_as_zero_and_control_characters_as_pictures() {
+    use qtable_engine::model::{MessageKey, MessageLane};
+    let key = || MessageKey("m".into());
+    // A Float below f32's range is stored as 0.0, so the field rereads it that way.
+    let tiny = MessageLane::parse(key(), "/a 1e-60").unwrap();
+    assert_eq!(message_text(&tiny), "/a 0.0");
+    // A String holding control characters stays one line: each shows as its picture.
+    let mut lane = MessageLane::parse(key(), "/b x").unwrap();
+    lane.arguments = vec![OscArgument::String("a\tb\nc\u{7f}".into())];
+    assert_eq!(message_text(&lane), "/b \"a␉b␊c␡\"");
+    assert_eq!(
+        message_parts(&lane),
+        ("/b".to_owned(), "\"a␉b␊c␡\"".to_owned())
+    );
 }

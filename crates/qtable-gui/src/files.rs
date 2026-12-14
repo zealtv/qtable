@@ -15,17 +15,17 @@ pub(crate) fn new_project() -> Project {
                 id: SceneId(id),
                 name: format!("Scene {id}"),
                 follow_actions: Default::default(),
+                tempo: None,
+                time_signature: None,
             })
             .collect(),
         ..Project::default()
     };
     let colour = project.take_next_colour();
-    project.tracks.push(Track {
-        mixer: Default::default(),
-        route: qtable_engine::model::Route::single(project.main.id),
-        colour,
-        ..Track::new(TrackId(1), "Track", 8)
-    });
+    let mut track = Track::new(TrackId(1), "Track", 8);
+    track.route = qtable_engine::model::Route::single(project.main.id);
+    track.colour = colour;
+    project.tracks.push(track);
     project
 }
 

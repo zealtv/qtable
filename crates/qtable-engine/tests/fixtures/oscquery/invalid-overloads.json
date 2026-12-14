@@ -1,0 +1,32 @@
+{
+  "tree": {
+    "FULL_PATH": "/",
+    "CONTENTS": {
+      "duplicate": {
+        "FULL_PATH": "/duplicate",
+        "TYPE": "T",
+        "ACCESS": 3,
+        "VALUE": [
+          true
+        ],
+        "OVERLOADS": [
+          {
+            "TYPE": "F",
+            "VALUE": [
+              false
+            ]
+          },
+          {
+            "TYPE": "i",
+            "CONTENTS": {}
+          },
+          {
+            "TYPE": "i",
+            "FULL_PATH": "/elsewhere"
+          }
+        ]
+      }
+    }
+  },
+  "host_info": {}
+}

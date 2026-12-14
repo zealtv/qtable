@@ -12,7 +12,8 @@ use crate::style::detail;
 use iced::widget::{Column, Space, column, container, row, text};
 use iced::{Element, Length};
 use qtable_engine::model::{
-    Device, DeviceId, EntryKey, OscAddress, PathLevel, SendMode, TargetDevice, Track,
+    Device, DeviceId, EntryKey, OscAddress, PathLevel, PathVariable, SendMode, TARGET_PATH,
+    TargetView, Track,
 };
 
 /// The combined entry editor and argument inspector width, including one divider.
@@ -50,7 +51,18 @@ pub(in crate::device_chain) fn view<'a>(
     let found = chosen
         .as_ref()
         .and_then(|k| entry(target, k).map(|e| (k, e)));
-    let entries = entries(app, device, track, target, found.as_ref(), location);
+    // A selected path variable shows its Name and Values; the argument inspector stays empty.
+    let variable = super::selected_variable(app, device.id)
+        .and_then(|key| target.variable(&key))
+        .filter(|_| found.is_none());
+    let entries = entries(
+        app,
+        device,
+        track,
+        target,
+        (found.as_ref(), variable),
+        location,
+    );
     let inspector = match found {
         Some((key, found)) => inspector(app, device.id, key, found, location),
         None => Space::new().into(),
@@ -72,14 +84,15 @@ pub(in crate::device_chain) fn view<'a>(
 }
 
 /// The entry editor column: the Target Path, the adds, then the selected entry's Name, Path
-/// and Send Mode, with Delete at the foot. Inline labels keep six rows in the 153 px
-/// between the insets; the width leaves room for the parent path beside Absolute.
+/// and Send Mode, or the selected path variable's Name and Values, with Delete at the foot.
+/// Inline labels keep six rows in the 153 px between the insets; the width leaves room for the
+/// parent path beside Absolute.
 fn entries<'a>(
     app: &'a App,
     device: &'a Device,
     track: &'a Track,
-    target: &'a TargetDevice,
-    found: Option<&(&EntryKey, Entry<'a>)>,
+    target: TargetView<'a>,
+    (found, variable): (Option<&(&EntryKey, Entry<'a>)>, Option<&'a PathVariable>),
     location: View,
 ) -> Element<'a, Message> {
     let id = device.id;
@@ -91,7 +104,7 @@ fn entries<'a>(
         .values
         .get(&path_key)
         .cloned()
-        .unwrap_or_else(|| target.path.as_str().to_owned());
+        .unwrap_or_else(|| target.path().as_str().to_owned());
     let path = controls.inline(
         "Target Path",
         ENTRY_LABEL_WIDTH,
@@ -115,6 +128,7 @@ fn entries<'a>(
             None,
         ),
     );
+    let definition = definition_row(app, id, location);
     let button = |label: &'static str, name: &'static str, help: Id, action: Action, on: bool| {
         controls.button(
             Control::new(
@@ -145,14 +159,23 @@ fn entries<'a>(
             Action::Add(id, true),
             true
         ),
+        button(
+            "+ Var",
+            "target-add-variable",
+            Id::TargetAddVariable,
+            Action::AddVariable(id),
+            true
+        ),
     ]
     .spacing(detail::CONTROL_GAP);
     let mut body = column![adds].spacing(detail::CONTROL_GAP);
     if let Some((key, found)) = found {
         body = properties(app, track, id, key, *found, location, body);
+    } else if let Some(variable) = variable {
+        body = variable_properties(app, track, id, variable, location, body);
     } else {
         body = body.push(
-            text("Select an event or parameter on the face, or add one")
+            text("Select an event, parameter or path variable on the face, or add one")
                 .size(detail::TEXT_SIZE)
                 .color(app.theme.text_disabled),
         );
@@ -166,14 +189,69 @@ fn entries<'a>(
         "target-delete-entry",
         Id::TargetDeleteEntry,
         Action::Remove(id),
-        found.is_some(),
+        found.is_some() || variable.is_some(),
     ));
-    column![
-        path,
-        crate::control::device_layout::dependants(app.theme, attached, dependants)
-    ]
-    .spacing(detail::CONTROL_GAP)
-    .into()
+    column![]
+        .push(definition)
+        .push(path)
+        .push(crate::control::device_layout::dependants(
+            app.theme, attached, dependants,
+        ))
+        .spacing(detail::CONTROL_GAP)
+        .into()
+}
+
+/// The header's width for "used by 12 Targets" at the editor's text size.
+const USED_BY_WIDTH: f32 = 92.0;
+
+/// The header: the definition's name, which renames it for every Target that uses it, and at
+/// its right how many Targets do ("used by 3 Targets"). It shows only while other Targets use
+/// the definition: a sole user's definition has nothing to say beside the device's own title.
+fn definition_row<'a>(app: &'a App, id: DeviceId, location: View) -> Option<Element<'a, Message>> {
+    let controls = app.controls();
+    let state = State::default();
+    let header = super::shared::header(app, id).filter(super::shared::Header::is_shared)?;
+    let key = DraftKey::Target(id, TargetField::DefinitionName);
+    let name = app
+        .drafts
+        .values
+        .get(&key)
+        .cloned()
+        .unwrap_or_else(|| header.name.clone());
+    let field = controls.text(
+        Control::new(
+            ControlId::field(location, key),
+            Id::DefinitionName,
+            TextKind {
+                placeholder: "Target".into(),
+            },
+        )
+        .role(SizeRole::Fill)
+        .invalid(app.drafts.errors.contains_key(&key)),
+        &name,
+        move |v| msg(Action::Draft(key, v)),
+        msg(Action::Submit(key)),
+    );
+    let used_by = container(
+        controls
+            .readout(header.used_by(), state)
+            .wrapping(iced::widget::text::Wrapping::None),
+    )
+    .width(USED_BY_WIDTH)
+    .align_x(iced::alignment::Horizontal::Right)
+    .clip(true);
+    Some(
+        controls
+            .inline(
+                "Definition",
+                ENTRY_LABEL_WIDTH,
+                state,
+                row![field, used_by]
+                    .spacing(detail::CONTROL_GAP)
+                    .align_y(iced::Alignment::Center),
+            )
+            .into(),
+    )
 }
 
 /// Pushes the selected entry's Name, Path and (for a parameter) Send Mode onto `body`.
@@ -282,7 +360,7 @@ fn properties<'a>(
                     move |mode| {
                         msg(Action::Definition(
                             id,
-                            qtable_engine::edit::TargetEdit::SetParameterSendMode {
+                            qtable_engine::edit::DefinitionEdit::SetParameterSendMode {
                                 key: key.clone(),
                                 mode,
                             },
@@ -293,6 +371,59 @@ fn properties<'a>(
         );
     }
     body
+}
+
+/// Pushes the selected path variable's Name and Values onto `body`. The Name renames it and
+/// rewrites its braces in the Target Path; Values takes `0..48` or `strings, brass, all`.
+fn variable_properties<'a>(
+    app: &'a App,
+    track: &'a Track,
+    id: DeviceId,
+    variable: &'a PathVariable,
+    location: View,
+    body: Column<'a, Message>,
+) -> Column<'a, Message> {
+    let controls = app.controls();
+    let state = State::default();
+    let entry = EntryRef::target(true, track.id, id, &EntryKey(TARGET_PATH.into()));
+    let subject = Subject::TargetField(entry, variable.field_key());
+    let row = |label: &'static str, field: TargetField, help: Id, stored: String, hint: &str| {
+        let key = DraftKey::Target(id, field);
+        let value = app.drafts.values.get(&key).cloned().unwrap_or(stored);
+        controls.inline(
+            label,
+            ENTRY_LABEL_WIDTH,
+            state,
+            controls.about(&subject).text(
+                Control::new(
+                    ControlId::field(location, key),
+                    help,
+                    TextKind {
+                        placeholder: hint.to_owned().into(),
+                    },
+                )
+                .role(SizeRole::Fill)
+                .invalid(app.drafts.errors.contains_key(&key)),
+                &value,
+                move |v| msg(Action::Draft(key, v)),
+                msg(Action::Submit(key)),
+            ),
+        )
+    };
+    body.push(row(
+        "Name",
+        TargetField::VariableName,
+        Id::TargetVariableName,
+        variable.name.clone(),
+        "var",
+    ))
+    .push(row(
+        "Values",
+        TargetField::VariableValues,
+        Id::TargetVariableValues,
+        variable.values.text(),
+        "0..3",
+    ))
 }
 
 /// The argument inspector: the selected entry's tabs and the chosen argument's properties.

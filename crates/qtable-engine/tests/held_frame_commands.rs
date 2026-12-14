@@ -18,6 +18,7 @@ const BAR_MS: f64 = 2000.0;
 const TICKS_PER_FRAME: u64 = 32;
 
 fn clip_track(
+    definitions: &mut Definitions,
     id: u64,
     output: TrackId,
     positions: impl Iterator<Item = u64>,
@@ -25,15 +26,19 @@ fn clip_track(
 ) -> Track {
     let mut track = Track::new(TrackId(id), "clips", slots);
     track.route = Route::single(output);
-    let definition = track.ensure_event(OscAddress::Relative(format!("/clip/{id}")), &[], || {
-        DeviceId(id)
-    });
+    let definition = track.ensure_event(
+        definitions,
+        OscAddress::Relative(format!("/clip/{id}")),
+        &[],
+        || DeviceId(id),
+    );
     let mut clip = Clip::new(ClipId(id), "hits", BeatTime(3840), LIVE_CLIP_PALETTE[0]).unwrap();
     clip.events = positions
         .map(|position| Event {
             position: BeatTime(position),
-            definition: definition.clone(),
+            definition: definition.clone().into(),
             arguments: vec![],
+            variables: Default::default(),
         })
         .collect();
     track.slots[0].clip = Some(clip);
@@ -41,11 +46,11 @@ fn clip_track(
 }
 
 /// A Target track on A ramping 16 parameters from 0 to 1 over each bar.
-fn ramp_track(slots: usize) -> Track {
+fn ramp_track(definitions: &mut Definitions, slots: usize) -> Track {
     let mut track = Track::new(TrackId(500), "ramp", slots);
     track.route = Route::single(A);
-    let device = track.first_target_mut_or_insert(|| DeviceId(500));
-    let target = device.target_mut().unwrap();
+    let device = track.first_target_mut_or_insert(definitions, || DeviceId(500));
+    let target = device.into_definition();
     let mut clip = Clip::new(ClipId(500), "ramp", BeatTime(3840), LIVE_CLIP_PALETTE[0]).unwrap();
     for index in 0..16 {
         let key = format!("p{index}");
@@ -59,6 +64,8 @@ fn ramp_track(slots: usize) -> Track {
                 true,
             )],
             send_mode: SendMode::Continuous,
+            description: String::new(),
+            source: None,
         });
         clip.lanes.push(Lane::Envelope(AutomationEnvelope {
             region: None,
@@ -107,6 +114,8 @@ fn project(a: u16, b: u16, bundle: bool) -> Project {
             id: SceneId(1),
             name: "one".into(),
             follow_actions: SceneFollowActions::default(),
+            tempo: None,
+            time_signature: None,
         }],
         ..Project::default()
     };
@@ -119,14 +128,31 @@ fn project(a: u16, b: u16, bundle: bool) -> Project {
     }
     let after_each_tick =
         (0..3840 / TICKS_PER_FRAME).flat_map(|k| [1, 2, 3].map(|t| k * TICKS_PER_FRAME + t));
-    project.tracks.push(clip_track(1, A, after_each_tick, 1));
-    project
-        .tracks
-        .push(clip_track(2, B, (0..3840 / 64).map(|k| k * 64 + 16), 1));
-    project.tracks.push(clip_track(3, A, std::iter::empty(), 1));
-    project.tracks.push(ramp_track(1));
+    project.tracks.push(clip_track(
+        &mut project.definitions,
+        1,
+        A,
+        after_each_tick,
+        1,
+    ));
+    project.tracks.push(clip_track(
+        &mut project.definitions,
+        2,
+        B,
+        (0..3840 / 64).map(|k| k * 64 + 16),
+        1,
+    ));
+    project.tracks.push(clip_track(
+        &mut project.definitions,
+        3,
+        A,
+        std::iter::empty(),
+        1,
+    ));
+    project.tracks.push(ramp_track(&mut project.definitions, 1));
     project.tracks.extend(levels(A, 11, 16, 1));
     project.tracks.extend(levels(B, 31, 4, 1));
+    project.seed_values();
     project
 }
 
@@ -182,10 +208,10 @@ fn run(bundle: bool, seconds: f64, fires: bool) -> Run {
     };
     let fire = {
         let track = project.track(TrackId(3)).unwrap();
-        let target = track.devices[0].target().unwrap();
+        let target = track.devices[0].target_view(&project.definitions).unwrap();
         EventRef {
             device: track.devices[0].id,
-            key: target.events[0].key.clone(),
+            key: target.events()[0].key.clone(),
         }
     };
     let (mut reports, mut applied, mut sent, mut postings) = (vec![], vec![], vec![], vec![]);

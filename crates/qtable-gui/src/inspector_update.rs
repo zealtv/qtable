@@ -38,6 +38,10 @@ pub(crate) fn handle_inspector(app: &mut App, message: inspector::Message) {
             inspector::scene_key(scene, SceneField::Name),
             ProjectEdit::RenameScene { scene, name },
         ),
+        M::SceneTempo(scene, text) => inspector::scene_update::submit_tempo(app, scene, &text),
+        M::SceneSignature(scene, text) => {
+            inspector::scene_update::submit_signature(app, scene, &text)
+        }
 
         M::Draft(key, value) | M::SceneDraft(key, value) => {
             app.drafts.errors.remove(&key);
@@ -66,14 +70,9 @@ pub(crate) fn handle_inspector(app: &mut App, message: inspector::Message) {
                 quantisation: q.value(),
             }),
         ),
-        M::Colour(track, slot, colour) => execute_edit(
-            app,
-            Command::Edit(ProjectEdit::RecolourClip {
-                track,
-                slot,
-                colour,
-            }),
-        ),
+        M::Colour(track, slot, colour) => {
+            crate::clip_actions::recolour_clip(app, crate::grid::Selection { track, slot }, colour)
+        }
         // Panel, lane and hit messages were handled above.
         _ => {}
     }

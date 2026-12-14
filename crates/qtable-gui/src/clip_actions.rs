@@ -1,7 +1,8 @@
-//! Clip commands on the selected slot: cut, copy, paste, duplicate, delete and rename.
+//! Clip commands on the selected slot: cut, copy, paste, duplicate, delete and rename, and the
+//! message typed into an empty slot (`/`, design of 2026-12-13), which shares the cell's field.
 //! The clipboard belongs to this GUI session, not the project or the OS.
 use crate::app::App;
-use crate::edit_actions::{execute_structural_edit, run_edit};
+use crate::edit_actions::{execute_edit, execute_structural_edit, run_edit};
 use crate::grid;
 use crate::messages::{EditMessage, Message};
 use iced::{Element, Length};
@@ -20,35 +21,90 @@ pub(crate) enum GridClipboard {
         clip: Clip,
         carried: Vec<qtable_engine::edit::Carried>,
     },
-    /// Copied columns of one family, in project order: a group track precedes its members.
+    /// Copied columns of one family, in project order: a group track precedes its members,
+    /// with the definitions their Targets use, so each pasted Target gets its own copy.
     Tracks {
         generation: u64,
         tracks: Vec<Track>,
+        definitions: qtable_engine::model::Definitions,
     },
-    Devices(Vec<qtable_engine::model::Device>),
+    /// Copied devices of one chain, with the definitions their Targets use.
+    Devices {
+        devices: Vec<qtable_engine::model::Device>,
+        definitions: qtable_engine::model::Definitions,
+    },
+}
+
+/// What the cell's in-place field is typing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum CellField {
+    /// A clip's name (⌘R).
+    #[default]
+    Name,
+    /// A message for an empty slot (`/`): Return makes a clip that sends it.
+    Message,
 }
 
 /// GUI state for clip commands.
 #[derive(Default)]
 pub(crate) struct ClipActions {
     pub clipboard: Option<GridClipboard>,
-    /// The slot whose name the grid is editing in place, if any.
+    /// The slot whose cell field is open, if any: a clip being renamed, or an empty slot being
+    /// typed into.
     pub renaming: Option<grid::Selection>,
-    /// The text in the rename editor while `renaming` is set.
+    /// The text in the cell field while `renaming` is set.
     pub draft: String,
+    /// What the cell field types.
+    pub field: CellField,
+    /// The engine refused the typed message: the field keeps it and shows the invalid outline,
+    /// and the status bar alone says why.
+    pub refused: bool,
 }
 
 fn selected_clip(app: &App) -> Option<(grid::Selection, GridClipboard)> {
     let sel = app.selection.clip?;
     let track = app.project().track(sel.track)?;
     let clip = track.clip(sel.slot)?.clone();
-    let carried = qtable_engine::edit::Carried::from_clip(track, &clip);
+    let carried = qtable_engine::edit::Carried::from_clip(&app.project().definitions, track, &clip);
     Some((sel, GridClipboard::Clip { clip, carried }))
 }
 
-/// True when the selected slot holds a clip.
-pub(crate) fn selected_has_clip(app: &App) -> bool {
-    selected_clip(app).is_some()
+/// Gives the selected clip a colour; with several clips selected, all of them, as one edit
+/// (Live 12.1, checked 2026-12-11). Empty slots in the selection are skipped.
+pub(crate) fn recolour_selected(app: &mut App, colour: qtable_engine::model::Colour) {
+    if let Some(sel) = app.selection.clip {
+        recolour_clip(app, sel, colour);
+    }
+}
+
+/// A colour pick on clip `at`: the whole selection when `at` belongs to a multi-clip selection,
+/// otherwise `at` alone.
+pub(crate) fn recolour_clip(
+    app: &mut App,
+    at: grid::Selection,
+    colour: qtable_engine::model::Colour,
+) {
+    let selected = app.selection.selected_clips();
+    let wanted = if selected.contains(&at) {
+        selected
+    } else {
+        vec![at]
+    };
+    let clips: Vec<_> = wanted
+        .into_iter()
+        .filter(|c| app.project().clip(c.track, c.slot).is_some())
+        .map(|c| (c.track, c.slot))
+        .collect();
+    let edit = match clips.as_slice() {
+        [] => return,
+        &[(track, slot)] => ProjectEdit::RecolourClip {
+            track,
+            slot,
+            colour,
+        },
+        _ => ProjectEdit::RecolourClips { clips, colour },
+    };
+    execute_edit(app, Command::Edit(edit));
 }
 
 /// True when the clipboard holds a clip a slot can take.
@@ -101,12 +157,14 @@ pub(crate) fn paste(app: &mut App) {
                 );
             }
         }
-        Some(GridClipboard::Tracks { generation, tracks })
-            if generation == app.project_generation =>
-        {
-            crate::track_clipboard::paste(app, tracks)
+        Some(GridClipboard::Tracks {
+            generation,
+            tracks,
+            definitions,
+        }) if generation == app.project_generation => {
+            crate::track_clipboard::paste(app, tracks, definitions)
         }
-        Some(GridClipboard::Devices(_)) => {
+        Some(GridClipboard::Devices { .. }) => {
             crate::device_chain::paste(app, false);
         }
         Some(GridClipboard::Tracks { .. }) => {}
@@ -137,7 +195,8 @@ pub(crate) fn delete(app: &mut App) {
 }
 
 fn delete_slot(app: &mut App, sel: grid::Selection) -> bool {
-    app.clip_actions.renaming = None;
+    // A refused message left open elsewhere closes too, so the next field opens as a name.
+    cancel_rename(app);
     execute_structural_edit(
         app,
         Command::Edit(ProjectEdit::DeleteClip {
@@ -147,18 +206,46 @@ fn delete_slot(app: &mut App, sel: grid::Selection) -> bool {
     )
 }
 
-/// Starts in-place renaming of the selected clip, with its current name as the draft.
+/// Starts in-place renaming of the selected clip, with its current name as the draft. Any cell
+/// field still open (a refused message left after a click elsewhere) closes first, so the name
+/// field opens as a name, with no outline.
 pub(crate) fn begin_rename(app: &mut App) {
+    cancel_rename(app);
     crate::header_actions::cancel_rename(app);
     let selected = selected_clip(app);
     app.clip_actions.draft = selected
         .as_ref()
         .and_then(|(_, held)| match held {
             GridClipboard::Clip { clip, .. } => Some(clip.name.clone()),
-            GridClipboard::Tracks { .. } | GridClipboard::Devices(_) => None,
+            GridClipboard::Tracks { .. } | GridClipboard::Devices { .. } => None,
         })
         .unwrap_or_default();
     app.clip_actions.renaming = selected.map(|(sel, _)| sel);
+}
+
+/// `/` on a selected empty slot of a clip track opens the cell's field holding the slash, with
+/// the cursor after it (design of 2026-12-13, section 6). Live has no such key; its
+/// double-click, which makes an empty clip, is unchanged. Elsewhere `/` does nothing.
+pub(crate) fn begin_message(app: &mut App) -> iced::Task<crate::messages::Message> {
+    let Some(sel) = app.selection.clip else {
+        return iced::Task::none();
+    };
+    let empty = app
+        .project()
+        .track(sel.track)
+        .filter(|track| !track.is_group())
+        .and_then(|track| track.clip_slot(sel.slot))
+        .is_some_and(|slot| slot.clip.is_none());
+    if !empty {
+        return iced::Task::none();
+    }
+    crate::header_actions::cancel_rename(app);
+    app.clip_actions.renaming = Some(sel);
+    app.clip_actions.field = CellField::Message;
+    app.clip_actions.draft = "/".into();
+    app.clip_actions.refused = false;
+    // Focusing a text field puts its cursor at the end, after the slash.
+    iced::widget::operation::focus(rename_editor_id())
 }
 
 /// Id of the grid's rename text field.
@@ -174,22 +261,35 @@ pub(crate) fn focus_rename_editor() -> iced::Task<crate::messages::Message> {
     ])
 }
 
-/// Keeps the typed name when something else in the grid is clicked mid-rename.
+/// Keeps the typed name when something else in the grid is clicked mid-rename. A refused
+/// message stays open with its text and outline, so the click-away loses nothing; the status bar
+/// already says why.
 pub(crate) fn commit_draft(app: &mut App) {
     if app.clip_actions.renaming.is_some() {
         let name = app.clip_actions.draft.clone();
         commit_rename(app, name);
+        if app.clip_actions.refused {
+            return;
+        }
         // A name the engine rejects must not leave the editor stuck open.
-        app.clip_actions.renaming = None;
+        cancel_rename(app);
     }
 }
 
+/// Closes the cell field, whichever kind it was, so the next one starts as a name field with no
+/// refusal showing.
 pub(crate) fn cancel_rename(app: &mut App) {
     app.clip_actions.renaming = None;
+    app.clip_actions.field = CellField::Name;
+    app.clip_actions.refused = false;
 }
 
-/// Commits the name; the edit mode ends only once the engine accepts it.
+/// Commits the name, or the message; the edit mode ends only once the engine accepts it.
 pub(crate) fn commit_rename(app: &mut App, name: String) {
+    if app.clip_actions.field == CellField::Message {
+        commit_message(app, name);
+        return;
+    }
     if let Some(sel) = app.clip_actions.renaming
         && run_edit(
             app,
@@ -204,13 +304,48 @@ pub(crate) fn commit_rename(app: &mut App, name: String) {
     }
 }
 
-/// The grid's in-place name field for the slot being renamed: Enter keeps the name, Escape
-/// (the app-wide cancel) drops it.
+/// Makes the typed message a clip in the empty slot, in one undo step. Nothing typed past the
+/// slash leaves the slot empty, as Escape does. A refused message keeps its text, outlined.
+fn commit_message(app: &mut App, text: String) {
+    let Some(sel) = app.clip_actions.renaming else {
+        return;
+    };
+    if matches!(text.trim(), "" | "/") {
+        cancel_rename(app);
+        return;
+    }
+    let accepted = crate::edit_actions::run_edit_said(
+        app,
+        Command::Edit(ProjectEdit::CreateMessageClip {
+            track: sel.track,
+            slot: sel.slot,
+            text,
+        }),
+        "Message",
+    );
+    if accepted {
+        cancel_rename(app);
+    } else {
+        app.clip_actions.refused = true;
+    }
+}
+
+/// The grid's in-place field for the slot being renamed, or the empty slot being typed into:
+/// Enter keeps the text, Escape (the app-wide cancel) drops it. A clip with no name shows its
+/// message as the placeholder, as its cell does.
 pub(crate) fn rename_editor<'a>(app: &'a App) -> Option<grid::RenameEditor<'a, Message>> {
     let sel = app.clip_actions.renaming?;
     let draft = app.clip_actions.draft.clone();
+    let invalid = app.clip_actions.refused;
+    let placeholder = app
+        .project()
+        .clip(sel.track, sel.slot)
+        .map(|clip| clip.label().into_owned())
+        .filter(|label| !label.is_empty())
+        .unwrap_or_else(|| "Name".into());
     let editor = move |width: f32| -> Element<'a, Message> {
-        crate::style::input("Name", &draft)
+        crate::style::input(&placeholder, &draft)
+            .style(crate::style::field_style(invalid))
             .id(rename_editor_id())
             .on_input(|name| Message::Edit(EditMessage::RenameDraftChanged(name)))
             .on_submit(Message::Edit(EditMessage::CommitRenameClip(draft.clone())))

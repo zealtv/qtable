@@ -17,6 +17,8 @@ mod stream;
 mod timing;
 
 #[cfg(test)]
+mod device_on_tests;
+#[cfg(test)]
 mod properties;
 #[cfg(test)]
 mod tests;
@@ -31,6 +33,7 @@ use super::SchedulerEvent;
 use super::events::EventSink;
 use super::output_stage::{OutputStages, bundle};
 use super::reaper::Reaper;
+use super::values::Values;
 use crate::generator::{Block, Fault, Faults, RunClock, StreamId};
 use crate::model::{DeviceId, Project, StreamClass, StreamDecl, Track, TrackId};
 use crate::sender::{OscSender, osc_type};
@@ -174,10 +177,24 @@ fn routes(project: &Project, track: TrackId, decl: &StreamDecl) -> Vec<RouteSpec
         .collect()
 }
 
-/// Whether the stream's track sends and its device is on: the valve half of its gate, by the
-/// model's one rule, which a client's state word reads too.
-fn valve(project: &Project, id: StreamId) -> bool {
-    project.stream_valve(id.track, id.device).is_open()
+/// A Device On change found this close after the last one is taken as the same: the lane's next
+/// change is looked for from just after the instant just sampled, which already reads a change
+/// due at it.
+const NEXT_CHANGE: Duration = Duration::from_micros(1);
+
+/// When a stream next samples its Device On after sampling it at `at`: its lane's next change
+/// or boundary, as a frame wakes for one (`Values::next_frame`, on the beat: a delay shifts only
+/// the routes).
+fn next_change(values: &Values, stream: &Stream, at: Instant) -> Option<Instant> {
+    values
+        .next_frame(&stream.switch, at + NEXT_CHANGE, 0.0)
+        .filter(|next| *next > at)
+}
+
+/// Device On of a stream's device at the beat `at`, as playback has it (`Values::device_on`:
+/// the override, else the envelope, else the held value, else the stored switch).
+fn device_on(values: &Values, id: StreamId, at: Instant) -> bool {
+    values.device_on(id.track, id.device, at, 0.0)
 }
 
 fn kind_of(class: StreamClass) -> MessageKind {
@@ -336,31 +353,114 @@ impl Streams {
         }
     }
 
-    /// Every stream's gate at `at`, after a command applied: open while the transport plays, the
-    /// track sends and the device is on. A going stream follows what is left of its valve
-    /// (decided 2026-12-04), so a mute or Device Off made after it went stops all but its Ends: an
-    /// old shape after a declaration edit (its successor is the live stream of its instance) the
-    /// same valve; a removed device's stream its track's, while the track is still there. A
-    /// stream whose track went has no valve left, and goes as it was.
-    pub(super) fn gate(&mut self, project: &Project, playing: bool, at: Instant) {
+    /// Every stream's gate at `at`, after a command applied (and its automation sync): open while
+    /// the transport plays, the track sends and the device is on as playback has it (decided
+    /// 2026-12-11). A Device On the command turns off cuts the stream's stamped blocks but their
+    /// Ends, as a mute does. Each live stream then samples its Device On again at its lane's next
+    /// change. A going stream follows what is left of its valve (decided 2026-12-04), so a mute
+    /// or Device Off made after it went stops all but its Ends: an old shape after a declaration
+    /// edit (its successor is the live stream of its instance) the same valve; a removed device's
+    /// stream its track's, while the track is still there. A stream whose track went has no valve
+    /// left, and goes as it was. A command applied at an instant before a Device On change the
+    /// stream has already taken reads Device On from that change (`Stream::sample_at`), so it
+    /// never undoes it.
+    pub(super) fn gate(&mut self, project: &Project, values: &Values, playing: bool, at: Instant) {
+        self.gate_by(project, playing, at, |stream| {
+            device_on(values, stream.id, stream.sample_at(at))
+        });
         for stream in &mut self.live {
-            let valve = valve(project, stream.id);
-            stream.gate(playing, valve, at);
+            stream.due = next_change(values, stream, stream.sample_at(at));
+        }
+    }
+
+    /// `gate`, with Device On as the project stores it: for the tests' hand-fed streams, which
+    /// have no automation.
+    #[cfg(test)]
+    pub(super) fn gate_stored(&mut self, project: &Project, playing: bool, at: Instant) {
+        self.gate_by(project, playing, at, |stream| {
+            project.stream_valve(stream.id.track, stream.id.device)
+                != crate::model::Valve::DeviceOff
+        });
+    }
+
+    /// Turn every live stream's Device On to what the project stores, as an envelope turns it at
+    /// the beat `at`: for the tests' hand-fed streams, which have no automation. Returns whether a
+    /// run clock moved.
+    #[cfg(test)]
+    pub(super) fn switch_stored(&mut self, project: &Project, at: Instant) -> bool {
+        let mut moved = false;
+        for stream in &mut self.live {
+            let on = project.stream_valve(stream.id.track, stream.id.device)
+                != crate::model::Valve::DeviceOff;
+            moved |= stream.switch(on, at);
+        }
+        moved
+    }
+
+    fn gate_by(
+        &mut self,
+        project: &Project,
+        playing: bool,
+        at: Instant,
+        on: impl Fn(&Stream) -> bool,
+    ) {
+        for stream in &mut self.live {
+            // The track's half of the one valve rule; Device On is sampled apart, since what
+            // turns it decides what happens to the tail.
+            let sends = project
+                .stream_valve_on(stream.id.track, stream.id.device, |_| true)
+                .is_open();
+            let on = on(stream);
+            stream.gate(playing, sends, on, at);
         }
         for going in &mut self.going {
-            let succeeded = self
+            let successor = self
                 .live
                 .iter()
-                .any(|live| live.id == going.id && live.instance == going.instance);
-            let valve = if succeeded {
-                valve(project, going.id)
-            } else if project.track(going.id.track).is_some() {
-                project.track_sends(going.id.track)
-            } else {
-                continue;
+                .find(|live| live.id == going.id && live.instance == going.instance);
+            let valve = match successor {
+                Some(live) => live.valve_open(),
+                None if project.track(going.id.track).is_some() => {
+                    project.track_sends(going.id.track)
+                }
+                None => continue,
             };
-            going.gate(playing, valve, at);
+            going.gate(playing, valve, true, at);
         }
+    }
+
+    /// Apply every Device On change that has come due by `now`, each at its own beat and in time
+    /// order (decided 2026-12-11): before a pass stamps anything, and before a command applies,
+    /// so no block due after an off beat is stamped however late the pass, and the run clock's
+    /// transitions stay in time order. Returns whether a run clock moved, for the generator
+    /// thread to hear.
+    pub(super) fn turn(&mut self, values: &Values, now: Instant) -> bool {
+        let mut moved = false;
+        for stream in &mut self.live {
+            while let Some(due) = stream.due.filter(|due| *due <= now) {
+                moved |= stream.switch(device_on(values, stream.id, due), due);
+                stream.due = next_change(values, stream, due);
+            }
+        }
+        moved
+    }
+
+    /// Sample every live stream's Device On again at the beat `at`, after automation was synced
+    /// there (a clip launching or stopping on its boundary): a lane that turns it there turns it
+    /// at that beat, keeping the tail. Returns whether a run clock moved.
+    pub(super) fn resample(&mut self, values: &Values, at: Instant) -> bool {
+        let mut moved = false;
+        for stream in &mut self.live {
+            moved |= stream.switch(device_on(values, stream.id, at), at);
+            stream.due = next_change(values, stream, at);
+        }
+        moved
+    }
+
+    /// When a live stream next samples its Device On: a deadline that caps the worker's coarse
+    /// wait and adds no spin window, as a stream packet's does.
+    pub(super) fn turn_deadline(&self) -> Option<Instant> {
+        self.live.iter().filter_map(|stream| stream.due).min()
     }
 
     /// Every stream goes (the scheduler is shutting down for a load or a quit): each waits for its
@@ -379,14 +479,25 @@ impl Streams {
 
     /// Take a few blocks off the queue and stamp what has come due by `now`. Never waits.
     pub(super) fn receive(&mut self, now: Instant) {
+        self.receive_until(now, None);
+    }
+
+    /// `receive`, but stamping only what fell due before `held`, where that is due by `now`: a
+    /// beat whose automation sync is yet to come (a clip launching on its boundary) may turn a
+    /// Device On off there, and nothing due at or after an off beat is stamped.
+    pub(super) fn receive_until(&mut self, now: Instant, held: Option<Instant>) {
         for _ in 0..RECEIVE_PER_PASS {
             match self.rx.try_recv() {
                 Ok(block) => self.arrive(block, now),
                 Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
             }
         }
+        let (limit, through) = match held {
+            Some(held) if held <= now => (held, false),
+            _ => (now, true),
+        };
         for stream in self.all_mut() {
-            stream.stamp(now);
+            stream.stamp_to(limit, through);
         }
     }
 

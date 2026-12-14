@@ -1,0 +1,522 @@
+{
+  "context": {
+    "http_host": "receiver.local",
+    "http_port": 9000
+  },
+  "expected": {
+    "target": {
+      "path": "",
+      "description": "",
+      "parameters": [
+        {
+          "key": "unbounded",
+          "name": "unbounded",
+          "description": "",
+          "path": "/unbounded",
+          "address_kind": "Absolute",
+          "source_type": "f",
+          "origin": {
+            "full_path": "/unbounded",
+            "form": "f"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "Float",
+              "control": "NumberBox",
+              "range": [
+                -3.4028234663852886e+38,
+                3.4028234663852886e+38
+              ],
+              "options": [],
+              "default": {
+                "type": "Float",
+                "value": 2.0
+              },
+              "value": 2.0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [
+                  "MIN",
+                  "MAX"
+                ],
+                "seed_source": "observed"
+              }
+            }
+          ],
+          "send_mode": "Continuous"
+        },
+        {
+          "key": "min_only",
+          "name": "min-only",
+          "description": "",
+          "path": "/min-only",
+          "address_kind": "Absolute",
+          "source_type": "i",
+          "origin": {
+            "full_path": "/min-only",
+            "form": "i"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "Int",
+              "control": "NumberBox",
+              "range": [
+                5,
+                2147483647
+              ],
+              "options": [],
+              "default": {
+                "type": "Int",
+                "value": 5
+              },
+              "value": 5,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [
+                  "MAX"
+                ],
+                "seed_source": "synthesized"
+              }
+            }
+          ],
+          "send_mode": "Continuous"
+        },
+        {
+          "key": "max_only",
+          "name": "max-only",
+          "description": "",
+          "path": "/max-only",
+          "address_kind": "Absolute",
+          "source_type": "f",
+          "origin": {
+            "full_path": "/max-only",
+            "form": "f"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "Float",
+              "control": "NumberBox",
+              "range": [
+                -3.4028234663852886e+38,
+                -2
+              ],
+              "options": [],
+              "default": {
+                "type": "Float",
+                "value": -3.0
+              },
+              "value": -3.0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [
+                  "MIN"
+                ],
+                "seed_source": "observed"
+              }
+            }
+          ],
+          "send_mode": "Continuous"
+        },
+        {
+          "key": "enum",
+          "name": "enum",
+          "description": "",
+          "path": "/enum",
+          "address_kind": "Absolute",
+          "source_type": "i",
+          "origin": {
+            "full_path": "/enum",
+            "form": "i"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "Int",
+              "control": "Enum",
+              "range": [
+                10,
+                30
+              ],
+              "options": [
+                {
+                  "label": "10",
+                  "value": {
+                    "type": "Int",
+                    "value": 10
+                  }
+                },
+                {
+                  "label": "30",
+                  "value": {
+                    "type": "Int",
+                    "value": 30
+                  }
+                },
+                {
+                  "label": "20",
+                  "value": {
+                    "type": "Int",
+                    "value": 20
+                  }
+                }
+              ],
+              "default": {
+                "type": "Int",
+                "value": 30
+              },
+              "value": 1,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "observed"
+              }
+            }
+          ],
+          "send_mode": "Continuous"
+        },
+        {
+          "key": "constant",
+          "name": "constant",
+          "description": "",
+          "path": "/constant",
+          "address_kind": "Absolute",
+          "source_type": "i",
+          "origin": {
+            "full_path": "/constant",
+            "form": "i"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "Int",
+              "control": "Enum",
+              "range": [
+                -2147483648,
+                2147483647
+              ],
+              "options": [
+                {
+                  "label": "7",
+                  "value": {
+                    "type": "Int",
+                    "value": 7
+                  }
+                }
+              ],
+              "default": {
+                "type": "Int",
+                "value": 7
+              },
+              "value": 0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "synthesized"
+              }
+            }
+          ],
+          "send_mode": "Continuous"
+        },
+        {
+          "key": "singleton",
+          "name": "singleton",
+          "description": "",
+          "path": "/singleton",
+          "address_kind": "Absolute",
+          "source_type": "s",
+          "origin": {
+            "full_path": "/singleton",
+            "form": "s"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "String",
+              "control": "Enum",
+              "range": null,
+              "options": [
+                {
+                  "label": "stop",
+                  "value": {
+                    "type": "String",
+                    "value": "stop"
+                  }
+                }
+              ],
+              "default": {
+                "type": "String",
+                "value": "stop"
+              },
+              "value": 0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "synthesized"
+              }
+            }
+          ],
+          "send_mode": "Continuous"
+        },
+        {
+          "key": "toggle",
+          "name": "toggle",
+          "description": "",
+          "path": "/toggle",
+          "address_kind": "Absolute",
+          "source_type": "i",
+          "origin": {
+            "full_path": "/toggle",
+            "form": "i"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "Int",
+              "control": "Toggle",
+              "range": [
+                0,
+                1
+              ],
+              "options": [],
+              "default": {
+                "type": "Int",
+                "value": 1
+              },
+              "value": 1,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "observed"
+              }
+            }
+          ],
+          "send_mode": "Continuous"
+        },
+        {
+          "key": "outside",
+          "name": "outside",
+          "description": "",
+          "path": "/outside",
+          "address_kind": "Absolute",
+          "source_type": "f",
+          "origin": {
+            "full_path": "/outside",
+            "form": "f"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "Float",
+              "control": "Slider",
+              "range": [
+                0,
+                1
+              ],
+              "options": [],
+              "default": {
+                "type": "Float",
+                "value": 0.0
+              },
+              "value": 0.0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "synthesized"
+              }
+            }
+          ],
+          "send_mode": "Continuous"
+        },
+        {
+          "key": "duplicate",
+          "name": "duplicate",
+          "description": "",
+          "path": "/duplicate",
+          "address_kind": "Absolute",
+          "source_type": "i",
+          "origin": {
+            "full_path": "/duplicate",
+            "form": "i"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "Int",
+              "control": "Enum",
+              "range": [
+                3,
+                9
+              ],
+              "options": [
+                {
+                  "label": "3",
+                  "value": {
+                    "type": "Int",
+                    "value": 3
+                  }
+                },
+                {
+                  "label": "9",
+                  "value": {
+                    "type": "Int",
+                    "value": 9
+                  }
+                }
+              ],
+              "default": {
+                "type": "Int",
+                "value": 3
+              },
+              "value": 0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "synthesized"
+              }
+            }
+          ],
+          "send_mode": "Continuous"
+        },
+        {
+          "key": "no_current",
+          "name": "no-current",
+          "description": "",
+          "path": "/no-current",
+          "address_kind": "Absolute",
+          "source_type": "f",
+          "origin": {
+            "full_path": "/no-current",
+            "form": "f"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "Float",
+              "control": "Slider",
+              "range": [
+                0,
+                1
+              ],
+              "options": [],
+              "default": {
+                "type": "Float",
+                "value": 0.0
+              },
+              "value": 0.0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "synthesized"
+              }
+            }
+          ],
+          "send_mode": "Continuous"
+        }
+      ],
+      "events": []
+    },
+    "skipped": [],
+    "notices": [
+      {
+        "path": "/unbounded",
+        "code": "synthesized_bounds"
+      },
+      {
+        "path": "/min-only",
+        "code": "synthesized_bounds"
+      },
+      {
+        "path": "/max-only",
+        "code": "synthesized_bounds"
+      },
+      {
+        "path": "/duplicate",
+        "code": "duplicate_vals_removed"
+      },
+      {
+        "path": "/outside",
+        "code": "value_seed_replaced"
+      }
+    ],
+    "output": {
+      "name": "receiver.local:9000",
+      "host": "receiver.local",
+      "port": 9000,
+      "mode": "Unicast",
+      "path": ""
+    }
+  }
+}

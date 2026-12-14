@@ -4,7 +4,9 @@ pub(crate) mod beats;
 mod value;
 use super::{ControlKind, Interaction, Look, SizeRole, State, Theme};
 use qtable_engine::model::{BeatTime, TICKS_PER_BEAT, TimeSignature};
-pub(crate) use value::{format_duration, format_position, parse_duration, parse_position};
+pub(crate) use value::{
+    format_duration, format_position, format_remaining, parse_duration, parse_position,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TimeKind {

@@ -1,0 +1,332 @@
+{
+  "context": {
+    "http_host": "receiver.local",
+    "http_port": 9000
+  },
+  "expected": {
+    "target": {
+      "path": "",
+      "description": "",
+      "parameters": [
+        {
+          "key": "absent",
+          "name": "absent",
+          "description": "",
+          "path": "/absent",
+          "address_kind": "Absolute",
+          "source_type": "f",
+          "origin": {
+            "full_path": "/absent",
+            "form": "f"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "Float",
+              "control": "Slider",
+              "range": [
+                0,
+                1
+              ],
+              "options": [],
+              "default": {
+                "type": "Float",
+                "value": 0.0
+              },
+              "value": 0.0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "synthesized"
+              }
+            }
+          ],
+          "send_mode": "Continuous"
+        },
+        {
+          "key": "readwrite",
+          "name": "readwrite",
+          "description": "",
+          "path": "/readwrite",
+          "address_kind": "Absolute",
+          "source_type": "ff",
+          "origin": {
+            "full_path": "/readwrite",
+            "form": "ff"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_2",
+              "name": "",
+              "description": "",
+              "value_type": "Float",
+              "control": "Slider",
+              "range": [
+                0,
+                1
+              ],
+              "options": [],
+              "default": {
+                "type": "Float",
+                "value": 0.0
+              },
+              "value": 0.0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "synthesized"
+              }
+            },
+            {
+              "key": "arg_2",
+              "name": "",
+              "description": "",
+              "value_type": "Float",
+              "control": "Slider",
+              "range": [
+                0,
+                1
+              ],
+              "options": [],
+              "default": {
+                "type": "Float",
+                "value": 0.0
+              },
+              "value": 0.0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "synthesized"
+              }
+            }
+          ],
+          "send_mode": "Continuous"
+        },
+        {
+          "key": "bool_f",
+          "name": "bool-f",
+          "description": "",
+          "path": "/bool-f",
+          "address_kind": "Absolute",
+          "source_type": "F",
+          "origin": {
+            "full_path": "/bool-f",
+            "form": "B"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "Bool",
+              "control": "Toggle",
+              "range": null,
+              "options": [],
+              "default": {
+                "type": "Bool",
+                "value": false
+              },
+              "value": 0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "synthesized"
+              }
+            }
+          ],
+          "send_mode": "Continuous"
+        },
+        {
+          "key": "bool_t",
+          "name": "bool-t",
+          "description": "",
+          "path": "/bool-t",
+          "address_kind": "Absolute",
+          "source_type": "T",
+          "origin": {
+            "full_path": "/bool-t",
+            "form": "B"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "Bool",
+              "control": "Toggle",
+              "range": null,
+              "options": [],
+              "default": {
+                "type": "Bool",
+                "value": false
+              },
+              "value": 0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "observed"
+              }
+            }
+          ],
+          "send_mode": "Continuous"
+        },
+        {
+          "key": "shorthand",
+          "name": "shorthand",
+          "description": "",
+          "path": "/shorthand",
+          "address_kind": "Absolute",
+          "source_type": "ii",
+          "origin": {
+            "full_path": "/shorthand",
+            "form": "ii"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_2",
+              "name": "",
+              "description": "",
+              "value_type": "Int",
+              "control": "Slider",
+              "range": [
+                0,
+                10
+              ],
+              "options": [],
+              "default": {
+                "type": "Int",
+                "value": 4
+              },
+              "value": 4,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": "distance.m",
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "observed"
+              }
+            },
+            {
+              "key": "arg_2",
+              "name": "",
+              "description": "",
+              "value_type": "Int",
+              "control": "Slider",
+              "range": [
+                0,
+                10
+              ],
+              "options": [],
+              "default": {
+                "type": "Int",
+                "value": 4
+              },
+              "value": 4,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": "distance.m",
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "observed"
+              }
+            }
+          ],
+          "send_mode": "Continuous"
+        }
+      ],
+      "events": [
+        {
+          "key": "writeonly",
+          "name": "writeonly",
+          "description": "",
+          "path": "/writeonly",
+          "address_kind": "Absolute",
+          "source_type": "f",
+          "origin": {
+            "full_path": "/writeonly",
+            "form": "f"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "Float",
+              "control": "Slider",
+              "range": [
+                0,
+                1
+              ],
+              "options": [],
+              "default": {
+                "type": "Float",
+                "value": 0.0
+              },
+              "value": 0.0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "synthesized"
+              }
+            }
+          ],
+          "trigger_encoding": "Bare"
+        }
+      ]
+    },
+    "skipped": [],
+    "notices": [
+      {
+        "path": "/absent",
+        "code": "category_low_confidence"
+      },
+      {
+        "path": "/readwrite",
+        "code": "category_low_confidence"
+      }
+    ],
+    "output": {
+      "name": "receiver.local:9000",
+      "host": "receiver.local",
+      "port": 9000,
+      "mode": "Unicast",
+      "path": ""
+    }
+  }
+}

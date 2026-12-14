@@ -18,7 +18,7 @@
 //!
 //! It prints the mean, the 95th percentile and the worst of each, and the busiest strip's marks.
 use super::*;
-use crate::control::{ControlKind, Interaction, State};
+use crate::control::{ControlKind, Interaction, Meter, State};
 use crate::messages::Message;
 use crate::meter_setting::MeterChoice;
 use crate::update::update;
@@ -38,6 +38,8 @@ fn nine_strips(port: u16) -> Project {
             id: SceneId(1),
             name: "one".into(),
             follow_actions: SceneFollowActions::default(),
+            tempo: None,
+            time_signature: None,
         }],
         ..Project::default()
     };
@@ -49,12 +51,17 @@ fn nine_strips(port: u16) -> Project {
         let mut events = Vec::new();
         for step in 0..16u64 {
             let address = format!("/hit/{id}/{}", step % 4);
-            let definition =
-                track.ensure_event(OscAddress::Relative(address), &[], || DeviceId(id));
+            let definition = track.ensure_event(
+                &mut project.definitions,
+                OscAddress::Relative(address),
+                &[],
+                || DeviceId(id),
+            );
             events.push(Event {
                 position: BeatTime(step * 240),
-                definition,
+                definition: definition.into(),
                 arguments: vec![],
+                variables: Default::default(),
             });
         }
         let mut clip = Clip::new(ClipId(id), "hits", BeatTime(3840), LIVE_CLIP_PALETTE[0]).unwrap();

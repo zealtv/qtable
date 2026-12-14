@@ -54,13 +54,17 @@ fn an_enum_index_past_its_options_selects_nothing() {
 
 #[test]
 fn a_field_falls_back_to_its_default_where_the_value_selects_nothing() {
-    let mut field = FieldDef::new(FieldKey("mode".into()), FieldType::String, true);
+    let field = FieldDef::new(FieldKey("mode".into()), FieldType::String, true);
     assert_eq!(field.options.len(), 2);
     let default = field.default.clone();
     assert_eq!(field.argument_at(1.0), field.options[1].value);
     assert_eq!(field.argument_at(7.0), default);
-    field.value = Some(7.0);
-    assert_eq!(field.current_argument(), default);
-    field.value = Some(1.0);
-    assert_eq!(field.current_argument(), field.options[1].value);
+    assert_eq!(
+        field.current_argument(Some(&CurrentValue::Number(7.0))),
+        default
+    );
+    assert_eq!(
+        field.current_argument(Some(&CurrentValue::Number(1.0))),
+        field.options[1].value
+    );
 }

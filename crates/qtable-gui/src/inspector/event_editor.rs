@@ -8,7 +8,8 @@ use crate::edit_actions::{execute_edit, run_edit};
 use qtable_engine::edit::{EnvelopeEdit, LaneEdit, ProjectEdit};
 use qtable_engine::engine::Command;
 use qtable_engine::model::{
-    ArgumentRef, BeatTime, Breakpoint, Clip, ClipId, Event, EventRef, FieldRef, TrackId,
+    ArgumentRef, BeatTime, Breakpoint, Clip, ClipId, Event, EventRef, FieldRef, HitRef, MessageKey,
+    TrackId,
 };
 
 #[cfg(test)]
@@ -96,7 +97,7 @@ pub(crate) enum Action {
     /// A row of an open content menu.
     ContentCommand(menu::ContentTarget, menu::ContentCommand),
     Duplicate(HitTarget, BeatTime),
-    Add(ClipKey, BeatTime, EventRef),
+    Add(ClipKey, BeatTime, HitRef),
     /// A released point gesture: the whole new list, one `SetPoints`, and the point to select.
     SetPoints(PointTarget, Vec<Breakpoint>, Option<usize>),
     /// The first point drawn on an argument that has no lane: the lane is created with it
@@ -140,6 +141,9 @@ pub(crate) struct State {
     /// Each clip's zoom window, kept across clip changes and, like `views`, not saved.
     pub(crate) zooms: super::lane_view::Zooms,
     pub(super) owner: Option<(TrackId, usize, ClipId)>,
+    /// The message lane the Message field last showed, so a draft typed for one lane is
+    /// dropped when another (or none) is selected.
+    pub(super) message_shown: Option<MessageKey>,
 }
 impl State {
     /// The playhead an envelope lane draws: its own when unlinked, otherwise the clip's.
@@ -166,7 +170,8 @@ impl State {
                     .hits
                     .first()
                     .and_then(|i| clip.events.get(*i))
-                    .map(|e| lanes::Identity::Event(e.definition.clone()))
+                    .and_then(|e| e.definition.event())
+                    .map(|r| lanes::Identity::Event(r.clone()))
             } else {
                 content.lanes.first().cloned()
             };
@@ -185,6 +190,32 @@ impl State {
             lanes::Identity::Event(reference) => {
                 clip.lane_refs().iter().position(|r| r == reference)
             }
+            _ => None,
+        }
+    }
+    /// The one selected message lane: the one selected hit's, a one-lane time selection's, or
+    /// the one selected header's. Several lanes name none, so the Message field never retypes
+    /// one of them by chance.
+    pub(crate) fn message_for(&self, key: ClipKey, clip: &Clip) -> Option<MessageKey> {
+        let one = |items: &[lanes::Identity]| match items {
+            [one] => Some(one.clone()),
+            _ => None,
+        };
+        let identity = if let Some(content) = self.content.as_ref().filter(|s| s.key == key) {
+            if content.count() == 1 {
+                content
+                    .hits
+                    .first()
+                    .and_then(|i| clip.events.get(*i))
+                    .map(|e| lanes::Identity::of_hit(&e.definition))
+            } else {
+                one(&content.lanes)
+            }
+        } else {
+            one(&self.lanes.as_ref().filter(|s| s.key == key)?.items)
+        };
+        match identity? {
+            lanes::Identity::Message(key) => Some(key),
             _ => None,
         }
     }
@@ -233,9 +264,7 @@ impl State {
         if let Some(event) = index.and_then(|i| clip.events.get(i)) {
             let item = content::Selection::items(clip)
                 .into_iter()
-                .find(|(item, i)| {
-                    matches!(item.lane, lanes::Identity::Event(_)) && *i == index.unwrap()
-                })
+                .find(|(item, i)| item.lane.hit_ref().is_some() && *i == index.unwrap())
                 .unwrap()
                 .0;
             let mut selection = content::Selection::time(
@@ -330,6 +359,16 @@ pub(crate) fn reconcile(app: &mut App) {
             points::forget_drafts(app, track, slot);
         }
     }
+    // The Message field's draft belongs to the lane it was typed for.
+    let shown = owner.and_then(|(track, slot, _)| super::message_field::selected(app, track, slot));
+    if shown != app.clip_view.editor.message_shown {
+        if let Some((track, slot, _)) = owner {
+            let draft = super::message_field::key(track, slot);
+            app.drafts.values.remove(&draft);
+            app.drafts.errors.remove(&draft);
+        }
+        app.clip_view.editor.message_shown = shown;
+    }
     app.clip_view.editor.automation = app.snapshot.automation.clone();
     app.clip_view
         .editor
@@ -349,9 +388,16 @@ fn active(app: &App, key: ClipKey) -> bool {
         && clip(app.project(), key.track, key.slot).is_some_and(|c| c.id == key.id)
 }
 
+/// A captured canvas press never reaches the outer mouse area's region-focus handler.
+/// Claim both kinds of focus so idle Escape reaches the editor's keyboard handler.
+fn focus(app: &mut App) {
+    app.focus = crate::focus::Focus::Detail;
+    app.clip_view.editor.focused = true;
+}
+
 pub(crate) fn handle(app: &mut App, action: Action) {
     match action {
-        Action::Focus(key) if active(app, key) => app.clip_view.editor.focused = true,
+        Action::Focus(key) if active(app, key) => focus(app),
         Action::Markers(key, revision, markers)
             if active(app, key) && app.project_revision() == revision =>
         {
@@ -417,15 +463,18 @@ pub(crate) fn handle(app: &mut App, action: Action) {
         }
         Action::Cursor(key, position, lane) if active(app, key) => {
             handle(app, Action::Select(key, None));
-            if let Some(lane) = lane {
-                handle(app, Action::SelectLane(key, lane));
-            }
+            let Some(lane) = lane else {
+                content::clear(&mut app.clip_view.editor);
+                return;
+            };
+            handle(app, Action::SelectLane(key, lane));
             if let Some(clip) = clip_owned(app, key) {
-                let ids = lanes::displayed(app.project().track(key.track), &clip);
-                let lanes = lane
-                    .and_then(|index| clip.lane_refs().get(index).cloned())
+                let lanes = clip
+                    .lane_refs()
+                    .get(lane)
+                    .cloned()
                     .map(|r| vec![lanes::Identity::Event(r)])
-                    .unwrap_or_else(|| ids.first().map(|i| vec![i.clone()]).unwrap_or_default());
+                    .unwrap_or_default();
                 content::apply(
                     app,
                     content::Selection::time(key, position..position, lanes),
@@ -441,12 +490,9 @@ pub(crate) fn handle(app: &mut App, action: Action) {
         Action::Select(key, index) if active(app, key) => {
             if let Some(clip) = clip(app.project(), key.track, key.slot).cloned() {
                 if let Some(index) = index.filter(|_| app.clip_view.editor.shift_down) {
-                    if let Some((item, _)) =
-                        content::Selection::items(&clip)
-                            .into_iter()
-                            .find(|(item, i)| {
-                                matches!(item.lane, lanes::Identity::Event(_)) && *i == index
-                            })
+                    if let Some((item, _)) = content::Selection::items(&clip)
+                        .into_iter()
+                        .find(|(item, i)| item.lane.hit_ref().is_some() && *i == index)
                     {
                         content::pick(app, key, item, true);
                     }
@@ -454,7 +500,7 @@ pub(crate) fn handle(app: &mut App, action: Action) {
                     app.clip_view.editor.select_hit(&clip, key, index);
                 }
             }
-            app.clip_view.editor.focused = true;
+            focus(app);
             reconcile(app);
         }
         Action::ReEnable(field) => {
@@ -462,7 +508,7 @@ pub(crate) fn handle(app: &mut App, action: Action) {
         }
         Action::SelectLane(key, lane) if active(app, key) => {
             select_event_lane(app, key, lane);
-            app.clip_view.editor.focused = true;
+            focus(app);
             reconcile(app);
         }
         Action::Move(target, position) if valid_target(app, target) => {
@@ -548,7 +594,11 @@ pub(crate) fn capture_zoom(app: &mut App, window: &str) {
         if let (Some(start), Some(end), Some(clip)) =
             (ticks.next(), ticks.next(), clip_owned(app, key))
         {
-            let lanes = lanes::displayed(app.project().track(track), &clip);
+            let lanes = lanes::displayed(
+                &app.project().definitions,
+                app.project().track(track),
+                &clip,
+            );
             content::apply(
                 app,
                 content::Selection::time(key, BeatTime(start)..BeatTime(end), lanes),
@@ -589,7 +639,13 @@ pub(crate) fn add_lane(app: &mut App, track: TrackId, slot: usize) {
             n => format!("/event{n}"),
         })
         .find(|path: &String| {
-            owner.is_none_or(|t| t.find_event(&OscAddress::Relative(path.clone())).is_none())
+            owner.is_none_or(|t| {
+                t.find_event(
+                    &app.project().definitions,
+                    &OscAddress::Relative(path.clone()),
+                )
+                .is_none()
+            })
         })
         .unwrap_or_else(|| "/event".into());
     let edit = ProjectEdit::EditLane {
@@ -604,7 +660,7 @@ pub(crate) fn add_lane(app: &mut App, track: TrackId, slot: usize) {
 
 /// A new hit copies the arguments of the lane's nearest earlier hit, as Live reuses the last
 /// velocity, or else takes its event's field defaults.
-fn add(app: &mut App, key: ClipKey, position: BeatTime, lane: EventRef) {
+fn add(app: &mut App, key: ClipKey, position: BeatTime, lane: HitRef) {
     let Some(clip) = clip(app.project(), key.track, key.slot) else {
         return;
     };
@@ -619,6 +675,7 @@ fn add(app: &mut App, key: ClipKey, position: BeatTime, lane: EventRef) {
                 position,
                 definition: lane,
                 arguments,
+                variables: Default::default(),
             },
             carried: None,
         }),
@@ -699,7 +756,7 @@ pub(crate) fn add_hit(app: &mut App, track: TrackId, slot: usize, position: Beat
         epoch: app.clip_view.editor.epoch,
     };
     let lane = clip.lane_refs()[0].clone();
-    add(app, key, position, lane);
+    add(app, key, position, lane.into());
 }
 
 /// Test support: give the event a clip lane plays this signature, conforming every hit on
@@ -713,17 +770,17 @@ pub(crate) fn sign_lane(
     signature: &[qtable_engine::model::FieldType],
 ) {
     let mut project = app.project().clone();
-    let owner = project.track_mut(track).unwrap();
-    let reference = owner.slots[slot].clip.as_ref().unwrap().lane_refs()[lane].clone();
-    for device in &mut owner.devices {
-        let id = device.id;
-        let Some(target) = device.target_mut() else {
-            continue;
-        };
-        for event in target
+    let reference = project.track(track).unwrap().slots[slot]
+        .clip
+        .as_ref()
+        .unwrap()
+        .lane_refs()[lane]
+        .clone();
+    if let Some(definition) = project.definition_of_mut(reference.device) {
+        for event in definition
             .events
             .iter_mut()
-            .filter(|e| id == reference.device && e.key == reference.key)
+            .filter(|e| e.key == reference.key)
         {
             event.fields = signature
                 .iter()
@@ -738,6 +795,7 @@ pub(crate) fn sign_lane(
                 .collect();
         }
     }
+    let owner = project.track_mut(track).unwrap();
     for clip in owner.slots.iter_mut().filter_map(|s| s.clip.as_mut()) {
         for event in clip.events.iter_mut().filter(|e| e.definition == reference) {
             event.conform(signature);

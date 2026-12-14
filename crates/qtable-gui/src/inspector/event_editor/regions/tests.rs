@@ -30,7 +30,10 @@ fn setup_project(project: qtable_engine::model::Project) -> (App, ClipKey) {
 }
 fn range(app: &mut App, key: ClipKey, span: Range<BeatTime>) {
     let clip = clip_owned(app, key).unwrap();
-    let lanes = lanes::identities(&clip).iter().map(|i| i.owned()).collect();
+    let lanes = lanes::identities(&clip)
+        .iter()
+        .filter_map(|i| i.owned())
+        .collect();
     content::apply(app, Selection::time(key, span, lanes));
 }
 fn gesture(app: &App, key: ClipKey, dt: f32, dv: f32, copy: bool) -> Move {
@@ -64,7 +67,7 @@ fn events_paste_from_a_mixed_clipboard_pastes_hits_only() {
         Selection::time(
             key,
             BeatTime(0)..BeatTime(0),
-            vec![lanes::Identity::Event(reference)],
+            vec![lanes::Identity::Event(reference.event().unwrap().clone())],
         ),
     );
     shortcut(&mut app, Shortcut::Paste);
@@ -374,7 +377,7 @@ fn invalid_destination_is_atomic_and_reports_only_status() {
         if let (LaneKey::Events(r), LaneContent::Hits(hits)) = (key, data) {
             r.key = qtable_engine::model::EntryKey("gone".into());
             for h in hits {
-                h.definition = r.clone();
+                h.definition = r.clone().into();
             }
         }
     }
@@ -536,7 +539,13 @@ fn hit_menu_keeps_the_selected_region_for_copy_and_delete() {
     let click = menu::Click {
         key,
         revision: app.project_revision(),
-        lane: lanes::Identity::Event(clip.events[selection.hits[0]].definition.clone()),
+        lane: lanes::Identity::Event(
+            clip.events[selection.hits[0]]
+                .definition
+                .event()
+                .unwrap()
+                .clone(),
+        ),
         under: menu::Under::Hit(selection.hits[0]),
     };
     let open = |app: &mut App| {
@@ -795,7 +804,7 @@ fn a_range_paste_puts_back_hits_and_points_at_its_end() {
     shortcut(&mut app, Shortcut::Copy);
     let lanes = lanes::identities(&before)
         .iter()
-        .map(|i| i.owned())
+        .filter_map(|i| i.owned())
         .collect();
     content::apply(
         &mut app,
@@ -825,4 +834,182 @@ fn a_range_paste_puts_back_hits_and_points_at_its_end() {
             .collect::<Vec<_>>()
     };
     assert_eq!(mode(&after).last(), mode(&before).last());
+}
+
+#[test]
+fn message_hits_pasted_into_another_clip_bring_their_messages() {
+    use qtable_engine::model::{HitRef, Lane, Scene, SceneId, Slot};
+    let mut project = qtable_engine::file::load(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/messages.ron"),
+    )
+    .unwrap();
+    project.scenes.push(Scene::new(SceneId(2), "Scene 2"));
+    let source = project.clip(TrackId(1), 0).unwrap();
+    let mut empty = Clip::new(
+        qtable_engine::model::ClipId(2),
+        "Empty",
+        source.length(),
+        source.colour,
+    )
+    .unwrap();
+    empty.events.clear();
+    project.tracks[0].slots.push(Slot {
+        clip: Some(empty),
+        has_stop_button: true,
+    });
+    let (mut app, key) = setup_project(project);
+    // Copy the second bar: m2's hit at 2880 and the Target's stop at 3600.
+    range(&mut app, key, BeatTime(1920)..BeatTime(3840));
+    shortcut(&mut app, Shortcut::Copy);
+    let copied = app.clip_view.editor.clipboard.clone().unwrap();
+    assert_eq!(
+        copied.carried.len(),
+        3,
+        "each copied message lane rides along"
+    );
+    // Paste at the start of the other clip, which holds no message lanes.
+    app.selection.clip = Some(crate::grid::Selection {
+        track: TrackId(1),
+        slot: 1,
+    });
+    reconcile(&mut app);
+    let other = ClipKey {
+        track: TrackId(1),
+        slot: 1,
+        id: app.project().clip(TrackId(1), 1).unwrap().id,
+        epoch: app.clip_view.editor.epoch,
+    };
+    content::apply(
+        &mut app,
+        Selection::time(other, BeatTime(0)..BeatTime(0), vec![]),
+    );
+    shortcut(&mut app, Shortcut::Paste);
+    let pasted = clip_owned(&app, other).unwrap();
+    let lane = pasted
+        .lanes
+        .iter()
+        .filter_map(Lane::message)
+        .find(|m| m.text() == "/trig/gain lfo sine 0.2 1.0 4s")
+        .expect("m2's message came with its hit");
+    let hits: Vec<_> = pasted
+        .events
+        .iter()
+        .filter(|e| e.definition == HitRef::Message(lane.key.clone()))
+        .map(|e| e.position)
+        .collect();
+    assert_eq!(hits, vec![BeatTime(960)]);
+    // Only m2 held a hit in the copied bar: m1's and m3's lanes, copied empty, add nothing.
+    assert_eq!(
+        pasted.lanes.iter().filter_map(Lane::message).count(),
+        1,
+        "no empty message lane arrives"
+    );
+}
+
+/// Slot 0 is the mixed clip with a message lane m1 = `/a 1` holding a hit at 0. Slot 1 holds
+/// m1 = `/b 2` and m2 = `/a 1`, the same message under another key, and one hit at 960 on
+/// `end_hit_on`. Copies bar 1 of slot 0 across all lanes (envelopes included, so the paste
+/// reaches its end tick) and pastes it at the start of slot 1.
+fn paste_onto_colliding_keys(end_hit_on: &str) -> (App, ClipKey) {
+    use qtable_engine::model::{
+        Event, HitRef, Lane, MessageKey, MessageLane, Scene, SceneId, Slot,
+    };
+    let message = |k: &str, text: &str| {
+        Lane::Message(MessageLane::parse(MessageKey(k.into()), text).unwrap())
+    };
+    let bang = |at: u64, k: &str| Event {
+        position: BeatTime(at),
+        definition: HitRef::Message(MessageKey(k.into())),
+        arguments: vec![],
+        variables: Default::default(),
+    };
+    let mut project = mixed_project();
+    project.scenes.push(Scene::new(SceneId(2), "Scene 2"));
+    let source = project.tracks[0].slots[0].clip.as_mut().unwrap();
+    source.lanes.insert(1, message("m1", "/a 1"));
+    source.events.insert(0, bang(0, "m1"));
+    let mut other = Clip::new(
+        qtable_engine::model::ClipId(2),
+        "Other",
+        BeatTime(3840),
+        source.colour,
+    )
+    .unwrap();
+    other.lanes = vec![message("m1", "/b 2"), message("m2", "/a 1")];
+    other.events = vec![bang(960, end_hit_on)];
+    project.tracks[0].slots.push(Slot {
+        clip: Some(other),
+        has_stop_button: true,
+    });
+    project.validate().unwrap();
+    let (mut app, key) = setup_project(project);
+    range(&mut app, key, BeatTime::ZERO..BeatTime(960));
+    shortcut(&mut app, Shortcut::Copy);
+    assert!(app.clip_view.editor.clipboard.as_ref().unwrap().ranged);
+    app.selection.clip = Some(crate::grid::Selection {
+        track: TrackId(1),
+        slot: 1,
+    });
+    reconcile(&mut app);
+    let other = ClipKey {
+        track: TrackId(1),
+        slot: 1,
+        id: app.project().clip(TrackId(1), 1).unwrap().id,
+        epoch: app.clip_view.editor.epoch,
+    };
+    content::apply(
+        &mut app,
+        Selection::time(other, BeatTime(0)..BeatTime(0), vec![]),
+    );
+    shortcut(&mut app, Shortcut::Paste);
+    (app, other)
+}
+fn message_hits(clip: &Clip, k: &str) -> Vec<u64> {
+    use qtable_engine::model::{HitRef, MessageKey};
+    clip.events
+        .iter()
+        .filter(|e| e.definition == HitRef::Message(MessageKey(k.into())))
+        .map(|e| e.position.ticks())
+        .collect()
+}
+
+#[test]
+fn a_paste_onto_another_clips_message_keys_keeps_what_stood_at_its_end() {
+    use qtable_engine::model::MessageKey;
+    // `/b`'s hit at the paste end stays on `/b`; `/a` gains none.
+    let (app, other) = paste_onto_colliding_keys("m1");
+    let after = clip_owned(&app, other).unwrap();
+    after.validate().unwrap();
+    assert_eq!(after.lanes.iter().filter_map(|l| l.message()).count(), 2);
+    assert_eq!(
+        message_hits(&after, "m1"),
+        vec![960],
+        "/b keeps its own hit"
+    );
+    assert_eq!(
+        message_hits(&after, "m2"),
+        vec![0],
+        "/a has only the pasted hit"
+    );
+    // The selection names the lane the copy landed on, `/a` (m2 here), not `/b`.
+    let selection = app.clip_view.editor.content.as_ref().unwrap();
+    assert!(
+        selection
+            .lanes
+            .contains(&lanes::Identity::Message(MessageKey("m2".into())))
+    );
+    assert!(
+        !selection
+            .lanes
+            .contains(&lanes::Identity::Message(MessageKey("m1".into())))
+    );
+    // `/a`'s own hit at the paste end stays.
+    let (app, other) = paste_onto_colliding_keys("m2");
+    let after = clip_owned(&app, other).unwrap();
+    assert_eq!(message_hits(&after, "m1"), Vec::<u64>::new());
+    assert_eq!(
+        message_hits(&after, "m2"),
+        vec![0, 960],
+        "/a keeps its own hit"
+    );
 }

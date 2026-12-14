@@ -138,7 +138,7 @@ fn deferring_tracks_waiting_changes_and_clears_when_their_slots_are_removed() {
     assert_eq!(value.deferred, 3);
     assert!(value.deferring);
     for track in &mut p.tracks {
-        track.set_probe_on(false);
+        track.route = Route::empty();
     }
     rig.update(&p, 21);
     rig.stages

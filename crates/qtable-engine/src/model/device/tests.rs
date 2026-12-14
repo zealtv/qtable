@@ -11,10 +11,11 @@ fn parameter(value_type: FieldType) -> ParameterDef {
         path: relative("/level"),
         fields: vec![FieldDef {
             name: "Level".into(),
-            value: Some(1.0),
             ..FieldDef::new(FieldKey("f1".into()), value_type, true)
         }],
         send_mode: SendMode::EveryFrame,
+        description: String::new(),
+        source: None,
     }
 }
 
@@ -24,6 +25,9 @@ fn event(key: &str, path: &str) -> EventDef {
         name: String::new(),
         path: relative(path),
         fields: Vec::new(),
+        description: String::new(),
+        source: None,
+        trigger_encoding: Default::default(),
     }
 }
 
@@ -39,19 +43,16 @@ fn ids_and_lookups_cover_every_track_kind() {
     project
         .outputs
         .push(Track::new_output(TrackId(3), "Output", "localhost", 9000));
-    project.tracks[0]
-        .devices
-        .push(NewDevice::Target.build(DeviceId(4)));
-    project.tracks[1]
-        .devices
-        .push(NewDevice::Target.build(DeviceId(5)));
-    project.outputs[0]
-        .devices
-        .push(NewDevice::Target.build(DeviceId(6)));
-    project
-        .main
-        .devices
-        .push(NewDevice::Target.build(DeviceId(7)));
+    let target =
+        |project: &mut Project, id| NewDevice::Target.build(DeviceId(id), &mut project.definitions);
+    let device = target(&mut project, 4);
+    project.tracks[0].devices.push(device);
+    let device = target(&mut project, 5);
+    project.tracks[1].devices.push(device);
+    let device = target(&mut project, 6);
+    project.outputs[0].devices.push(device);
+    let device = target(&mut project, 7);
+    project.main.devices.push(device);
     // Lookup and id allocation still cover raw data before validation rejects placement.
     assert!(project.validate().is_err());
     for (id, owner) in [(4, 1), (5, 2), (6, 3), (7, 0)] {
@@ -82,8 +83,11 @@ fn ids_and_lookups_cover_every_track_kind() {
 #[test]
 fn insertion_clamps_to_the_category_run() {
     let mut track = Track::new(TrackId(1), "", 0);
+    let mut definitions = Definitions::default();
     for id in 1..=3 {
-        track.devices.push(NewDevice::Target.build(DeviceId(id)));
+        track
+            .devices
+            .push(NewDevice::Target.build(DeviceId(id), &mut definitions));
     }
     assert_eq!(
         track.insert_index(DeviceCategory::Processor, Some(DeviceId(1))),
@@ -108,7 +112,7 @@ fn insertion_clamps_to_the_category_run() {
 
 #[test]
 fn fresh_keys_use_last_part_and_both_lists_and_reserve_device_on() {
-    let mut target = TargetDevice::default();
+    let mut target = DefinitionData::new(DefinitionId(1), "Target");
     assert_eq!(
         target.fresh_key(&relative("/layer/Opacity")),
         EntryKey("opacity".into())
@@ -144,7 +148,7 @@ fn parameter_specs_share_type_rules_and_display_names() {
         assert_eq!(spec.kind, expected);
         assert_eq!(spec.unit, Unit::None);
         assert_eq!((spec.min, spec.max, spec.default), (0.0, 1.0, 0.0));
-        assert_eq!(spec.check(f.value.unwrap()).unwrap(), 1.0);
+        assert_eq!(spec.check(1.0).unwrap(), 1.0);
         f.name.clear();
         assert_eq!(f.display_name(0), "Arg 1");
         p.name.clear();
@@ -163,16 +167,16 @@ fn parameter_specs_share_type_rules_and_display_names() {
 #[test]
 fn target_validation_rejects_bad_keys_and_shared_duplicates() {
     for key in ["", "Upper", "white space", "a.b", "device_on", "é"] {
-        let target = TargetDevice {
+        let target = DefinitionData {
             events: vec![event(key, "/bang")],
-            ..TargetDevice::default()
+            ..DefinitionData::new(DefinitionId(1), "Target")
         };
         assert!(target.validate().is_err(), "{key}");
     }
-    let mut target = TargetDevice {
+    let mut target = DefinitionData {
         events: vec![event("level", "/bang")],
         parameters: vec![parameter(FieldType::Float)],
-        ..TargetDevice::default()
+        ..DefinitionData::new(DefinitionId(1), "Target")
     };
     assert!(target.validate().unwrap_err().0.contains("duplicate"));
     target.parameters.clear();
@@ -187,11 +191,17 @@ fn target_validation_rejects_bad_keys_and_shared_duplicates() {
 
 #[test]
 fn parameter_validation_checks_all_numeric_fields() {
+    let key = EntryKey("level".into());
+    let f1 = FieldKey("f1".into());
     for kind in [FieldType::Float, FieldType::Int, FieldType::Bool] {
         for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0, 2.0] {
-            let mut p = parameter(kind);
-            p.fields[0].value = Some(bad);
-            assert!(p.validate().is_err());
+            let definition = DefinitionData {
+                parameters: vec![parameter(kind)],
+                ..DefinitionData::new(DefinitionId(1), "Target")
+            };
+            let mut values = TargetValues::default();
+            values.set_number(&key, &f1, bad);
+            assert!(values.validate(&definition).is_err());
         }
     }
     for kind in [FieldType::Float, FieldType::Int] {
@@ -211,32 +221,47 @@ fn parameter_validation_checks_all_numeric_fields() {
     assert!(p.validate().is_err());
     p.fields[0].range = Some([-10.0, 10.0]);
     p.validate().unwrap();
-    p.fields[0].value = Some(0.5);
-    assert!(p.validate().is_err());
+    let definition = DefinitionData {
+        parameters: vec![p],
+        ..DefinitionData::new(DefinitionId(1), "Target")
+    };
+    let mut values = TargetValues::default();
+    values.set_number(&key, &f1, 0.5);
+    assert!(values.validate(&definition).is_err());
+    values.set_number(&key, &f1, 1.0);
+    values.validate(&definition).unwrap();
 }
 
 #[test]
 fn ensure_event_reuses_signature_and_allocates_only_when_needed() {
     let mut track = Track::new(TrackId(1), "", 0);
-    let a = track.ensure_event(relative("/bang"), &[FieldType::Int], || DeviceId(1));
+    let defs = &mut Definitions::default();
+    let a = track.ensure_event(defs, relative("/bang"), &[FieldType::Int], || DeviceId(1));
     assert_eq!(
-        track.ensure_event(relative("/bang"), &[FieldType::Int], || panic!("unused id")),
+        track.ensure_event(defs, relative("/bang"), &[FieldType::Int], || panic!(
+            "unused id"
+        )),
         a
     );
-    let b = track.ensure_event(relative("/bang"), &[FieldType::Float], || {
+    let b = track.ensure_event(defs, relative("/bang"), &[FieldType::Float], || {
         panic!("unused id")
     });
     assert_ne!(a.key, b.key);
-    assert_eq!(track.find_event(&relative("/bang")), Some(a.clone()));
-    track.devices.push(NewDevice::Target.build(DeviceId(2)));
-    let target = track.devices[1].target_mut().unwrap();
-    target.events.push(event("later", "/later"));
-    let c = track.ensure_event(relative("/later"), &[], || panic!("unused id"));
+    assert_eq!(track.find_event(defs, &relative("/bang")), Some(a.clone()));
+    track
+        .devices
+        .push(NewDevice::Target.build(DeviceId(2), defs));
+    let target = track.devices[1].target_view_mut(defs).unwrap();
+    target
+        .into_definition()
+        .events
+        .push(event("later", "/later"));
+    let c = track.ensure_event(defs, relative("/later"), &[], || panic!("unused id"));
     assert_eq!(c.device, DeviceId(2));
     assert_eq!(track.devices.len(), 2);
     assert_eq!(
         track
-            .event_def(&b)
+            .event_def(defs, &b)
             .unwrap()
             .1
             .signature()
@@ -245,13 +270,16 @@ fn ensure_event_reuses_signature_and_allocates_only_when_needed() {
     );
     assert!(
         track
-            .event_def(&EventRef {
-                device: DeviceId(99),
-                key: a.key
-            })
+            .event_def(
+                defs,
+                &EventRef {
+                    device: DeviceId(99),
+                    key: a.key
+                }
+            )
             .is_none()
     );
-    assert!(track.find_event(&relative("/missing")).is_none());
+    assert!(track.find_event(defs, &relative("/missing")).is_none());
 }
 
 #[test]
@@ -265,10 +293,11 @@ fn device_paths_compose_after_track_paths_and_gate_event_pieces() {
     p.outputs
         .push(Track::new_output(TrackId(3), "Output", "localhost", 9000).with_path("/receiver"));
     p.tracks[0].route = Route::single(TrackId(3));
-    let r = p.tracks[1].ensure_event(relative("/hit"), &[], || DeviceId(1));
-    let absolute = p.tracks[1].ensure_event(OscAddress::Absolute("/global".into()), &[], || {
-        panic!("unused id")
-    });
+    let r = p.ensure_event(TrackId(2), relative("/hit"), &[]).unwrap();
+    let absolute = p
+        .ensure_event(TrackId(2), OscAddress::Absolute("/global".into()), &[])
+        .unwrap();
+    assert_eq!(absolute.device, r.device);
     let target = p.tracks[1].devices[0].target_mut().unwrap();
     target.path = Path::new("/layer").unwrap();
     p.validate().unwrap();
@@ -296,17 +325,17 @@ fn device_paths_compose_after_track_paths_and_gate_event_pieces() {
         p.inherited_path(TrackId(1), TrackId(3), PathLevel::Device(r.device))
             .is_none()
     );
+    // Device On no longer hides the path: playback samples it when a hit is sent.
     p.device_mut(r.device).unwrap().active = false;
-    assert!(p.event_path(TrackId(2), &r).is_none());
-    assert!(p.event_path(TrackId(2), &absolute).is_none());
+    assert!(p.event_path(TrackId(2), &r).is_some());
+    assert!(p.event_path(TrackId(2), &absolute).is_some());
     // A field's prefix remains available for editing an inactive device.
     assert!(
         p.inherited_path(TrackId(2), TrackId(3), PathLevel::Device(r.device))
             .is_some()
     );
-    p.outputs[0]
-        .devices
-        .push(NewDevice::Target.build(DeviceId(2)));
+    let device = NewDevice::Target.build(DeviceId(2), &mut p.definitions);
+    p.outputs[0].devices.push(device);
     let target = p.outputs[0].devices[0].target_mut().unwrap();
     target.path = Path::new("/self").unwrap();
     assert_eq!(
@@ -322,7 +351,7 @@ fn serde_keeps_empty_chains_omitted_and_device_defaults() {
     let text = ron::to_string(&track).unwrap();
     assert!(!text.contains("devices"));
     assert_eq!(ron::from_str::<Track>(&text).unwrap(), track);
-    let mut device = NewDevice::Target.build(DeviceId(1));
+    let mut device = NewDevice::Target.build(DeviceId(1), &mut Definitions::default());
     let text = ron::to_string(&device).unwrap();
     assert!(!text.contains("active"));
     assert_eq!(ron::from_str::<Device>(&text).unwrap(), device);
@@ -336,26 +365,32 @@ fn serde_keeps_empty_chains_omitted_and_device_defaults() {
 fn target_data_round_trips_and_project_validation_uses_the_address_policy() {
     let mut project = Project::default();
     project.tracks.push(Track::new(TrackId(1), "Track", 0));
-    let reference = project.tracks[0].ensure_event(
-        relative("/hit"),
-        &[
-            FieldType::Int,
-            FieldType::Float,
-            FieldType::String,
-            FieldType::Bool,
-        ],
-        || DeviceId(1),
-    );
-    let target = project.tracks[0].devices[0].target_mut().unwrap();
-    target.path = Path::new("/target").unwrap();
-    target.parameters = vec![parameter(FieldType::Float)];
+    let reference = project
+        .ensure_event(
+            TrackId(1),
+            relative("/hit"),
+            &[
+                FieldType::Int,
+                FieldType::Float,
+                FieldType::String,
+                FieldType::Bool,
+            ],
+        )
+        .unwrap();
+    let mut target = project.target_view_mut(reference.device).unwrap();
+    target.instance_mut().path = Path::new("/target").unwrap();
+    target.definition_mut().parameters = vec![parameter(FieldType::Float)];
+    project.seed_values();
     project.validate().unwrap();
     let text = ron::to_string(&project).unwrap();
     assert_eq!(ron::from_str::<Project>(&text).unwrap(), project);
-    let target = project.tracks[0].devices[0].target_mut().unwrap();
+    let (instance, target) = project
+        .target_view_mut(reference.device)
+        .unwrap()
+        .into_split();
     target.events[0].path = relative("/old path");
     target.parameters[0].path = relative("/old parameter");
-    target.path = Path::unchecked("/old target".into());
+    instance.path = Path::unchecked("/old target".into());
     assert!(project.validate().is_err());
     project.validate_stored().unwrap();
     assert_eq!(
@@ -363,7 +398,9 @@ fn target_data_round_trips_and_project_validation_uses_the_address_policy() {
         Some(relative("/old target/old path"))
     );
     let target = project.tracks[0].devices[0].target_mut().unwrap();
-    target.parameters[0].fields[0].value = Some(f64::NAN);
+    target
+        .values
+        .set_number(&EntryKey("level".into()), &FieldKey("f1".into()), f64::NAN);
     assert!(project.validate_stored().is_err());
 }
 
@@ -404,6 +441,7 @@ fn conforming_converts_by_the_table_appends_defaults_and_drops_extras() {
     }
     let mut track = Track::new(TrackId(1), "t", 0);
     let mut hit = track.hit(
+        &mut Definitions::default(),
         BeatTime::ZERO,
         OscAddress::Relative("/x".into()),
         vec![Int(1), Int(2)],
@@ -423,55 +461,73 @@ fn conforming_converts_by_the_table_appends_defaults_and_drops_extras() {
 
 #[test]
 fn device_and_kind_answer_target_and_new_devices_agree_with_the_catalogue() {
-    let mut device = NewDevice::Target.build(DeviceId(3));
-    assert_eq!(device, Device::new(DeviceId(3), NewDevice::Target.kind()));
+    let mut definitions = Definitions::default();
+    let mut device = NewDevice::Target.build(DeviceId(3), &mut definitions);
     assert_eq!(device.name, "Target");
     assert!(device.active && device.expanded);
     assert_eq!(device.target(), device.kind.target());
+    // A new Target gets a fresh, empty definition of its own, named after the device.
+    let id = device.definition_id().unwrap();
+    assert_eq!(definitions.len(), 1);
+    assert_eq!(definitions.get(id).unwrap().name, "Target");
+    assert_eq!(
+        NewDevice::Target
+            .build(DeviceId(4), &mut definitions)
+            .definition_id(),
+        Some(DefinitionId(id.0 + 1))
+    );
     device.target_mut().unwrap().path = Path::new("/fx").unwrap();
     assert_eq!(device.kind.target().unwrap().path.as_str(), "/fx");
     device
-        .kind
-        .target_mut()
+        .target_view_mut(&mut definitions)
         .unwrap()
+        .definition_mut()
         .events
         .push(event("a", "/a"));
-    assert_eq!(device.target().unwrap().events.len(), 1);
+    assert_eq!(device.target_view(&definitions).unwrap().events().len(), 1);
 }
 
 #[test]
 fn targets_lists_the_chains_target_devices_in_order() {
     let mut track = Track::new(TrackId(1), "T", 0);
-    assert!(track.targets().next().is_none());
+    let mut definitions = Definitions::default();
+    assert!(track.targets(&definitions).next().is_none());
     for id in [4, 2, 9] {
-        track.devices.push(NewDevice::Target.build(DeviceId(id)));
-    }
-    let ids: Vec<_> = track.targets().map(|(device, _)| device.id.0).collect();
-    assert_eq!(ids, [4, 2, 9]);
-    assert!(
         track
-            .targets()
-            .all(|(device, target)| device.target() == Some(target))
-    );
+            .devices
+            .push(NewDevice::Target.build(DeviceId(id), &mut definitions));
+    }
+    let ids: Vec<_> = track
+        .targets(&definitions)
+        .map(|view| view.device.id.0)
+        .collect();
+    assert_eq!(ids, [4, 2, 9]);
+    assert!(track.targets(&definitions).all(|view| {
+        view.device.target() == Some(view.instance)
+            && view.definition.id == view.instance.definition
+    }));
 }
 
 #[test]
 fn argument_resolves_device_parameter_and_field_and_nothing_else() {
     let mut track = Track::new(TrackId(1), "T", 0);
-    let mut device = NewDevice::Target.build(DeviceId(5));
+    let defs = &mut Definitions::default();
+    let mut device = NewDevice::Target.build(DeviceId(5), defs);
     device
-        .target_mut()
+        .target_view_mut(defs)
         .unwrap()
+        .definition_mut()
         .parameters
         .push(parameter(FieldType::Float));
     track.devices.push(device);
+    let defs = &*defs;
     let reference = |device, parameter: &str, field: &str| ArgumentRef {
         device,
         parameter: ParameterKey(parameter.into()),
         field: FieldKey(field.into()),
     };
     let found = reference(DeviceRef::Chain(DeviceId(5)), "level", "f1");
-    let (device, parameter, field) = track.argument(&found).unwrap();
+    let (device, parameter, field) = track.argument(defs, &found).unwrap();
     assert_eq!(device.id, DeviceId(5));
     assert_eq!(parameter.key.0, "level");
     assert_eq!(field.key.0, "f1");
@@ -481,21 +537,24 @@ fn argument_resolves_device_parameter_and_field_and_nothing_else() {
         reference(DeviceRef::Chain(DeviceId(5)), "level", "f2"),
         ArgumentRef::probe_level(TrackId(1)),
     ] {
-        assert!(track.argument(&missing).is_none(), "{missing:?}");
+        assert!(track.argument(defs, &missing).is_none(), "{missing:?}");
     }
     // Without the field check, a parameter whose field is gone still resolves.
     let stale = reference(DeviceRef::Chain(DeviceId(5)), "level", "f2");
-    assert_eq!(track.argument_parameter(&stale).unwrap().1.key.0, "level");
+    assert_eq!(
+        track.argument_parameter(defs, &stale).unwrap().1.key.0,
+        "level"
+    );
     assert!(
         track
-            .argument_parameter(&ArgumentRef::probe_level(TrackId(1)))
+            .argument_parameter(defs, &ArgumentRef::probe_level(TrackId(1)))
             .is_none()
     );
 }
 
 #[test]
 fn target_parameter_lookup_compares_keys_across_types() {
-    let mut target = TargetDevice::default();
+    let mut target = DefinitionData::new(DefinitionId(1), "Target");
     target.parameters.push(parameter(FieldType::Float));
     let level = ParameterKey("level".into());
     assert_eq!(target.parameter(&level).unwrap().name, "Level");
@@ -522,7 +581,7 @@ fn the_probe_level_has_one_spelling_in_each_reference_type() {
         project
             .track(TrackId(7))
             .unwrap()
-            .argument_axis(&argument)
+            .argument_axis(&project.definitions, &argument)
             .is_some()
     );
 }
@@ -567,7 +626,7 @@ mod monitor {
 
     #[test]
     fn a_monitor_is_a_processor_with_no_parameters_events_or_address() {
-        let monitor = NewDevice::Monitor.build(DeviceId(1));
+        let monitor = NewDevice::Monitor.build(DeviceId(1), &mut Definitions::default());
         assert_eq!(monitor.name, "Monitor");
         assert_eq!(
             monitor.kind.capabilities(),
@@ -579,12 +638,20 @@ mod monitor {
             }
         );
         assert!(monitor.target().is_none());
-        assert!(monitor.kind.events().is_empty());
-        // Through the seam: Device On is the switch, and there is nothing else to list or set.
-        assert!(ParameterHost::parameters(&monitor).is_empty());
+        let definitions = Definitions::default();
+        assert!(monitor.kind.events(&definitions).is_empty());
+        // Through the seam: Device On is its one parameter (an address-less toggle), and there
+        // is nothing else to list or set.
+        let host = DeviceHost::new(&monitor, &definitions);
+        let keys: Vec<_> = host.parameters().into_iter().map(|p| p.key.0).collect();
+        assert_eq!(keys, [DEVICE_ON]);
+        assert!(
+            host.address_piece(&ParameterKey(DEVICE_ON.into()))
+                .is_none()
+        );
         let key = ParameterKey("anything".into());
-        assert!(ParameterHost::parameter(&monitor, &key).is_none());
-        assert!(monitor.kind.parameters().address_piece(&key).is_none());
+        assert!(host.parameter(&key).is_none());
+        assert!(host.address_piece(&key).is_none());
         assert_eq!(monitor.kind.default_name(), "Monitor");
     }
 
@@ -610,7 +677,7 @@ mod monitor {
         for track in ids {
             for _ in 0..2 {
                 id += 1;
-                let device = NewDevice::Monitor.build(DeviceId(id));
+                let device = NewDevice::Monitor.build(DeviceId(id), &mut Definitions::default());
                 project.track_mut(track).unwrap().devices.push(device);
             }
         }
@@ -618,10 +685,13 @@ mod monitor {
         assert!(project.has_monitor());
         // A Target on a Track sorts ahead of the Monitors, and a Monitor ahead of it is refused.
         let track = project.track_mut(TrackId(3)).unwrap();
+        track.devices.insert(
+            0,
+            NewDevice::Monitor.build(DeviceId(900), &mut Definitions::default()),
+        );
         track
             .devices
-            .insert(0, NewDevice::Monitor.build(DeviceId(900)));
-        track.devices.push(NewDevice::Target.build(DeviceId(901)));
+            .push(NewDevice::Target.build(DeviceId(901), &mut Definitions::default()));
         assert!(project.validate().is_err());
     }
 
@@ -632,7 +702,7 @@ mod monitor {
         project
             .main
             .devices
-            .push(NewDevice::Monitor.build(DeviceId(1)));
+            .push(NewDevice::Monitor.build(DeviceId(1), &mut Definitions::default()));
         assert!(project.has_monitor());
         project.main.devices.clear();
         assert!(!project.has_monitor());
@@ -698,16 +768,17 @@ mod monitor {
     #[test]
     fn monitor_lookup_names_the_scope_and_settings_of_a_monitor_only() {
         let mut project = project();
-        let mut monitor = NewDevice::Monitor.build(DeviceId(1));
+        let mut monitor = NewDevice::Monitor.build(DeviceId(1), &mut Definitions::default());
         monitor.kind = DeviceKind::Monitor(MonitorDevice {
             view: MonitorView::Log,
             filter: "/a".into(),
             paused: false,
         });
         project.tracks[2].devices.push(monitor);
-        project.tracks[2]
-            .devices
-            .insert(0, NewDevice::Target.build(DeviceId(2)));
+        project.tracks[2].devices.insert(
+            0,
+            NewDevice::Target.build(DeviceId(2), &mut Definitions::default()),
+        );
         let (scope, settings) = project.monitor(DeviceId(1)).unwrap();
         assert_eq!(scope, SentScope::Tracks(vec![project.tracks[2].id]));
         assert_eq!(settings.view, MonitorView::Log);

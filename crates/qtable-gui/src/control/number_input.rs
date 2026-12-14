@@ -89,7 +89,7 @@ struct NudgeAction<'a, M> {
 pub(super) struct NumberInput<'a, M> {
     input: TextField<'a, M>,
     value: text_input::Value,
-    placeholder: &'static str,
+    placeholder: std::borrow::Cow<'static, str>,
     looks: Looks,
     surface: NumberSurface,
     size: Pixels,
@@ -106,7 +106,7 @@ impl<'a, M: Clone + 'a> NumberInput<'a, M> {
     pub(super) fn new(
         input: TextField<'a, M>,
         value: &str,
-        placeholder: &'static str,
+        placeholder: std::borrow::Cow<'static, str>,
         looks: Looks,
         surface: NumberSurface,
         size: u32,
@@ -305,7 +305,7 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for NumberInput<'a, M> {
             .layout_value(&mut tree.children[0], renderer, limits, None);
         let text_bounds = Layout::new(&node).children().next().unwrap().bounds();
         let content = if self.value.is_empty() {
-            self.placeholder.to_owned()
+            self.placeholder.to_string()
         } else {
             self.value.to_string()
         };

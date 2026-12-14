@@ -24,6 +24,7 @@ mod detail_layout;
 mod detail_switch;
 mod device_chain;
 mod dividers;
+mod dock_icon;
 mod drafts;
 mod edit_actions;
 mod event_feedback;
@@ -140,8 +141,9 @@ fn main() -> iced::Result {
 }
 
 /// The window icon: 128 by 128 straight-alpha RGBA, built from `assets/icon/qtable-icon.svg` by
-/// `assets/icon/build.sh`. X11 and Windows show it; macOS takes the Dock icon from the app bundle
-/// (`tools/package-macos.sh` builds one), and Wayland takes it from the desktop file.
+/// `assets/icon/build.sh`. X11 and Windows show it; macOS ignores it and takes the Dock and Cmd+Tab
+/// icon from the app bundle (`tools/package-macos.sh` builds one) or, for the bare binary that
+/// `./qtable.sh` runs, from `dock_icon::install`; Wayland takes it from the desktop file.
 fn window_icon() -> Option<iced::window::Icon> {
     iced::window::icon::from_rgba(
         include_bytes!("../assets/window-icon.rgba").to_vec(),
@@ -169,6 +171,7 @@ fn platform_specific_window() -> iced::window::settings::PlatformSpecific {
 fn subscription(app: &App) -> Subscription<Message> {
     Subscription::batch([
         remote::subscription(&app.remote),
+        browser::receivers::subscription(app),
         iced::time::every(tick_interval(app)).map(|_| Message::Tick),
         iced::window::close_requests()
             .map(|value| Message::Files(FileMessage::CloseRequested(value))),
@@ -221,6 +224,21 @@ fn window_event(event: iced::Event, status: iced::event::Status) -> Option<Messa
         {
             chrome::event_shortcut(key, modified_key, modifiers, repeat, status)
                 .map(Message::ToggleRegion)
+        }
+        iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+            ref modified_key,
+            modifiers,
+            repeat,
+            ..
+        }) if clip_shortcuts::typed(
+            modified_key,
+            modifiers,
+            repeat,
+            status == iced::event::Status::Ignored,
+        )
+        .is_some() =>
+        {
+            Some(Message::ClipShortcut(clip_shortcuts::Shortcut::TypeMessage))
         }
         iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
             key,

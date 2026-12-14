@@ -1,8 +1,8 @@
 //! Clip and event edits: create, move, recolour and the event lanes/hits they hold.
 use super::{Carried, EditReport, get_slot, get_track, paste_clip, rehome};
 use crate::model::{
-    BeatTime, Clip, ClipFollowActions, Colour, Event, LaunchQuantisation, ModelError, Project,
-    TrackId,
+    BeatTime, Clip, ClipFollowActions, Colour, Event, HitRef, LaunchQuantisation, ModelError,
+    PathValue, Project, TrackId, VariableKey,
 };
 
 fn err(message: &str) -> ModelError {
@@ -28,7 +28,11 @@ pub(super) fn create(
     if target.clip.is_some() {
         return Err(err("slot already contains a clip"));
     }
-    target.clip = Some(Clip::new(id, "Clip", length, colour)?);
+    let mut clip = Clip::new(id, "Clip", length, colour)?;
+    // A new clip plays once; Loop is on only if the user turns it on. `Clip::new` keeps Loop on,
+    // since file load, paste, duplicate and the sims build clips through it.
+    clip.looping = false;
+    target.clip = Some(clip);
     Ok(())
 }
 
@@ -61,11 +65,62 @@ pub(super) fn move_clip(
     if from == to {
         return Ok(EditReport::default());
     }
-    let carried = Carried::from_clip(get_track(project, from.0)?, &clip);
+    let source = project.track(from.0).ok_or_else(|| err("unknown track"))?;
+    let carried = Carried::from_clip(&project.definitions, source, &clip);
     let report = rehome::rehome_clip(project, to.0, &mut clip, &carried)?;
     get_slot(project, to.0, to.1)?.clip = Some(clip);
     get_slot(project, from.0, from.1)?.clip = None;
     Ok(report)
+}
+
+/// Moves (or copies) the clips at `slots` in one track by `offset` rows. Every source is read
+/// before any slot changes, so a selection may land on its own members' old slots.
+pub(super) fn move_clips(
+    project: &mut Project,
+    track: TrackId,
+    slots: &[usize],
+    offset: isize,
+    copy: bool,
+) -> Result<(), ModelError> {
+    if slots.is_empty() {
+        return Err(err("no clips to move"));
+    }
+    let len = project
+        .track(track)
+        .ok_or_else(|| err("unknown track"))?
+        .slots
+        .len();
+    let mut moves = Vec::with_capacity(slots.len());
+    for (i, &slot) in slots.iter().enumerate() {
+        if slots[..i].contains(&slot) {
+            return Err(err("a slot is listed twice"));
+        }
+        let to = slot
+            .checked_add_signed(offset)
+            .filter(|to| *to < len)
+            .ok_or_else(|| err("clips would move past the scenes"))?;
+        let clip = project
+            .clip(track, slot)
+            .cloned()
+            .ok_or_else(|| err("source slot is empty"))?;
+        moves.push((slot, to, clip));
+    }
+    if offset == 0 {
+        return Ok(());
+    }
+    if !copy {
+        for &(from, _, _) in &moves {
+            get_slot(project, track, from)?.clip = None;
+        }
+    }
+    for (_, to, clip) in moves {
+        if copy {
+            paste_clip(project, track, to, clip, "")?;
+        } else {
+            get_slot(project, track, to)?.clip = Some(clip);
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn recolour(
@@ -179,6 +234,14 @@ pub(super) fn add_event(
     carried: Option<Carried>,
 ) -> Result<EditReport, ModelError> {
     let mut clip = get_clip(project, track, slot)?.clone();
+    let mut event = event;
+    // A message hit pasted from another clip lands on a lane here with its message.
+    if let Some(Carried::Message(lane)) = &carried {
+        if event.definition != HitRef::Message(lane.key.clone()) {
+            return Err(err("the hit doesn't play the carried message lane"));
+        }
+        event.definition = HitRef::Message(rehome::adopt_message(&mut clip, lane));
+    }
     clip.events.push(event);
     let report = rehome::rehome_clip(project, track, &mut clip, carried.as_slice())?;
     *get_clip(project, track, slot)? = clip;
@@ -210,6 +273,37 @@ pub(super) fn update_event(
     *events
         .get_mut(event)
         .ok_or_else(|| err("event index out of range"))? = value;
+    Ok(())
+}
+
+/// Pin `value` for `variable` on each listed hit, or clear it. Validation then refuses a hit
+/// whose Target doesn't declare the variable, or a value outside its set.
+pub(super) fn set_hits_variable(
+    project: &mut Project,
+    track: TrackId,
+    slot: usize,
+    events: &[usize],
+    variable: VariableKey,
+    value: Option<PathValue>,
+) -> Result<(), ModelError> {
+    if events.is_empty() {
+        return Err(err("no hits to set"));
+    }
+    let hits = &mut get_clip(project, track, slot)?.events;
+    if events.iter().any(|&i| i >= hits.len()) {
+        return Err(err("event index out of range"));
+    }
+    for &i in events {
+        let pins = &mut hits[i].variables;
+        match &value {
+            Some(value) => {
+                pins.insert(variable.clone(), value.clone());
+            }
+            None => {
+                pins.remove(&variable);
+            }
+        }
+    }
     Ok(())
 }
 

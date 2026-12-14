@@ -1,6 +1,6 @@
 //! Manual event hits, timed independently of transport and clip voices.
 use super::*;
-use crate::model::{Event, EventRef, FieldDef, Track};
+use crate::model::{Event, EventRef, NO_PINS, Track};
 
 pub(super) struct Shot {
     pub at: Instant,
@@ -14,25 +14,40 @@ pub(super) struct Shot {
 pub(super) struct Queue(VecDeque<Shot>);
 
 impl Queue {
-    /// Capture current field values, paths, recipients and delays when the command arrives.
-    pub fn fire(&mut self, project: &Project, track: TrackId, event: &EventRef, now: Instant) {
+    /// Capture current field values, paths, recipients and delays when the command arrives. Each
+    /// path variable takes the value automation gives it now, else the stored value, for every
+    /// output alike.
+    pub fn fire(
+        &mut self,
+        project: &Project,
+        values: &super::values::Values,
+        track: TrackId,
+        event: &EventRef,
+        now: Instant,
+    ) {
         if !project.track_sends(track) {
             return;
         }
-        let Some(piece) = project.event_path(track, event) else {
+        let Some((device, definition)) = project.event_def(track, event) else {
             return;
         };
-        let Some((_, definition)) = project.track(track).and_then(|t| t.event_def(event)) else {
+        let Some(target) = device.target_view(&project.definitions) else {
+            return;
+        };
+        let parameter = super::following::variables_parameter(track, event.device);
+        let pins = super::following::sampled_pins(values, &parameter, &target, &NO_PINS, now);
+        let Some((piece, _)) = project.event_send_pinned(track, event, &pins) else {
             return;
         };
         let hit = Event {
             position: BeatTime::ZERO,
-            definition: event.clone(),
+            definition: event.clone().into(),
             arguments: definition
                 .fields
                 .iter()
-                .map(FieldDef::current_argument)
+                .map(|field| target.current_argument(&event.key, field))
                 .collect(),
+            variables: Default::default(),
         };
         for output in project.routed_outputs(track).filter(|o| o.mixer.active) {
             let Some(address) = project.resolve_event_address(track, output.id, &piece) else {
@@ -50,7 +65,7 @@ impl Queue {
                     track,
                     output: output.id,
                     event: event.clone(),
-                    packet: event_packet(&hit, &address),
+                    packet: event_packet(&hit, definition.trigger_encoding, &address),
                 },
             );
         }
@@ -69,10 +84,7 @@ impl Queue {
     /// whose valve closed: a quick mute and unmute must not resurrect an old press.
     pub fn prune(&mut self, project: &Project) {
         self.0.retain(|shot| {
-            project
-                .track(shot.track)
-                .and_then(|track| track.event_def(&shot.event))
-                .is_some()
+            project.event_def(shot.track, &shot.event).is_some()
                 && project.track_sends(shot.track)
                 && project
                     .destination(shot.output)
@@ -109,8 +121,20 @@ mod tests {
         project.tracks[0].route = crate::model::Route::Outputs(vec![first_output, TrackId(999)]);
         let now = Instant::now();
         let mut queue = Queue::default();
-        queue.fire(&project, track, &event, now);
-        queue.fire(&project, track, &event, now);
+        queue.fire(
+            &project,
+            &Default::default(),
+            track,
+            event.event().unwrap(),
+            now,
+        );
+        queue.fire(
+            &project,
+            &Default::default(),
+            track,
+            event.event().unwrap(),
+            now,
+        );
         assert_eq!(queue.deadline(), Some(now));
         assert!(queue.pop_due(now, Some(now)).is_none(), "clips win ties");
         for _ in 0..2 {
@@ -121,8 +145,10 @@ mod tests {
         let at = now + Duration::from_millis(200);
         assert_eq!(queue.deadline(), Some(at));
         assert!(queue.pop_due(at - Duration::from_nanos(1), None).is_none());
-        project.tracks[0].event_def_mut(&event).unwrap().path =
-            crate::model::OscAddress::Absolute("/changed".into());
+        project
+            .event_def_mut(TrackId(1), event.event().unwrap())
+            .unwrap()
+            .path = crate::model::OscAddress::Absolute("/changed".into());
         project.tracks[0].delay_ms = 900.0;
         project.tracks[0].devices[0].active = false;
         project.tracks[0].route = crate::model::Route::Outputs(vec![]);
@@ -164,7 +190,13 @@ mod tests {
             |p| p.outputs[0].mixer.active = false,
         ];
         for (case, close) in close.into_iter().enumerate() {
-            queue.fire(&project, track, &event, now);
+            queue.fire(
+                &project,
+                &Default::default(),
+                track,
+                event.event().unwrap(),
+                now,
+            );
             let mut closed = project.clone();
             close(&mut closed);
             queue.prune(&closed);
@@ -192,7 +224,13 @@ mod tests {
         project.tracks[0].route = crate::model::Route::Outputs(vec![first_output, TrackId(999)]);
         let now = Instant::now();
         let mut queue = Queue::default();
-        queue.fire(&project, track, &event, now);
+        queue.fire(
+            &project,
+            &Default::default(),
+            track,
+            event.event().unwrap(),
+            now,
+        );
         project.outputs.remove(0);
         queue.prune(&project);
         let at = now + Duration::from_millis(200);
@@ -200,7 +238,13 @@ mod tests {
         assert_eq!(queue.pop_due(at, None).unwrap().output, TrackId(999));
         assert!(queue.deadline().is_none());
 
-        queue.fire(&project, track, &event, now);
+        queue.fire(
+            &project,
+            &Default::default(),
+            track,
+            event.event().unwrap(),
+            now,
+        );
         let removed = project.tracks.remove(0);
         queue.prune(&project);
         project.tracks.push(removed);

@@ -11,7 +11,7 @@ use crate::style::{self, detail};
 use iced::widget::{row, text};
 use iced::{Element, Length};
 use qtable_engine::model::{
-    ArgumentRef, Breakpoint, Clip, Event, FieldDef, OscArgument, Project, TrackId,
+    ArgumentRef, Breakpoint, Clip, Event, FieldDef, HitRef, OscArgument, Project, TrackId,
 };
 use std::collections::HashMap;
 
@@ -56,10 +56,6 @@ impl Fields<'_> {
     }
 }
 
-fn hint(message: impl iced::widget::text::IntoFragment<'static>) -> iced::widget::Text<'static> {
-    text(message).size(detail::TEXT_SIZE).color(style::DISABLED)
-}
-
 pub(super) fn view(
     project: &Project,
     clip: &Clip,
@@ -77,11 +73,36 @@ pub(super) fn view(
     let lanes = clip.lane_refs();
     let hit = selected
         .and_then(|i| clip.events.get(i).map(|e| (i, e)))
-        .filter(|(_, e)| lane.and_then(|l| lanes.get(l)) == Some(&e.definition));
+        .filter(|(_, e)| match e.definition.event() {
+            Some(r) => lane.and_then(|l| lanes.get(l)) == Some(r),
+            // A message hit has no Target lane to agree with.
+            None => lane.is_none(),
+        });
     hit.map_or_else(
         || iced::widget::Space::new().into(),
-        |(index, event)| hit_panel(project, fields, index, event),
+        |(index, event)| match event.definition {
+            HitRef::Message(_) => message_hit(fields, index),
+            HitRef::Event(_) => hit_panel(project, fields, index, event),
+        },
     )
+}
+
+/// A message hit holds no values of its own: its lane's message says what it sends, so its row
+/// offers only Remove hit.
+fn message_hit(fields: &Fields, index: usize) -> Element<'static, Message> {
+    detail::panel(
+        iced::widget::row![remove_hit(fields, index)]
+            .width(Length::Fill)
+            .height(detail::CONTROL_HEIGHT)
+            .align_y(iced::Alignment::Center),
+    )
+    .into()
+}
+
+fn remove_hit(fields: &Fields, index: usize) -> Element<'static, Message> {
+    style::flat("Remove hit")
+        .on_press(Message::RemoveEvent(fields.track, fields.slot, index))
+        .info(Id::RemoveEvent, Message::Info)
 }
 
 pub(super) fn hit_panel(
@@ -92,10 +113,42 @@ pub(super) fn hit_panel(
 ) -> Element<'static, Message> {
     let definitions = project
         .track(fields.track)
-        .and_then(|t| t.event_def(&event.definition))
+        .and_then(|t| t.event_def(&project.definitions, event.definition.event()?))
         .map(|(_, d)| d.fields.as_slice())
         .unwrap_or_default();
-    detail::panel(hit_row(fields, index, event, definitions)).into()
+    let path = project
+        .clip(fields.track, fields.slot)
+        .and_then(|clip| super::hit_path::group(project, fields, clip, &[index]))
+        .unwrap_or_default();
+    detail::panel(hit_row(fields, index, event, definitions, path)).into()
+}
+
+/// Several selected items: their summary, and the Path group of the selected hits whose path
+/// holds a variable, which sets or clears it on every one of them.
+pub(super) fn several(
+    project: &Project,
+    clip: &Clip,
+    fields: &Fields,
+    summary: String,
+    hits: &[usize],
+) -> Element<'static, Message> {
+    let summary = text(summary)
+        .size(detail::TEXT_SIZE)
+        .height(detail::CONTROL_HEIGHT)
+        .align_y(iced::Alignment::Center);
+    let Some(path) = super::hit_path::group(project, fields, clip, hits) else {
+        return detail::panel(summary).into();
+    };
+    detail::panel(
+        iced::widget::Row::with_children(path)
+            .push(summary)
+            .spacing(detail::CONTROL_GAP)
+            .width(Length::Fill)
+            .align_y(iced::alignment::Vertical::Bottom)
+            .wrap()
+            .vertical_spacing(detail::CONTROL_GAP),
+    )
+    .into()
 }
 
 /// The selected point's Position, Value and Curve. The three fields stay in place and
@@ -137,9 +190,9 @@ fn point_fields(
 ) -> Element<'static, Message> {
     let (track, slot) = (fields.track, fields.slot);
     let owner = project.track(track);
-    let spec = owner.and_then(|t| t.argument_spec(target));
-    let axis = owner.and_then(|t| t.argument_axis(target));
-    let info = owner.and_then(|t| t.argument_info(target));
+    let spec = owner.and_then(|t| t.argument_spec(&project.definitions, target));
+    let axis = owner.and_then(|t| t.argument_axis(&project.definitions, target));
+    let info = owner.and_then(|t| t.argument_info(&project.definitions, target));
     let field = info.as_ref().map(|i| i.field());
     let enabled = selected.is_some();
     let signature = project.time_signature;
@@ -292,25 +345,21 @@ fn argument_label(definitions: &[FieldDef], position: usize) -> String {
         .unwrap_or_else(|| FieldDef::position_label(position))
 }
 
+/// The hit's Path group (`hit_path`), when its path holds a variable, then its arguments and
+/// Remove hit, wrapping onto further lines as the width runs out. The argument names label the
+/// fields and the message line above says whose they are, so the row carries no label of its
+/// own, nor a hint when there are none (decided 2026-12-14).
 fn hit_row(
     fields: &Fields,
     index: usize,
     event: &Event,
     definitions: &[FieldDef],
+    path: Vec<Element<'static, Message>>,
 ) -> Element<'static, Message> {
-    let (track, slot) = (fields.track, fields.slot);
-    let mut args = row![
-        text("Hit arguments")
-            .size(detail::TEXT_SIZE)
-            .height(detail::CONTROL_HEIGHT)
-            .align_y(iced::Alignment::Center)
-    ]
-    .spacing(detail::CONTROL_GAP)
-    .width(Length::Fill)
-    .align_y(iced::alignment::Vertical::Bottom);
-    if event.arguments.is_empty() {
-        args = args.push(hint("No arguments. Add them on the device."));
-    }
+    let mut args = iced::widget::Row::with_children(path)
+        .spacing(detail::CONTROL_GAP)
+        .width(Length::Fill)
+        .align_y(iced::alignment::Vertical::Bottom);
     for (argument, arg) in event.arguments.iter().enumerate() {
         let label = argument_label(definitions, argument);
         let width = argument_role(arg).width();
@@ -326,14 +375,10 @@ fn hit_row(
         );
     }
     // Remove hit follows the last argument onto its line.
-    args.push(
-        style::flat("Remove hit")
-            .on_press(Message::RemoveEvent(track, slot, index))
-            .info(Id::RemoveEvent, Message::Info),
-    )
-    .wrap()
-    .vertical_spacing(detail::CONTROL_GAP)
-    .into()
+    args.push(remove_hit(fields, index))
+        .wrap()
+        .vertical_spacing(detail::CONTROL_GAP)
+        .into()
 }
 
 /// Bool values commit immediately; the other types retain their text draft/submit flow.
@@ -451,6 +496,52 @@ mod tests {
         assert_eq!(argument_label(&definitions, 0), "Arg 1");
         assert_eq!(argument_label(&definitions, 3), "Arg 4");
         assert_eq!(argument_label(&[], 0), "Arg 1");
+    }
+
+    #[test]
+    fn a_message_hit_row_holds_only_remove_hit() {
+        let project = qtable_engine::file::load(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/messages.ron"),
+        )
+        .unwrap();
+        let clip = project.clip(TrackId(1), 0).unwrap();
+        let (drafts, errors) = (HashMap::new(), HashMap::new());
+        let focus = crate::drafts::ControlFocus::default();
+        let fields = Fields {
+            track: TrackId(1),
+            slot: 0,
+            drafts: &drafts,
+            errors: &errors,
+            controls: Controls::new(crate::control::LIVE_DARK, &focus),
+        };
+        let input: Element<'_, Message> = iced::widget::text_input("", "").into();
+        let button: Element<'_, Message> = iced::widget::button("Remove hit").into();
+        let (input_tag, button_tag) = (Tree::new(&input).tag, Tree::new(&button).tag);
+        fn count(tree: &Tree, tag: iced::advanced::widget::tree::Tag) -> usize {
+            usize::from(tree.tag == tag)
+                + tree.children.iter().map(|c| count(c, tag)).sum::<usize>()
+        }
+        let message = clip
+            .events
+            .iter()
+            .position(|e| e.definition.event().is_none())
+            .unwrap();
+        let row = view(&project, clip, &fields, (None, Some(message), None, None));
+        let tree = Tree::new(&row);
+        assert_eq!(count(&tree, button_tag), 1, "Remove hit alone");
+        assert_eq!(count(&tree, input_tag), 0, "no values of its own");
+        // A Target hit of the same clip keeps its own row, Remove hit after its values.
+        let target = clip
+            .events
+            .iter()
+            .position(|e| e.definition.event().is_some())
+            .unwrap();
+        let lane = clip
+            .lane_refs()
+            .iter()
+            .position(|r| clip.events[target].definition == *r);
+        let row = view(&project, clip, &fields, (lane, Some(target), None, None));
+        assert_eq!(count(&Tree::new(&row), button_tag), 1);
     }
 
     #[test]
@@ -593,7 +684,7 @@ mod tests {
             controls: Controls::new(crate::control::LIVE_DARK, &focus),
         };
         let lines = |width: f32| {
-            let mut row = hit_row(&fields, 0, event, &[]);
+            let mut row = hit_row(&fields, 0, event, &[], Vec::new());
             let mut tree = Tree::new(&row);
             let node = row.as_widget_mut().layout(
                 &mut tree,
@@ -601,8 +692,8 @@ mod tests {
                 &layout::Limits::new(Size::ZERO, Size::new(width, 600.0)),
             );
             let items = node.children();
-            // Label, seven argument groups, then Remove hit.
-            assert_eq!(items.len(), 9);
+            // Seven argument groups, then Remove hit: no label of the row's own.
+            assert_eq!(items.len(), 8);
             for item in items {
                 assert!(
                     item.bounds().x + item.bounds().width <= width + 0.5,
@@ -619,7 +710,7 @@ mod tests {
                     let b = item.bounds();
                     assert!(
                         (b.y + b.height - baseline).abs() < 0.01,
-                        "label, fields and Remove hit share the value-row bottom: {b:?}"
+                        "fields and Remove hit share the value-row bottom: {b:?}"
                     );
                 }
             }

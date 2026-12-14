@@ -1,0 +1,74 @@
+{
+  "context": {
+    "http_host": "receiver.local",
+    "http_port": 9000
+  },
+  "expected": {
+    "target": {
+      "path": "",
+      "description": "",
+      "parameters": [],
+      "events": [
+        {
+          "key": "trigger_text",
+          "name": "trigger-text",
+          "description": "",
+          "path": "/trigger-text",
+          "address_kind": "Absolute",
+          "source_type": "s",
+          "origin": {
+            "full_path": "/trigger-text",
+            "form": "s"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "String",
+              "control": "Text",
+              "range": null,
+              "options": [],
+              "default": {
+                "type": "String",
+                "value": ""
+              },
+              "value": null,
+              "text": "",
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "synthesized"
+              }
+            }
+          ],
+          "trigger_encoding": "Bare"
+        }
+      ]
+    },
+    "skipped": [
+      {
+        "path": "/text",
+        "source_type": "s",
+        "reason": "string_parameter_needs_options"
+      },
+      {
+        "path": "/one-bool",
+        "source_type": "T",
+        "reason": "bool_domain_unsupported"
+      }
+    ],
+    "notices": [],
+    "output": {
+      "name": "receiver.local:9000",
+      "host": "receiver.local",
+      "port": 9000,
+      "mode": "Unicast",
+      "path": ""
+    }
+  }
+}

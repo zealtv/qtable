@@ -1,0 +1,258 @@
+{
+  "context": {
+    "http_host": "receiver.local",
+    "http_port": 9000
+  },
+  "expected": {
+    "target": {
+      "path": "",
+      "description": "",
+      "parameters": [],
+      "events": [
+        {
+          "key": "a_b",
+          "name": "a_b",
+          "description": "",
+          "path": "/a_b",
+          "address_kind": "Absolute",
+          "source_type": "i",
+          "origin": {
+            "full_path": "/a_b",
+            "form": "i"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "Int",
+              "control": "NumberBox",
+              "range": null,
+              "options": [],
+              "default": {
+                "type": "Int",
+                "value": 0
+              },
+              "value": 0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "synthesized"
+              }
+            }
+          ],
+          "trigger_encoding": "Bare"
+        },
+        {
+          "key": "a_b_2",
+          "name": "b",
+          "description": "",
+          "path": "/a/b",
+          "address_kind": "Absolute",
+          "source_type": "i",
+          "origin": {
+            "full_path": "/a/b",
+            "form": "i"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "Int",
+              "control": "NumberBox",
+              "range": null,
+              "options": [],
+              "default": {
+                "type": "Int",
+                "value": 0
+              },
+              "value": 0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "synthesized"
+              }
+            }
+          ],
+          "trigger_encoding": "Bare"
+        },
+        {
+          "key": "a_b_3",
+          "name": "B",
+          "description": "",
+          "path": "/A/B",
+          "address_kind": "Absolute",
+          "source_type": "i",
+          "origin": {
+            "full_path": "/A/B",
+            "form": "i"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "Int",
+              "control": "NumberBox",
+              "range": null,
+              "options": [],
+              "default": {
+                "type": "Int",
+                "value": 0
+              },
+              "value": 0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "synthesized"
+              }
+            }
+          ],
+          "trigger_encoding": "Bare"
+        },
+        {
+          "key": "p_device_on",
+          "name": "device_on",
+          "description": "",
+          "path": "/device_on",
+          "address_kind": "Absolute",
+          "source_type": "i",
+          "origin": {
+            "full_path": "/device_on",
+            "form": "i"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "Int",
+              "control": "NumberBox",
+              "range": null,
+              "options": [],
+              "default": {
+                "type": "Int",
+                "value": 0
+              },
+              "value": 0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "synthesized"
+              }
+            }
+          ],
+          "trigger_encoding": "Bare"
+        },
+        {
+          "key": "p_entry",
+          "name": "ä",
+          "description": "",
+          "path": "/ä",
+          "address_kind": "Absolute",
+          "source_type": "i",
+          "origin": {
+            "full_path": "/ä",
+            "form": "i"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "Int",
+              "control": "NumberBox",
+              "range": null,
+              "options": [],
+              "default": {
+                "type": "Int",
+                "value": 0
+              },
+              "value": 0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "synthesized"
+              }
+            }
+          ],
+          "trigger_encoding": "Bare"
+        },
+        {
+          "key": "other_b",
+          "name": "b",
+          "description": "",
+          "path": "/other/b",
+          "address_kind": "Absolute",
+          "source_type": "i",
+          "origin": {
+            "full_path": "/other/b",
+            "form": "i"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "Int",
+              "control": "NumberBox",
+              "range": null,
+              "options": [],
+              "default": {
+                "type": "Int",
+                "value": 0
+              },
+              "value": 0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "synthesized"
+              }
+            }
+          ],
+          "trigger_encoding": "Bare"
+        }
+      ]
+    },
+    "skipped": [],
+    "notices": [],
+    "output": {
+      "name": "receiver.local:9000",
+      "host": "receiver.local",
+      "port": 9000,
+      "mode": "Unicast",
+      "path": ""
+    }
+  }
+}

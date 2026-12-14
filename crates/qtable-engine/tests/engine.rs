@@ -175,7 +175,7 @@ fn model_edits_validate_before_committing() {
         engine
             .execute(Command::Edit(ProjectEdit::SetDestination {
                 output: invalid.id,
-                destination: invalid.output
+                destination: invalid.output.clone()
             }))
             .is_err()
     );
@@ -270,10 +270,12 @@ fn pasting_a_group_of_tracks_bumps_the_revision_once() {
     let mut engine = Engine::new(project).unwrap();
     let start = engine.project_revision();
     let tracks = vec![engine.project().tracks[0].clone(); 1];
+    let definitions = engine.project().definitions.used_by(&tracks[0].devices);
     let count = engine.project().tracks.len();
     engine
         .execute(Command::Edit(ProjectEdit::PasteTracks {
             tracks,
+            definitions,
             before: None,
             group: None,
         }))
@@ -288,11 +290,14 @@ fn pasting_tracks_that_restore_scenes_bumps_the_revision_only_once() {
     let project = fixture::project(receiver.addr().port(), &[0.0]);
     let mut engine = Engine::new(project).unwrap();
     let mut copied = engine.project().tracks[0].clone();
-    copied.slots.push(copied.slots[0].clone());
+    let slot = copied.slots[0].clone();
+    copied.slots.push(slot);
     let scenes = engine.project().scenes.len();
     let start = engine.project_revision();
+    let definitions = engine.project().definitions.used_by(&copied.devices);
     engine
         .execute(Command::Edit(ProjectEdit::PasteTracks {
+            definitions,
             tracks: vec![copied],
             before: None,
             group: None,

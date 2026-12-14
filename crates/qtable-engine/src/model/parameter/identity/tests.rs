@@ -47,8 +47,18 @@ fn every_track_kind_exposes_and_edits_its_device_parameters() {
     for id in [TrackId(1), TrackId(2), TrackId(3), project.main.id] {
         let target = ParameterRef::probe_level(id);
         assert_eq!(
-            project.track(id).unwrap().parameters().collect::<Vec<_>>(),
-            vec![target.clone()]
+            project
+                .track(id)
+                .unwrap()
+                .parameters(&project.definitions)
+                .collect::<Vec<_>>(),
+            vec![
+                ParameterRef {
+                    key: ParameterKey(DEVICE_ON.into()),
+                    ..target.clone()
+                },
+                target.clone()
+            ]
         );
         let view = project.parameter(&target).unwrap();
         assert_eq!(&*view.fields[0].spec, &PROBE_UNIT_LEVEL);
@@ -122,8 +132,10 @@ fn missing_targets_do_not_edit_the_project() {
 #[test]
 fn a_target_parameter_resolves_by_key_whatever_its_position() {
     let mut track = Track::new(TrackId(1), "Track", 0);
-    let device = track.first_target_mut_or_insert(|| DeviceId(1));
-    let target = device.target_mut().unwrap();
+    let mut definitions = Definitions::default();
+    let target = track
+        .first_target_mut_or_insert(&mut definitions, || DeviceId(1))
+        .into_definition();
     for key in ["a", "b"] {
         target.parameters.push(ParameterDef {
             key: EntryKey(key.into()),
@@ -135,12 +147,16 @@ fn a_target_parameter_resolves_by_key_whatever_its_position() {
                 true,
             )],
             send_mode: SendMode::Continuous,
+            description: String::new(),
+            source: None,
         });
     }
-    let project = Project {
+    let mut project = Project {
         tracks: vec![track],
+        definitions,
         ..Project::default()
     };
+    project.seed_values();
     let b = ParameterRef {
         track: TrackId(1),
         device: DeviceRef::Chain(DeviceId(1)),
@@ -150,17 +166,19 @@ fn a_target_parameter_resolves_by_key_whatever_its_position() {
     let keys: Vec<_> = project
         .track(TrackId(1))
         .unwrap()
-        .parameters()
+        .parameters(&project.definitions)
         .map(|p| p.key.0)
         .collect();
-    assert_eq!(keys, ["a", "b"]);
+    assert_eq!(keys, [DEVICE_ON, "a", "b"]);
 }
 
 #[test]
 fn field_existence_matches_resolution_for_probe_and_multi_argument_targets() {
     let mut track = Track::new(TrackId(1), "Track", 0);
-    let device = track.first_target_mut_or_insert(|| DeviceId(1));
-    let target = device.target_mut().unwrap();
+    let mut definitions = Definitions::default();
+    let target = track
+        .first_target_mut_or_insert(&mut definitions, || DeviceId(1))
+        .into_definition();
     target.parameters.push(ParameterDef {
         key: EntryKey("position".into()),
         name: String::new(),
@@ -169,6 +187,8 @@ fn field_existence_matches_resolution_for_probe_and_multi_argument_targets() {
             .map(|key| FieldDef::new(FieldKey(key.into()), FieldType::Float, true))
             .to_vec(),
         send_mode: SendMode::Continuous,
+        description: String::new(),
+        source: None,
     });
     let mut project = Project {
         tracks: vec![
@@ -176,8 +196,10 @@ fn field_existence_matches_resolution_for_probe_and_multi_argument_targets() {
             Track::new_group(TrackId(2), "Group", 0).with_probe(),
         ],
         outputs: vec![Track::new_output(TrackId(3), "Output", "127.0.0.1", 9000).with_probe()],
+        definitions,
         ..Project::default()
     };
+    project.seed_values();
     project.main = project.main.clone().with_probe();
     for track in [
         TrackId(1),
@@ -215,13 +237,18 @@ fn field_existence_matches_resolution_for_probe_and_multi_argument_targets() {
 #[test]
 fn an_entry_key_resolves_to_the_argument_list_of_an_event_or_a_parameter() {
     let mut track = Track::new(TrackId(1), "Track", 0);
-    let device = track.first_target_mut_or_insert(|| DeviceId(1));
-    let target = device.target_mut().unwrap();
+    let mut definitions = Definitions::default();
+    let target = track
+        .first_target_mut_or_insert(&mut definitions, || DeviceId(1))
+        .into_definition();
     target.events.push(EventDef {
         key: EntryKey("cue".into()),
         name: String::new(),
         path: OscAddress::Relative("/cue".into()),
         fields: vec![],
+        description: String::new(),
+        source: None,
+        trigger_encoding: Default::default(),
     });
     target.parameters.push(ParameterDef {
         key: EntryKey("level".into()),
@@ -233,6 +260,8 @@ fn an_entry_key_resolves_to_the_argument_list_of_an_event_or_a_parameter() {
             true,
         )],
         send_mode: SendMode::Continuous,
+        description: String::new(),
+        source: None,
     });
     let (fields, is_parameter) = target.entry_fields_mut(&EntryKey("cue".into())).unwrap();
     assert!(fields.is_empty() && !is_parameter);

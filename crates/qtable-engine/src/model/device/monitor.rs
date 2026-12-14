@@ -1,6 +1,6 @@
 //! The Monitor device: a Processor that shows the OSC its track sends (the accepted design of
-//! 2026-11-30). It has no automatable parameters, so Device On stays its only
-//! control; it stores three settings: which view it shows, its address filter and whether it is
+//! 2026-11-30). Its one automatable parameter is Device On, which the seam lists for it
+//! (decided 2026-12-10); its own `ParameterHost` lists none. It it stores three settings: which view it shows, its address filter and whether it is
 //! paused (so Pause is an edit on the undo stack, and a paused Monitor reopens paused). Clear is
 //! runtime only.
 //!
@@ -48,7 +48,8 @@ impl MonitorDevice {
     }
 }
 
-/// A Monitor lists no parameters: nothing to automate or map.
+/// A Monitor lists no parameters of its own: Device On, which `DeviceHost` lists for it, is all
+/// there is to automate or map.
 impl ParameterHost for MonitorDevice {
     fn host_name(&self) -> Cow<'_, str> {
         "Monitor".into()
@@ -73,11 +74,11 @@ impl Track {
             .any(|device| matches!(device.kind, DeviceKind::Monitor(_)))
     }
 
-    /// Whether the chain holds a Monitor that is on (Device On).
-    pub fn has_active_monitor(&self) -> bool {
+    /// Whether the chain holds a Monitor that is on, by `on` (Device On as the caller has it).
+    pub fn has_active_monitor(&self, on: impl Fn(TrackId, &Device) -> bool) -> bool {
         self.devices
             .iter()
-            .any(|device| device.active && matches!(device.kind, DeviceKind::Monitor(_)))
+            .any(|device| matches!(device.kind, DeviceKind::Monitor(_)) && on(self.id, device))
     }
 }
 
@@ -91,15 +92,16 @@ impl Project {
             .any(Track::has_monitor)
     }
 
-    /// Whether any track, group, output or Main holds a Monitor whose Device On is on: the
-    /// engine keeps the send tap on while this is true (or a `watch_sent` lives). An off
+    /// Whether any track, group, output or Main holds a Monitor whose Device On is on, by `on`
+    /// (the engine passes Device On as playback has it, which an envelope or a hand may drive):
+    /// the engine keeps the send tap on while this is true (or a `watch_sent` lives). An off
     /// Monitor reads nothing, so it costs nothing.
-    pub fn has_active_monitor(&self) -> bool {
+    pub fn has_active_monitor(&self, on: impl Fn(TrackId, &Device) -> bool + Copy) -> bool {
         self.tracks
             .iter()
             .chain(&self.outputs)
             .chain([&self.main])
-            .any(Track::has_active_monitor)
+            .any(|track| track.has_active_monitor(on))
     }
 
     /// Which sent messages a Monitor on `track` sees (design "What each Monitor sees"): a Track

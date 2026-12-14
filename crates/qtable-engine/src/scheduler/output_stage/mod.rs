@@ -10,6 +10,7 @@ pub(super) mod budget;
 pub(super) mod bundle;
 pub(super) mod cluster;
 pub(super) mod frame;
+mod merge;
 mod send;
 pub(super) mod slot;
 mod stage;
@@ -25,17 +26,19 @@ use std::time::Instant;
 use rosc::OscPacket;
 
 use super::events::EventSink;
-use super::parameter_controls::Control;
+use super::parameter_controls::{Control, Controls};
 use super::{SchedulerEvent, delay, marks};
 use crate::activity::Activity;
-use crate::model::{ParameterRef, Project, Track, TrackId};
+#[cfg(test)]
+use crate::model::ParameterRef;
+use crate::model::{Project, Track, TrackId};
 use crate::sender::OscSender;
 use crate::sent::MessageKind;
 use crate::source::Source;
 use cluster::Chain;
 use frame::FrameGrid;
 use send::Out;
-use slot::{Run, Slot};
+use slot::Run;
 use stage::Stage;
 
 #[cfg(test)]
@@ -49,6 +52,15 @@ pub(super) struct OutputStages {
     /// Every parameter value the stages sample, published to each stage by `Arc`.
     values: Arc<super::values::Values>,
     stages: Vec<Stage>,
+    /// The controls the slots were last merged from; an update merges again only the strips whose
+    /// controls aren't these.
+    controls: Controls,
+    /// Strips a value edit has written to since the last merge: their slots no longer hold what
+    /// their controls say, so the next update merges them again whatever their controls are.
+    /// Without this, an update whose project shares a strip's handle from before the value edit
+    /// (an undo snapshot, a client's copy) would find the strip clean and leave the edited value
+    /// in its slot.
+    edited: HashSet<TrackId>,
     /// Transport runs whose Every Frame sends may still be due, oldest first.
     runs: Vec<Run>,
     membership_changed: bool,
@@ -68,13 +80,19 @@ pub(super) struct OutputStages {
     pub grid_lead: Option<Duration>,
 }
 
+/// Test only: one slot's parameter, address and settings, as `layout` lists them.
+#[cfg(test)]
+pub(super) type SlotLayout = (ParameterRef, String, slot::Settings);
+
 impl OutputStages {
     /// Stages that know every current value but owe no sends, as a set opens silently.
-    pub fn new(project: &Project, controls: Vec<Control>, anchor: Instant) -> Self {
+    pub fn new(project: &Project, controls: Controls, anchor: Instant) -> Self {
         let mut stages = Self {
             anchor,
             values: Default::default(),
             stages: Vec::new(),
+            controls: Controls::default(),
+            edited: HashSet::new(),
             runs: Vec::new(),
             membership_changed: true,
             warned_oversize: HashSet::new(),
@@ -92,7 +110,7 @@ impl OutputStages {
 
     /// Playback always samples the live clock and yields between frame packets. Only the
     /// deterministic test rigs can select a synthetic clock or whole-frame dispatch.
-    pub fn for_playback(project: &Project, controls: Vec<Control>, anchor: Instant) -> Self {
+    pub fn for_playback(project: &Project, controls: Controls, anchor: Instant) -> Self {
         let stages = Self::new(project, controls, anchor);
         #[cfg(test)]
         let stages = Self {
@@ -189,9 +207,30 @@ impl OutputStages {
     }
 
     /// Accept an edited project: a changed value is stamped now; a new or re-addressed slot,
-    /// or one whose receiver moved, sends its value again.
-    pub fn update(&mut self, project: &Project, controls: Vec<Control>, now: Instant) {
-        self.apply(project, controls, now, false);
+    /// or one whose receiver moved, sends its value again. Only the strips whose controls changed
+    /// are merged again; the others' slots stay as they are. Returns the controls replaced, for
+    /// the caller to free off this thread. A `quiet` update (an import, its undo and its redo)
+    /// brings its new slots in owing nothing, as a set opens.
+    pub fn update(
+        &mut self,
+        project: &Project,
+        controls: Controls,
+        now: Instant,
+        quiet: bool,
+    ) -> Controls {
+        self.apply(project, controls, now, quiet)
+    }
+
+    /// `update`, building the project's controls from the ones the stages hold.
+    #[cfg(test)]
+    pub fn update_project(&mut self, project: &Project, now: Instant) -> Controls {
+        let controls = self.controls.rebuild(project);
+        self.update(project, controls, now, false)
+    }
+
+    /// The controls the slots were last merged from.
+    pub fn controls(&self) -> &Controls {
+        &self.controls
     }
 
     /// Value-only edit: membership, routing and all unrelated prepared samples stay intact.
@@ -205,6 +244,8 @@ impl OutputStages {
         let previous = Arc::clone(&self.values);
         Arc::make_mut(&mut self.values).update_parameters(project, now, fields);
         let targets: HashSet<_> = fields.iter().map(|field| &field.parameter).collect();
+        self.edited
+            .extend(targets.iter().map(|target| target.track));
         for stage in &mut self.stages {
             stage.values = Arc::clone(&self.values);
             for target in &targets {
@@ -230,8 +271,13 @@ impl OutputStages {
         previous
     }
 
-    fn apply(&mut self, project: &Project, controls: Vec<Control>, now: Instant, quiet: bool) {
-        let mut slots: HashMap<(TrackId, ParameterRef), Slot> = HashMap::new();
+    fn apply(
+        &mut self,
+        project: &Project,
+        controls: Controls,
+        now: Instant,
+        quiet: bool,
+    ) -> Controls {
         let mut moved = Vec::new();
         let mut stages = Vec::new();
         for output in project.configured_destinations() {
@@ -250,12 +296,6 @@ impl OutputStages {
                     if stage.grid.rate() != rate {
                         stage.grid = FrameGrid::new(self.anchor, rate);
                     }
-                    slots.extend(
-                        stage
-                            .slots
-                            .drain(..)
-                            .map(|(target, slot)| ((output.id, target), slot)),
-                    );
                     stage
                 }
                 None => Stage::new(output.id, destination.clone(), self.anchor, rate),
@@ -266,46 +306,42 @@ impl OutputStages {
         }
         self.stages = stages;
         self.membership_changed = true;
-        for control in controls {
-            let Some(stage) = self.stages.iter_mut().find(|s| s.output == control.output) else {
-                continue;
-            };
-            let mut slot = match slots.remove(&(control.output, control.target.clone())) {
-                Some(mut slot) => {
-                    slot.settings = control.settings;
-                    if slot.address != control.address {
-                        slot.address = control.address;
-                        slot.edit(control.send, now);
-                        slot.resend(now);
-                    } else {
-                        slot.edit(control.send, now);
-                    }
-                    slot
-                }
-                None if quiet => Slot::quiet(control.address, control.send, control.settings, now),
-                None => Slot::new(control.address, control.send, control.settings, now),
-            };
-            slot.source = Some(control.source);
-            stage.slots.push((control.target, slot));
-        }
+        let previous = std::mem::replace(&mut self.controls, controls);
+        // A strip whose controls are the very ones its slots were merged from keeps its slots,
+        // unless a value edit has written to them since.
+        let edited = std::mem::take(&mut self.edited);
+        let kept: HashMap<TrackId, &Arc<[Control]>> = previous
+            .sources()
+            .iter()
+            .map(|source| (source.track, &source.controls))
+            .collect();
+        let clean: HashSet<TrackId> = self
+            .controls
+            .sources()
+            .iter()
+            .filter(|source| {
+                !edited.contains(&source.track)
+                    && kept
+                        .get(&source.track)
+                        .is_some_and(|old| Arc::ptr_eq(old, &source.controls))
+            })
+            .map(|source| source.track)
+            .collect();
         for stage in &mut self.stages {
-            stage.slot_index = stage
-                .slots
-                .iter()
-                .enumerate()
-                .map(|(index, (target, _))| (target.clone(), index))
-                .collect();
+            stage.merge(&self.controls, &clean, now, quiet);
             if moved.contains(&stage.output) {
                 for (_, slot) in &mut stage.slots {
                     slot.resend(now);
                 }
             }
+            let index = &stage.slot_index;
             stage
                 .deferred_slots
-                .retain(|target| stage.slots.iter().any(|(held, _)| held == target));
+                .retain(|target| index.contains_key(target));
             stage.deferring = !stage.deferred_slots.is_empty();
             stage.plan(&self.runs);
         }
+        previous
     }
 
     /// Transport start: every value goes again, and Every Frame runs until Stop.
@@ -365,7 +401,7 @@ impl OutputStages {
                 self.values.sample(target, at, slot.settings.delay_ms)
             };
             if let Some(value) = value {
-                slot.jump(value, at);
+                slot.jump(value, at, &self.values);
                 stage.jump_due(at);
                 jumped.insert(index);
             }
@@ -699,6 +735,72 @@ impl OutputStages {
         }
     }
 
+    /// The parameters whose slots have a value waiting to be sent, on any output, in slot order.
+    #[cfg(test)]
+    pub(super) fn owed(&self) -> Vec<ParameterRef> {
+        let mut owed = Vec::new();
+        for stage in &self.stages {
+            for (target, slot) in &stage.slots {
+                let mut wants = false;
+                slot.wants(stage.grid.period(), &self.runs, |_| wants = true);
+                if wants {
+                    owed.push(target.clone());
+                }
+            }
+        }
+        owed
+    }
+
+    /// Each stage's output and its slots' parameters, addresses and settings, in slot order;
+    /// panics where the slot index doesn't name each slot's place.
+    #[cfg(test)]
+    pub(super) fn layout(&self) -> Vec<(TrackId, Vec<SlotLayout>)> {
+        self.stages
+            .iter()
+            .map(|stage| {
+                assert_eq!(stage.slot_index.len(), stage.slots.len());
+                for (index, (target, _)) in stage.slots.iter().enumerate() {
+                    assert_eq!(stage.slot_index.get(target), Some(&index), "{target:?}");
+                }
+                let slots = stage
+                    .slots
+                    .iter()
+                    .map(|(target, slot)| {
+                        (target.clone(), slot.address.clone(), slot.settings.clone())
+                    })
+                    .collect();
+                (stage.output, slots)
+            })
+            .collect()
+    }
+
+    /// The value each stage's slot for `target` holds, in stage order.
+    #[cfg(test)]
+    pub(super) fn value_of(
+        &self,
+        target: &ParameterRef,
+    ) -> Vec<super::parameter_controls::SendValues> {
+        self.stages
+            .iter()
+            .filter_map(|stage| {
+                stage
+                    .slot_index
+                    .get(target)
+                    .map(|&i| stage.slots[i].1.value())
+            })
+            .collect()
+    }
+
+    /// Every slot's address on `output`, in slot order.
+    #[cfg(test)]
+    pub(super) fn addresses(&self, output: TrackId) -> Vec<String> {
+        self.stages
+            .iter()
+            .filter(|stage| stage.output == output)
+            .flat_map(|stage| stage.slots.iter().map(|(_, slot)| slot.address.clone()))
+            .collect()
+    }
+
     #[cfg(test)]
     fn counts(&self, output: TrackId) -> Option<Counts> {
         self.stages
@@ -756,6 +858,25 @@ fn send_now(
         });
     }
     Ok(bytes)
+}
+
+/// Test-only count of the controls merged into slots on this thread, so a test can show which
+/// slots an update touched.
+#[cfg(test)]
+pub(super) mod merged {
+    use std::cell::Cell;
+    thread_local! {
+        static SLOTS: Cell<usize> = const { Cell::new(0) };
+    }
+    pub(in crate::scheduler) fn reset() {
+        SLOTS.set(0);
+    }
+    pub(in crate::scheduler) fn slots() -> usize {
+        SLOTS.get()
+    }
+    pub(super) fn slot() {
+        SLOTS.set(SLOTS.get() + 1);
+    }
 }
 
 #[cfg(test)]

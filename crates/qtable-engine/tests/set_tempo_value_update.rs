@@ -24,6 +24,8 @@ fn project(port: u16) -> Project {
             id: SceneId(1),
             name: "Scene".into(),
             follow_actions: Default::default(),
+            tempo: None,
+            time_signature: None,
         }],
         ..Project::default()
     }

@@ -259,9 +259,12 @@ fn a_source_click_keeps_a_visible_device_and_minimally_reveals_both_hidden_edges
         .devices
         .iter()
         .take_while(|d| d.id != PARTICLES)
-        .map(|d| width(d) + detail::CHAIN_GAP)
+        .map(|d| width(d, &app.project().definitions) + detail::CHAIN_GAP)
         .sum();
-    let source_width = width(app.project().device(PARTICLES).unwrap().1);
+    let source_width = width(
+        app.project().device(PARTICLES).unwrap().1,
+        &app.project().definitions,
+    );
     let room = LONG_SIZE.width - 2.0 * detail::CHAIN_INSET;
     assert!(source_width < room);
     let visible = left - 100.0;
@@ -309,16 +312,23 @@ fn revealing_measures_the_source_after_expanding_it() {
         .devices
         .iter()
         .take_while(|d| d.id != PARTICLES)
-        .map(|d| width(d) + detail::CHAIN_GAP)
+        .map(|d| width(d, &app.project().definitions) + detail::CHAIN_GAP)
         .sum();
     let room = LONG_SIZE.width - 2.0 * detail::CHAIN_INSET;
     assert!(
-        left + width(app.project().device(PARTICLES).unwrap().1) <= initial + room,
+        left + width(
+            app.project().device(PARTICLES).unwrap().1,
+            &app.project().definitions,
+        ) <= initial + room,
         "folded source must initially fit"
     );
     click_source(&mut app, &mut tree);
     assert!(app.project().device(PARTICLES).unwrap().1.expanded);
-    let right = left + width(app.project().device(PARTICLES).unwrap().1);
+    let right = left
+        + width(
+            app.project().device(PARTICLES).unwrap().1,
+            &app.project().definitions,
+        );
     assert!(
         right > initial + room,
         "expanded source must need scrolling"

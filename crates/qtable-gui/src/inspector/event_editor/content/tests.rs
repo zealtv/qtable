@@ -26,7 +26,10 @@ fn all(app: &App, key: ClipKey, range: Range<BeatTime>) -> Selection {
     Selection::time(
         key,
         range,
-        lanes::identities(clip).iter().map(|i| i.owned()).collect(),
+        lanes::identities(clip)
+            .iter()
+            .filter_map(|i| i.owned())
+            .collect(),
     )
 }
 fn send(app: &mut App, action: Action) {

@@ -191,10 +191,11 @@ fn the_overview_ruler_stays_in_place_and_zooms_while_the_lanes_are_scrolled() {
 
 #[test]
 fn the_events_ruler_stays_in_place_and_zooms_while_the_lanes_are_scrolled() {
-    // A short window, so that the Events lanes outgrow their pane.
+    // A short window, so that the Events lanes outgrow their pane; tall enough that the pane,
+    // under the Message field's row, still shows some lane below the ruler.
     ruler_stays_while_scrolled(
         editor_app(crate::inspector::lane_view::EditorTab::Events),
-        Size::new(1400.0, 420.0),
+        Size::new(1400.0, 480.0),
         the_list,
     );
 }

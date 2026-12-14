@@ -41,8 +41,11 @@ pub(super) fn set_solo(
         get_track(project, id)?.mixer.solo = solo;
     }
     if solo && exclusive {
+        // Read before writing: assigning through a shared strip copies it, unchanged or not.
         for output in &mut project.outputs {
-            output.mixer.solo &= tracks.contains(&output.id);
+            if output.mixer.solo && !tracks.contains(&output.id) {
+                output.mixer.solo = false;
+            }
         }
         let kept: Vec<_> = project
             .tracks
@@ -56,7 +59,7 @@ pub(super) fn set_solo(
             .collect();
         for track in &mut project.tracks {
             let kept_member = kept.contains(&track.id);
-            if !tracks.contains(&track.id) && !kept_member {
+            if track.mixer.solo && !tracks.contains(&track.id) && !kept_member {
                 track.mixer.solo = false;
             }
         }
@@ -83,13 +86,14 @@ pub(super) fn set_output_solo(
             .filter(|t| project.resolved_route(t.id).contains(&output))
             .map(|t| t.id)
             .collect();
+        // Read before writing, as in `set_solo`.
         for track in &mut project.tracks {
-            if !members.contains(&track.id) {
+            if track.mixer.solo && !members.contains(&track.id) {
                 track.mixer.solo = false;
             }
         }
         for receiver in &mut project.outputs {
-            if receiver.id != output {
+            if receiver.mixer.solo && receiver.id != output {
                 receiver.mixer.solo = false;
             }
         }

@@ -1,5 +1,5 @@
 //! Shared atomic content write for regions, drawing and later recording.
-use super::{EditReport, LaneContent, LaneKey, PointReplacement, lane_list};
+use super::{Carried, EditReport, LaneContent, LaneKey, PointReplacement, lane_list, rehome};
 use crate::model::*;
 use std::{collections::HashSet, ops::Range};
 
@@ -10,6 +10,7 @@ pub(super) fn apply(
     range: Range<BeatTime>,
     lanes: Vec<(LaneKey, LaneContent)>,
     point_policy: PointReplacement,
+    carried: Vec<Carried>,
 ) -> Result<EditReport, ModelError> {
     if range.start >= range.end {
         return Err(ModelError("replacement range must be nonempty".into()));
@@ -33,6 +34,18 @@ pub(super) fn apply(
                     return Err(ModelError("replacement hits must be sorted".into()));
                 }
             }
+            (LaneKey::Message(key), LaneContent::Hits(hits)) => {
+                if hits.iter().any(|h| {
+                    h.definition != HitRef::Message(key.clone()) || !range.contains(&h.position)
+                }) {
+                    return Err(ModelError(
+                        "replacement hits must match their lane and lie inside the range".into(),
+                    ));
+                }
+                if !hits.windows(2).all(|w| w[0].position <= w[1].position) {
+                    return Err(ModelError("replacement hits must be sorted".into()));
+                }
+            }
             (LaneKey::Envelope(target), LaneContent::Points(points)) => {
                 if points.iter().any(|p| !range.contains(&p.time)) {
                     return Err(ModelError(
@@ -46,7 +59,7 @@ pub(super) fn apply(
                 // must not hide invalid values, curves or an oversized incoming jump.
                 AutomationEnvelope::validate_points(points)?;
                 if let Some(track) = project.track(track) {
-                    track.validate_envelope_values(target, points)?;
+                    track.validate_envelope_values(&project.definitions, target, points)?;
                 }
             }
             _ => {
@@ -59,8 +72,51 @@ pub(super) fn apply(
     let clip = lane_list::get_clip(project, track, slot)?;
     // Clearing the last derived hit must leave its lane in place.
     lane_list::declare_events(clip);
+    // Carried message lanes resolve by content, so two copied keys may land on one lane.
+    let mut messages = HashSet::new();
     for (key, content) in lanes {
         match (key, content) {
+            (LaneKey::Message(key), LaneContent::Hits(mut hits)) => {
+                let key = match Carried::message(&carried, &key) {
+                    // A copied lane with no hits here and no lane of its message in the clip
+                    // has nothing to clear and nothing to add: adopting it would leave an
+                    // empty lane nobody asked for.
+                    Some(lane)
+                        if hits.is_empty()
+                            && !clip
+                                .lanes
+                                .iter()
+                                .filter_map(Lane::message)
+                                .any(|l| l.same_message(lane)) =>
+                    {
+                        continue;
+                    }
+                    Some(lane) => rehome::adopt_message(clip, lane),
+                    None if clip
+                        .lanes
+                        .iter()
+                        .filter_map(Lane::message)
+                        .any(|l| l.key == key) =>
+                    {
+                        key
+                    }
+                    None => {
+                        return Err(ModelError(
+                            "the clip has no such message lane, and none was carried".into(),
+                        ));
+                    }
+                };
+                if !messages.insert(key.clone()) {
+                    return Err(ModelError("replacement names a lane more than once".into()));
+                }
+                let lane = HitRef::Message(key);
+                for hit in &mut hits {
+                    hit.definition = lane.clone();
+                }
+                clip.events
+                    .retain(|h| h.definition != lane || !range.contains(&h.position));
+                clip.events.extend(hits);
+            }
             (LaneKey::Events(definition), LaneContent::Hits(hits)) => {
                 if !clip.lane_refs().contains(&definition) {
                     clip.lanes.push(Lane::Events(EventLane {

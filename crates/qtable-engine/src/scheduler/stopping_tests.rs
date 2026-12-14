@@ -96,12 +96,14 @@ fn group_stop_cancels_trigger_only_tracks_and_publishes_active_track_stop() {
     let mut state = PublishedState {
         playing: false,
         tempo: planner.project.tempo,
-        signature: planner.project.time_signature,
+        meter: planner.project.time_signature.into(),
+        scene_set: Default::default(),
         global_quantisation: planner.project.global_quantisation,
         pending_stops: vec![],
         pending_stop_slots: Vec::new(),
         last_triggered_scene: None,
         queued_follow_scene: None,
+        scene_follow: None,
         beat: BeatTime::ZERO,
         anchor: now,
         tracks: vec![],
@@ -138,17 +140,19 @@ fn scheduler_packets_use_group_target_and_track_override() {
     Arc::make_mut(&mut planner.project)[TrackId(107)].route =
         crate::model::Route::single(TrackId(277));
     Arc::make_mut(&mut planner.project)[TrackId(1)].route = Route::Group;
-    for track in Arc::make_mut(&mut planner.project)
-        .tracks
-        .iter_mut()
-        .filter(|t| !t.is_group())
-        .take(2)
-    {
+    let project = Arc::make_mut(&mut planner.project);
+    for track in project.tracks.iter_mut().filter(|t| !t.is_group()).take(2) {
         let mut clip = track.slots[0].clip.take().unwrap();
         for event in &mut clip.events {
             let path = OscAddress::Relative("cue".into());
             let id = DeviceId(1000 + track.id.0);
-            *event = track.hit(event.position, path, vec![], || id);
+            *event = track.hit(
+                &mut project.definitions,
+                event.position,
+                path,
+                vec![],
+                || id,
+            );
         }
         track.slots[0].clip = Some(clip);
     }
@@ -178,12 +182,14 @@ fn published(planner: &Planner, clock: &InternalClock, now: Instant) -> Publishe
     let mut state = PublishedState {
         playing: false,
         tempo: planner.project.tempo,
-        signature: planner.project.time_signature,
+        meter: planner.project.time_signature.into(),
+        scene_set: Default::default(),
         global_quantisation: planner.project.global_quantisation,
         pending_stops: vec![],
         pending_stop_slots: vec![],
         last_triggered_scene: None,
         queued_follow_scene: None,
+        scene_follow: None,
         beat: BeatTime::ZERO,
         anchor: now,
         tracks: vec![],

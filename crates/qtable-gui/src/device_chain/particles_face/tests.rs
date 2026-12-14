@@ -956,7 +956,7 @@ fn the_points_draw_in_the_value_ink_only_while_they_move() {
 #[test]
 fn the_state_word_asks_the_engines_valve_rule_and_keeps_no_copy_of_it() {
     let source = include_str!("display.rs");
-    assert!(source.contains("stream_valve("));
+    assert!(source.contains("stream_valve_on("));
     assert!(!source.contains("track_sends("));
     assert!(!source.contains("device.active"));
 }
@@ -1005,6 +1005,50 @@ fn the_state_word_reads_the_app() {
         s
     }];
     assert_eq!(word(&app), "Faulted");
+}
+
+/// A generator's Device On is a parameter too (decided 2026-12-11): while an envelope holds
+/// Particles off, the switch shows it off with the automation LED and the state word reads Off,
+/// though the stored switch is on. A click sets Device On flipped from what the switch shows,
+/// through `SetParameter`, overriding the envelope, and the points move again.
+#[test]
+fn an_envelope_holds_particles_off_and_the_switch_overrides_it() {
+    use qtable_engine::scheduler::{AutomationState, AutomationValue};
+    let (mut app, device) = app_with_particles();
+    let track = app.project().tracks[0].id;
+    let stored = app.project().device(device).unwrap().1.clone();
+    let field = crate::device_chain::device_on_field(track, &stored);
+    app.snapshot.playing = true;
+    app.snapshot.automation = vec![AutomationValue {
+        field: field.clone(),
+        value: 0.0,
+        state: AutomationState::Following,
+    }];
+    let word = |app: &App| {
+        let (track, particles) = super::particles_of(app, device).unwrap();
+        let device = app.project().device(device).unwrap().1;
+        super::display::state_word(super::display::standing(app, device, particles, track))
+    };
+    let shown = |app: &App| {
+        let device = app.project().device(device).unwrap().1;
+        crate::device_chain::shown_on(app, device)
+    };
+    assert!(stored.active, "stored on");
+    assert!(!shown(&app), "the envelope has it off");
+    assert_eq!(word(&app), "Off");
+    assert_eq!(
+        crate::parameter_gesture::mark(crate::parameter_gesture::automation_state(&app, &field)),
+        Some(crate::control::automation_mark::Mark::Following),
+        "the switch wears the LED"
+    );
+    let _ = crate::update::update(
+        &mut app,
+        Message::Device(crate::device_chain::Action::Toggle(device)),
+    );
+    assert!(app.project().device(device).unwrap().1.active);
+    assert!(shown(&app), "the click turned it on as shown");
+    app.snapshot.playing = true;
+    assert_eq!(word(&app), "");
 }
 
 #[test]

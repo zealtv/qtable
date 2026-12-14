@@ -1,9 +1,12 @@
 //! What each enabled parameter wants sent to each recipient: address, mapped value, send mode,
 //! Threshold and delay. The output stages do the sending, on frames.
 use super::output_stage::slot::Settings;
+use super::variable_address::VariableAddress;
 use super::*;
-use crate::model::{OscArgument, ParameterRef, Track, parameter_value_flow};
+use crate::model::{Definition, DefinitionId, DeviceRef, ParameterKey, Track};
+use crate::model::{OscArgument, ParameterRef, parameter_value_flow};
 use crate::source::Source;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -12,44 +15,448 @@ pub(super) struct Control {
     /// `target`'s handle for the sends it makes, hashed once here, not per send.
     pub source: Source,
     pub output: TrackId,
+    /// The full address; under a variable path, with the Target Path's braces in place.
     pub address: String,
+    /// Under a variable path: the address the slot resolves at each send.
+    pub variables: Option<Arc<VariableAddress>>,
     /// The value in its receiver's OSC type and units.
     pub send: SendValues,
     pub settings: Settings,
 }
 
-pub(super) fn controls(project: &Project) -> Vec<Control> {
-    project
-        .tracks
-        .iter()
-        .chain(&project.outputs)
-        .chain([&project.main])
-        .flat_map(Track::parameters)
-        .flat_map(|target| {
-            project
-                .sending_parameter_recipients(&target)
-                .into_iter()
-                .filter_map(move |output| {
-                    let parameter = project.parameter(&target)?;
-                    Some(Control {
-                        source: target.source(),
-                        target: target.clone(),
-                        output: output.id,
-                        address: project.parameter_address(&target, output.id)?,
-                        send: send_values(&parameter)?,
-                        settings: Settings {
-                            mode: parameter.output.send_mode,
-                            thresholds: parameter
-                                .fields
-                                .iter()
-                                .map(|field| field.threshold)
-                                .collect(),
-                            delay_ms: project.parameter_delay_ms(&target, output.id),
-                        },
-                    })
+/// Every send slot's control, by the strip whose parameters it sends (each track, each output,
+/// then Main, in that order), with what each strip's controls were built from. `rebuild` builds
+/// again only the strips whose inputs changed, so a structural edit's work scales with what it
+/// changed, not with what the set holds (the scheduler rebuild, designed 2026-12-06).
+#[derive(Clone, Default)]
+pub(super) struct Controls {
+    sources: Vec<SourceControls>,
+    /// What every strip's valve reads besides its own path: the soloed strips and their groups,
+    /// while any Solo is on. A change here builds every strip again.
+    solo: Vec<Track>,
+    templates: Templates,
+}
+
+/// What a send needs from one definition entry, whichever Target uses it. It depends on the
+/// definition alone, so it is prepared once per definition version and shared by every user;
+/// each control then adds only its own address, value and delay.
+struct Prepared {
+    key: ParameterKey,
+    template: SendTemplate,
+    thresholds: Arc<[f64]>,
+    mode: crate::model::SendMode,
+}
+
+/// Each definition's prepared entries, in its entry order, with the definition they were
+/// prepared from.
+#[derive(Clone, Default)]
+struct Templates(HashMap<DefinitionId, (Definition, Arc<[Prepared]>)>);
+
+impl Templates {
+    /// Those of `previous` whose definitions the project still holds unchanged.
+    fn kept(previous: &Self, project: &Project) -> Self {
+        Self(
+            previous
+                .0
+                .iter()
+                .filter(|(id, (held, _))| {
+                    project
+                        .definitions
+                        .get(**id)
+                        .is_some_and(|current| current.ptr_eq(held))
                 })
-        })
-        .collect()
+                .map(|(id, prepared)| (*id, prepared.clone()))
+                .collect(),
+        )
+    }
+
+    /// The prepared entries of `definition`, which `host` (a Target) uses; prepared now if need
+    /// be. Every held entry is current: `kept` dropped those of changed definitions.
+    fn of(
+        &mut self,
+        definition: &Definition,
+        host: crate::model::DeviceHost<'_>,
+    ) -> Arc<[Prepared]> {
+        if let Some((_, prepared)) = self.0.get(&definition.id) {
+            return Arc::clone(prepared);
+        }
+        let prepared: Arc<[Prepared]> = host
+            .addressed_parameters()
+            .iter()
+            // The definition's parameters, in its order; the path variables (no address,
+            // per instance) send nothing themselves.
+            .filter(|(_, piece)| piece.is_some())
+            .map(|(parameter, _)| Prepared {
+                key: parameter.key.clone(),
+                template: SendTemplate::new(parameter),
+                thresholds: parameter.fields.iter().map(|f| f.threshold).collect(),
+                mode: parameter.output.send_mode,
+            })
+            .collect();
+        self.0
+            .insert(definition.id, (definition.clone(), Arc::clone(&prepared)));
+        prepared
+    }
+}
+
+/// One strip's controls, in parameter then receiver order.
+#[derive(Clone)]
+pub(super) struct SourceControls {
+    pub track: TrackId,
+    inputs: Inputs,
+    pub controls: Arc<[Control]>,
+}
+
+/// Every stored thing a strip's controls read, held by handle. Equal handles mean an unchanged
+/// input; holding them (not their addresses) means a freed one can't be mistaken for its successor.
+#[derive(Clone)]
+struct Inputs {
+    /// The strip, then its groups outward, then Main: path, route, delay, Activator, devices.
+    path: Vec<Track>,
+    /// Each destination its route names, as found (None: no such destination).
+    destinations: Vec<Option<Track>>,
+    /// The definition each of its devices uses, in chain order (None: no definition).
+    definitions: Vec<Option<crate::model::Definition>>,
+}
+
+impl Inputs {
+    fn of(project: &Project, track: &Track) -> Self {
+        let path = std::iter::once(track.clone())
+            .chain(project.ancestors(track.id).map(|ancestor| match ancestor {
+                crate::model::Ancestor::Group(group) => group.clone(),
+                crate::model::Ancestor::Main(main) => main.clone(),
+            }))
+            .collect();
+        let destinations = if track.capabilities().destination {
+            Vec::new()
+        } else {
+            project
+                .resolved_route(track.id)
+                .iter()
+                .map(|id| project.destination(*id).cloned())
+                .collect()
+        };
+        let definitions = track
+            .devices
+            .iter()
+            .map(|device| {
+                device
+                    .definition_id()
+                    .and_then(|id| project.definitions.get(id).cloned())
+            })
+            .collect();
+        Self {
+            path,
+            destinations,
+            definitions,
+        }
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        same_tracks(&self.path, &other.path)
+            && self.destinations.len() == other.destinations.len()
+            && self
+                .destinations
+                .iter()
+                .zip(&other.destinations)
+                .all(|pair| match pair {
+                    (Some(a), Some(b)) => a.ptr_eq(b),
+                    (None, None) => true,
+                    _ => false,
+                })
+            && self.definitions.len() == other.definitions.len()
+            && self
+                .definitions
+                .iter()
+                .zip(&other.definitions)
+                .all(|pair| match pair {
+                    (Some(a), Some(b)) => a.ptr_eq(b),
+                    (None, None) => true,
+                    _ => false,
+                })
+    }
+}
+
+fn same_tracks(a: &[Track], b: &[Track]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.ptr_eq(b))
+}
+
+/// What `Project::track_sends` reads about other strips: while any Solo is on, every soloed track
+/// and receiver, with the groups and routes around each soloed track.
+fn solo(project: &Project) -> Vec<Track> {
+    if !project.any_solo() {
+        return Vec::new();
+    }
+    let mut solo = Vec::new();
+    for track in project.tracks.iter().chain(&project.outputs) {
+        if track.mixer.solo {
+            solo.push(track.clone());
+            solo.extend(
+                project
+                    .ancestors(track.id)
+                    .filter_map(crate::model::Ancestor::group)
+                    .cloned(),
+            );
+        }
+    }
+    solo
+}
+
+impl Controls {
+    /// This project's controls, reusing each strip's from `self` where nothing it reads changed.
+    pub fn rebuild(&self, project: &Project) -> Self {
+        let solo = solo(project);
+        let previous: HashMap<TrackId, &SourceControls> = if same_tracks(&solo, &self.solo) {
+            self.sources.iter().map(|s| (s.track, s)).collect()
+        } else {
+            HashMap::new()
+        };
+        let mut templates = Templates::kept(&self.templates, project);
+        let sources = project
+            .tracks
+            .iter()
+            .chain(&project.outputs)
+            .chain([&project.main])
+            .map(|track| {
+                let inputs = Inputs::of(project, track);
+                match previous.get(&track.id) {
+                    Some(old) if old.inputs.same(&inputs) => (*old).clone(),
+                    _ => SourceControls {
+                        track: track.id,
+                        controls: track_controls(project, track, &mut templates).into(),
+                        inputs,
+                    },
+                }
+            })
+            .collect();
+        Self {
+            sources,
+            solo,
+            templates,
+        }
+    }
+
+    /// `project` with its controls, which become these: what the engine sends for an edit it
+    /// has checked (`SchedulerHandle::prepare`), built on its own thread.
+    pub fn prepare(&mut self, project: crate::ingress::ValidatedProject) -> PreparedProject {
+        *self = self.rebuild(project.project());
+        PreparedProject {
+            project,
+            controls: self.clone(),
+            quiet: false,
+        }
+    }
+
+    /// Each strip's controls, in project order.
+    pub fn sources(&self) -> &[SourceControls] {
+        &self.sources
+    }
+
+    /// Every control, in strip, parameter, then receiver order.
+    #[cfg(test)]
+    pub fn iter(&self) -> impl Iterator<Item = &Control> {
+        self.sources
+            .iter()
+            .flat_map(|source| source.controls.iter())
+    }
+
+    #[cfg(test)]
+    pub fn is_empty(&self) -> bool {
+        self.iter().next().is_none()
+    }
+
+    #[cfg(test)]
+    pub fn to_vec(&self) -> Vec<Control> {
+        self.iter().cloned().collect()
+    }
+}
+
+/// An engine-checked project and its send controls, built off the scheduler thread from the
+/// controls of the project it replaces (`SchedulerHandle::prepare`). Opaque to clients, as
+/// `ValidatedProject` is.
+#[derive(Clone)]
+pub struct PreparedProject {
+    project: crate::ingress::ValidatedProject,
+    controls: Controls,
+    /// Whether the slots this update brings owe no send: an import, its undo and its redo.
+    quiet: bool,
+}
+
+impl PreparedProject {
+    /// A project checked on the scheduler thread (a raw `UpdateProject`), its controls built
+    /// there from the stages' own.
+    pub(super) fn on_scheduler(project: crate::ingress::ValidatedProject, from: &Controls) -> Self {
+        let controls = from.rebuild(project.project());
+        Self {
+            project,
+            controls,
+            quiet: false,
+        }
+    }
+
+    /// This update brings its slots in quiet, as a set opens: they know their values and owe
+    /// no send. A slot the scheduler already held keeps what it owed.
+    pub(crate) fn quiet(self) -> Self {
+        Self {
+            quiet: true,
+            ..self
+        }
+    }
+
+    pub(crate) fn project(&self) -> &Project {
+        self.project.project()
+    }
+
+    pub(super) fn into_parts(self) -> (crate::ingress::ValidatedProject, Controls, bool) {
+        (self.project, self.controls, self.quiet)
+    }
+}
+
+impl std::fmt::Debug for PreparedProject {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreparedProject")
+            .field("project", &self.project)
+            .field("strips", &self.controls.sources.len())
+            .field("quiet", &self.quiet)
+            .finish()
+    }
+}
+
+/// Every send slot's control, built afresh.
+pub(super) fn controls(project: &Project) -> Controls {
+    Controls::default().rebuild(project)
+}
+
+/// One strip's controls, in device, parameter, then receiver order. Each parameter is read once,
+/// from the pass over its device; its recipients' addresses and delays come from the strip's
+/// routes, so nothing is found again by key. A Target's entries take their definition's prepared
+/// templates.
+fn track_controls(project: &Project, track: &Track, templates: &mut Templates) -> Vec<Control> {
+    let mut controls = Vec::new();
+    let routes = project.parameter_routes(track.id);
+    if routes.is_empty() {
+        return controls;
+    }
+    for device in &track.devices {
+        let id = DeviceRef::Chain(device.id);
+        let Some(host) = track.host(&project.definitions, id) else {
+            continue;
+        };
+        let target = |key: &ParameterKey| ParameterRef {
+            track: track.id,
+            device: id,
+            key: key.clone(),
+        };
+        if let Some(view) = device.target_view(&project.definitions) {
+            // Device On doesn't decide the controls: each send samples it at its beat
+            // (`OutputStage::frame`), so an envelope can switch the device during playback.
+            // A Target's view resolves only through its definition, so this holds it.
+            let Some(definition) = device
+                .definition_id()
+                .and_then(|id| project.definitions.get(id))
+            else {
+                continue;
+            };
+            let prepared = templates.of(definition, host);
+            // Built once per Target, shared by every control under its variable path.
+            let mut variables: Option<(ParameterRef, Arc<[crate::model::PathVariable]>)> = None;
+            for (entry, prepared) in view.parameters().iter().zip(prepared.iter()) {
+                let values = entry.fields.iter().map(|f| view.number(&entry.key, f));
+                let Some(send) = prepared.template.convert(values) else {
+                    continue;
+                };
+                let template = view.parameter_template(&entry.path);
+                let variables = template.as_ref().map(|template| {
+                    let (parameter, list) = variables.get_or_insert_with(|| {
+                        (
+                            super::following::variables_parameter(track.id, device.id),
+                            view.variables().into(),
+                        )
+                    });
+                    (template, &*parameter, &*list)
+                });
+                push(
+                    &mut controls,
+                    &routes,
+                    target(&prepared.key),
+                    &view.piece(&entry.path),
+                    variables,
+                    SendValues(send.into()),
+                    prepared.mode,
+                    &prepared.thresholds,
+                );
+            }
+            continue;
+        }
+        for (parameter, piece) in host.addressed_parameters() {
+            // `Project::parameter_recipients`: an enabled parameter that has an address (Device
+            // On has none).
+            let Some(piece) = piece.filter(|_| parameter.enabled) else {
+                continue;
+            };
+            let Some(send) = send_values(&parameter) else {
+                continue;
+            };
+            let thresholds: Arc<[f64]> = parameter.fields.iter().map(|f| f.threshold).collect();
+            push(
+                &mut controls,
+                &routes,
+                target(&parameter.key),
+                &piece,
+                None,
+                send,
+                parameter.output.send_mode,
+                &thresholds,
+            );
+        }
+    }
+    controls
+}
+
+/// One parameter's control for each of the strip's routes. Under a variable path, `variables`
+/// holds the piece with its braces, the Target's `TARGET_PATH` parameter and its variables: each
+/// control then carries the address its slot resolves at every send, else the stored value's.
+#[allow(clippy::too_many_arguments)]
+fn push(
+    controls: &mut Vec<Control>,
+    routes: &[crate::model::ParameterRoute],
+    target: ParameterRef,
+    piece: &crate::model::OscAddress,
+    variables: Option<(
+        &crate::model::OscAddress,
+        &ParameterRef,
+        &Arc<[crate::model::PathVariable]>,
+    )>,
+    send: SendValues,
+    mode: crate::model::SendMode,
+    thresholds: &Arc<[f64]>,
+) {
+    let source = target.source();
+    for route in routes {
+        #[cfg(test)]
+        built::control();
+        let (address, variables) = match variables.and_then(|(template, parameter, list)| {
+            let address = route.address(template);
+            let variables = VariableAddress::new(&address, parameter.clone(), list)?;
+            Some((address, Some(Arc::new(variables))))
+        }) {
+            Some(routed) => routed,
+            None => (route.address(piece), None),
+        };
+        controls.push(Control {
+            source,
+            target: target.clone(),
+            output: route.output,
+            address,
+            variables,
+            send: send.clone(),
+            settings: Settings {
+                mode,
+                thresholds: Arc::clone(thresholds),
+                delay_ms: route.delay_ms,
+            },
+        });
+    }
 }
 
 /// The one wire conversion boundary for manual and sampled parameter values.
@@ -298,18 +705,41 @@ impl SendValues {
     }
 }
 
+/// Test-only count of the controls built on this thread, so a test can show what an edit rebuilt.
+#[cfg(test)]
+pub(crate) mod built {
+    use std::cell::Cell;
+    thread_local! {
+        static CONTROLS: Cell<usize> = const { Cell::new(0) };
+    }
+    pub(crate) fn reset() {
+        CONTROLS.set(0);
+    }
+    pub(crate) fn controls() -> usize {
+        CONTROLS.get()
+    }
+    pub(super) fn control() {
+        CONTROLS.set(CONTROLS.get() + 1);
+    }
+}
+
+#[cfg(test)]
+mod cache_tests;
+#[cfg(test)]
+pub(super) mod lookups;
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::{
         DeviceId, DeviceRef, EntryKey, FieldDef, FieldKey, FieldType, OscAddress, ParameterDef,
-        SendMode,
+        SendMode, Track,
     };
 
     /// One parameter with an argument of each wire type, so one table covers every conversion.
     fn project() -> (Project, ParameterRef) {
         let mut track = Track::new(TrackId(1), "Track", 0);
-        let device = track.first_target_mut_or_insert(|| DeviceId(1));
+        let mut definitions = crate::model::Definitions::default();
+        let device = track.first_target_mut_or_insert(&mut definitions, || DeviceId(1));
         let fields = [
             ("f", FieldType::Float),
             ("i", FieldType::Int),
@@ -318,25 +748,27 @@ mod tests {
         ]
         .map(|(key, kind)| FieldDef::new(FieldKey(key.into()), kind, true))
         .to_vec();
-        device.target_mut().unwrap().parameters.push(ParameterDef {
+        device.into_definition().parameters.push(ParameterDef {
             key: EntryKey("p".into()),
             name: String::new(),
             path: OscAddress::Relative("/p".into()),
             fields,
             send_mode: SendMode::Continuous,
+            description: String::new(),
+            source: None,
         });
         let target = ParameterRef {
             track: TrackId(1),
             device: DeviceRef::Chain(DeviceId(1)),
             key: crate::model::ParameterKey("p".into()),
         };
-        (
-            Project {
-                tracks: vec![track],
-                ..Project::default()
-            },
-            target,
-        )
+        let mut project = Project {
+            tracks: vec![track],
+            definitions,
+            ..Project::default()
+        };
+        project.seed_values();
+        (project, target)
     }
 
     #[test]
@@ -380,13 +812,14 @@ mod tests {
     fn a_target_value_passes_the_pipeline_untouched_whatever_its_range() {
         let (mut project, target) = project();
         // A range wider than a default Mapping's [0, 1] input must not squeeze the value.
-        let field = &mut project.tracks[0].devices[0]
+        let field = &mut project.definition_of_mut(DeviceId(1)).unwrap().parameters[0].fields[0];
+        field.range = Some([0.0, 127.0]);
+        let key = field.key.clone();
+        project.tracks[0].devices[0]
             .target_mut()
             .unwrap()
-            .parameters[0]
-            .fields[0];
-        field.range = Some([0.0, 127.0]);
-        field.value = Some(100.5);
+            .values
+            .set_number(&EntryKey("p".into()), &key, 100.5);
         let info = project.parameter(&target).unwrap();
         let template = SendTemplate::new(&info);
         assert_eq!(

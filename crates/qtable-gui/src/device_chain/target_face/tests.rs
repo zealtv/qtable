@@ -47,11 +47,14 @@ fn plus_adds_entries_with_free_paths_and_selects_them() {
     act(&mut app, Action::Add(id, false));
     act(&mut app, Action::Add(id, true));
     let (_, t) = target(&app, id).unwrap();
-    assert_eq!(t.events.len(), 2);
-    assert_eq!(t.events[0].path, OscAddress::Relative("/event".into()));
-    assert_eq!(t.events[1].path, OscAddress::Relative("/event2".into()));
-    assert_eq!(t.parameters[0].path, OscAddress::Relative("/param".into()));
-    assert_eq!(selected(&app, id), Some(t.parameters[0].key.clone()));
+    assert_eq!(t.events().len(), 2);
+    assert_eq!(t.events()[0].path, OscAddress::Relative("/event".into()));
+    assert_eq!(t.events()[1].path, OscAddress::Relative("/event2".into()));
+    assert_eq!(
+        t.parameters()[0].path,
+        OscAddress::Relative("/param".into())
+    );
+    assert_eq!(selected(&app, id), Some(t.parameters()[0].key.clone()));
     assert_eq!(app.selection.devices, [id]);
 }
 
@@ -87,8 +90,8 @@ fn info_lists_addresses_and_the_use_count() {
     act(&mut app, Action::Add(id, false));
     let track = app.project().device(id).unwrap().0.id;
     let key = {
-        let target = app.project().device(id).unwrap().1.target().unwrap();
-        target.events[0].key.clone()
+        let (_, target) = target(&app, id).unwrap();
+        target.events()[0].key.clone()
     };
     let subject =
         crate::info::Subject::TargetEntry(crate::info::EntryRef::target(false, track, id, &key));
@@ -104,7 +107,7 @@ fn info_lists_addresses_and_the_use_count() {
     );
 }
 
-fn definition(app: &mut App, id: DeviceId, edit: TargetEdit) {
+fn definition(app: &mut App, id: DeviceId, edit: DefinitionEdit) {
     act(app, Action::Definition(id, edit));
 }
 
@@ -124,6 +127,29 @@ fn fields(app: &App, id: DeviceId) -> &[FieldDef] {
     }
 }
 
+/// The current values the Target holds for the selected entry's arguments.
+fn selected_values(app: &App, id: DeviceId) -> Vec<Option<f64>> {
+    let (_, t) = target(app, id).unwrap();
+    let key = selected(app, id).unwrap();
+    fields(app, id)
+        .iter()
+        .map(|f| {
+            t.current(&key, &f.key)
+                .and_then(qtable_engine::model::CurrentValue::number)
+        })
+        .collect()
+}
+
+/// What each of the selected entry's arguments sends.
+fn selected_arguments(app: &App, id: DeviceId) -> Vec<OscArgument> {
+    let (_, t) = target(app, id).unwrap();
+    let key = selected(app, id).unwrap();
+    fields(app, id)
+        .iter()
+        .map(|f| t.current_argument(&key, f))
+        .collect()
+}
+
 #[test]
 fn field_blocks_edit_all_fields_and_keep_frozen_keys_after_moves() {
     let (mut app, id) = app();
@@ -132,7 +158,7 @@ fn field_blocks_edit_all_fields_and_keep_frozen_keys_after_moves() {
     definition(
         &mut app,
         id,
-        TargetEdit::AddField {
+        DefinitionEdit::AddField {
             entry: entry.clone(),
             value_type: FieldType::Int,
         },
@@ -147,7 +173,7 @@ fn field_blocks_edit_all_fields_and_keep_frozen_keys_after_moves() {
     definition(
         &mut app,
         id,
-        TargetEdit::MoveField {
+        DefinitionEdit::MoveField {
             entry: entry.clone(),
             field: second.clone(),
             to: 0,
@@ -162,20 +188,24 @@ fn field_blocks_edit_all_fields_and_keep_frozen_keys_after_moves() {
     assert_eq!(field.default, OscArgument::Int(10));
     assert_eq!(field.threshold, 0.5);
     assert_eq!(
-        field.value,
+        selected_values(&app, id)[0],
         Some(0.0),
         "definitions do not edit held values"
     );
     definition(
         &mut app,
         id,
-        TargetEdit::RemoveField {
+        DefinitionEdit::RemoveField {
             entry: entry.clone(),
             field: second,
         },
     );
     let last = fields(&app, id)[0].key.clone();
-    definition(&mut app, id, TargetEdit::RemoveField { entry, field: last });
+    definition(
+        &mut app,
+        id,
+        DefinitionEdit::RemoveField { entry, field: last },
+    );
     assert_eq!(fields(&app, id).len(), 1);
     assert!(app.status.message().is_some());
 }
@@ -198,7 +228,7 @@ fn rejected_defaults_and_ranges_keep_their_draft_and_status_error() {
     }
     property(&mut app, id, 0, DefinitionField::Default, "0.125");
     assert_eq!(fields(&app, id)[0].default, OscArgument::Float(0.125));
-    assert_eq!(fields(&app, id)[0].value, Some(0.0));
+    assert_eq!(selected_values(&app, id)[0], Some(0.0));
 }
 
 #[test]
@@ -215,7 +245,7 @@ fn events_share_blocks_with_typed_defaults_and_optional_ranges() {
         definition(
             &mut app,
             id,
-            TargetEdit::AddField {
+            DefinitionEdit::AddField {
                 entry: entry.clone(),
                 value_type: kind,
             },
@@ -236,7 +266,7 @@ fn events_share_blocks_with_typed_defaults_and_optional_ranges() {
     );
     // Editing a default leaves the current value as it was.
     assert_eq!(
-        f.iter().map(FieldDef::current_argument).collect::<Vec<_>>(),
+        selected_arguments(&app, id),
         [
             OscArgument::Float(0.0),
             OscArgument::Int(0),
@@ -248,7 +278,7 @@ fn events_share_blocks_with_typed_defaults_and_optional_ranges() {
     definition(
         &mut app,
         id,
-        TargetEdit::SetFieldRange {
+        DefinitionEdit::SetFieldRange {
             entry: entry.clone(),
             field: key.clone(),
             range: Some([0.0, 1.0]),
@@ -257,7 +287,7 @@ fn events_share_blocks_with_typed_defaults_and_optional_ranges() {
     definition(
         &mut app,
         id,
-        TargetEdit::SetFieldControl {
+        DefinitionEdit::SetFieldControl {
             entry: entry.clone(),
             field: key.clone(),
             control: qtable_engine::model::Control::Dial,
@@ -270,7 +300,7 @@ fn events_share_blocks_with_typed_defaults_and_optional_ranges() {
     definition(
         &mut app,
         id,
-        TargetEdit::SetFieldType {
+        DefinitionEdit::SetFieldType {
             entry,
             field: key,
             value_type: FieldType::String,
@@ -291,7 +321,7 @@ fn enum_editor_keeps_typed_values_and_string_labels_together() {
     definition(
         &mut app,
         id,
-        TargetEdit::SetFieldControl {
+        DefinitionEdit::SetFieldControl {
             entry: entry.clone(),
             field: key.clone(),
             control: qtable_engine::model::Control::Enum,
@@ -307,7 +337,7 @@ fn enum_editor_keeps_typed_values_and_string_labels_together() {
     definition(
         &mut app,
         id,
-        TargetEdit::SetFieldType {
+        DefinitionEdit::SetFieldType {
             entry,
             field: key,
             value_type: FieldType::String,
@@ -398,7 +428,7 @@ fn rendered_field_buttons_add_remove_and_keep_the_last_parameter_field() {
     assert!(matches!(
         messages.as_slice(),
         [Message::Device(crate::device_chain::Action::Target(
-            Action::Definition(_, TargetEdit::AddField { .. })
+            Action::Definition(_, DefinitionEdit::AddField { .. })
         ))]
     ));
     for message in messages {
@@ -421,7 +451,7 @@ fn rendered_bool_default_is_a_dropdown() {
     definition(
         &mut app,
         id,
-        TargetEdit::AddField {
+        DefinitionEdit::AddField {
             entry,
             value_type: FieldType::Bool,
         },
@@ -446,9 +476,12 @@ fn entry_name_path_and_absolute_keep_their_existing_edits() {
     field(&mut app, DraftKey::Target(id, TargetField::Path), "bop");
     act(&mut app, Action::ToggleAbsolute(id));
     let (_, target) = target(&app, id).unwrap();
-    assert_eq!(target.events[0].name, "Kick");
-    assert_eq!(target.events[0].path, OscAddress::Absolute("/kick".into()));
-    assert_eq!(target.path.as_str(), "/bop");
+    assert_eq!(target.events()[0].name, "Kick");
+    assert_eq!(
+        target.events()[0].path,
+        OscAddress::Absolute("/kick".into())
+    );
+    assert_eq!(target.path().as_str(), "/bop");
 }
 
 fn commit_exact(app: &mut App) {
@@ -465,10 +498,10 @@ fn face_field(
 ) -> FaceField {
     let (_, t) = target(app, id).unwrap();
     let (entry, fields) = if parameter {
-        let p = &t.parameters[index];
+        let p = &t.parameters()[index];
         (&p.key, &p.fields)
     } else {
-        let e = &t.events[index];
+        let e = &t.events()[index];
         (&e.key, &e.fields)
     };
     FaceField {
@@ -487,10 +520,7 @@ fn folded_controls_keep_entry_selection_and_delete_the_device() {
     act(&mut app, Action::Fold(id));
     let field = face_field(&app, id, true, 0, 0);
     act(&mut app, Action::Value(field, 0.75, true));
-    assert_eq!(
-        target(&app, id).unwrap().1.parameters[0].fields[0].value,
-        Some(0.75)
-    );
+    assert_eq!(held(&app, id, 0, 0), Some(0.75));
     assert_eq!(selected(&app, id), Some(entry));
     assert!(selected_of_device(&app).is_none());
     let _ = crate::device_chain::shortcut(&mut app, crate::clip_shortcuts::Shortcut::Delete);
@@ -505,7 +535,7 @@ fn reset_returns_a_field_to_its_default_as_one_edit_and_clears_the_hold_and_draf
     definition(
         &mut app,
         id,
-        TargetEdit::AddField {
+        DefinitionEdit::AddField {
             entry: entry.clone(),
             value_type: FieldType::Float,
         },
@@ -513,28 +543,22 @@ fn reset_returns_a_field_to_its_default_as_one_edit_and_clears_the_hold_and_draf
     definition(
         &mut app,
         id,
-        TargetEdit::SetParameterSendMode {
+        DefinitionEdit::SetParameterSendMode {
             key: entry,
             mode: qtable_engine::model::SendMode::OnRelease,
         },
     );
     act(&mut app, Action::Fold(id));
     let field = face_field(&app, id, true, 0, 1);
-    let default = target(&app, id).unwrap().1.parameters[0].fields[1].default_value();
+    let default = target(&app, id).unwrap().1.parameters()[0].fields[1].default_value();
     act(&mut app, Action::Value(field.clone(), 0.625, true));
-    assert_eq!(
-        target(&app, id).unwrap().1.parameters[0].fields[1].value,
-        Some(0.625)
-    );
+    assert_eq!(held(&app, id, 0, 1), Some(0.625));
     // An On Release hold and a typed draft are both pending when the double click lands.
     act(&mut app, Action::Value(field.clone(), 0.75, false));
     act(&mut app, Action::Exact(field.clone(), "0.5".into()));
     assert!(super::collapsed::held(&app, &field).is_some());
     act(&mut app, Action::Reset(field));
-    assert_eq!(
-        target(&app, id).unwrap().1.parameters[0].fields[1].value,
-        Some(default)
-    );
+    assert_eq!(held(&app, id, 0, 1), Some(default));
     assert!(app.parameter_gesture.is_empty());
     assert!(app.device_chain.face.exact.is_none());
     assert!(!app.device_chain.face.error);
@@ -548,7 +572,7 @@ fn face_drag_defers_on_release_and_exact_entry_rejects_then_commits() {
     definition(
         &mut app,
         id,
-        TargetEdit::AddField {
+        DefinitionEdit::AddField {
             entry: entry.clone(),
             value_type: FieldType::Float,
         },
@@ -556,7 +580,7 @@ fn face_drag_defers_on_release_and_exact_entry_rejects_then_commits() {
     definition(
         &mut app,
         id,
-        TargetEdit::SetParameterSendMode {
+        DefinitionEdit::SetParameterSendMode {
             key: entry,
             mode: qtable_engine::model::SendMode::OnRelease,
         },
@@ -564,15 +588,14 @@ fn face_drag_defers_on_release_and_exact_entry_rejects_then_commits() {
     act(&mut app, Action::Fold(id));
     let field = face_field(&app, id, true, 0, 1);
     act(&mut app, Action::Value(field.clone(), 0.625, false));
-    assert_eq!(
-        target(&app, id).unwrap().1.parameters[0].fields[1].value,
-        Some(0.0)
-    );
+    assert_eq!(held(&app, id, 0, 1), Some(0.0));
     act(&mut app, Action::Value(field.clone(), 0.625, true));
-    let p = &target(&app, id).unwrap().1.parameters[0];
-    assert_eq!(p.fields[0].value, Some(0.0));
-    assert_eq!(p.fields[1].value, Some(0.625));
-    let width = super::super::width(app.project().device(id).unwrap().1);
+    assert_eq!(held(&app, id, 0, 0), Some(0.0));
+    assert_eq!(held(&app, id, 0, 1), Some(0.625));
+    let width = super::super::width(
+        app.project().device(id).unwrap().1,
+        &app.project().definitions,
+    );
     act(&mut app, Action::Exact(field.clone(), "2.0".into()));
     commit_exact(&mut app);
     assert!(app.device_chain.face.error);
@@ -583,10 +606,7 @@ fn face_drag_defers_on_release_and_exact_entry_rejects_then_commits() {
         message.ends_with(" must be between 0.00 and 1.00") && !message.starts_with(' '),
         "{message}"
     );
-    assert_eq!(
-        target(&app, id).unwrap().1.parameters[0].fields[1].value,
-        Some(0.625)
-    );
+    assert_eq!(held(&app, id, 0, 1), Some(0.625));
     act(&mut app, Action::Exact(field.clone(), "0.125".into()));
     let other = face_field(&app, id, true, 0, 0);
     act(&mut app, Action::CommitExact(other));
@@ -596,21 +616,18 @@ fn face_drag_defers_on_release_and_exact_entry_rejects_then_commits() {
     );
     commit_exact(&mut app);
     assert!(app.device_chain.face.exact.is_none());
+    assert_eq!(held(&app, id, 0, 1), Some(0.125));
     assert_eq!(
-        target(&app, id).unwrap().1.parameters[0].fields[1].value,
-        Some(0.125)
-    );
-    assert_eq!(
-        super::super::width(app.project().device(id).unwrap().1),
+        super::super::width(
+            app.project().device(id).unwrap().1,
+            &app.project().definitions
+        ),
         width
     );
     act(&mut app, Action::Exact(field, "0.7".into()));
     let _ = crate::update::update(&mut app, Message::CancelField);
     assert!(app.device_chain.face.exact.is_none());
-    assert_eq!(
-        target(&app, id).unwrap().1.parameters[0].fields[1].value,
-        Some(0.125)
-    );
+    assert_eq!(held(&app, id, 0, 1), Some(0.125));
 }
 
 #[test]
@@ -622,7 +639,7 @@ fn event_face_edits_typed_current_values_and_inactive_parameter_values() {
         definition(
             &mut app,
             id,
-            TargetEdit::AddField {
+            DefinitionEdit::AddField {
                 entry: entry.clone(),
                 value_type: kind,
             },
@@ -638,7 +655,8 @@ fn event_face_edits_typed_current_values_and_inactive_parameter_values() {
     commit_exact(&mut app);
     act(&mut app, Action::Exact(string, "cue".into()));
     commit_exact(&mut app);
-    let event = &target(&app, id).unwrap().1.events[0];
+    let (_, view) = target(&app, id).unwrap();
+    let event = &view.events()[0];
     // The face edits current values; the defaults stay as the definition set them.
     assert_eq!(
         event
@@ -656,7 +674,7 @@ fn event_face_edits_typed_current_values_and_inactive_parameter_values() {
         event
             .fields
             .iter()
-            .map(FieldDef::current_argument)
+            .map(|f| view.current_argument(&event.key, f))
             .collect::<Vec<_>>(),
         vec![
             OscArgument::Int(42),
@@ -667,10 +685,7 @@ fn event_face_edits_typed_current_values_and_inactive_parameter_values() {
     let _ = crate::device_chain::update(&mut app, crate::device_chain::Action::Toggle(id));
     let parameter = face_field(&app, id, true, 0, 0);
     act(&mut app, Action::Value(parameter, 0.25, true));
-    assert_eq!(
-        target(&app, id).unwrap().1.parameters[0].fields[0].value,
-        Some(0.25)
-    );
+    assert_eq!(held(&app, id, 0, 0), Some(0.25));
 }
 
 /// Click a registered control in the actual fixed-height frame.
@@ -857,7 +872,7 @@ fn rendered_disclosure_toggle_slider_and_trigger_use_their_own_controls() {
     definition(
         &mut app,
         id,
-        TargetEdit::SetFieldType {
+        DefinitionEdit::SetFieldType {
             entry: entry.clone(),
             field: qtable_engine::model::FieldKey("f1".into()),
             value_type: FieldType::Bool,
@@ -881,10 +896,7 @@ fn rendered_disclosure_toggle_slider_and_trigger_use_their_own_controls() {
     for message in click_face(&app, id, toggle, false) {
         let _ = crate::update::update(&mut app, message);
     }
-    assert_eq!(
-        target(&app, id).unwrap().1.parameters[0].fields[0].value,
-        Some(1.0)
-    );
+    assert_eq!(held(&app, id, 0, 0), Some(1.0));
     assert_eq!(selected(&app, id), selected_entry);
     let slider = ControlId::field(
         View::Track,
@@ -893,10 +905,7 @@ fn rendered_disclosure_toggle_slider_and_trigger_use_their_own_controls() {
     for message in click_face(&app, id, slider, false) {
         let _ = crate::update::update(&mut app, message);
     }
-    assert_eq!(
-        target(&app, id).unwrap().1.parameters[1].fields[0].value,
-        Some(0.0)
-    );
+    assert_eq!(held(&app, id, 1, 0), Some(0.0));
     assert!(app.control_focus.has(slider));
     let task = keyboard(
         &mut app,
@@ -935,13 +944,15 @@ fn rendered_trigger_sends_current_values_once_while_stopped_without_an_edit() {
     let receiver = TestReceiver::bind().unwrap();
     let mut track = Track::new(TrackId(1), "Track", 0);
     track.route = Route::single(TrackId(2));
+    let mut definitions = qtable_engine::model::Definitions::default();
     let hit = track.hit(
+        &mut definitions,
         BeatTime::ZERO,
         OscAddress::Relative("/cue".into()),
         vec![OscArgument::Float(0.0)],
         || DeviceId(1),
     );
-    let id = hit.definition.device;
+    let id = hit.definition.event().unwrap().device;
     track.devices[0].expanded = false;
     let project = Project {
         tracks: vec![track],
@@ -951,6 +962,7 @@ fn rendered_trigger_sends_current_values_once_while_stopped_without_an_edit() {
             "127.0.0.1",
             receiver.addr().port(),
         )],
+        definitions,
         ..Project::default()
     };
     let mut app = App::new(Engine::new(project).unwrap(), "120".into(), None);
@@ -961,9 +973,11 @@ fn rendered_trigger_sends_current_values_once_while_stopped_without_an_edit() {
     let field = face_field(&app, id, false, 0, 0);
     act(&mut app, Action::Exact(field, "0.75".into()));
     commit_exact(&mut app);
-    let default = app.project().tracks[0].devices[0].kind.clone();
-    let target = default.target().unwrap();
-    assert_eq!(target.events[0].fields[0].default, OscArgument::Float(0.0));
+    let (_, target) = target(&app, id).unwrap();
+    assert_eq!(
+        target.events()[0].fields[0].default,
+        OscArgument::Float(0.0)
+    );
     let revision = app.project_revision();
     let project = app.project().clone();
     let fire = ControlId::field_action(
@@ -999,7 +1013,7 @@ fn rendered_dial_drag_previews_on_release_and_blur_commits_then_exact_entry_work
     definition(
         &mut app,
         id,
-        TargetEdit::SetFieldControl {
+        DefinitionEdit::SetFieldControl {
             entry: entry.clone(),
             field: qtable_engine::model::FieldKey("f1".into()),
             control: qtable_engine::model::Control::Dial,
@@ -1008,7 +1022,7 @@ fn rendered_dial_drag_previews_on_release_and_blur_commits_then_exact_entry_work
     definition(
         &mut app,
         id,
-        TargetEdit::SetParameterSendMode {
+        DefinitionEdit::SetParameterSendMode {
             key: entry,
             mode: qtable_engine::model::SendMode::OnRelease,
         },
@@ -1029,7 +1043,10 @@ fn rendered_dial_drag_previews_on_release_and_blur_commits_then_exact_entry_work
     assert_eq!(bounds.width, crate::control::dial::WIDTH);
     assert_eq!(bounds.height, crate::control::dial::HEIGHT);
     drop(widget);
-    let width = super::super::width(app.project().device(id).unwrap().1);
+    let width = super::super::width(
+        app.project().device(id).unwrap().1,
+        &app.project().definitions,
+    );
     let messages = face_gesture(&app, id, control, true, Some(-25.0), true);
     let mut values = 0;
     for message in messages {
@@ -1046,17 +1063,11 @@ fn rendered_dial_drag_previews_on_release_and_blur_commits_then_exact_entry_work
             Message::Device(crate::device_chain::Action::Target(Action::Value(..)))
         ) {
             values += 1;
-            assert_eq!(
-                target(&app, id).unwrap().1.parameters[0].fields[0].value,
-                Some(0.0)
-            );
+            assert_eq!(held(&app, id, 0, 0), Some(0.0));
         }
         let _ = crate::update::update(&mut app, message);
         if release {
-            assert_eq!(
-                target(&app, id).unwrap().1.parameters[0].fields[0].value,
-                Some(0.25)
-            );
+            assert_eq!(held(&app, id, 0, 0), Some(0.25));
         }
     }
     assert_eq!(values, 2, "one drag step and one blur release");
@@ -1072,12 +1083,12 @@ fn rendered_dial_drag_previews_on_release_and_blur_commits_then_exact_entry_work
     );
     act(&mut app, Action::Exact(key, "0.625".into()));
     commit_exact(&mut app);
+    assert_eq!(held(&app, id, 0, 0), Some(0.625));
     assert_eq!(
-        target(&app, id).unwrap().1.parameters[0].fields[0].value,
-        Some(0.625)
-    );
-    assert_eq!(
-        super::super::width(app.project().device(id).unwrap().1),
+        super::super::width(
+            app.project().device(id).unwrap().1,
+            &app.project().definitions
+        ),
         width
     );
 }
@@ -1094,7 +1105,7 @@ fn dial_int_fields_snap_for_events_and_inactive_parameters() {
             definition(
                 &mut app,
                 id,
-                TargetEdit::AddField {
+                DefinitionEdit::AddField {
                     entry: entry.clone(),
                     value_type: FieldType::Int,
                 },
@@ -1102,17 +1113,17 @@ fn dial_int_fields_snap_for_events_and_inactive_parameters() {
         }
         let field = qtable_engine::model::FieldKey("f1".into());
         for edit in [
-            TargetEdit::SetFieldType {
+            DefinitionEdit::SetFieldType {
                 entry: entry.clone(),
                 field: field.clone(),
                 value_type: FieldType::Int,
             },
-            TargetEdit::SetFieldRange {
+            DefinitionEdit::SetFieldRange {
                 entry: entry.clone(),
                 field: field.clone(),
                 range: Some([0.0, 10.0]),
             },
-            TargetEdit::SetFieldControl {
+            DefinitionEdit::SetFieldControl {
                 entry,
                 field,
                 control: qtable_engine::model::Control::Dial,
@@ -1137,13 +1148,14 @@ fn dial_int_fields_snap_for_events_and_inactive_parameters() {
         }
         let (_, t) = target(&app, id).unwrap();
         if parameter {
-            assert_eq!(t.parameters[0].fields[0].value, Some(3.0));
+            assert_eq!(held(&app, id, 0, 0), Some(3.0));
         } else {
+            let event = &t.events()[0];
             assert_eq!(
-                t.events[0].fields[0].current_argument(),
+                t.current_argument(&event.key, &event.fields[0]),
                 OscArgument::Int(3)
             );
-            assert_eq!(t.events[0].fields[0].default, OscArgument::Int(0));
+            assert_eq!(t.events()[0].fields[0].default, OscArgument::Int(0));
         }
     }
 }
@@ -1159,7 +1171,7 @@ fn adding_options_after_removal_uses_a_free_wire_value() {
         definition(
             &mut app,
             id,
-            TargetEdit::SetFieldType {
+            DefinitionEdit::SetFieldType {
                 entry: entry.clone(),
                 field: key.clone(),
                 value_type: kind,
@@ -1168,7 +1180,7 @@ fn adding_options_after_removal_uses_a_free_wire_value() {
         definition(
             &mut app,
             id,
-            TargetEdit::SetFieldControl {
+            DefinitionEdit::SetFieldControl {
                 entry: entry.clone(),
                 field: key.clone(),
                 control: qtable_engine::model::Control::Enum,
@@ -1265,7 +1277,7 @@ fn option_add_uses_free_small_numbers_even_with_large_existing_values() {
         definition(
             &mut app,
             id,
-            TargetEdit::SetFieldType {
+            DefinitionEdit::SetFieldType {
                 entry: entry.clone(),
                 field: key.clone(),
                 value_type: kind,
@@ -1274,7 +1286,7 @@ fn option_add_uses_free_small_numbers_even_with_large_existing_values() {
         definition(
             &mut app,
             id,
-            TargetEdit::SetFieldControl {
+            DefinitionEdit::SetFieldControl {
                 entry: entry.clone(),
                 field: key.clone(),
                 control: qtable_engine::model::Control::Enum,
@@ -1294,7 +1306,7 @@ fn option_add_uses_free_small_numbers_even_with_large_existing_values() {
         definition(
             &mut app,
             id,
-            TargetEdit::SetFieldOptions {
+            DefinitionEdit::SetFieldOptions {
                 entry,
                 field: key,
                 options,
@@ -1323,7 +1335,7 @@ fn cells_are_118_wide_with_the_bang_at_the_top_right_and_110_px_controls() {
     definition(
         &mut app,
         id,
-        TargetEdit::AddField {
+        DefinitionEdit::AddField {
             entry,
             value_type: FieldType::Float,
         },
@@ -1377,7 +1389,7 @@ fn headings_sit_over_each_section_and_enum_labels_over_their_dropdowns() {
             definition(
                 &mut app,
                 id,
-                TargetEdit::AddField {
+                DefinitionEdit::AddField {
                     entry: entry.clone(),
                     value_type: FieldType::String,
                 },
@@ -1387,7 +1399,7 @@ fn headings_sit_over_each_section_and_enum_labels_over_their_dropdowns() {
         definition(
             &mut app,
             id,
-            TargetEdit::SetFieldControl {
+            DefinitionEdit::SetFieldControl {
                 entry,
                 field,
                 control: qtable_engine::model::Control::Enum,
@@ -1437,7 +1449,7 @@ fn number_text_and_enum_share_one_labelled_row_with_the_label_above() {
         definition(
             &mut app,
             id,
-            TargetEdit::AddField {
+            DefinitionEdit::AddField {
                 entry: entry.clone(),
                 value_type: FieldType::String,
             },
@@ -1448,7 +1460,7 @@ fn number_text_and_enum_share_one_labelled_row_with_the_label_above() {
         definition(
             &mut app,
             id,
-            TargetEdit::SetFieldControl {
+            DefinitionEdit::SetFieldControl {
                 entry: entry.clone(),
                 field: key.clone(),
                 control,
@@ -1586,13 +1598,16 @@ fn expanding_puts_the_entry_editor_left_of_the_face_and_folding_removes_both_edi
     let device = |app: &App| app.project().device(id).unwrap().1.clone();
     assert!(device(&app).expanded);
     assert_eq!(
-        super::super::face::width(&device(&app)),
+        super::super::face::width(&device(&app), &app.project().definitions),
         face + 1.0 + EDITOR_WIDTH
     );
     let expanded_bang = first_title(&app, id).0;
     act(&mut app, Action::Fold(id));
     assert!(!device(&app).expanded);
-    assert_eq!(super::super::face::width(&device(&app)), face);
+    assert_eq!(
+        super::super::face::width(&device(&app), &app.project().definitions),
+        face
+    );
     // Folding shifts the same face left by the entry editor and its divider.
     let collapsed_bang = first_title(&app, id).0;
     assert_eq!(collapsed_bang.x, expanded_bang.x - ENTRY_WIDTH - 1.0);
@@ -1626,7 +1641,7 @@ fn the_editor_deletes_the_selected_entry_and_an_empty_target_offers_both_adds() 
     assert_eq!(target_keys(&app, id).len(), 2);
     act(&mut app, Action::Remove(id));
     assert_eq!(target_keys(&app, id).len(), 1);
-    assert!(target(&app, id).unwrap().1.parameters.is_empty());
+    assert!(target(&app, id).unwrap().1.parameters().is_empty());
 }
 
 /// A parameter with two more Float fields, the editor's tab on the last.
@@ -1638,7 +1653,7 @@ fn three_fields() -> (App, DeviceId, EntryKey) {
         definition(
             &mut app,
             id,
-            TargetEdit::AddField {
+            DefinitionEdit::AddField {
                 entry: entry.clone(),
                 value_type: FieldType::Float,
             },
@@ -1678,7 +1693,7 @@ fn the_selected_tab_reorders_and_deletes_its_field() {
     definition(
         &mut app,
         id,
-        TargetEdit::MoveField {
+        DefinitionEdit::MoveField {
             entry: entry.clone(),
             field: keys[1].clone(),
             to: 0,
@@ -1690,7 +1705,7 @@ fn the_selected_tab_reorders_and_deletes_its_field() {
     definition(
         &mut app,
         id,
-        TargetEdit::RemoveField {
+        DefinitionEdit::RemoveField {
             entry: entry.clone(),
             field: keys[1].clone(),
         },
@@ -1700,7 +1715,7 @@ fn the_selected_tab_reorders_and_deletes_its_field() {
     definition(
         &mut app,
         id,
-        TargetEdit::RemoveField {
+        DefinitionEdit::RemoveField {
             entry,
             field: keys[2].clone(),
         },
@@ -1751,7 +1766,7 @@ fn the_editor_renders_one_field_block_and_one_tab_per_field() {
     assert!(!ids.contains(&name(0)) && !ids.contains(&name(1)));
 }
 
-fn entry_of<'a>(target: &'a TargetDevice, key: &EntryKey) -> Entry<'a> {
+fn entry_of<'a>(target: TargetView<'a>, key: &EntryKey) -> Entry<'a> {
     entry(target, key).unwrap()
 }
 
@@ -1820,7 +1835,7 @@ fn number_boxes_and_editor_numbers_use_compact_device_widths() {
     definition(
         &mut app,
         id,
-        TargetEdit::SetFieldControl {
+        DefinitionEdit::SetFieldControl {
             entry,
             field: key,
             control: qtable_engine::model::Control::NumberBox,
@@ -1934,7 +1949,7 @@ fn the_inspector_groups_control_under_type_range_over_min_and_max_and_threshold_
             definition(
                 &mut app,
                 id,
-                TargetEdit::AddField {
+                DefinitionEdit::AddField {
                     entry,
                     value_type: qtable_engine::model::FieldType::Float,
                 },
@@ -2020,7 +2035,7 @@ fn the_add_argument_button_follows_the_last_tab() {
     definition(
         &mut app,
         id,
-        TargetEdit::AddField {
+        DefinitionEdit::AddField {
             entry,
             value_type: qtable_engine::model::FieldType::Float,
         },
@@ -2071,7 +2086,7 @@ fn an_enum_argument_hides_range_and_min_max_and_other_numbers_keep_them() {
     definition(
         &mut app,
         id,
-        TargetEdit::SetFieldControl {
+        DefinitionEdit::SetFieldControl {
             entry,
             field: key,
             control: qtable_engine::model::Control::Enum,
@@ -2124,7 +2139,7 @@ fn the_send_group_shows_for_a_continuous_parameter_argument_only() {
         definition(
             &mut app,
             id,
-            TargetEdit::SetFieldControl {
+            DefinitionEdit::SetFieldControl {
                 entry: entry.clone(),
                 field: key.clone(),
                 control,
@@ -2136,7 +2151,7 @@ fn the_send_group_shows_for_a_continuous_parameter_argument_only() {
         definition(
             &mut app,
             id,
-            TargetEdit::SetFieldType {
+            DefinitionEdit::SetFieldType {
                 entry: entry.clone(),
                 field: key.clone(),
                 value_type,
@@ -2185,7 +2200,7 @@ fn range_controls_show_only_for_a_kind_that_has_a_range() {
             definition(
                 &mut app,
                 id,
-                TargetEdit::AddField {
+                DefinitionEdit::AddField {
                     entry: entry.clone(),
                     value_type: FieldType::Float,
                 },
@@ -2196,7 +2211,7 @@ fn range_controls_show_only_for_a_kind_that_has_a_range() {
             definition(
                 app,
                 id,
-                TargetEdit::SetFieldControl {
+                DefinitionEdit::SetFieldControl {
                     entry: entry.clone(),
                     field: key.clone(),
                     control,
@@ -2211,7 +2226,7 @@ fn range_controls_show_only_for_a_kind_that_has_a_range() {
             definition(
                 &mut app,
                 id,
-                TargetEdit::SetFieldRange {
+                DefinitionEdit::SetFieldRange {
                     entry: entry.clone(),
                     field: key.clone(),
                     range: Some([0.0, 1.0]),
@@ -2238,7 +2253,7 @@ fn range_controls_show_only_for_a_kind_that_has_a_range() {
             definition(
                 &mut app,
                 id,
-                TargetEdit::SetFieldType {
+                DefinitionEdit::SetFieldType {
                     entry: entry.clone(),
                     field: key.clone(),
                     value_type,
@@ -2265,7 +2280,7 @@ fn a_range_switched_off_keeps_its_min_and_max_in_place_dimmed() {
     definition(
         &mut app,
         id,
-        TargetEdit::AddField {
+        DefinitionEdit::AddField {
             entry,
             value_type: FieldType::Float,
         },
@@ -2283,7 +2298,7 @@ fn a_string_enum_option_shows_no_value_field_but_a_numeric_one_does() {
     definition(
         &mut app,
         id,
-        TargetEdit::AddField {
+        DefinitionEdit::AddField {
             entry: entry.clone(),
             value_type: FieldType::Float,
         },
@@ -2292,7 +2307,7 @@ fn a_string_enum_option_shows_no_value_field_but_a_numeric_one_does() {
     definition(
         &mut app,
         id,
-        TargetEdit::SetFieldRange {
+        DefinitionEdit::SetFieldRange {
             entry: entry.clone(),
             field: key.clone(),
             range: Some([0.0, 1.0]),
@@ -2301,7 +2316,7 @@ fn a_string_enum_option_shows_no_value_field_but_a_numeric_one_does() {
     definition(
         &mut app,
         id,
-        TargetEdit::SetFieldControl {
+        DefinitionEdit::SetFieldControl {
             entry: entry.clone(),
             field: key.clone(),
             control: Control::Enum,
@@ -2311,7 +2326,7 @@ fn a_string_enum_option_shows_no_value_field_but_a_numeric_one_does() {
     definition(
         &mut app,
         id,
-        TargetEdit::SetFieldType {
+        DefinitionEdit::SetFieldType {
             entry,
             field: key,
             value_type: FieldType::String,
@@ -2331,7 +2346,7 @@ fn event_and_two_argument_parameter() -> (App, DeviceId) {
     definition(
         &mut app,
         id,
-        TargetEdit::AddField {
+        DefinitionEdit::AddField {
             entry: parameter,
             value_type: FieldType::Float,
         },
@@ -2346,10 +2361,7 @@ fn a_face_edit_while_expanded_selects_its_entry_and_argument_and_still_applies()
     let event = selected(&app, id).unwrap();
     let field = face_field(&app, id, true, 0, 1);
     act(&mut app, Action::Value(field.clone(), 0.5, true));
-    assert_eq!(
-        target(&app, id).unwrap().1.parameters[0].fields[1].value,
-        Some(0.5)
-    );
+    assert_eq!(held(&app, id, 0, 1), Some(0.5));
     assert_eq!(selected(&app, id), Some(field.entry.clone()));
     assert_ne!(selected(&app, id), Some(event));
     assert_eq!(edited_field(&app, id), Some((field.entry, field.field)));
@@ -2394,10 +2406,7 @@ fn a_face_edit_while_collapsed_selects_no_entry() {
     app.device_chain.field.clear();
     let field = face_field(&app, id, true, 0, 1);
     act(&mut app, Action::Value(field.clone(), 0.5, true));
-    assert_eq!(
-        target(&app, id).unwrap().1.parameters[0].fields[1].value,
-        Some(0.5)
-    );
+    assert_eq!(held(&app, id, 0, 1), Some(0.5));
     assert_eq!(selected(&app, id), None);
     assert!(app.device_chain.field.is_empty());
     let control = crate::drafts::ControlId::field(
@@ -2419,11 +2428,11 @@ fn the_face_declares_its_parameter_arguments_and_event_bangs() {
     let (mut app, id) = app();
     act(&mut app, Action::Add(id, true));
     act(&mut app, Action::Add(id, false));
-    let (track, device) = app.project().device(id).unwrap();
-    let target = device.target().unwrap();
-    let parameter = target.parameters[0].key.clone();
-    let event = target.events[0].key.clone();
-    let field = target.parameters[0].fields[0].key.clone();
+    let (track, _) = app.project().device(id).unwrap();
+    let (_, target) = target(&app, id).unwrap();
+    let parameter = target.parameters()[0].key.clone();
+    let event = target.events()[0].key.clone();
+    let field = target.parameters()[0].fields[0].key.clone();
     let track = track.id;
     let mut element = super::super::face::view(
         &app,
@@ -2456,4 +2465,47 @@ fn the_face_declares_its_parameter_arguments_and_event_bangs() {
             "{control:?}"
         );
     }
+}
+
+/// A Text argument whose Target holds no value shows its default, as the engine sends it.
+#[test]
+fn a_text_argument_with_no_held_value_shows_its_default() {
+    use qtable_engine::model::{
+        Control, DefinitionData, DefinitionId, Definitions, Device, DeviceKind, EventDef, FieldKey,
+        FieldType, Project, TargetDevice, Track, TrackId,
+    };
+    let mut field = FieldDef::new(FieldKey("f1".into()), FieldType::String, false);
+    field.control = Control::Text;
+    field.default = OscArgument::String("intro".into());
+    let mut definition = DefinitionData::new(DefinitionId(0), "Target");
+    definition.events.push(EventDef {
+        key: EntryKey("cue".into()),
+        name: "Cue".into(),
+        path: OscAddress::Relative("/cue".into()),
+        fields: vec![field.clone()],
+        description: String::new(),
+        source: None,
+        trigger_encoding: Default::default(),
+    });
+    let mut definitions = Definitions::default();
+    let instance = TargetDevice::new(definitions.add(definition));
+    let mut track = Track::new(TrackId(1), "Track", 0);
+    track
+        .devices
+        .push(Device::new(DeviceId(1), DeviceKind::Target(instance)));
+    let project = Project {
+        tracks: vec![track],
+        definitions,
+        ..Project::default()
+    };
+    let app = App::new(Engine::new(project).unwrap(), "120".into(), None);
+    let (_, view) = target(&app, DeviceId(1)).unwrap();
+    assert!(view.current(&EntryKey("cue".into()), &field.key).is_none());
+    let key = super::collapsed::FaceField {
+        device: DeviceId(1),
+        entry: EntryKey("cue".into()),
+        field: field.key.clone(),
+        parameter: false,
+    };
+    assert_eq!(super::collapsed::stored_text(&app, &key, &field), "intro");
 }

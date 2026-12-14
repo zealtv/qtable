@@ -5,15 +5,18 @@ use crate::app::App;
 use crate::drafts::{DefinitionField, DraftKey, TargetField};
 use crate::focus::Focus;
 use iced::Task;
-use qtable_engine::edit::{EditReport, ProjectEdit, TargetEdit};
+use qtable_engine::edit::{DefinitionEdit, EditReport, ProjectEdit, TargetEdit};
 use qtable_engine::engine::Command;
 use qtable_engine::model::{
-    DeviceId, EntryKey, FieldDef, FieldType, OscAddress, OscArgument, ParameterDef, TargetDevice,
-    Track,
+    DeviceId, EntryKey, FieldDef, FieldType, OscAddress, OscArgument, ParameterDef, TargetView,
+    Track, VariableKey, VariableValues,
 };
 
 pub(super) mod collapsed;
 mod definitions;
+mod groups;
+pub(super) mod reorder;
+pub(crate) mod shared;
 pub(crate) use collapsed::{FaceField, check_exact, keyboard, reset_face};
 pub(super) use collapsed::{column_count, width};
 mod view;
@@ -29,7 +32,20 @@ pub(crate) enum Action {
     /// A double click on a Number box: the argument's default, as one edit.
     Reset(FaceField),
     Fire(DeviceId, EntryKey),
+    /// Select an entry without arming a drag (the capture harness and tests; the face uses `Grab`).
+    #[cfg(any(test, feature = "dev-hooks"))]
     Select(DeviceId, EntryKey),
+    /// A press on a title strip while expanded: selects the entry and arms a reorder drag.
+    Grab(DeviceId, EntryKey),
+    /// A press on a PATH cell's title while expanded: selects the path variable.
+    SelectVariable(DeviceId, VariableKey),
+    /// + Var: declare a path variable and place it at the end of the Target Path.
+    AddVariable(DeviceId),
+    /// Where the dragged entry would land now (`reorder`).
+    ReorderOver(Option<reorder::Landing>),
+    /// The release: the move, as one edit, if the drag lands anywhere.
+    ReorderDrop,
+    ReorderCancel,
     /// Choose the field tab the editor shows for the selected entry.
     SelectField(DeviceId, qtable_engine::model::FieldKey),
     /// Delete the device's selected entry.
@@ -39,7 +55,13 @@ pub(crate) enum Action {
     Draft(DraftKey, String),
     Submit(DraftKey),
     ToggleAbsolute(DeviceId),
-    Definition(DeviceId, TargetEdit),
+    Definition(DeviceId, DefinitionEdit),
+    /// Make Unique: a definition of its own for this Target.
+    MakeUnique(DeviceId),
+    /// Use Definition…: opens the list of definitions.
+    ChooseDefinition(DeviceId),
+    /// A choice from that list.
+    UseDefinition(DeviceId, qtable_engine::model::DefinitionId),
 }
 
 /// An entry of a Target, found by key.
@@ -49,20 +71,43 @@ pub(super) enum Entry<'a> {
     Parameter(&'a ParameterDef),
 }
 
-pub(super) fn target(app: &App, id: DeviceId) -> Option<(&Track, &TargetDevice)> {
+pub(super) fn target(app: &App, id: DeviceId) -> Option<(&Track, TargetView<'_>)> {
     let (track, device) = app.project().device(id)?;
-    Some((track, device.target()?))
+    Some((track, device.target_view(&app.project().definitions)?))
 }
 
-pub(super) fn entry<'a>(target: &'a TargetDevice, key: &EntryKey) -> Option<Entry<'a>> {
+/// A test's read of the current value the Target holds for argument `field` of parameter
+/// `parameter`, by index: None while it holds none.
+#[cfg(test)]
+pub(super) fn held(app: &App, id: DeviceId, parameter: usize, field: usize) -> Option<f64> {
+    let (_, t) = target(app, id)?;
+    let entry = &t.parameters()[parameter];
+    t.current(&entry.key, &entry.fields[field].key)
+        .and_then(qtable_engine::model::CurrentValue::number)
+}
+
+/// A test's read of the argument parameter `parameter`'s argument `field` sends, by index.
+#[cfg(test)]
+pub(super) fn held_argument(
+    app: &App,
+    id: DeviceId,
+    parameter: usize,
+    field: usize,
+) -> qtable_engine::model::OscArgument {
+    let (_, t) = target(app, id).unwrap();
+    let entry = &t.parameters()[parameter];
+    t.current_argument(&entry.key, &entry.fields[field])
+}
+
+pub(super) fn entry<'a>(target: TargetView<'a>, key: &EntryKey) -> Option<Entry<'a>> {
     target
-        .events
+        .events()
         .iter()
         .find(|e| &e.key == key)
         .map(Entry::Event)
         .or_else(|| {
             target
-                .parameters
+                .parameters()
                 .iter()
                 .find(|p| &p.key == key)
                 .map(Entry::Parameter)
@@ -73,6 +118,39 @@ pub(super) fn entry<'a>(target: &'a TargetDevice, key: &EntryKey) -> Option<Entr
 pub(super) fn selected(app: &App, id: DeviceId) -> Option<EntryKey> {
     let key = app.device_chain.entry.get(&id)?;
     entry(target(app, id)?.1, key).map(|_| key.clone())
+}
+
+/// The selected path variable of a device, if the model still has it.
+pub(super) fn selected_variable(app: &App, id: DeviceId) -> Option<VariableKey> {
+    let key = app.device_chain.variable.get(&id)?;
+    target(app, id)?.1.variable(key).map(|_| key.clone())
+}
+
+/// Selects the path variable, and its device as the only selected one.
+pub(super) fn select_variable(app: &mut App, id: DeviceId, key: VariableKey) {
+    set_variable(app, id, key);
+    app.control_focus.clear();
+}
+
+/// `select_variable` without disturbing the face control handling this interaction: the PATH
+/// control's press selects its variable, as an argument's press selects its entry.
+pub(super) fn set_variable(app: &mut App, id: DeviceId, key: VariableKey) {
+    let Some((track, _)) = target(app, id) else {
+        return;
+    };
+    let track = track.id;
+    if app.device_chain.variable.get(&id) != Some(&key) {
+        forget_fields(app, id);
+    }
+    if app.device_chain.entry.remove(&id).is_some() {
+        app.device_chain.field.remove(&id);
+        forget_fields(app, id);
+    }
+    app.device_chain.variable.insert(id, key);
+    app.device_chain.track = Some(track);
+    app.selection.devices = vec![id];
+    app.selection.device_anchor = Some(id);
+    app.focus = Focus::Detail;
 }
 
 /// The fields of an entry.
@@ -101,20 +179,38 @@ pub(super) fn edited_field(
 }
 
 fn run(app: &mut App, edit: ProjectEdit) -> Option<EditReport> {
-    crate::edit_actions::run_edit_report(app, Command::Edit(edit), None)
+    crate::edit_actions::run_edit_beside_definition(app, Command::Edit(edit), None)
+}
+
+/// `run` for a change to the definition Target `device` uses.
+#[cfg(test)]
+fn run_definition(app: &mut App, device: DeviceId, edit: DefinitionEdit) -> Option<EditReport> {
+    let edit = define(app, device, edit)?;
+    run(app, edit)
 }
 
 fn edit(device: DeviceId, edit: TargetEdit) -> ProjectEdit {
     ProjectEdit::EditTarget { device, edit }
 }
 
+/// A change to the definition Target `device` uses, which every Target that shares it sees.
+/// None when the device isn't a Target.
+fn define(app: &App, device: DeviceId, edit: DefinitionEdit) -> Option<ProjectEdit> {
+    ProjectEdit::edit_definition_of(app.project(), device, edit)
+}
+
+/// The fields above the entry editor, which an entry selection doesn't touch.
+fn is_header(field: TargetField) -> bool {
+    matches!(field, TargetField::Path | TargetField::DefinitionName)
+}
+
 fn forget_fields(app: &mut App, id: DeviceId) {
-    app.drafts.values.retain(
-        |key, _| !matches!(key, DraftKey::Target(d, f) if *d == id && *f != TargetField::Path),
-    );
-    app.drafts.errors.retain(
-        |key, _| !matches!(key, DraftKey::Target(d, f) if *d == id && *f != TargetField::Path),
-    );
+    app.drafts
+        .values
+        .retain(|key, _| !matches!(key, DraftKey::Target(d, f) if *d == id && !is_header(*f)));
+    app.drafts
+        .errors
+        .retain(|key, _| !matches!(key, DraftKey::Target(d, f) if *d == id && !is_header(*f)));
 }
 
 /// Selects the entry, and its device as the only selected one.
@@ -132,6 +228,9 @@ fn set_entry(app: &mut App, id: DeviceId, key: EntryKey) {
     if app.device_chain.entry.get(&id) != Some(&key) {
         forget_fields(app, id);
         app.device_chain.field.remove(&id);
+    }
+    if app.device_chain.variable.remove(&id).is_some() {
+        forget_fields(app, id);
     }
     app.device_chain.entry.insert(id, key);
     app.device_chain.track = Some(track);
@@ -180,12 +279,12 @@ pub(crate) fn select_face_control(
     };
     let found = if parameter {
         target
-            .parameters
+            .parameters()
             .get(index)
             .map(|p| (p.key.clone(), p.fields.get(position)))
     } else {
         target
-            .events
+            .events()
             .get(index)
             .map(|e| (e.key.clone(), e.fields.get(position)))
     };
@@ -201,11 +300,15 @@ pub(super) fn clear_entry(app: &mut App, id: DeviceId) {
         app.device_chain.field.remove(&id);
         forget_fields(app, id);
     }
+    if app.device_chain.variable.remove(&id).is_some() {
+        forget_fields(app, id);
+    }
 }
 
 /// Drops selections the model no longer has, after every update.
 pub(super) fn reconcile(app: &mut App) {
     collapsed::reconcile(app);
+    reorder::reconcile(app);
     let ids: Vec<_> = app.device_chain.entry.keys().copied().collect();
     for id in ids {
         if selected(app, id).is_none() {
@@ -214,15 +317,73 @@ pub(super) fn reconcile(app: &mut App) {
             forget_fields(app, id);
         }
     }
+    let ids: Vec<_> = app.device_chain.variable.keys().copied().collect();
+    for id in ids {
+        if selected_variable(app, id).is_none() {
+            app.device_chain.variable.remove(&id);
+            forget_fields(app, id);
+        }
+    }
 }
 
-fn free_path(target: &TargetDevice, base: &str) -> String {
+/// The + Var button: a variable named `var` (or `var2`, `var3`… while that name is taken) with values
+/// `0..3`, appended to the Target Path as `/{var}`, and selected; one edit, one undo step
+/// (decided 2026-12-09), so the path shows the syntax and the variable works at once.
+fn add_variable(app: &mut App, id: DeviceId) {
+    let Some((_, view)) = target(app, id) else {
+        return;
+    };
+    let before: Vec<_> = view.variables().iter().map(|v| v.key.clone()).collect();
+    let taken = |name: &str| view.variables().iter().any(|v| v.name == name);
+    let name = std::iter::once("var".to_owned())
+        .chain((2..).map(|n| format!("var{n}")))
+        .find(|name| !taken(name))
+        .expect("a free name");
+    let added = TargetEdit::AddVariable {
+        name,
+        values: VariableValues::range(0, 3),
+    };
+    if run(app, edit(id, added)).is_none() {
+        return;
+    }
+    let key = target(app, id).and_then(|(_, t)| {
+        t.variables()
+            .iter()
+            .find(|v| !before.contains(&v.key))
+            .map(|v| v.key.clone())
+    });
+    if let Some(key) = key {
+        select_variable(app, id, key);
+    }
+}
+
+/// Delete on a selected path variable: the variable and its braces go, and hits that pinned it
+/// follow again; the status bar says how many.
+fn remove_variable(app: &mut App, id: DeviceId, key: VariableKey) -> bool {
+    let Some(name) = target(app, id).and_then(|(_, t)| t.variable(&key).map(|v| v.name.clone()))
+    else {
+        return false;
+    };
+    if let Some(report) = run(app, edit(id, TargetEdit::RemoveVariable(key))) {
+        let hits = report.unpinned_hits;
+        let notice = match hits {
+            0 => format!("Deleted path variable {name}"),
+            1 => format!("Deleted path variable {name}; 1 hit that pinned it follows again"),
+            n => format!("Deleted path variable {name}; {n} hits that pinned it follow again"),
+        };
+        app.status.show(notice, crate::status::Severity::Notice);
+        super::reconcile(app);
+    }
+    true
+}
+
+fn free_path(target: TargetView<'_>, base: &str) -> String {
     let used = |text: &str| {
         target
-            .events
+            .events()
             .iter()
             .map(|e| &e.path)
-            .chain(target.parameters.iter().map(|p| &p.path))
+            .chain(target.parameters().iter().map(|p| &p.path))
             .any(|path| path.text() == text)
     };
     let mut path = base.to_owned();
@@ -239,27 +400,27 @@ fn add(app: &mut App, id: DeviceId, parameter: bool) {
         return;
     };
     let before: Vec<_> = target
-        .events
+        .events()
         .iter()
         .map(|e| e.key.clone())
-        .chain(target.parameters.iter().map(|p| p.key.clone()))
+        .chain(target.parameters().iter().map(|p| p.key.clone()))
         .collect();
     let path = OscAddress::Relative(free_path(
         target,
         if parameter { "/param" } else { "/event" },
     ));
     let kind = if parameter {
-        TargetEdit::AddParameter {
+        DefinitionEdit::AddParameter {
             path,
             name: String::new(),
         }
     } else {
-        TargetEdit::AddEvent {
+        DefinitionEdit::AddEvent {
             path,
             name: String::new(),
         }
     };
-    if run(app, edit(id, kind)).is_none() {
+    if define(app, id, kind).and_then(|e| run(app, e)).is_none() {
         return;
     }
     let added = target_keys(app, id)
@@ -274,10 +435,10 @@ fn add(app: &mut App, id: DeviceId, parameter: bool) {
 pub(super) fn target_keys(app: &App, id: DeviceId) -> Vec<EntryKey> {
     target(app, id)
         .map(|(_, t)| {
-            t.events
+            t.events()
                 .iter()
                 .map(|e| e.key.clone())
-                .chain(t.parameters.iter().map(|p| p.key.clone()))
+                .chain(t.parameters().iter().map(|p| p.key.clone()))
                 .collect()
         })
         .unwrap_or_default()
@@ -286,6 +447,12 @@ pub(super) fn target_keys(app: &App, id: DeviceId) -> Vec<EntryKey> {
 /// Delete on a selected entry; `false` when the selection holds none, so Delete falls
 /// through to the device.
 pub(super) fn remove_selected(app: &mut App) -> bool {
+    if let [id] = app.selection.devices[..]
+        && app.project().device(id).is_some_and(|(_, d)| d.expanded)
+        && let Some(key) = selected_variable(app, id)
+    {
+        return remove_variable(app, id, key);
+    }
     let Some((id, key)) = selected_of_device(app) else {
         return false;
     };
@@ -301,7 +468,9 @@ fn remove_entry(app: &mut App, id: DeviceId, key: EntryKey) -> bool {
         Some(Entry::Parameter(p)) => p.display_name().to_owned(),
         None => return false,
     };
-    if let Some(report) = run(app, edit(id, TargetEdit::RemoveEntries { keys: vec![key] })) {
+    if let Some(report) =
+        define(app, id, DefinitionEdit::RemoveEntries { keys: vec![key] }).and_then(|e| run(app, e))
+    {
         app.drafts.clear_inspector();
         crate::edit_actions::notify_removal(app, &report, &name);
         super::reconcile(app);
@@ -406,7 +575,12 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<crate::messages::Mes
         }
         Action::Reset(field) => collapsed::reset(app, field),
         Action::Fire(id, key) => collapsed::fire(app, id, key),
+        #[cfg(any(test, feature = "dev-hooks"))]
         Action::Select(id, key) => select_entry(app, id, key),
+        Action::Grab(id, key) => reorder::grab(app, id, key),
+        Action::ReorderOver(landing) => reorder::over(app, landing),
+        Action::ReorderDrop => reorder::drop(app),
+        Action::ReorderCancel => reorder::cancel(app),
         Action::SelectField(id, field) => {
             if app.device_chain.field.get(&id) != Some(&field) {
                 forget_fields(app, id);
@@ -415,16 +589,23 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<crate::messages::Mes
             app.control_focus.clear();
         }
         Action::Remove(id) => {
-            if let Some(key) = selected(app, id) {
+            if let Some(key) = selected_variable(app, id) {
+                remove_variable(app, id, key);
+            } else if let Some(key) = selected(app, id) {
                 remove_entry(app, id, key);
             }
         }
         Action::Add(id, parameter) => add(app, id, parameter),
+        Action::AddVariable(id) => add_variable(app, id),
+        Action::SelectVariable(id, key) => select_variable(app, id, key),
         Action::Draft(key, value) => {
             app.drafts.values.insert(key, value);
             app.drafts.errors.remove(&key);
         }
         Action::Submit(key) => submit(app, key),
+        Action::MakeUnique(id) => shared::make_unique(app, id),
+        Action::ChooseDefinition(id) => shared::choose_definition(app, id),
+        Action::UseDefinition(id, definition) => shared::use_definition(app, id, definition),
         action => structure(app, action),
     }
     Task::none()
@@ -447,21 +628,21 @@ fn structure(app: &mut App, action: Action) {
                 OscAddress::Relative(text) => OscAddress::Absolute(text),
                 OscAddress::Absolute(text) => OscAddress::Relative(text),
             };
-            (id, TargetEdit::SetEntryPath { key, path })
+            (id, DefinitionEdit::SetEntryPath { key, path })
         }
         Action::Definition(id, edit) => (id, edit),
         _ => return,
     };
     // The tab follows the edit: a new field opens, a removed one hands over to its neighbour.
     let after = match &edit {
-        TargetEdit::AddField { .. } => Some(None),
-        TargetEdit::RemoveField { entry: key, field } => target(app, id)
+        DefinitionEdit::AddField { .. } => Some(None),
+        DefinitionEdit::RemoveField { entry: key, field } => target(app, id)
             .and_then(|(_, t)| self::entry(t, key))
             .and_then(|found| entry_fields(&found).iter().position(|f| &f.key == field))
             .map(Some),
         _ => None,
     };
-    if run(app, self::edit(id, edit)).is_some() {
+    if define(app, id, edit).and_then(|e| run(app, e)).is_some() {
         if let (Some(after), Some(key)) = (after, selected(app, id)) {
             let fields = target(app, id)
                 .and_then(|(_, t)| self::entry(t, &key))
@@ -489,10 +670,16 @@ pub(crate) fn submit(app: &mut App, key: DraftKey) {
     let Some(text) = app.drafts.values.get(&key).cloned() else {
         return;
     };
+    if let TargetField::VariableName | TargetField::VariableValues = field {
+        submit_variable(app, key, id, field, &text);
+        return;
+    }
     let entry_key = selected(app, id);
     let Some((_, target)) = target(app, id) else {
         return;
     };
+    let definition = target.instance.definition;
+    let define = |edit| ProjectEdit::EditDefinition { definition, edit };
     let path_of = |key: &EntryKey| match entry(target, key) {
         Some(Entry::Event(e)) => Some(e.path.clone()),
         Some(Entry::Parameter(p)) => Some(p.path.clone()),
@@ -500,25 +687,20 @@ pub(crate) fn submit(app: &mut App, key: DraftKey) {
     };
     let built: Result<Option<ProjectEdit>, String> = match (field, &entry_key) {
         (TargetField::Path, _) => Ok(Some(edit(id, TargetEdit::SetPath(text)))),
-        (TargetField::Name, Some(key)) => Ok(Some(edit(
-            id,
-            TargetEdit::SetName {
-                key: key.clone(),
-                name: text,
-            },
-        ))),
+        (TargetField::DefinitionName, _) => Ok(Some(define(DefinitionEdit::Rename(text)))),
+        (TargetField::Name, Some(key)) => Ok(Some(define(DefinitionEdit::SetName {
+            key: key.clone(),
+            name: text,
+        }))),
         (TargetField::EntryPath, Some(key)) => Ok(path_of(key).map(|old| {
             let path = match old {
                 OscAddress::Relative(_) => OscAddress::Relative(text),
                 OscAddress::Absolute(_) => OscAddress::Absolute(text),
             };
-            edit(
-                id,
-                TargetEdit::SetEntryPath {
-                    key: key.clone(),
-                    path,
-                },
-            )
+            define(DefinitionEdit::SetEntryPath {
+                key: key.clone(),
+                path,
+            })
         })),
         (TargetField::Definition(index, property), Some(key)) => {
             let fields = match entry(target, key) {
@@ -529,13 +711,13 @@ pub(crate) fn submit(app: &mut App, key: DraftKey) {
             let Some(field) = fields.get(index) else {
                 return;
             };
-            definition_edit(key, field, property, &text).map(|e| Some(edit(id, e)))
+            definition_edit(key, field, property, &text).map(|e| Some(define(e)))
         }
         _ => Ok(None),
     };
     match built {
         Ok(Some(edit)) => {
-            crate::edit_actions::run_edit_report(app, Command::Edit(edit), Some(key));
+            crate::edit_actions::run_edit_beside_definition(app, Command::Edit(edit), Some(key));
         }
         Ok(None) => app.drafts.forget(key),
         Err(error) => {
@@ -545,6 +727,53 @@ pub(crate) fn submit(app: &mut App, key: DraftKey) {
     }
 }
 
+/// Commits the selected variable's Name (a rename, which rewrites its braces in the Target
+/// Path) or Values (`0..48`, or names separated by commas) as one edit.
+fn submit_variable(app: &mut App, key: DraftKey, id: DeviceId, field: TargetField, text: &str) {
+    let Some(variable) = selected_variable(app, id) else {
+        app.drafts.forget(key);
+        return;
+    };
+    let built = match field {
+        TargetField::VariableName => Ok(TargetEdit::RenameVariable {
+            variable,
+            name: text.trim().to_owned(),
+        }),
+        _ => VariableValues::parse(text)
+            .map(|values| TargetEdit::SetVariableValues { variable, values })
+            .map_err(|e| e.0),
+    };
+    match built {
+        Ok(change) => {
+            let report = crate::edit_actions::run_edit_beside_definition(
+                app,
+                Command::Edit(edit(id, change)),
+                Some(key),
+            );
+            // A narrower set unpins the hits whose value it no longer holds.
+            match report.map_or(0, |r| r.unpinned_hits) {
+                0 => {}
+                1 => app.status.show(
+                    "1 hit pinned a value outside the new set and follows again",
+                    crate::status::Severity::Notice,
+                ),
+                n => app.status.show(
+                    format!("{n} hits pinned a value outside the new set and follow again"),
+                    crate::status::Severity::Notice,
+                ),
+            }
+        }
+        Err(error) => {
+            app.drafts.errors.insert(key, error.clone());
+            app.status.show_error(error);
+        }
+    }
+}
+
+#[cfg(test)]
+mod path_tests;
+#[cfg(test)]
+mod shared_tests;
 #[cfg(test)]
 mod tests;
 
@@ -576,11 +805,11 @@ fn definition_edit(
     field: &FieldDef,
     property: DefinitionField,
     text: &str,
-) -> Result<TargetEdit, String> {
+) -> Result<DefinitionEdit, String> {
     let entry = entry.clone();
     let key = field.key.clone();
     Ok(match property {
-        DefinitionField::Name => TargetEdit::SetFieldName {
+        DefinitionField::Name => DefinitionEdit::SetFieldName {
             entry,
             field: key,
             name: text.into(),
@@ -588,18 +817,18 @@ fn definition_edit(
         DefinitionField::Min | DefinitionField::Max => {
             let mut range = field.range.unwrap_or([0.0, 1.0]);
             range[usize::from(property == DefinitionField::Max)] = number(text)?;
-            TargetEdit::SetFieldRange {
+            DefinitionEdit::SetFieldRange {
                 entry,
                 field: key,
                 range: Some(range),
             }
         }
-        DefinitionField::Default => TargetEdit::SetFieldDefault {
+        DefinitionField::Default => DefinitionEdit::SetFieldDefault {
             entry,
             field: key,
             default: argument(field.value_type, text)?,
         },
-        DefinitionField::Threshold => TargetEdit::SetFieldThreshold {
+        DefinitionField::Threshold => DefinitionEdit::SetFieldThreshold {
             entry,
             field: key,
             threshold: number(text)?,
@@ -615,7 +844,7 @@ fn definition_edit(
             } else {
                 option.value = argument(field.value_type, text)?;
             }
-            TargetEdit::SetFieldOptions {
+            DefinitionEdit::SetFieldOptions {
                 entry,
                 field: key,
                 options,

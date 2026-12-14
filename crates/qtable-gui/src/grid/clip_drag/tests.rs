@@ -12,6 +12,8 @@ fn project() -> Project {
                 id: SceneId(id),
                 name: String::new(),
                 follow_actions: Default::default(),
+                tempo: None,
+                time_signature: None,
             })
             .collect(),
         tracks: vec![
@@ -82,21 +84,19 @@ fn threshold_latches_and_release_uses_current_position() {
     let mut state = GridState::default();
     press(&grid, &mut state);
     let origin = at(0, 0);
-    state
-        .clip_drag
-        .as_mut()
-        .unwrap()
-        .move_to(Point::new(origin.x + 3.9, origin.y));
+    state.clip_drag.as_mut().unwrap().move_to(
+        Point::new(origin.x + 3.9, origin.y),
+        Point::new(origin.x + 3.9, origin.y),
+    );
     assert!(
         grid.clip_drop(state.clip_drag.as_ref().unwrap(), at(1, 1))
             .is_none()
     );
-    state
-        .clip_drag
-        .as_mut()
-        .unwrap()
-        .move_to(Point::new(origin.x + 4.0, origin.y));
-    state.clip_drag.as_mut().unwrap().move_to(origin);
+    state.clip_drag.as_mut().unwrap().move_to(
+        Point::new(origin.x + 4.0, origin.y),
+        Point::new(origin.x + 4.0, origin.y),
+    );
+    state.clip_drag.as_mut().unwrap().move_to(origin, origin);
     assert!(state.clip_drag.as_ref().unwrap().started);
     assert_eq!(
         release(&grid, &mut state, at(1, 1)),
@@ -114,7 +114,11 @@ fn threshold_latches_and_release_uses_current_position() {
     );
     assert!(state.clip_drag.is_none());
     press(&grid, &mut state);
-    state.clip_drag.as_mut().unwrap().move_to(at(1, 1));
+    state
+        .clip_drag
+        .as_mut()
+        .unwrap()
+        .move_to(at(1, 1), at(1, 1));
     assert_eq!(release(&grid, &mut state, Point::new(600.0, 40.0)), None);
     assert!(state.clip_drag.is_none());
 }
@@ -136,7 +140,7 @@ fn invalid_targets_and_replaced_source_cancel() {
         ClipId(1),
         at(0, 0),
     );
-    drag.move_to(at(1, 1));
+    drag.move_to(at(1, 1), at(1, 1));
     for pos in [
         at(1, 1),
         at(2, 1),

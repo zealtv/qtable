@@ -8,6 +8,8 @@ fn parameter(name: &str, fields: Vec<FieldDef>) -> ParameterDef {
         path: OscAddress::Relative("/level".into()),
         fields,
         send_mode: SendMode::Continuous,
+        description: String::new(),
+        source: None,
     }
 }
 fn float(key: &str, name: &str) -> FieldDef {

@@ -18,16 +18,8 @@ impl Project {
     /// and no stored output to check.
     pub fn parameter_has_address(&self, target: &ParameterRef) -> bool {
         self.track(target.track)
-            .and_then(|track| track.host(target.device))
+            .and_then(|track| track.host(&self.definitions, target.device))
             .is_some_and(|host| host.address_piece(&target.key).is_some())
-    }
-
-    /// Where the parameter sends now: its recipients while its source's valve is open.
-    pub fn sending_parameter_recipients(&self, target: &ParameterRef) -> Vec<&Track> {
-        if !self.source_sends(target.track) {
-            return Vec::new();
-        }
-        self.parameter_recipients(target)
     }
 
     /// The destination rule shared by parameter slots and exact envelope jumps. Device
@@ -51,11 +43,42 @@ impl Project {
     pub fn parameter_address(&self, target: &ParameterRef, output: TrackId) -> Option<String> {
         let piece = self
             .track(target.track)?
-            .host(target.device)?
+            .host(&self.definitions, target.device)?
             .address_piece(&target.key)?;
         self.resolve_event_address(target.track, output, &piece)
     }
-    pub fn parameter_delay_ms(&self, target: &ParameterRef, output: TrackId) -> f64 {
-        self.send_delay_ms(target.track, output)
+
+    /// Where every parameter of `source` sends now, with what the track and the receiver decide
+    /// for all of them: the address namespace and the delay. Empty while the source's valve is
+    /// shut. A parameter still needs to be enabled and have an address to use a route
+    /// (`parameter_recipients`); the rest is the same for each, so it is worked out once.
+    pub(crate) fn parameter_routes(&self, source: TrackId) -> Vec<ParameterRoute> {
+        if !self.source_sends(source) {
+            return Vec::new();
+        }
+        self.parameter_outputs(source)
+            .into_iter()
+            .filter_map(|output| {
+                Some(ParameterRoute {
+                    output: output.id,
+                    namespace: self.inherited_path(source, output.id, PathLevel::Under)?,
+                    delay_ms: self.send_delay_ms(source, output.id),
+                })
+            })
+            .collect()
+    }
+}
+
+/// One receiver a source's parameters send to.
+pub(crate) struct ParameterRoute {
+    pub output: TrackId,
+    namespace: String,
+    pub delay_ms: f64,
+}
+impl ParameterRoute {
+    /// The address a parameter's piece resolves to at this receiver, as
+    /// `Project::parameter_address` finds it.
+    pub fn address(&self, piece: &OscAddress) -> String {
+        resolve_address(&self.namespace, piece)
     }
 }

@@ -6,7 +6,8 @@ use crate::inspector::lane_view::chooser::entries::RowSpec;
 use crate::messages::Message as Root;
 use crate::overlay::Overlay;
 use qtable_engine::model::{
-    Axis, BeatTime, Breakpoint, DeviceId, FieldKey, Lane, ParameterKey, Project,
+    Axis, BeatTime, Breakpoint, DEVICE_ON, DEVICE_ON_FIELD, DeviceId, FieldKey, Lane, ParameterKey,
+    Project,
 };
 
 fn app_with(project: Project) -> App {
@@ -122,6 +123,7 @@ fn the_control_chooser_leads_with_only_adjusted_then_arguments_with_red_dots_and
         labels,
         [
             ("Only show adjusted envelopes", false),
+            ("Device On", false),
             ("Opacity", true),
             ("Steps", true),
             ("Strobe", true),
@@ -207,7 +209,8 @@ fn choosing_a_device_picks_its_first_lane_else_its_first_argument_and_never_adds
     assert_eq!(choice(&app).tab, EditorTab::Envelopes);
     assert_eq!(lanes(&app), before);
 
-    // No lane for Opacity or any other argument on the device: its first argument still shows.
+    // No lane for Opacity or any other argument on the device: its first argument, Device On,
+    // still shows.
     let mut project = mixed_project();
     project.tracks[0].slots[0]
         .clip
@@ -217,7 +220,10 @@ fn choosing_a_device_picks_its_first_lane_else_its_first_argument_and_never_adds
         .retain(|l| l.envelope().is_none());
     let mut app = app_with(project);
     send(&mut app, Inspect::ChooseDevice(TrackId(1), 0, bop()));
-    assert_eq!(choice(&app).one_lane(), Some(&argument("opacity", "value")));
+    assert_eq!(
+        choice(&app).one_lane(),
+        Some(&argument(DEVICE_ON, DEVICE_ON_FIELD))
+    );
 }
 
 #[test]
@@ -693,7 +699,7 @@ fn envelopes_opened_without_a_pick_shows_the_clips_first_envelope_and_adds_no_la
 }
 
 #[test]
-fn envelopes_without_any_envelope_shows_the_first_devices_first_control_else_nothing() {
+fn envelopes_without_any_envelope_shows_the_first_devices_first_control_device_on() {
     let mut project = mixed_project();
     project.tracks[0].slots[0]
         .clip
@@ -703,15 +709,28 @@ fn envelopes_without_any_envelope_shows_the_first_devices_first_control_else_not
         .retain(|l| l.envelope().is_none());
     let mut app = app_with(project.clone());
     tab(&mut app, EditorTab::Envelopes);
-    assert_eq!(choice(&app).one_lane(), Some(&argument("opacity", "value")));
+    assert_eq!(
+        choice(&app).one_lane(),
+        Some(&argument(DEVICE_ON, DEVICE_ON_FIELD))
+    );
     assert_eq!(app.clip_view.editor.envelope_for(key(&app)), None);
 
-    // A Target with no parameters has nothing to automate: nothing is shown.
-    let target = project.tracks[0].devices[0].target_mut().unwrap();
-    target.parameters.clear();
+    // A Target with no parameters of its own still has Device On to automate.
+    let id = project.tracks[0].devices[0].id;
+    project.definition_of_mut(id).unwrap().parameters.clear();
+    // Values held for the removed parameters go with them.
+    let definition = project.definition_of(id).unwrap().clone();
+    project.tracks[0].devices[0]
+        .target_mut()
+        .unwrap()
+        .values
+        .conform(&definition);
     let mut app = app_with(project);
     tab(&mut app, EditorTab::Envelopes);
-    assert_eq!(choice(&app).one_lane(), None);
+    assert_eq!(
+        choice(&app).one_lane(),
+        Some(&argument(DEVICE_ON, DEVICE_ON_FIELD))
+    );
 }
 
 #[test]

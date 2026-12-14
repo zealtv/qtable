@@ -34,7 +34,12 @@ fn timeline(app: &mut App, action: Action) {
 fn lane(app: &mut App, key: ClipKey, path: &str) -> EventRef {
     let edit = LaneEdit::AddPath(path.into());
     let path = OscAddress::Relative(path.into());
-    let find = |app: &App| app.project().track(key.track).unwrap().find_event(&path);
+    let find = |app: &App| {
+        app.project()
+            .track(key.track)
+            .unwrap()
+            .find_event(&app.project().definitions, &path)
+    };
     if let Some(found) = find(app) {
         return found;
     }
@@ -50,14 +55,21 @@ fn lane(app: &mut App, key: ClipKey, path: &str) -> EventRef {
 }
 fn add(app: &mut App, key: ClipKey, ticks: u64) {
     let x = lane(app, key, "/x");
-    timeline(app, Action::Add(key, BeatTime(ticks), x));
+    timeline(app, Action::Add(key, BeatTime(ticks), x.into()));
 }
 fn paths(app: &App, key: ClipKey) -> Vec<OscAddress> {
     let track = app.project().track(key.track).unwrap();
     let clip = track.slots[0].clip.as_ref().unwrap();
     clip.lane_refs()
         .iter()
-        .map(|r| track.event_def(r).unwrap().1.path.clone())
+        .map(|r| {
+            track
+                .event_def(&app.project().definitions, r)
+                .unwrap()
+                .1
+                .path
+                .clone()
+        })
         .collect()
 }
 
@@ -247,7 +259,7 @@ fn hits_select_their_lane_and_copy_the_nearest_earlier_hit_arguments() {
         Message::Argument(key.track, 0, 0, 0, "int".into(), "5".into()),
     );
     let y = lane(&mut app, key, "/y");
-    timeline(&mut app, Action::Add(key, BeatTime(0), y));
+    timeline(&mut app, Action::Add(key, BeatTime(0), y.into()));
     assert_eq!(
         app.clip_view
             .editor
@@ -289,7 +301,7 @@ fn readdressing_a_lane_moves_its_hits_and_removing_it_drops_them() {
     add(&mut app, key, 0);
     add(&mut app, key, 960);
     let y = lane(&mut app, key, "/y");
-    timeline(&mut app, Action::Add(key, BeatTime(0), y));
+    timeline(&mut app, Action::Add(key, BeatTime(0), y.into()));
     run_edit(
         &mut app,
         Command::Edit(ProjectEdit::EditLane {
@@ -302,17 +314,16 @@ fn readdressing_a_lane_moves_its_hits_and_removing_it_drops_them() {
         }),
     );
     assert_eq!(paths(&app, key)[0], OscAddress::Relative("/z".into()));
-    let z = app
-        .project()
-        .track(key.track)
-        .unwrap()
-        .find_event(&OscAddress::Relative("/z".into()));
+    let z = app.project().track(key.track).unwrap().find_event(
+        &app.project().definitions,
+        &OscAddress::Relative("/z".into()),
+    );
     let clip_now = clip(app.project(), key.track, 0).unwrap();
     assert_eq!(
         clip_now
             .events
             .iter()
-            .filter(|e| Some(&e.definition) == z.as_ref())
+            .filter(|e| e.definition.event() == z.as_ref())
             .count(),
         2
     );
@@ -712,4 +723,63 @@ mod zoom {
         timeline(&mut app, Action::ZoomTo(key));
         assert_eq!(zoom_of(&app, key), None);
     }
+}
+
+#[test]
+fn message_rows_take_added_and_selected_hits_and_stay_in_the_events_tab() {
+    use crate::inspector::lane_view::{EditorTab, choose_tab};
+    use qtable_engine::model::{HitRef, MessageKey};
+    let project = qtable_engine::file::load(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/messages.ron"),
+    )
+    .unwrap();
+    let engine = qtable_engine::engine::Engine::new(project).unwrap();
+    let mut app = App::new(engine, "120".into(), None);
+    let track = TrackId(1);
+    app.selection.clip = Some(crate::grid::Selection { track, slot: 0 });
+    app.selection.inspector_tab = crate::inspector_panel::Tab::Clip;
+    app.chrome.detail_open = true;
+    reconcile(&mut app);
+    choose_tab(&mut app, track, 0, EditorTab::Events);
+    let key = ClipKey {
+        track,
+        slot: 0,
+        id: clip(app.project(), track, 0).unwrap().id,
+        epoch: app.clip_view.editor.epoch,
+    };
+    let m1 = HitRef::Message(MessageKey("m1".into()));
+    // A double-click on a message row adds a hit there, selected.
+    timeline(&mut app, Action::Add(key, BeatTime(480), m1.clone()));
+    let clip = clip(app.project(), track, 0).unwrap().clone();
+    let added = clip
+        .events
+        .iter()
+        .position(|e| e.definition == m1 && e.position == BeatTime(480))
+        .expect("the hit was added");
+    let content = app.clip_view.editor.content.as_ref().unwrap();
+    assert_eq!(content.hits, vec![added]);
+    assert_eq!(
+        app.clip_view.editor.message_for(key, &clip),
+        Some(MessageKey("m1".into()))
+    );
+    // Select all in Events reaches the message lanes as well as the Target's rows.
+    let visible = app
+        .clip_view
+        .editor
+        .views
+        .choice(app.project(), track, key.id)
+        .visible_lanes(
+            &app.project().definitions,
+            app.project().track(track),
+            &clip,
+        );
+    assert_eq!(visible.len(), 2 + 3, "{visible:?}");
+    // A message header selected in Overview stays selected in Events.
+    choose_tab(&mut app, track, 0, EditorTab::Overview);
+    lanes::select(&mut app, key, 3, false);
+    choose_tab(&mut app, track, 0, EditorTab::Events);
+    assert_eq!(
+        app.clip_view.editor.lanes.as_ref().map(|s| s.items.clone()),
+        Some(vec![lanes::Identity::Message(MessageKey("m2".into()))])
+    );
 }

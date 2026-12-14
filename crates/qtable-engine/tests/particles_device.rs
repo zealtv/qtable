@@ -134,7 +134,10 @@ fn the_fixture_is_what_the_writer_saves_and_a_second_save_repeats_it() {
     file::save(&path, &project).unwrap();
     let saved = fs::read_to_string(&path).unwrap();
     assert_eq!(saved, fs::read_to_string(fixture()).unwrap());
-    assert!(saved.contains("version: 16") && saved.contains("Particles(("));
+    assert!(
+        saved.contains(&format!("version: {}", qtable_engine::file::FORMAT_VERSION))
+            && saved.contains("Particles((")
+    );
     assert_eq!(file::load(&path).unwrap(), project);
     fs::remove_file(path).unwrap();
 }
@@ -183,66 +186,23 @@ fn a_device_missing_from_an_older_writer_reads_with_the_defaults() {
     assert_eq!(particles.settings, ParticlesSettings::default());
 }
 
-// ---- Older sets load unchanged. ----
-
-#[test]
-fn every_example_and_older_fixture_loads_as_format_15_exactly_as_it_does_as_16() {
-    let mut checked = 0;
-    for root in [
-        manifest().join("../../examples"),
-        manifest().join("tests/fixtures"),
-    ] {
-        for entry in fs::read_dir(root).unwrap() {
-            let path = entry.unwrap().path();
-            if path.extension().is_none_or(|e| e != "ron") {
-                continue;
-            }
-            let text = fs::read_to_string(&path).unwrap();
-            // Format 15 has no Particles device, so a set holding one has no format-15 form.
-            if !text.contains("version: 16,") || text.contains("Particles((") {
-                continue;
-            }
-            // The same set, as a format-15 writer would have stamped it.
-            let older = text.replacen("version: 16,", "version: 15,", 1);
-            let (old_path, new_path) = (scratch("older"), scratch("newer"));
-            fs::write(&old_path, older).unwrap();
-            fs::write(&new_path, &text).unwrap();
-            let (old, new) = (
-                file::load(&old_path).unwrap(),
-                file::load(&new_path).unwrap(),
-            );
-            fs::remove_file(old_path).unwrap();
-            fs::remove_file(new_path).unwrap();
-            assert_eq!(old, new, "{}", path.display());
-            checked += 1;
-        }
-    }
-    assert!(checked >= 4, "the four examples at least: {checked}");
-}
-
-#[test]
-fn the_frozen_format_15_fixture_still_loads_and_saves_as_16() {
-    let path = manifest().join("tests/fixtures/v15-regions.ron");
-    assert!(fs::read_to_string(&path).unwrap().contains("version: 15,"));
-    let project = file::load(&path).unwrap();
-    let out = scratch("v15");
-    file::save(&out, &project).unwrap();
-    let saved = fs::read_to_string(&out).unwrap();
-    fs::remove_file(out).unwrap();
-    assert!(saved.contains("version: 16,") && !saved.contains("Particles"));
-}
+// ---- A newer format is refused. ----
 
 #[test]
 fn a_build_refuses_a_format_it_does_not_know_with_its_own_number() {
-    let text = fs::read_to_string(fixture())
-        .unwrap()
-        .replacen("version: 16,", "version: 17,", 1);
+    let current = file::FORMAT_VERSION;
+    let text = fs::read_to_string(fixture()).unwrap().replacen(
+        &format!("version: {current},"),
+        &format!("version: {},", current + 1),
+        1,
+    );
     let path = scratch("future");
     fs::write(&path, text).unwrap();
     let error = file::load(&path).unwrap_err().to_string();
     fs::remove_file(path).unwrap();
     assert!(
-        error.contains("version 17") && error.contains("supports version 16"),
+        error.contains(&format!("version {}", current + 1))
+            && error.contains(&format!("supports version {current}")),
         "{error}"
     );
 }
@@ -255,10 +215,9 @@ fn engine() -> (Engine, DeviceId, DeviceId) {
     let target = project
         .tracks
         .iter()
-        .find_map(|t| t.targets().next())
+        .find_map(|t| t.targets(&project.definitions).next())
         .unwrap()
-        .0
-        .id;
+        .id();
     let particles = particles.id;
     (Engine::new(project).unwrap(), particles, target)
 }

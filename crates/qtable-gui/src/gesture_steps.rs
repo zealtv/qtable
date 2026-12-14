@@ -148,7 +148,8 @@ fn makes_step(command: &Command) -> bool {
     match command {
         // A fold or an expand makes no step, so it closes no run either.
         Command::Edit(edit) => !edit.is_view_state(),
-        Command::SetTempo(_)
+        Command::SetTimeSignature(_)
+        | Command::SetTempo(_)
         | Command::SetGlobalQuantisation(_)
         | Command::SetFollowActionsEnabled(_) => true,
         _ => false,

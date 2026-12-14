@@ -2,9 +2,11 @@
 //!
 //! The scheduler learns of a restore through the commands it already has:
 //!
-//! 1. `SetTempo`, because a project update doesn't re-time the clock.
-//! 2. A full `UpdateProject` holding the restored set, with the *current* stored value kept for
-//!    every argument that exists on both sides with an unchanged definition. `automation::sync`
+//! 1. `SetTempo` and `SetTimeSignature`, because a project update does not change the clock.
+//! 2. A full project update holding the restored set, with the *current* stored value kept for
+//!    every argument that exists on both sides with an unchanged definition. It is checked here,
+//!    against the set it replaces, and its send controls are built here, as an edit's are, so the
+//!    scheduler only merges what changed. `automation::sync`
 //!    keeps an old override value across a full update, so a stored value that changed must not
 //!    travel this way (`override_tests` pins that reading).
 //! 3. The value-only `UpdateParameters` for those arguments, which reaches receivers as a manual
@@ -34,12 +36,15 @@ impl Engine {
         let brought_back = step.dropped.clone();
         // An undo or a redo ends the open run: a step it uncovers takes no more commands.
         self.history.close_open_run();
-        let (carried, dropped) = carry_outside_history(&self.project, &mut restored, brought_back);
+        let (mut carried, dropped) =
+            carry_outside_history(&self.project, &mut restored, brought_back);
+        carried |= carry_transport(&self.project, &mut restored, label);
         if carried {
             // The file would differ from the snapshot's, so this is a state of its own.
             restored_id = self.fresh_content_id();
         }
-        self.send_restore(&restored)?;
+        // Taking back or bringing back an import is as silent as the import (`edit::imports`).
+        self.send_restore(&restored, crate::edit::imports(label))?;
         let step = match direction {
             Direction::Undo => self.history.pop_undo(),
             Direction::Redo => self.history.pop_redo(),
@@ -65,20 +70,35 @@ impl Engine {
         })
     }
 
-    fn send_restore(&self, restored: &Project) -> Result<(), EngineError> {
+    fn send_restore(&mut self, restored: &Project, quiet: bool) -> Result<(), EngineError> {
         let current = &self.project;
         let tempo_changed = restored.tempo != current.tempo;
         if tempo_changed {
             self.send(scheduler::SchedulerCommand::SetTempo(restored.tempo))?;
         }
+        let signature_changed = restored.time_signature != current.time_signature;
+        if signature_changed {
+            self.send(scheduler::SchedulerCommand::SetTimeSignature(
+                restored.time_signature,
+            ))?;
+        }
         let (mut kept, moved) = keep_current_values(current, restored);
-        // `SetTempo` keeps the scheduler's own copy of the tempo in step, so a restore that
-        // differs only in tempo needs no full update.
+        // The transport commands keep the scheduler's project copy in step, so a restore
+        // differing only in tempo or signature needs no full update.
         let tempo = std::mem::replace(&mut kept.tempo, current.tempo);
+        let signature = std::mem::replace(&mut kept.time_signature, current.time_signature);
         let differs = kept != *current;
         kept.tempo = tempo;
+        kept.time_signature = signature;
         if differs {
-            self.send(scheduler::SchedulerCommand::UpdateProject(kept))?;
+            // The current set passed the stored checks, so only what the restore changed is
+            // walked again.
+            kept.validate_stored_since(current)
+                .map_err(EngineError::Project)?;
+            let command = self
+                .scheduler
+                .prepare(crate::ingress::ValidatedProject::from_edit(kept), quiet);
+            self.send(command)?;
         }
         if !moved.is_empty() {
             self.send(scheduler::SchedulerCommand::UpdateParameters(
@@ -91,6 +111,20 @@ impl Engine {
     fn send(&self, command: scheduler::SchedulerCommand) -> Result<(), EngineError> {
         self.scheduler.send(command).map_err(EngineError::Scheduler)
     }
+}
+
+/// Give `restored` the current tempo and signature unless the step set that field by hand: a
+/// scene launch changes them outside the history (as in Live, decided 2026-12-10), so an undo
+/// of an unrelated edit leaves the transport alone. Returns whether that changed anything.
+fn carry_transport(current: &Project, restored: &mut Project, label: &str) -> bool {
+    let before = (restored.tempo, restored.time_signature);
+    if label != SET_TEMPO {
+        restored.tempo = current.tempo;
+    }
+    if label != SET_TIME_SIGNATURE {
+        restored.time_signature = current.time_signature;
+    }
+    before != (restored.tempo, restored.time_signature)
 }
 
 /// Give `restored` what the history doesn't hold: the fold of every group and the expanded flag
@@ -116,11 +150,15 @@ fn carry_outside_history(
             strip.fold_state = now.fold_state;
             changed = true;
         }
-        for device in &mut strip.devices {
-            if let Some((_, now)) = current.device(device.id)
-                && device.expanded != now.expanded
-            {
-                device.expanded = now.expanded;
+        // Read before requesting mutable access: a shared track must detach only when
+        // one of its view flags actually changed.
+        for index in 0..strip.devices.len() {
+            let device = &strip.devices[index];
+            let expanded = current
+                .device(device.id)
+                .and_then(|(_, now)| (device.expanded != now.expanded).then_some(now.expanded));
+            if let Some(expanded) = expanded {
+                strip.devices[index].expanded = expanded;
                 changed = true;
             }
         }
@@ -169,12 +207,16 @@ fn carry_mappings(
 fn keep_current_values(current: &Project, restored: &Project) -> (Project, Vec<FieldRef>) {
     let mut kept = restored.clone();
     let mut moved = Vec::new();
+    // A strip the current set holds as the very same `Arc`, whose Targets' definitions are the
+    // very same on both sides, has every value the same on both: skip it without reading one
+    // by key. The definitions count because an argument with no held value reads its default.
     let strips = restored
         .tracks
         .iter()
         .chain(&restored.outputs)
-        .chain(std::iter::once(&restored.main));
-    for field in strips.flat_map(|strip| strip.fields()) {
+        .chain(std::iter::once(&restored.main))
+        .filter(|strip| !unchanged_strip(current, restored, strip));
+    for field in strips.flat_map(|strip| strip.fields(&restored.definitions)) {
         let (Some(now), Some(then)) = (current.field(&field), restored.field(&field)) else {
             continue;
         };
@@ -199,6 +241,21 @@ fn keep_current_values(current: &Project, restored: &Project) -> (Project, Vec<F
         }
     }
     (kept, moved)
+}
+
+/// Whether `strip` and every definition its Targets use are the very `Arc`s `current` holds.
+fn unchanged_strip(current: &Project, restored: &Project, strip: &crate::model::Track) -> bool {
+    current.track(strip.id).is_some_and(|now| now.ptr_eq(strip))
+        && strip
+            .devices
+            .iter()
+            .filter_map(crate::model::Device::definition_id)
+            .all(|id| {
+                matches!(
+                    (current.definitions.get(id), restored.definitions.get(id)),
+                    (Some(now), Some(then)) if now.ptr_eq(then)
+                )
+            })
 }
 
 /// Everything about an argument except its stored value.
@@ -232,6 +289,8 @@ mod tests {
             id: crate::model::SceneId(1),
             name: "Scene".into(),
             follow_actions: Default::default(),
+            tempo: None,
+            time_signature: None,
         }
     }
 
@@ -241,6 +300,22 @@ mod tests {
             scenes: vec![scene()],
             ..Project::default()
         }
+    }
+
+    #[test]
+    fn restoring_view_state_keeps_unchanged_tracks_shared() {
+        let current = set();
+        let mut restored = current.clone();
+        assert_eq!(
+            current.tracks[0].slots.as_ptr(),
+            restored.tracks[0].slots.as_ptr()
+        );
+        let (changed, _) = carry_outside_history(&current, &mut restored, Vec::new());
+        assert!(!changed);
+        assert_eq!(
+            current.tracks[0].slots.as_ptr(),
+            restored.tracks[0].slots.as_ptr()
+        );
     }
 
     /// The guard: one binding per control and source kind, as `MappingEdit::Add` and
@@ -264,5 +339,65 @@ mod tests {
         restored.tracks.push(Track::new(TrackId(7), "T7", 1));
         carry_mappings(&current, &mut restored, vec![row(1, 9)]);
         assert!(restored.mappings.is_empty());
+    }
+
+    /// `count` tracks, each with a Target of its own holding one parameter.
+    fn targets(count: u64) -> Project {
+        use crate::edit::{DefinitionEdit, ProjectEdit, apply};
+        let mut p = Project {
+            tracks: (1..=count)
+                .map(|id| Track::new(TrackId(id), format!("T{id}"), 1))
+                .collect(),
+            scenes: vec![scene()],
+            ..Project::default()
+        };
+        for id in 1..=count {
+            let add = ProjectEdit::AddDevice {
+                track: TrackId(id),
+                kind: crate::model::NewDevice::Target,
+                before: None,
+            };
+            apply(&mut p, add).unwrap();
+            let device = p.track(TrackId(id)).unwrap().devices[0].id;
+            let add = DefinitionEdit::AddParameter {
+                path: crate::model::OscAddress::Relative("/gain".into()),
+                name: "Gain".into(),
+            };
+            let add = ProjectEdit::edit_definition_of(&p, device, add).unwrap();
+            apply(&mut p, add).unwrap();
+        }
+        p
+    }
+
+    /// A strip that is the very `Arc` on both sides, with its definitions, holds the same values
+    /// there: undo reads values by key only on the strips the step changed. Reading every one
+    /// cost 123 ms per undo on 32 tracks of 1,000 parameters (measured 2026-12-08).
+    #[test]
+    fn a_restore_reads_values_only_on_the_strips_it_changes() {
+        use crate::model::lookup_counts;
+        let current = targets(4);
+        let mut restored = current.clone();
+        restored.tracks[1].name = "Renamed".into();
+        lookup_counts::reset();
+        let (kept, moved) = keep_current_values(&current, &restored);
+        assert!(moved.is_empty());
+        assert_eq!(kept, restored);
+        // Track 2's one argument, found on each side.
+        assert_eq!(lookup_counts::searches(), 2, "keyed searches");
+    }
+
+    /// An argument with no held value reads its definition's default, so a strip whose
+    /// definition moved is read though the strip itself did not.
+    #[test]
+    fn a_restore_reads_the_strips_whose_definition_changed() {
+        use crate::model::lookup_counts;
+        let current = targets(2);
+        let mut restored = current.clone();
+        let id = restored.tracks[0].devices[0].definition_id().unwrap();
+        restored.definitions.get_mut(id).unwrap().name = "Renamed".into();
+        assert!(restored.tracks[0].ptr_eq(&current.tracks[0]));
+        lookup_counts::reset();
+        keep_current_values(&current, &restored);
+        assert_eq!(lookup_counts::searches(), 2, "keyed searches");
     }
 }

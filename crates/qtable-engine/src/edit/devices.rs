@@ -1,8 +1,8 @@
 //! Atomic device-chain edits; selection and clipboards belong to clients.
 use super::{EditReport, lanes};
 use crate::model::{
-    Device, DeviceId, DeviceKind, DeviceRef, Lane, ModelError, ParticleParameter,
-    ParticlesSettings, Project, Track, TrackId,
+    Definitions, Device, DeviceId, DeviceKind, DeviceRef, Lane, ModelError, NewDevice,
+    ParticleParameter, ParticlesSettings, Project, Track, TrackId,
 };
 
 fn err(message: &str) -> ModelError {
@@ -43,7 +43,37 @@ fn owner(project: &Project, devices: &[DeviceId]) -> Result<TrackId, ModelError>
     Ok(track.id)
 }
 
+/// A new device from the Browser. A Target gets a fresh, empty definition of its own, named
+/// after the device.
+pub(super) fn add(
+    project: &mut Project,
+    track: TrackId,
+    kind: NewDevice,
+    before: Option<DeviceId>,
+) -> Result<(), ModelError> {
+    let device = kind.build(project.next_device_id(), &mut project.definitions);
+    insert(project, track, vec![device], before)
+}
+
+/// Copies of `devices` with fresh ids. Each Target gets its own definition: a copy of the one
+/// `carried` holds for it. Copies are unique, so editing one never changes its source (decided
+/// 2026-12-06).
 pub(super) fn paste(
+    project: &mut Project,
+    track: TrackId,
+    mut devices: Vec<Device>,
+    carried: &Definitions,
+    before: Option<DeviceId>,
+) -> Result<(), ModelError> {
+    for device in &mut devices {
+        project.definitions.adopt(carried, device)?;
+    }
+    insert(project, track, devices, before)
+}
+
+/// Insert `devices` on `track` under fresh ids, before `before` (clamped to each kind's run),
+/// keeping their order.
+pub(super) fn insert(
     project: &mut Project,
     track: TrackId,
     devices: Vec<Device>,
@@ -77,6 +107,8 @@ pub(super) fn paste(
     Ok(())
 }
 
+/// Copies of `devices` directly after the last of them. Each copied Target gets its own copy of
+/// its definition (copies are unique, decided 2026-12-06).
 pub(super) fn duplicate(project: &mut Project, devices: Vec<DeviceId>) -> Result<(), ModelError> {
     let track = owner(project, &devices)?;
     let source = project.track(track).expect("resolved above");
@@ -86,13 +118,14 @@ pub(super) fn duplicate(project: &mut Project, devices: Vec<DeviceId>) -> Result
         .rposition(|d| devices.contains(&d.id))
         .unwrap();
     let before = source.devices.get(last + 1).map(|d| d.id);
-    let copies = source
+    let copies: Vec<Device> = source
         .devices
         .iter()
         .filter(|d| devices.contains(&d.id))
         .cloned()
         .collect();
-    paste(project, track, copies, before)
+    let carried = project.definitions.used_by(&copies);
+    paste(project, track, copies, &carried, before)
 }
 
 pub(super) fn move_device(
@@ -120,7 +153,12 @@ pub(super) fn remove(
 ) -> Result<EditReport, ModelError> {
     let track = owner(project, &devices)?;
     let track = project.track_mut(track).expect("resolved above");
-    let report = lanes::remove_matching(track, |reference| devices.contains(&reference.device));
+    let mut report = EditReport::default();
+    lanes::remove_matching(
+        track,
+        |reference| devices.contains(&reference.device),
+        &mut report,
+    );
     track.devices.retain(|d| !devices.contains(&d.id));
     Ok(report)
 }
@@ -158,7 +196,18 @@ pub(super) fn set_particles(
     particles.values = particles.values.conformed(&bounds);
     particles.settings = settings;
     let mut report = EditReport::default();
-    for track in &mut project.tracks {
+    // Read before writing: only a track with an envelope on this device changes.
+    let automates = |track: &crate::model::Track| {
+        track
+            .slots
+            .iter()
+            .filter_map(|slot| slot.clip.as_ref())
+            .flat_map(|clip| &clip.lanes)
+            .any(|lane| {
+                matches!(lane, Lane::Envelope(e) if e.target.device == DeviceRef::Chain(device))
+            })
+    };
+    for track in project.tracks.iter_mut().filter(|track| automates(track)) {
         let lanes = track
             .slots
             .iter_mut()

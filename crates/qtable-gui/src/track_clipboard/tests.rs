@@ -15,6 +15,8 @@ fn app() -> App {
                 id: SceneId(id),
                 name: format!("Scene {id}"),
                 follow_actions: Default::default(),
+                tempo: None,
+                time_signature: None,
             })
             .collect(),
         outputs: vec![
@@ -25,11 +27,10 @@ fn app() -> App {
     };
     for id in [1, 2, 3, 4] {
         let colour = project.take_next_colour();
-        project.tracks.push(Track {
-            colour,
-            route: Route::single(project.main.id),
-            ..Track::new(TrackId(id), format!("T{id}"), 2)
-        });
+        let mut track = Track::new(TrackId(id), format!("T{id}"), 2);
+        track.colour = colour;
+        track.route = Route::single(project.main.id);
+        project.tracks.push(track);
     }
     let mut group = Track::new_group(TrackId(101), "G", 2);
     group.colour = project.take_next_colour();

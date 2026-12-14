@@ -1,40 +1,50 @@
-use qtable_engine::edit::{ProjectEdit, TargetEdit};
+use qtable_engine::edit::{DefinitionEdit, ProjectEdit};
 use qtable_engine::engine::{Command, Engine};
 use qtable_engine::model::*;
 use qtable_test_support::TestReceiver;
 use rosc::OscType;
 use std::time::{Duration, Instant};
 
-fn field(key: &str, kind: FieldType, control: Control, value: f64) -> FieldDef {
+/// An argument and the current value the Target holds for it.
+fn field(key: &str, kind: FieldType, control: Control, value: f64) -> (FieldDef, f64) {
     let mut f = FieldDef::new(FieldKey(key.into()), kind, true);
     if matches!(kind, FieldType::Float | FieldType::Int) {
         f.range = Some([-100.0, 100.0]);
     }
     f.control = control;
-    f.value = Some(value);
-    f
+    (f, value)
 }
-fn project(receiver: &TestReceiver, fields: Vec<FieldDef>) -> (Project, ParameterRef) {
+fn project(receiver: &TestReceiver, fields: Vec<(FieldDef, f64)>) -> (Project, ParameterRef) {
     let mut track = Track::new(TrackId(1), "Track", 0);
     track.route = Route::single(TrackId(2));
+    let entry = EntryKey("point".into());
+    let mut definitions = Definitions::default();
+    let mut instance = TargetDevice::new(DefinitionId(0));
+    for (f, value) in &fields {
+        instance.values.set_number(&entry, &f.key, *value);
+    }
+    instance.definition = definitions.add(DefinitionData {
+        parameters: vec![ParameterDef {
+            key: entry,
+            name: "Point".into(),
+            path: OscAddress::Relative("/point".into()),
+            fields: fields.into_iter().map(|(f, _)| f).collect(),
+            send_mode: SendMode::Continuous,
+            description: String::new(),
+            source: None,
+        }],
+        ..DefinitionData::new(DefinitionId(0), "Target")
+    });
     track.devices.push(Device {
         id: DeviceId(1),
         name: "Target".into(),
         active: true,
         expanded: false,
-        kind: DeviceKind::Target(TargetDevice {
-            parameters: vec![ParameterDef {
-                key: EntryKey("point".into()),
-                name: "Point".into(),
-                path: OscAddress::Relative("/point".into()),
-                fields,
-                send_mode: SendMode::Continuous,
-            }],
-            ..TargetDevice::default()
-        }),
+        kind: DeviceKind::Target(instance),
     });
     (
         Project {
+            definitions,
             tracks: vec![track],
             outputs: vec![Track::new_output(
                 TrackId(2),
@@ -90,7 +100,7 @@ fn controls_convert_to_ordered_wire_values_and_unchanged_options_are_not_resent(
     .into_iter()
     .enumerate()
     {
-        let f = &mut fields[index + 5];
+        let f = &mut fields[index + 5].0;
         f.default = options[0].clone();
         f.options = options
             .into_iter()
@@ -142,23 +152,27 @@ fn controls_convert_to_ordered_wire_values_and_unchanged_options_are_not_resent(
     assert_eq!(receive(&receiver).args, expected);
     // Invalid option edits leave the wire value unchanged and send nothing.
     let error = engine
-        .execute(Command::Edit(ProjectEdit::EditTarget {
-            device: DeviceId(1),
-            edit: TargetEdit::SetFieldOptions {
-                entry: EntryKey("point".into()),
-                field: FieldKey("int-enum".into()),
-                options: vec![
-                    EnumOption {
-                        label: "Same A".into(),
-                        value: OscArgument::Int(42),
-                    },
-                    EnumOption {
-                        label: "Same B".into(),
-                        value: OscArgument::Int(42),
-                    },
-                ],
-            },
-        }))
+        .execute(Command::Edit(
+            ProjectEdit::edit_definition_of(
+                engine.project(),
+                DeviceId(1),
+                DefinitionEdit::SetFieldOptions {
+                    entry: EntryKey("point".into()),
+                    field: FieldKey("int-enum".into()),
+                    options: vec![
+                        EnumOption {
+                            label: "Same A".into(),
+                            value: OscArgument::Int(42),
+                        },
+                        EnumOption {
+                            label: "Same B".into(),
+                            value: OscArgument::Int(42),
+                        },
+                    ],
+                },
+            )
+            .unwrap(),
+        ))
         .unwrap_err();
     assert!(
         error
@@ -168,23 +182,27 @@ fn controls_convert_to_ordered_wire_values_and_unchanged_options_are_not_resent(
     silent(&receiver);
     // An index is not a wire value: moving the selected option sends nothing.
     engine
-        .execute(Command::Edit(ProjectEdit::EditTarget {
-            device: DeviceId(1),
-            edit: TargetEdit::SetFieldOptions {
-                entry: EntryKey("point".into()),
-                field: FieldKey("int-enum".into()),
-                options: vec![
-                    EnumOption {
-                        label: "Selected".into(),
-                        value: OscArgument::Int(42),
-                    },
-                    EnumOption {
-                        label: "Other".into(),
-                        value: OscArgument::Int(-20),
-                    },
-                ],
-            },
-        }))
+        .execute(Command::Edit(
+            ProjectEdit::edit_definition_of(
+                engine.project(),
+                DeviceId(1),
+                DefinitionEdit::SetFieldOptions {
+                    entry: EntryKey("point".into()),
+                    field: FieldKey("int-enum".into()),
+                    options: vec![
+                        EnumOption {
+                            label: "Selected".into(),
+                            value: OscArgument::Int(42),
+                        },
+                        EnumOption {
+                            label: "Other".into(),
+                            value: OscArgument::Int(-20),
+                        },
+                    ],
+                },
+            )
+            .unwrap(),
+        ))
         .unwrap();
     silent(&receiver);
 
@@ -258,10 +276,12 @@ fn clip_hits_keep_their_typed_values_after_event_fields_move_and_retype() {
     );
     let track = &mut p.tracks[0];
     track.devices.clear();
+    p.definitions = Definitions::default();
     track.slots.push(Slot::default());
     let mut clip = Clip::new(ClipId(1), "Hit", BeatTime(3840), LIVE_CLIP_PALETTE[0]).unwrap();
     clip.looping = false;
     let hit = track.hit(
+        &mut p.definitions,
         BeatTime::ZERO,
         OscAddress::Relative("/hit".into()),
         vec![
@@ -271,38 +291,36 @@ fn clip_hits_keep_their_typed_values_after_event_fields_move_and_retype() {
         ],
         || DeviceId(1),
     );
-    let key = hit.definition.key.clone();
+    let key = hit.definition.event().unwrap().key.clone();
     clip.events.push(hit);
     track.slots[0].clip = Some(clip);
     p.scenes.push(Scene {
         id: SceneId(1),
         name: "Scene".into(),
         follow_actions: Default::default(),
+        tempo: None,
+        time_signature: None,
     });
     let mut engine = Engine::new(p).unwrap();
     for edit in [
-        TargetEdit::MoveField {
+        DefinitionEdit::MoveField {
             entry: key.clone(),
             field: FieldKey("f3".into()),
             to: 0,
         },
-        TargetEdit::SetFieldType {
+        DefinitionEdit::SetFieldType {
             entry: key.clone(),
             field: FieldKey("f1".into()),
             value_type: FieldType::Float,
         },
-        TargetEdit::SetFieldDefault {
+        DefinitionEdit::SetFieldDefault {
             entry: key,
             field: FieldKey("f1".into()),
             default: OscArgument::Float(99.0),
         },
     ] {
-        engine
-            .execute(Command::Edit(ProjectEdit::EditTarget {
-                device: DeviceId(1),
-                edit,
-            }))
-            .unwrap();
+        let edit = ProjectEdit::edit_definition_of(engine.project(), DeviceId(1), edit).unwrap();
+        engine.execute(Command::Edit(edit)).unwrap();
     }
     engine
         .execute(Command::LaunchClip {

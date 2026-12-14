@@ -24,7 +24,7 @@ pub(crate) fn renderer() -> iced::Renderer {
     }
 }
 
-fn project(scene_count: usize, has_groups: bool, track_count: u64) -> Project {
+pub(super) fn project(scene_count: usize, has_groups: bool, track_count: u64) -> Project {
     let mut tracks: Vec<_> = (1..=track_count)
         .map(|id| Track::new(TrackId(id), "Track", scene_count))
         .collect();
@@ -48,6 +48,8 @@ fn project(scene_count: usize, has_groups: bool, track_count: u64) -> Project {
                 id: SceneId(i as u64 + 1),
                 name: "Scene".into(),
                 follow_actions: Default::default(),
+                tempo: None,
+                time_signature: None,
             })
             .collect(),
         ..Project::default()

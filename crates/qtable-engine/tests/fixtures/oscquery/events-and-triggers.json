@@ -1,0 +1,42 @@
+{
+  "tree": {
+    "FULL_PATH": "/",
+    "CONTENTS": {
+      "bare": {
+        "FULL_PATH": "/bare",
+        "TYPE": "",
+        "ACCESS": 2
+      },
+      "impulse": {
+        "FULL_PATH": "/impulse",
+        "TYPE": "I",
+        "ACCESS": 2
+      },
+      "nil": {
+        "FULL_PATH": "/nil",
+        "TYPE": "N",
+        "ACCESS": 2
+      },
+      "hit": {
+        "FULL_PATH": "/hit",
+        "TYPE": "fis",
+        "ACCESS": 2,
+        "DESCRIPTION": "Strike with strength, voice and text",
+        "RANGE": [
+          {
+            "MIN": 0,
+            "MAX": 1
+          },
+          {
+            "VALS": [
+              2,
+              5
+            ]
+          },
+          null
+        ]
+      }
+    }
+  },
+  "host_info": {}
+}

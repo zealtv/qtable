@@ -14,25 +14,25 @@ fn project() -> (Project, EventRef) {
     lead.route = Route::single(OUT);
     let mut pad = Track::new(PAD, "Pad", 3);
     pad.route = Route::single(OUT);
-    let device = pad.first_target_mut_or_insert(|| DeviceId(7));
+    let mut definitions = qtable_engine::model::Definitions::default();
+    let device = pad.first_target_mut_or_insert(&mut definitions, || DeviceId(7));
     let mut cutoff = ParameterDef {
         key: EntryKey("cutoff".into()),
         name: "cutoff".into(),
         path: OscAddress::Relative("/cutoff".into()),
         fields: vec![FieldDef::new(FieldKey("f".into()), FieldType::Float, true)],
         send_mode: SendMode::Continuous,
+        description: String::new(),
+        source: None,
     };
     cutoff.fields[0].control = Control::Dial;
     let mut mute = cutoff.clone();
     mute.key = EntryKey("mute".into());
     mute.name = "mute".into();
     mute.fields[0].control = Control::Toggle;
-    device
-        .target_mut()
-        .unwrap()
-        .parameters
-        .extend([cutoff, mute]);
+    device.into_definition().parameters.extend([cutoff, mute]);
     let hit = pad.hit(
+        &mut definitions,
         BeatTime::ZERO,
         OscAddress::Relative("/hit".into()),
         vec![],
@@ -43,9 +43,10 @@ fn project() -> (Project, EventRef) {
     let project = Project {
         tracks: vec![lead, pad],
         outputs: vec![Track::new_output(OUT, "Rig", "127.0.0.1", 9000)],
+        definitions,
         ..Project::default()
     };
-    (project, hit.definition)
+    (project, hit.definition.event().unwrap().clone())
 }
 
 fn parameter(key: &str) -> Source {
@@ -71,10 +72,7 @@ fn a_track_strip_names_the_control_by_its_kind_and_the_parameter_as_the_device_s
 #[test]
 fn a_parameter_of_two_arguments_reads_as_an_xy_and_of_more_as_its_bare_name() {
     let (mut project, _) = project();
-    let parameters = &mut project.tracks[1].devices[0]
-        .target_mut()
-        .unwrap()
-        .parameters;
+    let parameters = &mut project.definition_of_mut(DeviceId(7)).unwrap().parameters;
     let field = |key: &str| FieldDef::new(FieldKey(key.into()), FieldType::Float, true);
     parameters[0].fields = vec![field("x"), field("y")];
     parameters[1].fields = vec![field("x"), field("y"), field("z")];
@@ -108,6 +106,19 @@ fn a_bang_is_named_after_its_event_and_a_clip_by_its_name_or_else_its_slot() {
         .name
         .clear();
     assert_eq!(name_on(&project, PAD, clip), "clip 1");
+}
+
+#[test]
+fn a_clip_with_no_name_is_named_by_its_first_message() {
+    use qtable_engine::model::{Lane, MessageKey, MessageLane};
+    let (mut project, _) = project();
+    let clip = Source::clip(PAD, ClipId(5), 2);
+    let typed = MessageLane::parse(MessageKey("m1".into()), "/trig/gain 0 1 2000").unwrap();
+    let held = project.tracks[1].slots[2].clip.as_mut().unwrap();
+    held.lanes.push(Lane::Message(typed));
+    assert_eq!(name_on(&project, PAD, clip), "clip /trig/gain 0 1 2000");
+    project.tracks[1].slots[2].clip.as_mut().unwrap().name = "Intro".into();
+    assert_eq!(name_on(&project, PAD, clip), "clip Intro");
 }
 
 #[test]
@@ -230,10 +241,6 @@ fn a_source_gone_since_the_send_reads_gone_never_an_id() {
 fn a_renamed_parameter_reads_by_its_new_name_with_no_other_change() {
     let (mut project, _) = project();
     let source = parameter("cutoff");
-    project.tracks[1].devices[0]
-        .target_mut()
-        .unwrap()
-        .parameters[0]
-        .name = "brightness".into();
+    project.definition_of_mut(DeviceId(7)).unwrap().parameters[0].name = "brightness".into();
     assert_eq!(name_on(&project, PAD, source), "Dial brightness");
 }

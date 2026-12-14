@@ -1,45 +1,51 @@
 use super::*;
 use crate::model::{
-    Device, DeviceId, DeviceKind, EntryKey, FieldDef, FieldKey, FieldType, OscAddress,
-    ParameterDef, TargetDevice,
+    DefinitionData, DefinitionId, Device, DeviceId, DeviceKind, EntryKey, FieldDef, FieldKey,
+    FieldType, OscAddress, ParameterDef, TargetDevice,
 };
 
 fn point(mode: SendMode) -> Project {
     let mut p = at_50_hz(project(mode, 0.0));
     p.tracks[0].devices.clear();
-    let fields = [0.1, 0.2, 10.0]
-        .into_iter()
-        .enumerate()
-        .map(|(i, value)| {
+    let fields = (0..3)
+        .map(|i| {
             let mut field = FieldDef::new(FieldKey(format!("f{}", i + 1)), FieldType::Float, true);
             field.range = Some([0.0, 100.0]);
-            field.value = Some(value);
             field.threshold = if i == 2 { 0.5 } else { 0.0 };
             field
         })
         .collect();
+    let definition = p.definitions.add(DefinitionData {
+        parameters: vec![ParameterDef {
+            key: EntryKey("point".into()),
+            name: "Point".into(),
+            path: OscAddress::Relative("/point".into()),
+            fields,
+            send_mode: mode,
+            description: String::new(),
+            source: None,
+        }],
+        ..DefinitionData::new(DefinitionId(0), "Target")
+    });
     p.tracks[0].devices.push(Device {
         id: DeviceId(1),
         name: "Target".into(),
         active: true,
         expanded: false,
-        kind: DeviceKind::Target(TargetDevice {
-            parameters: vec![ParameterDef {
-                key: EntryKey("point".into()),
-                name: "Point".into(),
-                path: OscAddress::Relative("/point".into()),
-                fields,
-                send_mode: mode,
-            }],
-            ..TargetDevice::default()
-        }),
+        kind: DeviceKind::Target(TargetDevice::new(definition)),
     });
+    for (index, value) in [0.1, 0.2, 10.0].into_iter().enumerate() {
+        field(&mut p, index, value);
+    }
     p.validate().unwrap();
     p
 }
 fn field(p: &mut Project, index: usize, value: f64) {
+    let key = p.definition_of(DeviceId(1)).unwrap().parameters[0].fields[index]
+        .key
+        .clone();
     let t = p.tracks[0].devices[0].target_mut().unwrap();
-    t.parameters[0].fields[index].value = Some(value);
+    t.values.set_number(&EntryKey("point".into()), &key, value);
 }
 fn args(rig: &mut Rig, p: &Project, at: u64) -> Vec<Vec<OscType>> {
     rig.datagrams(p, at)
@@ -147,17 +153,22 @@ fn one_argument(mut field: FieldDef, threshold: f64) -> Project {
         name: "Target".into(),
         active: true,
         expanded: false,
-        kind: DeviceKind::Target(TargetDevice {
-            parameters: vec![ParameterDef {
-                key: EntryKey("point".into()),
-                name: "Point".into(),
-                path: OscAddress::Relative("/point".into()),
-                fields: vec![field],
-                send_mode: SendMode::Continuous,
-            }],
-            ..TargetDevice::default()
-        }),
+        kind: DeviceKind::Target(TargetDevice::new(DefinitionId(0))),
     });
+    let definition = p.definitions.add(DefinitionData {
+        parameters: vec![ParameterDef {
+            key: EntryKey("point".into()),
+            name: "Point".into(),
+            path: OscAddress::Relative("/point".into()),
+            fields: vec![field],
+            send_mode: SendMode::Continuous,
+            description: String::new(),
+            source: None,
+        }],
+        ..DefinitionData::new(DefinitionId(0), "Target")
+    });
+    p.tracks[0].devices[0].target_mut().unwrap().definition = definition;
+    p.seed_values();
     p.validate().unwrap();
     p
 }
@@ -171,7 +182,6 @@ fn a_stored_threshold_holds_back_only_a_continuous_numeric_argument() {
     let float = || {
         let mut field = FieldDef::new(FieldKey("f".into()), FieldType::Float, true);
         field.range = Some([0.0, 100.0]);
-        field.value = Some(0.0);
         field
     };
     let toggle = || {

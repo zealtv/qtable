@@ -112,6 +112,8 @@ mod tests {
                     id: SceneId(id),
                     name: String::new(),
                     follow_actions: Default::default(),
+                    tempo: None,
+                    time_signature: None,
                 })
                 .collect(),
             ..Project::default()

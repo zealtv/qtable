@@ -92,16 +92,16 @@ impl<'a> Namer<'a> {
     fn what(&self, track: &Track, source: Source) -> Option<String> {
         match source {
             Source::Parameter { device, key, .. } => {
-                let host = track.host(device)?;
+                let host = track.host(&self.project.definitions, device)?;
                 let info = host
                     .parameters()
                     .into_iter()
                     .find(|parameter| KeyId::of(&parameter.key.0) == key)?;
                 let word = Self::device_of(track, source)
-                    .and_then(Device::target)
+                    .and_then(|device| device.target_view(&self.project.definitions))
                     .and_then(|target| {
                         target
-                            .parameters
+                            .parameters()
                             .iter()
                             .find(|parameter| KeyId::of(&parameter.key.0) == key)
                     })
@@ -118,8 +118,8 @@ impl<'a> Namer<'a> {
             }
             Source::Control { key, .. } => {
                 let event = Self::device_of(track, source)
-                    .and_then(Device::target)?
-                    .events
+                    .and_then(|device| device.target_view(&self.project.definitions))?
+                    .events()
                     .iter()
                     .find(|event| KeyId::of(&event.key.0) == key)?;
                 Some(format!("Bang {}", event.display_name()))
@@ -128,10 +128,12 @@ impl<'a> Namer<'a> {
                 let (slot, found) = track.slots.iter().enumerate().find_map(|(slot, s)| {
                     s.clip.as_ref().filter(|c| c.id == clip).map(|c| (slot, c))
                 })?;
-                Some(if found.name.is_empty() {
+                // A clip with no name reads as its first message (`Clip::label`).
+                let label = found.label();
+                Some(if label.is_empty() {
                     format!("clip {}", slot + 1)
                 } else {
-                    format!("clip {}", found.name)
+                    format!("clip {label}")
                 })
             }
             // A generator's stream reads as its device and its declared output: "Particles ·

@@ -1,4 +1,4 @@
-use qtable_engine::edit::{self, ProjectEdit, TargetEdit};
+use qtable_engine::edit::{self, DefinitionEdit, ProjectEdit, TargetEdit};
 use qtable_engine::model::*;
 
 fn entry() -> EntryKey {
@@ -25,7 +25,7 @@ fn fixture() -> (Project, DeviceId, ParameterRef) {
     change(
         &mut p,
         device,
-        TargetEdit::AddParameter {
+        DefinitionEdit::AddParameter {
             path: OscAddress::Relative("/point".into()),
             name: "Point".into(),
         },
@@ -40,22 +40,32 @@ fn fixture() -> (Project, DeviceId, ParameterRef) {
         },
     )
 }
-fn change(p: &mut Project, device: DeviceId, edit: TargetEdit) {
+fn change(p: &mut Project, device: DeviceId, edit: DefinitionEdit) {
+    let edit = ProjectEdit::edit_definition_of(p, device, edit).unwrap();
+    edit::apply(p, edit).unwrap();
+}
+fn instance(p: &mut Project, device: DeviceId, edit: TargetEdit) {
     edit::apply(p, ProjectEdit::EditTarget { device, edit }).unwrap();
 }
-fn rejected(p: &mut Project, device: DeviceId, edit: TargetEdit) {
+/// The value the Target holds for `entry`'s argument `key`, if any.
+fn held(p: &Project, device: DeviceId, entry: &EntryKey, key: &FieldKey) -> Option<f64> {
+    p.target_view(device)?
+        .current(entry, key)
+        .and_then(CurrentValue::number)
+}
+fn rejected(p: &mut Project, device: DeviceId, edit: DefinitionEdit) {
     let before = p.clone();
-    assert!(edit::apply(p, ProjectEdit::EditTarget { device, edit }).is_err());
+    let edit = ProjectEdit::edit_definition_of(p, device, edit).unwrap();
+    assert!(edit::apply(p, edit).is_err());
     assert_eq!(*p, before);
 }
 
 fn float_range_fixture(range: [f64; 2], parameter: bool) -> (Project, DeviceId) {
     let (mut p, device, _) = fixture();
-    let target = p.tracks[0].devices[0].target_mut().unwrap();
+    let target = p.definition_of_mut(device).unwrap();
     let f = &mut target.parameters[0].fields[0];
     f.range = Some(range);
     f.default = OscArgument::Float(range[0] as f32);
-    f.value = Some(range[1]);
     if !parameter {
         let definition = target.parameters.remove(0);
         target.events.push(EventDef {
@@ -63,8 +73,14 @@ fn float_range_fixture(range: [f64; 2], parameter: bool) -> (Project, DeviceId) 
             name: definition.name,
             path: definition.path,
             fields: definition.fields,
+            description: String::new(),
+            source: None,
+            trigger_encoding: Default::default(),
         });
     }
+    let values = &mut p.tracks[0].devices[0].target_mut().unwrap().values;
+    values.remove_entry(&entry());
+    values.set_number(&entry(), &field("f1"), range[1]);
     p.validate().unwrap();
     (p, device)
 }
@@ -84,7 +100,7 @@ fn float_to_int_refuses_outside_and_single_value_ranges_atomically() {
             rejected(
                 &mut p,
                 device,
-                TargetEdit::SetFieldType {
+                DefinitionEdit::SetFieldType {
                     entry: entry(),
                     field: field("f1"),
                     value_type: FieldType::Int,
@@ -113,13 +129,13 @@ fn float_to_int_clips_boundary_ranges_and_rounds_fractional_bounds_outward() {
             change(
                 &mut p,
                 device,
-                TargetEdit::SetFieldType {
+                DefinitionEdit::SetFieldType {
                     entry: entry(),
                     field: field("f1"),
                     value_type: FieldType::Int,
                 },
             );
-            let target = p.tracks[0].devices[0].target().unwrap();
+            let target = p.definition_of(device).unwrap();
             let f = if parameter {
                 &target.parameters[0].fields[0]
             } else {
@@ -128,7 +144,7 @@ fn float_to_int_clips_boundary_ranges_and_rounds_fractional_bounds_outward() {
             assert_eq!(f.range, Some(expected));
             assert_eq!(f.value_type, FieldType::Int);
             assert_eq!(f.default, OscArgument::Int(default));
-            assert_eq!(f.value, Some(value));
+            assert_eq!(held(&p, device, &entry(), &field("f1")), Some(value));
             p.validate().unwrap();
         }
     }
@@ -141,7 +157,7 @@ fn fields_have_frozen_keys_ordered_views_and_atomic_value_edits() {
         change(
             &mut p,
             device,
-            TargetEdit::AddField {
+            DefinitionEdit::AddField {
                 entry: entry(),
                 value_type,
             },
@@ -150,7 +166,7 @@ fn fields_have_frozen_keys_ordered_views_and_atomic_value_edits() {
     change(
         &mut p,
         device,
-        TargetEdit::SetFieldName {
+        DefinitionEdit::SetFieldName {
             entry: entry(),
             field: field("f1"),
             name: "X".into(),
@@ -159,7 +175,7 @@ fn fields_have_frozen_keys_ordered_views_and_atomic_value_edits() {
     change(
         &mut p,
         device,
-        TargetEdit::MoveField {
+        DefinitionEdit::MoveField {
             entry: entry(),
             field: field("f3"),
             to: 0,
@@ -184,7 +200,12 @@ fn fields_have_frozen_keys_ordered_views_and_atomic_value_edits() {
         values,
         vec![(field("f3"), 0.0), (field("f1"), 0.75), (field("f2"), 1.0)]
     );
-    let fields = p.track(target.track).unwrap().fields().collect::<Vec<_>>();
+    let fields = p
+        .track(target.track)
+        .unwrap()
+        .fields(&p.definitions)
+        .filter(|f| f.parameter.key.0 != DEVICE_ON)
+        .collect::<Vec<_>>();
     assert_eq!(fields.len(), 4);
     assert_eq!(fields[0].field, field("f3"));
     assert_eq!(fields[3].field, field("value"));
@@ -219,7 +240,7 @@ fn fields_have_frozen_keys_ordered_views_and_atomic_value_edits() {
     change(
         &mut p,
         device,
-        TargetEdit::RemoveField {
+        DefinitionEdit::RemoveField {
             entry: entry(),
             field: field("f2"),
         },
@@ -227,7 +248,7 @@ fn fields_have_frozen_keys_ordered_views_and_atomic_value_edits() {
     change(
         &mut p,
         device,
-        TargetEdit::RemoveField {
+        DefinitionEdit::RemoveField {
             entry: entry(),
             field: field("f3"),
         },
@@ -235,7 +256,7 @@ fn fields_have_frozen_keys_ordered_views_and_atomic_value_edits() {
     rejected(
         &mut p,
         device,
-        TargetEdit::RemoveField {
+        DefinitionEdit::RemoveField {
             entry: entry(),
             field: field("f1"),
         },
@@ -243,7 +264,7 @@ fn fields_have_frozen_keys_ordered_views_and_atomic_value_edits() {
     rejected(
         &mut p,
         device,
-        TargetEdit::MoveField {
+        DefinitionEdit::MoveField {
             entry: entry(),
             field: field("f1"),
             to: 1,
@@ -272,7 +293,6 @@ fn type_control_matrix_and_bounds_apply_to_events_and_parameters() {
             for control in controls {
                 let mut f = FieldDef::new(field("f1"), kind, parameter);
                 f.control = control;
-                f.seed_current();
                 if control == Control::Enum {
                     f.options = match kind {
                         FieldType::String => ["0", "1"]
@@ -328,8 +348,13 @@ fn type_control_matrix_and_bounds_apply_to_events_and_parameters() {
     }
     let mut f = FieldDef::new(field("f1"), FieldType::String, true);
     f.options.truncate(1);
-    assert!(f.validate(true).is_err());
+    // One option suits a parameter as well as an event (format 18); none suits neither.
+    f.validate(true).unwrap();
     f.validate(false).unwrap();
+    let mut empty = f.clone();
+    empty.options.clear();
+    assert!(empty.validate(true).is_err());
+    assert!(empty.validate(false).is_err());
     f.options[0].label = "different".into();
     assert!(f.validate(false).is_err());
     f = FieldDef::new(field("f1"), FieldType::Float, true);
@@ -350,7 +375,7 @@ fn definition_edits_cover_controls_defaults_options_ranges_and_thresholds() {
     change(
         &mut p,
         device,
-        TargetEdit::SetFieldControl {
+        DefinitionEdit::SetFieldControl {
             entry: entry(),
             field: key.clone(),
             control: Control::Dial,
@@ -360,7 +385,7 @@ fn definition_edits_cover_controls_defaults_options_ranges_and_thresholds() {
     change(
         &mut p,
         device,
-        TargetEdit::SetFieldRange {
+        DefinitionEdit::SetFieldRange {
             entry: entry(),
             field: key.clone(),
             range: Some([-2.0, 3.0]),
@@ -369,7 +394,7 @@ fn definition_edits_cover_controls_defaults_options_ranges_and_thresholds() {
     change(
         &mut p,
         device,
-        TargetEdit::SetFieldDefault {
+        DefinitionEdit::SetFieldDefault {
             entry: entry(),
             field: key.clone(),
             default: OscArgument::Float(2.0),
@@ -378,7 +403,7 @@ fn definition_edits_cover_controls_defaults_options_ranges_and_thresholds() {
     change(
         &mut p,
         device,
-        TargetEdit::SetFieldThreshold {
+        DefinitionEdit::SetFieldThreshold {
             entry: entry(),
             field: key.clone(),
             threshold: 0.5,
@@ -396,7 +421,7 @@ fn definition_edits_cover_controls_defaults_options_ranges_and_thresholds() {
     rejected(
         &mut p,
         device,
-        TargetEdit::SetFieldThreshold {
+        DefinitionEdit::SetFieldThreshold {
             entry: entry(),
             field: key.clone(),
             threshold: -1.0,
@@ -405,7 +430,7 @@ fn definition_edits_cover_controls_defaults_options_ranges_and_thresholds() {
     rejected(
         &mut p,
         device,
-        TargetEdit::SetFieldRange {
+        DefinitionEdit::SetFieldRange {
             entry: entry(),
             field: key.clone(),
             range: None,
@@ -414,7 +439,7 @@ fn definition_edits_cover_controls_defaults_options_ranges_and_thresholds() {
     rejected(
         &mut p,
         device,
-        TargetEdit::SetFieldDefault {
+        DefinitionEdit::SetFieldDefault {
             entry: entry(),
             field: key.clone(),
             default: OscArgument::Float(4.0),
@@ -423,7 +448,7 @@ fn definition_edits_cover_controls_defaults_options_ranges_and_thresholds() {
     change(
         &mut p,
         device,
-        TargetEdit::SetFieldControl {
+        DefinitionEdit::SetFieldControl {
             entry: entry(),
             field: key.clone(),
             control: Control::Enum,
@@ -432,7 +457,7 @@ fn definition_edits_cover_controls_defaults_options_ranges_and_thresholds() {
     change(
         &mut p,
         device,
-        TargetEdit::SetFieldOptions {
+        DefinitionEdit::SetFieldOptions {
             entry: entry(),
             field: key.clone(),
             options: vec![
@@ -450,7 +475,7 @@ fn definition_edits_cover_controls_defaults_options_ranges_and_thresholds() {
     rejected(
         &mut p,
         device,
-        TargetEdit::SetFieldOptions {
+        DefinitionEdit::SetFieldOptions {
             entry: entry(),
             field: key.clone(),
             options: vec![],
@@ -459,13 +484,13 @@ fn definition_edits_cover_controls_defaults_options_ranges_and_thresholds() {
     change(
         &mut p,
         device,
-        TargetEdit::SetFieldType {
+        DefinitionEdit::SetFieldType {
             entry: entry(),
             field: key.clone(),
             value_type: FieldType::String,
         },
     );
-    let t = p.device(device).unwrap().1.target().unwrap();
+    let t = p.definition_of(device).unwrap();
     let f = &t.parameters[0].fields[0];
     assert_eq!(f.key, key);
     assert_eq!(f.control, Control::Enum);
@@ -474,7 +499,7 @@ fn definition_edits_cover_controls_defaults_options_ranges_and_thresholds() {
     rejected(
         &mut p,
         device,
-        TargetEdit::SetFieldControl {
+        DefinitionEdit::SetFieldControl {
             entry: entry(),
             field: key.clone(),
             control: Control::Toggle,
@@ -483,13 +508,13 @@ fn definition_edits_cover_controls_defaults_options_ranges_and_thresholds() {
     change(
         &mut p,
         device,
-        TargetEdit::SetFieldType {
+        DefinitionEdit::SetFieldType {
             entry: entry(),
             field: key.clone(),
             value_type: FieldType::Bool,
         },
     );
-    let t = p.device(device).unwrap().1.target().unwrap();
+    let t = p.definition_of(device).unwrap();
     assert_eq!(t.parameters[0].fields[0].control, Control::Toggle);
 }
 
@@ -500,7 +525,7 @@ fn new_events_can_grow_to_sixteen_fields_but_no_further() {
     change(
         &mut p,
         device,
-        TargetEdit::AddEvent {
+        DefinitionEdit::AddEvent {
             path: OscAddress::Relative("/cue".into()),
             name: String::new(),
         },
@@ -509,7 +534,7 @@ fn new_events_can_grow_to_sixteen_fields_but_no_further() {
         change(
             &mut p,
             device,
-            TargetEdit::AddField {
+            DefinitionEdit::AddField {
                 entry: entry.clone(),
                 value_type: FieldType::Int,
             },
@@ -518,7 +543,7 @@ fn new_events_can_grow_to_sixteen_fields_but_no_further() {
     rejected(
         &mut p,
         device,
-        TargetEdit::AddField {
+        DefinitionEdit::AddField {
             entry: entry.clone(),
             value_type: FieldType::Int,
         },
@@ -526,7 +551,7 @@ fn new_events_can_grow_to_sixteen_fields_but_no_further() {
     change(
         &mut p,
         device,
-        TargetEdit::RemoveField {
+        DefinitionEdit::RemoveField {
             entry: entry.clone(),
             field: field("f16"),
         },
@@ -534,7 +559,7 @@ fn new_events_can_grow_to_sixteen_fields_but_no_further() {
     change(
         &mut p,
         device,
-        TargetEdit::AddField {
+        DefinitionEdit::AddField {
             entry,
             value_type: FieldType::Int,
         },
@@ -594,7 +619,7 @@ fn enum_option_edits_preserve_the_wire_value_or_fall_back_to_the_default() {
             ),
         ] {
             let (mut p, device, target) = fixture();
-            let t = p.tracks[0].devices[0].target_mut().unwrap();
+            let t = p.definition_of_mut(device).unwrap();
             let f = &mut t.parameters[0].fields[0];
             f.value_type = kind;
             f.control = Control::Enum;
@@ -605,7 +630,8 @@ fn enum_option_edits_preserve_the_wire_value_or_fall_back_to_the_default() {
             };
             f.options = vec![wide.clone(), mid.clone(), narrow.clone()];
             f.default = default.value.clone();
-            f.value = Some(1.0);
+            let values = &mut p.tracks[0].devices[0].target_mut().unwrap().values;
+            values.set_number(&entry(), &field("f1"), 1.0);
             p.validate().unwrap();
             let expected_index = options.iter().position(|o| *o == expected).unwrap() as f64;
             let expected_default = if options.contains(&default) {
@@ -616,7 +642,7 @@ fn enum_option_edits_preserve_the_wire_value_or_fall_back_to_the_default() {
             change(
                 &mut p,
                 device,
-                TargetEdit::SetFieldOptions {
+                DefinitionEdit::SetFieldOptions {
                     entry: entry(),
                     field: field("f1"),
                     options,
@@ -628,7 +654,7 @@ fn enum_option_edits_preserve_the_wire_value_or_fall_back_to_the_default() {
                 view.fields[0].argument(view.fields[0].value),
                 Some(expected.value)
             );
-            let t = p.device(device).unwrap().1.target().unwrap();
+            let t = p.definition_of(device).unwrap();
             assert_eq!(t.parameters[0].fields[0].default, expected_default);
         }
     }
@@ -641,7 +667,7 @@ fn field_limits_keys_and_format_seven_round_trip() {
         change(
             &mut p,
             device,
-            TargetEdit::AddField {
+            DefinitionEdit::AddField {
                 entry: entry(),
                 value_type: FieldType::Float,
             },
@@ -650,12 +676,12 @@ fn field_limits_keys_and_format_seven_round_trip() {
     rejected(
         &mut p,
         device,
-        TargetEdit::AddField {
+        DefinitionEdit::AddField {
             entry: entry(),
             value_type: FieldType::Float,
         },
     );
-    let t = p.device(device).unwrap().1.target().unwrap();
+    let t = p.definition_of(device).unwrap();
     assert_eq!(t.parameters[0].fresh_field_key(""), field("f17"));
     assert_eq!(
         t.parameters[0].fresh_field_key("Name Here"),
@@ -703,11 +729,14 @@ fn event_field_moves_and_retypes_follow_keys_without_rewriting_hit_defaults() {
         .unwrap()
         .definition
         .clone();
-    let (device, entry) = (reference.device, reference.key.clone());
+    let (device, entry) = (
+        reference.event().unwrap().device,
+        reference.event().unwrap().key.clone(),
+    );
     change(
         &mut p,
         device,
-        TargetEdit::AddField {
+        DefinitionEdit::AddField {
             entry: entry.clone(),
             value_type: FieldType::Int,
         },
@@ -725,7 +754,7 @@ fn event_field_moves_and_retypes_follow_keys_without_rewriting_hit_defaults() {
     change(
         &mut p,
         device,
-        TargetEdit::MoveField {
+        DefinitionEdit::MoveField {
             entry: entry.clone(),
             field: field("f1"),
             to: 1,
@@ -748,7 +777,7 @@ fn event_field_moves_and_retypes_follow_keys_without_rewriting_hit_defaults() {
     change(
         &mut p,
         device,
-        TargetEdit::SetFieldType {
+        DefinitionEdit::SetFieldType {
             entry: entry.clone(),
             field: field("f1"),
             value_type: FieldType::String,
@@ -757,7 +786,7 @@ fn event_field_moves_and_retypes_follow_keys_without_rewriting_hit_defaults() {
     change(
         &mut p,
         device,
-        TargetEdit::SetFieldDefault {
+        DefinitionEdit::SetFieldDefault {
             entry: entry.clone(),
             field: field("f1"),
             default: OscArgument::String("future hits".into()),
@@ -778,9 +807,7 @@ fn event_field_moves_and_retypes_follow_keys_without_rewriting_hit_defaults() {
         );
     }
     assert_eq!(
-        p.track(track)
-            .unwrap()
-            .event_def(&reference)
+        p.event_def(track, reference.event().unwrap())
             .unwrap()
             .1
             .fields[1]
@@ -790,7 +817,7 @@ fn event_field_moves_and_retypes_follow_keys_without_rewriting_hit_defaults() {
     rejected(
         &mut p,
         device,
-        TargetEdit::SetFieldThreshold {
+        DefinitionEdit::SetFieldThreshold {
             entry: entry.clone(),
             field: field("f1"),
             threshold: 0.1,
@@ -799,7 +826,7 @@ fn event_field_moves_and_retypes_follow_keys_without_rewriting_hit_defaults() {
     change(
         &mut p,
         device,
-        TargetEdit::RemoveField {
+        DefinitionEdit::RemoveField {
             entry,
             field: field("f1"),
         },
@@ -813,7 +840,7 @@ fn entering_string_enum_seeds_named_options() {
     change(
         &mut p,
         device,
-        TargetEdit::SetFieldDefault {
+        DefinitionEdit::SetFieldDefault {
             entry: entry(),
             field: field("f1"),
             default: OscArgument::Float(0.25),
@@ -823,7 +850,7 @@ fn entering_string_enum_seeds_named_options() {
     change(
         &mut p,
         device,
-        TargetEdit::SetFieldType {
+        DefinitionEdit::SetFieldType {
             entry: entry(),
             field: field("f1"),
             value_type: FieldType::String,
@@ -843,7 +870,7 @@ fn entering_string_enum_seeds_named_options() {
     change(
         &mut p,
         device,
-        TargetEdit::SetFieldOptions {
+        DefinitionEdit::SetFieldOptions {
             entry: entry(),
             field: field("f1"),
             options: vec![
@@ -861,7 +888,7 @@ fn entering_string_enum_seeds_named_options() {
     change(
         &mut p,
         device,
-        TargetEdit::SetFieldType {
+        DefinitionEdit::SetFieldType {
             entry: entry(),
             field: field("f1"),
             value_type: FieldType::Bool,
@@ -878,10 +905,9 @@ fn enum_values_must_be_unique_in_models_and_edits() {
     for parameter in [false, true] {
         for kind in [FieldType::Float, FieldType::Int, FieldType::String] {
             let (mut p, device, _) = fixture();
-            let t = p.tracks[0].devices[0].target_mut().unwrap();
+            let t = p.definition_of_mut(device).unwrap();
             let mut f = FieldDef::new(field("f1"), kind, parameter);
             f.control = Control::Enum;
-            f.seed_current();
             if !parameter && kind != FieldType::String {
                 f.range = Some([0.0, 1.0]);
             }
@@ -920,22 +946,23 @@ fn enum_values_must_be_unique_in_models_and_edits() {
                     name: String::new(),
                     path: OscAddress::Relative("/point".into()),
                     fields: vec![f],
+                    description: String::new(),
+                    source: None,
+                    trigger_encoding: Default::default(),
                 });
             }
+            let values = &mut p.tracks[0].devices[0].target_mut().unwrap().values;
+            values.remove_entry(&entry());
+            p.seed_values();
             p.validate().unwrap();
             let before = p.clone();
-            let error = edit::apply(
-                &mut p,
-                ProjectEdit::EditTarget {
-                    device,
-                    edit: TargetEdit::SetFieldOptions {
-                        entry: entry(),
-                        field: field("f1"),
-                        options,
-                    },
-                },
-            )
-            .unwrap_err();
+            let edit = DefinitionEdit::SetFieldOptions {
+                entry: entry(),
+                field: field("f1"),
+                options,
+            };
+            let edit = ProjectEdit::edit_definition_of(&p, device, edit).unwrap();
+            let error = edit::apply(&mut p, edit).unwrap_err();
             assert_eq!(error.0, "Enum option values must be unique");
             assert_eq!(p, before);
         }
@@ -952,7 +979,7 @@ fn retyping_non_enums_to_string_uses_fresh_defaults() {
         change(
             &mut p,
             device,
-            TargetEdit::SetFieldType {
+            DefinitionEdit::SetFieldType {
                 entry: entry(),
                 field: field("f1"),
                 value_type: kind,
@@ -961,7 +988,7 @@ fn retyping_non_enums_to_string_uses_fresh_defaults() {
         change(
             &mut p,
             device,
-            TargetEdit::SetFieldDefault {
+            DefinitionEdit::SetFieldDefault {
                 entry: entry(),
                 field: field("f1"),
                 default,
@@ -974,7 +1001,7 @@ fn retyping_non_enums_to_string_uses_fresh_defaults() {
         change(
             &mut p,
             device,
-            TargetEdit::SetFieldType {
+            DefinitionEdit::SetFieldType {
                 entry: entry(),
                 field: field("f1"),
                 value_type: FieldType::String,
@@ -1000,7 +1027,7 @@ fn new_enums_use_spelled_labels_and_one_based_typed_values() {
             change(
                 &mut p,
                 device,
-                TargetEdit::SetFieldType {
+                DefinitionEdit::SetFieldType {
                     entry: entry(),
                     field: field("f1"),
                     value_type: kind,
@@ -1009,13 +1036,13 @@ fn new_enums_use_spelled_labels_and_one_based_typed_values() {
             change(
                 &mut p,
                 device,
-                TargetEdit::SetFieldControl {
+                DefinitionEdit::SetFieldControl {
                     entry: entry(),
                     field: field("f1"),
                     control: Control::Enum,
                 },
             );
-            let t = p.device(device).unwrap().1.target().unwrap();
+            let t = p.definition_of(device).unwrap();
             let f = if parameter {
                 &t.parameters[0].fields[0]
             } else {
@@ -1045,7 +1072,8 @@ fn new_enums_use_spelled_labels_and_one_based_typed_values() {
                 expected
             );
             assert_eq!(f.default, expected[0]);
-            assert_eq!(f.current_argument(), expected[0]);
+            let view = p.target_view(device).unwrap();
+            assert_eq!(view.current_argument(&entry(), f), expected[0]);
             p.validate().unwrap();
         }
     }
@@ -1130,7 +1158,7 @@ fn slider_and_dial_on_an_unranged_event_number_switch_on_a_range_and_clamp() {
             change(
                 &mut p,
                 device,
-                TargetEdit::AddEvent {
+                DefinitionEdit::AddEvent {
                     path: OscAddress::Relative("/cue".into()),
                     name: String::new(),
                 },
@@ -1138,12 +1166,12 @@ fn slider_and_dial_on_an_unranged_event_number_switch_on_a_range_and_clamp() {
             change(
                 &mut p,
                 device,
-                TargetEdit::AddField {
+                DefinitionEdit::AddField {
                     entry: entry.clone(),
                     value_type: kind,
                 },
             );
-            let t = p.tracks[0].devices[0].target().unwrap();
+            let t = p.definition_of(device).unwrap();
             let f = &t.events[0].fields[0];
             assert_eq!((f.control, f.range), (Control::NumberBox, None));
             assert_eq!(
@@ -1153,13 +1181,13 @@ fn slider_and_dial_on_an_unranged_event_number_switch_on_a_range_and_clamp() {
             change(
                 &mut p,
                 device,
-                TargetEdit::SetFieldDefault {
+                DefinitionEdit::SetFieldDefault {
                     entry: entry.clone(),
                     field: field("f1"),
                     default: default.clone(),
                 },
             );
-            change(
+            instance(
                 &mut p,
                 device,
                 TargetEdit::SetFieldValue {
@@ -1171,27 +1199,31 @@ fn slider_and_dial_on_an_unranged_event_number_switch_on_a_range_and_clamp() {
             change(
                 &mut p,
                 device,
-                TargetEdit::SetFieldControl {
+                DefinitionEdit::SetFieldControl {
                     entry: entry.clone(),
                     field: field("f1"),
                     control,
                 },
             );
-            let t = p.tracks[0].devices[0].target().unwrap();
+            let t = p.definition_of(device).unwrap();
             let f = &t.events[0].fields[0];
             assert_eq!((f.control, f.range), (control, Some(range)));
-            assert_eq!((f.default.clone(), f.current_argument()), clamped);
+            let view = p.target_view(device).unwrap();
+            assert_eq!(
+                (f.default.clone(), view.current_argument(&entry, f)),
+                clamped
+            );
             // Turning the range off falls back to a Number box.
             change(
                 &mut p,
                 device,
-                TargetEdit::SetFieldRange {
+                DefinitionEdit::SetFieldRange {
                     entry,
                     field: field("f1"),
                     range: None,
                 },
             );
-            let t = p.tracks[0].devices[0].target().unwrap();
+            let t = p.definition_of(device).unwrap();
             let f = &t.events[0].fields[0];
             assert_eq!((f.control, f.range), (Control::NumberBox, None));
             p.validate().unwrap();
@@ -1206,7 +1238,7 @@ fn a_parameter_keeps_its_range_when_the_control_changes_to_slider_or_dial() {
         change(
             &mut p,
             device,
-            TargetEdit::SetFieldControl {
+            DefinitionEdit::SetFieldControl {
                 entry: entry(),
                 field: field("f1"),
                 control,
@@ -1227,7 +1259,7 @@ fn parameter_edits_preserve_reports_snapshots_and_revision_on_rejection() {
     change(
         &mut project,
         device,
-        TargetEdit::AddField {
+        DefinitionEdit::AddField {
             entry: entry(),
             value_type: FieldType::Bool,
         },
@@ -1288,9 +1320,9 @@ fn parameter_edits_preserve_reports_snapshots_and_revision_on_rejection() {
         assert_eq!(report, EditReport::default());
         assert_eq!(engine.project_revision(), revision);
         let mut expected = before.clone();
-        let definition = expected.tracks[0].devices[0].target_mut().unwrap();
-        definition.parameters[0].fields[0].value = Some(0.75);
-        definition.parameters[0].fields[1].value = Some(1.0);
+        let values = &mut expected.tracks[0].devices[0].target_mut().unwrap().values;
+        values.set_number(&entry(), &field("f1"), 0.75);
+        values.set_number(&entry(), &field("f2"), 1.0);
         assert_eq!(engine.project(), &expected);
         // A client's saved snapshot must remain suitable for restoring the old values.
         assert_eq!(before.parameter(&target).unwrap().fields[0].value, 0.0);

@@ -61,7 +61,10 @@ pub(crate) fn capture(app: &mut App, menu: bool) {
         key,
         revision: target.revision,
         lane: lanes::Identity::Event(match event(app, target) {
-            Some(event) => event.definition,
+            Some(event) => match event.definition.event() {
+                Some(r) => r.clone(),
+                None => return,
+            },
             None => return,
         }),
         under: menu::Under::Hit(target.index),

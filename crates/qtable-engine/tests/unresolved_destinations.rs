@@ -46,7 +46,9 @@ fn unresolvable_host_neither_blocks_nor_rejects_open_or_edits() {
     engine
         .execute(Command::Edit(ProjectEdit::SetDestination {
             output: TrackId(201),
-            destination: destination("127.0.0.1", receiver.addr().port()).output,
+            destination: destination("127.0.0.1", receiver.addr().port())
+                .output
+                .clone(),
         }))
         .unwrap();
     wait_until("status cleared", || {

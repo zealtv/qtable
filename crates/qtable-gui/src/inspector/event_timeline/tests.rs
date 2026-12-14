@@ -11,8 +11,9 @@ fn setup() -> Timeline {
     .unwrap();
     let mut track = Track::new(TrackId(1), "t", 0);
     let x = OscAddress::Relative("/x".into());
+    let mut definitions = qtable_engine::model::Definitions::default();
     clip.events
-        .push(track.hit(BeatTime(960), x, vec![], || DeviceId(1)));
+        .push(track.hit(&mut definitions, BeatTime(960), x, vec![], || DeviceId(1)));
     Timeline {
         playhead: None,
         lane_playheads: vec![],
@@ -48,6 +49,148 @@ fn press() -> canvas::Event {
 }
 fn cursor(x: f32, y: f32) -> mouse::Cursor {
     mouse::Cursor::Available(Point::new(x + 20.0, y + 30.0))
+}
+
+mod freeform_deselect {
+    use super::*;
+    use crate::app::App;
+    use crate::inspector::{event_editor, lane_view::EditorTab, message_field};
+    use qtable_engine::{edit::ProjectEdit, engine::Command, model::Lane};
+
+    fn app(tab: EditorTab) -> (App, ClipKey) {
+        let mut app = App::new(
+            qtable_engine::engine::Engine::new(crate::files::new_project()).unwrap(),
+            "120".into(),
+            None,
+        );
+        crate::edit_actions::execute_edit(
+            &mut app,
+            Command::Edit(ProjectEdit::CreateClip {
+                track: TrackId(1),
+                slot: 0,
+                length: BeatTime(3840),
+            }),
+        );
+        app.chrome.detail_open = true;
+        app.selection.inspector_tab = crate::inspector_panel::Tab::Clip;
+        app.selection.clip = Some(crate::grid::Selection {
+            track: TrackId(1),
+            slot: 0,
+        });
+        event_editor::reconcile(&mut app);
+        message_field::submit(&mut app, (TrackId(1), 0), "/first 1");
+        crate::inspector::lane_view::choose_tab(&mut app, TrackId(1), 0, tab);
+        let clip = app.project().clip(TrackId(1), 0).unwrap();
+        let key = ClipKey {
+            track: TrackId(1),
+            slot: 0,
+            id: clip.id,
+            epoch: app.clip_view.editor.epoch,
+        };
+        event_editor::handle(&mut app, Action::Header(key, 0));
+        (app, key)
+    }
+
+    fn timeline(app: &App, key: ClipKey, events_only: bool) -> Timeline {
+        let clip = app.project().clip(key.track, key.slot).unwrap();
+        let mut timeline = setup();
+        timeline.key = key;
+        timeline.clip = clip.clone().into();
+        timeline.model = LaneModel::build(app.project(), key.track, clip).into();
+        timeline.context = Context {
+            events_only,
+            focused: app.clip_view.editor.focused,
+            revision: app.project_revision(),
+            content: app.clip_view.editor.content.clone(),
+            lane_range: lanes::range(
+                &app.clip_view.editor,
+                key,
+                &app.project().definitions,
+                app.project().track(key.track),
+                clip,
+            ),
+            message: message_field::selected(app, key.track, key.slot),
+            ..Context::default()
+        };
+        timeline
+    }
+
+    fn send(app: &mut App, action: Option<canvas::Action<Message>>) {
+        if let Some(message) = action.and_then(|action| action.into_inner().0) {
+            let _ = crate::update::update(app, crate::messages::Message::Inspector(message));
+        }
+    }
+
+    fn assert_clear(app: &App) {
+        let editor = &app.clip_view.editor;
+        assert_eq!(message_field::selected(app, TrackId(1), 0), None);
+        assert!(
+            editor.content.is_none(),
+            "no insert mark or content selection"
+        );
+        assert!(editor.lanes.is_none(), "no lane header selection");
+        assert!(editor.selected.is_none() && editor.point.is_none());
+    }
+
+    #[test]
+    fn a_press_below_message_lanes_clears_selection_and_submit_adds_a_second_lane() {
+        for tab in [EditorTab::Events, EditorTab::Overview] {
+            let (mut app, key) = app(tab);
+            assert!(message_field::selected(&app, key.track, key.slot).is_some());
+            let timeline = timeline(&app, key, tab == EditorTab::Events);
+            let mut state = State::default();
+            let y = RULER_HEIGHT + timeline.model.height() + 12.0;
+            send(
+                &mut app,
+                timeline.update(&mut state, &press(), bounds(), cursor(300.0, y)),
+            );
+            assert_clear(&app);
+            message_field::submit(&mut app, (key.track, key.slot), "/second 2");
+            let clip = app.project().clip(key.track, key.slot).unwrap();
+            let messages: Vec<_> = clip
+                .lanes
+                .iter()
+                .filter_map(Lane::message)
+                .map(|m| m.text())
+                .collect();
+            assert_eq!(messages, ["/first 1", "/second 2"]);
+        }
+    }
+
+    #[test]
+    fn escape_clears_a_selected_message_lane_without_a_gesture() {
+        for tab in [EditorTab::Events, EditorTab::Overview] {
+            let (mut app, key) = app(tab);
+            let timeline = timeline(&app, key, tab == EditorTab::Events);
+            let mut state = State::default();
+            let escape = canvas::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+                modified_key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+                physical_key: iced::keyboard::key::Physical::Code(
+                    iced::keyboard::key::Code::Escape,
+                ),
+                location: iced::keyboard::Location::Standard,
+                modifiers: iced::keyboard::Modifiers::NONE,
+                text: None,
+                repeat: false,
+            });
+            send(
+                &mut app,
+                timeline.update(&mut state, &escape, bounds(), mouse::Cursor::Unavailable),
+            );
+            // With no gesture the canvas leaves Escape to the window, where fields and
+            // menus take priority over editor selection. A captured timeline press must
+            // have claimed Detail focus even though the outer mouse area never saw it.
+            let canvas::Event::Keyboard(escape) = escape else {
+                unreachable!()
+            };
+            let message =
+                crate::window_event(iced::Event::Keyboard(escape), iced::event::Status::Ignored)
+                    .unwrap();
+            let _ = crate::update::update(&mut app, message);
+            assert_clear(&app);
+        }
+    }
 }
 
 #[test]
@@ -1070,7 +1213,7 @@ fn command_background_click_is_off_grid_and_selected_hit_drag_routes_a_region_mo
     timeline.context.content = Some(content::Selection::time(
         timeline.key,
         BeatTime(480)..BeatTime(1920),
-        vec![lanes::Identity::Event(reference)],
+        vec![lanes::Identity::Event(reference.event().unwrap().clone())],
     ));
     let at = (
         layout.x(timeline.clip.events[0].position),
@@ -1931,5 +2074,265 @@ mod zoom {
         }));
         assert!(sixteenths.contains(&"1.1.2".to_string()), "{sixteenths:?}");
         assert!(sixteenths.contains(&"1.2".to_string()), "{sixteenths:?}");
+    }
+}
+
+#[test]
+fn a_pinned_hit_is_labelled_where_the_gap_to_the_next_hit_fits_it() {
+    use super::markers::{Pinned, pin_labels, pinned_text};
+    let hit = |row, x, text: Option<&str>| Pinned {
+        row,
+        x,
+        text: text.map(str::to_owned),
+    };
+    // Each character 6 px wide: "2" takes 6, "brass" 30.
+    let width = |text: &str| 6.0 * text.chars().count() as f32;
+    let hits = [
+        hit(0, 100.0, Some("0")),
+        hit(0, 130.0, Some("brass")),
+        hit(0, 150.0, None),
+        hit(1, 135.0, None),
+        hit(0, 400.0, Some("3")),
+    ];
+    let labels = pin_labels(&hits, 1000.0, width);
+    // The first fits before the second (125 - 3 >= 108 + 6); "brass" doesn't fit before the
+    // third; the following hit has none; another lane's hit doesn't crowd lane 0; the last runs
+    // to the right edge.
+    assert_eq!(
+        labels,
+        [(0, 108.0, "0".to_owned()), (4, 408.0, "3".to_owned())]
+    );
+    assert!(
+        pin_labels(&hits, 410.0, width)
+            .iter()
+            .all(|(i, ..)| *i != 4),
+        "no room left"
+    );
+    // Ten thousand pinned hits a point apart: one sort finds the neighbours, and no label has
+    // room for a character, so none is measured.
+    let crowded: Vec<_> = (0..10_000).map(|i| hit(0, i as f32, Some("48"))).collect();
+    let measured = std::cell::Cell::new(0);
+    let started = std::time::Instant::now();
+    let labels = pin_labels(&crowded, 20_000.0, |text: &str| {
+        measured.set(measured.get() + 1);
+        width(text)
+    });
+    assert_eq!(labels.len(), 1, "only the last has room");
+    assert_eq!(measured.get(), 1);
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    let project = crate::inspector::hit_path::tests::example();
+    let track = project.tracks[0].id;
+    let pinned = &project.tracks[0].slots[0].clip.as_ref().unwrap().events[2];
+    assert_eq!(pinned_text(&project, track, pinned).as_deref(), Some("2"));
+    let following = &project.tracks[0].slots[1].clip.as_ref().unwrap().events[2];
+    assert_eq!(pinned_text(&project, track, following), None);
+}
+
+#[test]
+fn a_label_reads_its_values_as_the_path_group_lists_them_and_drops_pins_the_path_no_longer_places()
+{
+    use super::markers::pinned_text;
+    use qtable_engine::model::{PathValue, PathVariable, VariableKey, VariableValues};
+    let mut project = crate::inspector::hit_path::tests::example();
+    let track = project.tracks[0].id;
+    // `/{box}/{a}`, declared box then a, as the Path group lists them; key order would put `a` first.
+    let target = project.tracks[0].devices[0].kind.target_mut().unwrap();
+    target.variables.push(PathVariable::new(
+        VariableKey("a".into()),
+        "a",
+        VariableValues::range(0, 3),
+    ));
+    // A Target Path's braces load as stored text; `Path::new` takes no braces.
+    let braced =
+        |path: &str| ron::from_str::<qtable_engine::model::Path>(&format!("{path:?}")).unwrap();
+    target.path = braced("/{box}/{a}");
+    let event = &mut project.tracks[0].slots[0].clip.as_mut().unwrap().events[2];
+    event
+        .variables
+        .insert(VariableKey("a".into()), PathValue::Int(1));
+    let event = event.clone();
+    assert_eq!(pinned_text(&project, track, &event).as_deref(), Some("2 1"));
+    // Once the braces of `a` go, its stored pin carries no label (no Path field could clear it).
+    let mut set_path = |path: &str| {
+        let target = project.tracks[0].devices[0].kind.target_mut().unwrap();
+        target.path = braced(path);
+        pinned_text(&project, track, &event)
+    };
+    assert_eq!(set_path("/{box}").as_deref(), Some("2"));
+    assert_eq!(set_path("/boxes"), None);
+}
+
+#[test]
+fn a_dragged_hit_s_label_moves_with_it() {
+    let mut timeline = setup();
+    timeline.context.pins = std::rc::Rc::from(vec![Some("2".to_owned())]);
+    let layout = timeline.layout(Rectangle::new(Point::ORIGIN, bounds().size()));
+    let mut state = State::default();
+    let before = timeline.pinned_hits(&state, &layout)[0].x;
+    timeline.update(&mut state, &press(), bounds(), cursor(252.0, 50.0));
+    let moved = canvas::Event::Mouse(mouse::Event::CursorMoved {
+        position: Point::new(342.0, 80.0),
+    });
+    timeline.update(&mut state, &moved, bounds(), cursor(322.0, 50.0));
+    let drag = state.drag.expect("dragging the hit");
+    assert!(drag.preview != BeatTime(960), "the hit moves");
+    let hits = timeline.pinned_hits(&state, &layout);
+    assert_eq!(hits[0].x, layout.x(drag.preview));
+    assert!(hits[0].x > before);
+    assert_eq!(hits[0].text.as_deref(), Some("2"));
+}
+
+mod line_subjects {
+    use super::*;
+    use crate::info::Subject;
+    use crate::inspector::event_editor::lanes::Identity;
+    use crate::inspector::message_line::Source;
+    use crate::inspector::message_line::tests::{argument, project, start};
+
+    /// The message line's set on Overview: event rows, the message lane, then two envelopes.
+    fn overview() -> Timeline {
+        let project = project();
+        let clip = project.clip(TrackId(1), 0).unwrap().clone();
+        let model = LaneModel::build(&project, TrackId(1), &clip);
+        let mut timeline = setup();
+        timeline.live = vec![None; model.rows.len()];
+        timeline.model = model.into();
+        timeline.clip = clip.into();
+        timeline
+    }
+
+    #[test]
+    fn target_headers_hits_envelope_headers_and_points_name_what_their_lane_sends() {
+        let timeline = overview();
+        let size = Size::new(558.0, 600.0);
+        let layout = timeline.layout(Rectangle::new(Point::ORIGIN, size));
+        let row = |lane: &Identity| {
+            timeline
+                .model
+                .rows
+                .iter()
+                .position(|r| r.kind.identity() == *lane)
+                .unwrap()
+        };
+        let middle = |row: usize| RULER_HEIGHT + timeline.model.rows[row].top + 12.0;
+        let line = |lane: &Identity, items: Vec<usize>| {
+            Some(Subject::Line(Source {
+                track: TrackId(1),
+                slot: 0,
+                lane: lane.clone(),
+                items,
+            }))
+        };
+        let event = Identity::Event(start());
+        assert_eq!(
+            timeline.info_about(Point::new(40.0, middle(row(&event))), size),
+            (Id::EventLane, line(&event, vec![]))
+        );
+        let hit = Point::new(layout.x(BeatTime(960)), middle(row(&event)));
+        assert_eq!(
+            timeline.info_about(hit, size),
+            (Id::EventHit, line(&event, vec![1]))
+        );
+        let envelope = Identity::Envelope(argument("opacity", "value"));
+        let envelope_row = row(&envelope);
+        assert_eq!(
+            timeline.info_about(Point::new(40.0, middle(envelope_row)), size),
+            (Id::EnvelopeLane, line(&envelope, vec![]))
+        );
+        // The third point: 0.4 at beat 2.
+        let lane = timeline.lane(envelope_row, &layout).unwrap();
+        let point = Point::new(lane.x(BeatTime(1920)), lane.y(0.4));
+        assert_eq!(
+            timeline.info_about(point, size),
+            (Id::EnvelopeLine, line(&envelope, vec![2]))
+        );
+    }
+}
+
+mod message_rows {
+    use super::*;
+    use qtable_engine::model::{HitRef, MessageKey};
+
+    /// The messages fixture's Events tab: trig play, trig stop, then three message lanes.
+    fn messages() -> Timeline {
+        let project = qtable_engine::file::load(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/messages.ron"),
+        )
+        .unwrap();
+        let clip = project.clip(TrackId(1), 0).unwrap().clone();
+        let model = LaneModel::build(&project, TrackId(1), &clip).events();
+        let mut timeline = setup();
+        timeline.live = vec![None; model.rows.len()];
+        timeline.model = model.into();
+        timeline.clip = clip.into();
+        timeline
+    }
+    /// Tall enough for all five rows.
+    fn tall() -> Rectangle {
+        Rectangle::new(Point::new(20.0, 30.0), Size::new(558.0, 400.0))
+    }
+    fn m(key: &str) -> HitRef {
+        HitRef::Message(MessageKey(key.into()))
+    }
+    fn row_y(timeline: &Timeline, row: usize) -> f32 {
+        RULER_HEIGHT + timeline.model.rows[row].top + 12.0
+    }
+
+    #[test]
+    fn a_message_header_and_its_hits_name_the_lane_in_the_info_view() {
+        let timeline = messages();
+        let size = Size::new(558.0, 400.0);
+        let layout = timeline.layout(Rectangle::new(Point::ORIGIN, size));
+        let subject = |key: &str| {
+            Some(crate::info::Subject::Message {
+                track: TrackId(1),
+                slot: 0,
+                key: MessageKey(key.into()),
+            })
+        };
+        assert_eq!(
+            timeline.info_about(Point::new(40.0, row_y(&timeline, 3)), size),
+            (Id::MessageLane, subject("m2"))
+        );
+        let hit = Point::new(layout.x(BeatTime(960)), row_y(&timeline, 3));
+        assert_eq!(
+            timeline.info_about(hit, size),
+            (Id::MessageHit, subject("m2"))
+        );
+        // Empty message-lane space keeps the timeline's own entry.
+        let empty = Point::new(layout.x(BeatTime(1920)), row_y(&timeline, 4));
+        assert_eq!(timeline.info_about(empty, size), (Id::EventTimeline, None));
+    }
+
+    #[test]
+    fn a_message_row_takes_a_double_clicked_hit_and_drags_its_header() {
+        let clock = crate::gesture_clock::test::Clock::new();
+        let timeline = messages();
+        let mut state = State::default();
+        let y = row_y(&timeline, 4);
+        timeline
+            .update(&mut state, &press(), tall(), cursor(301.0, y))
+            .unwrap();
+        clock.advance(std::time::Duration::from_millis(100));
+        let result = timeline
+            .update(&mut state, &press(), tall(), cursor(301.0, y))
+            .unwrap()
+            .into_inner()
+            .0;
+        assert!(
+            matches!(&result, Some(Message::Timeline(Action::Add(_, BeatTime(1440), lane))) if *lane == m("m3")),
+            "{result:?}"
+        );
+        // A message header is stored, so a press starts a header drag; a Target's does not.
+        let _ = timeline.update(&mut state, &press(), tall(), cursor(40.0, y));
+        assert!(state.header_drag.is_some());
+        let mut state = State::default();
+        let _ = timeline.update(
+            &mut state,
+            &press(),
+            tall(),
+            cursor(40.0, row_y(&timeline, 0)),
+        );
+        assert!(state.header_drag.is_none());
     }
 }

@@ -412,7 +412,10 @@ fn three_level_format_11_round_trip_preserves_folds_routes_mappings_and_slot_gap
     file::save(&path, &p).unwrap();
     let bytes = std::fs::read(&path).unwrap();
     let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
-    assert!(String::from_utf8_lossy(&bytes).contains("version: 16"));
+    assert!(
+        String::from_utf8_lossy(&bytes)
+            .contains(&format!("version: {}", qtable_engine::file::FORMAT_VERSION))
+    );
     let loaded = file::load(&path).unwrap();
     assert_eq!(loaded, p);
     assert_eq!(loaded.topology().unwrap().max_depth(), 3);

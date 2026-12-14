@@ -47,14 +47,33 @@ pub(super) fn device<'a>(app: &'a App, device: &'a Device, location: View) -> El
         text(&device.name).size(detail::TEXT_SIZE).into()
     };
     let theme = app.theme;
-    let activator = app.controls().activator(
-        Control::new(
-            ControlId::action(View::Track, "device-on", ControlOwner::Device(id)),
-            Id::DeviceActivator,
-            Activator,
-        )
-        .lit(device.active),
-        Message::Device(Action::Toggle(id)),
+    // The switch shows Device On as playback has it, with the automation LED while an envelope
+    // drives it, as any automated control does.
+    let field = app
+        .project()
+        .device(id)
+        .map(|(track, _)| super::device_on_field(track.id, device));
+    let mark = field.as_ref().and_then(|field| {
+        crate::parameter_gesture::mark(crate::parameter_gesture::automation_state(app, field))
+    });
+    let activator = crate::control::automation_mark::automation_mark(
+        app.controls().activator(
+            Control::new(
+                ControlId::action(View::Track, "device-on", ControlOwner::Device(id)),
+                Id::DeviceActivator,
+                Activator,
+            )
+            .lit(super::shown_on(app, device))
+            // Declared so Map Mode lights the switch and a mapping can toggle Device On.
+            .drives_when(
+                field
+                    .clone()
+                    .map(qtable_engine::model::ControlRef::Argument),
+            ),
+            Message::Device(Action::Toggle(id)),
+        ),
+        mark,
+        &app.theme,
     );
     let selected = app.selection.devices.contains(&id);
     let ink = if selected {
@@ -111,7 +130,7 @@ pub(super) fn device<'a>(app: &'a App, device: &'a Device, location: View) -> El
     });
     framed(
         app,
-        super::face::width(device),
+        super::face::width(device, &app.project().definitions),
         title.into(),
         super::face::view(app, device, location),
     )
@@ -152,7 +171,7 @@ mod tests {
     use super::*;
     use iced::Size;
     use iced::advanced::{Layout, layout, renderer::Headless, widget::Tree};
-    use qtable_engine::edit::{ProjectEdit, TargetEdit};
+    use qtable_engine::edit::{DefinitionEdit, ProjectEdit};
     use qtable_engine::engine::{Command, Engine};
     use qtable_engine::model::{FieldType, NewDevice};
 
@@ -205,19 +224,15 @@ mod tests {
                 let entry = super::super::target_face::target(&app, id)
                     .unwrap()
                     .1
-                    .events[0]
+                    .events()[0]
                     .key
                     .clone();
-                crate::edit_actions::run_edit(
-                    &mut app,
-                    Command::Edit(ProjectEdit::EditTarget {
-                        device: id,
-                        edit: TargetEdit::AddField {
-                            entry,
-                            value_type: FieldType::Float,
-                        },
-                    }),
-                );
+                let add = DefinitionEdit::AddField {
+                    entry,
+                    value_type: FieldType::Float,
+                };
+                let add = ProjectEdit::edit_definition_of(app.project(), id, add).unwrap();
+                crate::edit_actions::run_edit(&mut app, Command::Edit(add));
             }
         }
         let _ = crate::update::update(

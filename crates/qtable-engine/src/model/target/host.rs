@@ -1,10 +1,51 @@
-//! A Target answers for the parameters its user defined; each field's value lives in the
-//! definition.
+//! A Target answers for the parameters its definition declares, and for its path variables as
+//! one more parameter under the reserved key `TARGET_PATH`, with no address of its own; each
+//! argument's current value lives on the instance, per track.
 use super::*;
 use std::borrow::Cow;
 
-impl TargetDevice {
-    fn info<'a>(&'a self, definition: &'a ParameterDef) -> ParameterInfo<'a> {
+impl<'a> TargetView<'a> {
+    /// The parameter's address before track and output resolution: a relative one sits under
+    /// the Target's own path, each path variable at the control's stored value.
+    fn definition_parameter_piece(self, entry: &ParameterDef) -> OscAddress {
+        self.piece(&entry.path)
+    }
+
+    /// The path variables as one parameter, one argument per variable keyed by its key: the face
+    /// control's value, lanes, Map Mode and the remote reach them through the seam. It sends
+    /// nothing itself (no address); hits read it when they send. None with no variable.
+    fn path_info(self) -> Option<ParameterInfo<'a>> {
+        let variables = &self.instance.variables;
+        let first = variables.first()?;
+        let fields = variables.iter().map(variable_info).collect();
+        Some(ParameterInfo {
+            key: ParameterKey(TARGET_PATH.into()),
+            // One variable names its lane itself ("box"); several read "Path box", "Path n".
+            name: Cow::Borrowed(if variables.len() == 1 {
+                first.name.as_str()
+            } else {
+                "Path"
+            }),
+            fields,
+            output: Cow::Owned(ParameterOutput::default()),
+            mapping: None,
+            enabled: true,
+        })
+    }
+
+    /// One variable's argument under `TARGET_PATH`, without building the others' (a value
+    /// update on the scheduler reads its arguments one at a time).
+    pub(in crate::model) fn path_field(self, key: &FieldKey) -> Option<FieldInfo<'a>> {
+        self.instance
+            .variables
+            .iter()
+            .find(|v| v.key.0 == key.0)
+            .map(variable_info)
+    }
+
+    fn info(self, definition: &'a ParameterDef) -> ParameterInfo<'a> {
+        #[cfg(test)]
+        lookup_counts::info();
         let fields = definition
             .fields
             .iter()
@@ -17,10 +58,10 @@ impl TargetDevice {
                         .field_spec(position)
                         .expect("position of a field"),
                 ),
-                value: f.value.unwrap_or_else(|| f.default_value()),
+                value: self.number(&definition.key, f),
                 value_type: f.value_type,
                 control: f.control,
-                options: &f.options,
+                options: Cow::Borrowed(&f.options),
                 threshold: f.effective_threshold(),
                 axis: f.axis(),
             })
@@ -30,10 +71,10 @@ impl TargetDevice {
             name: Cow::Borrowed(definition.display_name()),
             fields,
             output: Cow::Owned(ParameterOutput {
-                // The device's Device On decides this; see `Device`'s `ParameterHost`.
+                // The device's Device On decides this; see `DeviceHost`.
                 enabled: true,
                 send_mode: definition.send_mode,
-                address: resolve_address(self.path.as_str(), &definition.path),
+                address: self.piece(&definition.path).text().to_owned(),
                 ..ParameterOutput::default()
             }),
             // Its values already sit in the receiver's units.
@@ -41,35 +82,69 @@ impl TargetDevice {
             enabled: true,
         }
     }
+
+    /// The Target's side of `ParameterHost::parameters`: every parameter its definition declares.
+    pub(in crate::model) fn parameter_infos(self) -> Vec<ParameterInfo<'a>> {
+        self.definition
+            .parameters
+            .iter()
+            .map(|p| self.info(p))
+            .chain(self.path_info())
+            .collect()
+    }
+
+    pub(in crate::model) fn parameter_info(self, key: &ParameterKey) -> Option<ParameterInfo<'a>> {
+        if key.0 == TARGET_PATH {
+            return self.path_info();
+        }
+        Some(self.info(self.definition.parameter(key)?))
+    }
+
+    pub(in crate::model) fn addressed_parameter_infos(
+        self,
+    ) -> Vec<(ParameterInfo<'a>, Option<OscAddress>)> {
+        self.definition
+            .parameters
+            .iter()
+            .map(|p| (self.info(p), Some(self.definition_parameter_piece(p))))
+            .chain(self.path_info().map(|info| (info, None)))
+            .collect()
+    }
+
+    pub(in crate::model) fn address_piece(self, key: &ParameterKey) -> Option<OscAddress> {
+        Some(self.definition_parameter_piece(self.definition.parameter(key)?))
+    }
 }
 
-impl ParameterHost for TargetDevice {
-    fn host_name(&self) -> Cow<'_, str> {
-        "Target".into()
+/// A path variable as an argument of `TARGET_PATH`.
+fn variable_info(variable: &PathVariable) -> FieldInfo<'_> {
+    FieldInfo {
+        key: Cow::Owned(variable.field_key()),
+        name: Cow::Borrowed(variable.name.as_str()),
+        spec: Cow::Owned(variable.spec()),
+        value: variable.control_number(),
+        value_type: variable.value_type(),
+        control: variable.control(),
+        options: Cow::Owned(variable.options()),
+        threshold: 0.0,
+        axis: variable.axis(),
     }
-    fn parameters(&self) -> Vec<ParameterInfo<'_>> {
-        self.parameters.iter().map(|p| self.info(p)).collect()
-    }
-    fn parameter(&self, key: &ParameterKey) -> Option<ParameterInfo<'_>> {
-        Some(self.info(TargetDevice::parameter(self, key)?))
-    }
-    fn set_values(&mut self, key: &ParameterKey, checked: &[(FieldKey, f64)]) {
-        let Some(parameter) = self.parameter_mut(key) else {
+}
+
+impl TargetDevice {
+    /// Store values the caller has already checked against the definition's argument specs.
+    pub(in crate::model) fn set_values(&mut self, key: &ParameterKey, checked: &[(FieldKey, f64)]) {
+        if key.0 == TARGET_PATH {
+            for (field, value) in checked {
+                if let Some(variable) = self.variables.iter_mut().find(|v| v.key.0 == field.0) {
+                    variable.set_current(variable.values.quantise(*value));
+                }
+            }
             return;
-        };
-        for (key, value) in checked {
-            if let Some(field) = parameter.fields.iter_mut().find(|f| f.key == *key) {
-                field.value = Some(*value);
-            }
         }
-    }
-    fn address_piece(&self, key: &ParameterKey) -> Option<OscAddress> {
-        let entry = TargetDevice::parameter(self, key)?;
-        Some(match &entry.path {
-            OscAddress::Absolute(_) => entry.path.clone(),
-            OscAddress::Relative(_) => {
-                OscAddress::Relative(resolve_address(self.path.as_str(), &entry.path))
-            }
-        })
+        let entry = EntryKey(key.0.clone());
+        for (field, value) in checked {
+            self.values.set_number(&entry, field, *value);
+        }
     }
 }

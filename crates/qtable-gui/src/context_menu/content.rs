@@ -165,15 +165,17 @@ pub(crate) fn content_entries(app: &App, target: &ContentTarget) -> Vec<Entry> {
 
     let device = match &target.lane {
         Identity::Event(definition) => {
-            let defined = app
-                .project()
-                .track(track)
-                .is_some_and(|t| t.event_def(definition).is_some());
+            let defined = app.project().track(track).is_some_and(|t| {
+                t.event_def(&app.project().definitions, definition)
+                    .is_some()
+            });
             super::go_to_device_entry(track, Some(definition.clone()), defined, false)
         }
         Identity::Envelope(argument) => {
             vec![super::go_to_parameter_entry(app, track, argument.clone())]
         }
+        // A message lane has no device to go to.
+        Identity::Message(_) => Vec::new(),
     };
 
     let mut entries = Vec::new();

@@ -141,10 +141,11 @@ impl<M> Widget<M, Theme, Renderer> for Region<'_, M> {
                 visible.push((window_hit, target));
                 if self.drag.is_some_and(|drag| {
                     drag.moved
-                        && !drag.refused
+                        && drag.refused.is_none()
                         && match target {
                             DropTarget::Column(_) => drag.over == Some(target),
                             DropTarget::Chain { .. } => window_hit.contains(drag.cursor),
+                            DropTarget::Empty => false,
                         }
                 }) && let Some(marker) = translate(marker).intersection(viewport)
                 {

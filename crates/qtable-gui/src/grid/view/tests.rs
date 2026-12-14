@@ -22,6 +22,8 @@ fn app() -> App {
                     id: SceneId(id),
                     name: format!("Scene {id}"),
                     follow_actions: Default::default(),
+                    tempo: None,
+                    time_signature: None,
                 })
                 .collect(),
             ..Project::default()
@@ -155,3 +157,35 @@ fn output_header_slots_and_footer_controls_align_after_mirrored_scroll() {
     }
 }
 const COLUMN_STRIDE: f32 = super::super::COLUMN_W + GAP;
+
+/// The cached layers key on what the canvases show, not only on the region's size: the slot rows
+/// grow at a steady size when a strip row is unchecked or Map Mode is left, and the track columns
+/// widen when the output columns narrow, and the rows or columns that uncovers need their text.
+#[test]
+fn the_cache_key_follows_the_slot_rows_and_track_columns_at_one_region_size() {
+    let size = Size::new(1400.0, 900.0);
+    let all = [Row::Output, Row::Path, Row::Mixer, Row::TrackDelay];
+    let region = |map_mode, checked: &[Row], between_width| {
+        Areas::of(size, map_mode, checked, 16, HEADER_H, between_width)
+    };
+    let shown = region(false, &all, 300.0);
+    assert_eq!(shown.open_rows, all, "every checked row fits");
+
+    let unchecked = region(false, &all[..3], 300.0);
+    assert!(unchecked.body_h > shown.body_h, "the slot rows grow");
+    assert_ne!(unchecked.shown, shown.shown, "a strip row unchecked");
+
+    let map_mode = region(true, &all, 300.0);
+    assert!(map_mode.body_h < shown.body_h);
+    assert_ne!(map_mode.shown, shown.shown, "Map Mode left");
+
+    let narrower = region(false, &all, 100.0);
+    assert!(narrower.track_viewport > shown.track_viewport);
+    assert_ne!(narrower.shown, shown.shown, "the output columns narrowed");
+
+    assert_eq!(
+        region(false, &all, 300.0),
+        shown,
+        "a steady region keeps it"
+    );
+}

@@ -45,7 +45,7 @@ fn steps(app: &mut App) -> usize {
 }
 
 fn value(app: &App, id: DeviceId) -> Option<f64> {
-    target(app, id).unwrap().1.parameters[0].fields[0].value
+    held(app, id, 0, 0)
 }
 
 /// Press on the Target face's number box, drag up by `points` pixel stops, release. Returns the
@@ -332,15 +332,13 @@ fn a_target_slider_or_dial_drag_is_one_step_in_either_send_mode() {
     for kind in [Control::Slider, Control::Dial] {
         for mode in [SendMode::Continuous, SendMode::OnRelease] {
             let (mut app, id, field) = fixture(kind, true, true);
-            run(
+            run_definition(
                 &mut app,
-                edit(
-                    id,
-                    TargetEdit::SetParameterSendMode {
-                        key: field.entry.clone(),
-                        mode,
-                    },
-                ),
+                id,
+                DefinitionEdit::SetParameterSendMode {
+                    key: field.entry.clone(),
+                    mode,
+                },
             );
             let start = value(&app, id);
             let setup = steps(&mut app);

@@ -1,7 +1,23 @@
 //! Names for the undo history: what the status bar says an undo or redo took back.
-use super::ProjectEdit;
+use super::{LaneEdit, ProjectEdit, TargetEdit};
+
+/// The steps an import commits. Importing is silent (decided 2026-12-08): the edit, its undo and its
+/// redo send nothing, so a value goes out only once the user, or playback, changes it.
+const IMPORTS: [&str; 2] = ["Import Receiver", "Place Targets"];
+
+/// Whether a step with this label is an import's, so applying it, or undoing or redoing it,
+/// sends nothing.
+pub fn imports(label: &str) -> bool {
+    IMPORTS.contains(&label)
+}
 
 impl ProjectEdit {
+    /// Whether this edit is an import's (`imports`): it places Targets, and perhaps an Output,
+    /// and sends nothing.
+    pub fn imports(&self) -> bool {
+        imports(self.label())
+    }
+
     /// A short imperative name for the edit, shown as "Undo: <label>".
     ///
     /// One exhaustive match with no catch-all, so a new edit can't ship without a name.
@@ -18,9 +34,23 @@ impl ProjectEdit {
             ProjectEdit::RenameDevice { .. } => "Rename Device",
             ProjectEdit::SetDeviceExpanded { .. } => "Expand Device",
             ProjectEdit::SetDevicesActive { .. } => "Set Device Activator",
+            // The switch sets Device On through the parameter seam.
+            ProjectEdit::SetParameter { target, .. } if target.key.0 == crate::model::DEVICE_ON => {
+                "Set Device Activator"
+            }
             ProjectEdit::SetMonitor { .. } => "Set Monitor",
             ProjectEdit::SetParticles { .. } => "Set Particles",
-            ProjectEdit::EditTarget { .. } => "Edit Target",
+            ProjectEdit::EditTarget { edit, .. } => match edit {
+                TargetEdit::AddVariable { .. } => "Add Path Variable",
+                TargetEdit::RemoveVariable(_) => "Delete Path Variable",
+                TargetEdit::RenameVariable { .. } => "Rename Path Variable",
+                TargetEdit::SetVariableValues { .. } => "Set Path Variable Values",
+                _ => "Edit Target",
+            },
+            ProjectEdit::EditDefinition { .. } => "Edit Definition",
+            ProjectEdit::ReplaceDefinition { .. } => "Replace Definition",
+            ProjectEdit::PlaceTargets { .. } => "Place Targets",
+            ProjectEdit::ImportReceiver(_) => "Import Receiver",
             ProjectEdit::SetParameter { .. } | ProjectEdit::SetParameters(_) => "Set Value",
             #[cfg(feature = "test-kinds")]
             ProjectEdit::SetParameterOutput { .. } => "Set Parameter Output",
@@ -35,6 +65,7 @@ impl ProjectEdit {
             ProjectEdit::RemoveTracks { .. } => "Delete Tracks",
             ProjectEdit::RenameTrack { .. } => "Rename Track",
             ProjectEdit::RecolourTrack { .. } => "Recolour Track",
+            ProjectEdit::RecolourTracks { .. } => "Recolour Tracks",
             ProjectEdit::MoveTrack { .. }
             | ProjectEdit::PlaceTrack { .. }
             | ProjectEdit::PlaceTracks { .. } => "Move Tracks",
@@ -42,17 +73,22 @@ impl ProjectEdit {
             ProjectEdit::CreateGroup { .. } => "Group Tracks",
             ProjectEdit::Ungroup { .. } | ProjectEdit::UngroupTracks { .. } => "Ungroup Tracks",
             ProjectEdit::SetGroupFolded { .. } => "Fold Group",
-            ProjectEdit::AddScene { .. } => "Add Scene",
+            ProjectEdit::AddScene { .. } | ProjectEdit::AddSceneBelow { .. } => "Add Scene",
             ProjectEdit::RemoveScene { .. } | ProjectEdit::RemoveScenes { .. } => "Delete Scenes",
             ProjectEdit::RenameScene { .. } => "Rename Scene",
             ProjectEdit::SetSceneFollowActions { .. } => "Set Scene Follow Actions",
+            ProjectEdit::SetSceneTempo { .. } => "Set Scene Tempo",
+            ProjectEdit::SetSceneTimeSignature { .. } => "Set Scene Time Signature",
             ProjectEdit::MoveScenes { .. } | ProjectEdit::MoveScene { .. } => "Move Scenes",
-            ProjectEdit::CreateClip { .. } => "Create Clip",
+            ProjectEdit::CreateClip { .. } | ProjectEdit::CreateMessageClip { .. } => "Create Clip",
             ProjectEdit::DeleteClip { .. } => "Delete Clip",
             ProjectEdit::DuplicateClip { .. } => "Duplicate Clip",
             ProjectEdit::PasteClip { .. } => "Paste Clip",
             ProjectEdit::MoveClip { .. } => "Move Clip",
+            ProjectEdit::MoveClips { copy: false, .. } => "Move Clips",
+            ProjectEdit::MoveClips { copy: true, .. } => "Copy Clips",
             ProjectEdit::RecolourClip { .. } => "Recolour Clip",
+            ProjectEdit::RecolourClips { .. } => "Recolour Clips",
             ProjectEdit::RenameClip { .. } => "Rename Clip",
             ProjectEdit::SetClipMarkers { .. } => "Set Clip Markers",
             ProjectEdit::SetClipLength { .. } => "Set Clip Length",
@@ -63,7 +99,13 @@ impl ProjectEdit {
             ProjectEdit::AddEvent { .. } => "Add Hit",
             ProjectEdit::RemoveEvent { .. } => "Delete Hit",
             ProjectEdit::UpdateEvent { .. } => "Edit Hit",
-            ProjectEdit::EditLane { .. } => "Edit Lane",
+            ProjectEdit::SetHitsVariable { value: Some(_), .. } => "Set Path Value",
+            ProjectEdit::SetHitsVariable { value: None, .. } => "Clear Path Value",
+            ProjectEdit::EditLane { edit, .. } => match edit {
+                LaneEdit::AddMessage(_) => "Add Message",
+                LaneEdit::SetMessage { .. } => "Edit Message",
+                _ => "Edit Lane",
+            },
             ProjectEdit::SetSlotStopButton { .. } => "Set Stop Button",
             ProjectEdit::SetActive { .. } => "Set Activator",
             ProjectEdit::SetOutputSolo { .. } | ProjectEdit::SetSolo { .. } => "Set Solo",
@@ -90,6 +132,45 @@ impl ProjectEdit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn path_variable_edits_are_named_for_the_undo_history() {
+        use crate::model::{DeviceId, VariableKey, VariableValues};
+        let named = |edit| {
+            ProjectEdit::EditTarget {
+                device: DeviceId(1),
+                edit,
+            }
+            .label()
+        };
+        let key = || VariableKey("box".into());
+        assert_eq!(
+            named(TargetEdit::AddVariable {
+                name: "box".into(),
+                values: VariableValues::range(0, 3)
+            }),
+            "Add Path Variable"
+        );
+        assert_eq!(
+            named(TargetEdit::RemoveVariable(key())),
+            "Delete Path Variable"
+        );
+        assert_eq!(
+            named(TargetEdit::RenameVariable {
+                variable: key(),
+                name: "seat".into()
+            }),
+            "Rename Path Variable"
+        );
+        assert_eq!(
+            named(TargetEdit::SetVariableValues {
+                variable: key(),
+                values: VariableValues::range(0, 48)
+            }),
+            "Set Path Variable Values"
+        );
+        assert_eq!(named(TargetEdit::SetPath("/a".into())), "Edit Target");
+    }
 
     #[test]
     fn mapping_and_view_state_edits_make_no_step() {

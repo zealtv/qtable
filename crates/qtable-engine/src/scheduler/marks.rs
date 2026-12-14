@@ -77,7 +77,7 @@ pub(super) fn pass(over: Duration) {
 }
 
 #[cfg(target_os = "macos")]
-fn thread_cpu() -> Option<Duration> {
+pub(super) fn thread_cpu() -> Option<Duration> {
     let mut time = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,
@@ -88,7 +88,7 @@ fn thread_cpu() -> Option<Duration> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn thread_cpu() -> Option<Duration> {
+pub(super) fn thread_cpu() -> Option<Duration> {
     None
 }
 

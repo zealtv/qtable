@@ -27,10 +27,12 @@ fn face() -> FaceField {
 fn project(mode: SendMode, port: u16) -> Project {
     let mut track = Track::new(TRACK, "Track", 0);
     track.route = Route::single(TrackId(2));
-    let track = with_level_in(track, mode);
+    let mut definitions = qtable_engine::model::Definitions::default();
+    let track = with_level_in(track, mode, &mut definitions);
     Project {
         tracks: vec![track],
         outputs: vec![Track::new_output(TrackId(2), "Out", "127.0.0.1", port)],
+        definitions,
         ..Project::default()
     }
 }
@@ -194,18 +196,22 @@ fn on_release_typed_values_and_the_default_reset_edit_at_once() {
 
 #[test]
 fn a_held_drag_value_shows_only_in_on_release() {
-    use qtable_engine::edit::{ProjectEdit, TargetEdit};
+    use qtable_engine::edit::{DefinitionEdit, ProjectEdit};
     use qtable_engine::engine::Command;
     let mut app = app(SendMode::OnRelease);
     drag(&mut app, 0.4);
     app.engine
-        .execute(Command::Edit(ProjectEdit::EditTarget {
-            device: device_id(TRACK),
-            edit: TargetEdit::SetParameterSendMode {
-                key: qtable_engine::model::EntryKey("level".into()),
-                mode: SendMode::Continuous,
-            },
-        }))
+        .execute(Command::Edit(
+            ProjectEdit::edit_definition_of(
+                app.engine.project(),
+                device_id(TRACK),
+                DefinitionEdit::SetParameterSendMode {
+                    key: qtable_engine::model::EntryKey("level".into()),
+                    mode: SendMode::Continuous,
+                },
+            )
+            .unwrap(),
+        ))
         .unwrap();
     app.snapshot = app.engine.snapshot();
     assert_eq!(shown(&app), 1.0);
@@ -245,6 +251,8 @@ fn the_strip_activator_closes_envelope_and_drag_sends_and_reopens_the_current_va
         id: SceneId(1),
         name: "Scene".into(),
         follow_actions: Default::default(),
+        tempo: None,
+        time_signature: None,
     });
     let mut app = showing(project);
     let automated = |app: &App| {

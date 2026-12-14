@@ -14,18 +14,22 @@ const OUT_B: TrackId = TrackId(1002);
 const GROUP: TrackId = TrackId(10);
 
 /// A one-bar clip of sixteenths on `output`, sent to `/hit/<id>`.
-fn sixteenths(id: u64, output: TrackId) -> Track {
+fn sixteenths(definitions: &mut Definitions, id: u64, output: TrackId) -> Track {
     let mut track = Track::new(TrackId(id), "hits", 2);
     track.route = Route::single(output);
-    let definition = track.ensure_event(OscAddress::Relative(format!("/hit/{id}")), &[], || {
-        DeviceId(id)
-    });
+    let definition = track.ensure_event(
+        definitions,
+        OscAddress::Relative(format!("/hit/{id}")),
+        &[],
+        || DeviceId(id),
+    );
     let mut clip = Clip::new(ClipId(id), "hits", BeatTime(3840), LIVE_CLIP_PALETTE[0]).unwrap();
     clip.events = (0..16)
         .map(|step| Event {
             position: BeatTime(step * 240),
-            definition: definition.clone(),
+            definition: definition.clone().into(),
             arguments: vec![],
+            variables: Default::default(),
         })
         .collect();
     track.slots[0].clip = Some(clip);
@@ -34,6 +38,7 @@ fn sixteenths(id: u64, output: TrackId) -> Track {
 
 /// Tracks 1 and 2 in group 10 send to output A; track 3, outside the group, to output B.
 fn project(port: u16) -> Project {
+    let mut definitions = Definitions::default();
     let mut project = Project {
         tempo: Tempo::new(240.0).unwrap(),
         scenes: (1..=2)
@@ -41,17 +46,20 @@ fn project(port: u16) -> Project {
                 id: SceneId(id),
                 name: format!("scene {id}"),
                 follow_actions: SceneFollowActions::default(),
+                tempo: None,
+                time_signature: None,
             })
             .collect(),
         tracks: vec![
-            sixteenths(1, OUT_A),
-            sixteenths(2, OUT_A),
-            sixteenths(3, OUT_B),
+            sixteenths(&mut definitions, 1, OUT_A),
+            sixteenths(&mut definitions, 2, OUT_A),
+            sixteenths(&mut definitions, 3, OUT_B),
         ],
         outputs: vec![
             Track::new_output(OUT_A, "a", "127.0.0.1", port),
             Track::new_output(OUT_B, "b", "127.0.0.1", port),
         ],
+        definitions,
         ..Project::default()
     };
     project.insert_group(
@@ -270,7 +278,7 @@ fn an_off_monitor_does_not_run_the_tap_and_turning_it_on_does() {
     let monitor = add_monitor(&mut engine, TrackId(1));
     set_active(&mut engine, monitor, false);
     assert!(engine.project().has_monitor());
-    assert!(!engine.project().has_active_monitor());
+    assert!(!engine.device_on(monitor));
     engine.poll_events();
     play(&mut engine);
     let mut heard = 0;
@@ -301,7 +309,7 @@ fn loading_a_set_with_a_monitor_and_undoing_or_redoing_its_add_switch_the_tap() 
         .track_mut(TrackId(1))
         .unwrap()
         .devices
-        .push(NewDevice::Monitor.build(DeviceId(900)));
+        .push(NewDevice::Monitor.build(DeviceId(900), &mut Definitions::default()));
     with_monitor.validate().unwrap();
     engine.execute(Command::LoadProject(with_monitor)).unwrap();
     engine.poll_events();
@@ -363,7 +371,7 @@ fn the_filter_narrows_the_table_and_the_log_and_a_set_with_monitors_saves_and_lo
     file::save(&path, engine.project()).unwrap();
     let saved = std::fs::read_to_string(&path).unwrap();
     assert!(
-        saved.contains("version: 16")
+        saved.contains(&format!("version: {}", qtable_engine::file::FORMAT_VERSION))
             && saved.contains("Monitor(")
             && saved.contains("paused: true")
     );
@@ -421,15 +429,12 @@ fn only_a_monitor_answers_the_monitor_queries_and_the_edit() {
 }
 
 #[test]
-fn the_v13_fixture_loads_with_its_monitors_and_saves_its_bytes_under_the_new_version_line() {
+fn the_v13_fixture_loads_with_its_monitors_and_saves_its_own_bytes() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/v13-monitors.ron"
     );
-    // Format 14 adds only a Monitor's stored Pause, which this fixture sets nowhere.
-    let source = std::fs::read_to_string(path)
-        .unwrap()
-        .replacen("version: 13", "version: 16", 1);
+    let source = std::fs::read_to_string(path).unwrap();
     let project = file::load(path).unwrap();
     project.validate().unwrap();
     assert!(project.has_monitor());

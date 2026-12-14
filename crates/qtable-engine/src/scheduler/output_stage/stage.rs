@@ -10,7 +10,7 @@ use super::frame::FrameGrid;
 use super::send::{InFlight, Out, Phases, transmit};
 use super::slot::{Run, Slot, Want};
 use super::throughput::Counts;
-use crate::model::{Destination, OutputStage, ParameterRef, Track, TrackId};
+use crate::model::{Destination, DeviceRef, OutputStage, ParameterRef, Track, TrackId};
 use crate::scheduler::SchedulerEvent;
 use crate::scheduler::events::EventSink;
 use crate::scheduler::marks;
@@ -407,7 +407,19 @@ impl Stage {
             }
             let refreshed =
                 refresh.is_some_and(|(start, count)| (index + len - start) % len < count);
-            let outcome = slot.prepare(at, period, runs, refreshed);
+            let mut outcome = slot.prepare(at, period, runs, refreshed, &self.values);
+            // Device On, sampled at this send's beat: a device that is off then sends nothing,
+            // and what it would have sent counts as gone, so turning it back on resends nothing
+            // (decided 2026-12-10). Asked only of a slot that would send.
+            let DeviceRef::Chain(device) = target.device;
+            if outcome.pick.is_some()
+                && !self
+                    .values
+                    .device_on(target.track, device, at, slot.settings.delay_ms)
+            {
+                slot.drop_value();
+                outcome.pick = None;
+            }
             self.counts.merged += outcome.merged;
             merged += outcome.merged;
             match outcome.pick {
@@ -453,11 +465,14 @@ impl Stage {
         let mut messages = Vec::with_capacity(sending.len());
         for (index, value) in sending {
             let (target, slot) = &mut self.slots[index];
+            // Under a variable path, the address at this send's beat (resolved already unless
+            // only a repeat sends).
+            slot.route(at, &self.values);
             slot.sent_at(value.clone(), at);
             self.deferred_slots.remove(target);
             sources.push(slot.source.unwrap_or(Source::Output(out.output.id)));
             messages.push(OscMessage {
-                addr: slot.address.clone(),
+                addr: slot.address_now().to_owned(),
                 args: value.arguments(),
             });
         }

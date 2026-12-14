@@ -192,6 +192,8 @@ fn a_command_waits_for_a_send_behind_track_silent() {
             action: PlannedAction::Send {
                 output: TrackId(2),
                 packet: None,
+                follows: None,
+                switch: None,
             },
             voice: 2,
             cursor: 0,
@@ -201,6 +203,8 @@ fn a_command_waits_for_a_send_behind_track_silent() {
             action: PlannedAction::Send {
                 output: TrackId(2),
                 packet: None,
+                follows: None,
+                switch: None,
             },
             voice: 2,
             cursor: 1,
@@ -387,4 +391,22 @@ fn admitted_launch_recovers_boundary_without_replaying_the_old_hit() {
             .iter()
             .any(|event| rig.track(event) == Some(TrackId(2)) && event.at == rig.boundary)
     );
+}
+
+#[test]
+fn cancel_scene_launch_withdraws_the_scenes_tempo_and_signature() {
+    let mut rig = Rig::new();
+    let scene = &mut Arc::make_mut(&mut rig.planner.project).scenes[1];
+    scene.tempo = Some(crate::model::Tempo::new(90.0).unwrap());
+    scene.time_signature = Some(crate::model::TimeSignature::new(7, 8).unwrap());
+    let now = Instant::now();
+    rig.apply(SchedulerCommand::LaunchScene(SceneId(2)), now);
+    let change = rig
+        .clock
+        .pending_change()
+        .expect("the change waits for B's bar");
+    assert!(change.beat > rig.clock.beat_at(now).unwrap());
+    rig.apply(SchedulerCommand::CancelSceneLaunch, now);
+    assert_eq!(rig.clock.pending_change(), None);
+    assert_eq!(rig.clock.tempo().bpm(), 120.0);
 }

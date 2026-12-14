@@ -1,11 +1,56 @@
 //! Receiver event and parameter definitions, with stable device-local keys.
 use super::*;
 mod convert;
+mod definition;
 mod host;
 mod lookup;
+mod source;
+mod variable;
+mod view;
 
 pub use convert::{Conversion, Wire, signature_text};
+
+/// What the lookups below cost, counted per thread so a test can tell a keyed search from a pass.
+#[cfg(test)]
+pub(crate) mod lookup_counts {
+    use std::cell::Cell;
+    thread_local! {
+        static SEARCHES: Cell<usize> = const { Cell::new(0) };
+        static INFOS: Cell<usize> = const { Cell::new(0) };
+    }
+    pub(crate) fn reset() {
+        SEARCHES.set(0);
+        INFOS.set(0);
+    }
+    /// Calls of `DefinitionData::parameter`, each a linear search by key.
+    pub(crate) fn searches() -> usize {
+        SEARCHES.get()
+    }
+    /// `ParameterInfo`s built from a Target's definitions.
+    pub(crate) fn infos() -> usize {
+        INFOS.get()
+    }
+    pub(super) fn search() {
+        SEARCHES.set(SEARCHES.get() + 1);
+    }
+    pub(super) fn info() {
+        INFOS.set(INFOS.get() + 1);
+    }
+}
+pub use definition::{
+    CurrentValue, Definition, DefinitionData, DefinitionId, Definitions, TargetValues,
+};
 pub use field::{Control, EnumOption, FieldDef, FieldKey, FieldType};
+pub use source::{
+    CategorySource, DefinitionSource, EntrySource, FieldSource, RangeEnd, SeedSource, SourceOrigin,
+    SourceSnapshot, TriggerEncoding,
+};
+pub use variable::{
+    MAX_LISTED_VALUES, MAX_VARIABLE_NAMES, NO_PINS, PathValue, PathValues, PathVariable, ValuePart,
+    VariableKey, VariableValues, validate_variable_name,
+};
+pub(crate) use variable::{parts as brace_parts, remove_braces, rename_braces};
+pub use view::{TargetView, TargetViewMut};
 mod field;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -16,23 +61,45 @@ impl EntryKey {
         require(
             !self.0.is_empty()
                 && self.0 != DEVICE_ON
+                && self.0 != TARGET_PATH
                 && self.0.bytes().all(|c| {
                     c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-'
                 }),
-            "entry key must be lowercase [a-z0-9_-]+ and not device_on",
+            "entry key must be lowercase [a-z0-9_-]+ and not device_on or target_path",
         )
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+/// A Target device: an instance of a definition the project keeps in its registry
+/// (`Project.definitions`), with what is per track: the Target Path and the current values
+/// (decided 2026-12-06: the value belongs to the instance, as a Live device parameter's value
+/// belongs to its device, so two Targets on one definition may hold different values), and its
+/// path variables, which the Target Path places with braces (format 21). Code reaches it through
+/// `TargetView`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TargetDevice {
-    #[serde(skip_serializing_if = "Path::is_empty")]
+    pub definition: DefinitionId,
+    #[serde(default, skip_serializing_if = "Path::is_empty")]
     pub path: Path,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub events: Vec<EventDef>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub parameters: Vec<ParameterDef>,
+    /// Declared here, never on the shared definition: each Target chooses for itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variables: Vec<PathVariable>,
+    #[serde(default, skip_serializing_if = "TargetValues::is_empty")]
+    pub values: TargetValues,
+}
+
+impl TargetDevice {
+    /// An instance of `definition` with no Target Path and no values yet; seed them with
+    /// `TargetValues::seed_all`.
+    pub fn new(definition: DefinitionId) -> Self {
+        Self {
+            definition,
+            path: Path::default(),
+            variables: Vec::new(),
+            values: TargetValues::default(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -42,8 +109,17 @@ pub struct EventDef {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
     pub path: OscAddress,
+    /// What the receiver says the event does; plain text, shown by Info View.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<FieldDef>,
+    /// How a hit without arguments goes on the wire; Bare unless the event has none.
+    #[serde(default, skip_serializing_if = "TriggerEncoding::is_bare")]
+    pub trigger_encoding: TriggerEncoding,
+    /// Where an imported event came from; None for one typed by hand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<EntrySource>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -53,9 +129,15 @@ pub struct ParameterDef {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
     pub path: OscAddress,
+    /// What the receiver says the parameter controls; plain text, shown by Info View.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
     pub fields: Vec<FieldDef>,
     #[serde(default)]
     pub send_mode: SendMode,
+    /// Where an imported parameter came from; None for one typed by hand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<EntrySource>,
 }
 
 impl ParameterDef {
@@ -96,12 +178,30 @@ fn display_name<'a>(name: &'a str, path: &'a OscAddress) -> &'a str {
 }
 
 impl EventDef {
+    pub fn validate_with(&self, address: fn(&str) -> ModelResult) -> ModelResult {
+        address(self.path.text())?;
+        require(
+            self.trigger_encoding.is_bare() || self.fields.is_empty(),
+            "a Nil or Impulse event takes no arguments",
+        )?;
+        FieldDef::validate_fields(&self.fields, false)
+    }
+
     pub fn signature(&self) -> impl Iterator<Item = FieldType> + '_ {
         self.fields.iter().map(|field| field.value_type)
     }
 
     pub fn display_name(&self) -> &str {
         display_name(&self.name, &self.path)
+    }
+
+    /// The signature as it reads in a label: the argument letters, `N` or `I` for a Nil or
+    /// Impulse trigger, or "no arguments" for a bare one.
+    pub fn signature_text(&self) -> String {
+        match self.trigger_encoding.letter() {
+            Some(letter) => letter.to_string(),
+            None => signature_text(&self.signature().collect::<Vec<_>>()),
+        }
     }
 
     /// The spec of the argument at `position`, named as a hit's argument reads.
@@ -118,99 +218,17 @@ pub struct EventRef {
     pub key: EntryKey,
 }
 
-impl TargetDevice {
-    /// The parameter a `ParameterKey` names. The key types differ (`EntryKey` is the stored one),
-    /// so this is the one place that compares them.
-    pub fn parameter(&self, key: &ParameterKey) -> Option<&ParameterDef> {
-        self.parameters.iter().find(|p| p.key.0 == key.0)
-    }
-
-    pub fn parameter_mut(&mut self, key: &ParameterKey) -> Option<&mut ParameterDef> {
-        self.parameters.iter_mut().find(|p| p.key.0 == key.0)
-    }
-
-    /// The argument list of the event or parameter an entry key names, and whether it is a
-    /// parameter's. Events and parameters share one key space, so the key names at most one.
-    pub fn entry_fields_mut(&mut self, key: &EntryKey) -> Option<(&mut Vec<FieldDef>, bool)> {
-        if let Some(event) = self.events.iter_mut().find(|e| &e.key == key) {
-            return Some((&mut event.fields, false));
-        }
-        let parameter = self.parameters.iter_mut().find(|p| &p.key == key)?;
-        Some((&mut parameter.fields, true))
-    }
-
-    /// Last path part, normalized into a key unique across both entry lists.
-    pub fn fresh_key(&self, path: &OscAddress) -> EntryKey {
-        let base: String = path
-            .text()
-            .rsplit('/')
-            .next()
-            .unwrap_or("")
-            .to_lowercase()
-            .chars()
-            .map(|c| {
-                if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-' {
-                    c
-                } else {
-                    '-'
-                }
-            })
-            .collect();
-        let base = if base.is_empty() { "event" } else { &base };
-        let mut candidate = base.to_owned();
-        let mut suffix = 2;
-        while candidate == DEVICE_ON
-            || self
-                .events
-                .iter()
-                .map(|e| &e.key)
-                .chain(self.parameters.iter().map(|p| &p.key))
-                .any(|key| key.0 == candidate)
-        {
-            candidate = format!("{base}-{suffix}");
-            suffix += 1;
-        }
-        EntryKey(candidate)
-    }
-
-    pub fn validate(&self) -> ModelResult {
-        self.validate_with(validate_address)
-    }
-
-    pub(super) fn validate_with(&self, address: fn(&str) -> ModelResult) -> ModelResult {
-        self.path.validate_with(address)?;
-        let mut keys = HashSet::new();
-        for key in self
-            .events
-            .iter()
-            .map(|e| &e.key)
-            .chain(self.parameters.iter().map(|p| &p.key))
-        {
-            key.validate()?;
-            require(keys.insert(key), "duplicate Target entry key")?;
-        }
-        for event in &self.events {
-            address(event.path.text())?;
-            FieldDef::validate_fields(&event.fields, false)?;
-        }
-        for parameter in &self.parameters {
-            parameter.validate_with(address)?;
-        }
-        Ok(())
-    }
-}
-
 impl Track {
     /// The clip rules that need its track: every lane and hit plays an event defined on
     /// this track, each lane its own, and every hit matches its event's signature.
-    pub(super) fn validate_clip(&self, clip: &Clip) -> ModelResult {
+    pub(super) fn validate_clip(&self, definitions: &Definitions, clip: &Clip) -> ModelResult {
         let mut events = HashSet::new();
         let mut arguments = HashSet::new();
         for lane in &clip.lanes {
             match lane {
                 Lane::Events(lane) => {
                     require(
-                        self.event_def(&lane.definition).is_some(),
+                        self.event_def(definitions, &lane.definition).is_some(),
                         "a lane plays an event that isn't on its track",
                     )?;
                     require(
@@ -218,18 +236,22 @@ impl Track {
                         "another lane already plays that event",
                     )?;
                 }
+                Lane::Message(_) => {}
                 Lane::Envelope(envelope) => {
                     require(
                         arguments.insert(&envelope.target),
                         "another lane already automates that argument",
                     )?;
-                    self.validate_envelope_values(&envelope.target, &envelope.points)?;
+                    self.validate_envelope_values(definitions, &envelope.target, &envelope.points)?;
                 }
             }
         }
         for event in &clip.events {
-            let (_, definition) = self
-                .event_def(&event.definition)
+            let Some(reference) = event.definition.event() else {
+                continue;
+            };
+            let (device, definition) = self
+                .event_def(definitions, reference)
                 .ok_or_else(|| ModelError("a hit plays an event that isn't on its track".into()))?;
             require(
                 definition
@@ -237,16 +259,25 @@ impl Track {
                     .eq(event.arguments.iter().map(FieldType::of)),
                 "a hit's arguments must match its event's signature",
             )?;
+            if !event.variables.is_empty() {
+                require(
+                    device
+                        .target()
+                        .is_some_and(|t| t.pins_fit(&event.variables)),
+                    "a hit pins a path variable its Target doesn't declare, or a value outside its set",
+                )?;
+            }
         }
         Ok(())
     }
 
     pub(crate) fn validate_envelope_values(
         &self,
+        definitions: &Definitions,
         target: &ArgumentRef,
         points: &[Breakpoint],
     ) -> ModelResult {
-        let spec = self.argument_spec(target).ok_or_else(|| {
+        let spec = self.argument_spec(definitions, target).ok_or_else(|| {
             ModelError("an envelope targets an argument that isn't on its track".into())
         })?;
         for point in points {
@@ -260,16 +291,36 @@ impl Track {
 }
 
 impl Project {
-    /// Seed each event field that holds no current value from its default, as a set saved
-    /// before event fields held values does.
-    pub fn seed_event_values(&mut self) {
-        for track in &mut self.tracks {
+    /// Give every Target a current value for each argument that holds none, from its default,
+    /// as a set saved without values (or a hand-written one) needs. Takes mutable access only to
+    /// the tracks where a value is missing.
+    pub fn seed_values(&mut self) {
+        let Project {
+            tracks,
+            outputs,
+            main,
+            definitions,
+            ..
+        } = self;
+        for track in tracks.iter_mut().chain(outputs.iter_mut()).chain([main]) {
+            let missing = |track: &Track| {
+                track.targets(definitions).any(|target| {
+                    target.definition.entries().any(|(entry, fields)| {
+                        fields
+                            .iter()
+                            .any(|f| target.current(entry, &f.key).is_none())
+                    })
+                })
+            };
+            if !missing(track) {
+                continue;
+            }
             for device in &mut track.devices {
-                let Some(target) = device.target_mut() else {
+                let Some(instance) = device.kind.target_mut() else {
                     continue;
                 };
-                for field in target.events.iter_mut().flat_map(|e| &mut e.fields) {
-                    field.seed_current();
+                if let Some(definition) = definitions.get(instance.definition) {
+                    instance.values.seed_all(definition);
                 }
             }
         }

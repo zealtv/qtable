@@ -46,7 +46,7 @@ fn row_of(
         .or_else(|| {
             app.project()
                 .track(key.track)?
-                .argument_spec(target)
+                .argument_spec(&app.project().definitions, target)
                 .map(|_| Rc::new(EnvelopeRow::of_argument(app.project(), key.track, target)))
         })
 }
@@ -141,7 +141,7 @@ pub(super) fn insert(app: &mut App, key: ClipKey, shape: Shape, place: Place) {
         .iter()
         .filter_map(|id| match id {
             lanes::Identity::Envelope(target) => row_of(app, &model, key, target),
-            lanes::Identity::Event(_) => None,
+            lanes::Identity::Event(_) | lanes::Identity::Message(_) => None,
         })
         // Choice and switch lanes hold a value; they take no shape.
         .filter(|row| row.axis != Axis::Discrete)
@@ -170,6 +170,7 @@ pub(super) fn insert(app: &mut App, key: ClipKey, shape: Shape, place: Place) {
         duration: span,
         lanes,
         ranged: true,
+        carried: Vec::new(),
     };
     regions::paste(app, key, start, shape, false);
 }
@@ -206,7 +207,7 @@ fn scope(app: &App, key: ClipKey) -> Scope {
             ids.iter()
                 .filter_map(|id| match id {
                     lanes::Identity::Envelope(target) => row_of(app, &model, key, target),
-                    lanes::Identity::Event(_) => None,
+                    lanes::Identity::Event(_) | lanes::Identity::Message(_) => None,
                 })
                 // An unlinked lane has its own timeline: only its One lane view edits it.
                 .filter(|row| row.region.is_none() || one_lane)
@@ -295,7 +296,14 @@ pub(super) fn simplify(app: &mut App, key: ClipKey) {
         )
     });
     let revision = app.project_revision();
-    regions::submit(app, key, range, lanes, PointReplacement::Exact, selection);
+    regions::submit(
+        app,
+        key,
+        range,
+        (lanes, vec![]),
+        PointReplacement::Exact,
+        selection,
+    );
     if app.project_revision() != revision {
         app.status.show(
             format!("Simplified {before} points to {after}"),

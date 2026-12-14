@@ -184,7 +184,10 @@ fn sources(app: &App, strip: TrackId) -> (Vec<Source>, Vec<Source>) {
         .enumerate()
         .filter_map(|(slot, s)| Some(Source::clip(strip, s.clip.as_ref()?.id, slot)))
         .collect();
-    let parameters = track.parameters().map(|p| p.source()).collect();
+    let parameters = track
+        .parameters(&project.definitions)
+        .map(|p| p.source())
+        .collect();
     (clips, parameters)
 }
 

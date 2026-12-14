@@ -1,6 +1,7 @@
 use crate::drafts::{ClipField, DraftKey, SceneField};
 use qtable_engine::model::{FollowAction, SceneId, TrackId};
 
+pub(crate) mod argument_cycle;
 mod clip;
 pub(crate) mod clip_markers;
 pub(crate) mod clip_panel_update;
@@ -12,9 +13,12 @@ mod event_timeline;
 mod event_timeline_math;
 mod follow_controls;
 pub(crate) mod follow_edit;
+pub(crate) mod hit_path;
 pub(crate) mod lane_model;
 pub(crate) mod lane_update;
 pub(crate) mod lane_view;
+pub(crate) mod message_field;
+pub(crate) mod message_line;
 pub(crate) mod musical_time;
 mod parse;
 pub(crate) mod point_gesture;
@@ -42,6 +46,10 @@ pub enum Message {
     Timeline(event_editor::Action),
     SceneDraft(DraftKey, String),
     SceneName(SceneId, String),
+    /// The scene's Tempo field submitted: empty clears it.
+    SceneTempo(SceneId, String),
+    /// The scene's Signature field submitted (`7/8`): empty clears it.
+    SceneSignature(SceneId, String),
     Draft(DraftKey, String),
     ClipName(TrackId, usize, String),
     ToggleSection(crate::inspector_panel::Tab, crate::detail_layout::SectionId),
@@ -87,6 +95,10 @@ pub enum Message {
     FollowLinked(TrackId, usize, bool),
     Colour(TrackId, usize, qtable_engine::model::Colour),
     Argument(TrackId, usize, usize, usize, String, String),
+    /// A Path field's text for the hits it edits: a value pins it on every one, empty clears it.
+    HitPath(TrackId, usize, Vec<usize>, hit_path::FieldRef, String),
+    /// The Message field's text: retypes the selected message lane, or adds one.
+    TypedLane(TrackId, usize, String),
 }
 
 pub(crate) fn scene_key(scene: SceneId, field: SceneField) -> DraftKey {

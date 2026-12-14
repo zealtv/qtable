@@ -175,6 +175,8 @@ fn failed_open_preserves_previous_project_ui() {
         id: SceneId(1),
         name: "One".into(),
         follow_actions: Default::default(),
+        tempo: None,
+        time_signature: None,
     });
     invalid.scenes.push(invalid.scenes[0].clone());
     let _ = update(

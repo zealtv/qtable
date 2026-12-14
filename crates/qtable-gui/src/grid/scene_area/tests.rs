@@ -17,6 +17,7 @@ fn area(project: &Project) -> OutputArea<'_> {
         visible: true,
         revision: 0,
         drag: Default::default(),
+        pointer: Default::default(),
         drag_viewport: Default::default(),
         drag_h: 400.,
         shift_down: false,

@@ -187,8 +187,10 @@ impl Clicks {
 
 struct BaseKey {
     revision: u64,
+    shown: super::Shown,
     selected_tracks: Vec<TrackId>,
     selected: Option<Selection>,
+    selected_clips: Vec<Selection>,
     selected_scene: Option<SceneId>,
     owner: Option<crate::selection::ColumnOwner>,
     cell: Option<crate::selection::ColumnCell>,
@@ -198,6 +200,7 @@ struct BaseKey {
 struct OverlayKey {
     drag: Option<super::header::ColumnDrag>,
     revision: u64,
+    shown: super::Shown,
     selected: Option<Selection>,
     selected_tracks: Vec<TrackId>,
     ghost_cells: Vec<(usize, usize)>,
@@ -237,6 +240,7 @@ impl OverlayKey {
         Self {
             drag: grid.drag.get(),
             revision: grid.revision,
+            shown: grid.shown,
             selected: grid.selected,
             selected_tracks: grid.selected_tracks.to_vec(),
             ghost_cells: grid
@@ -266,31 +270,42 @@ impl GridState {
         self.overlay.clear();
     }
 
+    /// Note what this frame draws and say whether the base layer must redraw.
+    fn invalidate_base(&self, grid: &Grid<'_>) -> bool {
+        let mut key = self.key.borrow_mut();
+        let changed = key.as_ref().is_none_or(|key| {
+            key.revision != grid.revision
+                || key.shown != grid.shown
+                || key.selected_tracks != grid.selected_tracks
+                || key.selected != grid.selected
+                || key.selected_clips != grid.selected_clips
+                || key.selected_scene != grid.selected_scene
+                || key.owner != grid.owner
+                || key.cell != grid.cell
+        });
+        if changed {
+            *key = Some(BaseKey {
+                revision: grid.revision,
+                shown: grid.shown,
+                selected_tracks: grid.selected_tracks.to_vec(),
+                selected: grid.selected,
+                selected_clips: grid.selected_clips.clone(),
+                selected_scene: grid.selected_scene,
+                owner: grid.owner,
+                cell: grid.cell,
+            });
+        }
+        changed
+    }
+
     pub fn draw(
         &self,
         grid: &Grid<'_>,
         renderer: &iced::Renderer,
         bounds: Rectangle,
     ) -> Vec<Geometry> {
-        let mut key = self.key.borrow_mut();
-        let changed = key.as_ref().is_none_or(|key| {
-            key.revision != grid.revision
-                || key.selected_tracks != grid.selected_tracks
-                || key.selected != grid.selected
-                || key.selected_scene != grid.selected_scene
-                || key.owner != grid.owner
-                || key.cell != grid.cell
-        });
-        if changed {
+        if self.invalidate_base(grid) {
             self.base.clear();
-            *key = Some(BaseKey {
-                revision: grid.revision,
-                selected_tracks: grid.selected_tracks.to_vec(),
-                selected: grid.selected,
-                selected_scene: grid.selected_scene,
-                owner: grid.owner,
-                cell: grid.cell,
-            });
         }
         let next_overlay = OverlayKey::new(grid);
         let mut overlay_key = self.overlay_key.borrow_mut();
@@ -319,6 +334,7 @@ impl GridState {
                     super::clip_drag::draw(
                         frame,
                         grid,
+                        drag,
                         to,
                         super::clip_drag::copy_modifier(self.modifiers),
                     );
@@ -342,12 +358,16 @@ pub(super) struct MasterState {
     key: RefCell<Option<MasterKey>>,
     /// Focus only touches the overlay, so it is keyed apart from the geometry.
     focused: std::cell::Cell<Option<crate::drafts::ControlId>>,
+    /// The scene follow bar's row and width in whole px: it lives on the overlay, so the text
+    /// layer never redraws for it, and the overlay redraws once a pixel.
+    scene_bar: std::cell::Cell<Option<(usize, u32)>>,
     names: Names,
 }
 
 #[derive(Debug, PartialEq)]
 struct MasterKey {
     revision: u64,
+    shown: super::Shown,
     selected_scene: Option<SceneId>,
     selected_scenes: Vec<SceneId>,
     owner: Option<crate::selection::ColumnOwner>,
@@ -362,6 +382,7 @@ impl MasterKey {
     fn new(master: &Master<'_>) -> Self {
         Self {
             revision: master.revision,
+            shown: master.shown,
             selected_scene: master.selected_scene,
             selected_scenes: master.selected_scenes.to_vec(),
             owner: master.owner,
@@ -379,20 +400,32 @@ impl MasterState {
         self.overlay.clear();
     }
 
+    /// Note what this frame draws and say which layers must redraw: (geometry, overlay).
+    fn invalidate(&self, master: &Master<'_>, bar: Option<draw::SceneBar>) -> (bool, bool) {
+        let next = MasterKey::new(master);
+        let mut key = self.key.borrow_mut();
+        let geometry = key.as_ref() != Some(&next);
+        if geometry {
+            *key = Some(next);
+        }
+        let focus = self.focused.replace(master.focused) != master.focused;
+        let bar = bar.map(|bar| (bar.row, bar.width));
+        let progressed = self.scene_bar.replace(bar) != bar;
+        (geometry, geometry || focus || progressed)
+    }
+
     pub fn draw(
         &self,
         master: &Master<'_>,
         renderer: &iced::Renderer,
         bounds: Rectangle,
     ) -> Vec<Geometry> {
-        let next = MasterKey::new(master);
-        let mut key = self.key.borrow_mut();
-        if key.as_ref() != Some(&next) {
+        let bar = draw::SceneBar::of(master);
+        let (geometry, overlay) = self.invalidate(master, bar);
+        if geometry {
             self.geometry.clear();
-            self.overlay.clear();
-            *key = Some(next);
         }
-        if self.focused.replace(master.focused) != master.focused {
+        if overlay {
             self.overlay.clear();
         }
         vec![
@@ -406,6 +439,9 @@ impl MasterState {
             }),
             self.overlay.draw(renderer, bounds.size(), |frame| {
                 feedback::master(master, self.feedback, frame);
+                if let Some(bar) = bar {
+                    bar.draw(master, frame);
+                }
                 master.draw_focus(frame);
             }),
         ]

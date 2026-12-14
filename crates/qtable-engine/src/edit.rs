@@ -6,17 +6,22 @@ use crate::model::{
 };
 
 mod clips;
+mod definition;
 mod envelopes;
 pub use envelopes::EnvelopeEdit;
 mod devices;
 mod duplicate;
 mod groups;
 pub use groups::grouping_plan;
+mod import;
+pub use import::{ImportOutput, ImportReceiver, ImportTarget};
 mod label;
+pub use label::imports;
 mod lane_list;
 mod lanes;
 mod mappings;
 mod membership;
+mod messages;
 mod placement;
 pub use mappings::MappingEdit;
 pub(crate) use mappings::{deleted_mappings, remove_deleted_controls};
@@ -24,6 +29,7 @@ pub use placement::{PlacementPlan, placement_plan};
 mod mixer;
 mod paste_tracks;
 mod rehome;
+mod relative;
 mod replace_range;
 mod report;
 mod routes;
@@ -31,6 +37,7 @@ mod scenes;
 mod target;
 use groups::get_group;
 
+pub use definition::{DefinitionEdit, NewTarget, PlacedDefinition};
 pub use lanes::{LaneContent, LaneEdit, LaneKey, PointReplacement};
 pub use rehome::Carried;
 pub use report::EditReport;
@@ -50,12 +57,16 @@ pub enum ProjectEdit {
         kind: crate::model::NewDevice,
         before: Option<crate::model::DeviceId>,
     },
+    /// Each pasted Target gets its own copy of its definition from `definitions` (what
+    /// `Definitions::used_by` gives for the copied devices), under a fresh id.
     PasteDevices {
         track: TrackId,
         devices: Vec<crate::model::Device>,
+        definitions: crate::model::Definitions,
         before: Option<crate::model::DeviceId>,
     },
-    /// Copies in chain order, directly after the last selected device.
+    /// Copies in chain order, directly after the last selected device. Each copied Target gets
+    /// its own copy of its definition (fresh id, same keys).
     DuplicateDevices {
         devices: Vec<crate::model::DeviceId>,
     },
@@ -93,6 +104,30 @@ pub enum ProjectEdit {
     EditTarget {
         device: crate::model::DeviceId,
         edit: TargetEdit,
+    },
+    /// Change a definition's entries or arguments: every Target that uses it sees the change,
+    /// and each one's values, hits, lanes, envelopes and mappings conform in the same edit.
+    EditDefinition {
+        definition: crate::model::DefinitionId,
+        edit: DefinitionEdit,
+    },
+    /// Add definitions and Targets that use them in one step: what an import commits. Several
+    /// Targets may share one definition, each on its own track with its own Target Path.
+    PlaceTargets {
+        definitions: Vec<crate::model::DefinitionData>,
+        targets: Vec<NewTarget>,
+    },
+    /// Commit an OSCQuery import in one step: the receiver's definition and a Target using it on
+    /// each chosen track, optionally as a template, with the Output its `HOST_INFO` proposed and
+    /// the tracks routed to it (`ImportReceiver`). Boxed: it carries a whole definition.
+    ImportReceiver(Box<ImportReceiver>),
+    /// Replace a whole definition in one step (an import's refresh, a pasted definition),
+    /// conforming every Target that uses it by entry and argument key: entries that went take
+    /// their lanes, hits, envelopes, values and mappings with them; entries in both carry their
+    /// hits and values across, converted where an argument changed. The definition keeps its id.
+    ReplaceDefinition {
+        definition: crate::model::DefinitionId,
+        with: crate::model::DefinitionData,
     },
     SetParameter {
         target: crate::model::ParameterRef,
@@ -160,6 +195,12 @@ pub enum ProjectEdit {
         track: TrackId,
         colour: Colour,
     },
+    /// Give several tracks one colour as one edit; the whole edit is rejected if any of them
+    /// cannot be recoloured.
+    RecolourTracks {
+        tracks: Vec<TrackId>,
+        colour: Colour,
+    },
     MoveTrack {
         from: usize,
         to: usize,
@@ -177,9 +218,11 @@ pub enum ProjectEdit {
         group: Option<TrackId>,
     },
     /// Paste copies of `tracks` (one family, a group followed by its members) with fresh
-    /// ids, placed as `PlaceTrack` places a track.
+    /// ids, placed as `PlaceTrack` places a track. Each Target on them gets its own copy of its
+    /// definition from `definitions` (`Definitions::used_by` their devices).
     PasteTracks {
         tracks: Vec<Track>,
+        definitions: crate::model::Definitions,
         before: Option<TrackId>,
         group: Option<TrackId>,
     },
@@ -201,6 +244,13 @@ pub enum ProjectEdit {
         at: usize,
         name: String,
     },
+    /// Insert a scene one row below `below`, as Live's Insert Scene does (observed in Live 12.1 on
+    /// 2026-12-11): the new scene takes the tempo and time signature of the scene above it,
+    /// but not its colour.
+    AddSceneBelow {
+        below: SceneId,
+        name: String,
+    },
     RemoveScene {
         scene: SceneId,
     },
@@ -216,6 +266,17 @@ pub enum ProjectEdit {
         scene: SceneId,
         follow_actions: crate::model::SceneFollowActions,
     },
+    /// The tempo the scene sets when it launches; None leaves the tempo alone.
+    SetSceneTempo {
+        scene: SceneId,
+        tempo: Option<crate::model::Tempo>,
+    },
+    /// The signature the scene sets when it launches; None leaves it alone. Refused outside
+    /// Live's scene range (numerator 1–99, denominator 1, 2, 4, 8 or 16).
+    SetSceneTimeSignature {
+        scene: SceneId,
+        time_signature: Option<crate::model::TimeSignature>,
+    },
     /// Move stable scene IDs in project order to a boundary in the original list.
     MoveScenes {
         scenes: Vec<SceneId>,
@@ -229,6 +290,13 @@ pub enum ProjectEdit {
         track: TrackId,
         slot: usize,
         length: crate::model::BeatTime,
+    },
+    /// Make a clip in an empty slot from one typed message (`LaneEdit::AddMessage`'s syntax):
+    /// one bar with Loop off, no name, one message lane and one hit at its start.
+    CreateMessageClip {
+        track: TrackId,
+        slot: usize,
+        text: String,
     },
     DeleteClip {
         track: TrackId,
@@ -253,9 +321,25 @@ pub enum ProjectEdit {
         from: (TrackId, usize),
         to: (TrackId, usize),
     },
+    /// Moves several clips of one track by `offset` rows as one step, keeping their spacing.
+    /// Each lands `offset` slots away, replacing any clip there; clips passed over stay, and
+    /// every slot keeps its stop flag. With `copy`, the sources stay and the copies get fresh
+    /// ids. Every destination must be an existing slot: the edit adds no scenes.
+    MoveClips {
+        track: TrackId,
+        slots: Vec<usize>,
+        offset: isize,
+        copy: bool,
+    },
     RecolourClip {
         track: TrackId,
         slot: usize,
+        colour: Colour,
+    },
+    /// Give several clips (track, slot) one colour as one edit; the whole edit is rejected if
+    /// any slot is empty.
+    RecolourClips {
+        clips: Vec<(TrackId, usize)>,
         colour: Colour,
     },
     RenameClip {
@@ -294,12 +378,13 @@ pub enum ProjectEdit {
         follow_actions: ClipFollowActions,
     },
     /// The hit must play an event on the clip's track, with its signature; a hit pasted
-    /// from another track carries its definition to adopt.
+    /// from another track carries its definition to adopt (boxed: an entry's definition is
+    /// larger than every other edit).
     AddEvent {
         track: TrackId,
         slot: usize,
         event: Event,
-        carried: Option<Carried>,
+        carried: Option<Box<Carried>>,
     },
     RemoveEvent {
         track: TrackId,
@@ -312,7 +397,18 @@ pub enum ProjectEdit {
         event: usize,
         value: Event,
     },
-    /// Edit event paths or move, remove and paste mixed clip lanes (`LaneEdit`).
+    /// Pin one path variable's value on several hits of a clip at once, or clear it (`None`)
+    /// so they follow the Target: the hit row's multi-select. Each hit's Target must declare
+    /// the variable, and a value must be in its set; otherwise nothing changes.
+    SetHitsVariable {
+        track: TrackId,
+        slot: usize,
+        events: Vec<usize>,
+        variable: crate::model::VariableKey,
+        value: Option<crate::model::PathValue>,
+    },
+    /// Edit event paths, type message lanes, or move, remove and paste mixed clip lanes
+    /// (`LaneEdit`).
     EditLane {
         track: TrackId,
         slot: usize,
@@ -362,7 +458,10 @@ pub fn apply(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, Mod
     let mut candidate = project.clone();
     let conform = matches!(
         edit,
-        ProjectEdit::EditTarget { .. } | ProjectEdit::RemoveDevices { .. }
+        ProjectEdit::EditTarget { .. }
+            | ProjectEdit::EditDefinition { .. }
+            | ProjectEdit::ReplaceDefinition { .. }
+            | ProjectEdit::RemoveDevices { .. }
     );
     let mut report = apply_inner(&mut candidate, edit)?;
     if conform {
@@ -395,9 +494,41 @@ pub fn apply(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, Mod
             .count();
     }
     mappings::remove_deleted_controls(project, &mut candidate, &mut report);
-    candidate.validate_stored()?;
+    report.shared_definition_users = shared_users_changed(project, &candidate);
+    // A definition goes with its last Target: the registry keeps only definitions in use
+    // (decided 2026-12-06).
+    candidate.remove_unused_definitions();
+    // `project` passed the same check when it was stored, so only what the edit changed is
+    // checked again (decided 2026-12-06).
+    candidate.validate_stored_since(project)?;
     *project = candidate;
     Ok(report)
+}
+
+/// What `edit` would do to `project`, without doing it: the report `apply` would give, or why
+/// it would be refused. A dry run for a client to show the consequences (lanes, hits and mappings
+/// that would go, values that would convert, how many Targets share the change) before the user
+/// confirms, as an import's refresh does before its `ReplaceDefinition`.
+pub fn preview(project: &Project, edit: ProjectEdit) -> Result<EditReport, ModelError> {
+    apply(&mut project.clone(), edit)
+}
+
+/// The most Targets that use any one definition the edit changed, counting only definitions
+/// that were already there and have more than one user; 0 when there is none.
+fn shared_users_changed(before: &Project, after: &Project) -> usize {
+    after
+        .definitions
+        .iter()
+        .filter(|d| {
+            before
+                .definitions
+                .get(d.id)
+                .is_some_and(|old| !old.ptr_eq(d))
+        })
+        .map(|d| after.users_of(d.id).len())
+        .filter(|users| *users > 1)
+        .max()
+        .unwrap_or(0)
 }
 
 fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, ModelError> {
@@ -412,16 +543,14 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
             track,
             kind,
             before,
-        } => {
-            let device = kind.build(project.next_device_id());
-            devices::paste(project, track, vec![device], before)?;
-        }
+        } => devices::add(project, track, kind, before)?,
         ProjectEdit::PasteDevices {
             track,
             devices,
+            definitions,
             before,
         } => {
-            devices::paste(project, track, devices, before)?;
+            devices::paste(project, track, devices, &definitions, before)?;
         }
         ProjectEdit::DuplicateDevices { devices } => devices::duplicate(project, devices)?,
         ProjectEdit::MoveDevice { device, before } => {
@@ -456,6 +585,17 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
             devices::set_active(project, devices, active)?;
         }
         ProjectEdit::EditTarget { device, edit } => report = target::apply(project, device, edit)?,
+        ProjectEdit::EditDefinition { definition, edit } => {
+            report = definition::edit(project, definition, edit)?
+        }
+        ProjectEdit::PlaceTargets {
+            definitions,
+            targets,
+        } => report = definition::place(project, definitions, targets)?,
+        ProjectEdit::ImportReceiver(import) => report = import::apply(project, *import)?,
+        ProjectEdit::ReplaceDefinition { definition, with } => {
+            report = definition::replace(project, definition, with)?
+        }
         ProjectEdit::SetParameter { target, values } => {
             project.set_parameter_values(&target, values)?;
         }
@@ -517,6 +657,18 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
             }
             found.colour = colour;
         }
+        ProjectEdit::RecolourTracks { tracks, colour } => {
+            if tracks.is_empty() {
+                return Err(ModelError("no tracks to recolour".into()));
+            }
+            for track in tracks {
+                let found = get_track(project, track)?;
+                if !found.capabilities().recolourable {
+                    return Err(ModelError("this track cannot be recoloured".into()));
+                }
+                found.colour = colour;
+            }
+        }
         ProjectEdit::PlaceTrack {
             track,
             before,
@@ -529,14 +681,13 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
         } => membership::place_tracks(project, &tracks, before, group)?,
         ProjectEdit::PasteTracks {
             tracks,
+            definitions,
             before,
             group,
-        } => paste_tracks::apply(project, tracks, before, group)?,
+        } => paste_tracks::apply(project, tracks, &definitions, before, group)?,
         ProjectEdit::MoveTrack { from, to } => {
-            let mut candidate = project.clone();
-            groups::move_track(&mut candidate, from, to)?;
-            candidate.validate_stored()?;
-            *project = candidate;
+            // `apply` validates the result, as for every structural edit.
+            groups::move_track(project, from, to)?;
         }
         ProjectEdit::CreateGroup { tracks } => groups::create_group(project, tracks)?,
         ProjectEdit::Ungroup { group } => groups::ungroup(project, group)?,
@@ -545,6 +696,7 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
             get_group(project, group)?.fold_state = folded
         }
         ProjectEdit::AddScene { at, name } => scenes::add(project, at, name)?,
+        ProjectEdit::AddSceneBelow { below, name } => scenes::add_below(project, below, name)?,
         ProjectEdit::RemoveScene { scene } => scenes::remove(project, &[scene])?,
         ProjectEdit::RemoveScenes { scenes } => scenes::remove(project, &scenes)?,
         ProjectEdit::RenameScene { scene, name } => scenes::rename(project, scene, name)?,
@@ -552,6 +704,11 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
             scene,
             follow_actions,
         } => scenes::set_follow_actions(project, scene, follow_actions)?,
+        ProjectEdit::SetSceneTempo { scene, tempo } => scenes::set_tempo(project, scene, tempo)?,
+        ProjectEdit::SetSceneTimeSignature {
+            scene,
+            time_signature,
+        } => scenes::set_time_signature(project, scene, time_signature)?,
         ProjectEdit::MoveScenes { scenes, boundary } => {
             scenes::move_scenes(project, &scenes, boundary)?
         }
@@ -561,6 +718,9 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
             slot,
             length,
         } => clips::create(project, track, slot, length)?,
+        ProjectEdit::CreateMessageClip { track, slot, text } => {
+            messages::create_clip(project, track, slot, &text)?
+        }
         ProjectEdit::DeleteClip { track, slot } => clips::delete(project, track, slot)?,
         ProjectEdit::DuplicateClip { track, slot } => duplicate::apply(project, track, slot)?,
         ProjectEdit::PasteClip {
@@ -570,11 +730,28 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
             carried,
         } => report = clips::paste(project, track, slot, clip, carried)?,
         ProjectEdit::MoveClip { from, to } => report = clips::move_clip(project, from, to)?,
+        ProjectEdit::MoveClips {
+            track,
+            slots,
+            offset,
+            copy,
+        } => clips::move_clips(project, track, &slots, offset, copy)?,
         ProjectEdit::RecolourClip {
             track,
             slot,
             colour,
         } => clips::recolour(project, track, slot, colour)?,
+        ProjectEdit::RecolourClips {
+            clips: targets,
+            colour,
+        } => {
+            if targets.is_empty() {
+                return Err(ModelError("no clips to recolour".into()));
+            }
+            for (track, slot) in targets {
+                clips::recolour(project, track, slot, colour)?;
+            }
+        }
         ProjectEdit::RenameClip { track, slot, name } => clips::rename(project, track, slot, name)?,
         ProjectEdit::SetClipMarkers {
             track,
@@ -611,7 +788,7 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
             slot,
             event,
             carried,
-        } => report = clips::add_event(project, track, slot, event, carried)?,
+        } => report = clips::add_event(project, track, slot, event, carried.map(|c| *c))?,
         ProjectEdit::RemoveEvent { track, slot, event } => {
             clips::remove_event(project, track, slot, event)?
         }
@@ -621,6 +798,13 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
             event,
             value,
         } => clips::update_event(project, track, slot, event, value)?,
+        ProjectEdit::SetHitsVariable {
+            track,
+            slot,
+            events,
+            variable,
+            value,
+        } => clips::set_hits_variable(project, track, slot, &events, variable, value)?,
         ProjectEdit::EditLane { track, slot, edit } => {
             report = lanes::apply(project, track, slot, edit)?
         }
@@ -686,9 +870,25 @@ fn paste_clip(
     Ok(())
 }
 #[cfg(test)]
+mod incremental_validation_tests;
+#[cfg(test)]
 mod tests;
 
 impl ProjectEdit {
+    /// `EditDefinition` for the definition that Target `device` uses in `project`: how a client
+    /// whose controls name a device (a Target's editor) addresses its definition. None when the
+    /// device isn't a Target.
+    pub fn edit_definition_of(
+        project: &Project,
+        device: crate::model::DeviceId,
+        edit: DefinitionEdit,
+    ) -> Option<Self> {
+        Some(Self::EditDefinition {
+            definition: project.device(device)?.1.definition_id()?,
+            edit,
+        })
+    }
+
     /// Convenience for a newly created Target's first field.
     pub fn set_value(target: crate::model::ParameterRef, value: f64) -> Self {
         Self::SetParameter {

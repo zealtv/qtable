@@ -9,11 +9,15 @@ pub fn project(port: u16, delays: &[f64]) -> Project {
                 id: SceneId(1),
                 name: "one".into(),
                 follow_actions: SceneFollowActions::default(),
+                tempo: None,
+                time_signature: None,
             },
             Scene {
                 id: SceneId(2),
                 name: "two".into(),
                 follow_actions: SceneFollowActions::default(),
+                tempo: None,
+                time_signature: None,
             },
         ],
         ..Project::default()
@@ -36,7 +40,13 @@ pub fn project(port: u16, delays: &[f64]) -> Project {
                 .enumerate()
                 .map(|(j, tick)| {
                     let path = OscAddress::Relative(format!("/t{}/s{slot}/e{j}", i + 1));
-                    track.hit(BeatTime(tick), path, vec![], || DeviceId(i as u64 + 1))
+                    track.hit(
+                        &mut project.definitions,
+                        BeatTime(tick),
+                        path,
+                        vec![],
+                        || DeviceId(i as u64 + 1),
+                    )
                 })
                 .collect();
             track.slots[slot].clip = Some(clip);

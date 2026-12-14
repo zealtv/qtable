@@ -5,17 +5,31 @@
 //!
 //! `DeviceKind::parameters` is the one exhaustive match a new kind must answer; every resolver
 //! below goes through `Track::host`, so a new kind gets lanes, chooser entries, Map Mode, the
-//! remote descriptor and sends without another edit.
+//! remote descriptor and sends without another edit. A Target's parameters come from its
+//! definition in the project's registry, so the resolvers take the project's `Definitions`.
 use super::*;
 use std::borrow::Cow;
 
-/// One device's parameters.
+/// One device kind's parameters, for a kind that keeps its own (every kind but the Target, whose
+/// `TargetView` answers the same questions through `DeviceHost`).
 pub trait ParameterHost {
     /// What the host calls itself where a client names its parameters (a device's name).
     fn host_name(&self) -> Cow<'_, str>;
     /// Every parameter, in display order.
     fn parameters(&self) -> Vec<ParameterInfo<'_>>;
     fn parameter(&self, key: &ParameterKey) -> Option<ParameterInfo<'_>>;
+    /// Every parameter with its address piece (None: it sends nowhere), in display order, found
+    /// in one pass. The default asks `address_piece` by key for each, which a host with many
+    /// parameters should override to read the piece from the parameter it already holds.
+    fn addressed_parameters(&self) -> Vec<(ParameterInfo<'_>, Option<OscAddress>)> {
+        self.parameters()
+            .into_iter()
+            .map(|parameter| {
+                let piece = self.address_piece(&parameter.key);
+                (parameter, piece)
+            })
+            .collect()
+    }
     /// Store values the caller has already checked against the fields' specs.
     fn set_values(&mut self, key: &ParameterKey, checked: &[(FieldKey, f64)]);
     /// The stored output settings of a parameter that keeps its own. No device kind in a
@@ -52,6 +66,18 @@ impl ParameterInfo<'_> {
             self.name.to_string()
         }
     }
+
+    /// The OSC argument `field` sends for the control value `value`, as the scheduler sends it
+    /// with no modulation: an Enum's index as it is, anything else through the parameter flow
+    /// (the clamp, then the mapping), then the wire conversion. None where it selects nothing.
+    pub fn sent_argument(&self, field: &FieldInfo<'_>, value: f64) -> Option<OscArgument> {
+        let value = if field.control == Control::Enum {
+            value
+        } else {
+            parameter_value_flow(&field.spec, value, 0.0, self.mapping).ok()?
+        };
+        field.argument(value)
+    }
 }
 
 pub struct FieldInfo<'a> {
@@ -63,7 +89,9 @@ pub struct FieldInfo<'a> {
     pub value: f64,
     pub value_type: FieldType,
     pub control: Control,
-    pub options: &'a [EnumOption],
+    /// An Enum's options: the definition's, or a list a kind makes as it answers (a path
+    /// variable's names).
+    pub options: Cow<'a, [EnumOption]>,
     pub threshold: f64,
     pub axis: Axis,
 }
@@ -88,32 +116,125 @@ impl FieldInfo<'_> {
     }
     /// The OSC argument a control value selects, or None where it selects nothing.
     pub fn argument(&self, value: f64) -> Option<OscArgument> {
-        self.conversion().argument(self.options, value)
+        self.conversion().argument(&self.options, value)
+    }
+}
+
+/// A chain device's parameters, as its kind answers for them, with what only the device holds:
+/// its name and Device On, which every kind lists first (`DEVICE_ON`), as Live lists it as
+/// parameter 0. Device On doesn't disable the other parameters here: the scheduler samples it at
+/// each send's beat and sends nothing while it is off (decided 2026-12-10), and a generator's
+/// stream freezes while it is off (decided 2026-12-11), so an envelope can switch the device
+/// during playback.
+#[derive(Clone, Copy)]
+pub struct DeviceHost<'a> {
+    device: &'a Device,
+    kind: HostKind<'a>,
+}
+
+#[derive(Clone, Copy)]
+enum HostKind<'a> {
+    Target(TargetView<'a>),
+    Own(&'a dyn ParameterHost),
+    /// A Target whose definition isn't in the registry (validation refuses it): no parameters.
+    Missing,
+}
+
+impl<'a> DeviceHost<'a> {
+    pub fn new(device: &'a Device, definitions: &'a Definitions) -> Self {
+        let kind = match device.kind.parameters() {
+            KindParameters::Target(_) => device
+                .target_view(definitions)
+                .map_or(HostKind::Missing, HostKind::Target),
+            KindParameters::Own(host) => HostKind::Own(host),
+        };
+        Self { device, kind }
+    }
+
+    /// What the host calls itself where a client names its parameters: the device's name.
+    pub fn host_name(self) -> Cow<'a, str> {
+        (&self.device.name).into()
+    }
+
+    /// Every parameter, in display order.
+    pub fn parameters(self) -> Vec<ParameterInfo<'a>> {
+        let parameters = match self.kind {
+            HostKind::Target(target) => target.parameter_infos(),
+            HostKind::Own(host) => host.parameters(),
+            HostKind::Missing => Vec::new(),
+        };
+        std::iter::once(self.device.device_on_parameter())
+            .chain(parameters)
+            .collect()
+    }
+
+    pub fn parameter(self, key: &ParameterKey) -> Option<ParameterInfo<'a>> {
+        if key.0 == DEVICE_ON {
+            return Some(self.device.device_on_parameter());
+        }
+        match self.kind {
+            HostKind::Target(target) => target.parameter_info(key),
+            HostKind::Own(host) => host.parameter(key),
+            HostKind::Missing => None,
+        }
+    }
+
+    /// Every parameter with its address piece (None: it sends nowhere), in display order, found
+    /// in one pass.
+    pub fn addressed_parameters(self) -> Vec<(ParameterInfo<'a>, Option<OscAddress>)> {
+        let parameters = match self.kind {
+            HostKind::Target(target) => target.addressed_parameter_infos(),
+            HostKind::Own(host) => host.addressed_parameters(),
+            HostKind::Missing => Vec::new(),
+        };
+        std::iter::once((self.device.device_on_parameter(), None))
+            .chain(parameters)
+            .collect()
+    }
+
+    /// The parameter's address before track and output resolution. Device On has none.
+    pub fn address_piece(self, key: &ParameterKey) -> Option<OscAddress> {
+        if key.0 == DEVICE_ON {
+            return None;
+        }
+        match self.kind {
+            HostKind::Target(target) => target.address_piece(key),
+            HostKind::Own(host) => host.address_piece(key),
+            HostKind::Missing => None,
+        }
     }
 }
 
 impl Track {
     /// The parameters of a device on this track's chain.
-    pub fn host(&self, device: DeviceRef) -> Option<&dyn ParameterHost> {
+    pub fn host<'a>(
+        &'a self,
+        definitions: &'a Definitions,
+        device: DeviceRef,
+    ) -> Option<DeviceHost<'a>> {
         let DeviceRef::Chain(id) = device;
-        Some(self.device(id)?)
-    }
-
-    pub fn host_mut(&mut self, device: DeviceRef) -> Option<&mut dyn ParameterHost> {
-        let DeviceRef::Chain(id) = device;
-        Some(self.device_mut(id)?)
+        Some(DeviceHost::new(self.device(id)?, definitions))
     }
 
     /// Every device that answers for parameters, in display order: the chain.
-    pub fn hosts(&self) -> impl Iterator<Item = (DeviceRef, &dyn ParameterHost)> {
-        self.devices
-            .iter()
-            .map(|device| (DeviceRef::Chain(device.id), device as &dyn ParameterHost))
+    pub fn hosts<'a>(
+        &'a self,
+        definitions: &'a Definitions,
+    ) -> impl Iterator<Item = (DeviceRef, DeviceHost<'a>)> + 'a {
+        self.devices.iter().map(move |device| {
+            (
+                DeviceRef::Chain(device.id),
+                DeviceHost::new(device, definitions),
+            )
+        })
     }
 
     /// All parameters declared by this track's devices, in display order.
-    pub fn parameters(&self) -> impl Iterator<Item = ParameterRef> {
-        self.hosts().flat_map(move |(device, host)| {
+    pub fn parameters<'a>(
+        &'a self,
+        definitions: &'a Definitions,
+    ) -> impl Iterator<Item = ParameterRef> + 'a {
+        self.hosts(definitions).flat_map(move |(device, host)| {
             host.parameters()
                 .into_iter()
                 .map(move |parameter| ParameterRef {
@@ -124,8 +245,31 @@ impl Track {
         })
     }
 
-    pub fn fields(&self) -> impl Iterator<Item = FieldRef> {
-        self.hosts().flat_map(move |(device, host)| {
+    /// `parameters`, each with what a send needs from it (its info and address piece), without
+    /// finding any again by key.
+    pub fn addressed_parameters<'a>(
+        &'a self,
+        definitions: &'a Definitions,
+    ) -> impl Iterator<Item = (ParameterRef, ParameterInfo<'a>, Option<OscAddress>)> + 'a {
+        self.hosts(definitions).flat_map(move |(device, host)| {
+            host.addressed_parameters()
+                .into_iter()
+                .map(move |(parameter, piece)| {
+                    let target = ParameterRef {
+                        track: self.id,
+                        device,
+                        key: parameter.key.clone(),
+                    };
+                    (target, parameter, piece)
+                })
+        })
+    }
+
+    pub fn fields<'a>(
+        &'a self,
+        definitions: &'a Definitions,
+    ) -> impl Iterator<Item = FieldRef> + 'a {
+        self.hosts(definitions).flat_map(move |(device, host)| {
             host.parameters().into_iter().flat_map(move |parameter| {
                 let key = parameter.key;
                 parameter.fields.into_iter().map(move |field| FieldRef {
@@ -141,22 +285,26 @@ impl Track {
     }
 
     /// The argument's axis, as its device kind defines it.
-    pub fn argument_axis(&self, target: &ArgumentRef) -> Option<Axis> {
-        Some(self.argument_info(target)?.field().axis)
+    pub fn argument_axis(&self, definitions: &Definitions, target: &ArgumentRef) -> Option<Axis> {
+        Some(self.argument_info(definitions, target)?.field().axis)
     }
 
     /// Whether the argument's parameter has an address to send to. One that has none (a
     /// generator's parameter shapes its stream and sends nothing itself) has no send slot, and
     /// an exact jump of its envelope has nothing to send.
-    pub fn argument_has_address(&self, target: &ArgumentRef) -> bool {
-        self.host(target.device)
+    pub fn argument_has_address(&self, definitions: &Definitions, target: &ArgumentRef) -> bool {
+        self.host(definitions, target.device)
             .is_some_and(|host| host.address_piece(&target.parameter).is_some())
     }
 
     /// The argument's spec, as its device kind defines it.
-    pub fn argument_spec(&self, target: &ArgumentRef) -> Option<ParameterSpec> {
+    pub fn argument_spec(
+        &self,
+        definitions: &Definitions,
+        target: &ArgumentRef,
+    ) -> Option<ParameterSpec> {
         Some(
-            self.argument_info(target)?
+            self.argument_info(definitions, target)?
                 .field()
                 .spec
                 .clone()
@@ -165,8 +313,12 @@ impl Track {
     }
 
     /// An argument as its device kind describes it, with the names clients show for it.
-    pub fn argument_info(&self, target: &ArgumentRef) -> Option<ArgumentInfo<'_>> {
-        let host = self.host(target.device)?;
+    pub fn argument_info<'a>(
+        &'a self,
+        definitions: &'a Definitions,
+        target: &ArgumentRef,
+    ) -> Option<ArgumentInfo<'a>> {
+        let host = self.host(definitions, target.device)?;
         let parameter = host.parameter(&target.parameter)?;
         let position = parameter
             .fields
@@ -201,7 +353,7 @@ impl ArgumentInfo<'_> {
 impl Project {
     pub fn parameter(&self, target: &ParameterRef) -> Option<ParameterInfo<'_>> {
         self.track(target.track)?
-            .host(target.device)?
+            .host(&self.definitions, target.device)?
             .parameter(&target.key)
     }
 
@@ -211,6 +363,13 @@ impl Project {
     }
 
     pub fn field(&self, target: &FieldRef) -> Option<FieldInfo<'_>> {
+        if target.parameter.key.0 == TARGET_PATH {
+            let DeviceRef::Chain(device) = target.parameter.device;
+            return self
+                .track(target.parameter.track)?
+                .target_view(&self.definitions, device)?
+                .path_field(&target.field);
+        }
         self.parameter(&target.parameter)?
             .fields
             .into_iter()
@@ -223,8 +382,9 @@ impl Project {
         &mut self,
         target: &ParameterRef,
     ) -> Option<&mut ParameterOutput> {
+        let DeviceRef::Chain(device) = target.device;
         self.track_mut(target.track)?
-            .host_mut(target.device)?
+            .device_mut(device)?
             .output_mut(&target.key)
     }
 
@@ -275,11 +435,12 @@ impl Project {
 
     /// Only called after every identity and value in a batch has been checked.
     fn write_parameter_values(&mut self, target: &ParameterRef, checked: &[(FieldKey, f64)]) {
-        if let Some(host) = self
+        let DeviceRef::Chain(device) = target.device;
+        if let Some(device) = self
             .track_mut(target.track)
-            .and_then(|track| track.host_mut(target.device))
+            .and_then(|track| track.device_mut(device))
         {
-            host.set_values(&target.key, checked);
+            device.set_values(&target.key, checked);
         }
     }
 }

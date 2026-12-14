@@ -54,15 +54,16 @@ fn setup() -> Project {
             .unwrap(),
         );
     }
-    let device = &mut p.tracks[0].devices[0];
-    let device_id = device.id;
-    let t = device.target_mut().unwrap();
+    let device_id = p.tracks[0].devices[0].id;
+    let t = p.definition_of_mut(device_id).unwrap();
     t.parameters.push(ParameterDef {
         key: EntryKey("level".into()),
         name: "Level".into(),
         path: OscAddress::Relative("/level".into()),
         fields: vec![FieldDef::new(FieldKey("f1".into()), FieldType::Float, true)],
         send_mode: SendMode::Continuous,
+        description: String::new(),
+        source: None,
     });
     t.parameters.push(ParameterDef {
         key: EntryKey("gain".into()),
@@ -70,6 +71,8 @@ fn setup() -> Project {
         path: OscAddress::Relative("/gain".into()),
         fields: vec![FieldDef::new(FieldKey("f1".into()), FieldType::Float, true)],
         send_mode: SendMode::Continuous,
+        description: String::new(),
+        source: None,
     });
     let env = |device, parameter: &str, field: &str| {
         Lane::Envelope(AutomationEnvelope {
@@ -93,15 +96,16 @@ fn setup() -> Project {
     let source = p.clip_mut(TrackId(1), 0).unwrap();
     source.lanes = vec![
         Lane::Events(EventLane {
-            definition: hits[0].definition.clone(),
+            definition: hits[0].definition.event().unwrap().clone(),
         }),
         env(DeviceRef::Chain(device_id), "gain", "f1"),
         Lane::Events(EventLane {
-            definition: hits[1].definition.clone(),
+            definition: hits[1].definition.event().unwrap().clone(),
         }),
         env(DeviceRef::Chain(device_id), "level", "f1"),
     ];
     source.events = hits;
+    p.seed_values();
     p.validate().unwrap();
     p
 }
@@ -122,7 +126,7 @@ fn copy(p: &Project, indices: &[usize], at: usize) -> LaneEdit {
         at,
         lanes,
         hits,
-        carried: Carried::from_clip(p.track(TrackId(1)).unwrap(), source),
+        carried: Carried::from_clip(&p.definitions, p.track(TrackId(1)).unwrap(), source),
     }
 }
 
@@ -301,11 +305,11 @@ fn cross_track_paste_adopts_event_and_parameter_definitions() {
     for i in [0, 2] {
         let definition = &dest.lanes[i].event().unwrap().definition;
         assert_ne!(definition.device, p.tracks[0].devices[0].id);
-        assert!(track.event_def(definition).is_some());
+        assert!(track.event_def(&p.definitions, definition).is_some());
     }
     for i in [1, 3] {
         let env = dest.lanes[i].envelope().unwrap();
-        assert!(track.argument_spec(&env.target).is_some());
+        assert!(track.argument_spec(&p.definitions, &env.target).is_some());
         assert_ne!(
             env.target.device,
             clip(&p, 1, 0).lanes[i].envelope().unwrap().target.device
@@ -409,7 +413,7 @@ fn undeclared_event_lanes_are_materialised_after_declared_mixed_lanes() {
 }
 
 #[test]
-fn format_nine_saves_and_reloads_reordered_removed_and_pasted_lanes() {
+fn the_current_format_saves_and_reloads_reordered_removed_and_pasted_lanes() {
     let mut p = setup();
     // Use explicit colours so the loader's fill-unset-colours normalisation is a no-op.
     for t in &mut p.tracks {
@@ -423,7 +427,7 @@ fn format_nine_saves_and_reloads_reordered_removed_and_pasted_lanes() {
         std::env::temp_dir().join(format!("qtable-lane-traits-{}.qtable", std::process::id()));
     crate::file::save(&path, &p).unwrap();
     let source = std::fs::read_to_string(&path).unwrap();
-    assert!(source.contains("version: 16"));
+    assert!(source.contains(&format!("version: {},", crate::file::FORMAT_VERSION)));
     let loaded = crate::file::load(&path).unwrap();
     std::fs::remove_file(path).unwrap();
     assert_eq!(loaded, p);
@@ -489,7 +493,7 @@ fn invalid_paste_rolls_back_definitions_adopted_before_validation() {
 fn adopted_lanes_that_converge_use_the_same_resolution_as_clip_paste() {
     let mut p = setup();
     let mut copied = clip(&p, 1, 0).clone();
-    let mut carried = Carried::from_clip(&p.tracks[0], &copied);
+    let mut carried = Carried::from_clip(&p.definitions, &p.tracks[0], &copied);
     // Two distinct source events and parameters happen to have identical destination
     // definitions (e.g. copies from another set); first envelope wins after adoption.
     if let Carried::Event { definition, .. } = &mut carried[1] {
@@ -510,6 +514,8 @@ fn adopted_lanes_that_converge_use_the_same_resolution_as_clip_paste() {
     carried.push(Carried::Parameter {
         from: second.target.clone(),
         definition: parameter,
+        values: Default::default(),
+        source: None,
     });
     copied.lanes.push(Lane::Envelope(second));
     let report = run(
@@ -602,4 +608,94 @@ fn hits_in_distinct_lanes_and_deliberate_repeats_in_a_new_lane_remain() {
     let report = run(&mut p, 1, 1, edit).unwrap();
     assert!(report.is_empty());
     assert_eq!(clip(&p, 1, 1).events.len(), 4);
+}
+
+/// The stored kinds in order: `e` an event lane, `m` a message lane, `v` an envelope.
+fn kinds(p: &Project) -> String {
+    clip(p, 1, 0)
+        .lanes
+        .iter()
+        .map(|l| match l {
+            Lane::Events(_) => 'e',
+            Lane::Message(_) => 'm',
+            Lane::Envelope(_) => 'v',
+        })
+        .collect()
+}
+fn message_lane(key: &str, text: &str) -> Lane {
+    Lane::Message(MessageLane::parse(MessageKey(key.into()), text).unwrap())
+}
+fn texts(p: &Project) -> Vec<String> {
+    clip(p, 1, 0)
+        .lanes
+        .iter()
+        .filter_map(Lane::message)
+        .map(MessageLane::text)
+        .collect()
+}
+
+#[test]
+fn a_typed_message_lane_goes_after_the_last_message_lane_before_the_envelopes() {
+    let mut p = setup();
+    assert_eq!(kinds(&p), "evev");
+    run(&mut p, 1, 0, LaneEdit::AddMessage("/one 1".into())).unwrap();
+    assert_eq!(kinds(&p), "emvev", "before the first envelope");
+    run(&mut p, 1, 0, LaneEdit::AddMessage("/two 2".into())).unwrap();
+    assert_eq!(kinds(&p), "emmvev", "after the last message lane");
+    assert_eq!(texts(&p), ["/one 1", "/two 2"]);
+    // A message lane a range paste adds lands the same way.
+    let lane = MessageLane::parse(MessageKey("m9".into()), "/three 3").unwrap();
+    let hit = Event {
+        position: BeatTime(0),
+        definition: HitRef::Message(lane.key.clone()),
+        arguments: vec![],
+        variables: Default::default(),
+    };
+    run(
+        &mut p,
+        1,
+        0,
+        LaneEdit::ReplaceRange {
+            range: BeatTime(0)..BeatTime(10),
+            lanes: vec![(
+                edit::LaneKey::Message(lane.key.clone()),
+                edit::LaneContent::Hits(vec![hit]),
+            )],
+            point_policy: edit::PointReplacement::KeepEdges,
+            carried: vec![Carried::Message(lane)],
+        },
+    )
+    .unwrap();
+    assert_eq!(kinds(&p), "emmmvev");
+    assert_eq!(texts(&p), ["/one 1", "/two 2", "/three 3"]);
+}
+
+#[test]
+fn pasted_message_lanes_stay_among_the_message_lanes_and_envelopes_after_them() {
+    let mut p = setup();
+    run(&mut p, 1, 0, LaneEdit::AddMessage("/one 1".into())).unwrap();
+    assert_eq!(kinds(&p), "emvev");
+    let paste = |at, lanes| LaneEdit::Paste {
+        at,
+        lanes,
+        hits: vec![],
+        carried: vec![],
+    };
+    // Aimed past the end (no header selected): after the last message lane.
+    run(&mut p, 1, 0, paste(5, vec![message_lane("m1", "/two 2")])).unwrap();
+    assert_eq!(kinds(&p), "emmvev");
+    assert_eq!(texts(&p), ["/one 1", "/two 2"]);
+    // Aimed at an envelope: still before the envelopes.
+    run(&mut p, 1, 0, paste(5, vec![message_lane("m1", "/three 3")])).unwrap();
+    assert_eq!(kinds(&p), "emmmvev");
+    // Aimed at a message lane: there.
+    run(&mut p, 1, 0, paste(1, vec![message_lane("m1", "/zero 0")])).unwrap();
+    assert_eq!(texts(&p), ["/zero 0", "/one 1", "/two 2", "/three 3"]);
+    // An envelope aimed at a message lane goes after the message lanes.
+    assert_eq!(kinds(&p), "emmmmvev");
+    let envelope = clip(&p, 1, 0).lanes[5].clone();
+    run(&mut p, 1, 0, LaneEdit::RemoveMany { lanes: vec![5] }).unwrap();
+    assert_eq!(kinds(&p), "emmmmev");
+    run(&mut p, 1, 0, paste(1, vec![envelope])).unwrap();
+    assert_eq!(kinds(&p), "emmmmvev");
 }

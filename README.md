@@ -1,6 +1,6 @@
 # qtable 🛰️🌈
 
-![qtable's Session View: eight colour-coded tracks of clips, two outputs and a column of scenes, with the Intro scene's clips playing, each strip's meter showing the messages it sends, and the selected clip's events and launch settings in the Detail View below](docs/images/session-view.png)
+![qtable's Session View: eight colour-coded tracks of clips, two outputs and a column of scenes, with the Intro scene's clips playing, each strip's meter showing the messages it sends, and the selected clip's settings, events and Message field in the Detail View below](docs/images/session-view.png)
 
 qtable is a sequencer for [OSC](https://opensoundcontrol.stanford.edu/) (Open Sound Control), laid
 out like the Session View of Ableton Live. Tracks run in columns, scenes in rows, and each slot can
@@ -115,6 +115,93 @@ A new set starts empty. In the order that gets a first message out:
 
 Off the Mac, the shortcuts use Ctrl in place of ⌘.
 
+### Messages
+
+A clip can also send messages of its own, with no Target: type one into the **Message** field at
+the bottom of the clip's Events or Overview tab and press Return. The clip gains a message lane,
+shown after the Target's rows, and you place hits on it as on any row (double-click, Draw Mode).
+Every hit on the lane sends its message. With a Target event's lane or hits, or an envelope lane
+or point, selected, the Message row reads out the message that lane sends instead, as text that
+takes no typing; Escape clears the selection and brings the field back.
+
+To start a clip from a message, select an empty slot and press `/`: the slot's field opens
+holding the slash. Type the message after it and press Return to make a one-bar clip, Loop off,
+with that message as its one lane and one hit at its start, in one undo step. Escape, or nothing
+typed past the slash, leaves the slot empty. A message that doesn't parse stays in the field,
+outlined, with the reason in the status bar. A clip with no name shows its message as its name.
+
+A message is an address, then its values, separated by spaces: `/trig/gain 0 1 2000`. `1` is an
+Int, `1.0` a Float, `true` and `false` Bools, and anything else a String; quotes keep a String
+that would otherwise read as a number, or that holds a space (`"1"`, `"two words"`). The address
+sits under the Paths of the output, groups and track, which the field shows dim before it;
+`abs /bop/master 0.8` skips every Path. To change a message, select its lane (by its header or one
+of its hits), edit the field and press Return: every hit follows. To clear one, select its header
+and press Delete: the lane and its hits go, in one undo step. Message lanes copy, paste and drag
+to a new order by their headers, as envelope lanes do. [examples/messages.ron](examples/messages.ron)
+has a few to try.
+
+### Import a receiver
+
+If the receiver publishes an OSCQuery namespace, qtable can build its Targets for you:
+
+1. Open the Browser (⌥⌘B). Under **Receivers**, a receiver that advertises itself on the network
+   (OSCQuery's `_oscjson._tcp`) lists itself: click its row. Otherwise type its address
+   (`host:port`) in the field just under the Receivers heading and press Return. Its namespace
+   opens in place; ▶ or a double-click opens a container.
+2. Rows that would make nothing read dim: point at one and Info View says why. Point at the
+   receiver's own row for the notices about guesses qtable made.
+3. Drag a row onto a track (or select the track and press Return on the row, or double-click a
+   method's row) to import that part of the namespace as a Target. The track routes to an Output
+   that already sends to the receiver, or to a new one made from it, and one undo takes it all
+   back.
+4. For identical siblings (a mixer's `/ch/1`, `/ch/2`, …), shift- or cmd-click their rows and
+   drag them onto a track together: one Target per sibling on that track and the tracks after it,
+   sharing one definition, each with its sibling's address as its Target Path.
+
+An import sends nothing: not the import, its undo or redo, nor opening the set. A value goes out
+when you change it, and Play sends every value. An address the receiver reports no usable current
+value for becomes an event, not a parameter. The same import runs from the command line with
+`qtable import` ([docs/cli.md](docs/cli.md)), whose `--template` does what step 4 does.
+If you write receivers, [docs/oscquery.md](docs/oscquery.md) says what qtable reads from a namespace and how to make it import well.
+
+### Share a definition
+
+A Target's definition (its events and parameters) belongs to the Target unless you share it:
+duplicating or pasting a Target gives the copy a definition of its own. Importing a template, or
+**Use Definition…** in a Target's right-click menu, makes several Targets use one definition. The
+Target Path stays per Target. Once a definition is shared, the Target's editor shows a Definition row
+with its name and "used by 3 Targets", and an edit to the definition changes every Target that uses
+it, in one undo step. **Make Unique** in the same menu gives a Target a copy of its own.
+
+### Path variables
+
+One Target can reach many receivers that differ in one part of their address, such as boxes
+`/0` to `/48`. In an expanded Target, press **+ Var**: it adds a path variable `var` with values
+`0..3` and puts `/{var}` at the end of the Target Path. Select it on the face (its PATH cell) to
+rename it, which rewrites its braces in the Target Path, or to change its Values: ranges and
+names separated by commas, in order. `0..48` is a whole-number range, `strings, brass, all` three
+names, and `0..48, all, g1` the 49 numbers then two names. The first value is the default, and no
+value may appear twice (a range holding 5 and a name `5` collide). Braces may sit anywhere in the
+Target Path (`/kites/{box}/in`, `/box{n}`), and nowhere else.
+
+Each hit then sends to the address its variable's value gives. In the clip editor, the hit row's
+**Path** field, before its arguments, pins a value for the selected hits (several at once if
+several are selected), and the lane labels each pinned hit with it. A hit left empty follows the
+Target: it takes the value of the variable's control on the face, which an envelope or a mapping
+can move, so a stepped envelope from 0 to 48 walks 49 following hits across 49 boxes. With names
+among the values the control is a dropdown of every value in order, and an envelope steps through
+them in that order. Info View
+shows a hit's resolved address when you point at its Path field.
+
+A parameter under a variable path (a gain at `/{box}/gain`) follows the variable too: each time it
+sends, it goes to the box the variable holds at that send's beat, so a track delay shifts the two
+together, as it does a hit. Moving the variable sends nothing by itself: a gain held at 0.5 while
+`box` steps stays quiet, and its next change is heard at the box current then, so a gain envelope
+beside a stepped `box` envelope sets each box in turn. Sends that repeat a value (Play, Every
+Frame, Refresh) go only to the box current then; the others keep the last value they were sent.
+A Target still holds one value per parameter; to keep a different value at each box, give each
+box a track of its own.
+
 ### The command line
 
 ```sh
@@ -131,13 +218,14 @@ It loads the set and waits for commands:
 > quit
 ```
 
-It plays and sends but doesn't edit; make sets in the application. Every command, and how to
-script it, is in [docs/cli.md](docs/cli.md).
+Playing doesn't edit; make sets in the application (the one editing subcommand, `import`, is
+described above). Every command, and how to script it, is in [docs/cli.md](docs/cli.md).
 
 ## More
 
 - [examples/](examples/): four sets to open and take apart.
 - [docs/cli.md](docs/cli.md): the command line.
+- [docs/oscquery.md](docs/oscquery.md): writing a receiver whose OSCQuery namespace imports well.
 - [docs/file-format.md](docs/file-format.md): the set file.
 - [docs/environment.md](docs/environment.md): the environment variables qtable reads.
 - [CHANGELOG.md](CHANGELOG.md): what each release changed.

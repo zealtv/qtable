@@ -64,14 +64,28 @@ impl Project {
         self.tracks.iter().any(|t| t.mixer.solo) || self.outputs.iter().any(|o| o.mixer.solo)
     }
 
-    /// Whether a generator's stream (the device `device` on track `track`) may send now: the
-    /// one rule the scheduler gates the stream by and a client names a stopped stream's state by.
-    /// The device's own switch comes first, so a device that is off reads Off whatever its track.
+    /// Whether a generator's stream (the device `device` on track `track`) may send now, by its
+    /// stored switch: `stream_valve_on` with Device On as the project stores it.
     pub fn stream_valve(&self, track: TrackId, device: DeviceId) -> Valve {
+        self.stream_valve_on(track, device, |device| device.active)
+    }
+
+    /// Whether a generator's stream (the device `device` on track `track`) may send, with `on`
+    /// saying whether the device stands on: as playback has it, for the scheduler and a client's
+    /// state word, since an envelope, a mapping or the hand may drive it (decided 2026-12-11).
+    /// The one rule the scheduler gates the stream by and a client names a stopped stream's state
+    /// by. The device's own switch comes first, so a device that is off reads Off whatever its
+    /// track.
+    pub fn stream_valve_on(
+        &self,
+        track: TrackId,
+        device: DeviceId,
+        on: impl FnOnce(&super::Device) -> bool,
+    ) -> Valve {
         let on = self
             .track(track)
             .and_then(|track| track.devices.iter().find(|d| d.id == device))
-            .is_some_and(|device| device.active);
+            .is_some_and(on);
         if !on {
             Valve::DeviceOff
         } else if !self.track_sends(track) {

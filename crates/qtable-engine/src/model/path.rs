@@ -2,7 +2,8 @@
 use super::*;
 
 /// Empty, or slash-led with no trailing slash (`/kite/3`). Validated on construction and
-/// on edit. Loading preserves newly invalid characters for repair.
+/// on edit. Loading preserves newly invalid characters for repair, except a brace, which only a
+/// Target Path may hold (`refuse_braces`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(into = "String")]
 pub struct Path(String);
@@ -14,7 +15,9 @@ impl Path {
         Ok(path)
     }
 
-    /// A path taken from an older file shape; `Project::validate` still checks it.
+    /// A path no check has passed, as a hand-edited file may hold; `Project::validate` still
+    /// checks it.
+    #[cfg(test)]
     pub(crate) fn unchecked(path: String) -> Self {
         Self(path)
     }
@@ -24,11 +27,22 @@ impl Path {
     }
 
     pub(super) fn validate_with(&self, address: fn(&str) -> ModelResult) -> ModelResult {
-        if self.0.is_empty() {
+        Self::validate_text(&self.0, address)
+    }
+
+    /// The rules a path's text follows: empty, or `address`'s rules and no trailing slash.
+    pub(super) fn validate_text(text: &str, address: fn(&str) -> ModelResult) -> ModelResult {
+        if text.is_empty() {
             return Ok(());
         }
-        address(&self.0)?;
-        require(!self.0.ends_with('/'), "OSC path must not end with slash")
+        address(text)?;
+        require(!text.ends_with('/'), "OSC path must not end with slash")
+    }
+
+    /// A path whose text the caller has already checked by its own rules: a Target Path, whose
+    /// braces `TargetDevice::validate_path` checks against its variables.
+    pub(crate) fn checked_by_caller(path: String) -> Self {
+        Self(path)
     }
 
     pub fn as_str(&self) -> &str {

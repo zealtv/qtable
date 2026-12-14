@@ -1,0 +1,85 @@
+{
+  "context": {
+    "http_host": "receiver.local",
+    "http_port": 9000
+  },
+  "expected": {
+    "target": {
+      "path": "",
+      "description": "simple container node, with one method- qux",
+      "parameters": [
+        {
+          "key": "baz_qux",
+          "name": "qux",
+          "description": "read/write OSC node- accepts one of several string-type inputs",
+          "path": "/baz/qux",
+          "address_kind": "Absolute",
+          "source_type": "s",
+          "origin": {
+            "full_path": "/baz/qux",
+            "form": "s"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "String",
+              "control": "Enum",
+              "range": null,
+              "options": [
+                {
+                  "label": "empty",
+                  "value": {
+                    "type": "String",
+                    "value": "empty"
+                  }
+                },
+                {
+                  "label": "half-full",
+                  "value": {
+                    "type": "String",
+                    "value": "half-full"
+                  }
+                },
+                {
+                  "label": "full",
+                  "value": {
+                    "type": "String",
+                    "value": "full"
+                  }
+                }
+              ],
+              "default": {
+                "type": "String",
+                "value": "half-full"
+              },
+              "value": 1,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "observed"
+              }
+            }
+          ],
+          "send_mode": "Continuous"
+        }
+      ],
+      "events": []
+    },
+    "skipped": [],
+    "notices": [],
+    "output": {
+      "name": "receiver.local:9000",
+      "host": "receiver.local",
+      "port": 9000,
+      "mode": "Unicast",
+      "path": ""
+    }
+  }
+}

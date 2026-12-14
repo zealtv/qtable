@@ -7,10 +7,19 @@
 //! sends it at stamp plus offset. Stamping happens each pass and, first, whenever the gate
 //! changes, so a tick that fell due just before a Stop is stamped before the clock freezes.
 //!
+//! **Device On is the gate's third term** (decided 2026-12-11): the gate is open while the
+//! transport plays, the track sends and the device is on as playback has it. Whatever turns it
+//! off freezes run time and holds what is queued; whatever turns it on carries on from there. An
+//! envelope turns it at its beat's own instant (`switch`), stamping only what fell due before
+//! the beat, and keeps what was stamped, as Stop does: the music turned it, so a delay shifts the
+//! off with everything else. A command turns it when the command applies (`gate`) and discards
+//! what was stamped but for its Ends, as a closing valve does: a click has no beat.
+//!
 //! | Change | Run clock | Queued | Stamped |
 //! |---|---|---|---|
 //! | Stop | freezes | hold for the next Play | sent: the delayed tail |
-//! | Valve closes (Activator, Solo elsewhere, Device On) | freezes | hold | discarded, but for their Ends |
+//! | Device On off by an envelope, at its beat | freezes | hold | sent: the delayed tail |
+//! | Valve closes by a command (Activator, Solo elsewhere, Device On by hand, mapping, Re-Enable Automation or an edit) | freezes | hold | discarded, but for their Ends |
 //! | A route goes (Output Activator, route edit) | | that route skips them | that route's discarded |
 //! | Declaration edit | | events go as they stood; values discarded | the same |
 //! | Device or track removed, set unloaded | | events go; values discarded | the same; then the last block's events |
@@ -36,7 +45,9 @@ use std::time::{Duration, Instant};
 
 use super::route::{Route, Stamped};
 use crate::generator::{Block, RunClock, RunTime, StreamId};
-use crate::model::{StreamClass, StreamDecl, TrackId};
+use crate::model::{
+    DEVICE_ON, DeviceRef, ParameterKey, ParameterRef, StreamClass, StreamDecl, TrackId,
+};
 use crate::source::Source;
 
 /// A stream silent this long past its expected tick, while its gate is open, is reported stalled
@@ -81,6 +92,29 @@ struct Departure {
     last: bool,
 }
 
+/// A closing of the run clock: its instant, the run time it froze at, and whether it stamped
+/// what fell due at that instant (Stop or a command) or only what fell due before it (a beat's
+/// change).
+#[derive(Clone, Copy, Debug)]
+struct Close {
+    at: Instant,
+    run: RunTime,
+    through: bool,
+}
+
+impl Close {
+    /// Whether a block due at run time `run` fell due by this close.
+    fn covers(self, run: RunTime) -> bool {
+        reached(run, self.run, self.through)
+    }
+}
+
+/// Whether run time `run` has been reached at `now`'s run time: at or before it, or, not
+/// `through`, only before it.
+fn reached(run: RunTime, now: RunTime, through: bool) -> bool {
+    run < now || through && run == now
+}
+
 pub(super) struct Stream {
     pub(super) id: StreamId,
     /// The epoch it was created at: unique to this stream instance, and unchanged by declaration
@@ -97,17 +131,32 @@ pub(super) struct Stream {
     /// Each declared output's source handle, by index.
     pub(super) sources: Vec<Source>,
     clock: RunClock,
-    /// The latest close: its instant and the run time it froze at. Stamps a block that falls due
-    /// at or before it.
-    last_close: Option<(Instant, RunTime)>,
+    /// The latest close. Stamps a block that falls due before it, or at it for a close that
+    /// stamped through its own instant.
+    last_close: Option<Close>,
     /// Arrived, not yet due, in tick order.
     queued: VecDeque<Block>,
     /// Every stamped block some route may still hold, oldest first; a block no route holds
     /// leaves here for the reaper, so its memory is never freed on the timing thread.
     ring: VecDeque<Arc<Stamped>>,
     pub(super) routes: Vec<Route>,
-    /// The track's valve and Device On, as of the last gate change.
-    valve: bool,
+    /// The transport plays, as of the last command.
+    playing: bool,
+    /// The track sends, as of the last command: the valve's first half.
+    sends: bool,
+    /// Device On as playback has it, as of its last change: the valve's second half.
+    on: bool,
+    /// The instant of the latest Device On change an envelope made (`switch`): a command applied
+    /// at an earlier instant reads Device On from here, not from before a change already taken.
+    switched: Option<Instant>,
+    /// The latest turn of Device On to off came by a command, so a block stamped while it stays
+    /// off passes its Ends only; one an envelope turned off passes whole, as part of the tail.
+    cut_off: bool,
+    /// When Device On is next sampled: its lane's next change (`Values::next_frame`), kept as a
+    /// deadline that caps the worker's coarse wait and adds no spin window.
+    pub(super) due: Option<Instant>,
+    /// The parameter its Device On answers under (`DEVICE_ON`), built once.
+    pub(super) switch: ParameterRef,
     /// When the generator said its next tick falls due (the latest block's `next`).
     expected: Option<RunTime>,
     /// The expected tick last counted late, so each is counted once.
@@ -137,7 +186,17 @@ impl Stream {
             queued: VecDeque::new(),
             ring: VecDeque::new(),
             routes: Vec::new(),
-            valve: false,
+            playing: false,
+            sends: false,
+            on: true,
+            switched: None,
+            cut_off: false,
+            due: None,
+            switch: ParameterRef {
+                track: id.track,
+                device: DeviceRef::Chain(id.device),
+                key: ParameterKey(DEVICE_ON.into()),
+            },
             expected: None,
             late_at: None,
             stalled: false,
@@ -182,7 +241,12 @@ impl Stream {
         successor.instance = self.instance;
         successor.clock = self.clock;
         successor.last_close = self.last_close;
-        successor.valve = self.valve;
+        successor.playing = self.playing;
+        successor.sends = self.sends;
+        successor.on = self.on;
+        successor.switched = self.switched;
+        successor.cut_off = self.cut_off;
+        successor.due = self.due;
         successor.expected = self.expected;
         successor.late_at = self.late_at;
         successor.stalled = self.stalled;
@@ -274,33 +338,57 @@ impl Stream {
 
     /// The wall instant at which run time reached `run`, if it has by `now`: before or at the
     /// latest close, counted back from it; otherwise while open, from the run clock.
-    fn stamp_of(&self, run: RunTime, now: Instant) -> Option<Instant> {
-        if let Some((closed, closed_run)) = self.last_close
-            && run <= closed_run
+    fn stamp_of(&self, run: RunTime, now: Instant, through: bool) -> Option<Instant> {
+        if let Some(close) = self.last_close
+            && close.covers(run)
         {
-            return Some(closed.checked_sub(closed_run.since(run)).unwrap_or(closed));
+            return Some(
+                close
+                    .at
+                    .checked_sub(close.run.since(run))
+                    .unwrap_or(close.at),
+            );
         }
-        if self.clock.is_open() && run <= self.clock.read(now) {
+        if self.clock.is_open() && reached(run, self.clock.read(now), through) {
             return self.clock.instant_of(run);
         }
         None
     }
 
+    /// Whether the valve is open: the track sends and the device is on.
+    fn valve(&self) -> bool {
+        self.sends && self.on
+    }
+
+    /// Whether a block stamped now passes its Ends only: the track is silent, or a command turned
+    /// the device off.
+    fn cut(&self) -> bool {
+        !self.sends || !self.on && self.cut_off
+    }
+
     /// Stamp every queued block whose run time has come by `now`. One stamped while the valve is
-    /// closed (a late block whose run time fell before the closing) passes its Ends only, as the
+    /// cut (a late block whose run time fell before the closing) passes its Ends only, as the
     /// blocks stamped at the closing do (decided 2026-12-04): nothing else passes a closed valve.
+    /// One stamped while an envelope holds the device off passes whole, as part of the tail.
     pub(super) fn stamp(&mut self, now: Instant) {
+        self.stamp_to(now, true);
+    }
+
+    /// Stamp what has come due by `now`, or, not `through`, only what came due before it: a
+    /// beat's change stamps nothing due at or after its beat (decided 2026-12-11), so a pass that
+    /// must yet apply one stamps short of it too.
+    pub(super) fn stamp_to(&mut self, now: Instant, through: bool) {
         let mut stamped = false;
         while let Some(at) = self
             .queued
             .front()
-            .and_then(|front| self.stamp_of(front.at, now))
+            .and_then(|front| self.stamp_of(front.at, now, through))
         {
             let block = self.queued.pop_front().expect("a front to stamp");
             self.deliver(block, at);
             stamped = true;
         }
-        if stamped && !self.valve && self.departing.is_none() {
+        if stamped && self.cut() && self.departing.is_none() {
             for route in &mut self.routes {
                 route.close(&self.ends);
             }
@@ -311,7 +399,7 @@ impl Stream {
     /// time reaches it (a later instant waits for it, so nothing goes early); or at once, `now`,
     /// if run time has frozen short of it, since this stream's run time won't move again.
     fn parting_stamp(&self, at: RunTime, now: Instant) -> Instant {
-        self.stamp_of(at, now)
+        self.stamp_of(at, now, true)
             .or_else(|| self.clock.instant_of(at))
             .unwrap_or(now)
     }
@@ -328,38 +416,84 @@ impl Stream {
         self.ring.push_back(stamped);
     }
 
-    /// The gate at `at`: open while the transport plays and the valve is open (the track sends and
-    /// the device is on). Stamps first. A closing valve discards what is stamped but its Ends; Stop
-    /// keeps it (the delayed tail). Either freezes run time; queued blocks wait for it to move
-    /// again.
+    /// The gate at `at`, after a command: open while the transport plays and the valve is open
+    /// (the track sends, `sends`, and the device is on as playback has it, `on`). Stamps first. A
+    /// valve the command closes discards what is stamped but its Ends; Stop keeps it (the delayed
+    /// tail). Either freezes run time; queued blocks wait for it to move again. Device On already
+    /// off stays as it was: a later, unrelated command doesn't cut an envelope's tail.
     ///
     /// A going stream is gated only by what is left of its valve (decided 2026-12-04): an old
     /// shape's by its successor's, a removed device's by its track's while the track is there. A
     /// closing then passes its Ends only, from then on; its run time stays as it was.
-    pub(super) fn gate(&mut self, playing: bool, valve: bool, at: Instant) {
+    pub(super) fn gate(&mut self, playing: bool, sends: bool, on: bool, at: Instant) {
         if self.departing.is_some() {
-            if self.valve && !valve {
+            if self.valve() && !(sends && on) {
                 for route in &mut self.routes {
                     route.ends_only();
                 }
             }
-            self.valve = valve;
+            (self.playing, self.sends, self.on) = (playing, sends, on);
             return;
         }
         self.stamp(at);
-        if self.valve && !valve {
+        let muted = self.sends && !sends;
+        let turned_off = self.on && !on;
+        if muted || turned_off && sends {
             for route in &mut self.routes {
                 route.close(&self.ends);
             }
         }
-        self.valve = valve;
-        if playing && valve {
+        if turned_off {
+            self.cut_off = true;
+        }
+        (self.playing, self.sends, self.on) = (playing, sends, on);
+        self.run(at, true);
+    }
+
+    /// Device On turned by an envelope at its beat, `at` (decided 2026-12-11): stamps only what
+    /// fell due before the beat, then freezes run time there if it turns off, keeping what is
+    /// stamped (the delayed tail, as after Stop), or carries on from it if it turns on. Returns
+    /// whether the run clock moved. A going stream takes no beat: it follows its valve as
+    /// commands leave it.
+    pub(super) fn switch(&mut self, on: bool, at: Instant) -> bool {
+        if self.departing.is_some() || on == self.on {
+            return false;
+        }
+        let before = self.clock;
+        self.stamp_to(at, false);
+        if !on {
+            self.cut_off = false;
+        }
+        self.on = on;
+        self.switched = Some(at);
+        self.run(at, false);
+        self.clock != before
+    }
+
+    /// The instant a command applied at `at` reads Device On at: `at`, or the latest change an
+    /// envelope made if that came later. A command can apply at an instant before a change the
+    /// pass has already taken (held back behind a bar line's clip events, or a value change timed
+    /// when it was enqueued), and reading the lane there would undo the change as a command.
+    pub(super) fn sample_at(&self, at: Instant) -> Instant {
+        self.switched.map_or(at, |switched| at.max(switched))
+    }
+
+    /// Open or close the run clock at `at` as the gate now stands. A close remembers whether it
+    /// stamped through its own instant (a command's or Stop's) or only before it (a beat's).
+    fn run(&mut self, at: Instant, through: bool) {
+        if self.playing && self.valve() {
             self.clock.open(at);
         } else if self.clock.is_open() {
             let run = self.clock.read(at);
             self.clock.close(at);
-            self.last_close = Some((at, run));
+            self.last_close = Some(Close { at, run, through });
         }
+    }
+
+    /// Whether the track sends and the device is on, as this stream last had them: what a going
+    /// old shape follows.
+    pub(super) fn valve_open(&self) -> bool {
+        self.valve()
     }
 
     /// The run clock, as the last gate change left it.
@@ -377,7 +511,7 @@ impl Stream {
     pub(super) fn deadline(&self) -> Option<Instant> {
         let routes = self.routes.iter().filter_map(Route::deadline).min();
         let queued = self.queued.front().and_then(|front| match self.last_close {
-            Some((closed, closed_run)) if front.at <= closed_run => Some(closed),
+            Some(close) if close.covers(front.at) => Some(close.at),
             _ => self.clock.instant_of(front.at),
         });
         routes.into_iter().chain(queued).min()
@@ -417,8 +551,9 @@ impl Stream {
         if self.departing.is_some() {
             return;
         }
+        let open = self.valve();
         for route in &mut self.routes {
-            if self.valve {
+            if open {
                 route.events_only();
             } else {
                 route.ends_only();

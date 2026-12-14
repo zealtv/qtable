@@ -18,6 +18,8 @@ fn project() -> Project {
                 id: SceneId(id),
                 name: format!("scene {id}"),
                 follow_actions: SceneFollowActions::default(),
+                tempo: None,
+                time_signature: None,
             })
             .collect(),
         tracks: (0..3)
@@ -37,6 +39,67 @@ fn group(scene_count: usize) -> Track {
     let mut group = Track::new_group(TrackId(101), "group", scene_count);
     group.route = Route::single(TrackId(201));
     group
+}
+
+#[test]
+fn launch_grids_count_from_where_a_scene_changed_the_signature() {
+    let four = TimeSignature::new(4, 4).unwrap();
+    let seven = TimeSignature::new(7, 8).unwrap();
+    // 7/8 from beat 4, after one bar of 4/4.
+    let meter = Meter::from(four).changed_at(BeatTime(3840), seven);
+    assert_eq!((meter.origin, meter.bars_before), (BeatTime(3840), 1));
+    let bar = GlobalQuantisation::Value(QuantisationValue::Bars(1));
+    assert_eq!(bar.next_boundary(BeatTime(3840), meter), Ok(BeatTime(7200)));
+    assert_eq!(bar.next_boundary(BeatTime(3839), meter), Ok(BeatTime(3840)));
+    assert_eq!(
+        bar.boundary_at_or_after(BeatTime(3840), meter),
+        Ok(BeatTime(3840))
+    );
+    assert_eq!(
+        bar.boundary_at_or_after(BeatTime(3841), meter),
+        Ok(BeatTime(7200))
+    );
+    let two = GlobalQuantisation::Value(QuantisationValue::Bars(2));
+    assert_eq!(
+        two.next_boundary(BeatTime(4000), meter),
+        Ok(BeatTime(10_560))
+    );
+    // Note grids count from the origin too, where it falls off the beat.
+    let quarter = GlobalQuantisation::Value(QuantisationValue::Note(NoteValue::Quarter));
+    let off_beat = Meter::from(four).changed_at(BeatTime(3900), seven);
+    assert_eq!(
+        quarter.next_boundary(BeatTime(3900), off_beat),
+        Ok(BeatTime(4860))
+    );
+    // Beat zero's grid is unchanged.
+    assert_eq!(bar.next_boundary(BeatTime(3840), four), Ok(BeatTime(7680)));
+    assert!(bar.next_boundary(BeatTime(u64::MAX), meter).is_err());
+    assert!(bar.boundary_at_or_after(BeatTime(u64::MAX), meter).is_err());
+    // A part bar before the change still counts: 7/8 from beat 6 starts the third bar.
+    let late = Meter::from(four).changed_at(BeatTime(5760), seven);
+    assert_eq!(late.bars_before, 2);
+    assert_eq!(late.bar_at(BeatTime(5760 + 3360 + 480)), (3, BeatTime(480)));
+    assert_eq!(late.bar_at(BeatTime(100)), (2, BeatTime::ZERO));
+}
+
+#[test]
+fn a_scene_takes_lives_signature_range() {
+    for (n, d) in [(1, 1), (99, 16), (7, 8), (5, 2)] {
+        assert!(
+            TimeSignature::new(n, d)
+                .unwrap()
+                .check_transport_range()
+                .is_ok()
+        );
+    }
+    for (n, d) in [(100, 4), (7, 32), (3, 64)] {
+        assert!(
+            TimeSignature::new(n, d)
+                .unwrap()
+                .check_transport_range()
+                .is_err()
+        );
+    }
 }
 
 #[test]
@@ -185,11 +248,13 @@ fn dummy_clips_and_timeline_boundaries() {
         OscArgument::Bool(true),
     ];
     let play = OscAddress::Relative("/play".into());
+    let defs = &mut Definitions::default();
     c.events
-        .push(track.hit(BeatTime::ZERO, play, arguments, || DeviceId(1)));
+        .push(track.hit(defs, BeatTime::ZERO, play, arguments, || DeviceId(1)));
     let stop = OscAddress::Absolute("/other/stop".into());
     let end = BeatTime(c.length().ticks() - 1);
-    c.events.push(track.hit(end, stop, vec![], || DeviceId(1)));
+    c.events
+        .push(track.hit(defs, end, stop, vec![], || DeviceId(1)));
     assert!(c.validate().is_ok());
     c.events[1].position = c.length();
     assert!(c.validate().is_ok()); // content outside markers is retained
@@ -343,4 +408,81 @@ fn legato_defaults_off_and_round_trips_without_cluttering_old_files() {
     let text = ron::to_string(&clip).unwrap();
     assert!(text.contains("legato"), "{text}");
     assert!(ron::from_str::<Clip>(&text).unwrap().legato);
+}
+
+/// Two handles on one stored track or definition compare equal without reading their fields:
+/// a NaN, which never equals itself, shows that none was compared. The commit path compares
+/// whole projects whose tracks are mostly shared (0.53 ms on 32 tracks of 1,000 parameters,
+/// measured 2026-12-08).
+#[test]
+fn shared_handles_compare_equal_without_reading_their_fields() {
+    let mut track = Track::new(TrackId(1), "T", 1);
+    track.delay_ms = f64::NAN;
+    assert!(track == track.clone());
+    let mut copy = track.clone();
+    copy.delay_ms = f64::NAN;
+    assert!(track != copy, "a copy compares by value");
+
+    let mut field = FieldDef::new(FieldKey("value".into()), FieldType::Float, true);
+    field.threshold = f64::NAN;
+    let parameter = ParameterDef {
+        key: EntryKey("gain".into()),
+        name: String::new(),
+        path: OscAddress::Relative("/gain".into()),
+        fields: vec![field],
+        send_mode: SendMode::OnRelease,
+        description: String::new(),
+        source: None,
+    };
+    let definition = Definition::new(DefinitionData {
+        id: DefinitionId(1),
+        name: "Target".into(),
+        description: String::new(),
+        events: Vec::new(),
+        parameters: vec![parameter],
+        source: None,
+    });
+    assert!(definition == definition.clone());
+}
+
+/// A Target's values are held flat: copying them (as each value edit's undo step copies its
+/// track) allocates the row list and each row's two key strings, not a B-tree node per entry.
+/// The nested map took a 544-byte leaf per held value, about 640 KB per copy of a
+/// 1,000-parameter track (measured 2026-12-08). The stored shape is unchanged.
+#[test]
+fn target_values_copy_without_a_node_per_entry_and_keep_their_stored_shape() {
+    let mut values = TargetValues::default();
+    for entry in 0..100 {
+        values.set_number(
+            &EntryKey(format!("p{entry:02}")),
+            &FieldKey("value".into()),
+            0.5,
+        );
+    }
+    values.set(
+        &EntryKey("p07".into()),
+        &FieldKey("text".into()),
+        CurrentValue::Text("hi".into()),
+    );
+    let copies = crate::scheduler::plan_cost_tests::allocations(|| {
+        std::hint::black_box(values.clone());
+    });
+    assert_eq!(
+        copies,
+        1 + 2 * 101 + 1,
+        "row list, two keys per row, one text"
+    );
+
+    let stored = ron::to_string(&values).unwrap();
+    assert!(
+        stored.starts_with(r#"{("p00"):{("value"):0.5},"#),
+        "{stored}"
+    );
+    assert!(
+        stored.contains(r#"("p07"):{("text"):"hi",("value"):0.5}"#),
+        "{stored}"
+    );
+    let read: TargetValues = ron::from_str(&stored).unwrap();
+    assert_eq!(read, values);
+    assert_eq!(read.entry(&EntryKey("p07".into())).unwrap().len(), 2);
 }

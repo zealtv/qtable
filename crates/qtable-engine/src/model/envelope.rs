@@ -154,9 +154,16 @@ impl AutomationEnvelope {
 #[serde(deny_unknown_fields)]
 pub enum Lane {
     Events(EventLane),
+    Message(MessageLane),
     Envelope(AutomationEnvelope),
 }
 impl Lane {
+    pub fn message(&self) -> Option<&MessageLane> {
+        match self {
+            Self::Message(lane) => Some(lane),
+            _ => None,
+        }
+    }
     pub fn event(&self) -> Option<&EventLane> {
         match self {
             Self::Events(lane) => Some(lane),

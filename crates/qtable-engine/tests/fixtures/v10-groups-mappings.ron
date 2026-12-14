@@ -1,6 +1,6 @@
 #![enable(implicit_some)]
 (
-    version: 10,
+    version: 24,
     project: (
         tempo: (96.0),
         time_signature: (
@@ -115,21 +115,12 @@
                         name: "Target",
                         expanded: true,
                         kind: Target((
-                            events: [
-                                (
-                                    key: ("hit"),
-                                    path: Relative("/hit"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            value_type: Bool,
-                                            control: Toggle,
-                                            default: Bool(false),
-                                            value: 0.0,
-                                        ),
-                                    ],
-                                ),
-                            ],
+                            definition: (1),
+                            values: {
+                                ("hit"): {
+                                    ("f1"): 0.0,
+                                },
+                            },
                         )),
                     ),
                 ],
@@ -213,21 +204,12 @@
                         name: "Target",
                         expanded: true,
                         kind: Target((
-                            events: [
-                                (
-                                    key: ("snap"),
-                                    path: Relative("/snap"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            value_type: Bool,
-                                            control: Toggle,
-                                            default: Bool(false),
-                                            value: 0.0,
-                                        ),
-                                    ],
-                                ),
-                            ],
+                            definition: (2),
+                            values: {
+                                ("snap"): {
+                                    ("f1"): 0.0,
+                                },
+                            },
                         )),
                     ),
                 ],
@@ -311,21 +293,12 @@
                         name: "Target",
                         expanded: true,
                         kind: Target((
-                            events: [
-                                (
-                                    key: ("loop"),
-                                    path: Relative("/loop"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            value_type: Bool,
-                                            control: Toggle,
-                                            default: Bool(false),
-                                            value: 0.0,
-                                        ),
-                                    ],
-                                ),
-                            ],
+                            definition: (3),
+                            values: {
+                                ("loop"): {
+                                    ("f1"): 0.0,
+                                },
+                            },
                         )),
                     ),
                 ],
@@ -517,81 +490,60 @@
                 ),
             ),
         ),
-        mappings: [
+        definitions: [
             (
                 id: (1),
-                source: Midi((
-                    channel: 1,
-                    message: Cc(21),
-                )),
-                control: Argument((
-                    parameter: (
-                        track: (1),
-                        device: Mixer,
-                        key: "volume",
+                name: "Target",
+                events: [
+                    (
+                        key: ("hit"),
+                        path: Relative("/hit"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                value_type: Bool,
+                                control: Toggle,
+                                default: Bool(false),
+                            ),
+                        ],
                     ),
-                    field: ("value"),
-                )),
-                min: 0.9,
-                max: 0.1,
-                mode: Relative(TwosComplement),
-                takeover: PickUp,
+                ],
             ),
             (
                 id: (2),
-                source: Midi((
-                    channel: 1,
-                    message: Cc(21),
-                )),
-                control: Argument((
-                    parameter: (
-                        track: (10),
-                        device: Mixer,
-                        key: "volume",
+                name: "Target",
+                events: [
+                    (
+                        key: ("snap"),
+                        path: Relative("/snap"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                value_type: Bool,
+                                control: Toggle,
+                                default: Bool(false),
+                            ),
+                        ],
                     ),
-                    field: ("value"),
-                )),
-                min: 0.0,
-                max: 1.0,
-                mode: Absolute,
-                takeover: r#None,
+                ],
             ),
             (
                 id: (3),
-                source: Midi((
-                    channel: 3,
-                    message: Note(60),
-                )),
-                control: Argument((
-                    parameter: (
-                        track: (3),
-                        device: Mixer,
-                        key: "volume",
+                name: "Target",
+                events: [
+                    (
+                        key: ("loop"),
+                        path: Relative("/loop"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                value_type: Bool,
+                                control: Toggle,
+                                default: Bool(false),
+                            ),
+                        ],
                     ),
-                    field: ("value"),
-                )),
-                min: 0.0,
-                max: 1.0,
-                mode: Absolute,
-                takeover: r#None,
-            ),
-            (
-                id: (4),
-                source: Key((
-                    key: ("k"),
-                )),
-                control: Argument((
-                    parameter: (
-                        track: (2),
-                        device: Mixer,
-                        key: "volume",
-                    ),
-                    field: ("value"),
-                )),
-                min: 0.0,
-                max: 1.0,
-                mode: Absolute,
-                takeover: r#None,
+                ],
             ),
         ],
     ),

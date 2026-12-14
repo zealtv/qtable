@@ -1,6 +1,6 @@
 //! Edits that remove or convert more than they name say so, through the command layer, so every
 //! client can report it.
-use qtable_engine::edit::{self, Carried, EditReport, LaneEdit, ProjectEdit, TargetEdit};
+use qtable_engine::edit::{self, Carried, DefinitionEdit, EditReport, LaneEdit, ProjectEdit};
 use qtable_engine::engine::{Command, Engine};
 use qtable_engine::file;
 use qtable_engine::model::*;
@@ -28,11 +28,12 @@ fn event(text: &str) -> EventRef {
         key: key(text),
     }
 }
-fn target(edit: TargetEdit) -> ProjectEdit {
-    ProjectEdit::EditTarget {
-        device: DEVICE,
-        edit,
-    }
+/// The definition the fixture's Target uses.
+fn definition(p: &Project) -> DefinitionId {
+    p.device(DEVICE).unwrap().1.definition_id().unwrap()
+}
+fn target(definition: DefinitionId, edit: DefinitionEdit) -> ProjectEdit {
+    ProjectEdit::EditDefinition { definition, edit }
 }
 fn set_path(slot: usize, lane: usize, path: &str) -> ProjectEdit {
     ProjectEdit::EditLane {
@@ -68,16 +69,23 @@ fn a_lane_repointed_onto_another_signature_reports_the_hits_it_converted() {
     // Repro: a re-point converts every hit on the lane, and before this nothing
     // told the user. Clip A's `kick-3` lane holds `Float(0.5)`; `/tom` takes one Int.
     let mut engine = Engine::new(fixture()).unwrap();
+    let d = definition(engine.project());
     let mut run = |edit| engine.execute(Command::Edit(edit)).unwrap();
-    let added = run(target(TargetEdit::AddEvent {
-        path: OscAddress::Relative("/tom".into()),
-        name: String::new(),
-    }));
+    let added = run(target(
+        d,
+        DefinitionEdit::AddEvent {
+            path: OscAddress::Relative("/tom".into()),
+            name: String::new(),
+        },
+    ));
     assert!(added.is_empty(), "{added:?}");
-    run(target(TargetEdit::AddField {
-        entry: key("tom"),
-        value_type: FieldType::Int,
-    }));
+    run(target(
+        d,
+        DefinitionEdit::AddField {
+            entry: key("tom"),
+            value_type: FieldType::Int,
+        },
+    ));
     let report = run(set_path(0, 2, "/tom"));
     assert_eq!(report, converted(1, &[FieldType::Int]));
     assert_eq!(
@@ -103,11 +111,15 @@ fn a_rename_or_a_repoint_to_the_same_signature_reports_nothing() {
 #[test]
 fn removing_entries_reports_the_lanes_and_hits_that_went() {
     let mut p = fixture();
+    let d = definition(&p);
     let report = edit::apply(
         &mut p,
-        target(TargetEdit::RemoveEntries {
-            keys: vec![key("kick"), key("kick-3"), key("empty")],
-        }),
+        target(
+            d,
+            DefinitionEdit::RemoveEntries {
+                keys: vec![key("kick"), key("kick-3"), key("empty")],
+            },
+        ),
     )
     .unwrap();
     // Clip A loses three lanes (one of them empty) and two hits; clip B its lane and hit.
@@ -142,29 +154,30 @@ fn removing_a_device_reports_every_lane_and_hit_it_played() {
 #[test]
 fn signature_edits_report_retyped_and_dropped_values_but_not_appended_defaults() {
     let mut p = fixture();
-    let mut run = |edit| edit::apply(&mut p, target(edit)).unwrap();
-    let appended = run(TargetEdit::AddField {
+    let d = definition(&p);
+    let mut run = |edit| edit::apply(&mut p, target(d, edit)).unwrap();
+    let appended = run(DefinitionEdit::AddField {
         entry: key("kick"),
         value_type: FieldType::Float,
     });
     assert!(appended.is_empty(), "{appended:?}");
-    let retyped = run(TargetEdit::SetFieldType {
+    let retyped = run(DefinitionEdit::SetFieldType {
         entry: key("kick"),
         field: qtable_engine::model::FieldKey("f1".into()),
         value_type: FieldType::Float,
     });
     assert_eq!(retyped, converted(2, &[FieldType::Float, FieldType::Float]));
-    let dropped = run(TargetEdit::RemoveField {
+    let dropped = run(DefinitionEdit::RemoveField {
         entry: key("kick"),
         field: qtable_engine::model::FieldKey("f2".into()),
     });
     assert_eq!(dropped, converted(2, &[FieldType::Float]));
     // `empty` has a lane but no hits.
-    run(TargetEdit::AddField {
+    run(DefinitionEdit::AddField {
         entry: key("empty"),
         value_type: FieldType::Int,
     });
-    let unplayed = run(TargetEdit::SetFieldType {
+    let unplayed = run(DefinitionEdit::SetFieldType {
         entry: key("empty"),
         field: qtable_engine::model::FieldKey("f1".into()),
         value_type: FieldType::String,
@@ -176,13 +189,17 @@ fn signature_edits_report_retyped_and_dropped_values_but_not_appended_defaults()
 fn a_paste_reports_the_hits_it_conformed_to_the_events_current_signature() {
     let mut p = fixture();
     let clip = p[TRACK].slots[1].clip.clone().unwrap();
-    let carried = Carried::from_clip(&p[TRACK], &clip);
+    let carried = Carried::from_clip(&p.definitions, &p[TRACK], &clip);
+    let d = definition(&p);
     let mut run = |edit| edit::apply(&mut p, edit).unwrap();
-    run(target(TargetEdit::SetFieldType {
-        entry: key("kick"),
-        field: qtable_engine::model::FieldKey("f1".into()),
-        value_type: FieldType::Float,
-    }));
+    run(target(
+        d,
+        DefinitionEdit::SetFieldType {
+            entry: key("kick"),
+            field: qtable_engine::model::FieldKey("f1".into()),
+            value_type: FieldType::Float,
+        },
+    ));
     run(ProjectEdit::AddScene {
         at: 2,
         name: "Three".into(),

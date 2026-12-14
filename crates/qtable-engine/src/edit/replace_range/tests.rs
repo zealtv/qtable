@@ -16,8 +16,9 @@ fn point(time: u64, value: f64) -> Breakpoint {
 fn hit(reference: &EventRef, time: u64, value: i32) -> Event {
     Event {
         position: BeatTime(time),
-        definition: reference.clone(),
+        definition: reference.clone().into(),
         arguments: vec![OscArgument::Int(value)],
+        variables: Default::default(),
     }
 }
 
@@ -27,6 +28,8 @@ fn setup() -> (Project, EventRef, EventRef) {
         id: SceneId(1),
         name: "S".into(),
         follow_actions: Default::default(),
+        tempo: None,
+        time_signature: None,
     });
     p.tracks.push(Track::new(TrackId(1), "T", 1).with_probe());
     let a = p
@@ -93,6 +96,7 @@ fn command_with_policy(
             range: BeatTime(range.start)..BeatTime(range.end),
             lanes,
             point_policy,
+            carried: Vec::new(),
         },
     }
 }
@@ -420,7 +424,7 @@ fn mixed_lane_write_bumps_revision_once_and_rejected_write_does_not() {
 #[test]
 fn argument_steps_are_validated_and_start_edge_jumps_coalesce() {
     let (mut p, a, _) = setup();
-    let device = p.tracks[0].devices[0].target_mut().unwrap();
+    let device = p.definition_of_mut(a.device).unwrap();
     let mut field = FieldDef::new(FieldKey("f1".into()), FieldType::Int, true);
     field.range = Some([0.0, 127.0]);
     device.parameters.push(ParameterDef {
@@ -429,7 +433,10 @@ fn argument_steps_are_validated_and_start_edge_jumps_coalesce() {
         path: OscAddress::Relative("/steps".into()),
         fields: vec![field],
         send_mode: SendMode::Continuous,
+        description: String::new(),
+        source: None,
     });
+    p.seed_values();
     let stepped = ArgumentRef {
         device: DeviceRef::Chain(a.device),
         parameter: ParameterKey("steps".into()),

@@ -6,6 +6,7 @@ use qtable_engine::file;
 use qtable_engine::model::Project;
 
 mod args;
+mod import;
 mod parse;
 mod status;
 use args::*;
@@ -103,6 +104,7 @@ fn dispatch(
         ParsedCommand::StartTransport => Command::Play,
         ParsedCommand::StopTransport => Command::Stop,
         ParsedCommand::Tempo(bpm) => Command::SetTempo(bpm),
+        ParsedCommand::Signature(signature) => Command::SetTimeSignature(signature),
         ParsedCommand::Quantisation(value) => Command::SetGlobalQuantisation(value),
         ParsedCommand::Follow(value) => Command::SetFollowActionsEnabled(value),
         ParsedCommand::Status => {
@@ -142,6 +144,26 @@ fn main() {
                 std::process::exit(1);
             }
         },
+        Invocation::Import(words) => {
+            if words.iter().any(|w| w == "-h" || w == "--help") {
+                println!("{}", import::USAGE);
+                return;
+            }
+            let args = match import::parse_import_args(&words) {
+                Ok(args) => args,
+                Err(error) => {
+                    eprintln!("qtable import: {error}\n{}", import::USAGE);
+                    std::process::exit(2);
+                }
+            };
+            match import::run_import(&args) {
+                Ok(lines) => lines.iter().for_each(|line| println!("{line}")),
+                Err(error) => {
+                    eprintln!("qtable import: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
         Invocation::Usage => {
             eprintln!("usage: qtable play <project.ron>   (qtable --help for more)");
             std::process::exit(2);

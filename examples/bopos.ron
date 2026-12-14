@@ -2,7 +2,7 @@
 // Address prefixes and event paths are placeholders; qtable does not know bopOS's protocol.
 #![enable(implicit_some)]
 (
-    version: 16,
+    version: 24,
     project: (
         tempo: (120.0),
         time_signature: (
@@ -85,23 +85,12 @@
                         id: (1),
                         name: "Receiver",
                         kind: Target((
-                            events: [
-                                (
-                                    key: ("placeholder"),
-                                    name: "Placeholder",
-                                    path: Relative("/placeholder"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            name: "Value",
-                                            value_type: Bool,
-                                            control: Toggle,
-                                            default: Bool(true),
-                                            value: 1.0,
-                                        ),
-                                    ],
-                                ),
-                            ],
+                            definition: (1),
+                            values: {
+                                ("placeholder"): {
+                                    ("f1"): 1.0,
+                                },
+                            },
                         )),
                     ),
                 ],
@@ -218,5 +207,27 @@
             ),
             slots: [],
         ),
+        definitions: [
+            (
+                id: (1),
+                name: "Receiver",
+                events: [
+                    (
+                        key: ("placeholder"),
+                        name: "Placeholder",
+                        path: Relative("/placeholder"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                name: "Value",
+                                value_type: Bool,
+                                control: Toggle,
+                                default: Bool(true),
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+        ],
     ),
 )

@@ -325,12 +325,14 @@ proptest! {
 /// A fire for a manual track, as `frames_and_manual_hits_keep_their_time` posts it.
 fn fire(sim: &Sim) -> SchedulerCommand {
     let track = sim.planner.project.track(TrackId(30)).unwrap();
-    let target = track.devices[0].target().unwrap();
+    let target = track.devices[0]
+        .target_view(&sim.planner.project.definitions)
+        .unwrap();
     SchedulerCommand::FireEvent(
         TrackId(30),
         EventRef {
             device: track.devices[0].id,
-            key: target.events[0].key.clone(),
+            key: target.events()[0].key.clone(),
         },
     )
 }

@@ -10,6 +10,8 @@ fn project() -> Project {
                 id: SceneId(id),
                 name: format!("S{id}"),
                 follow_actions: SceneFollowActions::default(),
+                tempo: None,
+                time_signature: None,
             })
             .collect(),
         tracks: (1..=2)
@@ -511,6 +513,55 @@ fn paste_gives_a_fresh_id_and_replaces_an_occupied_slot() {
     );
 }
 
+#[test]
+fn a_new_clip_starts_with_loop_off_and_copies_keep_their_source_setting() {
+    let mut p = project();
+    let t = TrackId(1);
+    apply(
+        &mut p,
+        ProjectEdit::CreateClip {
+            track: t,
+            slot: 0,
+            length: BeatTime(7680),
+        },
+    )
+    .unwrap();
+    let created = clip_at(&p, 0, 0).unwrap();
+    assert!(!created.looping);
+    assert!(!created.region().looping);
+
+    // Turning Loop on, then pasting and duplicating, keeps the source's own setting.
+    p.clip_mut(t, 0).unwrap().looping = true;
+    let looped = clip_at(&p, 0, 0).unwrap().clone();
+    apply(
+        &mut p,
+        ProjectEdit::PasteClip {
+            track: t,
+            slot: 1,
+            clip: Box::new(looped),
+            carried: Vec::new(),
+        },
+    )
+    .unwrap();
+    assert!(clip_at(&p, 0, 1).unwrap().looping);
+    apply(&mut p, ProjectEdit::DuplicateClip { track: t, slot: 1 }).unwrap();
+    assert!(clip_at(&p, 0, 2).unwrap().looping);
+
+    let mut unlooped = clip_at(&p, 0, 0).unwrap().clone();
+    unlooped.looping = false;
+    apply(
+        &mut p,
+        ProjectEdit::PasteClip {
+            track: t,
+            slot: 1,
+            clip: Box::new(unlooped),
+            carried: Vec::new(),
+        },
+    )
+    .unwrap();
+    assert!(!clip_at(&p, 0, 1).unwrap().looping);
+}
+
 fn add_output(p: &mut Project, name: &str) -> TrackId {
     apply(
         p,
@@ -716,6 +767,7 @@ fn clip_markers_are_atomic_normalise_start_and_keep_outside_content() {
     )
     .unwrap();
     let event = p.tracks[0].hit(
+        &mut p.definitions,
         BeatTime(20 * 960),
         crate::model::OscAddress::Absolute("/outside".into()),
         vec![],
@@ -1105,4 +1157,73 @@ fn scene_block_move_rejects_stale_ids_and_bad_boundaries_atomically() {
         assert!(apply(&mut p, ProjectEdit::MoveScenes { scenes, boundary }).is_err());
         assert_eq!(p, before);
     }
+}
+
+#[test]
+fn add_scene_below_inserts_one_row_down_and_copies_tempo_and_signature() {
+    let mut p = project();
+    p.scenes[1].tempo = Some(crate::model::Tempo::new(133.0).unwrap());
+    p.scenes[1].time_signature = Some(crate::model::TimeSignature::new(3, 4).unwrap());
+    p.scenes[0].follow_actions.actions = FollowActions {
+        action_a: FollowAction::Jump(SceneId(3)),
+        ..Default::default()
+    };
+    apply(
+        &mut p,
+        ProjectEdit::CreateClip {
+            track: TrackId(1),
+            slot: 2,
+            length: BeatTime(3840),
+        },
+    )
+    .unwrap();
+    let before = p.clone();
+    apply(
+        &mut p,
+        ProjectEdit::AddSceneBelow {
+            below: SceneId(2),
+            name: "new".into(),
+        },
+    )
+    .unwrap();
+    let ids: Vec<_> = p.scenes.iter().map(|s| s.id).collect();
+    assert_eq!(ids, [SceneId(1), SceneId(2), SceneId(4), SceneId(3)]);
+    assert_eq!(p.scenes[2].name, "new");
+    assert_eq!(p.scenes[2].tempo, before.scenes[1].tempo);
+    assert_eq!(p.scenes[2].time_signature, before.scenes[1].time_signature);
+    assert_eq!(p.scenes[2].follow_actions, SceneFollowActions::default());
+    // Every track gained an empty slot at the new row, and the clip that sat in row 3 moved to row 4.
+    assert!(p.tracks.iter().all(|t| t.slots.len() == 4));
+    assert!(p.tracks.iter().all(|t| t.slots[2].clip.is_none()));
+    assert_eq!(p.tracks[0].slots[3], before.tracks[0].slots[2]);
+    // A Jump names a scene by id, so it still reaches the same scene one row lower.
+    assert_eq!(
+        p.scenes[0].follow_actions.actions.action_a,
+        FollowAction::Jump(SceneId(3))
+    );
+}
+
+#[test]
+fn add_scene_below_the_last_scene_appends_and_rejects_an_unknown_scene() {
+    let mut p = project();
+    apply(
+        &mut p,
+        ProjectEdit::AddSceneBelow {
+            below: SceneId(3),
+            name: "end".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(p.scenes.last().unwrap().name, "end");
+    let before = p.clone();
+    let error = apply(
+        &mut p,
+        ProjectEdit::AddSceneBelow {
+            below: SceneId(99),
+            name: "x".into(),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error.0, "unknown scene");
+    assert_eq!(p, before);
 }

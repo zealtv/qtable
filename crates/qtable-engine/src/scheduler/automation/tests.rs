@@ -47,9 +47,9 @@ fn value(automation: &Automation, target: &ParameterRef, at: Instant, delay: f64
 fn planner_keeps_each_discrete_jump_across_looped_eighth_notes() {
     let mut project = super::super::tests::project(0.0, true);
     let track = &mut project.tracks[0];
-    let device = track.first_target_mut_or_insert(|| DeviceId(99));
-    let device_id = device.id;
-    let target = device.target_mut().unwrap();
+    let device = track.first_target_mut_or_insert(&mut project.definitions, || DeviceId(99));
+    let device_id = device.id();
+    let target = device.into_definition();
     target.parameters.push(ParameterDef {
         key: EntryKey("toggle".into()),
         name: String::new(),
@@ -60,6 +60,8 @@ fn planner_keeps_each_discrete_jump_across_looped_eighth_notes() {
             true,
         )],
         send_mode: SendMode::Continuous,
+        description: String::new(),
+        source: None,
     });
     track.slots[0].clip.as_mut().unwrap().end = BeatTime(3840);
     track.slots[0].clip.as_mut().unwrap().loop_end = BeatTime(3840);
@@ -83,6 +85,7 @@ fn planner_keeps_each_discrete_jump_across_looped_eighth_notes() {
                 })
                 .collect(),
         }));
+    project.seed_values();
     let mut planner = Planner::new(project, Duration::from_millis(5)).unwrap();
     let mut clock = InternalClock::default();
     let now = Instant::now();
@@ -473,9 +476,9 @@ fn named_updates_share_unrelated_preparation_and_update_undriven_message_argumen
     let (mut planner, clock, mut automation, start, volume) = setup(200.0, true);
     let mut project = (*planner.project).clone();
     let track = &mut project.tracks[0];
-    let device = track.first_target_mut_or_insert(|| DeviceId(99));
-    let id = device.id;
-    let target = device.target_mut().unwrap();
+    let device = track.first_target_mut_or_insert(&mut project.definitions, || DeviceId(99));
+    let id = device.id();
+    let target = device.into_definition();
     target.parameters.push(ParameterDef {
         key: EntryKey("xy".into()),
         name: String::new(),
@@ -485,6 +488,8 @@ fn named_updates_share_unrelated_preparation_and_update_undriven_message_argumen
             .map(|key| FieldDef::new(FieldKey(key.into()), FieldType::Float, true))
             .collect(),
         send_mode: SendMode::Continuous,
+        description: String::new(),
+        source: None,
     });
     let x = ArgumentRef {
         device: DeviceRef::Chain(id),
@@ -509,6 +514,7 @@ fn named_updates_share_unrelated_preparation_and_update_undriven_message_argumen
         .unwrap()
         .lanes
         .push(Lane::Envelope(envelope));
+    project.seed_values();
     planner.project = Arc::new(project);
     automation.sync(&planner, &clock, start);
     let old = Arc::clone(automation.history.last().unwrap());
@@ -691,9 +697,9 @@ fn frame_sample_plan_cost_has_zero_allocations_for_mixer_and_max_arity_target() 
     let (mut p, c, mut a, now, mixer) = setup(200.0, true);
     let mut project = (*p.project).clone();
     let track = &mut project.tracks[0];
-    let device = track.first_target_mut_or_insert(|| DeviceId(99));
-    let device_id = device.id;
-    let target = device.target_mut().unwrap();
+    let device = track.first_target_mut_or_insert(&mut project.definitions, || DeviceId(99));
+    let device_id = device.id();
+    let target = device.into_definition();
     target.parameters.push(ParameterDef {
         key: EntryKey("mixed".into()),
         name: "Mixed".into(),
@@ -710,11 +716,12 @@ fn frame_sample_plan_cost_has_zero_allocations_for_mixer_and_max_arity_target() 
                 let mut field = FieldDef::new(FieldKey(format!("arg{i}")), kind, true);
                 if kind == FieldType::Int {
                     field.range = Some([-20_000_000.0, 20_000_000.0]);
-                    field.value = Some(16_777_217.0);
                 }
                 field
             })
             .collect(),
+        description: String::new(),
+        source: None,
     });
     // Leave one field of every type undriven: complete messages must retain their bases.
     for i in 0..12 {
@@ -743,6 +750,20 @@ fn frame_sample_plan_cost_has_zero_allocations_for_mixer_and_max_arity_target() 
                     },
                 ],
             }));
+    }
+    project.seed_values();
+    let values = &mut project.tracks[0]
+        .device_mut(device_id)
+        .unwrap()
+        .target_mut()
+        .unwrap()
+        .values;
+    for i in (0..FieldDef::MAX_ARGUMENTS).filter(|i| i % 4 == 1) {
+        values.set_number(
+            &EntryKey("mixed".into()),
+            &FieldKey(format!("arg{i}")),
+            16_777_217.0,
+        );
     }
     p.update_project(project, &c, now).unwrap();
     a.sync(&p, &c, now);
@@ -794,15 +815,7 @@ fn frame_sample_plan_cost_has_zero_allocations_for_mixer_and_max_arity_target() 
     project
         .tracks
         .insert(0, Track::new(TrackId(88), "before", 2));
-    let definition = project
-        .track_mut(TrackId(1))
-        .unwrap()
-        .devices
-        .iter_mut()
-        .find(|d| d.id == device_id)
-        .unwrap()
-        .target_mut()
-        .unwrap();
+    let definition = project.definition_of_mut(device_id).unwrap();
     let definition = definition
         .parameters
         .iter_mut()

@@ -94,6 +94,7 @@ impl Choice {
     /// The identities visible to content selection and keyboard operations in this tab.
     pub(crate) fn visible_lanes(
         &self,
+        definitions: &qtable_engine::model::Definitions,
         track: Option<&qtable_engine::model::Track>,
         clip: &qtable_engine::model::Clip,
     ) -> Vec<super::event_editor::lanes::Identity> {
@@ -101,9 +102,9 @@ impl Choice {
         if let Some(target) = self.one_lane() {
             return vec![Identity::Envelope(target.clone())];
         }
-        lanes::displayed(track, clip)
+        lanes::displayed(definitions, track, clip)
             .into_iter()
-            .filter(|id| self.tab != EditorTab::Events || matches!(id, Identity::Event(_)))
+            .filter(|id| self.tab != EditorTab::Events || id.hit_ref().is_some())
             .collect()
     }
 
@@ -112,7 +113,9 @@ impl Choice {
     /// it opens without a remembered pick.
     fn resolved(&self, project: &Project, track: TrackId, slot: Option<usize>) -> Self {
         let owner = project.track(track);
-        let device_exists = |device: &DeviceRef| owner.is_some_and(|t| t.host(*device).is_some());
+        let device_exists = |device: &DeviceRef| {
+            owner.is_some_and(|t| t.host(&project.definitions, *device).is_some())
+        };
         let Some(device) = self.device.filter(device_exists) else {
             let mut fallback = Self {
                 tab: self.tab,
@@ -129,7 +132,8 @@ impl Choice {
             device: Some(device),
             argument: self.argument.clone().filter(|argument| {
                 argument.device == device
-                    && owner.is_some_and(|t| t.argument_spec(argument).is_some())
+                    && owner
+                        .is_some_and(|t| t.argument_spec(&project.definitions, argument).is_some())
             }),
             only_adjusted: self.only_adjusted,
         }
@@ -152,7 +156,7 @@ fn first_pick(project: &Project, track: TrackId, slot: usize) -> Option<Argument
         .iter()
         .filter_map(|lane| lane.envelope())
         .map(|envelope| &envelope.target)
-        .find(|target| owner.argument_spec(target).is_some())
+        .find(|target| owner.argument_spec(&project.definitions, target).is_some())
         .cloned()
         .or_else(|| {
             chooser::entries::entries(project, track, slot)
@@ -571,7 +575,10 @@ fn capture_show_envelope(
 ) {
     // The device's first parameter and its first argument, by their keys.
     let Some((entry, field_key)) = app.project().device(device).and_then(|(_, found)| {
-        let parameter = found.target()?.parameters.first()?;
+        let parameter = found
+            .target_view(&app.project().definitions)?
+            .parameters()
+            .first()?;
         Some((
             crate::info::EntryRef::target(true, track, device, &parameter.key),
             parameter.fields.first()?.key.clone(),

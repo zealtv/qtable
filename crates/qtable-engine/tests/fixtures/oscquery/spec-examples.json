@@ -1,0 +1,314 @@
+{
+  "nodes": [
+    {
+      "name": "the two-level address space",
+      "path": "/",
+      "tree": {
+        "DESCRIPTION": "root node",
+        "FULL_PATH": "/",
+        "ACCESS": 0,
+        "CONTENTS": {
+          "foo": {
+            "DESCRIPTION": "demonstrates a read-only OSC node- single float value ranged 0-100",
+            "FULL_PATH": "/foo",
+            "ACCESS": 1,
+            "TYPE": "f",
+            "VALUE": [
+              0.5
+            ],
+            "RANGE": [
+              {
+                "MIN": 0.0,
+                "MAX": 100.0
+              }
+            ]
+          },
+          "bar": {
+            "DESCRIPTION": "demonstrates a read/write OSC node- two ints with different ranges",
+            "FULL_PATH": "/bar",
+            "ACCESS": 3,
+            "TYPE": "ii",
+            "VALUE": [
+              4,
+              51
+            ],
+            "RANGE": [
+              {
+                "MIN": 0,
+                "MAX": 50
+              },
+              {
+                "MIN": 51,
+                "MAX": 100
+              }
+            ]
+          },
+          "baz": {
+            "DESCRIPTION": "simple container node, with one method- qux",
+            "FULL_PATH": "/baz",
+            "ACCESS": 0,
+            "CONTENTS": {
+              "qux": {
+                "DESCRIPTION": "read/write OSC node- accepts one of several string-type inputs",
+                "FULL_PATH": "/baz/qux",
+                "ACCESS": 3,
+                "TYPE": "s",
+                "VALUE": [
+                  "half-full"
+                ],
+                "RANGE": [
+                  {
+                    "VALS": [
+                      "empty",
+                      "half-full",
+                      "full"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "one container and its contents",
+      "path": "/baz",
+      "tree": {
+        "DESCRIPTION": "simple container node, with one method- qux",
+        "FULL_PATH": "/baz",
+        "ACCESS": 0,
+        "CONTENTS": {
+          "qux": {
+            "DESCRIPTION": "read/write OSC node- accepts one of several string-type inputs",
+            "FULL_PATH": "/baz/qux",
+            "ACCESS": 3,
+            "TYPE": "s",
+            "VALUE": [
+              "half-full"
+            ],
+            "RANGE": [
+              {
+                "VALS": [
+                  "empty",
+                  "half-full",
+                  "full"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "a placeholder null where one value has no UNIT",
+      "path": "/asdf",
+      "tree": {
+        "FULL_PATH": "/asdf",
+        "TYPE": "iii",
+        "UNIT": [
+          "distance.m",
+          null,
+          "distance"
+        ]
+      }
+    }
+  ],
+  "fragments": [
+    {
+      "name": "VALUE, RANGE and UNIT follow the structure of TYPE",
+      "json": {
+        "TYPE": "ff",
+        "VALUE": [
+          1.23,
+          456.78
+        ],
+        "RANGE": [
+          {
+            "MIN": 0.0,
+            "MAX": 10.0
+          },
+          {
+            "MIN": 0.0,
+            "MAX": 987.0
+          }
+        ],
+        "UNIT": [
+          "distance.miles",
+          "distance.m"
+        ]
+      }
+    },
+    {
+      "name": "an array inside the type tag string",
+      "json": {
+        "TYPE": "i[ff]i",
+        "VALUE": [
+          100,
+          [
+            1.0,
+            1.0
+          ],
+          100
+        ],
+        "RANGE": [
+          {
+            "MIN": 0,
+            "MAX": 100
+          },
+          [
+            {
+              "MIN": 0.0,
+              "MAX": 1.0
+            },
+            {
+              "MIN": 0.0,
+              "MAX": 1.0
+            }
+          ],
+          {
+            "MIN": 0,
+            "MAX": 100
+          }
+        ],
+        "UNIT": [
+          "distance.mm",
+          [
+            "distance.miles",
+            "distance.miles"
+          ],
+          "distance.mm"
+        ]
+      }
+    },
+    {
+      "name": "OVERLOADS and EXTENDED_TYPE on a colour",
+      "json": {
+        "TYPE": "r",
+        "VALUE": [
+          "#FA6432FF"
+        ],
+        "OVERLOADS": [
+          {
+            "TYPE": "ffff",
+            "VALUE": [
+              0.980392156862745,
+              0.392156862745098,
+              0.196078431372549,
+              1.0
+            ],
+            "RANGE": [
+              {
+                "MIN": 0.0,
+                "MAX": 1.0
+              },
+              {
+                "MIN": 0.0,
+                "MAX": 1.0
+              },
+              {
+                "MIN": 0.0,
+                "MAX": 1.0
+              },
+              {
+                "MIN": 0.0,
+                "MAX": 1.0
+              }
+            ],
+            "EXTENDED_TYPE": [
+              "color.rgba.r",
+              "color.rgba.g",
+              "color.rgba.b",
+              "color.rgba.a"
+            ]
+          },
+          {
+            "TYPE": "iiii",
+            "VALUE": [
+              250,
+              100,
+              50,
+              255
+            ],
+            "RANGE": [
+              {
+                "MIN": 0,
+                "MAX": 255
+              },
+              {
+                "MIN": 0,
+                "MAX": 255
+              },
+              {
+                "MIN": 0,
+                "MAX": 255
+              },
+              {
+                "MIN": 0,
+                "MAX": 255
+              }
+            ],
+            "EXTENDED_TYPE": [
+              "color.rgba.r",
+              "color.rgba.g",
+              "color.rgba.b",
+              "color.rgba.a"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "attribute_replies": [
+    {
+      "url": "http://ip:port/foo?VALUE",
+      "status": 200,
+      "json": {
+        "VALUE": [
+          0.5
+        ]
+      }
+    },
+    {
+      "url": "http://ip:port/baz/qux?RANGE",
+      "status": 200,
+      "json": {
+        "RANGE": [
+          {
+            "VALS": [
+              "empty",
+              "half-full",
+              "full"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "url": "http://ip:port/baz?TYPE",
+      "status": 200,
+      "json": {}
+    },
+    {
+      "url": "http://ip:port/bazzzzz?TYPE",
+      "status": 404,
+      "json": null
+    }
+  ],
+  "host_info": {
+    "NAME": "My Special Server",
+    "EXTENSIONS": {
+      "ACCESS": true,
+      "VALUE": true,
+      "RANGE": true,
+      "DESCRIPTION": true,
+      "TAGS": true,
+      "EXTENDED_TYPE": true,
+      "UNIT": true,
+      "CRITICAL": true,
+      "CLIPMODE": true,
+      "LISTEN": true,
+      "PATH_CHANGED": true
+    }
+  }
+}

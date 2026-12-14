@@ -1,22 +1,25 @@
-//! Scene properties supply the shared frame and the same follow layout as Clip.
+//! Scene properties supply the shared frame and the same follow layout as Clip, after the
+//! scene's Tempo and Signature (LOM `Scene.tempo`, `time_signature_numerator`/`_denominator`).
 use super::clip_panel_update::percent_b;
 use super::follow_controls::FollowControls;
 use super::follow_edit::Owner;
-use super::musical_time::format_duration;
+use super::musical_time::{format_duration, format_remaining};
 use super::{Message, choices::action_pair, scene_key};
-use crate::control::{Number, SizeRole, State, Text, TimeField, Toggle};
+use crate::control::{Number, Readout, SizeRole, State, Text, TimeField, Toggle};
 use crate::control_focus::{ControlOwner, View};
 use crate::detail_layout::{self, Header, Layout, Section};
 use crate::drafts::{Control, ControlId, Controls, DraftKey, SceneField};
 use crate::info::Id;
 use crate::inspector_panel::Tab;
-use iced::widget::{column, container};
+use iced::widget::{column, row};
+use qtable_engine::engine::SceneFollowProgress;
 use qtable_engine::model::{Project, SceneId};
 use std::collections::HashMap;
 
 pub fn scene_view(
     project: &Project,
     selected: Option<SceneId>,
+    follow: Option<SceneFollowProgress>,
     drafts: &HashMap<DraftKey, String>,
     errors: &HashMap<DraftKey, String>,
     state: &detail_layout::State,
@@ -41,6 +44,53 @@ pub fn scene_view(
             .role(role)
             .invalid(errors.contains_key(&key))
     };
+    // Tempo and Signature, as two equal columns: an empty field sets none.
+    let launch_field = |key: DraftKey, help, text: String, submit: Message| {
+        controls.text(
+            Control::new(
+                ControlId::field(View::Scene, key),
+                help,
+                Text {
+                    placeholder: "None".into(),
+                },
+            )
+            .role(SizeRole::Fill)
+            .invalid(errors.contains_key(&key)),
+            &text,
+            move |text| Message::SceneDraft(key, text),
+            submit,
+        )
+    };
+    let tempo_key = scene_key(id, SceneField::Tempo);
+    let tempo = value(tempo_key, super::scene_update::tempo_text(scene.tempo));
+    let signature_key = scene_key(id, SceneField::Signature);
+    let signature = value(
+        signature_key,
+        super::scene_update::signature_text(scene.time_signature),
+    );
+    let transport = row![
+        controls.labelled(
+            "Tempo",
+            State::default(),
+            launch_field(
+                tempo_key,
+                Id::SceneTempo,
+                tempo.clone(),
+                Message::SceneTempo(id, tempo)
+            ),
+        ),
+        controls.labelled(
+            "Signature",
+            State::default(),
+            launch_field(
+                signature_key,
+                Id::SceneSignature,
+                signature.clone(),
+                Message::SceneSignature(id, signature)
+            ),
+        ),
+    ]
+    .spacing(crate::style::detail::CONTROL_GAP);
     let actions = &scene.follow_actions.actions;
     let b = percent_b(actions.chance_a, actions.chance_b);
     let chance = |a| {
@@ -62,6 +112,9 @@ pub fn scene_view(
             None,
         )
     };
+    let remaining = follow
+        .filter(|follow| follow.scene == id)
+        .map(|follow| format_remaining(follow.remaining, project.time_signature));
     let follow = FollowControls {
         toggle: controls.toggle(
             Control::new(
@@ -85,27 +138,43 @@ pub fn scene_view(
         chances: [chance(true), chance(false)],
         percentage_b: b,
         on_split: Box::new(move |b| Message::FollowSplit(owner, b.round() as u8)),
-        timing: controls
-            .labelled(
+        // Follow Action Time and the time left, as two equal columns. The readout stays in
+        // place, empty and dimmed, while this scene's follow action isn't pending.
+        timing: crate::style::detail::pair(
+            controls.labelled(
                 "Follow Action Time",
                 State::default(),
-                container(
-                    controls.time_field(
-                        Control::new(
-                            ControlId::field(View::Scene, time_key),
-                            Id::SceneFollowTime,
-                            TimeField::duration(project.time_signature),
-                        )
-                        .role(SizeRole::Fill)
-                        .invalid(errors.contains_key(&time_key)),
-                        &time,
-                        move |text| Message::SceneDraft(time_key, text),
-                        Message::FollowTime(owner, time.clone()),
-                    ),
-                )
-                .width(100),
-            )
-            .into(),
+                controls.time_field(
+                    Control::new(
+                        ControlId::field(View::Scene, time_key),
+                        Id::SceneFollowTime,
+                        TimeField::duration(project.time_signature),
+                    )
+                    .role(SizeRole::Fill)
+                    .invalid(errors.contains_key(&time_key)),
+                    &time,
+                    move |text| Message::SceneDraft(time_key, text),
+                    Message::FollowTime(owner, time.clone()),
+                ),
+            ),
+            controls.labelled(
+                "Remaining",
+                State {
+                    enabled: remaining.is_some(),
+                    ..State::default()
+                },
+                controls.readout_box(
+                    Control::new(
+                        ControlId::action(View::Scene, "follow-remaining", ControlOwner::Scene(id)),
+                        Id::SceneFollowRemaining,
+                        Readout::right(),
+                    )
+                    .enabled(remaining.is_some()),
+                    remaining.unwrap_or_default(),
+                ),
+            ),
+        )
+        .into(),
     }
     .view(Message::Info);
     Layout {
@@ -133,7 +202,9 @@ pub fn scene_view(
             expanded: state.expanded(Tab::Scene, detail_layout::LAUNCH),
             on_toggle: Message::ToggleSection(Tab::Scene, detail_layout::LAUNCH),
             help: Id::SceneLaunchSection,
-            body: column![follow].into(),
+            body: column![transport, follow]
+                .spacing(crate::style::detail::CONTROL_GAP)
+                .into(),
         }],
         content: None,
     }

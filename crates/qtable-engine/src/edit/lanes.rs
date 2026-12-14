@@ -1,12 +1,13 @@
 //! Clip lane edits. Path edits and the legacy single removal use event-only indices
 //! (`Clip::lane_refs`); list operations address the one mixed `Clip::lanes` list.
 use super::{Carried, EditReport};
-use crate::model::{EventLane, EventRef, ModelError, OscAddress, Project, Track, TrackId};
+use crate::model::{Device, EventLane, EventRef, ModelError, OscAddress, Project, Track, TrackId};
 
-/// Stable, track-local identity of a clip lane.
+/// Stable identity of a clip lane: Target refs are track-local, message keys clip-local.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum LaneKey {
     Events(EventRef),
+    Message(crate::model::MessageKey),
     Envelope(crate::model::ArgumentRef),
 }
 
@@ -83,10 +84,14 @@ pub enum LaneEdit {
     /// named lane atomically. No points are synthesized.
     /// Incoming content must be sorted and inside [start, end). Missing lanes are
     /// created for valid track-local identities. An empty range is rejected.
+    /// A message lane's hits land on the lane `carried` holds under their key, reused by its
+    /// message or added under a fresh key (`Carried::from_clip` of the clip they were copied
+    /// from); with none carried, the key must name a message lane of this clip.
     ReplaceRange {
         range: std::ops::Range<crate::model::BeatTime>,
         lanes: Vec<(LaneKey, LaneContent)>,
         point_policy: PointReplacement,
+        carried: Vec<Carried>,
     },
     /// Append a lane for the event at this relative path on the clip's track, creating the event (with
     /// no arguments) in the track's first Target, and that Target, when none matches.
@@ -109,8 +114,19 @@ pub enum LaneEdit {
     },
     /// Remove a set of mixed-list indices and their content atomically.
     RemoveMany { lanes: Vec<usize> },
+    /// Append a message lane typed as text (`parse_message`), under a fresh key. Refused when
+    /// another lane of the clip already holds that message.
+    AddMessage(String),
+    /// Retype a message lane in place: its key and hits stay, and every hit plays the new
+    /// message. Refused when another lane of the clip already holds it.
+    SetMessage {
+        lane: crate::model::MessageKey,
+        text: String,
+    },
     /// Paste whole lanes and their hits at a mixed-list insertion index. Definitions
     /// travel as for PasteClip. Existing event lanes merge hits; existing envelopes win.
+    /// A message lane merges with one that holds the same message, or else joins under a
+    /// fresh key if its own is taken.
     Paste {
         at: usize,
         lanes: Vec<crate::model::Lane>,
@@ -142,8 +158,12 @@ pub(super) fn apply(
                 region.validate()?;
             }
             let clip = super::lane_list::get_clip(project, track, slot)?;
-            let LaneKey::Envelope(target) = lane else {
-                return Err(ModelError("event lanes cannot unlink".into()));
+            let target = match lane {
+                LaneKey::Envelope(target) => target,
+                LaneKey::Events(_) => return Err(ModelError("event lanes cannot unlink".into())),
+                LaneKey::Message(_) => {
+                    return Err(ModelError("message lanes cannot unlink".into()));
+                }
             };
             let envelope = clip
                 .lanes
@@ -161,8 +181,21 @@ pub(super) fn apply(
             range,
             lanes,
             point_policy,
+            carried,
         } => {
-            return super::replace_range::apply(project, track, slot, range, lanes, point_policy);
+            return super::replace_range::apply(
+                project,
+                track,
+                slot,
+                range,
+                lanes,
+                point_policy,
+                carried,
+            );
+        }
+        LaneEdit::AddMessage(text) => return super::messages::add(project, track, slot, &text),
+        LaneEdit::SetMessage { lane, text } => {
+            return super::messages::set(project, track, slot, lane, &text);
         }
         LaneEdit::Move { from, to } => {
             return super::lane_list::move_lanes(project, track, slot, from, to);
@@ -195,8 +228,27 @@ pub(super) fn apply(
     }
     let mut report = EditReport::default();
     let device = project.next_device_id();
-    let track = project
-        .track_mut(track)
+    // Lanes on other tracks that play a re-pathed lane's event through a shared definition:
+    // renaming the event in place, or removing it once unused, would change it under them.
+    let elsewhere = match &edit {
+        LaneEdit::SetPath { lane, .. } => project
+            .track(track)
+            .and_then(|t| {
+                t.slots
+                    .get(slot)?
+                    .clip
+                    .as_ref()?
+                    .lane_refs()
+                    .get(*lane)
+                    .cloned()
+            })
+            .map_or(0, |reference| {
+                project.event_uses_elsewhere(track, &reference)
+            }),
+        _ => 0,
+    };
+    let (track, definitions) = project
+        .track_and_definitions_mut(track)
         .ok_or_else(|| ModelError("unknown track".into()))?;
     let mut clip = track
         .slots
@@ -212,15 +264,15 @@ pub(super) fn apply(
     match edit {
         LaneEdit::AddPath(path) => {
             let path = OscAddress::Relative(path).normalised()?;
-            let reference = match track.find_event(&path) {
+            let reference = match track.find_event(definitions, &path) {
                 Some(reference) => reference,
-                None => track.ensure_event(path, &[], || device),
+                None => track.ensure_event(definitions, path, &[], || device),
             };
             taken(&lanes, &reference)?;
             lanes.push(reference);
         }
         LaneEdit::AddEvent(reference) => {
-            if track.event_def(&reference).is_none() {
+            if track.event_def(definitions, &reference).is_none() {
                 return Err(ModelError("the lane's event isn't on its track".into()));
             }
             taken(&lanes, &reference)?;
@@ -229,7 +281,7 @@ pub(super) fn apply(
         LaneEdit::SetPath { lane, path } => {
             let current = lanes.get(lane).ok_or_else(out_of_range)?.clone();
             let (_, definition) = track
-                .event_def(&current)
+                .event_def(definitions, &current)
                 .ok_or_else(|| ModelError("the lane's event isn't on its track".into()))?;
             let path = match definition.path {
                 OscAddress::Relative(_) => OscAddress::Relative(path),
@@ -240,22 +292,39 @@ pub(super) fn apply(
                 return Ok(report);
             }
             let signature: Vec<_> = definition.signature().collect();
-            // This lane is the event's only user.
-            if track.event_uses(&current).0 == 1 && track.find_event(&path).is_none() {
-                track.event_def_mut(&current).expect("resolved above").path = path;
+            // This lane is the event's only user, on every track that shares its definition.
+            if track.event_uses(&current).0 == 1
+                && elsewhere == 0
+                && track.find_event(definitions, &path).is_none()
+            {
+                track
+                    .event_def_mut(definitions, &current)
+                    .expect("resolved above")
+                    .path = path;
                 return Ok(report);
             }
-            let target = match track.find_event(&path) {
+            let target = match track.find_event(definitions, &path) {
                 Some(reference) => reference,
-                None => track.ensure_event(path, &signature, || device),
+                None => track.ensure_event(definitions, path, &signature, || device),
             };
             taken(&lanes, &target)?;
-            let (_, definition) = track.event_def(&target).expect("found or added above");
+            let (_, definition) = track
+                .event_def(definitions, &target)
+                .expect("found or added above");
             let signature: Vec<_> = definition.signature().collect();
+            // Re-pointed to another Target, a hit keeps a pinned path-variable value only where
+            // that Target declares the same key and the value fits.
+            let instance = (target.device != current.device)
+                .then(|| track.device(target.device).and_then(Device::target))
+                .flatten();
             let mut converted = 0;
             for event in clip.events.iter_mut().filter(|e| e.definition == current) {
-                event.definition = target.clone();
+                event.definition = target.clone().into();
                 converted += usize::from(event.conform(&signature));
+                if let Some(instance) = instance {
+                    report.unpinned_hits +=
+                        usize::from(instance.conform_pins(&mut event.variables));
+                }
             }
             report.converted(converted, &signature);
             lanes[lane] = target;
@@ -266,6 +335,8 @@ pub(super) fn apply(
         | LaneEdit::ReplaceRange { .. }
         | LaneEdit::Move { .. }
         | LaneEdit::RemoveMany { .. }
+        | LaneEdit::AddMessage(_)
+        | LaneEdit::SetMessage { .. }
         | LaneEdit::Paste { .. } => unreachable!("handled above"),
     }
     // Keep envelope positions when an event lane is removed or repointed.
@@ -274,7 +345,7 @@ pub(super) fn apply(
         .lanes
         .into_iter()
         .filter_map(|lane| match lane {
-            crate::model::Lane::Envelope(_) => Some(lane),
+            crate::model::Lane::Envelope(_) | crate::model::Lane::Message(_) => Some(lane),
             crate::model::Lane::Events(event) => {
                 let index = original.iter().position(|r| *r == event.definition)?;
                 let definition = if let Some(old) = &repointed {
@@ -303,7 +374,8 @@ pub(super) fn apply(
     track.slots[slot].clip = Some(clip);
     if let Some(old) = repointed
         && track.event_uses(&old).0 == 0
-        && let Some((_, definition)) = track.event_def(&old)
+        && elsewhere == 0
+        && let Some((_, definition)) = track.event_def(definitions, &old)
         && definition.name.is_empty()
         && definition.fields.is_empty()
     {
@@ -312,29 +384,46 @@ pub(super) fn apply(
             .iter_mut()
             .find(|d| d.id == old.device)
             .unwrap();
-        if let Some(target) = device.target_mut() {
-            target.events.retain(|e| e.key != old.key);
+        if let Some(target) = device.target_view_mut(definitions) {
+            let (instance, entries) = target.into_split();
+            entries.events.retain(|e| e.key != old.key);
+            instance.values.remove_entry(&old.key);
         }
     }
     Ok(report)
 }
 
 /// Remove matching lanes (declared or derived) and their hits from every clip on a track,
-/// reporting what went. Device deletion and Target-entry deletion share this rule.
+/// adding what went to `report`. Device deletion and Target-entry deletion share this rule. A
+/// track with nothing to remove is not taken for writing, so it stays shared with the snapshot.
 pub(super) fn remove_matching(
     track: &mut Track,
     matches: impl Fn(&EventRef) -> bool,
-) -> EditReport {
-    let mut report = EditReport::default();
+    report: &mut EditReport,
+) {
+    if !track
+        .slots
+        .iter()
+        .filter_map(|slot| slot.clip.as_ref())
+        .any(|clip| {
+            clip.lane_refs().iter().any(&matches)
+                || clip
+                    .events
+                    .iter()
+                    .any(|e| e.definition.event().is_some_and(&matches))
+        })
+    {
+        return;
+    }
     for clip in track.slots.iter_mut().filter_map(|slot| slot.clip.as_mut()) {
         let lanes = clip.lane_refs().iter().filter(|r| matches(r)).count();
         let hits = clip.events.len();
         clip.lanes
             .retain(|lane| lane.event().is_none_or(|lane| !matches(&lane.definition)));
-        clip.events.retain(|event| !matches(&event.definition));
+        clip.events
+            .retain(|event| event.definition.event().is_none_or(&|r| !matches(r)));
         report.removed(lanes, hits - clip.events.len());
     }
-    report
 }
 
 #[cfg(test)]
@@ -355,6 +444,8 @@ mod tests {
                     id: SceneId(i),
                     name: format!("S{i}"),
                     follow_actions: Default::default(),
+                    tempo: None,
+                    time_signature: None,
                 })
                 .collect(),
             ..Project::default()
@@ -394,13 +485,18 @@ mod tests {
     }
 
     fn path(p: &Project, reference: &EventRef) -> OscAddress {
-        p.tracks[0].event_def(reference).unwrap().1.path.clone()
+        p.tracks[0]
+            .event_def(&p.definitions, reference)
+            .unwrap()
+            .1
+            .path
+            .clone()
     }
 
     fn events(p: &Project) -> Vec<(OscAddress, Vec<FieldType>)> {
         p.tracks[0]
-            .targets()
-            .flat_map(|(_, t)| &t.events)
+            .targets(&p.definitions)
+            .flat_map(|t| t.events())
             .map(|e| (e.path.clone(), e.signature().collect()))
             .collect()
     }
@@ -423,18 +519,33 @@ mod tests {
     fn add_event_preserves_identity_and_rejects_duplicate_or_missing_refs_atomically() {
         let mut p = project();
         let reference = clip(&p, 0).events[1].definition.clone();
-        assert!(matches!(path(&p, &reference), OscAddress::Absolute(_)));
+        assert!(matches!(
+            path(&p, reference.event().unwrap()),
+            OscAddress::Absolute(_)
+        ));
         let definitions = events(&p);
-        lane(&mut p, 1, LaneEdit::AddEvent(reference.clone())).unwrap();
+        lane(
+            &mut p,
+            1,
+            LaneEdit::AddEvent(reference.event().unwrap().clone()),
+        )
+        .unwrap();
         assert_eq!(clip(&p, 1).lane_refs(), vec![reference.clone()]);
         assert!(clip(&p, 1).events.is_empty());
         assert_eq!(events(&p), definitions);
         let before = p.clone();
-        assert!(lane(&mut p, 1, LaneEdit::AddEvent(reference.clone())).is_err());
+        assert!(
+            lane(
+                &mut p,
+                1,
+                LaneEdit::AddEvent(reference.event().unwrap().clone())
+            )
+            .is_err()
+        );
         assert_eq!(p, before);
         let missing = EventRef {
             device: crate::model::DeviceId(999),
-            ..reference
+            ..reference.event().unwrap().clone()
         };
         assert!(lane(&mut p, 1, LaneEdit::AddEvent(missing)).is_err());
         assert_eq!(p, before);
@@ -465,6 +576,8 @@ mod tests {
             id: SceneId(0),
             name: "S".into(),
             follow_actions: Default::default(),
+            tempo: None,
+            time_signature: None,
         });
         p.tracks.push(Track::new(TrackId(1), "T", 1));
         let new = Clip::new(ClipId(1), "C", BeatTime(960), LIVE_CLIP_PALETTE[0]).unwrap();
@@ -530,7 +643,7 @@ mod tests {
         };
         lane(&mut p, 0, edit).unwrap();
         // Slot 1 still plays /a; slot 0's lane and both hits moved to a new /z (i).
-        assert_eq!(path(&p, &shared), relative("/a"));
+        assert_eq!(path(&p, shared.event().unwrap()), relative("/a"));
         assert_eq!(clip(&p, 1).lanes[0].event().unwrap().definition, shared);
         assert_eq!(events(&p)[2], (relative("/z"), vec![FieldType::Int]));
         let moved = &clip(&p, 0).lane_refs()[0];
@@ -602,17 +715,14 @@ mod tests {
         ] {
             let mut p = project();
             let old = p.ensure_event(TrackId(1), relative("/event"), &[]).unwrap();
-            let definition = p
-                .track_mut(TrackId(1))
-                .unwrap()
-                .event_def_mut(&old)
-                .unwrap();
+            let definition = p.event_def_mut(TrackId(1), &old).unwrap();
             definition.name = name.into();
             if arguments {
                 definition
                     .fields
                     .push(FieldDef::new(FieldKey("f1".into()), FieldType::Int, false));
             }
+            p.seed_values();
             lane(&mut p, 1, LaneEdit::AddPath("/event".into())).unwrap();
             if shared {
                 lane(&mut p, 0, LaneEdit::AddPath("/event".into())).unwrap();
@@ -628,7 +738,7 @@ mod tests {
             .unwrap();
             let track = p.track(TrackId(1)).unwrap();
             assert_eq!(
-                track.event_def(&old).is_some(),
+                track.event_def(&p.definitions, &old).is_some(),
                 retained,
                 "{name:?}, arguments={arguments}, shared={shared}"
             );
@@ -673,7 +783,7 @@ mod tests {
         let definition = clip(&p, 0).events[0].definition.clone();
         p.clip_mut(TrackId(1), 0).unwrap().lanes = vec![
             Lane::Events(EventLane {
-                definition: definition.clone(),
+                definition: definition.event().unwrap().clone(),
             }),
             Lane::Envelope(AutomationEnvelope {
                 target: target.clone(),
@@ -725,11 +835,11 @@ mod tests {
                 region: Some(own),
             },
             LaneEdit::SetRegion {
-                lane: LaneKey::Events(definition.clone()),
+                lane: LaneKey::Events(definition.event().unwrap().clone()),
                 region: Some(markers),
             },
             LaneEdit::SetRegion {
-                lane: LaneKey::Events(definition.clone()),
+                lane: LaneKey::Events(definition.event().unwrap().clone()),
                 region: None,
             },
             LaneEdit::SetRegion {
@@ -764,10 +874,10 @@ mod tests {
         let definition = clip(&p, 0).events[0].definition.clone();
         let duplicate = vec![
             crate::model::Lane::Events(EventLane {
-                definition: definition.clone(),
+                definition: definition.event().unwrap().clone(),
             }),
             crate::model::Lane::Events(EventLane {
-                definition: definition.clone(),
+                definition: definition.event().unwrap().clone(),
             }),
         ];
         p.tracks[0].slots[0].clip.as_mut().unwrap().lanes = duplicate;
@@ -775,6 +885,8 @@ mod tests {
         let mut p = project();
         p.tracks[0].slots[0].clip.as_mut().unwrap().events[0]
             .definition
+            .event_mut()
+            .unwrap()
             .key = EntryKey("gone".into());
         assert!(p.validate().is_err());
         let mut p = project();

@@ -8,8 +8,8 @@
 //! `membership::enter`.
 use super::{ProjectEdit, apply_inner, membership};
 use crate::model::{
-    Capabilities, DeviceId, EventRef, ModelError, Project, Region, Route, Slot, Topology, Track,
-    TrackId,
+    Capabilities, Definitions, Device, DeviceId, EventRef, ModelError, Project, Region, Route,
+    Slot, Topology, Track, TrackId,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -24,10 +24,20 @@ fn err(message: &str) -> ModelError {
 
 pub(super) fn apply(
     project: &mut Project,
-    tracks: Vec<Track>,
+    mut tracks: Vec<Track>,
+    carried: &Definitions,
     before: Option<TrackId>,
     group: Option<TrackId>,
 ) -> Result<(), ModelError> {
+    // Each copied Target gets its own definition: copies are unique, and sharing a definition is
+    // a deliberate act (decided 2026-12-06). Only tracks that hold a Target are touched.
+    for track in &mut tracks {
+        if track.devices.iter().any(Device::is_target) {
+            for device in &mut track.devices {
+                project.definitions.adopt(carried, device)?;
+            }
+        }
+    }
     let first = tracks.first().ok_or_else(|| err("nothing to paste"))?;
     let region = first.capabilities().region;
     if !tracks.iter().all(|t| {
@@ -208,6 +218,7 @@ fn renew_devices(track: &mut Track, next_device: &mut u64) {
     };
     for clip in track.slots.iter_mut().filter_map(|s| s.clip.as_mut()) {
         clip.lanes.iter_mut().for_each(|lane| match lane {
+            crate::model::Lane::Message(_) => {}
             crate::model::Lane::Events(l) => renew_ref(&mut l.definition),
             crate::model::Lane::Envelope(e) => {
                 if let crate::model::DeviceRef::Chain(id) = &mut e.target.device
@@ -219,7 +230,8 @@ fn renew_devices(track: &mut Track, next_device: &mut u64) {
         });
         clip.events
             .iter_mut()
-            .for_each(|e| renew_ref(&mut e.definition));
+            .filter_map(|e| e.definition.event_mut())
+            .for_each(renew_ref);
     }
 }
 
@@ -325,6 +337,9 @@ mod tests {
         apply(
             p,
             ProjectEdit::PasteTracks {
+                definitions: p
+                    .definitions
+                    .used_by(tracks.iter().flat_map(|t| &t.devices)),
                 tracks,
                 before: before.map(TrackId),
                 group: group.map(TrackId),
@@ -375,7 +390,7 @@ mod tests {
             // The copy's hits play the same entries on the copy's own Target.
             let mut expected = old.events.clone();
             for event in &mut expected {
-                event.definition.device = copy.devices[0].id;
+                event.definition.event_mut().unwrap().device = copy.devices[0].id;
             }
             assert_eq!(
                 (&new.events, &new.name, new.colour),
@@ -454,16 +469,9 @@ mod tests {
         assert_eq!(copy.route, Route::single(p.main.id));
         // The source group is gone from the project: Main.
         let mut q = before.clone();
-        paste(
-            &mut q,
-            vec![Track {
-                group: Some(TrackId(777)),
-                ..member
-            }],
-            Some(1),
-            None,
-        )
-        .unwrap();
+        let mut member = member;
+        member.group = Some(TrackId(777));
+        paste(&mut q, vec![member], Some(1), None).unwrap();
         let [copy] = fresh(&before, &q).try_into().unwrap();
         assert_eq!(copy.route, Route::single(q.main.id));
     }

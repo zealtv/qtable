@@ -317,11 +317,15 @@ mod tests {
                     id: SceneId(42),
                     name: "Intro".into(),
                     follow_actions: Default::default(),
+                    tempo: None,
+                    time_signature: None,
                 },
                 Scene {
                     id: SceneId(7),
                     name: "Chorus".into(),
                     follow_actions: Default::default(),
+                    tempo: None,
+                    time_signature: None,
                 },
             ],
             ..Default::default()

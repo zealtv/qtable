@@ -14,7 +14,7 @@ use crate::parameter_gesture::Effective;
 use crate::style::{self, detail};
 use iced::widget::canvas::{self, Frame, Geometry, Path, Stroke, Text};
 use iced::{Element, Length, Point, Rectangle, Renderer, Size, Theme, mouse};
-use qtable_engine::model::{ArgumentRef, BeatTime, Clip, EventRef, TimeSignature};
+use qtable_engine::model::{ArgumentRef, BeatTime, Clip, HitRef, TimeSignature};
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
@@ -37,6 +37,19 @@ pub(super) struct Context {
     pub(super) lane_range: Option<(usize, usize)>,
     /// The clip's zoom window; `None` shows all of it.
     pub(super) window: Option<crate::control::time_axis::Window>,
+    /// Each hit's pinned-value label, by its index in the clip (`markers::pin_texts`).
+    pub(super) pins: std::rc::Rc<[Option<String>]>,
+    /// The selected message lane: by its header, or by its one selected hit.
+    pub(super) message: Option<qtable_engine::model::MessageKey>,
+}
+
+/// The labels the clip's pinned hits carry on their lanes.
+pub(super) fn pin_texts(
+    project: &qtable_engine::model::Project,
+    track: qtable_engine::model::TrackId,
+    clip: &Clip,
+) -> std::rc::Rc<[Option<String>]> {
+    markers::pin_texts(project, track, clip)
 }
 
 /// The two canvases of the Events and Overview editor: the ruler header, which stays where it is,
@@ -96,11 +109,11 @@ pub(super) fn view(
         ..timeline.clone()
     };
     let probe = timeline.clone();
-    let lanes = crate::info::region(
+    let lanes = crate::info::region_about(
         canvas::Canvas::new(timeline)
             .width(Length::Fill)
             .height(height),
-        move |at, size| Some(probe.info_at(at, size)),
+        move |at, size| Some(probe.info_about(at, size)),
         Message::Info,
     );
     let probe = header_timeline.clone();
@@ -204,7 +217,7 @@ pub(super) struct State {
     paint: Option<Paint>,
     range: Option<content::Drag>,
     region: Option<content::Move>,
-    last_click: Option<(Instant, Point, EventRef)>,
+    last_click: Option<(Instant, Point, qtable_engine::model::HitRef)>,
     /// An Alt press on an envelope row, for Alt-double-click.
     last_alt: Option<(Instant, Point, usize)>,
     /// The readout last published, so a still pointer publishes nothing.
@@ -311,6 +324,72 @@ impl Timeline {
         }
     }
 
+    /// `info_at`, and on a lane's header, hit or point, what that lane sends as the subject: a
+    /// message lane as itself, a Target event or envelope lane as the message line reads it.
+    fn info_about(&self, at: Point, size: Size) -> (Id, Option<crate::info::Subject>) {
+        use crate::info::Subject;
+        let layout = self.layout(Rectangle::new(Point::ORIGIN, size));
+        let (track, slot) = (self.key.track, self.key.slot);
+        let line = |row: usize, items: Vec<usize>| -> Option<Subject> {
+            Some(Subject::Line(super::message_line::Source {
+                track,
+                slot,
+                lane: self.model.rows.get(row)?.kind.identity(),
+                items,
+            }))
+        };
+        let about =
+            |row: usize, items: Vec<usize>, ids: [Id; 3]| -> Option<(Id, Option<Subject>)> {
+                let [message, event, envelope] = ids;
+                match &self.model.rows.get(row)?.kind {
+                    RowKind::Event {
+                        reference: HitRef::Message(key),
+                        ..
+                    } => Some((
+                        message,
+                        Some(Subject::Message {
+                            track,
+                            slot,
+                            key: key.clone(),
+                        }),
+                    )),
+                    RowKind::Event { .. } => Some((event, line(row, items))),
+                    RowKind::Envelope(_) => Some((envelope, line(row, items))),
+                }
+            };
+        let found = if let Some(row) = layout.header_at(at, &self.model) {
+            about(
+                row,
+                Vec::new(),
+                [Id::MessageLane, Id::EventLane, Id::EnvelopeLane],
+            )
+        } else if let Some(index) = layout.hit(at, &self.clip.events, &self.model) {
+            self.model
+                .event_row(&self.clip.events[index].definition)
+                .and_then(|row| {
+                    about(
+                        row,
+                        vec![index],
+                        [Id::MessageHit, Id::EventHit, Id::EventHit],
+                    )
+                })
+        } else if let Some(row) = layout
+            .lane_at(at, &self.model)
+            .filter(|&row| self.envelope(row).is_some_and(|e| e.region.is_none()))
+            && let Some(super::point_gesture::Hit::Point(point)) =
+                self.lane(row, &layout).map(|lane| lane.hit(at))
+        {
+            about(
+                row,
+                vec![point],
+                [Id::EnvelopeLine, Id::EnvelopeLine, Id::EnvelopeLine],
+            )
+        } else {
+            None
+        };
+        found.unwrap_or_else(|| (self.info_at(at, size), None))
+    }
+
     fn layout(&self, bounds: Rectangle) -> Layout {
         Layout::new(
             crate::inspector::clip_markers::extent(&self.clip, self.signature),
@@ -392,10 +471,7 @@ impl Timeline {
         };
         let axis = self.axis(layout, colour);
         for row in &self.model.rows {
-            let identity = match &row.kind {
-                RowKind::Event { reference, .. } => lanes::Identity::Event(reference.clone()),
-                RowKind::Envelope(e) => lanes::Identity::Envelope(e.target.clone()),
-            };
+            let identity = row.kind.identity();
             if selection.lanes.contains(&identity) {
                 ruler::selection(
                     frame,
@@ -477,6 +553,7 @@ impl Timeline {
         colour: iced::Color,
     ) {
         headers::guides(frame, self, layout);
+        self.paint_pin_labels(state, frame, layout, bounds);
         for (index, event) in self.clip.events.iter().enumerate() {
             let Some(row) = self.model.event_row(&event.definition) else {
                 continue;
@@ -568,6 +645,66 @@ impl Timeline {
         self.paint_playheads(frame, layout, bounds, colour);
     }
 
+    /// Each pinned hit's value in dim ink beside its marker, where the gap to the next hit fits
+    /// it; a hit that follows the Target shows none (design of 2026-12-09, What a hit shows).
+    fn paint_pin_labels(
+        &self,
+        state: &State,
+        frame: &mut Frame,
+        layout: &Layout,
+        bounds: Rectangle,
+    ) {
+        if self.context.pins.iter().all(Option::is_none) {
+            return;
+        }
+        let hits = self.pinned_hits(state, layout);
+        if hits.iter().all(|hit| hit.text.is_none()) {
+            return;
+        }
+        let face = crate::control::measure::Face::canvas(detail::TEXT_SIZE as f32);
+        let labels = markers::pin_labels(&hits, bounds.width, |text| {
+            crate::control::measure::width(text, face)
+        });
+        for (index, x, content) in labels {
+            frame.fill_text(Text {
+                content,
+                position: Point::new(
+                    x,
+                    RULER_HEIGHT + self.model.rows[hits[index].row].top + 12.0,
+                ),
+                color: style::DISABLED,
+                size: iced::Pixels(detail::TEXT_SIZE as f32),
+                align_y: iced::alignment::Vertical::Center,
+                ..Default::default()
+            });
+        }
+    }
+
+    /// The shown hits as the labels see them: each at its marker's x, a dragged hit at its
+    /// preview, so its label moves with it.
+    fn pinned_hits(&self, state: &State, layout: &Layout) -> Vec<markers::Pinned> {
+        let dragged = self.drag(state).filter(|d| !d.copy);
+        self.clip
+            .events
+            .iter()
+            .enumerate()
+            .filter_map(|(index, event)| {
+                let row = self.model.event_row(&event.definition)?;
+                let position = dragged
+                    .filter(|d| d.index == index)
+                    .map_or(event.position, |d| d.preview);
+                layout
+                    .axis
+                    .shows(position, MARKER_HALF)
+                    .then(|| markers::Pinned {
+                        row,
+                        x: layout.x(position),
+                        text: self.context.pins.get(index).cloned().flatten(),
+                    })
+            })
+            .collect()
+    }
+
     /// The clip's playhead down every row but the unlinked ones, which each draw their own
     /// at their position on the overview's launch-time projection.
     fn paint_playheads(
@@ -635,6 +772,10 @@ impl Timeline {
             return (start..end).contains(&self.source_row(row));
         }
         match &self.model.rows[row].kind {
+            RowKind::Event {
+                reference: HitRef::Message(key),
+                ..
+            } => self.context.message.as_ref() == Some(key) && self.envelope.is_none(),
             RowKind::Event { index, .. } => {
                 self.lane.is_some() && self.lane == *index && self.envelope.is_none()
             }

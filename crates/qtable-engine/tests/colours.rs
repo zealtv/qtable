@@ -7,6 +7,8 @@ fn project() -> Project {
             id: SceneId(1),
             name: "Scene".into(),
             follow_actions: Default::default(),
+            tempo: None,
+            time_signature: None,
         }],
         ..Project::default()
     }
@@ -202,15 +204,28 @@ fn no_create_path_produces_black() {
 #[test]
 fn loading_fills_missing_and_explicit_black_from_the_palette() {
     let path = std::env::temp_dir().join(format!("qtable-colours-{}.ron", std::process::id()));
-    let source = "#![enable(implicit_some)]\n(version: 2, project: (next_colour_index: 2,\n\
+    let clip = |id: u64| {
+        format!(
+            "(clip: (id: ({id}), name: \"c{id}\", start: 0.0, end: 1.0, loop_start: 0.0, loop_end: 1.0, \
+             looping: true, quantisation: Global))"
+        )
+    };
+    let source = format!(
+        "#![enable(implicit_some)]\n(version: {}, project: (next_colour_index: 2,\n\
         scenes: [(id: (1), name: \"S\")],\n\
-        outputs: [(id: (1), name: \"O\", host: \"127.0.0.1\", port: 9000, colour: (red: 0, green: 0, blue: 0))],\n\
-        groups: [(id: (1), name: \"G\", route: Outputs([]), tracks: [(1), (2)])],\n\
+        outputs: [(id: (5), kind: Output, name: \"O\", colour: (red: 0, green: 0, blue: 0), slots: [], \
+          output: (destination: (host: \"127.0.0.1\", port: 9000)))],\n\
         tracks: [\n\
-          (id: (1), name: \"explicit\", colour: (red: 0, green: 0, blue: 0), slots: [(clip: (id: (1), name: \"c\", length: 1.0))]),\n\
-          (id: (2), name: \"missing\", slots: [(clip: (id: (2), name: \"d\", length: 1.0))]),\n\
-          (id: (3), name: \"chosen\", colour: (red: 1, green: 2, blue: 3), slots: [(clip: (id: (3), name: \"e\", length: 1.0))]),\n\
-        ]))";
+          (id: (4), kind: Group, name: \"G\", route: Outputs([(5)]), slots: [(clip: None)]),\n\
+          (id: (1), name: \"explicit\", group: (4), route: Group, colour: (red: 0, green: 0, blue: 0), slots: [{}]),\n\
+          (id: (2), name: \"missing\", group: (4), route: Group, slots: [{}]),\n\
+          (id: (3), name: \"chosen\", route: Outputs([(5)]), colour: (red: 1, green: 2, blue: 3), slots: [{}]),\n\
+        ]))",
+        qtable_engine::file::FORMAT_VERSION,
+        clip(1),
+        clip(2),
+        clip(3),
+    );
     std::fs::write(&path, source).unwrap();
     let p = qtable_engine::file::load(&path).unwrap();
     let _ = std::fs::remove_file(&path);
@@ -246,20 +261,122 @@ fn shipped_examples_load_without_black() {
         "grid-demo",
         "particles-small-groups",
         "particles-large-groups",
+        "path-variable",
+        "path-variable-routed",
     ] {
         let path = format!("{}/../../examples/{file}.ron", env!("CARGO_MANIFEST_DIR"));
         assert_no_black(&qtable_engine::file::load(path).unwrap());
     }
 }
 
-/// The format-1 originals of the shipped examples stay as migration fixtures.
-#[test]
-fn migrated_format_1_examples_load_without_black() {
-    for file in ["bopos", "follow-demo", "generic-receiver", "grid-demo"] {
-        let path = format!(
-            "{}/tests/fixtures/v1-example-{file}.ron",
-            env!("CARGO_MANIFEST_DIR")
-        );
-        assert_no_black(&qtable_engine::file::load(path).unwrap());
+fn project_with_clips() -> Project {
+    let mut p = project();
+    for _ in 0..3 {
+        add_track(&mut p);
     }
+    for id in 1..=3 {
+        apply(
+            &mut p,
+            ProjectEdit::CreateClip {
+                track: TrackId(id),
+                slot: 0,
+                length: BeatTime(960),
+            },
+        )
+        .unwrap();
+    }
+    p
+}
+
+const RED: Colour = Colour {
+    red: 200,
+    green: 10,
+    blue: 10,
+};
+
+#[test]
+fn recolouring_several_tracks_changes_only_those_tracks() {
+    let mut p = project_with_clips();
+    let untouched = p.tracks[2].colour;
+    apply(
+        &mut p,
+        ProjectEdit::RecolourTracks {
+            tracks: vec![TrackId(1), TrackId(2)],
+            colour: RED,
+        },
+    )
+    .unwrap();
+    assert_eq!([p.tracks[0].colour, p.tracks[1].colour], [RED, RED]);
+    assert_eq!(p.tracks[2].colour, untouched);
+}
+
+#[test]
+fn recolouring_tracks_is_refused_whole_when_one_cannot_take_a_colour() {
+    let mut p = project_with_clips();
+    let before = p.clone();
+    let main = p.main.id;
+    let edit = ProjectEdit::RecolourTracks {
+        tracks: vec![TrackId(1), main],
+        colour: RED,
+    };
+    assert!(apply(&mut p, edit).is_err());
+    assert_eq!(p, before);
+    let none = ProjectEdit::RecolourTracks {
+        tracks: Vec::new(),
+        colour: RED,
+    };
+    assert!(apply(&mut p, none).is_err());
+}
+
+#[test]
+fn recolouring_several_clips_changes_only_those_clips() {
+    let mut p = project_with_clips();
+    let clip_colour = |p: &Project, t: usize| p.tracks[t].slots[0].clip.as_ref().unwrap().colour;
+    let untouched = clip_colour(&p, 2);
+    apply(
+        &mut p,
+        ProjectEdit::RecolourClips {
+            clips: vec![(TrackId(1), 0), (TrackId(2), 0)],
+            colour: RED,
+        },
+    )
+    .unwrap();
+    assert_eq!([clip_colour(&p, 0), clip_colour(&p, 1)], [RED, RED]);
+    assert_eq!(clip_colour(&p, 2), untouched);
+}
+
+#[test]
+fn recolouring_clips_is_refused_whole_when_one_slot_is_empty() {
+    let mut p = project_with_clips();
+    let before = p.clone();
+    let edit = ProjectEdit::RecolourClips {
+        clips: vec![(TrackId(1), 0), (TrackId(2), 1)],
+        colour: RED,
+    };
+    assert!(apply(&mut p, edit).is_err());
+    assert_eq!(p, before);
+}
+
+#[test]
+fn one_undo_takes_back_a_whole_multi_recolour() {
+    use qtable_engine::engine::{Command, Engine};
+    let mut engine = Engine::new(project_with_clips()).unwrap();
+    let before = engine.project().clone();
+    engine
+        .execute(Command::Edit(ProjectEdit::RecolourTracks {
+            tracks: vec![TrackId(1), TrackId(2), TrackId(3)],
+            colour: RED,
+        }))
+        .unwrap();
+    engine
+        .execute(Command::Edit(ProjectEdit::RecolourClips {
+            clips: vec![(TrackId(1), 0), (TrackId(2), 0), (TrackId(3), 0)],
+            colour: RED,
+        }))
+        .unwrap();
+    assert_eq!(engine.undo_label(), Some("Recolour Clips"));
+    engine.execute(Command::Undo).unwrap();
+    assert_eq!(engine.undo_label(), Some("Recolour Tracks"));
+    engine.execute(Command::Undo).unwrap();
+    assert_eq!(engine.project(), &before);
 }

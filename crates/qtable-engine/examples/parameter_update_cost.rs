@@ -23,6 +23,8 @@ fn project(port: u16) -> (Project, FieldRef) {
             id: SceneId(1),
             name: "all".into(),
             follow_actions: Default::default(),
+            tempo: None,
+            time_signature: None,
         }],
         global_quantisation: GlobalQuantisation::None,
         ..Project::default()
@@ -39,8 +41,9 @@ fn project(port: u16) -> (Project, FieldRef) {
         )
         .unwrap();
         for j in 0..16 {
-            let device = track.first_target_mut_or_insert(|| DeviceId(i));
-            let target = device.target_mut().unwrap();
+            let target = track
+                .first_target_mut_or_insert(&mut project.definitions, || DeviceId(i))
+                .into_definition();
             target.parameters.push(ParameterDef {
                 key: EntryKey(format!("p{j}")),
                 name: String::new(),
@@ -51,6 +54,8 @@ fn project(port: u16) -> (Project, FieldRef) {
                     true,
                 )],
                 send_mode: SendMode::Continuous,
+                description: String::new(),
+                source: None,
             });
             clip.lanes.push(Lane::Envelope(AutomationEnvelope {
                 region: None,
@@ -76,6 +81,7 @@ fn project(port: u16) -> (Project, FieldRef) {
         if i == 1 {
             for n in 0..32 {
                 clip.events.push(track.hit(
+                    &mut project.definitions,
                     BeatTime(n * 120),
                     OscAddress::Absolute("/hit".into()),
                     vec![],
@@ -102,6 +108,7 @@ fn project(port: u16) -> (Project, FieldRef) {
         track.slots[0].clip = Some(clip);
         project.tracks.push(track);
     }
+    project.seed_values();
     let key = FieldRef::probe_level(TrackId(1));
     (project, key)
 }

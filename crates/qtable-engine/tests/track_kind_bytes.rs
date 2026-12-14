@@ -1,35 +1,28 @@
-//! The saved bytes of every track kind stay as they were when `StoredKind` and `TrackKind`
-//! became one enum.
-//!
-//! Each fixture (the frozen files of every older format, the examples and the GUI's fixtures)
-//! is loaded, migrated to the current model and saved. The result must equal the golden bytes
-//! in `tests/fixtures/saved-bytes/`, which the code before the merge wrote (2026-11-15). A
-//! second save after a reload must repeat them. To rewrite the goldens after a deliberate
-//! format change, run with `QTABLE_BLESS=1`.
+//! Every set the repository keeps (the engine's fixtures, the GUI's and the examples) is what the
+//! writer saves for it: loading it and saving the project gives back the file's own bytes, less
+//! any `//` comment lines at its head, and a second save repeats them. So the saved bytes of every
+//! track kind stay as they were when `StoredKind` and `TrackKind` became one enum (2026-11-15), and
+//! a format change that alters what the writer saves must rewrite the sets with it: run with
+//! `QTABLE_BLESS=1` to write the saved bytes back under each file's comment lines.
 use qtable_engine::file;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::PathBuf};
 
 fn manifest() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// Every `.ron` file the repository keeps as a project, with the name its golden takes.
-fn sources() -> Vec<(String, PathBuf)> {
-    let roots = [
-        ("engine", manifest().join("tests/fixtures")),
-        ("example", manifest().join("../../examples")),
-        ("gui", manifest().join("../qtable-gui/tests/fixtures")),
-    ];
+/// Every `.ron` file the repository keeps as a project.
+fn sets() -> Vec<PathBuf> {
     let mut found = Vec::new();
-    for (prefix, root) in roots {
+    for root in [
+        manifest().join("tests/fixtures"),
+        manifest().join("../../examples"),
+        manifest().join("../qtable-gui/tests/fixtures"),
+    ] {
         for entry in fs::read_dir(&root).unwrap() {
             let path = entry.unwrap().path();
             if path.extension().is_some_and(|e| e == "ron") {
-                let stem = path.file_stem().unwrap().to_string_lossy();
-                found.push((format!("{prefix}-{stem}.ron"), path));
+                found.push(path);
             }
         }
     }
@@ -37,52 +30,65 @@ fn sources() -> Vec<(String, PathBuf)> {
     found
 }
 
-fn saved_bytes(project: &qtable_engine::model::Project, scratch: &Path) -> Vec<u8> {
-    file::save(scratch, project).unwrap();
-    fs::read(scratch).unwrap()
+/// The file's leading `//` comment lines, and the rest.
+fn split_comments(source: &str) -> (&str, &str) {
+    let mut at = 0;
+    for line in source.split_inclusive('\n') {
+        if !line.starts_with("//") {
+            break;
+        }
+        at += line.len();
+    }
+    source.split_at(at)
 }
 
 #[test]
-fn saved_bytes_match_the_goldens_for_every_fixture() {
-    let goldens = manifest().join("tests/fixtures/saved-bytes");
-    let scratch_dir =
-        std::env::temp_dir().join(format!("qtable-kind-bytes-{}", std::process::id()));
-    fs::create_dir_all(&scratch_dir).unwrap();
+fn every_kept_set_is_what_the_writer_saves_for_it() {
+    let scratch = tempfile_dir();
     let bless = std::env::var_os("QTABLE_BLESS").is_some();
-    if bless {
-        fs::create_dir_all(&goldens).unwrap();
-    }
-    let sources = sources();
-    assert!(sources.len() >= 20, "fixtures went missing: {sources:?}");
+    let sets = sets();
+    assert!(sets.len() >= 20, "sets went missing: {sets:?}");
     let mut kinds = [false; 3];
-    for (name, path) in sources {
+    for path in sets {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let source = fs::read_to_string(&path).unwrap();
+        let (comments, body) = split_comments(&source);
         let project = file::load(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
-        let scratch = scratch_dir.join(&name);
-        let first = saved_bytes(&project, &scratch);
-        let again = saved_bytes(&file::load(&scratch).unwrap(), &scratch);
-        assert_eq!(first, again, "{name}: a reload changed the saved bytes");
-        let text = String::from_utf8(first.clone()).unwrap();
+        // A set kept to show a load that retains invalid paths for repair is not valid.
+        if !name.contains("invalid") {
+            project.validate().unwrap_or_else(|e| panic!("{name}: {e}"));
+        }
+        let saved_at = scratch.join(&name);
+        file::save(&saved_at, &project).unwrap();
+        let saved = fs::read_to_string(&saved_at).unwrap();
+        file::save(&saved_at, &file::load(&saved_at).unwrap()).unwrap();
+        assert_eq!(
+            fs::read_to_string(&saved_at).unwrap(),
+            saved,
+            "{name}: a reload changed the saved bytes"
+        );
         for (seen, kind) in kinds.iter_mut().zip(["Group", "Output", "Main"]) {
-            *seen |= text.contains(&format!("kind: {kind},"));
+            *seen |= saved.contains(&format!("kind: {kind},"));
         }
         assert!(
-            !text.contains("kind: Track"),
+            !saved.contains("kind: Track"),
             "{name}: a plain track must omit its kind"
         );
-        let golden = goldens.join(&name);
         if bless {
-            fs::write(&golden, &first).unwrap();
+            fs::write(&path, format!("{comments}{saved}")).unwrap();
         } else {
-            let expected = fs::read(&golden).unwrap_or_else(|e| panic!("{name}: no golden: {e}"));
-            assert!(
-                first == expected,
-                "{name}: saved bytes differ from the golden"
-            );
+            assert!(saved == body, "{name}: the writer saves other bytes");
         }
     }
     assert_eq!(
         kinds, [true; 3],
-        "the fixtures must cover Group, Output and Main"
+        "the sets must cover Group, Output and Main"
     );
-    fs::remove_dir_all(&scratch_dir).ok();
+    fs::remove_dir_all(&scratch).unwrap();
+}
+
+fn tempfile_dir() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("qtable-kept-sets-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    dir
 }

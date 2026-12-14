@@ -5,7 +5,8 @@ use crate::app::App;
 use crate::edit_actions::execute;
 use crate::focus::{Direction, Focus, GridKey};
 use crate::grid;
-use crate::messages::EditMessage;
+use crate::messages::{EditMessage, Message};
+use iced::Task;
 use qtable_engine::engine::Command;
 use qtable_engine::model::{Project, TrackId};
 
@@ -19,9 +20,9 @@ enum Cursor {
     Scene(usize),
 }
 
-pub(super) fn update(app: &mut App, key: GridKey) {
+pub(super) fn update(app: &mut App, key: GridKey) -> Task<Message> {
     if app.focus != Focus::Grid {
-        return;
+        return Task::none();
     }
     if matches!(key, GridKey::Move(_) | GridKey::Launch) {
         app.control_focus.clear();
@@ -30,6 +31,20 @@ pub(super) fn update(app: &mut App, key: GridKey) {
         GridKey::Move(direction) => step(app, direction),
         GridKey::Reorder(direction) => reorder(app, direction),
         GridKey::Launch => launch(app),
+    }
+    reveal(app)
+}
+
+/// Scroll the track columns to show the cursor's column when the tracks overflow the window,
+/// so the selection the keys move stays in sight. The scene rows follow on `Tick`
+/// (`grid::scene_follow`); scenes sit in Main, which never scrolls sideways.
+fn reveal(app: &App) -> Task<Message> {
+    let columns = columns(app.project());
+    match cursor(app, &columns) {
+        Some(Cursor::Slot(column, _) | Cursor::Header(column)) => {
+            grid::reveal_column(app.project(), track_id(&columns[column]))
+        }
+        Some(Cursor::Scene(_)) | None => Task::none(),
     }
 }
 

@@ -151,6 +151,74 @@ impl Default for TimeSignature {
     }
 }
 
+/// A scene's signature range, as Live's (Live 12 manual, read 2026-12-10): numerator 1–99,
+/// denominator 1, 2, 4, 8 or 16. The project's own signature takes any representable one.
+pub const SCENE_SIGNATURE_NUMERATORS: std::ops::RangeInclusive<u16> = 1..=99;
+pub const SCENE_SIGNATURE_DENOMINATORS: [u16; 5] = [1, 2, 4, 8, 16];
+
+impl TimeSignature {
+    /// Within the range a scene or hand edit may set (`SCENE_SIGNATURE_NUMERATORS`, `..._DENOMINATORS`).
+    pub fn check_transport_range(self) -> ModelResult {
+        require(
+            SCENE_SIGNATURE_NUMERATORS.contains(&self.numerator)
+                && SCENE_SIGNATURE_DENOMINATORS.contains(&self.denominator),
+            "a time signature takes a numerator of 1 to 99 and a denominator of 1, 2, 4, 8 or 16",
+        )
+    }
+}
+
+/// A time signature and where its bar counting began. Launch grids and bar numbers count from
+/// `origin`: beat zero until a scene changes the signature, then the beat it changed at, so the
+/// new signature's first bar starts where the scene's clips do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Meter {
+    pub signature: TimeSignature,
+    /// The beat this signature's first bar starts on.
+    pub origin: BeatTime,
+    /// Bars counted before `origin`, a part bar counting as one, as the transport numbers them.
+    pub bars_before: u64,
+}
+
+impl From<TimeSignature> for Meter {
+    fn from(signature: TimeSignature) -> Self {
+        Self {
+            signature,
+            origin: BeatTime::ZERO,
+            bars_before: 0,
+        }
+    }
+}
+
+impl Default for Meter {
+    fn default() -> Self {
+        TimeSignature::default().into()
+    }
+}
+
+impl Meter {
+    /// `signature` from `beat` on: its first bar starts there, numbered after every bar begun
+    /// before it.
+    pub fn changed_at(self, beat: BeatTime, signature: TimeSignature) -> Self {
+        let (bar, offset) = self.bar_at(beat);
+        Self {
+            signature,
+            origin: beat,
+            bars_before: bar.saturating_add(u64::from(offset > BeatTime::ZERO)),
+        }
+    }
+
+    /// The zero-based bar number at `at` and the time since that bar began. A position before
+    /// `origin` counts as `origin`.
+    pub fn bar_at(self, at: BeatTime) -> (u64, BeatTime) {
+        let bar = self.signature.bar_length().ticks().max(1);
+        let since = at.ticks().saturating_sub(self.origin.ticks());
+        (
+            self.bars_before.saturating_add(since / bar),
+            BeatTime(since % bar),
+        )
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename = "Tempo")]
 struct UncheckedTempo(f64);

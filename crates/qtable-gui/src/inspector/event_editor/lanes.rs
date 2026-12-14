@@ -3,12 +3,35 @@ use super::*;
 use crate::clip_shortcuts::Shortcut;
 use crate::context_menu::{MenuTarget, OpenMenu};
 use qtable_engine::edit::Carried;
-use qtable_engine::model::Lane;
+use qtable_engine::model::{HitRef, Lane, MessageKey};
 
+/// A displayed row's lane: a Target's event, one of the clip's message lanes, or an envelope.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Identity {
     Event(EventRef),
+    Message(MessageKey),
     Envelope(ArgumentRef),
+}
+impl Identity {
+    /// The lane a hit plays: a Target's event or a message lane.
+    pub(crate) fn of_hit(reference: &HitRef) -> Self {
+        match reference {
+            HitRef::Event(event) => Self::Event(event.clone()),
+            HitRef::Message(key) => Self::Message(key.clone()),
+        }
+    }
+    /// What a hit on this lane names; `None` for an envelope.
+    pub(crate) fn hit_ref(&self) -> Option<HitRef> {
+        match self {
+            Self::Event(event) => Some(HitRef::Event(event.clone())),
+            Self::Message(key) => Some(HitRef::Message(key.clone())),
+            Self::Envelope(_) => None,
+        }
+    }
+    /// A lane the clip stores and the user may delete, copy and move: not a generated event row.
+    pub(crate) fn stored(&self) -> bool {
+        !matches!(self, Self::Event(_))
+    }
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Selection {
@@ -35,18 +58,21 @@ pub(crate) struct Clipboard {
 pub(crate) enum IdentityRef<'a> {
     Event(&'a EventRef),
     Envelope(&'a ArgumentRef),
+    Message(&'a MessageKey),
 }
 impl IdentityRef<'_> {
-    pub(crate) fn owned(self) -> Identity {
+    pub(crate) fn owned(self) -> Option<Identity> {
         match self {
-            Self::Event(event) => Identity::Event(event.clone()),
-            Self::Envelope(argument) => Identity::Envelope(argument.clone()),
+            Self::Event(event) => Some(Identity::Event(event.clone())),
+            Self::Envelope(argument) => Some(Identity::Envelope(argument.clone())),
+            Self::Message(key) => Some(Identity::Message(key.clone())),
         }
     }
     pub(crate) fn matches(self, identity: &Identity) -> bool {
         match (self, identity) {
             (Self::Event(a), Identity::Event(b)) => a == b,
             (Self::Envelope(a), Identity::Envelope(b)) => a == b,
+            (Self::Message(a), Identity::Message(b)) => a == b,
             _ => false,
         }
     }
@@ -59,11 +85,15 @@ pub(crate) fn identities(clip: &Clip) -> Vec<IdentityRef<'_>> {
         .map(|lane| match lane {
             Lane::Events(event) => IdentityRef::Event(&event.definition),
             Lane::Envelope(envelope) => IdentityRef::Envelope(&envelope.target),
+            Lane::Message(message) => IdentityRef::Message(&message.key),
         })
         .collect();
     // Preserve lane_refs' first-hit order for event lanes without an explicit row.
     for event in &clip.events {
-        let id = IdentityRef::Event(&event.definition);
+        let Some(reference) = event.definition.event() else {
+            continue;
+        };
+        let id = IdentityRef::Event(reference);
         if !ids.contains(&id) {
             ids.push(id);
         }
@@ -71,13 +101,24 @@ pub(crate) fn identities(clip: &Clip) -> Vec<IdentityRef<'_>> {
     ids
 }
 
-/// Rows available on the track, independent of this clip's stored event lanes or hits.
-/// Envelopes follow the generated event rows in their existing clip order.
-pub(crate) fn displayed(track: Option<&qtable_engine::model::Track>, clip: &Clip) -> Vec<Identity> {
+/// Rows available on the track, independent of this clip's stored event lanes or hits: the
+/// generated event rows, then the clip's message lanes, then its envelopes, each kind in its
+/// stored order.
+pub(crate) fn displayed(
+    definitions: &qtable_engine::model::Definitions,
+    track: Option<&qtable_engine::model::Track>,
+    clip: &Clip,
+) -> Vec<Identity> {
     let mut ids = Vec::new();
     if let Some(track) = track {
-        ids.extend(track.event_refs().map(Identity::Event));
+        ids.extend(track.event_refs(definitions).map(Identity::Event));
     }
+    ids.extend(
+        clip.lanes
+            .iter()
+            .filter_map(|lane| lane.message())
+            .map(|message| Identity::Message(message.key.clone())),
+    );
     ids.extend(
         clip.lanes
             .iter()
@@ -88,17 +129,21 @@ pub(crate) fn displayed(track: Option<&qtable_engine::model::Track>, clip: &Clip
 }
 
 fn displayed_in(app: &App, key: ClipKey, clip: &Clip) -> Vec<Identity> {
-    displayed(app.project().track(key.track), clip)
+    displayed(
+        &app.project().definitions,
+        app.project().track(key.track),
+        clip,
+    )
 }
 
-/// Generated event headers have no structural lane commands.
+/// Generated event headers have no structural lane commands; message and envelope headers do.
 pub(crate) fn structural_selection(app: &App, target: Target) -> bool {
     if !valid(app, target) {
         return false;
     }
     let clip = clip(app.project(), target.key.track, target.key.slot).unwrap();
     let ids = displayed_in(app, target.key, clip);
-    matches!(ids.get(target.row), Some(Identity::Envelope(_)))
+    ids.get(target.row).is_some_and(Identity::stored)
         && !app
             .clip_view
             .editor
@@ -144,13 +189,14 @@ pub(super) fn reconcile(app: &mut App) {
 pub(crate) fn rows(
     editor: &State,
     key: ClipKey,
+    definitions: &qtable_engine::model::Definitions,
     track: Option<&qtable_engine::model::Track>,
     clip: &Clip,
 ) -> Vec<usize> {
     let Some(selection) = editor.lanes.as_ref().filter(|s| s.key == key) else {
         return vec![];
     };
-    displayed(track, clip)
+    displayed(definitions, track, clip)
         .iter()
         .enumerate()
         .filter_map(|(i, id)| selection.items.iter().any(|item| id == item).then_some(i))
@@ -159,10 +205,11 @@ pub(crate) fn rows(
 pub(crate) fn range(
     editor: &State,
     key: ClipKey,
+    definitions: &qtable_engine::model::Definitions,
     track: Option<&qtable_engine::model::Track>,
     clip: &Clip,
 ) -> Option<(usize, usize)> {
-    let rows = rows(editor, key, track, clip);
+    let rows = rows(editor, key, definitions, track, clip);
     Some((*rows.first()?, rows.last()? + 1))
 }
 pub(crate) fn select(app: &mut App, key: ClipKey, row: usize, extend: bool) {
@@ -185,7 +232,7 @@ pub(crate) fn select(app: &mut App, key: ClipKey, row: usize, extend: bool) {
         .into_iter()
         .filter(|id| {
             choice.tab != super::super::lane_view::EditorTab::Events
-                || matches!(id, Identity::Event(_))
+                || !matches!(id, Identity::Envelope(_))
         })
         .collect();
     let Some(row) = ids.iter().position(|id| *id == identity) else {
@@ -210,7 +257,7 @@ pub(crate) fn select(app: &mut App, key: ClipKey, row: usize, extend: bool) {
     editor.selected = None;
     editor.point = None;
     editor.hover = None;
-    editor.focused = true;
+    super::focus(app);
 }
 /// The argument an envelope lane header drives; `None` for an event lane or a stale target.
 pub(crate) fn envelope_argument(app: &App, target: Target) -> Option<ArgumentRef> {
@@ -223,7 +270,7 @@ pub(crate) fn envelope_argument(app: &App, target: Target) -> Option<ArgumentRef
         .nth(target.row)?
     {
         Identity::Envelope(argument) => Some(argument),
-        Identity::Event(_) => None,
+        Identity::Event(_) | Identity::Message(_) => None,
     }
 }
 /// [`envelope_argument`], on the open clip's track.
@@ -241,7 +288,7 @@ pub(crate) fn event_definition(app: &App, target: Target) -> Option<EventRef> {
         .nth(target.row)?
     {
         Identity::Event(reference) => Some(reference),
-        Identity::Envelope(_) => None,
+        Identity::Envelope(_) | Identity::Message(_) => None,
     }
 }
 pub(crate) fn open_menu(app: &mut App, target: Target) {
@@ -252,6 +299,7 @@ pub(crate) fn open_menu(app: &mut App, target: Target) {
     if !rows(
         &app.clip_view.editor,
         target.key,
+        &app.project().definitions,
         app.project().track(target.key.track),
         &clip,
     )
@@ -290,16 +338,18 @@ fn copy(app: &App, key: ClipKey) -> Option<Clipboard> {
         .events
         .iter()
         .filter(|e| {
-            lanes
-                .iter()
-                .any(|l| matches!(l, Lane::Events(r) if r.definition == e.definition))
+            lanes.iter().any(|l| match l {
+                Lane::Events(r) => r.definition == e.definition,
+                Lane::Message(m) => e.definition == HitRef::Message(m.key.clone()),
+                Lane::Envelope(_) => false,
+            })
         })
         .cloned()
         .collect();
     Some(Clipboard {
         lanes,
         hits,
-        carried: Carried::from_clip(track, clip),
+        carried: Carried::from_clip(&app.project().definitions, track, clip),
     })
 }
 fn submit(app: &mut App, key: ClipKey, edit: LaneEdit) -> bool {
@@ -355,6 +405,7 @@ pub(crate) fn shortcut(app: &mut App, command: Shortcut) -> bool {
                 | Shortcut::Paste
         );
     }
+    // Events shows no envelope, so it pastes only message lanes.
     if command == Shortcut::Paste
         && app
             .clip_view
@@ -363,6 +414,12 @@ pub(crate) fn shortcut(app: &mut App, command: Shortcut) -> bool {
             .choice(app.project(), key.track, key.id)
             .tab
             == super::super::lane_view::EditorTab::Events
+        && !app
+            .clip_view
+            .editor
+            .lane_clipboard
+            .as_ref()
+            .is_some_and(|c| c.lanes.iter().all(|l| matches!(l, Lane::Message(_))))
     {
         return true;
     }
@@ -372,7 +429,6 @@ pub(crate) fn shortcut(app: &mut App, command: Shortcut) -> bool {
         .flat_map(|s| &s.items)
         .filter_map(|id| stored.iter().position(|candidate| candidate.matches(id)))
         .collect();
-    let first = selected.first().copied().unwrap_or(0);
     match command {
         Shortcut::Copy => {
             app.clip_view.editor.lane_clipboard = copy(app, key);
@@ -400,11 +456,16 @@ pub(crate) fn shortcut(app: &mut App, command: Shortcut) -> bool {
             {
                 return true;
             }
-            let at = crate::track_clipboard::insertion_index(
-                first,
-                selected.last().copied().unwrap_or(first),
-                false,
-            );
+            // With no header selected the lanes go last; the engine keeps message lanes among
+            // the message lanes, before the envelopes.
+            let at = match selected.first() {
+                Some(&first) => crate::track_clipboard::insertion_index(
+                    first,
+                    selected.last().copied().unwrap_or(first),
+                    false,
+                ),
+                None => clip.lanes.len(),
+            };
             let old = values(&clip);
             if submit(
                 app,
@@ -423,14 +484,14 @@ pub(crate) fn shortcut(app: &mut App, command: Shortcut) -> bool {
                     .enumerate()
                     .filter_map(|(i, l)| (!old.iter().any(|o| same_lane(o, l))).then_some(i))
                     .collect();
-                if let Some(&row) = fresh.first() {
-                    let stored_ids = identities(&new);
-                    let fresh_ids: Vec<_> = fresh.iter().map(|i| stored_ids[*i].owned()).collect();
+                let stored_ids = identities(&new);
+                let fresh_ids: Vec<_> = fresh
+                    .iter()
+                    .filter_map(|i| stored_ids[*i].owned())
+                    .collect();
+                if let Some(first) = fresh_ids.first() {
                     let ids = displayed_in(app, key, &new);
-                    let row = ids
-                        .iter()
-                        .position(|id| *id == stored_ids[row].owned())
-                        .unwrap();
+                    let row = ids.iter().position(|id| id == first).unwrap();
                     select(app, key, row, false);
                     if let Some(s) = &mut app.clip_view.editor.lanes {
                         s.items = fresh_ids;
@@ -447,6 +508,7 @@ fn same_lane(a: &Lane, b: &Lane) -> bool {
     match (a, b) {
         (Lane::Events(a), Lane::Events(b)) => a == b,
         (Lane::Envelope(a), Lane::Envelope(b)) => a.target == b.target,
+        (Lane::Message(a), Lane::Message(b)) => a.key == b.key,
         _ => false,
     }
 }
@@ -459,9 +521,16 @@ pub(crate) fn move_lanes(app: &mut App, target: Target, from: std::ops::Range<us
     let Some(moving) = ids.get(from.clone()) else {
         return;
     };
-    if moving.is_empty() || moving.iter().any(|id| matches!(id, Identity::Event(_))) {
+    // Rows move within their own kind: events are a fixed prefix, then message lanes, then
+    // envelopes, so a range of one kind may not cross into another.
+    let message = |id: &Identity| matches!(id, Identity::Message(_));
+    if moving.is_empty()
+        || moving.iter().any(|id| !id.stored())
+        || moving.iter().any(|id| message(id) != message(&moving[0]))
+    {
         return;
     }
+    let kind = message(&moving[0]);
     let stored = identities(&clip);
     let indices: Vec<_> = moving
         .iter()
@@ -473,21 +542,28 @@ pub(crate) fn move_lanes(app: &mut App, target: Target, from: std::ops::Range<us
     }
     let mut remaining = ids.clone();
     remaining.drain(from);
-    // Events are a fixed prefix; envelopes cannot be dropped into it.
-    if remaining
-        .get(to)
-        .is_some_and(|id| matches!(id, Identity::Event(_)))
-    {
-        return;
-    }
     let remaining_stored: Vec<_> = stored
         .iter()
         .filter(|s| !moving.iter().any(|id| s.matches(id)))
         .collect();
-    let destination = remaining
-        .get(to)
-        .and_then(|id| remaining_stored.iter().position(|s| s.matches(id)))
-        .unwrap_or(remaining_stored.len());
+    let at = |id: &Identity| remaining_stored.iter().position(|s| s.matches(id));
+    let destination = match remaining.get(to) {
+        // Before another row of the same kind: before its stored lane.
+        Some(id) if id.stored() && message(id) == kind => at(id),
+        // At the end of its own kind's rows: after that kind's last stored lane, which in the
+        // mixed list may sit before a lane of the other kind.
+        _ if to > 0
+            && remaining
+                .get(to - 1)
+                .is_some_and(|id| id.stored() && message(id) == kind) =>
+        {
+            at(&remaining[to - 1]).map(|i| i + 1)
+        }
+        _ => None,
+    };
+    let Some(destination) = destination else {
+        return;
+    };
     let moving = moving.to_vec();
     if submit(
         app,

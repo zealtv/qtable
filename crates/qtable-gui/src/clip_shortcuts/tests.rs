@@ -132,7 +132,11 @@ fn detail_delete_removes_the_selected_event_and_keeps_the_clip() {
             epoch: app.clip_view.editor.epoch,
         };
         let path = OscAddress::Relative("/x".into());
-        let x = app.project().track(key.track).unwrap().find_event(&path);
+        let x = app
+            .project()
+            .track(key.track)
+            .unwrap()
+            .find_event(&app.project().definitions, &path);
         let x = x.unwrap_or_else(|| {
             let edit = qtable_engine::edit::LaneEdit::AddPath("/x".into());
             crate::edit_actions::run_edit(
@@ -146,7 +150,7 @@ fn detail_delete_removes_the_selected_event_and_keeps_the_clip() {
             app.project()
                 .track(key.track)
                 .unwrap()
-                .find_event(&path)
+                .find_event(&app.project().definitions, &path)
                 .unwrap()
         });
         let _ = crate::update::update(
@@ -154,7 +158,7 @@ fn detail_delete_removes_the_selected_event_and_keeps_the_clip() {
             Message::Inspector(crate::inspector::Message::Timeline(Action::Add(
                 key,
                 BeatTime(0),
-                x.clone(),
+                x.clone().into(),
             ))),
         );
         assert_eq!(app.focus, Focus::Detail);
@@ -598,4 +602,32 @@ fn grouping_a_selected_group_header_wraps_it_without_flattening() {
     assert_eq!(app.project()[member].group, Some(inner));
     assert_eq!(app.project()[outer].group, None);
     assert_eq!(app.project_revision(), revision + 1);
+}
+
+#[test]
+fn slash_is_read_as_typed_and_never_with_a_chord_a_repeat_or_a_field_holding_it() {
+    let slash = Key::Character("/".into());
+    assert_eq!(
+        typed(&slash, Modifiers::NONE, false, true),
+        Some(Shortcut::TypeMessage)
+    );
+    // A layout where Shift makes the slash (Shift-7 on a German keyboard) types it too.
+    assert_eq!(
+        typed(&slash, Modifiers::SHIFT, false, true),
+        Some(Shortcut::TypeMessage)
+    );
+    for chord in [Modifiers::COMMAND, Modifiers::ALT, Modifiers::CTRL] {
+        assert_eq!(typed(&slash, chord, false, true), None, "{chord:?}");
+    }
+    assert_eq!(typed(&slash, Modifiers::NONE, true, true), None, "repeat");
+    assert_eq!(
+        typed(&slash, Modifiers::NONE, false, false),
+        None,
+        "a field or a mapping took it"
+    );
+    assert_eq!(
+        typed(&Key::Character("?".into()), Modifiers::SHIFT, false, true),
+        None,
+        "? opens the Info View"
+    );
 }

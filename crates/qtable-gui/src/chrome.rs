@@ -263,7 +263,7 @@ pub(crate) fn view<'a>(
         // Live puts the Info View at the left of the bottom band, top-aligned with the Detail View.
         let mut band = row![].spacing(4).height(band_height);
         if app.chrome.info_open {
-            band = band.push(info::view(&app.info, app.project()));
+            band = band.push(info::view(&app.info, app.project(), &app.receivers));
         }
         main = main.push(band.push(detail));
     }
@@ -284,7 +284,8 @@ pub(crate) fn view<'a>(
         // With the Detail View collapsed the Info View keeps its own strip.
         content = content.push(
             row![
-                container(info::view(&app.info, app.project())).height(Length::Fixed(120.0)),
+                container(info::view(&app.info, app.project(), &app.receivers))
+                    .height(Length::Fixed(120.0)),
                 Space::new().width(Length::Fill)
             ]
             .spacing(4),

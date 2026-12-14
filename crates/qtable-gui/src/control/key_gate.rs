@@ -1,6 +1,7 @@
 //! Window keyboard gate: mapped keys run before widgets, except in a focused field.
 //! Uses the rendered widget tree, so clicking into an untouched number or rename field
 //! protects it just as typing a draft does. Policy and engine commands stay with the client.
+//! As the root widget, it also reports the window pointer before any scrollable translates it.
 use iced::advanced::widget::{Operation, Tree, operation::Focusable};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, overlay, renderer};
 use iced::keyboard::{Key, Modifiers};
@@ -10,11 +11,13 @@ pub(crate) fn key_gate<'a, M: 'a>(
     content: impl Into<Element<'a, M>>,
     captures: impl Fn(&Key, &Key, Modifiers, bool) -> bool + 'a,
     on_key: impl Fn(KeyInput) -> M + 'a,
+    pointer: super::pointer::Pointer,
 ) -> Element<'a, M> {
     Element::new(Gate {
         content: content.into(),
         captures: Box::new(captures),
         on_key: Box::new(on_key),
+        pointer,
     })
 }
 
@@ -34,6 +37,7 @@ struct Gate<'a, M> {
     content: Element<'a, M>,
     captures: Box<CaptureKey<'a>>,
     on_key: Box<dyn Fn(KeyInput) -> M + 'a>,
+    pointer: super::pointer::Pointer,
 }
 
 #[derive(Default)]
@@ -97,6 +101,7 @@ impl<M> Widget<M, iced::Theme, Renderer> for Gate<'_, M> {
         shell: &mut Shell<'_, M>,
         viewport: &Rectangle,
     ) {
+        self.pointer.report(cursor);
         let input = match event {
             Event::Keyboard(iced::keyboard::Event::KeyPressed {
                 key,

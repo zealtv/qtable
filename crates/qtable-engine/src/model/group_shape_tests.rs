@@ -1,5 +1,5 @@
-//! Flat (format 10) and forest (format 11) group rules, side by side.
-use super::validate::{CURRENT_GROUP_SHAPE, GroupShape, validate_group_shape};
+//! The forest group rules (format 11 on).
+use super::validate::validate_group_shape;
 use super::*;
 
 fn list(rows: &[(u64, bool, Option<u64>)]) -> Vec<Track> {
@@ -29,7 +29,7 @@ fn nested() -> Vec<Track> {
     ])
 }
 
-/// `G(a, b), c`, the only shape formats 10 and earlier hold.
+/// `G(a, b), c`: one level of grouping.
 fn flat() -> Vec<Track> {
     list(&[
         (10, true, None),
@@ -39,13 +39,12 @@ fn flat() -> Vec<Track> {
     ])
 }
 
-fn check(tracks: &[Track], shape: GroupShape) -> Result<(), String> {
-    validate_group_shape(tracks, shape).map_err(|error| error.0)
+fn check(tracks: &[Track]) -> Result<(), String> {
+    validate_group_shape(tracks).map_err(|error| error.0)
 }
 
 #[test]
 fn the_current_format_accepts_a_forest() {
-    assert_eq!(CURRENT_GROUP_SHAPE, GroupShape::Forest);
     let mut project = Project {
         tracks: nested(),
         ..Project::default()
@@ -57,13 +56,10 @@ fn the_current_format_accepts_a_forest() {
 }
 
 #[test]
-fn both_shapes_accept_flat_sets_and_only_the_forest_accepts_nesting() {
-    for shape in [GroupShape::Flat, GroupShape::Forest] {
-        check(&flat(), shape).unwrap();
-        check(&[], shape).unwrap();
-    }
-    check(&nested(), GroupShape::Forest).unwrap();
-    assert!(check(&nested(), GroupShape::Flat).is_err());
+fn the_forest_accepts_flat_and_nested_sets() {
+    check(&flat()).unwrap();
+    check(&[]).unwrap();
+    check(&nested()).unwrap();
 }
 
 #[test]
@@ -98,7 +94,7 @@ fn the_forest_rejects_invalid_ancestry() {
         (plain_parent, "a track's group must be a group track"),
         (duplicate, "duplicate track ID"),
     ] {
-        assert_eq!(check(&tracks, GroupShape::Forest).unwrap_err(), message);
+        assert_eq!(check(&tracks).unwrap_err(), message);
     }
 }
 
@@ -108,10 +104,7 @@ fn the_forest_keeps_the_group_content_rules() {
     let mut tracks = nested();
     tracks.remove(2);
     tracks.remove(2);
-    assert_eq!(
-        check(&tracks, GroupShape::Forest).unwrap_err(),
-        "track group must not be empty"
-    );
+    assert_eq!(check(&tracks).unwrap_err(), "track group must not be empty");
     // A group holds no clips.
     let mut tracks = nested();
     tracks[1].slots = vec![Slot {
@@ -127,66 +120,31 @@ fn the_forest_keeps_the_group_content_rules() {
         ..Slot::default()
     }];
     assert_eq!(
-        check(&tracks, GroupShape::Forest).unwrap_err(),
+        check(&tracks).unwrap_err(),
         "a group track cannot hold clips"
     );
     // Only a group folds.
     let mut tracks = nested();
     tracks[2].fold_state = true;
     assert_eq!(
-        check(&tracks, GroupShape::Forest).unwrap_err(),
+        check(&tracks).unwrap_err(),
         "only a group track can be folded"
     );
     // Folds on any group level are fine, each independent.
     let mut tracks = nested();
     tracks[0].fold_state = true;
     tracks[1].fold_state = true;
-    check(&tracks, GroupShape::Forest).unwrap();
+    check(&tracks).unwrap();
 }
 
 #[test]
 fn the_forest_lets_only_a_nested_group_follow_its_parent_route() {
     let mut tracks = nested();
     tracks[1].route = Route::Group;
-    check(&tracks, GroupShape::Forest).unwrap();
+    check(&tracks).unwrap();
     tracks[0].route = Route::Group;
     assert_eq!(
-        check(&tracks, GroupShape::Forest).unwrap_err(),
+        check(&tracks).unwrap_err(),
         "group route cannot inherit a group"
-    );
-    // The flat rule rejects both, at either level.
-    let mut tracks = flat();
-    tracks[0].route = Route::Group;
-    assert_eq!(
-        check(&tracks, GroupShape::Flat).unwrap_err(),
-        "group route cannot inherit a group"
-    );
-}
-
-#[test]
-fn the_flat_rules_keep_their_messages() {
-    // A grouped group.
-    let tracks = list(&[(10, true, None), (11, true, Some(10)), (1, false, Some(11))]);
-    assert_eq!(
-        check(&tracks, GroupShape::Flat).unwrap_err(),
-        "groups cannot be nested yet: a group track cannot have a group"
-    );
-    // A member separated from its group.
-    let apart = list(&[
-        (10, true, None),
-        (1, false, Some(10)),
-        (3, false, None),
-        (2, false, Some(10)),
-    ]);
-    assert_eq!(
-        check(&apart, GroupShape::Flat).unwrap_err(),
-        "group tracks must be adjacent and in project order"
-    );
-    let mut tracks = flat();
-    tracks.remove(2);
-    tracks.remove(1);
-    assert_eq!(
-        check(&tracks, GroupShape::Flat).unwrap_err(),
-        "track group must not be empty"
     );
 }

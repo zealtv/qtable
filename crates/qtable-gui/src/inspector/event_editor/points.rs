@@ -147,10 +147,10 @@ pub(crate) fn valid_start(app: &App, target: &PointTarget) -> bool {
         && active(app, target.key)
         && target.revision == app.project_revision()
         && points_of(app, target.key, &target.target).is_none()
-        && app
-            .project()
-            .track(target.key.track)
-            .is_some_and(|t| t.argument_spec(&target.target).is_some())
+        && app.project().track(target.key.track).is_some_and(|t| {
+            t.argument_spec(&app.project().definitions, &target.target)
+                .is_some()
+        })
 }
 
 /// Creates the lane and gives it its first points: two edits with today's API,
@@ -214,8 +214,8 @@ pub(crate) fn commit_text(
         return;
     };
     let (Some(spec), Some(axis)) = (
-        owner.argument_spec(&lane.target),
-        owner.argument_axis(&lane.target),
+        owner.argument_spec(&app.project().definitions, &lane.target),
+        owner.argument_axis(&app.project().definitions, &lane.target),
     ) else {
         return;
     };
@@ -320,8 +320,8 @@ pub(crate) fn capture(app: &mut App, scenario: &str) {
             return;
         };
         let (Some(spec), Some(axis)) = (
-            owner.argument_spec(&envelope.target),
-            owner.argument_axis(&envelope.target),
+            owner.argument_spec(&app.project().definitions, &envelope.target),
+            owner.argument_axis(&app.project().definitions, &envelope.target),
         ) else {
             return;
         };

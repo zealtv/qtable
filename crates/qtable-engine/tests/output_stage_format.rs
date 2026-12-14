@@ -1,50 +1,68 @@
-//! Output stage and Threshold fields are omitted at their defaults in format 8 saves;
-//! format 6 sets still load, and Every Frame keeps v3.0's wire name `Stream`.
+//! Output stage and Threshold fields are omitted at their defaults when saved, out-of-range or
+//! unknown stage fields are refused on load, and Every Frame keeps v3.0's wire name `Stream`.
 use qtable_engine::file;
 use qtable_engine::model::*;
 use std::fs;
-
-#[path = "support/mixer_text.rs"]
-mod mixer_text;
-use mixer_text::without_mixer_device;
 
 fn temp(name: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("qtable-{name}-{}.ron", std::process::id()))
 }
 
-// `v3.0-stream.ron` was saved by the v3.0.0 engine (2026-10-15): a track streaming its Volume at
-// 50 Hz to Main and an output, and Main streaming at the default rate. Format 15 removed the
-// Volume, so the set loads without it; the rest of the file saves byte for byte.
+// `v3.0-stream.ron` was first saved by the v3.0.0 engine (2026-10-15): a track streaming its
+// Volume at 50 Hz to Main and an output, and Main streaming at the default rate. Format 15 removed
+// the Volume, and the format-17 rewrite holds the rest.
 #[test]
-fn a_v3_0_stream_set_loads_without_its_volume_and_saves_the_rest_byte_for_byte() {
+fn the_v3_0_stream_set_loads_with_default_stages_and_saves_its_own_bytes() {
     let fixture = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/v3.0-stream.ron"
     );
-    let source = fs::read_to_string(fixture).unwrap();
-    assert_eq!(source.matches("mixer_device").count(), 2);
-    assert!(source.contains("send_mode: Stream"));
     let project = file::load(fixture).unwrap();
-    for track in project
-        .tracks
-        .iter()
-        .chain(&project.outputs)
-        .chain([&project.main])
-    {
-        assert!(track.devices.is_empty(), "{}", track.name);
-    }
     for output in project.destinations() {
         assert_eq!(output.output_stage(), Some(&OutputStage::default()));
     }
-    // Nothing streams any longer, so the load notice has nothing to say.
+    // Nothing streams, so the load notice has nothing to say.
     assert_eq!(project.every_frame_rate_notice(), None);
     let path = temp("v3-0-stream");
     file::save(&path, &project).unwrap();
-    // Byte for byte apart from the format version, the Volume and the redundant header that
-    // older builds prepended. Keep the historical fixture unchanged.
-    let source = without_mixer_device(source.strip_prefix("#![enable(implicit_some)]\n").unwrap())
-        .replace("version: 6", "version: 16");
-    assert_eq!(fs::read_to_string(&path).unwrap(), source);
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        fs::read_to_string(fixture).unwrap()
+    );
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn every_frame_saves_as_v3_0s_stream_and_loads_back() {
+    let mut track = Track::new(TrackId(1), "Track", 0);
+    let mut definitions = Definitions::default();
+    let target = track
+        .first_target_mut_or_insert(&mut definitions, || DeviceId(1))
+        .into_definition();
+    target.parameters.push(ParameterDef {
+        key: EntryKey("level".into()),
+        name: String::new(),
+        path: OscAddress::Relative("/level".into()),
+        fields: vec![FieldDef::new(
+            FieldKey("value".into()),
+            FieldType::Float,
+            true,
+        )],
+        send_mode: SendMode::EveryFrame,
+        description: String::new(),
+        source: None,
+    });
+    let mut project = Project {
+        tracks: vec![track],
+        definitions,
+        ..Project::default()
+    };
+    project.seed_values();
+    let path = temp("every-frame");
+    file::save(&path, &project).unwrap();
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("send_mode: Stream"), "{saved}");
+    assert_eq!(file::load(&path).unwrap(), project);
     fs::remove_file(path).unwrap();
 }
 
@@ -129,9 +147,10 @@ fn out_of_range_stage_values_and_unknown_stage_fields_are_rejected_on_load() {
         fs::write(
             &path,
             format!(
-                "(version: 6, project: (main: (id: (100), kind: Main, name: \"Main\", \
+                "(version: {}, project: (main: (id: (100), kind: Main, name: \"Main\", \
                  route: Outputs([]), slots: [], output: Some((destination: \
-                 (host: \"127.0.0.1\", port: 9000), stage: {stage})))))"
+                 (host: \"127.0.0.1\", port: 9000), stage: {stage})))))",
+                file::FORMAT_VERSION
             ),
         )
         .unwrap();

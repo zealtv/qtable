@@ -2,7 +2,7 @@
 use super::*;
 use crate::device_chain::target_face::{Action, FaceField};
 use crate::messages::Message;
-use qtable_engine::edit::{ProjectEdit, TargetEdit};
+use qtable_engine::edit::{DefinitionEdit, ProjectEdit};
 use qtable_engine::engine::{Command, Engine};
 use qtable_engine::model::{
     DeviceId, EntryKey, FieldKey, NewDevice, ParameterKey, ParameterRef, TrackId,
@@ -37,7 +37,7 @@ fn app() -> (App, TrackId, FaceField) {
         &mut app,
         Action::Definition(
             device,
-            TargetEdit::SetParameterSendMode {
+            DefinitionEdit::SetParameterSendMode {
                 key: entry.clone(),
                 mode: SendMode::OnRelease,
             },
@@ -49,7 +49,7 @@ fn app() -> (App, TrackId, FaceField) {
         &mut app,
         Action::Definition(
             device,
-            TargetEdit::SetParameterSendMode {
+            DefinitionEdit::SetParameterSendMode {
                 key: second,
                 mode: SendMode::OnRelease,
             },
@@ -65,8 +65,8 @@ fn app() -> (App, TrackId, FaceField) {
     (app, track, key)
 }
 
-fn target(app: &App, device: DeviceId) -> &qtable_engine::model::TargetDevice {
-    app.project().device(device).unwrap().1.target().unwrap()
+fn target(app: &App, device: DeviceId) -> &qtable_engine::model::DefinitionData {
+    app.project().definition_of(device).unwrap()
 }
 
 fn face(app: &mut App, action: Action) {
@@ -410,7 +410,7 @@ fn a_drag_or_release_landing_on_the_base_replaces_a_held_value_on_the_face() {
         &mut app,
         Action::Definition(
             key.device,
-            TargetEdit::SetParameterSendMode {
+            DefinitionEdit::SetParameterSendMode {
                 key: entry,
                 mode: SendMode::Continuous,
             },

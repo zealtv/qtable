@@ -11,17 +11,19 @@ fn project(receiver: &TestReceiver) -> (Project, EventRef) {
     let mut track = Track::new(TrackId(1), "Track", 0);
     track.route = Route::single(TrackId(2));
     track.path = Path::new("/track").unwrap();
+    let mut definitions = Definitions::default();
     let hit = track.hit(
+        &mut definitions,
         BeatTime::ZERO,
         OscAddress::Relative("/cue".into()),
         vec![OscArgument::Float(0.25), OscArgument::Int(7)],
         || DeviceId(1),
     );
-    let definition = track.event_def_mut(&hit.definition).unwrap();
+    let definition = track
+        .event_def_mut(&mut definitions, hit.definition.event().unwrap())
+        .unwrap();
     for (field, value) in definition.fields.iter_mut().zip(hit.arguments) {
         field.default = value;
-        field.value = None;
-        field.seed_current();
     }
     definition.fields[0].control = Control::Slider;
     definition.fields[0].range = Some([0.0, 1.0]);
@@ -31,7 +33,7 @@ fn project(receiver: &TestReceiver) -> (Project, EventRef) {
     let event = hit.definition;
     let control = |field: &str| ControlRef::EventArgument {
         track: TrackId(1),
-        event: event.clone(),
+        event: event.event().unwrap().clone(),
         field: FieldKey(field.into()),
     };
     let cc = |number| {
@@ -45,7 +47,11 @@ fn project(receiver: &TestReceiver) -> (Project, EventRef) {
         mapping.takeover = Takeover::None;
         mapping
     };
-    let fields = &track.event_def(&event).unwrap().1.fields;
+    let fields = &track
+        .event_def(&definitions, event.event().unwrap())
+        .unwrap()
+        .1
+        .fields;
     let (first, second) = (fields[0].key.0.clone(), fields[1].key.0.clone());
     let mappings = vec![
         mapping(1, cc(1), control(&first), 1.0),
@@ -55,20 +61,22 @@ fn project(receiver: &TestReceiver) -> (Project, EventRef) {
             cc(3),
             ControlRef::Event {
                 track: TrackId(1),
-                event: event.clone(),
+                event: event.event().unwrap().clone(),
             },
             1.0,
         ),
     ];
-    (
-        Project {
-            tracks: vec![track],
-            outputs: vec![output],
-            mappings,
-            ..Project::default()
-        },
-        event,
-    )
+    // The Target's values start at the defaults just set.
+    track.devices[0].target_mut().unwrap().values = TargetValues::default();
+    let mut project = Project {
+        tracks: vec![track],
+        outputs: vec![output],
+        mappings,
+        definitions,
+        ..Project::default()
+    };
+    project.seed_values();
+    (project, event.event().unwrap().clone())
 }
 
 fn drain(engine: &mut Engine, resolver: &mut MappingResolver, messages: &[[u8; 3]]) {
@@ -111,11 +119,13 @@ fn turning_a_mapped_argument_sends_nothing_and_the_bang_sends_the_new_values() {
             .is_err(),
         "a mapped argument sent OSC"
     );
-    let (_, definition) = engine.project().tracks[0].event_def(&event).unwrap();
-    let current: Vec<_> = definition
+    let target = engine.project().target_view(event.device).unwrap();
+    let current: Vec<_> = target
+        .event(&event.key)
+        .unwrap()
         .fields
         .iter()
-        .map(FieldDef::current_argument)
+        .map(|field| target.current_argument(&event.key, field))
         .collect();
     assert_eq!(current, [OscArgument::Float(1.0), OscArgument::Int(42)]);
 

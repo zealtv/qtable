@@ -8,7 +8,8 @@ use qtable_remote::Endpoint;
 pub(super) fn app() -> App {
     let mut project = crate::files::new_project();
     // A Target on the first track holds the parameter the tests map, as a strip's Volume once did.
-    project.tracks[0] = crate::test_level::with_level(project.tracks[0].clone());
+    project.tracks[0] =
+        crate::test_level::with_level(project.tracks[0].clone(), &mut project.definitions);
     project.tracks[0].slots[0].clip = Some(
         Clip::new(
             ClipId(1),
@@ -340,6 +341,62 @@ fn a_note_cannot_be_made_relative() {
     );
     assert_eq!(app.project().mappings[0].mode, SourceMode::Absolute);
     assert!(app.status.message().is_some());
+}
+
+/// The Device On switch of track 1's Target, as the control a mapping names.
+fn device_on() -> ControlRef {
+    let project = app().project().clone();
+    let device = &project.tracks[0].devices[0];
+    ControlRef::Argument(crate::device_chain::device_on_field(
+        project.tracks[0].id,
+        device,
+    ))
+}
+
+#[test]
+fn map_mode_offers_the_device_on_switch_and_a_mapping_made_through_it_toggles_the_device() {
+    use iced::Size;
+    let mut app = app();
+    let _ = crate::update::update(
+        &mut app,
+        Message::Grid(crate::grid::Action::SelectTrack(TrackId(1), false)),
+    );
+    act(&mut app, Action::Toggle);
+    let found = {
+        let mut view = crate::view::view(&app);
+        let renderer = crate::grid::test_renderer();
+        let mut tree = iced::advanced::widget::Tree::new(&view);
+        let node = view.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &iced::advanced::layout::Limits::new(Size::ZERO, Size::new(1600.0, 900.0)),
+        );
+        crate::control::map_layer::collect(|operation| {
+            view.as_widget_mut().operate(
+                &mut tree,
+                iced::advanced::Layout::new(&node),
+                &renderer,
+                operation,
+            );
+        })
+    };
+    assert!(
+        found.iter().any(|(_, control)| *control == device_on()),
+        "the switch is lit in Map Mode"
+    );
+    // Pick it, teach it a note, leave Map Mode, and the note toggles Device On.
+    let device = app.project().tracks[0].devices[0].id;
+    act(&mut app, Action::Pick(device_on()));
+    send(&mut app, &[0x90, 60, 100]);
+    assert_eq!(app.project().mappings.len(), 1);
+    assert_eq!(app.project().mappings[0].control, device_on());
+    act(&mut app, Action::Toggle);
+    let active = |app: &App| app.project().device(device).unwrap().1.active;
+    assert!(active(&app));
+    send(&mut app, &[0x90, 60, 100]);
+    assert!(!active(&app), "the mapping switched the device off");
+    send(&mut app, &[0x90, 60, 100]);
+    assert!(active(&app), "and on again");
 }
 
 #[test]

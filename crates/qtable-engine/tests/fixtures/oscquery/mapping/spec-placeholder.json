@@ -1,0 +1,136 @@
+{
+  "context": {
+    "http_host": "receiver.local",
+    "http_port": 9000
+  },
+  "expected": {
+    "target": {
+      "path": "",
+      "description": "",
+      "parameters": [
+        {
+          "key": "asdf",
+          "name": "asdf",
+          "description": "",
+          "path": "/asdf",
+          "address_kind": "Absolute",
+          "source_type": "iii",
+          "origin": {
+            "full_path": "/asdf",
+            "form": "iii"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "Int",
+              "control": "NumberBox",
+              "range": [
+                -2147483648,
+                2147483647
+              ],
+              "options": [],
+              "default": {
+                "type": "Int",
+                "value": 0
+              },
+              "value": 0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": "distance.m",
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [
+                  "MIN",
+                  "MAX"
+                ],
+                "seed_source": "synthesized"
+              }
+            },
+            {
+              "key": "arg_2",
+              "name": "",
+              "description": "",
+              "value_type": "Int",
+              "control": "NumberBox",
+              "range": [
+                -2147483648,
+                2147483647
+              ],
+              "options": [],
+              "default": {
+                "type": "Int",
+                "value": 0
+              },
+              "value": 0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [
+                  "MIN",
+                  "MAX"
+                ],
+                "seed_source": "synthesized"
+              }
+            },
+            {
+              "key": "arg_3",
+              "name": "",
+              "description": "",
+              "value_type": "Int",
+              "control": "NumberBox",
+              "range": [
+                -2147483648,
+                2147483647
+              ],
+              "options": [],
+              "default": {
+                "type": "Int",
+                "value": 0
+              },
+              "value": 0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": "distance",
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [
+                  "MIN",
+                  "MAX"
+                ],
+                "seed_source": "synthesized"
+              }
+            }
+          ],
+          "send_mode": "Continuous"
+        }
+      ],
+      "events": []
+    },
+    "skipped": [],
+    "notices": [
+      {
+        "path": "/asdf",
+        "code": "synthesized_bounds"
+      },
+      {
+        "path": "/asdf",
+        "code": "category_low_confidence"
+      }
+    ],
+    "output": {
+      "name": "receiver.local:9000",
+      "host": "receiver.local",
+      "port": 9000,
+      "mode": "Unicast",
+      "path": ""
+    }
+  }
+}

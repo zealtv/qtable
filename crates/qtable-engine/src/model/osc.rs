@@ -39,20 +39,18 @@ impl Track {
         port: u16,
     ) -> Self {
         let name = name.into();
-        Self {
-            kind: TrackKind::Output,
-            route: Route::Group,
-            slots: Vec::new(),
-            output: Some(Output {
-                destination: Destination {
-                    host: host.into(),
-                    port,
-                    mode: UdpMode::Unicast,
-                },
-                stage: OutputStage::default(),
-            }),
-            ..Self::new(id, name, 0)
-        }
+        let mut track = Self::new(id, name, 0);
+        track.kind = TrackKind::Output;
+        track.route = Route::Group;
+        track.output = Some(Output {
+            destination: Destination {
+                host: host.into(),
+                port,
+                mode: UdpMode::Unicast,
+            },
+            stage: OutputStage::default(),
+        });
+        track
     }
 
     /// Builder-style setters for building outputs by hand (tests, tools).
@@ -118,15 +116,101 @@ pub enum OscArgument {
     Bool(bool),
 }
 
-/// One hit: a timed play of an event defined on the clip's own track (a Target entry).
+/// Stable identity of the source a timed hit plays.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum HitRef {
+    Event(EventRef),
+    Message(MessageKey),
+}
+impl HitRef {
+    pub fn event(&self) -> Option<&EventRef> {
+        match self {
+            Self::Event(reference) => Some(reference),
+            Self::Message(_) => None,
+        }
+    }
+    pub fn event_mut(&mut self) -> Option<&mut EventRef> {
+        match self {
+            Self::Event(reference) => Some(reference),
+            Self::Message(_) => None,
+        }
+    }
+}
+impl From<EventRef> for HitRef {
+    fn from(reference: EventRef) -> Self {
+        Self::Event(reference)
+    }
+}
+impl PartialEq<EventRef> for HitRef {
+    fn eq(&self, other: &EventRef) -> bool {
+        self.event() == Some(other)
+    }
+}
+impl PartialEq<HitRef> for EventRef {
+    fn eq(&self, other: &HitRef) -> bool {
+        other == self
+    }
+}
+
+/// One timed hit. Message hits are bangs; Target hits hold values and optional pins.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "StoredEvent", into = "StoredEvent")]
 pub struct Event {
     pub position: BeatTime,
-    pub definition: EventRef,
-    /// Values only; their types must equal the definition's signature.
-    #[serde(default)]
+    pub definition: HitRef,
     pub arguments: Vec<OscArgument>,
+    pub variables: PathValues,
+}
+
+// Keep Target hits' established `definition:` text without flattening a tagged enum:
+// serde cannot combine flatten with deny_unknown_fields. Exactly one source is required.
+#[derive(Serialize, Deserialize)]
+#[serde(rename = "Event", deny_unknown_fields)]
+struct StoredEvent {
+    position: BeatTime,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    definition: Option<EventRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    message: Option<MessageKey>,
+    #[serde(default)]
+    arguments: Vec<OscArgument>,
+    #[serde(default, skip_serializing_if = "PathValues::is_empty")]
+    variables: PathValues,
+}
+impl TryFrom<StoredEvent> for Event {
+    type Error = ModelError;
+    fn try_from(event: StoredEvent) -> ModelResult<Self> {
+        let definition = match (event.definition, event.message) {
+            (Some(reference), None) => HitRef::Event(reference),
+            (None, Some(key)) => HitRef::Message(key),
+            _ => {
+                return Err(ModelError(
+                    "a hit must name exactly one event or message lane".into(),
+                ));
+            }
+        };
+        Ok(Self {
+            position: event.position,
+            definition,
+            arguments: event.arguments,
+            variables: event.variables,
+        })
+    }
+}
+impl From<Event> for StoredEvent {
+    fn from(event: Event) -> Self {
+        let (definition, message) = match event.definition {
+            HitRef::Event(reference) => (Some(reference), None),
+            HitRef::Message(key) => (None, Some(key)),
+        };
+        Self {
+            position: event.position,
+            definition,
+            message,
+            arguments: event.arguments,
+            variables: event.variables,
+        }
+    }
 }
 
 /// One row of a clip's event editor: every hit of this event sits on it.

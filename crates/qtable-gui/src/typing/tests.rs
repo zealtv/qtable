@@ -8,7 +8,7 @@ use crate::device_chain::target_face::{Action as Face, FaceField};
 use crate::drafts::DraftKey;
 use crate::messages::{EditMessage, Message};
 use crate::status::Severity;
-use qtable_engine::edit::{ProjectEdit, TargetEdit};
+use qtable_engine::edit::{DefinitionEdit, ProjectEdit};
 use qtable_engine::engine::{Command, Engine};
 use qtable_engine::model::{DeviceId, FieldType, NewDevice, TrackId};
 use std::time::Instant;
@@ -55,35 +55,21 @@ fn fixture() -> Fixture {
         );
     };
     device_action(&mut app, Face::Add(device, true));
-    let entry = app
-        .project()
-        .device(device)
-        .unwrap()
-        .1
-        .target()
-        .unwrap()
-        .parameters[0]
+    let entry = app.project().definition_of(device).unwrap().parameters[0]
         .key
         .clone();
     device_action(
         &mut app,
         Face::Definition(
             device,
-            TargetEdit::AddField {
+            DefinitionEdit::AddField {
                 entry,
                 value_type: FieldType::Float,
             },
         ),
     );
     device_action(&mut app, Face::Fold(device));
-    let parameter = &app
-        .project()
-        .device(device)
-        .unwrap()
-        .1
-        .target()
-        .unwrap()
-        .parameters[0];
+    let parameter = &app.project().definition_of(device).unwrap().parameters[0];
     let face = FaceField {
         device,
         entry: parameter.key.clone(),
@@ -99,8 +85,11 @@ fn fixture() -> Fixture {
 }
 
 fn parameter_value(fixture: &Fixture) -> Option<f64> {
-    let (_, device) = fixture.app.project().device(fixture.device)?;
-    device.target()?.parameters[0].fields.last()?.value
+    let target = fixture.app.project().target_view(fixture.device)?;
+    let parameter = &target.parameters()[0];
+    target
+        .current(&parameter.key, &parameter.fields.last()?.key)
+        .and_then(qtable_engine::model::CurrentValue::number)
 }
 
 /// Starts a draft of this kind that the engine accepts, or one it rejects if `rejected`. A kind

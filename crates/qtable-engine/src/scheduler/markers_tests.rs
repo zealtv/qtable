@@ -19,6 +19,7 @@ fn fixture(markers: Markers, delay: f64) -> Project {
     let hits = (0..=13)
         .map(|at| {
             p.tracks[0].hit(
+                &mut p.definitions,
                 BeatTime(at * B),
                 OscAddress::Absolute(format!("/at{at}")),
                 vec![],

@@ -33,7 +33,7 @@ pub(crate) fn entries(project: &Project, track: TrackId, slot: usize) -> Vec<Dev
             .any(|l| l.envelope().is_some_and(|e| e.target == *target))
     };
     owner
-        .hosts()
+        .hosts(&project.definitions)
         .filter(|(_, host)| !host.parameters().is_empty())
         .map(|(device, host)| DeviceItems {
             device,
@@ -162,24 +162,34 @@ mod probe_tests {
             listed,
             [(
                 "Probe".to_owned(),
-                vec![("Level".to_owned(), false), ("Mode".to_owned(), true)]
+                vec![
+                    ("Device On".to_owned(), false),
+                    ("Level".to_owned(), false),
+                    ("Mode".to_owned(), true)
+                ]
             ),]
         );
     }
 
     #[test]
-    fn a_device_with_no_parameters_is_not_listed() {
+    fn a_monitor_lists_its_device_on_alone() {
+        // Device On is every chain device's first parameter (decided 2026-12-10), so a Monitor,
+        // which has no other, has a lane to offer.
         use qtable_engine::model::MonitorDevice;
         let mut project = project();
         project.tracks[0].devices.insert(
             0,
             Device::new(DeviceId(2), DeviceKind::Monitor(MonitorDevice::default())),
         );
-        let names: Vec<String> = entries(&project, TrackId(1), 0)
+        let listed: Vec<(String, Vec<String>)> = entries(&project, TrackId(1), 0)
             .into_iter()
-            .map(|d| d.name)
+            .map(|d| (d.name, d.items.into_iter().map(|i| i.label).collect()))
             .collect();
-        assert_eq!(names, ["Probe"]);
+        assert_eq!(
+            listed[0],
+            ("Monitor".to_owned(), vec!["Device On".to_owned()])
+        );
+        assert_eq!(listed[1].0, "Probe");
     }
 
     #[test]

@@ -25,6 +25,7 @@ fn level_field() -> FieldRef {
 /// Two clip tracks and a group on one output. Track 1's clip is a looping 16-beat Volume ramp
 /// (wire value `10 + 10 * v` on `/volume`); track 2 holds a looping hit clip. Tempo 120.
 fn project(port: u16) -> Project {
+    let mut definitions = Definitions::default();
     let mut one = Track::new(TrackId(1), "One", 2).with_probe();
     one.route = Route::single(OUT);
     one.set_probe_on(true);
@@ -54,6 +55,7 @@ fn project(port: u16) -> Project {
     two.route = Route::single(OUT);
     let mut hits = Clip::new(ClipId(2), "Hits", BeatTime(960), LIVE_CLIP_PALETTE[1]).unwrap();
     hits.events = vec![two.hit(
+        &mut definitions,
         BeatTime(0),
         OscAddress::Relative("/hit".into()),
         vec![],
@@ -69,14 +71,19 @@ fn project(port: u16) -> Project {
                 id: SceneId(1),
                 name: "Scene".into(),
                 follow_actions: Default::default(),
+                tempo: None,
+                time_signature: None,
             },
             Scene {
                 id: SceneId(2),
                 name: "Scene".into(),
                 follow_actions: Default::default(),
+                tempo: None,
+                time_signature: None,
             },
         ],
         global_quantisation: GlobalQuantisation::None,
+        definitions,
         ..Project::default()
     }
 }
@@ -675,17 +682,18 @@ fn a_playing_clip_keeps_its_rhythm_through_an_undo_of_another_edit() {
 fn target_project(port: u16) -> Project {
     let mut p = project(port);
     let track = &mut p.tracks[1];
-    let device = track.first_target_mut_or_insert(|| DeviceId(1));
-    let target = device.target_mut().unwrap();
+    let device = track.first_target_mut_or_insert(&mut p.definitions, || DeviceId(1));
+    let target = device.into_definition();
     let mut x = FieldDef::new(FieldKey("x".into()), FieldType::Float, true);
     x.range = Some([0.0, 10.0]);
-    x.value = Some(8.0);
     target.parameters.push(ParameterDef {
         key: EntryKey("xy".into()),
         name: String::new(),
         path: OscAddress::Relative("/xy".into()),
         fields: vec![x],
         send_mode: SendMode::OnRelease,
+        description: String::new(),
+        source: None,
     });
     let clip = track.slots[0].clip.as_mut().unwrap();
     clip.end = BeatTime(16 * 960);
@@ -710,6 +718,10 @@ fn target_project(port: u16) -> Project {
             },
         ],
     }));
+    p.seed_values();
+    let mut target = p.target_view_mut(DeviceId(1)).unwrap();
+    let values = &mut target.instance_mut().values;
+    values.set_number(&EntryKey("xy".into()), &FieldKey("x".into()), 8.0);
     p
 }
 
@@ -763,14 +775,18 @@ fn undoing_a_definition_change_restores_an_overridden_value_the_change_had_clamp
         state(&engine) == Some((8.0, AutomationState::Overridden))
     });
     engine
-        .execute(Command::Edit(ProjectEdit::EditTarget {
-            device: DeviceId(1),
-            edit: qtable_engine::edit::TargetEdit::SetFieldRange {
-                entry: EntryKey("xy".into()),
-                field: FieldKey("x".into()),
-                range: Some([0.0, 4.0]),
-            },
-        }))
+        .execute(Command::Edit(
+            ProjectEdit::edit_definition_of(
+                engine.project(),
+                DeviceId(1),
+                qtable_engine::edit::DefinitionEdit::SetFieldRange {
+                    entry: EntryKey("xy".into()),
+                    field: FieldKey("x".into()),
+                    range: Some([0.0, 4.0]),
+                },
+            )
+            .unwrap(),
+        ))
         .unwrap();
     wait_until("the clamped override", || {
         state(&engine) == Some((4.0, AutomationState::Overridden))

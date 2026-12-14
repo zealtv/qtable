@@ -16,6 +16,8 @@ fn selected_grid_draws_with_finite_bounds_for_short_and_overflowing_columns() {
                     id: SceneId(id),
                     name: format!("Scene {id}"),
                     follow_actions: Default::default(),
+                    tempo: None,
+                    time_signature: None,
                 })
                 .collect(),
             tracks: (1..=track_count)

@@ -192,6 +192,7 @@ fn empty_or_deleted_selection_uses_the_common_empty_frame() {
     let scene = inspector::scene_view(
         app.project(),
         app.selection.scene,
+        None,
         &app.drafts.values,
         &app.drafts.errors,
         &app.detail_layout,
@@ -242,6 +243,7 @@ fn scene_view_and_untouched_percentage_do_not_normalize_arbitrary_or_zero_weight
         let layout = inspector::scene_view(
             app.project(),
             Some(scene),
+            None,
             &app.drafts.values,
             &app.drafts.errors,
             &app.detail_layout,
@@ -314,6 +316,48 @@ fn scene_time_uses_project_meter_rejects_legacy_beats_and_retains_invalid_text()
     assert_eq!(app.drafts.values[&key], "0");
     assert!(app.drafts.errors.contains_key(&key));
     assert_eq!(app.project().scenes[0].follow_actions.time, BeatTime(5760));
+}
+
+#[test]
+fn scene_tempo_and_signature_fields_set_clear_and_keep_refused_text() {
+    use qtable_engine::model::{Tempo, TimeSignature};
+    let mut app = app();
+    let scene = app.project().scenes[0].id;
+    inspector(&mut app, inspector::Message::SceneTempo(scene, "90".into()));
+    inspector(
+        &mut app,
+        inspector::Message::SceneSignature(scene, "7/8".into()),
+    );
+    assert_eq!(
+        app.project().scenes[0].tempo,
+        Some(Tempo::new(90.0).unwrap())
+    );
+    assert_eq!(
+        app.project().scenes[0].time_signature,
+        Some(TimeSignature::new(7, 8).unwrap())
+    );
+    // Outside a scene's range: the text stays, marked, and the scene keeps its signature.
+    let key = DraftKey::scene(scene, SceneField::Signature);
+    inspector(&mut app, inspector::Message::SceneDraft(key, "7/32".into()));
+    inspector(
+        &mut app,
+        inspector::Message::SceneSignature(scene, "7/32".into()),
+    );
+    assert_eq!(app.drafts.values[&key], "7/32");
+    assert!(app.drafts.errors.contains_key(&key));
+    assert_eq!(
+        app.project().scenes[0].time_signature,
+        Some(TimeSignature::new(7, 8).unwrap())
+    );
+    // Empty means none.
+    inspector(&mut app, inspector::Message::SceneTempo(scene, " ".into()));
+    inspector(
+        &mut app,
+        inspector::Message::SceneSignature(scene, "".into()),
+    );
+    assert_eq!(app.project().scenes[0].tempo, None);
+    assert_eq!(app.project().scenes[0].time_signature, None);
+    assert!(!app.drafts.errors.contains_key(&key));
 }
 
 #[test]
@@ -469,4 +513,52 @@ fn a_horizontal_wheel_over_a_zoomed_overview_reaches_the_canvas_through_the_scro
             "{delta:?} reached the canvas and moved the window: {published:?}"
         );
     }
+}
+
+#[test]
+fn scene_view_counts_down_beside_the_follow_time_and_empties_when_nothing_is_pending() {
+    use qtable_engine::engine::SceneFollowProgress;
+    let app = app();
+    let scene = app.project().scenes[0].id;
+    let texts = |follow| {
+        let mut layout = inspector::scene_view(
+            app.project(),
+            Some(scene),
+            follow,
+            &app.drafts.values,
+            &app.drafts.errors,
+            &app.detail_layout,
+            app.controls(),
+        );
+        crate::inspector::hit_path::tests::texts(layout.sections.remove(0).body, 300.0)
+    };
+    // The readout follows its label, beside Follow Action Time (text fields report no text).
+    let readout = |texts: &[String]| {
+        let label = texts.iter().position(|t| t == "Remaining").unwrap();
+        assert_eq!(texts[label - 1], "Follow Action Time");
+        texts.get(label + 1).cloned().unwrap_or_default()
+    };
+    let pending = SceneFollowProgress {
+        scene,
+        launch_beat: BeatTime(0),
+        due_beat: BeatTime(7680),
+        progress: 0.25,
+        // A sixteenth and a tick past 1. 2. 0: it rounds up.
+        remaining: BeatTime(3840 + 2 * 960 + 1),
+    };
+    assert_eq!(readout(&texts(Some(pending))), "1. 2. 1");
+    assert_eq!(
+        readout(&texts(Some(SceneFollowProgress {
+            remaining: BeatTime(7680),
+            ..pending
+        }))),
+        "2. 0. 0"
+    );
+    // Nothing pending, or another scene's follow action: the box stays, empty.
+    assert_eq!(readout(&texts(None)), "");
+    let other = SceneFollowProgress {
+        scene: SceneId(u64::MAX),
+        ..pending
+    };
+    assert_eq!(readout(&texts(Some(other))), "");
 }

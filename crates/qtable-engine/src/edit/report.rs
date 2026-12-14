@@ -20,11 +20,23 @@ pub struct EditReport {
     pub removed_in_clips: usize,
     /// Hits that had a value retyped or dropped. Appending a default changes no value.
     pub converted_hits: usize,
+    /// Hits that lost a pinned path-variable value, which now follow the Target: its variable
+    /// went or its set no longer holds the value, or the hit was pasted where the value doesn't
+    /// fit.
+    pub unpinned_hits: usize,
     /// Envelope points clamped, snapped or remapped by a definition edit.
     pub converted_points: usize,
     /// The signature every converted hit now matches; None when nothing converted, or when
     /// hits converted to more than one signature (a paste that conforms several events).
     pub signature: Option<Vec<FieldType>>,
+    /// How many Targets use the definition this edit changed, when more than one: the change
+    /// reached every one of them, which a client says (an entry added from one track's clip
+    /// appears on all of them). 0 when no shared definition changed; the largest count when
+    /// several did.
+    pub shared_definition_users: usize,
+    /// Entries `DefinitionEdit::MakeRelative` rewrote from an absolute address to one under the
+    /// mount; the address each recipient receives did not change.
+    pub made_relative: usize,
     /// Set by `Command::Undo` and `Command::Redo`: the label of the step they applied, like
     /// "Rename Clip". None for every other command, and when there was nothing to undo or redo.
     pub history_step: Option<&'static str>,

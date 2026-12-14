@@ -84,14 +84,23 @@ pub(super) fn apply(
     Ok(EditReport::default())
 }
 
-fn definition<'a>(track: &'a Track, target: &ArgumentRef) -> Option<&'a FieldDef> {
-    Some(track.argument(target)?.2)
+fn definition<'a>(
+    track: &'a Track,
+    definitions: &'a Definitions,
+    target: &ArgumentRef,
+) -> Option<&'a FieldDef> {
+    Some(track.argument(definitions, target)?.2)
 }
 
 /// Called only for definition edits/deletions; ordinary point edits must fail validation,
 /// rather than silently conforming invalid user input.
 pub(super) fn conform(before: &Project, project: &mut Project, report: &mut EditReport) {
-    for track in &mut project.tracks {
+    let Project {
+        tracks,
+        definitions,
+        ..
+    } = project;
+    for track in tracks {
         let Some(old_track) = before.track(track.id) else {
             continue;
         };
@@ -103,12 +112,19 @@ pub(super) fn conform(before: &Project, project: &mut Project, report: &mut Edit
             .map(|e| {
                 (
                     e.target.clone(),
-                    track.argument_spec(&e.target),
-                    definition(old_track, &e.target).cloned(),
-                    definition(track, &e.target).cloned(),
+                    track.argument_spec(definitions, &e.target),
+                    definition(old_track, &before.definitions, &e.target).cloned(),
+                    definition(track, definitions, &e.target).cloned(),
                 )
             })
             .collect();
+        // Only a lane whose argument went, or whose argument changed shape, needs its clip
+        // written; a track with neither stays shared with the snapshot.
+        if rules.iter().all(|(_, spec, old, new)| {
+            spec.is_some() && new.as_ref().is_none_or(|new| same_shape(old.as_ref(), new))
+        }) {
+            continue;
+        }
         for clip in track.slots.iter_mut().filter_map(|s| s.clip.as_mut()) {
             let mut removed = 0;
             clip.lanes.retain_mut(|lane| {
@@ -132,6 +148,85 @@ pub(super) fn conform(before: &Project, project: &mut Project, report: &mut Edit
             report.removed(removed, 0);
         }
     }
+    conform_variable_lanes(before, project, report);
+}
+
+/// A lane on a path variable (`TARGET_PATH`) whose set of values changed: each point keeps its
+/// value where the new set holds it, else reads to the nearest step of the new set. A lane whose
+/// variable went is removed by `conform` with every other lane whose argument went.
+fn conform_variable_lanes(before: &Project, project: &mut Project, report: &mut EditReport) {
+    let variable = |project: &Project, track: TrackId, target: &ArgumentRef| {
+        let DeviceRef::Chain(device) = target.device;
+        if target.parameter.0 != TARGET_PATH {
+            return None;
+        }
+        project
+            .track(track)?
+            .target_view(&project.definitions, device)?
+            .variables()
+            .iter()
+            .find(|v| v.key.0 == target.field.0)
+            .cloned()
+    };
+    let mut changes = Vec::new();
+    for track in &project.tracks {
+        for (slot, clip) in track.slots.iter().enumerate() {
+            let Some(clip) = &clip.clip else { continue };
+            for (lane, envelope) in clip.lanes.iter().enumerate() {
+                let Some(envelope) = envelope.envelope() else {
+                    continue;
+                };
+                if let (Some(old), Some(new)) = (
+                    variable(before, track.id, &envelope.target),
+                    variable(project, track.id, &envelope.target),
+                ) && old.values != new.values
+                {
+                    changes.push((track.id, slot, lane, old.values, new.values));
+                }
+            }
+        }
+    }
+    for (track, slot, lane, old, new) in changes {
+        let Some(Lane::Envelope(envelope)) = project
+            .track_mut(track)
+            .and_then(|t| t.slots[slot].clip.as_mut())
+            .map(|clip| &mut clip.lanes[lane])
+        else {
+            continue;
+        };
+        conform_variable_points(envelope, Some(&old), &new, report);
+    }
+}
+
+/// Fit a lane on a path variable to the set `new`: a point whose value under `old` the new set
+/// still holds keeps it (a name keeps its name), any other takes the new set's nearest step.
+/// Points become steps; the report counts those that changed.
+pub(super) fn conform_variable_points(
+    envelope: &mut AutomationEnvelope,
+    old: Option<&VariableValues>,
+    new: &VariableValues,
+    report: &mut EditReport,
+) {
+    for point in &mut envelope.points {
+        let before = point.clone();
+        let kept = old.and_then(|old| new.number(&old.quantise(point.value)));
+        point.value = kept
+            .or_else(|| new.number(&new.quantise(point.value)))
+            .expect("a quantised value is in its set");
+        point.curve = 0.0;
+        report.converted_points += usize::from(*point != before);
+    }
+}
+
+/// Whether an argument kept what its envelope points depend on: type, control, range and
+/// options. Its points then need no conversion.
+fn same_shape(old: Option<&FieldDef>, new: &FieldDef) -> bool {
+    old.is_some_and(|old| {
+        old.value_type == new.value_type
+            && old.control == new.control
+            && old.range == new.range
+            && old.options == new.options
+    })
 }
 
 /// Definition conversion shared by edits and cross-track adoption.
@@ -141,12 +236,7 @@ pub(super) fn conform_points(
     new: &FieldDef,
     report: &mut EditReport,
 ) {
-    if old.is_some_and(|old| {
-        old.value_type == new.value_type
-            && old.control == new.control
-            && old.range == new.range
-            && old.options == new.options
-    }) {
+    if same_shape(old, new) {
         return;
     }
     let spec = new.spec();

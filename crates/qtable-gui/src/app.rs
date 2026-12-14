@@ -22,6 +22,11 @@ pub(crate) struct App {
     pub(crate) meter_bands: crate::meter_bands::Bands,
     pub(crate) meter_rasters: crate::meter_raster::Rasters,
     pub(crate) tempo_input: String,
+    /// The set's tempo as the last Tick left the Tempo field. A launched scene's tempo can reach
+    /// the set through any command (each calls `Engine::follow_transport` first), so the Tick
+    /// refreshes the field when the set's tempo differs from this, not when its own
+    /// `follow_transport` call took the change.
+    pub(crate) tempo_shown: f64,
     pub(crate) status: status::StatusLine,
     pub(crate) path: Option<PathBuf>,
     /// The engine's content identity at the last save, load or start; the project is
@@ -82,6 +87,9 @@ pub(crate) struct App {
     pub(crate) info: crate::info::State,
     /// The one open popover; GUI session state, not part of the set.
     pub(crate) overlay: Option<crate::overlay::Overlay>,
+    /// The Browser's Receivers: the servers added and what each answered; GUI session state,
+    /// kept when another set is opened.
+    pub(crate) receivers: crate::browser::receivers::State,
     /// The row the keyboard has reached in the open menu or chooser list (`menu_keys.rs`):
     /// an index among its pressable rows. Reset whenever the overlay changes.
     pub(crate) menu_highlight: Option<usize>,
@@ -117,6 +125,7 @@ impl App {
         let saved_content = engine.content_id();
         let status = status::StatusLine::for_project(engine.project());
         let gesture = crate::gesture_steps::State::new(engine.gesture());
+        let tempo_shown = engine.project().tempo.bpm();
         Self {
             command_context: None,
             gesture,
@@ -129,6 +138,7 @@ impl App {
             remote: Default::default(),
             snapshot,
             tempo_input,
+            tempo_shown,
             status,
             path,
             saved_content,
@@ -166,6 +176,7 @@ impl App {
             dividers: crate::dividers::Sizes::default(),
             info: crate::info::State::default(),
             overlay: None,
+            receivers: Default::default(),
             menu_highlight: None,
             cursor: iced::Point::ORIGIN,
             fast_poll_until: None,
@@ -274,7 +285,7 @@ impl App {
         ) {
             self.clip_actions.clipboard = None;
         }
-        self.clip_actions.renaming = None;
+        crate::clip_actions::cancel_rename(self);
         let shift_down = self.selection.shift_down;
         self.selection = selection::SelectionState {
             shift_down,

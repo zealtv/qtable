@@ -1,0 +1,29 @@
+{
+  "tree": {
+    "FULL_PATH": "/",
+    "CONTENTS": {
+      "gain": {
+        "FULL_PATH": "/gain",
+        "TYPE": "f",
+        "ACCESS": 3,
+        "RANGE": [
+          {
+            "MIN": 0,
+            "MAX": 1
+          }
+        ],
+        "VALUE": [
+          0.5
+        ]
+      }
+    }
+  },
+  "host_info": {
+    "NAME": "Separate endpoint",
+    "OSC_IP": "192.0.2.40",
+    "OSC_PORT": 7770,
+    "OSC_TRANSPORT": "UDP",
+    "WS_IP": "192.0.2.41",
+    "WS_PORT": 5678
+  }
+}

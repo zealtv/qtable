@@ -1,0 +1,65 @@
+{
+  "context": {
+    "http_host": "receiver.local",
+    "http_port": 9000
+  },
+  "expected": {
+    "target": {
+      "path": "",
+      "description": "",
+      "parameters": [
+        {
+          "key": "gain",
+          "name": "gain",
+          "description": "",
+          "path": "/gain",
+          "address_kind": "Absolute",
+          "source_type": "f",
+          "origin": {
+            "full_path": "/gain",
+            "form": "f"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "Float",
+              "control": "Slider",
+              "range": [
+                0,
+                1
+              ],
+              "options": [],
+              "default": {
+                "type": "Float",
+                "value": 0.5
+              },
+              "value": 0.5,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "observed"
+              }
+            }
+          ],
+          "send_mode": "Continuous"
+        }
+      ],
+      "events": []
+    },
+    "skipped": [],
+    "notices": [
+      {
+        "path": "/",
+        "code": "invalid_destination"
+      }
+    ],
+    "output": null
+  }
+}

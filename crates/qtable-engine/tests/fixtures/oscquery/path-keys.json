@@ -1,0 +1,53 @@
+{
+  "tree": {
+    "FULL_PATH": "/",
+    "CONTENTS": {
+      "a_b": {
+        "FULL_PATH": "/a_b",
+        "TYPE": "i",
+        "ACCESS": 2
+      },
+      "a": {
+        "FULL_PATH": "/a",
+        "CONTENTS": {
+          "b": {
+            "FULL_PATH": "/a/b",
+            "TYPE": "i",
+            "ACCESS": 2
+          }
+        }
+      },
+      "A": {
+        "FULL_PATH": "/A",
+        "CONTENTS": {
+          "B": {
+            "FULL_PATH": "/A/B",
+            "TYPE": "i",
+            "ACCESS": 2
+          }
+        }
+      },
+      "device_on": {
+        "FULL_PATH": "/device_on",
+        "TYPE": "i",
+        "ACCESS": 2
+      },
+      "ä": {
+        "FULL_PATH": "/ä",
+        "TYPE": "i",
+        "ACCESS": 2
+      },
+      "other": {
+        "FULL_PATH": "/other",
+        "CONTENTS": {
+          "b": {
+            "FULL_PATH": "/other/b",
+            "TYPE": "i",
+            "ACCESS": 2
+          }
+        }
+      }
+    }
+  },
+  "host_info": {}
+}

@@ -38,7 +38,11 @@ pub(super) fn remove_output(project: &mut Project, output: TrackId) -> Result<()
         return Err(unknown_output());
     }
     project.outputs.retain(|o| o.id != output);
+    // Read before writing: only the tracks that route to the output change.
     for track in &mut project.tracks {
+        if !matches!(&track.route, Route::Outputs(ids) if ids.contains(&output)) {
+            continue;
+        }
         if let Route::Outputs(ids) = &mut track.route {
             ids.retain(|id| *id != output);
         }
@@ -106,12 +110,10 @@ pub(super) fn set_routes(
         }
         crate::model::validate_route(route, &outputs)?;
     }
-    let mut candidate = project.clone();
+    // `apply` validates the result, so the route-dependent timing bounds are checked there.
     for (owner, route) in routes {
-        set_route(&mut candidate, owner, route)?;
+        set_route(project, owner, route)?;
     }
-    candidate.validate_stored()?;
-    *project = candidate;
     Ok(())
 }
 

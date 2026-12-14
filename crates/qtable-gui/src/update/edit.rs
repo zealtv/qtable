@@ -42,13 +42,7 @@ pub(super) fn update(app: &mut App, message: EditMessage) -> Task<Message> {
                 name: format!("Track {}", app.project().clip_tracks().count() + 1),
             }),
         ),
-        EditMessage::AddScene => execute_edit(
-            app,
-            Command::Edit(ProjectEdit::AddScene {
-                at: app.project().scenes.len(),
-                name: format!("Scene {}", app.project().scenes.len() + 1),
-            }),
-        ),
+        EditMessage::AddScene => super::scene_actions::insert(app),
         EditMessage::DeleteScenes(scene) => super::scene_actions::delete(app, scene),
         EditMessage::DeleteSelectedClip => clip_actions::delete(app),
         EditMessage::CutSelectedClip => clip_actions::cut(app),
@@ -61,7 +55,11 @@ pub(super) fn update(app: &mut App, message: EditMessage) -> Task<Message> {
             clip_actions::begin_rename(app);
             return clip_actions::focus_rename_editor();
         }
-        EditMessage::RenameDraftChanged(name) => app.clip_actions.draft = name,
+        EditMessage::RenameDraftChanged(name) => {
+            app.clip_actions.draft = name;
+            // New text has not been refused yet: the invalid outline goes until the next Return.
+            app.clip_actions.refused = false;
+        }
         EditMessage::BeginRenameHeader(owner) => {
             return begin_rename_target(app, RenameTarget::Header(owner));
         }
@@ -151,18 +149,7 @@ pub(super) fn update(app: &mut App, message: EditMessage) -> Task<Message> {
         EditMessage::DuplicateSelectedClip => clip_actions::duplicate(app),
         EditMessage::ToggleMoveClipMode => app.selection.move_clip = !app.selection.move_clip,
         EditMessage::RecolourSelected(colour) => {
-            if let Some(sel) = app.selection.clip
-                && clip_actions::selected_has_clip(app)
-            {
-                execute_edit(
-                    app,
-                    Command::Edit(ProjectEdit::RecolourClip {
-                        track: sel.track,
-                        slot: sel.slot,
-                        colour,
-                    }),
-                );
-            }
+            clip_actions::recolour_selected(app, colour);
         }
     }
     Task::none()

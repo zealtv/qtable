@@ -81,12 +81,7 @@ impl Timeline {
                         .filter(|r| {
                             RULER_HEIGHT + r.top <= hi && RULER_HEIGHT + r.top + r.height >= lo
                         })
-                        .map(|r| match &r.kind {
-                            RowKind::Event { reference, .. } => {
-                                lanes::Identity::Event(reference.clone())
-                            }
-                            RowKind::Envelope(e) => lanes::Identity::Envelope(e.target.clone()),
-                        })
+                        .map(|r| r.kind.identity())
                         .collect();
                     let selection = drag.update(at, self.range_time(&layout, at.x), lanes);
                     if matches!(event, canvas::Event::Mouse(mouse::Event::ButtonReleased(_))) {
@@ -159,8 +154,7 @@ impl Timeline {
                 }
                 if let Some(index) = layout.hit(point, &self.clip.events, &self.model) {
                     let initial = self.clip.events[index].position;
-                    let identity =
-                        lanes::Identity::Event(self.clip.events[index].definition.clone());
+                    let identity = lanes::Identity::of_hit(&self.clip.events[index].definition);
                     if self
                         .context
                         .content
@@ -203,8 +197,9 @@ impl Timeline {
                     {
                         return Some(publish(Action::ReEnable(envelope.field.clone())));
                     }
-                    // Generated event rows keep device definition order in both tabs.
-                    if matches!(self.model.rows[row].kind, RowKind::Event { .. }) {
+                    // Generated event rows keep device definition order in both tabs; message
+                    // lanes, like envelopes, are stored and move by their headers.
+                    if !self.model.rows[row].kind.identity().stored() {
                         return Some(publish(Action::Header(self.key, self.source_row(row))));
                     }
                     let selected = self
@@ -214,7 +209,7 @@ impl Timeline {
                     let (start, end) = selected.unwrap_or((row, row + 1));
                     if self.model.rows[start..end]
                         .iter()
-                        .any(|r| matches!(r.kind, RowKind::Event { .. }))
+                        .any(|r| !r.kind.identity().stored())
                     {
                         return Some(publish(Action::Header(self.key, row)));
                     }
@@ -518,14 +513,7 @@ impl Timeline {
                     self.model
                         .rows
                         .first()
-                        .map(|r| {
-                            vec![match &r.kind {
-                                RowKind::Event { reference, .. } => {
-                                    lanes::Identity::Event(reference.clone())
-                                }
-                                RowKind::Envelope(e) => lanes::Identity::Envelope(e.target.clone()),
-                            }]
-                        })
+                        .map(|r| vec![r.kind.identity()])
                         .unwrap_or_default()
                 });
             return Some(
@@ -561,14 +549,14 @@ impl Timeline {
             .and_capture()
         };
         if let Some(index) = layout.hit(point, &self.clip.events, &self.model) {
-            let lane = lanes::Identity::Event(self.clip.events[index].definition.clone());
+            let lane = lanes::Identity::of_hit(&self.clip.events[index].definition);
             return Some(click(lane, menu::Under::Hit(index)));
         }
         let row = layout.lane_at(point, &self.model)?;
         let space = menu::Under::Space(self.range_time(layout, point.x));
         match &self.model.rows[row].kind {
             RowKind::Event { reference, .. } => {
-                Some(click(lanes::Identity::Event(reference.clone()), space))
+                Some(click(lanes::Identity::of_hit(reference), space))
             }
             // An unlinked lane has its own timeline: only its One lane view edits it.
             RowKind::Envelope(envelope) if envelope.region.is_some() => None,
@@ -767,10 +755,7 @@ impl Timeline {
         row: usize,
         layout: &Layout,
     ) -> canvas::Action<Message> {
-        let identity = match &self.model.rows[row].kind {
-            RowKind::Event { reference, .. } => lanes::Identity::Event(reference.clone()),
-            RowKind::Envelope(e) => lanes::Identity::Envelope(e.target.clone()),
-        };
+        let identity = self.model.rows[row].kind.identity();
         let drag = content::Drag::new(self.key, at, self.range_time(layout, at.x), identity);
         let selection = drag.selection.clone();
         state.range = Some(drag);

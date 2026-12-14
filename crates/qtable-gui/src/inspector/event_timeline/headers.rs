@@ -41,6 +41,50 @@ fn ink(live: Option<Effective>) -> iced::Color {
     }
 }
 
+fn is_message(lane: &crate::inspector::lane_model::LaneRow) -> bool {
+    matches!(
+        lane.kind,
+        RowKind::Event {
+            reference: qtable_engine::model::HitRef::Message(_),
+            ..
+        }
+    )
+}
+
+/// A message lane reads as its message: the address in text ink, then its arguments in parent
+/// ink, the run cut with an ellipsis at the column's edge (the Message field and the Info View
+/// show it whole).
+fn message_label(
+    frame: &mut Frame,
+    lane: &crate::inspector::lane_model::LaneRow,
+    width: f32,
+    y: f32,
+    ink: iced::Color,
+) {
+    let room = width - EVENT_LABEL_X;
+    let address = measure::fit_ellipsis(&lane.name, room, face());
+    text(
+        frame,
+        address.clone(),
+        Point::new(EVENT_LABEL_X, y + 5.0),
+        ink,
+    );
+    if lane.device.is_empty() || address != lane.name {
+        return;
+    }
+    let gap = measure::width(&format!("{address} "), face());
+    let arguments = measure::fit_ellipsis(&lane.device, room - gap, face());
+    if arguments.is_empty() {
+        return;
+    }
+    text(
+        frame,
+        arguments,
+        Point::new(EVENT_LABEL_X + gap, y + 5.0),
+        LIVE_DARK.path_parent,
+    );
+}
+
 /// The header column of one row. Event lanes keep their label; envelope lanes add the
 /// automation dot, the device in parent ink beside the argument name, and the live value.
 pub(super) fn header(frame: &mut Frame, timeline: &Timeline, row: usize, chosen: bool) {
@@ -66,6 +110,10 @@ pub(super) fn header(frame: &mut Frame, timeline: &Timeline, row: usize, chosen:
     );
     let Some(envelope) = timeline.envelope(row) else {
         frame.with_clip(clip, |frame| {
+            if is_message(lane) {
+                message_label(frame, lane, clip.width, y, ink_text);
+                return;
+            }
             text(
                 frame,
                 measure::fit_ellipsis(&lane.name, clip.width - EVENT_LABEL_X, face()),

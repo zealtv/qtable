@@ -1,6 +1,6 @@
 #![enable(implicit_some)]
 (
-    version: 15,
+    version: 24,
     project: (
         tempo: (120.0),
         time_signature: (
@@ -33,146 +33,28 @@
                         name: "BopOS",
                         expanded: true,
                         kind: Target((
-                            events: [
-                                (
-                                    key: ("kick"),
-                                    path: Relative("/kick"),
-                                ),
-                                (
-                                    key: ("snare"),
-                                    name: "Snare",
-                                    path: Relative("/snare"),
-                                ),
-                                (
-                                    key: ("hat"),
-                                    name: "Hi-hat",
-                                    path: Relative("/hat"),
-                                ),
-                            ],
-                            parameters: [
-                                (
-                                    key: ("opacity"),
-                                    name: "Opacity",
-                                    path: Relative("/opacity"),
-                                    fields: [
-                                        (
-                                            key: ("value"),
-                                            value_type: Float,
-                                            control: Slider,
-                                            range: (0.0, 1.0),
-                                            default: Float(0.0),
-                                            value: 0.0,
-                                        ),
-                                    ],
-                                    send_mode: Continuous,
-                                ),
-                                (
-                                    key: ("steps"),
-                                    name: "Steps",
-                                    path: Relative("/steps"),
-                                    fields: [
-                                        (
-                                            key: ("value"),
-                                            value_type: Int,
-                                            control: Slider,
-                                            range: (0.0, 8.0),
-                                            default: Int(0),
-                                            value: 0.0,
-                                        ),
-                                    ],
-                                    send_mode: Continuous,
-                                ),
-                                (
-                                    key: ("strobe"),
-                                    name: "Strobe",
-                                    path: Relative("/strobe"),
-                                    fields: [
-                                        (
-                                            key: ("value"),
-                                            value_type: Bool,
-                                            control: Toggle,
-                                            default: Bool(false),
-                                            value: 0.0,
-                                        ),
-                                    ],
-                                    send_mode: Continuous,
-                                ),
-                                (
-                                    key: ("mode"),
-                                    name: "Mode",
-                                    path: Relative("/mode"),
-                                    fields: [
-                                        (
-                                            key: ("value"),
-                                            value_type: String,
-                                            control: Enum,
-                                            options: [
-                                                (
-                                                    label: "Off",
-                                                    value: String("Off"),
-                                                ),
-                                                (
-                                                    label: "Strobe",
-                                                    value: String("Strobe"),
-                                                ),
-                                                (
-                                                    label: "Chase",
-                                                    value: String("Chase"),
-                                                ),
-                                                (
-                                                    label: "Wash",
-                                                    value: String("Wash"),
-                                                ),
-                                            ],
-                                            default: String("Off"),
-                                            value: 0.0,
-                                        ),
-                                    ],
-                                    send_mode: Continuous,
-                                ),
-                                (
-                                    key: ("position"),
-                                    name: "Position",
-                                    path: Relative("/position"),
-                                    fields: [
-                                        (
-                                            key: ("x"),
-                                            name: "x",
-                                            value_type: Float,
-                                            control: Slider,
-                                            range: (0.0, 100.0),
-                                            default: Float(0.0),
-                                            value: 0.0,
-                                        ),
-                                        (
-                                            key: ("y"),
-                                            name: "y",
-                                            value_type: Float,
-                                            control: Slider,
-                                            range: (0.0, 100.0),
-                                            default: Float(0.0),
-                                            value: 0.0,
-                                        ),
-                                    ],
-                                    send_mode: Continuous,
-                                ),
-                                (
-                                    key: ("level"),
-                                    name: "Level",
-                                    path: Relative("/level"),
-                                    fields: [
-                                        (
-                                            key: ("value"),
-                                            value_type: Float,
-                                            control: Slider,
-                                            range: (0.0, 1.0),
-                                            default: Float(1.0),
-                                            value: 1.0,
-                                        ),
-                                    ],
-                                    send_mode: Continuous,
-                                ),
-                            ],
+                            definition: (1),
+                            values: {
+                                ("level"): {
+                                    ("value"): 1.0,
+                                },
+                                ("mode"): {
+                                    ("value"): 0.0,
+                                },
+                                ("opacity"): {
+                                    ("value"): 0.0,
+                                },
+                                ("position"): {
+                                    ("x"): 0.0,
+                                    ("y"): 0.0,
+                                },
+                                ("steps"): {
+                                    ("value"): 0.0,
+                                },
+                                ("strobe"): {
+                                    ("value"): 0.0,
+                                },
+                            },
                         )),
                     ),
                     (
@@ -180,18 +62,7 @@
                         name: "Lights",
                         expanded: true,
                         kind: Target((
-                            events: [
-                                (
-                                    key: ("kick"),
-                                    name: "Flash",
-                                    path: Relative("/kick"),
-                                ),
-                                (
-                                    key: ("blackout"),
-                                    name: "Blackout",
-                                    path: Relative("/blackout"),
-                                ),
-                            ],
+                            definition: (2),
                         )),
                     ),
                 ],
@@ -442,5 +313,160 @@
                 ),
             ),
         ),
+        definitions: [
+            (
+                id: (1),
+                name: "BopOS",
+                events: [
+                    (
+                        key: ("kick"),
+                        path: Relative("/kick"),
+                    ),
+                    (
+                        key: ("snare"),
+                        name: "Snare",
+                        path: Relative("/snare"),
+                    ),
+                    (
+                        key: ("hat"),
+                        name: "Hi-hat",
+                        path: Relative("/hat"),
+                    ),
+                ],
+                parameters: [
+                    (
+                        key: ("opacity"),
+                        name: "Opacity",
+                        path: Relative("/opacity"),
+                        fields: [
+                            (
+                                key: ("value"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("steps"),
+                        name: "Steps",
+                        path: Relative("/steps"),
+                        fields: [
+                            (
+                                key: ("value"),
+                                value_type: Int,
+                                control: Slider,
+                                range: (0.0, 8.0),
+                                default: Int(0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("strobe"),
+                        name: "Strobe",
+                        path: Relative("/strobe"),
+                        fields: [
+                            (
+                                key: ("value"),
+                                value_type: Bool,
+                                control: Toggle,
+                                default: Bool(false),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("mode"),
+                        name: "Mode",
+                        path: Relative("/mode"),
+                        fields: [
+                            (
+                                key: ("value"),
+                                value_type: String,
+                                control: Enum,
+                                options: [
+                                    (
+                                        label: "Off",
+                                        value: String("Off"),
+                                    ),
+                                    (
+                                        label: "Strobe",
+                                        value: String("Strobe"),
+                                    ),
+                                    (
+                                        label: "Chase",
+                                        value: String("Chase"),
+                                    ),
+                                    (
+                                        label: "Wash",
+                                        value: String("Wash"),
+                                    ),
+                                ],
+                                default: String("Off"),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("position"),
+                        name: "Position",
+                        path: Relative("/position"),
+                        fields: [
+                            (
+                                key: ("x"),
+                                name: "x",
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 100.0),
+                                default: Float(0.0),
+                            ),
+                            (
+                                key: ("y"),
+                                name: "y",
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 100.0),
+                                default: Float(0.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("level"),
+                        name: "Level",
+                        path: Relative("/level"),
+                        fields: [
+                            (
+                                key: ("value"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(1.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
+            ),
+            (
+                id: (2),
+                name: "Lights",
+                events: [
+                    (
+                        key: ("kick"),
+                        name: "Flash",
+                        path: Relative("/kick"),
+                    ),
+                    (
+                        key: ("blackout"),
+                        name: "Blackout",
+                        path: Relative("/blackout"),
+                    ),
+                ],
+            ),
+        ],
     ),
 )

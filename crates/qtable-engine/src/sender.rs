@@ -9,15 +9,38 @@ use rosc::{OscMessage, OscPacket, OscType};
 
 use crate::meter::MeterTap;
 pub use crate::model::resolve_address;
-use crate::model::{Event, OscArgument, Track, TrackId};
+use crate::model::{Event, MessageLane, OscArgument, Track, TrackId, TriggerEncoding};
 use crate::sent::{MessageKind, SentTap};
 use crate::source::Source;
 
 /// Build one immediate OSC message; timing belongs to the scheduler.
-pub fn event_packet(event: &Event, resolved_address: &str) -> OscPacket {
+///
+/// A hit without arguments goes out as its event's `trigger` says: nothing after the type tag
+/// comma (Bare), one `N` (Nil) or one `I` (Impulse). `N` and `I` are argument tags, not an empty
+/// list, so a receiver that wants one does not take the bare message. A hit that holds
+/// arguments has none of these: a signature such as `fI` is a different message, and
+/// validation keeps the two apart.
+pub fn event_packet(event: &Event, trigger: TriggerEncoding, resolved_address: &str) -> OscPacket {
+    let args = if event.arguments.is_empty() {
+        match trigger {
+            TriggerEncoding::Bare => Vec::new(),
+            TriggerEncoding::Nil => vec![OscType::Nil],
+            TriggerEncoding::Impulse => vec![OscType::Inf],
+        }
+    } else {
+        event.arguments.iter().map(osc_type).collect()
+    };
     OscPacket::Message(OscMessage {
         addr: resolved_address.to_owned(),
-        args: event.arguments.iter().map(osc_type).collect(),
+        args,
+    })
+}
+
+/// A clip-owned message takes all values from its lane; an empty lane sends a bare bang.
+pub(crate) fn message_packet(lane: &MessageLane, resolved_address: &str) -> OscPacket {
+    OscPacket::Message(OscMessage {
+        addr: resolved_address.to_owned(),
+        args: lane.arguments.iter().map(osc_type).collect(),
     })
 }
 

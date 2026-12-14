@@ -713,6 +713,8 @@ fn pulse_project(port: u16, seeds: &[u64], latency_ms: &[f64]) -> Project {
             id: SceneId(1),
             name: "Scene".into(),
             follow_actions: Default::default(),
+            tempo: None,
+            time_signature: None,
         }],
         ..Project::default()
     }
@@ -918,6 +920,7 @@ fn hung_generator(seed: u64, release: &AtomicBool) {
     clip.events = (0..4)
         .map(|i| {
             track.hit(
+                &mut project.definitions,
                 BeatTime(240 * i),
                 OscAddress::Absolute("/hit".into()),
                 vec![],
@@ -1517,7 +1520,19 @@ impl Bench {
     /// Play or Stop at `at`: the stream's gate, and the run clock the generator thread is sent.
     fn transport(&mut self, playing: bool, at: Instant) {
         self.playing = playing;
-        self.streams.gate(&self.project, playing, at);
+        self.streams.gate_stored(&self.project, playing, at);
+        if let (Some(hosted), Some((_, _, _, clock))) =
+            (&mut self.hosted, self.streams.live().next())
+        {
+            hosted.clock = clock;
+        }
+    }
+
+    /// Apply a project edit to Device On as an envelope makes it, at the beat `at`: the stream's
+    /// gate, and the run clock the generator thread is sent.
+    fn beat(&mut self, edit: fn(&mut Project), at: Instant) {
+        edit(&mut self.project);
+        self.streams.switch_stored(&self.project, at);
         if let (Some(hosted), Some((_, _, _, clock))) =
             (&mut self.hosted, self.streams.live().next())
         {
@@ -1550,7 +1565,7 @@ impl Bench {
     fn remove(&mut self, edit: fn(&mut Project), at: Instant) {
         edit(&mut self.project);
         self.streams.update(&self.project, at);
-        self.streams.gate(&self.project, self.playing, at);
+        self.streams.gate_stored(&self.project, self.playing, at);
         let mut gone = self.hosted.take().unwrap();
         for block in gone.take_former() {
             self.blocks.try_send(block).unwrap();
@@ -1739,6 +1754,52 @@ fn deleting_particles_while_muted_or_off_ends_every_point_once() {
                     );
                 }
             }
+        }
+    }
+}
+
+/// Deleting the device or its track while an envelope holds it off (decided 2026-12-11): what was
+/// stamped before the off beat still goes, the delayed tail included; then the removal, a
+/// command, lets nothing but Ends through, and every point the receiver was told of ends exactly
+/// once.
+#[test]
+fn deleting_particles_while_an_envelope_holds_them_off_ends_every_point_once() {
+    type Edit = fn(&mut Project);
+    let removals: [(&str, Edit); 2] = [("device", delete_device), ("track", delete_track)];
+    for delay_ms in [0.0, 200.0] {
+        for (removed, remove) in removals {
+            let case = format!("+{delay_ms} ms, {removed} deleted");
+            let t0 = Instant::now();
+            let mut bench = Bench::new(delay_ms, t0 + MS(60_000), t0);
+            bench.run(t0, t0 + MS(300));
+            let now = t0 + MS(300);
+            let at_beat = bench.sent.len();
+            bench.beat(device_off, now + MS(1));
+            bench.run(now + MS(1), now + MS(400));
+            let tail = bench.sent[at_beat..]
+                .iter()
+                .filter(|(key, _)| *key == "update")
+                .count();
+            if delay_ms > 0.0 {
+                assert!(tail > 0, "{case}: the delayed tail goes");
+            } else {
+                assert_eq!(tail, 0, "{case}: frozen at the beat");
+            }
+            let before = bench.sent.len();
+            bench.remove(remove, now + MS(401));
+            bench.run(now + MS(401), now + MS(900));
+            assert!(
+                bench.sent[before..].iter().all(|(key, _)| *key == "end"),
+                "{case}: nothing but Ends after the removal: {:?}",
+                &bench.sent[before..]
+            );
+            let (points, ends) = bench.points_and_ends();
+            assert_eq!(points.len(), 3, "{case}");
+            assert_eq!(
+                ends,
+                points.into_iter().collect::<Vec<_>>(),
+                "{case}: each End once"
+            );
         }
     }
 }

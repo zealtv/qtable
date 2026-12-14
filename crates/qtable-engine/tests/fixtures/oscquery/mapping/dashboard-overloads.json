@@ -1,0 +1,145 @@
+{
+  "context": {
+    "http_host": "receiver.local",
+    "http_port": 9000
+  },
+  "expected": {
+    "target": {
+      "path": "",
+      "description": "",
+      "parameters": [
+        {
+          "key": "p_x_f",
+          "name": "x",
+          "description": "Current level",
+          "path": "/p/x",
+          "address_kind": "Absolute",
+          "source_type": "f",
+          "origin": {
+            "full_path": "/p/x",
+            "form": "f"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "Float",
+              "control": "Slider",
+              "range": [
+                0,
+                1
+              ],
+              "options": [],
+              "default": {
+                "type": "Float",
+                "value": 0.20000000298023224
+              },
+              "value": 0.20000000298023224,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "observed"
+              }
+            }
+          ],
+          "send_mode": "Continuous"
+        }
+      ],
+      "events": [
+        {
+          "key": "p_x_fs",
+          "name": "x (fs)",
+          "description": "Go to level in fixed duration",
+          "path": "/p/x",
+          "address_kind": "Absolute",
+          "source_type": "fs",
+          "origin": {
+            "full_path": "/p/x",
+            "form": "fs"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "Float",
+              "control": "Slider",
+              "range": [
+                0,
+                1
+              ],
+              "options": [],
+              "default": {
+                "type": "Float",
+                "value": 0.0
+              },
+              "value": 0.0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "synthesized"
+              }
+            },
+            {
+              "key": "arg_2",
+              "name": "",
+              "description": "",
+              "value_type": "String",
+              "control": "Enum",
+              "range": null,
+              "options": [
+                {
+                  "label": "250ms",
+                  "value": {
+                    "type": "String",
+                    "value": "250ms"
+                  }
+                }
+              ],
+              "default": {
+                "type": "String",
+                "value": "250ms"
+              },
+              "value": 0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "synthesized"
+              }
+            }
+          ],
+          "trigger_encoding": "Bare"
+        }
+      ]
+    },
+    "skipped": [],
+    "notices": [
+      {
+        "path": "/p/x",
+        "code": "alternate_value_form_retained"
+      }
+    ],
+    "output": {
+      "name": "Dashboard",
+      "host": "receiver.local",
+      "port": 5552,
+      "mode": "Unicast",
+      "path": ""
+    }
+  }
+}

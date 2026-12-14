@@ -14,7 +14,9 @@ fn parsed_line_keeps_its_receipt_through_resolution_and_execution() {
     track.route = Route::single(TrackId(1001));
     let mut clip = Clip::new(ClipId(1), "Cue", BeatTime(960), LIVE_CLIP_PALETTE[0]).unwrap();
     clip.looping = false;
+    let mut definitions = Definitions::default();
     clip.events.push(track.hit(
+        &mut definitions,
         BeatTime::ZERO,
         OscAddress::Absolute("/receipt/cli".into()),
         vec![],
@@ -33,7 +35,10 @@ fn parsed_line_keeps_its_receipt_through_resolution_and_execution() {
             id: SceneId(7),
             name: "Cue".into(),
             follow_actions: Default::default(),
+            tempo: None,
+            time_signature: None,
         }],
+        definitions,
         ..Project::default()
     };
     let mut engine = Engine::with_grid_lead(project.clone(), Duration::ZERO).unwrap();
@@ -132,11 +137,15 @@ fn scene_names_and_indices_parse_and_resolve_in_project_order() {
             id: SceneId(90),
             name: "Big Chorus".into(),
             follow_actions: Default::default(),
+            tempo: None,
+            time_signature: None,
         },
         Scene {
             id: SceneId(12),
             name: "Outro".into(),
             follow_actions: Default::default(),
+            tempo: None,
+            time_signature: None,
         },
     ];
     assert_eq!(resolve_scene(&Selector::Index(2), &scenes), Ok(SceneId(12)));
@@ -286,10 +295,38 @@ fn command_line_forms() {
         args(&["play", "set.ron"]),
         Invocation::Play("set.ron".into())
     );
+    assert_eq!(
+        args(&["import", "set.ron", "http://h/", "--track", "1"]),
+        Invocation::Import(vec![
+            "set.ron".into(),
+            "http://h/".into(),
+            "--track".into(),
+            "1".into()
+        ])
+    );
     assert_eq!(args(&[]), Invocation::Usage);
     assert_eq!(args(&["play"]), Invocation::Usage);
     assert_eq!(args(&["play", "-x"]), Invocation::Usage);
     assert_eq!(args(&["play", "a.ron", "b.ron"]), Invocation::Usage);
     assert_eq!(args(&["--version", "extra"]), Invocation::Usage);
     assert_eq!(args(&["stop"]), Invocation::Usage);
+}
+
+#[test]
+fn signature_command_parses_the_supported_range_and_rejects_bad_input() {
+    assert_eq!(
+        parse_command("signature 7/8"),
+        Ok(ParsedCommand::Signature(TimeSignature::new(7, 8).unwrap()))
+    );
+    for input in [
+        "signature",
+        "signature 4",
+        "signature a/b",
+        "signature 100/4",
+        "signature 4/32",
+        "signature 0/4",
+        "signature 4/4 extra",
+    ] {
+        assert!(parse_command(input).is_err(), "{input}");
+    }
 }

@@ -65,6 +65,12 @@ pub(crate) fn handle(app: &mut App, message: Message) -> Option<Message> {
                 }
             }
         }
+        Message::HitPath(track, slot, hits, variable, text) => {
+            super::hit_path::submit(app, (track, slot), hits, variable, &text);
+        }
+        Message::TypedLane(track, slot, text) => {
+            super::message_field::submit(app, (track, slot), &text);
+        }
         other => return Some(other),
     }
     None

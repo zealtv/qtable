@@ -117,21 +117,33 @@ impl GlobalQuantisation {
         }
     }
 
+    /// The grid's length and phase under `meter`: its points are `phase + k × length`. Every
+    /// grid counts from the meter's origin, where a scene last changed the signature; with
+    /// none changed that is beat zero, so the phase is zero.
+    fn grid(value: QuantisationValue, meter: Meter) -> ModelResult<(u64, u64)> {
+        let length = value.duration(meter.signature)?.ticks();
+        Ok((length, meter.origin.ticks() % length))
+    }
+
     /// Follow-originated launches use the first boundary at or after `at`: a timer
     /// that lands exactly on the grid launches there, not one quantum later.
     pub fn boundary_at_or_after(
         self,
         at: BeatTime,
-        signature: TimeSignature,
+        meter: impl Into<Meter>,
     ) -> ModelResult<BeatTime> {
         match self {
             Self::None => Ok(at),
             Self::Value(value) => {
-                let length = value.duration(signature)?.ticks();
-                at.ticks()
-                    .checked_add(length.saturating_sub(1))
-                    .and_then(|n| n.checked_div(length))
+                let (length, phase) = Self::grid(value, meter.into())?;
+                if at.ticks() <= phase {
+                    return Ok(BeatTime(phase));
+                }
+                (at.ticks() - phase)
+                    .checked_add(length - 1)
+                    .map(|n| n / length)
                     .and_then(|n| n.checked_mul(length))
+                    .and_then(|n| n.checked_add(phase))
                     .map(BeatTime)
                     .ok_or_else(|| ModelError("quantisation boundary overflow".into()))
             }
@@ -140,15 +152,18 @@ impl GlobalQuantisation {
 
     /// Quantised requests use the strictly next boundary, even at an exact tick.
     /// None uses the current tick and is dispatched on the next planning pass.
-    pub fn next_boundary(self, now: BeatTime, signature: TimeSignature) -> ModelResult<BeatTime> {
+    pub fn next_boundary(self, now: BeatTime, meter: impl Into<Meter>) -> ModelResult<BeatTime> {
         match self {
             Self::None => Ok(now),
             Self::Value(value) => {
-                let length = value.duration(signature)?.ticks();
-                now.ticks()
-                    .checked_div(length)
-                    .and_then(|n| n.checked_add(1))
+                let (length, phase) = Self::grid(value, meter.into())?;
+                if now.ticks() < phase {
+                    return Ok(BeatTime(phase));
+                }
+                ((now.ticks() - phase) / length)
+                    .checked_add(1)
                     .and_then(|n| n.checked_mul(length))
+                    .and_then(|n| n.checked_add(phase))
                     .map(BeatTime)
                     .ok_or_else(|| ModelError("quantisation boundary overflow".into()))
             }

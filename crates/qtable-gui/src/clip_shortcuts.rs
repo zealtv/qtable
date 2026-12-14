@@ -1,6 +1,7 @@
 //! The grid shortcuts (2026-10-11): clipboard, rename and structure keys belong to the grid.
 //! ⌘R renames whatever is selected there, not only a clip. ⌘T, ⌘I, ⇧⌘M, ⌘G, ⇧⌘G and ⌘E
-//! follow Live's Create menu and replace the Detail View's old button row.
+//! follow Live's Create menu and replace the Detail View's old button row. `/` on a selected
+//! empty slot opens the cell's field to type a message (design of 2026-12-13).
 use crate::messages::{EditMessage, OutputMessage};
 use crate::{app::App, clip_actions, focus::Focus, messages::Message};
 use iced::Task;
@@ -20,6 +21,8 @@ pub(crate) enum Shortcut {
     GroupTracks,
     Ungroup,
     ToggleStop,
+    /// `/`: type a message into the selected empty slot.
+    TypeMessage,
 }
 
 pub(crate) fn key(
@@ -50,6 +53,22 @@ pub(crate) fn key(
         (Key::Named(Named::Delete | Named::Backspace), Modifiers::NONE) => Some(Shortcut::Delete),
         _ => None,
     }
+}
+
+/// `/` as typed, whatever key makes it on the layout (Shift-7 on a German one), so it is read
+/// from the Shift-applied key. Unclaimed by a field or a Key Map mapping (the window's key gate
+/// takes a mapped `/` first), and never with ⌘, ⌥ or ⌃, which stay shortcuts.
+pub(crate) fn typed(
+    modified_key: &Key,
+    modifiers: Modifiers,
+    repeat: bool,
+    ignored: bool,
+) -> Option<Shortcut> {
+    (ignored
+        && !repeat
+        && !crate::map_mode::keys::reserved(modifiers)
+        && matches!(modified_key.as_ref(), Key::Character("/")))
+    .then_some(Shortcut::TypeMessage)
 }
 
 pub(crate) fn update(app: &mut App, shortcut: Shortcut) -> Task<Message> {
@@ -107,6 +126,7 @@ pub(crate) fn update(app: &mut App, shortcut: Shortcut) -> Task<Message> {
             };
         }
         Shortcut::Rename => return crate::header_actions::begin_rename_selected(app),
+        Shortcut::TypeMessage => return clip_actions::begin_message(app),
     }
     crate::inspector::event_editor::reconcile(app);
     Task::none()

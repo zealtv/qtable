@@ -162,6 +162,8 @@ mod tests {
                 id: SceneId(1),
                 name: "S".into(),
                 follow_actions: Default::default(),
+                tempo: None,
+                time_signature: None,
             }],
             ..Project::default()
         };

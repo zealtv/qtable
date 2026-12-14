@@ -1,5 +1,98 @@
 //! Distinct event, copy-ghost and insert-marker painting.
 use super::*;
+
+/// The room between a hit's marker and its pinned-value label, and after the label.
+const PIN_GAP: f32 = 3.0;
+
+/// One hit as the pinned-value labels see it: its lane row, its marker's x, and the values it
+/// pins as text (None when it follows the Target, and so carries no label).
+pub(super) struct Pinned {
+    pub(super) row: usize,
+    pub(super) x: f32,
+    pub(super) text: Option<String>,
+}
+
+/// Where pinned hits' labels go: right of each marker that pins a value, wherever the room
+/// before the next hit on its lane (or before `right`, the lanes' right edge) fits the text.
+/// A label that doesn't fit is left out rather than overlapping its neighbour. Each item is
+/// the label's left edge and text, by the hit's place in `hits`. One sort finds every hit's
+/// neighbour, and only a label with room for its first character is measured, so a clip of
+/// thousands of hits stays cheap to paint.
+pub(super) fn pin_labels(
+    hits: &[Pinned],
+    right: f32,
+    width: impl Fn(&str) -> f32,
+) -> Vec<(usize, f32, String)> {
+    let mut order: Vec<usize> = (0..hits.len()).collect();
+    order.sort_by(|&a, &b| {
+        (hits[a].row, hits[a].x)
+            .partial_cmp(&(hits[b].row, hits[b].x))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let mut labels = Vec::new();
+    for (at, &index) in order.iter().enumerate() {
+        let hit = &hits[index];
+        let Some(text) = &hit.text else {
+            continue;
+        };
+        // The next hit to the right on the same lane; hits at the same x don't crowd it.
+        let next = order[at + 1..]
+            .iter()
+            .map(|&other| &hits[other])
+            .take_while(|other| other.row == hit.row)
+            .find(|other| other.x > hit.x)
+            .map_or(right, |other| (other.x - MARKER_HALF).min(right));
+        let left = hit.x + MARKER_HALF + PIN_GAP;
+        if next - left < MIN_LABEL {
+            continue;
+        }
+        if left + width(text) + PIN_GAP <= next {
+            labels.push((index, left, text.clone()));
+        }
+    }
+    labels.sort_by_key(|(index, ..)| *index);
+    labels
+}
+
+/// Narrower than any one character with its trailing gap: no label fits, so none is measured.
+const MIN_LABEL: f32 = 4.0 + PIN_GAP;
+
+/// Each hit's label in `clip` on `track`: the values it pins for the variables its path places,
+/// in the order the Path group lists its fields (the Target's declaration order). A hit that follows
+/// the Target, or pins only variables its path no longer places, has none.
+pub(crate) fn pin_texts(
+    project: &qtable_engine::model::Project,
+    track: qtable_engine::model::TrackId,
+    clip: &Clip,
+) -> std::rc::Rc<[Option<String>]> {
+    clip.events
+        .iter()
+        .map(|event| pinned_text(project, track, event))
+        .collect()
+}
+
+/// One hit's label (see `pin_texts`).
+pub(super) fn pinned_text(
+    project: &qtable_engine::model::Project,
+    track: qtable_engine::model::TrackId,
+    event: &qtable_engine::model::Event,
+) -> Option<String> {
+    if event.variables.is_empty() {
+        return None;
+    }
+    let (_, variables) = crate::inspector::hit_path::hit_variables(project, track, event)?;
+    let texts: Vec<_> = variables
+        .into_iter()
+        .filter_map(|variable| {
+            event
+                .variables
+                .get(&variable.key)
+                .filter(|value| variable.values.contains(value))
+                .map(|value| value.text().into_owned())
+        })
+        .collect();
+    (!texts.is_empty()).then(|| texts.join(" "))
+}
 pub(super) fn hit(
     frame: &mut Frame,
     layout: &Layout,

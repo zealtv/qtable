@@ -22,6 +22,8 @@ fn mapped_launches_and_empty_stops_select_the_slot_and_scene_for_midi_and_keys()
         id: SceneId(20),
         name: "Stop".into(),
         follow_actions: Default::default(),
+        tempo: None,
+        time_signature: None,
     });
     project.tracks[0].slots.push(Default::default());
     let slot_ref = |scene| ControlRef::ClipSlot {
@@ -119,6 +121,8 @@ fn mapped_group_slots_select_the_group_cell_and_scene() {
         id: SceneId(20),
         name: "Stop".into(),
         follow_actions: Default::default(),
+        tempo: None,
+        time_signature: None,
     });
     project.tracks[0].slots.push(Default::default());
     project.insert_group(Track::new_group(TrackId(3), "Group", 2), &[TrackId(1)]);

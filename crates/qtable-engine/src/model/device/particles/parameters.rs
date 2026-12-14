@@ -406,7 +406,7 @@ impl ParticlesDevice {
                 value: self.values.get(parameter),
                 value_type: parameter.value_type(),
                 control: parameter.control(),
-                options: parameter.options(),
+                options: Cow::Borrowed(parameter.options()),
                 threshold: 0.0,
                 axis: parameter.axis(),
             }],

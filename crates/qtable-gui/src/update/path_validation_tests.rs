@@ -31,9 +31,13 @@ fn app() -> App {
         }
         let device = qtable_engine::model::DeviceId(1000 + t.id.0);
         let play = OscAddress::Relative("/play".into());
-        let play = t.hit(qtable_engine::model::BeatTime::ZERO, play, vec![], || {
-            device
-        });
+        let play = t.hit(
+            &mut p.definitions,
+            qtable_engine::model::BeatTime::ZERO,
+            play,
+            vec![],
+            || device,
+        );
         for clip in t.slots.iter_mut().filter_map(|s| s.clip.as_mut()) {
             clip.lanes.clear();
             clip.events[0] = qtable_engine::model::Event {

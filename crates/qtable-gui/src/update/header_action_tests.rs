@@ -189,3 +189,108 @@ fn clicking_a_group_header_selects_its_explicit_id_without_recolouring() {
         Some(grid::RenameTarget::Header(group))
     );
 }
+
+fn track_colours(app: &App) -> Vec<qtable_engine::model::Colour> {
+    app.project().tracks.iter().map(|t| t.colour).collect()
+}
+
+/// ⌘-click adds a header to the selection, as the grid does.
+fn add_header(app: &mut App, track: TrackId) {
+    app.selection.command_down = true;
+    let _ = update(
+        app,
+        Message::Grid(grid::Action::PressHeader(Box::new(
+            grid::Action::SelectTrack(track, false),
+        ))),
+    );
+    app.selection.command_down = false;
+}
+
+#[test]
+fn a_colour_pick_on_a_selected_header_recolours_every_selected_track_in_one_undo_step() {
+    let mut app = app_with_group();
+    let [a, b, c] = [0, 1, 2].map(|i| app.project().tracks[i].id);
+    let before = track_colours(&app);
+    let colour = LIVE_CLIP_PALETTE[20];
+    let _ = update(&mut app, Message::Grid(grid::Action::SelectTrack(a, false)));
+    add_header(&mut app, c);
+    assert_eq!(app.selection.tracks, vec![a, c]);
+    open(&mut app, c);
+    assert_eq!(
+        app.selection.tracks,
+        vec![a, c],
+        "the menu keeps the selection"
+    );
+    send(&mut app, EditMessage::RecolourHeader(c, colour));
+    let after = track_colours(&app);
+    assert_eq!([after[0], after[1], after[2]], [colour, before[1], colour]);
+    assert_eq!(app.engine.undo_label(), Some("Recolour Tracks"));
+    app.engine.execute(Command::Undo).unwrap();
+    assert_eq!(track_colours(&app), before);
+    let _ = b;
+}
+
+#[test]
+fn a_colour_pick_on_an_unselected_header_recolours_only_that_track() {
+    let mut app = app_with_group();
+    let [a, b, c] = [0, 1, 2].map(|i| app.project().tracks[i].id);
+    let before = track_colours(&app);
+    let colour = LIVE_CLIP_PALETTE[21];
+    let _ = update(&mut app, Message::Grid(grid::Action::SelectTrack(a, false)));
+    add_header(&mut app, b);
+    open(&mut app, c);
+    assert_eq!(
+        app.selection.tracks,
+        vec![c],
+        "a right-click elsewhere collapses"
+    );
+    send(&mut app, EditMessage::RecolourHeader(c, colour));
+    let after = track_colours(&app);
+    assert_eq!(
+        [after[0], after[1], after[2]],
+        [before[0], before[1], colour]
+    );
+}
+
+#[test]
+fn a_selected_track_that_cannot_be_recoloured_is_skipped() {
+    let mut app = app_with_group();
+    let [a, b] = [0, 1].map(|i| app.project().tracks[i].id);
+    let main = app.project().main.id;
+    let before = track_colours(&app);
+    let main_before = app.project().main.colour;
+    let colour = LIVE_CLIP_PALETTE[22];
+    app.selection.tracks = vec![a, main, b];
+    send(&mut app, EditMessage::RecolourHeader(a, colour));
+    let after = track_colours(&app);
+    assert_eq!([after[0], after[1], after[2]], [colour, colour, before[2]]);
+    assert_eq!(app.project().main.colour, main_before);
+    // And a pick on Main itself does nothing.
+    app.selection.tracks = vec![main];
+    send(&mut app, EditMessage::RecolourHeader(main, colour));
+    assert_eq!(app.project().main.colour, main_before);
+}
+
+#[test]
+fn a_group_pick_leaves_its_members_alone() {
+    let mut app = app_with_group();
+    let group = app.project().group_tracks().next().unwrap().id;
+    let colours = |app: &App| -> Vec<_> {
+        app.project()
+            .tracks
+            .iter()
+            .map(|t| (t.id, t.colour))
+            .collect()
+    };
+    let before = colours(&app);
+    let colour = LIVE_CLIP_PALETTE[23];
+    open(&mut app, group);
+    send(&mut app, EditMessage::RecolourHeader(group, colour));
+    let after = colours(&app);
+    assert_eq!(app.project().track(group).unwrap().colour, colour);
+    for ((id, was), (_, now)) in before.iter().zip(&after) {
+        if *id != group {
+            assert_eq!(was, now, "track {id:?} kept its colour");
+        }
+    }
+}

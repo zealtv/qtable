@@ -11,7 +11,13 @@ fn rig(latencies: [f64; 2], looping: bool) -> (Instant, InternalClock, Planner) 
     let mut clip = track.slots[0].clip.take().unwrap();
     for event in &mut clip.events {
         let path = OscAddress::Relative(format!("/{}", event.position.0));
-        *event = track.hit(event.position, path, vec![], || DeviceId(1));
+        *event = track.hit(
+            &mut project.definitions,
+            event.position,
+            path,
+            vec![],
+            || DeviceId(1),
+        );
     }
     track.slots[0].clip = Some(clip);
     project.outputs[0] = project.outputs[0].clone().with_path("/slow");
@@ -34,6 +40,7 @@ fn sends(events: &[DueEvent]) -> Vec<(TrackId, Instant, String)> {
             PlannedAction::Send {
                 output,
                 packet: Some(OscPacket::Message(message)),
+                ..
             } => Some((*output, e.at, message.addr.clone())),
             _ => None,
         })

@@ -48,6 +48,28 @@ pub(super) fn fit(text: &str, width: f32) -> String {
     control::measure::fit(text, width, control::measure::Face::canvas(TEXT_SIZE))
 }
 
+/// A scene's tempo and signature as its launch cell shows them, after Live's scene column:
+/// "90 7/8", "128.5", "5/4"; None when it sets neither.
+pub(super) fn scene_meter(scene: &qtable_engine::model::Scene) -> Option<String> {
+    let tempo = scene.tempo.map(|t| {
+        let text = format!("{:.2}", t.bpm());
+        text.trim_end_matches('0').trim_end_matches('.').to_owned()
+    });
+    let signature = scene
+        .time_signature
+        .map(|s| format!("{}/{}", s.numerator(), s.denominator()));
+    match (tempo, signature) {
+        (None, None) => None,
+        (tempo, signature) => Some(
+            [tempo, signature]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" "),
+        ),
+    }
+}
+
 /// Live shows only the number for a scene unless it has been given a name of its own.
 pub(super) fn scene_is_named(name: &str) -> bool {
     let default = name
@@ -115,6 +137,72 @@ pub(super) fn scene_icon(m: &Master<'_>, id: qtable_engine::model::SceneId) -> C
     }
 }
 
+/// A scene cell's fill, which the cell's text layer paints and its follow bar's ink is taken
+/// from.
+pub(super) fn scene_fill(m: &Master<'_>, row: usize, id: qtable_engine::model::SceneId) -> Color {
+    if m.selected_scenes.contains(&id) {
+        LIVE_DARK.selection_background
+    } else if m
+        .cell
+        .is_some_and(|c| c.owner == crate::selection::ColumnOwner::Track(m.main.id) && c.row == row)
+    {
+        if m.cell.is_some_and(|c| c.active) {
+            LIVE_DARK.selection_background
+        } else {
+            SELECTION_INACTIVE
+        }
+    } else {
+        SLOT_BODY
+    }
+}
+
+/// The bar along a playing slot's or a scene's bottom edge: `PROGRESS_H` high, growing from
+/// the left to `progress` of the cell's width.
+pub(super) fn progress_rect(cell: Rectangle, progress: f32) -> Rectangle {
+    Rectangle::new(
+        Point::new(cell.x, cell.y + cell.height - PROGRESS_H),
+        Size::new(cell.width * progress.clamp(0.0, 1.0), PROGRESS_H),
+    )
+}
+
+pub(super) fn progress_bar(frame: &mut Frame, cell: Rectangle, progress: f32, ink: Color) {
+    rect(frame, progress_rect(cell, progress), ink);
+}
+
+/// The pending scene follow action's bar in the Main column: its row, its width in whole px
+/// (the overlay's key, so the overlay redraws once a pixel), and its ink.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct SceneBar {
+    pub row: usize,
+    pub width: u32,
+    pub ink: Color,
+}
+
+impl SceneBar {
+    pub(super) fn of(m: &Master<'_>) -> Option<Self> {
+        let (scene, progress) = m.scene_follow.filter(|_| !m.status_row)?;
+        let row = m.scenes.iter().position(|s| s.id == scene)?;
+        let width = ((MASTER_W - GAP) * progress.clamp(0.0, 1.0)).floor() as u32;
+        Some(Self {
+            row,
+            width,
+            ink: ink(scene_fill(m, row, scene)),
+        })
+    }
+
+    pub(super) fn cell(&self, m: &Master<'_>) -> Rectangle {
+        Rectangle::new(
+            Point::new(0.0, m.header_h + self.row as f32 * (CELL_H + GAP)),
+            Size::new(MASTER_W - GAP, CELL_H),
+        )
+    }
+
+    pub(super) fn draw(&self, m: &Master<'_>, frame: &mut Frame) {
+        let cell = self.cell(m);
+        progress_bar(frame, cell, self.width as f32 / cell.width, self.ink);
+    }
+}
+
 pub(super) fn master(m: &Master<'_>, frame: &mut Frame, names: &cache::Names) {
     let w = MASTER_W - GAP;
     rect(
@@ -139,26 +227,12 @@ pub(super) fn master(m: &Master<'_>, frame: &mut Frame, names: &cache::Names) {
         let name = &scene.name;
         let y = m.header_h + si as f32 * (CELL_H + GAP);
         let area = Rectangle::new(Point::new(0.0, y), Size::new(w, CELL_H));
-        rect(
-            frame,
-            area,
-            if m.selected_scenes.contains(&id) {
-                LIVE_DARK.selection_background
-            } else if m.cell.is_some_and(|c| {
-                c.owner == crate::selection::ColumnOwner::Track(m.main.id) && c.row == si
-            }) {
-                if m.cell.is_some_and(|c| c.active) {
-                    LIVE_DARK.selection_background
-                } else {
-                    SELECTION_INACTIVE
-                }
-            } else {
-                SLOT_BODY
-            },
-        );
+        rect(frame, area, scene_fill(m, si, id));
         let launch = Rectangle::new(Point::new(0.0, y), Size::new(CELL_H, CELL_H));
         if m.queued_follow_scene == Some(id) {
-            // Inferred from clip behaviour, Live check pending (2026-10-11).
+            // As observed in Live 12.1 on 2026-12-11, the destination's launch triangle
+            // alternated green and dark while its follow action was pending. When the pulse
+            // starts was not observed; qtable pulses from launch.
             rect(frame, launch, LAUNCH_ACTIVE);
         }
         triangle(frame, launch, scene_icon(m, id));
@@ -168,10 +242,29 @@ pub(super) fn master(m: &Master<'_>, frame: &mut Frame, names: &cache::Names) {
             INK
         };
         let centre = y + CELL_H / 2.0;
-        if scene_is_named(name) {
+        // The scene's tempo and signature sit right, before its number, in a quieter ink; the
+        // name takes what room is left.
+        let room = w - CELL_H - SCENE_NAME_INSET - SCENE_NUMBER_ROOM;
+        let meter = scene_meter(scene).map(|meter| names.fit(&meter, room));
+        let meter_w = meter.as_deref().map_or(0.0, |meter| {
+            control::measure::width(meter, control::measure::Face::canvas(TEXT_SIZE))
+                + SCENE_NAME_INSET * 2.0
+        });
+        if let Some(meter) = meter {
             label(
                 frame,
-                names.fit(name, w - CELL_H - SCENE_NUMBER_ROOM),
+                meter,
+                w - SCENE_NUMBER_ROOM,
+                centre,
+                if text_ink == INK { DISABLED } else { text_ink },
+                true,
+            );
+        }
+        let name_room = room + SCENE_NAME_INSET - meter_w;
+        if scene_is_named(name) && name_room >= TEXT_SIZE {
+            label(
+                frame,
+                names.fit(name, name_room),
                 CELL_H + SCENE_NAME_INSET,
                 centre,
                 text_ink,
@@ -323,7 +416,7 @@ fn clip_slot(frame: &mut Frame, cell: &Cell<'_>, at: Point, width: f32, names: &
         );
         label(
             frame,
-            names.fit(&clip.name, width - CELL_H - 2.0 * CLIP_NAME_INSET),
+            names.fit(&clip.label(), width - CELL_H - 2.0 * CLIP_NAME_INSET),
             at.x + CELL_H + CLIP_NAME_INSET,
             at.y + CELL_H / 2.0,
             ink(base),
@@ -363,14 +456,7 @@ fn clip_overlay(
             CellStatus::Playing(progress) => {
                 rect(frame, launch, LAUNCH_ACTIVE);
                 triangle(frame, launch, pulse.unwrap_or(GREEN));
-                rect(
-                    frame,
-                    Rectangle::new(
-                        Point::new(at.x, at.y + CELL_H - PROGRESS_H),
-                        Size::new(width * progress, PROGRESS_H),
-                    ),
-                    LIVE_DARK.clip_text_light,
-                );
+                progress_bar(frame, area, progress, LIVE_DARK.clip_text_light);
             }
             CellStatus::Stopped => {
                 if let Some(icon) = pulse {

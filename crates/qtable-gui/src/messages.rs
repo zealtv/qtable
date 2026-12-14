@@ -12,6 +12,7 @@ pub(crate) enum Message {
     Tick,
     Remote(crate::remote::Action),
     Settings(crate::settings_pane::Action),
+    Receivers(crate::browser::receivers::Action),
     CheckFieldFocus,
     /// A pointer button went down or a finger touched. Heard only by the undo gesture
     /// bookkeeping, which skips key-release boundaries while the pointer is down.
@@ -63,6 +64,8 @@ pub(crate) enum Message {
     Play,
     Stop,
     GlobalQuantisation(qtable_engine::model::GlobalQuantisation),
+    SignatureChanged(crate::drafts::DraftKey, String),
+    SignatureSubmitted(crate::drafts::DraftKey),
     TempoChanged(String),
     TempoSubmitted,
     ModifiersChanged(iced::keyboard::Modifiers),

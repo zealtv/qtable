@@ -33,7 +33,7 @@ use crate::generator::{
     Block, Fault, Faults, Generator, MAX_MESSAGES, MAX_PERIOD, Message, PointsView, Random,
     RunClock, RunTime, StreamId, Tick, Window, clamp_period, value_slots,
 };
-use crate::model::{DeviceKind, DeviceRef, FieldRef, ParameterRef, StreamClass};
+use crate::model::{DeviceKind, DeviceRef, FieldRef, KindParameters, ParameterRef, StreamClass};
 use crate::points::Views;
 use crate::scheduler::values::{Recall, Values};
 
@@ -153,8 +153,11 @@ fn fields(id: StreamId, kind: &DeviceKind) -> Vec<FieldRef> {
 
 /// Each value slot's stored value, in `value_slots` order.
 fn stored(kind: &DeviceKind) -> Vec<f64> {
-    kind.parameters()
-        .parameters()
+    // A generating kind keeps its own parameters; a Target generates nothing.
+    let KindParameters::Own(host) = kind.parameters() else {
+        return Vec::new();
+    };
+    host.parameters()
         .into_iter()
         .flat_map(|parameter| parameter.fields.into_iter().map(|field| field.value))
         .collect()

@@ -16,6 +16,37 @@ pub(crate) mod particles_face;
 pub(crate) mod target_face;
 pub(crate) const SCROLL: &str = "device-chain";
 
+/// A device's Device On argument on `track`, which every kind answers in the parameter seam
+/// (generators included, decided 2026-12-11): what a clip envelope, a mapping and the device's
+/// switch set.
+pub(crate) fn device_on_field(
+    track: qtable_engine::model::TrackId,
+    device: &qtable_engine::model::Device,
+) -> qtable_engine::model::FieldRef {
+    use qtable_engine::model::{
+        DEVICE_ON, DEVICE_ON_FIELD, DeviceRef, FieldKey, FieldRef, ParameterKey, ParameterRef,
+    };
+    FieldRef {
+        parameter: ParameterRef {
+            track,
+            device: DeviceRef::Chain(device.id),
+            key: ParameterKey(DEVICE_ON.into()),
+        },
+        field: FieldKey(DEVICE_ON_FIELD.into()),
+    }
+}
+
+/// Whether `device` shows as on: its Device On as playback has it while an envelope or a hand
+/// drives it (`parameter_gesture::shown_value`, as any automated control shows its value), else
+/// its stored switch. The switch, the face's inactive look and a Monitor's reads follow it.
+pub(crate) fn shown_on(app: &App, device: &qtable_engine::model::Device) -> bool {
+    app.project()
+        .device(device.id)
+        .map(|(track, _)| device_on_field(track.id, device))
+        .and_then(|field| crate::parameter_gesture::shown_value(app, &field))
+        .map_or(device.active, |value| value >= 0.5)
+}
+
 pub(crate) fn view<'a>(app: &'a App, track: &'a Track, location: View) -> Element<'a, Message> {
     let chain: Element<'a, Message> = if track.devices.is_empty() {
         row![crate::browser::chain(
@@ -48,7 +79,13 @@ pub(crate) fn view<'a>(app: &'a App, track: &'a Track, location: View) -> Elemen
             row![crate::browser::chain(
                 app,
                 track,
-                host::region(devices, track, &app.device_chain, app.cursor),
+                host::region(
+                    devices,
+                    track,
+                    &app.project().definitions,
+                    &app.device_chain,
+                    app.cursor
+                ),
             )]
             .spacing(detail::CHAIN_GAP)
             .height(Length::Fill),
@@ -64,9 +101,17 @@ pub(crate) fn view<'a>(app: &'a App, track: &'a Track, location: View) -> Elemen
             .filter(|drag| drag.moved)
             .map(|_| app.cursor)
             .or_else(|| {
+                // An entry dragged along a wide face scrolls the chain too.
+                app.device_chain
+                    .entry_drag
+                    .as_ref()
+                    .filter(|drag| drag.moved)
+                    .map(|_| app.cursor)
+            })
+            .or_else(|| {
                 app.device_drag
                     .as_ref()
-                    .filter(|drag| drag.moved && !drag.refused)
+                    .filter(|drag| drag.scrolls())
                     .map(|drag| drag.cursor)
             });
         crate::control::drag_scroll::horizontal(
@@ -112,9 +157,14 @@ pub(crate) struct State {
     pub drag: Option<Drag>,
     /// Each Target's selected entry (`target_face`).
     pub entry: HashMap<DeviceId, EntryKey>,
+    /// Each Target's selected path variable, the editor's third kind of selection: a Target
+    /// holds either this or an entry selection, never both (`target_face`).
+    pub variable: HashMap<DeviceId, qtable_engine::model::VariableKey>,
     /// Each Target's field tab, within its selected entry (`target_face::edited_field`).
     pub field: HashMap<DeviceId, qtable_engine::model::FieldKey>,
     pub face: target_face::collapsed::State,
+    /// An entry dragged by its title strip on an expanded Target's face.
+    pub entry_drag: Option<target_face::reorder::Drag>,
     pub particles: particles_face::State,
 }
 
@@ -145,17 +195,25 @@ pub(crate) enum Action {
 }
 
 /// A device's width in the chain, in logical px: what the status bar's thumbnail scales.
-pub(crate) fn device_width(device: &qtable_engine::model::Device) -> f32 {
-    face::width(device)
+pub(crate) fn device_width(
+    device: &qtable_engine::model::Device,
+    definitions: &qtable_engine::model::Definitions,
+) -> f32 {
+    face::width(device, definitions)
 }
 
 /// The columns of cells a Target's or Particles device's face lays out (none for any other kind or
 /// an empty face).
-pub(crate) fn device_columns(device: &qtable_engine::model::Device) -> usize {
+pub(crate) fn device_columns(
+    device: &qtable_engine::model::Device,
+    definitions: &qtable_engine::model::Definitions,
+) -> usize {
     if device.particles().is_some() {
         return particles_face::column_count();
     }
-    device.target().map_or(0, target_face::column_count)
+    device
+        .target_view(definitions)
+        .map_or(0, target_face::column_count)
 }
 
 pub(crate) fn shown(app: &App) -> bool {
@@ -220,6 +278,7 @@ pub(crate) fn reconcile(app: &mut App) {
     particles_face::reconcile(app);
     if !shown(app) || !app.chrome.detail_open {
         app.device_chain.drag = None;
+        app.device_chain.entry_drag = None;
     }
     if app
         .device_chain
@@ -266,6 +325,7 @@ pub(crate) fn drag_cursor(app: &mut App, cursor: Point) {
     if let Some(drag) = &mut app.device_chain.drag {
         drag.moved |= cursor.distance(drag.origin) >= 4.0;
     }
+    target_face::reorder::cursor(app, cursor);
 }
 
 pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
@@ -324,14 +384,20 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
         }
         Action::Toggle(id) => {
             app.focus = Focus::Detail;
-            if let Some((_, device)) = app.project().device(id) {
+            if let Some((track, device)) = app.project().device(id) {
+                // Device On is every device's parameter: the switch sets it as any control sets
+                // its argument, so while an envelope drives it the click overrides the envelope
+                // (Live's rule), and it flips what the switch shows.
+                let field = device_on_field(track.id, device);
+                let on = shown_on(app, device);
                 crate::edit_actions::run_edit(
                     app,
-                    Command::Edit(ProjectEdit::SetDevicesActive {
-                        devices: vec![id],
-                        active: !device.active,
+                    Command::Edit(ProjectEdit::SetParameter {
+                        target: field.parameter.clone(),
+                        values: vec![(field.field.clone(), if on { 0.0 } else { 1.0 })],
                     }),
                 );
+                crate::parameter_gesture::submitted(app, &field);
             }
         }
         Action::Shortcut(key) => {
@@ -360,14 +426,17 @@ pub(crate) fn shortcut(app: &mut App, key: Shortcut) -> Task<Message> {
     match key {
         Shortcut::Copy if !devices.is_empty() => {
             if let Some(track) = shown_track(app).and_then(|id| app.project().track(id)) {
-                app.clip_actions.clipboard = Some(GridClipboard::Devices(
-                    track
-                        .devices
-                        .iter()
-                        .filter(|d| devices.contains(&d.id))
-                        .cloned()
-                        .collect(),
-                ));
+                let copied: Vec<_> = track
+                    .devices
+                    .iter()
+                    .filter(|d| devices.contains(&d.id))
+                    .cloned()
+                    .collect();
+                let definitions = app.project().definitions.used_by(&copied);
+                app.clip_actions.clipboard = Some(GridClipboard::Devices {
+                    devices: copied,
+                    definitions,
+                });
             }
         }
         Shortcut::Paste => paste(app, true),
@@ -456,12 +525,18 @@ fn grid_target(app: &App) -> Option<TrackId> {
 }
 
 pub(crate) fn can_paste_grid(app: &App) -> bool {
-    matches!(app.clip_actions.clipboard, Some(GridClipboard::Devices(_)))
-        && grid_target(app).is_some()
+    matches!(
+        app.clip_actions.clipboard,
+        Some(GridClipboard::Devices { .. })
+    ) && grid_target(app).is_some()
 }
 
 pub(crate) fn paste(app: &mut App, detail: bool) {
-    let Some(GridClipboard::Devices(devices)) = app.clip_actions.clipboard.clone() else {
+    let Some(GridClipboard::Devices {
+        devices,
+        definitions,
+    }) = app.clip_actions.clipboard.clone()
+    else {
         return;
     };
     let track = if detail {
@@ -489,13 +564,14 @@ pub(crate) fn paste(app: &mut App, detail: bool) {
         app,
         ProjectEdit::PasteDevices {
             track,
+            definitions,
             devices,
             before,
         },
     );
 }
 
-fn copies(app: &mut App, edit: ProjectEdit) {
+pub(super) fn copies(app: &mut App, edit: ProjectEdit) {
     let track = match &edit {
         ProjectEdit::PasteDevices { track, .. } => Some(*track),
         _ => shown_track(app),
@@ -544,9 +620,10 @@ fn remove(app: &mut App, devices: Vec<DeviceId>) {
     }
 }
 
-pub(crate) fn menu_entries(app: &App) -> Vec<crate::context_menu::Entry> {
+pub(crate) fn menu_entries(app: &App, device: DeviceId) -> Vec<crate::context_menu::Entry> {
+    use crate::context_menu::Entry;
     use crate::info::Id;
-    [
+    let mut entries: Vec<Entry> = [
         ("Rename", "⌘R", Shortcut::Rename, Id::DeviceName),
         ("Copy", "⌘C", Shortcut::Copy, Id::CopyDevice),
         ("Paste", "⌘V", Shortcut::Paste, Id::PasteDevice),
@@ -561,10 +638,19 @@ pub(crate) fn menu_entries(app: &App) -> Vec<crate::context_menu::Entry> {
             Message::Device(Action::Shortcut(action)),
             info,
             action != Shortcut::Paste
-                || matches!(app.clip_actions.clipboard, Some(GridClipboard::Devices(_))),
+                || matches!(
+                    app.clip_actions.clipboard,
+                    Some(GridClipboard::Devices { .. })
+                ),
         )
     })
-    .collect()
+    .collect();
+    // A Target's own rows: the definition commands, after the rest.
+    if let Some(definition) = target_face::shared::menu_entries(app, device) {
+        entries.push(Entry::Separator);
+        entries.extend(definition);
+    }
+    entries
 }
 
 /// Go to Device: selects the Target device that defines `reference` and reveals that
@@ -587,7 +673,7 @@ fn select_event(
     if app
         .project()
         .track(track)
-        .and_then(|t| t.event_def(&reference))
+        .and_then(|t| t.event_def(&app.project().definitions, &reference))
         .is_none()
         || !reveal(app, reference.device, scroll)
     {
@@ -621,7 +707,7 @@ fn select_argument(
     let is_target = app
         .project()
         .device(device)
-        .is_some_and(|(_, d)| d.target().is_some());
+        .is_some_and(|(_, d)| d.is_target());
     if is_target {
         let key = EntryKey(argument.parameter.0.clone());
         target_face::select_entry(app, device, key.clone());
@@ -638,7 +724,12 @@ pub(crate) fn parameter_defined(
 ) -> bool {
     app.project()
         .track(track)
-        .and_then(|t| t.host(qtable_engine::model::DeviceRef::Chain(device)))
+        .and_then(|t| {
+            t.host(
+                &app.project().definitions,
+                qtable_engine::model::DeviceRef::Chain(device),
+            )
+        })
         .is_some_and(|host| host.parameter(&argument.parameter).is_some())
 }
 
@@ -681,7 +772,7 @@ pub(crate) fn reveal_source(app: &mut App, source: qtable_engine::source::Source
             let Some(argument) = app
                 .project()
                 .track(track)
-                .and_then(|t| t.host(DeviceRef::Chain(device)))
+                .and_then(|t| t.host(&app.project().definitions, DeviceRef::Chain(device)))
                 .and_then(|host| {
                     host.parameters()
                         .into_iter()
@@ -709,8 +800,8 @@ pub(crate) fn reveal_source(app: &mut App, source: qtable_engine::source::Source
                 .project()
                 .track(track)
                 .and_then(|t| t.devices.iter().find(|d| d.id == device))
-                .and_then(|d| d.target())
-                .and_then(|t| t.events.iter().find(|e| KeyId::of(&e.key.0) == key))
+                .and_then(|d| d.target_view(&app.project().definitions))
+                .and_then(|t| t.events().iter().find(|e| KeyId::of(&e.key.0) == key))
                 .map(|e| e.key.clone())
             else {
                 return false;

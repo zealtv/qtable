@@ -1,0 +1,319 @@
+#![enable(implicit_some)]
+(
+    version: 24,
+    project: (
+        tempo: (120.0),
+        time_signature: (
+            numerator: 4,
+            denominator: 4,
+        ),
+        global_quantisation: Value(Bars(1)),
+        follow_actions_enabled: true,
+        random_seed: 0,
+        next_colour_index: 4,
+        outputs: [
+            (
+                id: (5),
+                kind: Output,
+                name: "bopOS",
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                slots: [],
+                output: (
+                    destination: (
+                        host: "127.0.0.1",
+                        port: 9000,
+                        mode: Unicast,
+                    ),
+                ),
+            ),
+        ],
+        tracks: [
+            (
+                id: (1),
+                name: "Strings",
+                route: Outputs([
+                    (0),
+                    (5),
+                ]),
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (1),
+                        name: "bopOS",
+                        expanded: true,
+                        kind: Target((
+                            definition: (1),
+                            path: "/strings",
+                            values: {
+                                ("e_note"): {
+                                    ("arg_1"): 0.0,
+                                    ("arg_2"): 0.0,
+                                },
+                                ("p_gain"): {
+                                    ("arg_1"): 0.5,
+                                },
+                                ("p_voice_cutoff"): {
+                                    ("arg_1"): 800.0,
+                                },
+                            },
+                        )),
+                    ),
+                ],
+                slots: [],
+            ),
+            (
+                id: (2),
+                name: "Brass",
+                route: Outputs([
+                    (0),
+                    (5),
+                ]),
+                colour: (
+                    red: 217,
+                    green: 178,
+                    blue: 123,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (2),
+                        name: "bopOS",
+                        expanded: true,
+                        kind: Target((
+                            definition: (1),
+                            path: "/brass",
+                            values: {
+                                ("e_note"): {
+                                    ("arg_1"): 0.0,
+                                    ("arg_2"): 0.0,
+                                },
+                                ("p_gain"): {
+                                    ("arg_1"): 0.5,
+                                },
+                                ("p_voice_cutoff"): {
+                                    ("arg_1"): 800.0,
+                                },
+                            },
+                        )),
+                    ),
+                ],
+                slots: [],
+            ),
+            (
+                id: (3),
+                name: "All",
+                route: Outputs([
+                    (0),
+                    (5),
+                ]),
+                colour: (
+                    red: 177,
+                    green: 160,
+                    blue: 118,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (3),
+                        name: "bopOS",
+                        expanded: true,
+                        kind: Target((
+                            definition: (1),
+                            path: "/all",
+                            values: {
+                                ("e_note"): {
+                                    ("arg_1"): 0.0,
+                                    ("arg_2"): 0.0,
+                                },
+                                ("p_gain"): {
+                                    ("arg_1"): 0.5,
+                                },
+                                ("p_voice_cutoff"): {
+                                    ("arg_1"): 800.0,
+                                },
+                            },
+                        )),
+                    ),
+                ],
+                slots: [],
+            ),
+            (
+                id: (4),
+                name: "Other",
+                route: Outputs([
+                    (0),
+                ]),
+                colour: (
+                    red: 234,
+                    green: 235,
+                    blue: 191,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                slots: [],
+            ),
+        ],
+        scenes: [],
+        main: (
+            id: (0),
+            kind: Main,
+            name: "Main",
+            route: Outputs([]),
+            colour: (
+                red: 70,
+                green: 70,
+                blue: 70,
+            ),
+            delay_ms: 0.0,
+            mixer: (
+                active: true,
+                solo: false,
+            ),
+            slots: [],
+            output: (
+                destination: (
+                    host: "127.0.0.1",
+                    port: 9000,
+                    mode: Unicast,
+                ),
+            ),
+        ),
+        definitions: [
+            (
+                id: (1),
+                name: "bopOS",
+                description: "the strings target",
+                source: (
+                    mount: "/strings",
+                    snapshot: (
+                        url: "http://127.0.0.1:8080/",
+                        pick: "/strings",
+                        tree: "{\"FULL_PATH\":\"/\",\"DESCRIPTION\":\"A fleet of targets, each with the same shape\",\"CONTENTS\":{\"strings\":{\"FULL_PATH\":\"/strings\",\"DESCRIPTION\":\"the strings target\",\"CONTENTS\":{\"p\":{\"FULL_PATH\":\"/strings/p\",\"CONTENTS\":{\"gain\":{\"FULL_PATH\":\"/strings/p/gain\",\"TYPE\":\"f\",\"ACCESS\":3,\"VALUE\":[0.5],\"RANGE\":[{\"MIN\":0.0,\"MAX\":1.0}],\"DESCRIPTION\":\"Output level\"},\"voice\":{\"FULL_PATH\":\"/strings/p/voice\",\"CONTENTS\":{\"cutoff\":{\"FULL_PATH\":\"/strings/p/voice/cutoff\",\"TYPE\":\"f\",\"ACCESS\":3,\"VALUE\":[800.0],\"RANGE\":[{\"MIN\":20.0,\"MAX\":12000.0}],\"UNIT\":\"frequency.hz\"}}}}},\"e\":{\"FULL_PATH\":\"/strings/e\",\"CONTENTS\":{\"note\":{\"FULL_PATH\":\"/strings/e/note\",\"TYPE\":\"ii\",\"ACCESS\":2,\"RANGE\":[{\"MIN\":0,\"MAX\":127},{\"MIN\":0,\"MAX\":127}],\"DESCRIPTION\":\"Play a note: pitch, velocity\"}}}}},\"brass\":{\"FULL_PATH\":\"/brass\",\"DESCRIPTION\":\"the brass target\",\"CONTENTS\":{\"p\":{\"FULL_PATH\":\"/brass/p\",\"CONTENTS\":{\"gain\":{\"FULL_PATH\":\"/brass/p/gain\",\"TYPE\":\"f\",\"ACCESS\":3,\"VALUE\":[0.5],\"RANGE\":[{\"MIN\":0.0,\"MAX\":1.0}],\"DESCRIPTION\":\"Output level\"},\"voice\":{\"FULL_PATH\":\"/brass/p/voice\",\"CONTENTS\":{\"cutoff\":{\"FULL_PATH\":\"/brass/p/voice/cutoff\",\"TYPE\":\"f\",\"ACCESS\":3,\"VALUE\":[800.0],\"RANGE\":[{\"MIN\":20.0,\"MAX\":12000.0}],\"UNIT\":\"frequency.hz\"}}}}},\"e\":{\"FULL_PATH\":\"/brass/e\",\"CONTENTS\":{\"note\":{\"FULL_PATH\":\"/brass/e/note\",\"TYPE\":\"ii\",\"ACCESS\":2,\"RANGE\":[{\"MIN\":0,\"MAX\":127},{\"MIN\":0,\"MAX\":127}],\"DESCRIPTION\":\"Play a note: pitch, velocity\"}}}}},\"all\":{\"FULL_PATH\":\"/all\",\"DESCRIPTION\":\"the all target\",\"CONTENTS\":{\"p\":{\"FULL_PATH\":\"/all/p\",\"CONTENTS\":{\"gain\":{\"FULL_PATH\":\"/all/p/gain\",\"TYPE\":\"f\",\"ACCESS\":3,\"VALUE\":[0.5],\"RANGE\":[{\"MIN\":0.0,\"MAX\":1.0}],\"DESCRIPTION\":\"Output level\"},\"voice\":{\"FULL_PATH\":\"/all/p/voice\",\"CONTENTS\":{\"cutoff\":{\"FULL_PATH\":\"/all/p/voice/cutoff\",\"TYPE\":\"f\",\"ACCESS\":3,\"VALUE\":[800.0],\"RANGE\":[{\"MIN\":20.0,\"MAX\":12000.0}],\"UNIT\":\"frequency.hz\"}}}}},\"e\":{\"FULL_PATH\":\"/all/e\",\"CONTENTS\":{\"note\":{\"FULL_PATH\":\"/all/e/note\",\"TYPE\":\"ii\",\"ACCESS\":2,\"RANGE\":[{\"MIN\":0,\"MAX\":127},{\"MIN\":0,\"MAX\":127}],\"DESCRIPTION\":\"Play a note: pitch, velocity\"}}}}}}}",
+                        host_info: "{\"NAME\":\"bopOS\",\"OSC_PORT\":9000,\"OSC_TRANSPORT\":\"UDP\"}",
+                        fetched_at: 1796700000,
+                    ),
+                ),
+                events: [
+                    (
+                        key: ("e_note"),
+                        name: "note",
+                        path: Relative("/e/note"),
+                        description: "Play a note: pitch, velocity",
+                        fields: [
+                            (
+                                key: ("arg_1"),
+                                value_type: Int,
+                                control: Slider,
+                                range: (0.0, 127.0),
+                                default: Int(0),
+                                source: (
+                                    seed_source: Synthesized,
+                                ),
+                            ),
+                            (
+                                key: ("arg_2"),
+                                value_type: Int,
+                                control: Slider,
+                                range: (0.0, 127.0),
+                                default: Int(0),
+                                source: (
+                                    seed_source: Synthesized,
+                                ),
+                            ),
+                        ],
+                        source: (
+                            origin: (
+                                full_path: "/e/note",
+                                form: "ii",
+                            ),
+                            source_type: "ii",
+                        ),
+                    ),
+                ],
+                parameters: [
+                    (
+                        key: ("p_gain"),
+                        name: "gain",
+                        path: Relative("/p/gain"),
+                        description: "Output level",
+                        fields: [
+                            (
+                                key: ("arg_1"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.5),
+                                source: (
+                                    seed_source: Observed,
+                                ),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                        source: (
+                            origin: (
+                                full_path: "/p/gain",
+                                form: "f",
+                            ),
+                            source_type: "f",
+                        ),
+                    ),
+                    (
+                        key: ("p_voice_cutoff"),
+                        name: "cutoff",
+                        path: Relative("/p/voice/cutoff"),
+                        fields: [
+                            (
+                                key: ("arg_1"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (20.0, 12000.0),
+                                default: Float(800.0),
+                                source: (
+                                    unit: "frequency.hz",
+                                    seed_source: Observed,
+                                ),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                        source: (
+                            origin: (
+                                full_path: "/p/voice/cutoff",
+                                form: "f",
+                            ),
+                            source_type: "f",
+                        ),
+                    ),
+                ],
+            ),
+        ],
+    ),
+)

@@ -73,9 +73,18 @@ impl Planner {
         clock: &impl TempoClock,
         now: Instant,
     ) -> io::Result<Vec<TrackId>> {
-        project
-            .validate_stored()
+        let project = crate::ingress::ValidatedProject::validate(project)
             .map_err(|e| invalid(&e.to_string()))?;
+        self.update_validated_project(project, clock, now)
+    }
+
+    pub(crate) fn update_validated_project(
+        &mut self,
+        project: crate::ingress::ValidatedProject,
+        clock: &impl TempoClock,
+        now: Instant,
+    ) -> io::Result<Vec<TrackId>> {
+        let project = project.into_project();
         let lookahead = delay::lookahead(&project, self.base_lookahead)?;
         let before = self.sounding_tracks();
         let mut rebuilt = Vec::new();
@@ -325,4 +334,31 @@ fn output_delay(project: &Project, track: TrackId, output: TrackId) -> Option<u6
     project.track(track)?;
     let output = project.sending_outputs(track).find(|o| o.id == output)?;
     Some(project.send_delay_ms(track, output.id).to_bits())
+}
+
+#[cfg(test)]
+mod validation_tests {
+    use super::*;
+    use crate::ingress::ValidatedProject;
+
+    #[test]
+    fn trusted_updates_skip_the_full_validation_and_raw_updates_still_check() {
+        let project = Project::default();
+        let mut planner = Planner::new(project.clone(), Duration::ZERO).unwrap();
+        let clock = InternalClock::default();
+        let now = Instant::now();
+        Project::take_stored_validations();
+        planner
+            .update_validated_project(ValidatedProject::from_edit(project.clone()), &clock, now)
+            .unwrap();
+        assert_eq!(Project::take_stored_validations(), 0);
+        planner
+            .update_project(project.clone(), &clock, now)
+            .unwrap();
+        assert_eq!(Project::take_stored_validations(), 1);
+        let mut invalid = project.clone();
+        invalid.main.delay_ms = f64::NAN;
+        assert!(planner.update_project(invalid, &clock, now).is_err());
+        assert_eq!(*planner.project, project);
+    }
 }

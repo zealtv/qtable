@@ -47,8 +47,7 @@ impl Planner {
         let launch = if stopped {
             BeatTime::ZERO
         } else {
-            origin
-                .boundary(quantisation, beat, clock.time_signature())
+            follow::grid_boundary(origin, quantisation, beat, clock)
                 .map_err(|e| invalid(&e.to_string()))?
         };
         // Validate before replacing a trigger or starting the transport.
@@ -115,7 +114,9 @@ impl Planner {
         clock: &mut InternalClock,
         now: Instant,
     ) -> io::Result<Vec<TrackId>> {
-        self.launch_scene_from(LaunchOrigin::Manual, scene, clock, now)
+        let immediate = self.launch_scene_from(LaunchOrigin::Manual, scene, clock, now)?;
+        self.adopt_transport_change(clock);
+        Ok(immediate)
     }
 
     pub(super) fn launch_scene_from(
@@ -256,11 +257,13 @@ impl Planner {
             return Ok(had_voice);
         }
         // Repeated stop requests retain their original pending boundary.
-        let boundary = self
-            .project
-            .global_quantisation
-            .next_boundary(beat, clock.time_signature())
-            .map_err(|e| invalid(&e.to_string()))?;
+        let boundary = follow::grid_boundary(
+            LaunchOrigin::Manual,
+            self.project.global_quantisation,
+            beat,
+            clock,
+        )
+        .map_err(|e| invalid(&e.to_string()))?;
         self.stops
             .entry(track)
             .and_modify(|stop| stop.scene = scene)

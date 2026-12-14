@@ -1,7 +1,7 @@
 use super::*;
 use crate::Endpoint;
 use qtable_engine::{
-    edit::TargetEdit,
+    edit::{DefinitionEdit, TargetEdit},
     engine::{Engine, Receipt},
 };
 use std::time::Instant;
@@ -24,28 +24,49 @@ fn binding(id: u64, source: Source, control: ControlRef) -> RemoteMapping {
 }
 
 fn project() -> Project {
-    let mut target = TargetDevice::default();
-    target.events.push(EventDef {
-        key: EntryKey("ping".into()),
-        name: "Ping".into(),
-        path: OscAddress::Relative("/ping".into()),
-        fields: Vec::new(),
-    });
+    let mut definitions = Definitions::default();
     let mut track = Track::new(TrackId(1), "First", 1);
-    let mut device = NewDevice::Target.build(DeviceId(5));
-    device.kind = DeviceKind::Target(target);
-    track.devices.push(device);
+    track
+        .devices
+        .push(NewDevice::Target.build(DeviceId(5), &mut definitions));
     let mut track = track.with_probe();
     track.set_probe_on(true);
-    Project {
+    let mut project = Project {
         tracks: vec![track, Track::new(TrackId(2), "Second", 1).with_probe()],
         scenes: vec![Scene {
             id: SceneId(10),
             name: String::new(),
             follow_actions: Default::default(),
+            tempo: None,
+            time_signature: None,
         }],
+        definitions,
         ..Project::default()
-    }
+    };
+    target(&mut project).events.push(EventDef {
+        key: EntryKey("ping".into()),
+        name: "Ping".into(),
+        path: OscAddress::Relative("/ping".into()),
+        fields: Vec::new(),
+        description: String::new(),
+        source: None,
+        trigger_encoding: Default::default(),
+    });
+    project
+}
+
+/// The definition of the Target (device 5) on track 1.
+fn target(project: &mut Project) -> &mut DefinitionData {
+    project.definition_of_mut(DeviceId(5)).unwrap()
+}
+
+/// Set the Target's current value for a "Ping" argument.
+fn set_argument(project: &mut Project, key: &str, value: f64) {
+    project.tracks[0].devices[0]
+        .target_mut()
+        .unwrap()
+        .values
+        .set_number(&EntryKey("ping".into()), &FieldKey(key.into()), value);
 }
 
 fn port(id: &str) -> Endpoint {
@@ -743,8 +764,7 @@ fn gate() -> FieldRef {
 
 fn pad_project() -> Project {
     let mut project = project();
-    let target = project.tracks[0].devices[0].target_mut().unwrap();
-    target.parameters.push(ParameterDef {
+    target(&mut project).parameters.push(ParameterDef {
         key: EntryKey("gate".into()),
         name: "Gate".into(),
         path: OscAddress::Relative("/gate".into()),
@@ -754,7 +774,10 @@ fn pad_project() -> Project {
             true,
         )],
         send_mode: SendMode::Continuous,
+        description: String::new(),
+        source: None,
     });
+    project.seed_values();
     project
 }
 
@@ -1112,7 +1135,6 @@ fn project_with_arguments() -> Project {
         Some([2.0, 4.0]),
     );
     ranged.default = OscArgument::Float(2.0);
-    ranged.value = Some(2.0);
     let fields = vec![
         ranged,
         field("free", FieldType::Float, Control::NumberBox, None),
@@ -1126,21 +1148,23 @@ fn project_with_arguments() -> Project {
         choice,
         field("text", FieldType::String, Control::Text, None),
     ];
-    let mut fields = fields;
-    for field in &mut fields {
-        // The control and options changed after `new` seeded the value: seed it again.
-        field.value = None;
-        field.text = None;
-        field.seed_current();
-    }
-    project.tracks[0].devices[0].target_mut().unwrap().events[0].fields = fields;
+    target(&mut project).events[0].fields = fields;
+    // Each argument starts at its default.
+    project.seed_values();
     project
 }
 
 fn argument_value(project: &Project, key: &str) -> f64 {
-    let (_, event) = project.tracks[0].event_def(&ping()).unwrap();
-    let field = event.fields.iter().find(|f| f.key.0 == key).unwrap();
-    field.value.unwrap_or_else(|| field.default_value())
+    let target = project.target_view(DeviceId(5)).unwrap();
+    let ping = ping();
+    let field = target
+        .event(&ping.key)
+        .unwrap()
+        .fields
+        .iter()
+        .find(|f| f.key.0 == key)
+        .unwrap();
+    target.number(&ping.key, field)
 }
 
 /// The value an `EditTarget` command sets, with its device, entry and field.
@@ -1447,13 +1471,17 @@ fn deleting_the_argument_drops_the_mapping_and_undo_brings_it_back() {
     project.mappings = vec![argument_binding(1, source(22), &project, "ranged")];
     let mut engine = Engine::new(project).unwrap();
     engine
-        .execute(Command::Edit(ProjectEdit::EditTarget {
-            device: DeviceId(5),
-            edit: TargetEdit::RemoveField {
-                entry: EntryKey("ping".into()),
-                field: FieldKey("ranged".into()),
-            },
-        }))
+        .execute(Command::Edit(
+            ProjectEdit::edit_definition_of(
+                engine.project(),
+                DeviceId(5),
+                DefinitionEdit::RemoveField {
+                    entry: EntryKey("ping".into()),
+                    field: FieldKey("ranged".into()),
+                },
+            )
+            .unwrap(),
+        ))
         .unwrap();
     assert!(engine.project().mappings.is_empty());
     // A row that no longer resolves does nothing.
@@ -1923,12 +1951,7 @@ const ENCODINGS: [RelativeEncoding; 8] = [
 fn sensitivity_project() -> Project {
     let mut project = project_with_arguments();
     project.tracks[0].probe_mut().level = 0.5;
-    let fields = &mut project.tracks[0].devices[0].target_mut().unwrap().events[0].fields;
-    fields
-        .iter_mut()
-        .find(|f| f.key.0 == "count")
-        .unwrap()
-        .value = Some(5.0);
+    set_argument(&mut project, "count", 5.0);
     project
 }
 
@@ -2165,12 +2188,7 @@ fn count_row(min: f64, max: f64, sensitivity: f64) -> RemoteMapping {
 /// every message starts from `start`.
 fn counts(row: RemoteMapping, start: f64, wires: &[u8]) -> Vec<Option<f64>> {
     let mut project = sensitivity_project();
-    let fields = &mut project.tracks[0].devices[0].target_mut().unwrap().events[0].fields;
-    fields
-        .iter_mut()
-        .find(|f| f.key.0 == "count")
-        .unwrap()
-        .value = Some(start);
+    set_argument(&mut project, "count", start);
     project.mappings = vec![row];
     let mut resolver = MappingResolver::default();
     wires
@@ -2483,6 +2501,8 @@ fn spin_scenes(
             id: SceneId(10 + index as u64),
             name: String::new(),
             follow_actions: Default::default(),
+            tempo: None,
+            time_signature: None,
         })
         .collect();
     for track in &mut project.tracks {
@@ -3332,7 +3352,7 @@ fn pitch_bend_scales_in_14_bit_travel_and_catches_within_half_a_14_bit_step() {
 /// `project_with_arguments()` with the Float argument "free" holding 0.5, mapped to CC 22.
 fn float_argument_rig(takeover: Takeover) -> Rig {
     let mut project = project_with_arguments();
-    project.tracks[0].devices[0].target_mut().unwrap().events[0].fields[1].value = Some(0.5);
+    set_argument(&mut project, "free", 0.5);
     let mut mapping = argument_binding(1, source(22), &project, "free");
     mapping.takeover = takeover;
     project.mappings = vec![mapping];
@@ -3443,11 +3463,10 @@ fn a_stored_gate_on_a_trigger_acts_as_latch() {
 fn a_float_argument_with_inexact_range_ends_reaches_both_ends() {
     for (low, high) in [(0.0, 0.1), (0.3, 0.7), (0.1, 0.9)] {
         let mut project = project_with_arguments();
-        let target = project.tracks[0].devices[0].target_mut().unwrap();
-        let field = &mut target.events[0].fields[1];
+        let field = &mut target(&mut project).events[0].fields[1];
         field.range = Some([low, high]);
         field.default = OscArgument::Float(((low + high) / 2.0) as f32);
-        field.value = Some(f64::from(((low + high) / 2.0) as f32));
+        set_argument(&mut project, "free", f64::from(((low + high) / 2.0) as f32));
         let mut mapping = argument_binding(1, source(22), &project, "free");
         mapping.min = low;
         mapping.max = high;

@@ -1,6 +1,6 @@
 //! Format 7: v6 lanes migrate into one Target per clip track, addresses stay byte-identical,
 //! and clips that cross tracks bring their definitions.
-use qtable_engine::edit::{self, Carried, ProjectEdit, TargetEdit};
+use qtable_engine::edit::{self, Carried, DefinitionEdit, ProjectEdit};
 use qtable_engine::file;
 use qtable_engine::model::*;
 
@@ -23,8 +23,9 @@ fn v6_lanes_become_one_target_per_clip_track_in_the_designed_order() {
     assert_eq!(track.devices.len(), 1);
     assert_eq!(track.devices[0].id, DeviceId(1));
     assert_eq!(track.devices[0].name, "Target");
-    let (_, target) = track.targets().next().unwrap();
-    assert!(target.path.is_empty());
+    let view = track.targets(&p.definitions).next().unwrap();
+    assert!(view.path().is_empty());
+    let target = view.definition;
     let found: Vec<_> = target
         .events
         .iter()
@@ -56,12 +57,16 @@ fn v6_lanes_become_one_target_per_clip_track_in_the_designed_order() {
         labels(&p, 0),
         ["/empty", "/kick (i)", "/kick (f)", "abs /kick", "/snare"]
     );
-    let hits: Vec<_> = a.events.iter().map(|e| key(&e.definition)).collect();
+    let hits: Vec<_> = a
+        .events
+        .iter()
+        .map(|e| key(e.definition.event().unwrap()))
+        .collect();
     assert_eq!(hits, ["kick", "kick-2", "kick-3", "snare"]);
     assert_eq!(a.events[2].arguments, vec![OscArgument::Float(0.5)]);
     let b = track.slots[1].clip.as_ref().unwrap();
     assert_eq!(b.lane_refs(), vec![b.events[0].definition.clone()]);
-    assert_eq!(key(&b.events[0].definition), "kick");
+    assert_eq!(key(b.events[0].definition.event().unwrap()), "kick");
     for id in [TrackId(10), TrackId(2), TrackId(201)] {
         assert!(p.track(id).unwrap().devices.is_empty(), "{id:?}");
     }
@@ -74,7 +79,7 @@ fn labels(p: &Project, slot: usize) -> Vec<String> {
     let clip = track.slots[slot].clip.as_ref().unwrap();
     clip.lane_refs()
         .iter()
-        .map(|r| track.event_label(r).into_owned())
+        .map(|r| track.event_label(&p.definitions, r).into_owned())
         .collect()
 }
 
@@ -101,29 +106,28 @@ fn a_renamed_lane_label_follows_its_path() {
 #[test]
 fn labels_mark_absolute_and_add_signatures_only_where_text_collides() {
     let mut p = fixture();
-    let target = |edit| ProjectEdit::EditTarget {
-        device: DeviceId(1),
-        edit,
-    };
+    let target = |p: &Project, edit| ProjectEdit::edit_definition_of(p, DeviceId(1), edit).unwrap();
     let key = |k: &str| EntryKey(k.into());
     // A name replaces the path text, and an absolute entry with a name isn't marked.
     for (entry, name) in [("kick-3", "Accent"), ("kick-2", "Gate")] {
-        let edit = TargetEdit::SetName {
+        let edit = DefinitionEdit::SetName {
             key: key(entry),
             name: name.into(),
         };
-        edit::apply(&mut p, target(edit)).unwrap();
+        let edit = target(&p, edit);
+        edit::apply(&mut p, edit).unwrap();
     }
     assert_eq!(
         labels(&p, 0),
         ["/empty", "/kick", "Accent", "Gate", "/snare"]
     );
     // Two names that agree take their signatures; `kick-2` has none.
-    let edit = TargetEdit::SetName {
+    let edit = DefinitionEdit::SetName {
         key: key("kick-2"),
         name: "Accent".into(),
     };
-    edit::apply(&mut p, target(edit)).unwrap();
+    let edit = target(&p, edit);
+    edit::apply(&mut p, edit).unwrap();
     assert_eq!(
         labels(&p, 0),
         [
@@ -136,16 +140,17 @@ fn labels_mark_absolute_and_add_signatures_only_where_text_collides() {
     );
     // An absolute path with no relative entry of the same text isn't marked.
     let mut p = fixture();
-    let edit = TargetEdit::RemoveEntries {
+    let edit = DefinitionEdit::RemoveEntries {
         keys: vec![key("kick"), key("kick-3")],
     };
-    edit::apply(&mut p, target(edit)).unwrap();
+    let edit = target(&p, edit);
+    edit::apply(&mut p, edit).unwrap();
     assert_eq!(labels(&p, 0), ["/empty", "/kick", "/snare"]);
     let gone = EventRef {
         device: DeviceId(1),
         key: key("kick"),
     };
-    assert_eq!(p[TrackId(1)].event_label(&gone), "");
+    assert_eq!(p[TrackId(1)].event_label(&p.definitions, &gone), "");
 }
 
 #[test]
@@ -171,7 +176,9 @@ fn migrated_hits_resolve_to_the_addresses_format_6_sent() {
                 .flat_map(move |c| c.events.iter().map(move |e| (slot, e)))
         })
         .map(|(slot, event)| {
-            let piece = p.event_path(track.id, &event.definition).unwrap();
+            let piece = p
+                .event_path(track.id, event.definition.event().unwrap())
+                .unwrap();
             let address = p
                 .resolve_event_address(track.id, TrackId(201), &piece)
                 .unwrap();
@@ -183,20 +190,26 @@ fn migrated_hits_resolve_to_the_addresses_format_6_sent() {
 }
 
 #[test]
-fn current_format_round_trips_and_inactive_devices_resolve_nothing() {
+fn current_format_round_trips_and_inactive_devices_still_resolve_their_paths() {
     let mut p = fixture();
     let path = std::env::temp_dir().join(format!("qtable-format-7-{}.ron", std::process::id()));
     file::save(&path, &p).unwrap();
     assert!(
         std::fs::read_to_string(&path)
             .unwrap()
-            .contains("version: 16")
+            .contains(&format!("version: {}", qtable_engine::file::FORMAT_VERSION))
     );
     assert_eq!(file::load(&path).unwrap(), p);
     std::fs::remove_file(path).unwrap();
     let hit = p[TrackId(1)].slots[0].clip.as_ref().unwrap().events[0].clone();
+    // Device On is sampled when a hit is sent, not when its path resolves.
+    let path = p.event_path(TrackId(1), hit.definition.event().unwrap());
     p.device_mut(DeviceId(1)).unwrap().active = false;
-    assert_eq!(p.event_path(TrackId(1), &hit.definition), None);
+    assert!(path.is_some());
+    assert_eq!(
+        p.event_path(TrackId(1), hit.definition.event().unwrap()),
+        path
+    );
 }
 
 /// A second clip track (3) routed like track 1, with its own Target holding `/kick (i)`.
@@ -212,8 +225,8 @@ fn two_tracks() -> Project {
 
 fn target_events(p: &Project, track: TrackId) -> Vec<(OscAddress, Vec<FieldType>)> {
     p[track]
-        .targets()
-        .flat_map(|(_, t)| &t.events)
+        .targets(&p.definitions)
+        .flat_map(|t| t.events())
         .map(|e| (e.path.clone(), e.signature().collect()))
         .collect()
 }
@@ -233,7 +246,9 @@ fn move_clip_to_another_track_adopts_reusing_a_matching_event() {
     let moved = p[TrackId(3)].slots[1].clip.as_ref().unwrap();
     assert_eq!(
         moved.events[0].definition,
-        p[TrackId(3)].find_event(&relative("/kick")).unwrap()
+        p[TrackId(3)]
+            .find_event(&p.definitions, &relative("/kick"))
+            .unwrap()
     );
     assert!(p[TrackId(1)].slots[0].clip.is_none());
 }
@@ -243,7 +258,7 @@ fn paste_clip_adopts_carried_definitions_and_rejects_a_foreign_ref_without_them(
     let mut p = two_tracks();
     let source = &p[TrackId(1)];
     let clip = source.slots[0].clip.clone().unwrap();
-    let carried = Carried::from_clip(source, &clip);
+    let carried = Carried::from_clip(&p.definitions, source, &clip);
     let bare = ProjectEdit::PasteClip {
         track: TrackId(3),
         slot: 0,
@@ -294,6 +309,8 @@ fn set_with(path: OscAddress, arguments: Vec<OscArgument>) -> Project {
                 id: SceneId(id),
                 name: String::new(),
                 follow_actions: Default::default(),
+                tempo: None,
+                time_signature: None,
             })
             .collect(),
         tracks: vec![Track::new(TrackId(1), "Cues", 2)],
@@ -319,7 +336,7 @@ fn set_with(path: OscAddress, arguments: Vec<OscArgument>) -> Project {
 
 fn copy(p: &Project, slot: usize) -> (Clip, Vec<Carried>) {
     let clip = p[TrackId(1)].slots[slot].clip.clone().unwrap();
-    let carried = Carried::from_clip(&p[TrackId(1)], &clip);
+    let carried = Carried::from_clip(&p.definitions, &p[TrackId(1)], &clip);
     (clip, carried)
 }
 
@@ -336,15 +353,14 @@ fn paste(p: &mut Project, slot: usize, clip: &Clip, carried: &[Carried]) {
 /// The path and arguments the first hit in `slot` plays.
 fn first_hit(p: &Project, slot: usize) -> (OscAddress, Vec<OscArgument>) {
     let hit = &p[TrackId(1)].slots[slot].clip.as_ref().unwrap().events[0];
-    let (_, definition) = p[TrackId(1)].event_def(&hit.definition).unwrap();
+    let (_, definition) = p
+        .event_def(TrackId(1), hit.definition.event().unwrap())
+        .unwrap();
     (definition.path.clone(), hit.arguments.clone())
 }
 
-fn target_edit(p: &mut Project, edit: TargetEdit) {
-    let edit = ProjectEdit::EditTarget {
-        device: DeviceId(1),
-        edit,
-    };
+fn target_edit(p: &mut Project, edit: DefinitionEdit) {
+    let edit = ProjectEdit::edit_definition_of(p, DeviceId(1), edit).unwrap();
     edit::apply(p, edit).unwrap();
 }
 
@@ -384,15 +400,15 @@ fn a_device_id_freed_and_reused_doesnt_capture_a_copied_clip() {
     // The new device reuses id 1, and its `kick` entry now sends /snare with the same type.
     let kick = EntryKey("kick".into());
     for edit in [
-        TargetEdit::AddEvent {
+        DefinitionEdit::AddEvent {
             path: relative("/kick"),
             name: String::new(),
         },
-        TargetEdit::SetEntryPath {
+        DefinitionEdit::SetEntryPath {
             key: kick.clone(),
             path: relative("/snare"),
         },
-        TargetEdit::AddField {
+        DefinitionEdit::AddField {
             entry: kick,
             value_type: FieldType::Int,
         },
@@ -420,7 +436,7 @@ fn pasting_after_an_argument_is_added_conforms_instead_of_rejecting() {
     let cue = EntryKey("cue".into());
     target_edit(
         &mut p,
-        TargetEdit::AddField {
+        DefinitionEdit::AddField {
             entry: cue,
             value_type: FieldType::Float,
         },
@@ -429,7 +445,7 @@ fn pasting_after_an_argument_is_added_conforms_instead_of_rejecting() {
     paste(&mut p, 1, &clip, &carried);
     assert_eq!(first_hit(&p, 1), (relative("/cue"), conformed.clone()));
     // A pasted hit conforms too, with or without its carried definition.
-    for carried in [carried.first().cloned(), None] {
+    for carried in [carried.first().cloned().map(Box::new), None] {
         let add = ProjectEdit::AddEvent {
             track: TrackId(1),
             slot: 1,
@@ -450,7 +466,7 @@ fn pasting_after_an_entry_path_change_on_its_own_track_pastes_the_copied_path() 
     let (clip, carried) = copy(&p, 0);
     target_edit(
         &mut p,
-        TargetEdit::SetEntryPath {
+        DefinitionEdit::SetEntryPath {
             key: EntryKey("cue".into()),
             path: relative("/go"),
         },

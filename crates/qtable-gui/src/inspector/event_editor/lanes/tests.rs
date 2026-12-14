@@ -32,6 +32,7 @@ fn selected_rows(app: &App, key: ClipKey) -> Vec<usize> {
     rows(
         &app.clip_view.editor,
         key,
+        &app.project().definitions,
         app.project().track(key.track),
         &clip_owned(app, key).unwrap(),
     )
@@ -39,10 +40,17 @@ fn selected_rows(app: &App, key: ClipKey) -> Vec<usize> {
 fn event_project() -> qtable_engine::model::Project {
     let (app, key) = setup();
     let mut project = app.project().clone();
-    let track = project.track_mut(key.track).unwrap();
-    track.ensure_event(OscAddress::Relative("/snare".into()), &[], || {
-        qtable_engine::model::DeviceId(99)
-    });
+    let track = project
+        .tracks
+        .iter_mut()
+        .find(|t| t.id == key.track)
+        .unwrap();
+    track.ensure_event(
+        &mut project.definitions,
+        OscAddress::Relative("/snare".into()),
+        &[],
+        || qtable_engine::model::DeviceId(99),
+    );
     let clip = track.slots[0].clip.as_mut().unwrap();
     clip.lanes.retain(|l| l.envelope().is_some());
     project
@@ -193,32 +201,41 @@ fn envelope_drag_keeps_generated_order_and_rejects_event_destinations_and_stale_
 #[test]
 fn selected_event_survives_an_earlier_definition_removal_and_keeps_its_hits() {
     let mut project = event_project();
-    let reference =
-        project.tracks[0].ensure_event(OscAddress::Relative("/later".into()), &[], || {
-            qtable_engine::model::DeviceId(99)
-        });
+    let reference = project.tracks[0].ensure_event(
+        &mut project.definitions,
+        OscAddress::Relative("/later".into()),
+        &[],
+        || qtable_engine::model::DeviceId(99),
+    );
     project.tracks[0].slots[0]
         .clip
         .as_mut()
         .unwrap()
         .events
         .push(Event {
-            definition: reference.clone(),
+            definition: reference.clone().into(),
             position: BeatTime(480),
             arguments: vec![],
+            variables: Default::default(),
         });
     let (mut app, key) = setup_project(project);
     select(&mut app, key, 2, false);
     let selected = app.clip_view.editor.lanes.clone().unwrap();
-    let target = app.project().tracks[0].devices[0].target().unwrap();
-    let removed = target.events[1].key.clone();
+    let target = app.project().tracks[0].devices[0]
+        .target_view(&app.project().definitions)
+        .unwrap();
+    let removed = target.events()[1].key.clone();
     app.engine
-        .execute(Command::Edit(ProjectEdit::EditTarget {
-            device: reference.device,
-            edit: qtable_engine::edit::TargetEdit::RemoveEntries {
-                keys: vec![removed],
-            },
-        }))
+        .execute(Command::Edit(
+            ProjectEdit::edit_definition_of(
+                app.engine.project(),
+                reference.device,
+                qtable_engine::edit::DefinitionEdit::RemoveEntries {
+                    keys: vec![removed],
+                },
+            )
+            .unwrap(),
+        ))
         .unwrap();
     app.snapshot = app.engine.snapshot();
     super::super::reconcile(&mut app);
@@ -254,7 +271,10 @@ fn empty_generated_row_keeps_insert_selection_and_accepts_double_click_or_draw_e
         app.clip_view.editor.content.as_ref().unwrap().lanes,
         vec![Identity::Event(reference.clone())]
     );
-    handle(&mut app, Action::Add(key, BeatTime(240), reference.clone()));
+    handle(
+        &mut app,
+        Action::Add(key, BeatTime(240), reference.clone().into()),
+    );
     assert!(
         clip_owned(&app, key)
             .unwrap()
@@ -268,7 +288,7 @@ fn empty_generated_row_keeps_insert_selection_and_accepts_double_click_or_draw_e
         Action::Draw(Draw::Hits {
             key,
             revision,
-            lane: reference.clone(),
+            lane: reference.clone().into(),
             span: BeatTime(480)..BeatTime(960),
             positions: vec![BeatTime(480), BeatTime(720)],
         }),
@@ -399,11 +419,12 @@ fn identities_borrow_declared_and_implicit_refs_without_copying_envelopes() {
     let project = crate::inspector::lane_model::tests::mixed_project();
     let mut clip = project.clip(TrackId(1), 0).unwrap().clone();
     let mut implicit = clip.events[0].definition.clone();
-    implicit.key.0 = "implicit".into();
+    implicit.event_mut().unwrap().key.0 = "implicit".into();
     clip.events.push(Event {
         definition: implicit,
         position: BeatTime::ZERO,
         arguments: vec![],
+        variables: Default::default(),
     });
     clip.events.push(clip.events.last().unwrap().clone());
     let ids = identities(&clip);
@@ -420,7 +441,7 @@ fn identities_borrow_declared_and_implicit_refs_without_copying_envelopes() {
         }
     }
     assert!(
-        matches!(ids.last(), Some(IdentityRef::Event(reference)) if std::ptr::eq(*reference, &clip.events[clip.events.len() - 2].definition))
+        matches!(ids.last(), Some(IdentityRef::Event(reference)) if std::ptr::eq(*reference, clip.events[clip.events.len() - 2].definition.event().unwrap()))
     );
 }
 
@@ -675,6 +696,7 @@ fn go_to_device_reveals_a_device_that_is_not_a_target() {
         &mut app,
         Command::Edit(ProjectEdit::PasteDevices {
             track: key.track,
+            definitions: Default::default(),
             devices: vec![Device::new(
                 DeviceId(9),
                 DeviceKind::Probe(ProbeDevice::default())
@@ -708,4 +730,276 @@ fn go_to_device_reveals_a_device_that_is_not_a_target() {
     // A Probe has no entry or argument tab to select.
     assert!(!app.device_chain.entry.contains_key(&probe));
     assert!(!app.device_chain.field.contains_key(&probe));
+}
+
+fn message_and_envelopes() -> (App, ClipKey) {
+    use qtable_engine::model::{MessageKey, MessageLane};
+    let (app, key) = setup();
+    let mut project = app.project().clone();
+    let clip = project.clip_mut(key.track, key.slot).unwrap();
+    clip.lanes.retain(|lane| lane.envelope().is_some());
+    clip.lanes.truncate(2);
+    clip.lanes.insert(
+        0,
+        Lane::Message(MessageLane::parse(MessageKey("m1".into()), "/cue 1").unwrap()),
+    );
+    clip.events.clear();
+    setup_project(project)
+}
+
+#[test]
+fn delete_envelope_after_message_removes_only_the_selected_lane() {
+    let (mut app, key) = message_and_envelopes();
+    let before = clip_owned(&app, key).unwrap();
+    // Shown as the event row, the message lane, then the two envelopes.
+    select(&mut app, key, 3, false);
+    keypress(&mut app, Shortcut::Delete);
+    assert_eq!(clip_owned(&app, key).unwrap().lanes, before.lanes[..2]);
+}
+
+#[test]
+fn copy_envelope_after_message_carries_the_selected_lane() {
+    let (mut app, key) = message_and_envelopes();
+    let before = clip_owned(&app, key).unwrap();
+    select(&mut app, key, 3, false);
+    keypress(&mut app, Shortcut::Copy);
+    let copied = app.clip_view.editor.lane_clipboard.as_ref().unwrap();
+    assert_eq!(copied.lanes, vec![before.lanes[2].clone()]);
+    assert!(copied.hits.is_empty());
+    assert_eq!(clip_owned(&app, key).unwrap(), before);
+}
+
+#[test]
+fn drag_envelope_after_message_moves_the_selected_lane() {
+    let (mut app, key) = message_and_envelopes();
+    let before = clip_owned(&app, key).unwrap();
+    let target = Target {
+        key,
+        revision: app.project_revision(),
+        row: 3,
+    };
+    move_lanes(&mut app, target, 3..4, 2);
+    assert_eq!(
+        clip_owned(&app, key).unwrap().lanes,
+        vec![
+            before.lanes[0].clone(),
+            before.lanes[2].clone(),
+            before.lanes[1].clone()
+        ]
+    );
+    assert_eq!(selected_rows(&app, key), vec![2]);
+}
+
+#[test]
+fn paste_envelope_into_message_example_selects_only_the_pasted_lane() {
+    let (mut source, source_key) = message_and_envelopes();
+    select(&mut source, source_key, 3, false);
+    keypress(&mut source, Shortcut::Copy);
+    let payload = source.clip_view.editor.lane_clipboard.clone().unwrap();
+    assert!(matches!(&payload.lanes[..], [Lane::Envelope(_)]));
+    let expected = payload.lanes[0].envelope().unwrap();
+    let project = qtable_engine::file::load(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/messages.ron"),
+    )
+    .unwrap();
+    let (mut app, key) = setup_project(project);
+    let before = clip_owned(&app, key).unwrap();
+    super::super::super::lane_view::choose_tab(
+        &mut app,
+        key.track,
+        key.slot,
+        super::super::super::lane_view::EditorTab::Overview,
+    );
+    app.clip_view.editor.focused = true;
+    app.clip_view.editor.lane_clipboard = Some(payload.clone());
+    keypress(&mut app, Shortcut::Paste);
+    let after = clip_owned(&app, key).unwrap();
+    assert_eq!(after.lanes.len(), 2);
+    // With no header selected the envelope goes last, after the message lane, in the stored
+    // list as on screen.
+    let pasted = after.lanes[1].envelope().unwrap();
+    assert_eq!(pasted.points, expected.points);
+    assert_eq!(pasted.target.parameter, expected.target.parameter);
+    assert_eq!(after.lanes[..1], before.lanes);
+    assert_eq!(after.events, before.events);
+    assert_eq!(
+        app.clip_view.editor.lanes.as_ref().unwrap().items,
+        vec![Identity::Envelope(pasted.target.clone())]
+    );
+    assert_eq!(selected_rows(&app, key), vec![1]);
+}
+
+/// The lanes fixture's event row, then messages m1 and m2 stored around its two envelopes as
+/// `[m1, A, m2, B]`, with a hit on m2: shown as event, m1, m2, A, B.
+fn messages_among_envelopes() -> (App, ClipKey) {
+    use qtable_engine::model::{HitRef, MessageKey, MessageLane};
+    let (app, key) = setup();
+    let mut project = app.project().clone();
+    let clip = project.clip_mut(key.track, key.slot).unwrap();
+    clip.lanes.retain(|lane| lane.envelope().is_some());
+    clip.lanes.truncate(2);
+    let message = |key: &str, text: &str| {
+        Lane::Message(MessageLane::parse(MessageKey(key.into()), text).unwrap())
+    };
+    clip.lanes.insert(0, message("m1", "/cue 1"));
+    clip.lanes.insert(2, message("m2", "/cue 2"));
+    clip.events.clear();
+    clip.events.push(Event {
+        position: BeatTime(960),
+        definition: HitRef::Message(MessageKey("m2".into())),
+        arguments: vec![],
+        variables: Default::default(),
+    });
+    setup_project(project)
+}
+
+fn message(key: &str) -> Identity {
+    Identity::Message(qtable_engine::model::MessageKey(key.into()))
+}
+
+#[test]
+fn a_message_header_selects_in_events_and_offers_the_structural_commands() {
+    let (mut app, key) = messages_among_envelopes();
+    super::super::super::lane_view::choose_tab(
+        &mut app,
+        key.track,
+        key.slot,
+        super::super::super::lane_view::EditorTab::Events,
+    );
+    select(&mut app, key, 1, false);
+    app.clip_view.editor.shift_down = true;
+    select(&mut app, key, 2, true);
+    assert_eq!(
+        app.clip_view.editor.lanes.as_ref().unwrap().items,
+        vec![message("m1"), message("m2")]
+    );
+    let target = Target {
+        key,
+        revision: app.project_revision(),
+        row: 2,
+    };
+    assert!(structural_selection(&app, target));
+    // Two lanes selected: the Message field names neither; one names it.
+    let clip = app.project().clip(key.track, key.slot).unwrap().clone();
+    assert_eq!(app.clip_view.editor.message_for(key, &clip), None);
+    select(&mut app, key, 2, false);
+    assert_eq!(
+        app.clip_view.editor.message_for(key, &clip),
+        Some(qtable_engine::model::MessageKey("m2".into()))
+    );
+    select(&mut app, key, 1, false);
+    select(&mut app, key, 2, true);
+    // Copy, Paste and Delete, as an envelope's header offers; no device to go to.
+    assert_eq!(
+        entry_labels(&crate::context_menu::current_entries(
+            &app,
+            MenuTarget::Lane(target)
+        )),
+        ["Copy", "Paste", "Delete"]
+    );
+    // Copy carries both lanes and the hit on m2; the clip is unchanged.
+    let before = clip_owned(&app, key).unwrap();
+    keypress(&mut app, Shortcut::Copy);
+    let copied = app.clip_view.editor.lane_clipboard.as_ref().unwrap();
+    assert_eq!(
+        copied.lanes,
+        vec![before.lanes[0].clone(), before.lanes[2].clone()]
+    );
+    assert_eq!(copied.hits, before.events);
+}
+
+#[test]
+fn message_headers_move_only_among_message_lanes() {
+    let (mut app, key) = messages_among_envelopes();
+    let before = clip_owned(&app, key).unwrap();
+    let target = |app: &App, row| Target {
+        key,
+        revision: app.project_revision(),
+        row,
+    };
+    // Into the generated event row, or past the envelopes' first: nothing moves.
+    let m1 = target(&app, 1);
+    move_lanes(&mut app, m1, 1..2, 0);
+    move_lanes(&mut app, m1, 1..2, 3);
+    assert_eq!(clip_owned(&app, key).unwrap().lanes, before.lanes);
+    // m1 to the end of the message rows lands after m2 in the stored list, ahead of B.
+    move_lanes(&mut app, m1, 1..2, 2);
+    let lanes = clip_owned(&app, key).unwrap().lanes;
+    assert_eq!(
+        lanes,
+        vec![
+            before.lanes[1].clone(),
+            before.lanes[2].clone(),
+            before.lanes[0].clone(),
+            before.lanes[3].clone(),
+        ]
+    );
+    assert_eq!(selected_rows(&app, key), vec![2]);
+    // An envelope still cannot be dropped among the message rows.
+    let after = clip_owned(&app, key).unwrap().lanes;
+    let b = target(&app, 4);
+    move_lanes(&mut app, b, 4..5, 1);
+    assert_eq!(clip_owned(&app, key).unwrap().lanes, after);
+}
+
+#[test]
+fn message_lanes_typed_around_envelopes_drag_together() {
+    // Stored as m1 then two envelopes; type two more messages with nothing selected.
+    let (mut app, key) = message_and_envelopes();
+    for text in ["/two 2", "/three 3"] {
+        app.clip_view.editor.lanes = None;
+        crate::inspector::message_field::submit(&mut app, (key.track, key.slot), text);
+    }
+    let texts = |app: &App| -> Vec<String> {
+        clip_owned(app, key)
+            .unwrap()
+            .lanes
+            .iter()
+            .map(|l| match l {
+                Lane::Message(m) => m.text(),
+                _ => "envelope".into(),
+            })
+            .collect()
+    };
+    assert_eq!(
+        texts(&app),
+        ["/cue 1", "/two 2", "/three 3", "envelope", "envelope"],
+        "stored as shown: the message lanes, then the envelopes"
+    );
+    // Rows: the event row, /cue, /two, /three, then the envelopes. Drag /cue and /two below
+    // /three.
+    let target = Target {
+        key,
+        revision: app.project_revision(),
+        row: 1,
+    };
+    move_lanes(&mut app, target, 1..3, 2);
+    assert_eq!(
+        texts(&app),
+        ["/three 3", "/cue 1", "/two 2", "envelope", "envelope"]
+    );
+}
+
+#[test]
+fn a_message_lane_pasted_with_no_header_selected_goes_below_the_others() {
+    let (mut app, key) = message_and_envelopes();
+    crate::inspector::message_field::submit(&mut app, (key.track, key.slot), "/two 2");
+    // The typed lane is selected: copy it, delete it, and paste it back with nothing selected.
+    app.clip_view.editor.focused = true;
+    keypress(&mut app, Shortcut::Copy);
+    keypress(&mut app, Shortcut::Delete);
+    let before = clip_owned(&app, key).unwrap();
+    assert_eq!(before.lanes.iter().filter_map(Lane::message).count(), 1);
+    app.clip_view.editor.lanes = None;
+    app.clip_view.editor.focused = true;
+    keypress(&mut app, Shortcut::Paste);
+    let texts: Vec<_> = clip_owned(&app, key)
+        .unwrap()
+        .lanes
+        .iter()
+        .filter_map(Lane::message)
+        .map(|m| m.text())
+        .collect();
+    assert_eq!(texts, ["/cue 1", "/two 2"]);
+    assert_eq!(selected_rows(&app, key), vec![2]);
 }

@@ -434,7 +434,7 @@ pub(super) fn field_look(theme: &Theme, state: State, interaction: Interaction) 
 /// A right-aligned numeric field. The caller passes the draft, or the model value formatted
 /// by its `ValueFormat`, as its text. Musical fields use `TimeField`.
 pub(crate) struct Number {
-    pub placeholder: &'static str,
+    pub placeholder: Cow<'static, str>,
     pub surface: NumberSurface,
     pub adjust_text: Option<super::adjustment::TextAdjustment>,
     pub(super) time_field: Option<super::TimeField>,
@@ -448,9 +448,9 @@ pub(crate) enum NumberSurface {
 }
 
 impl Number {
-    pub(crate) fn new(placeholder: &'static str) -> Self {
+    pub(crate) fn new(placeholder: impl Into<Cow<'static, str>>) -> Self {
         Self {
-            placeholder,
+            placeholder: placeholder.into(),
             surface: NumberSurface::Device,
             adjust_text: None,
             time_field: None,

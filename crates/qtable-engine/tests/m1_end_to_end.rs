@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use qtable_engine::engine::{Command, Engine};
 use qtable_engine::model::{
-    BeatTime, Clip, ClipId, DeviceId, OscAddress, OscArgument, Project, Scene, SceneFollowActions,
-    SceneId, Slot, Tempo, Track, TrackId,
+    BeatTime, Clip, ClipId, Definitions, DeviceId, OscAddress, OscArgument, Project, Scene,
+    SceneFollowActions, SceneId, Slot, Tempo, Track, TrackId,
 };
 use qtable_test_support::{ReceivedMessage, TestReceiver};
 use rosc::OscType;
@@ -28,18 +28,29 @@ fn project(port_a: u16, port_b: u16) -> Project {
             id: SceneId(1),
             name: "Only scene".into(),
             follow_actions: SceneFollowActions::default(),
+            tempo: None,
+            time_signature: None,
         }],
         ..Project::default()
     };
-    project.tracks = vec![
-        track(1, "zero delay", TrackId(201), 0.0, "a"),
-        track(2, "positive delay", TrackId(202), 20.0, "b"),
-        track(3, "negative delay", TrackId(201), -20.0, "c"),
+    let definitions = &mut project.definitions;
+    let tracks = vec![
+        track(definitions, 1, "zero delay", TrackId(201), 0.0, "a"),
+        track(definitions, 2, "positive delay", TrackId(202), 20.0, "b"),
+        track(definitions, 3, "negative delay", TrackId(201), -20.0, "c"),
     ];
+    project.tracks = tracks;
     project
 }
 
-fn track(id: u64, name: &str, target: TrackId, delay_ms: f64, stem: &str) -> Track {
+fn track(
+    definitions: &mut Definitions,
+    id: u64,
+    name: &str,
+    target: TrackId,
+    delay_ms: f64,
+    stem: &str,
+) -> Track {
     let mut track = Track::new(TrackId(id), name, 1);
     track.route = Route::single(target);
     track.delay_ms = delay_ms;
@@ -52,18 +63,21 @@ fn track(id: u64, name: &str, target: TrackId, delay_ms: f64, stem: &str) -> Tra
     .unwrap();
     clip.events = vec![
         track.hit(
+            definitions,
             BeatTime::ZERO,
             OscAddress::Relative(format!("/{stem}/pulse")),
             vec![OscArgument::Int(10), OscArgument::Bool(true)],
             || DeviceId(id),
         ),
         track.hit(
+            definitions,
             BeatTime(1_440),
             OscAddress::Relative(format!("/{stem}/level")),
             vec![OscArgument::Float(0.5), OscArgument::String("warm".into())],
             || DeviceId(id),
         ),
         track.hit(
+            definitions,
             BeatTime(2_880),
             OscAddress::Absolute(format!("/absolute/{stem}")),
             vec![

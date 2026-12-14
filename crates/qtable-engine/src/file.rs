@@ -9,27 +9,22 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::Project;
 
-pub const FORMAT_VERSION: u32 = 16;
-mod legacy;
-mod v10;
-mod v11;
-mod v12;
-mod v13;
-mod v14;
-mod v15;
-mod v2;
-mod v3;
-mod v4;
-mod v5;
-mod v6;
-mod v7;
-mod v8;
-mod v9;
-
-#[cfg(test)]
-mod migration_tests;
-#[cfg(test)]
-mod v7_tests;
+/// Format 17 moved Target definitions into the project's registry (`Project.definitions`), and
+/// format 18 added to those definitions descriptions, an event's trigger encoding (Bare, Nil or
+/// Impulse), and what an imported entry records about its source, and format 19 the definition's
+/// own source record (the mount a template's relative entries sit under), and format 20 the
+/// snapshot an import keeps of what the receiver sent, and format 21 path variables: a Target's
+/// `variables`, braces in its Target Path, a hit's pinned `variables`, and each variable's control
+/// `value` (stored now, so the build that makes the control live needs no bump), and format 22 a
+/// scene's `tempo` and `time_signature`, and format 23 a variable's `values` as one ordered list of
+/// parts, ranges and names mixed (`[Range(0, 49), Name("all")]`), where 21 and 22 had one `Range`
+/// or one `Names`. Format 24 adds clip-owned message lanes and message hits. No migration
+/// (decided 2026-12-06: there were no production sets to carry), so this build reads only its own
+/// format and refuses every other by its header (17 to 22 never shipped); the frozen readers for
+/// formats 1 to 15 went with format 16. A reader for format 19, which format 20 only adds one
+/// optional field to, was cut on 2026-12-08: no release wrote it, and only sets saved by that
+/// week's development builds hold it.
+pub const FORMAT_VERSION: u32 = 24;
 
 #[derive(Debug)]
 pub enum FileError {
@@ -62,102 +57,26 @@ struct ProjectFile {
     project: Project,
 }
 
-/// A project read at its stored format, not yet walked forward to the current model.
-///
-/// Adding a new format means: one new variant, one `read` arm, and one `upgrade` arm
-/// from the previous latest version.
-///
 /// Bump checklist, in order:
-/// 1. Before reshaping or adding to a stored type, copy its old shape into the previous
-///    format's `file/vN.rs`. Frozen readers (v8 to v15 so far) deserialise some live model types;
-///    if the live type changes first, every older format silently reads the new shape.
+/// 1. Before reshaping or adding to a stored type, decide whether older sets must still load. A
+///    format that must keeps a frozen reader in `file/vN.rs` with the old shapes it needs, and an
+///    upgrade step to the new model; while there are no production sets, a bump may refuse older sets
+///    instead, as formats 17 and 18 do.
 /// 2. Bump `FORMAT_VERSION` for any new stored field or enum variant, defaulted or not.
-/// 3. Capture a fixture from the previous writer before the bump, and add the new golden.
+/// 3. Rewrite or add the fixtures and goldens the new format needs.
 /// 4. Give each new stored type `#[serde(deny_unknown_fields)]` and list it in `STORED_TYPES`
 ///    in `tests/strict_stored_fields.rs`.
 /// 5. Note the format in CHANGELOG.md.
 ///
 /// The policy for readers is in `docs/file-format.md`.
-enum Loaded {
-    V1(legacy::Project),
-    V2(v2::Project),
-    V3(v3::Project),
-    V4(v4::Project),
-    V5(v5::Project),
-    V6(v6::Project),
-    V7(v7::Project),
-    V8(v8::Project),
-    V9(v9::Project),
-    V10(v10::Project),
-    V11(v11::Project),
-    V12(v12::Project),
-    V13(v13::Project),
-    V14(v14::Project),
-    V15(v15::Project),
-    Current(Project),
-}
-
-/// Deserialise the stored project for `version`, without migrating it.
-fn read(version: u32, source: &str, options: &ron::Options) -> Result<Loaded, FileError> {
-    macro_rules! file_of {
-        ($ty:ty) => {{
-            #[derive(Deserialize)]
-            struct File {
-                project: $ty,
-            }
-            options
-                .from_str::<File>(source)
-                .map_err(FileError::Ron)?
-                .project
-        }};
+fn read(version: u32, source: &str, options: &ron::Options) -> Result<Project, FileError> {
+    if version != FORMAT_VERSION {
+        return Err(FileError::UnsupportedVersion(version));
     }
-    Ok(match version {
-        1 => Loaded::V1(file_of!(legacy::Project)),
-        2 => Loaded::V2(file_of!(v2::Project)),
-        3 => Loaded::V3(file_of!(v3::Project)),
-        4 => Loaded::V4(file_of!(v4::Project)),
-        5 => Loaded::V5(file_of!(v5::Project)),
-        6 => Loaded::V6(file_of!(v6::Project)),
-        7 => Loaded::V7(file_of!(v7::Project)),
-        8 => Loaded::V8(file_of!(v8::Project)),
-        9 => Loaded::V9(file_of!(v9::Project)),
-        10 => Loaded::V10(file_of!(v10::Project)),
-        11 => Loaded::V11(file_of!(v11::Project)),
-        12 => Loaded::V12(file_of!(v12::Project)),
-        13 => Loaded::V13(file_of!(v13::Project)),
-        14 => Loaded::V14(file_of!(v14::Project)),
-        15 => Loaded::V15(file_of!(v15::Project)),
-        FORMAT_VERSION => Loaded::Current(
-            options
-                .from_str::<ProjectFile>(source)
-                .map_err(FileError::Ron)?
-                .project,
-        ),
-        version => return Err(FileError::UnsupportedVersion(version)),
-    })
-}
-
-/// Walk one step toward the current model, in the chain's existing, irregular shape
-/// (v4 and v5 both migrate straight to v6, skipping v5 from v4).
-fn upgrade(loaded: Loaded) -> Result<Loaded, FileError> {
-    Ok(match loaded {
-        Loaded::V1(project) => Loaded::V2(legacy::migrate(project).map_err(FileError::Model)?),
-        Loaded::V2(project) => Loaded::V3(v2::migrate(project)),
-        Loaded::V3(project) => Loaded::V4(v3::migrate(project)),
-        Loaded::V4(project) => Loaded::V6(v4::migrate(project)),
-        Loaded::V5(project) => Loaded::V6(v5::migrate(project)),
-        Loaded::V6(project) => Loaded::V7(v6::migrate(project)),
-        Loaded::V7(project) => Loaded::V8(v7::migrate(project)),
-        Loaded::V8(project) => Loaded::V9(v8::migrate(project)),
-        Loaded::V9(project) => Loaded::V10(v9::migrate(project)),
-        Loaded::V10(project) => Loaded::V11(v10::migrate(project).map_err(FileError::Model)?),
-        Loaded::V11(project) => Loaded::V12(v11::migrate(project)),
-        Loaded::V12(project) => Loaded::V13(v12::migrate(project)),
-        Loaded::V13(project) => Loaded::V14(v13::migrate(project)),
-        Loaded::V14(project) => Loaded::V15(v14::migrate(project)),
-        Loaded::V15(project) => Loaded::Current(v15::migrate(project)),
-        current @ Loaded::Current(_) => current,
-    })
+    Ok(options
+        .from_str::<ProjectFile>(source)
+        .map_err(FileError::Ron)?
+        .project)
 }
 
 /// Load a versioned RON project, retaining newly invalid address characters for repair.
@@ -170,17 +89,11 @@ pub fn load(path: impl AsRef<Path>) -> Result<Project, FileError> {
     let options =
         ron::Options::default().with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME);
     let header: Header = options.from_str(&source).map_err(FileError::Ron)?;
-    let mut loaded = read(header.version, &source, &options)?;
-    let mut project = loop {
-        match loaded {
-            Loaded::Current(project) => break project,
-            other => loaded = upgrade(other)?,
-        }
-    };
+    let mut project = read(header.version, &source, &options)?;
     project.renumber_colliding_outputs();
     project.normalise_main();
     project.fill_unset_colours();
-    project.seed_event_values();
+    project.seed_values();
     project.validate_stored().map_err(FileError::Model)?;
     Ok(project)
 }
@@ -277,6 +190,8 @@ mod tests {
                 id: SceneId(id),
                 name: format!("scene {id}"),
                 follow_actions: SceneFollowActions::default(),
+                tempo: None,
+                time_signature: None,
             })
             .collect();
         let mut track = Track::new(TrackId(1), "track", 3);
@@ -288,11 +203,13 @@ mod tests {
         )
         .unwrap();
         let cue = OscAddress::Relative("/cue".into());
-        clip.events.push(
-            track.hit(BeatTime::ZERO, cue, vec![OscArgument::Bool(true)], || {
-                DeviceId(1)
-            }),
-        );
+        clip.events.push(track.hit(
+            &mut project.definitions,
+            BeatTime::ZERO,
+            cue,
+            vec![OscArgument::Bool(true)],
+            || DeviceId(1),
+        ));
         track.slots[0].clip = Some(clip);
         track.slots[1].has_stop_button = false;
         project.tracks.push(track);
@@ -478,16 +395,6 @@ mod tests {
     }
 
     #[test]
-    fn migrated_format_1_examples_load_and_validate() {
-        for name in ["generic-receiver", "bopos", "follow-demo", "grid-demo"] {
-            let file = format!("tests/fixtures/v1-example-{name}.ron");
-            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
-            assert!(fs::read_to_string(&path).unwrap().contains("version: 1,"));
-            load(&path).unwrap().validate().unwrap();
-        }
-    }
-
-    #[test]
     fn examples_are_current_format_with_named_devices_and_entries() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
         let mut seen = 0;
@@ -507,10 +414,10 @@ mod tests {
             for track in project.tracks.iter() {
                 for device in &track.devices {
                     assert_ne!(device.name, "Target", "{shown}: track {:?}", track.name);
-                    let Some(target) = device.target() else {
+                    let Some(target) = device.target_view(&project.definitions) else {
                         continue;
                     };
-                    for event in &target.events {
+                    for event in target.events() {
                         assert!(
                             !event.name.is_empty(),
                             "{shown}: unnamed event {:?} on {:?}",
@@ -521,7 +428,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(seen, 6);
+        assert_eq!(seen, 9);
     }
 
     #[test]
@@ -564,48 +471,37 @@ mod tests {
     }
 
     #[test]
-    fn reads_handwritten_defaults_and_beat_positions() {
-        let file = path("handwritten");
-        fs::write(
-            &file,
-            r#"#![enable(implicit_some)]
-(
-    version: 1,
-    project: Project(
-        destinations: [Destination(id: DestinationId(1), name: "local", host: "127.0.0.1", port: 9000)],
-        targets: [Target(id: TargetId(1), name: "main", destination: DestinationId(1))],
-        scenes: [
-            Scene(id: SceneId(1), name: "Only row"),
-            Scene(id: SceneId(2), name: "Gap row"),
-        ],
-        tracks: [Track(id: TrackId(1), name: "Only track", target: TargetId(1), slots: [
-            Slot(clip: Clip(id: ClipId(1), name: "Cue", length: 1.0, events: [
-                Event(position: 0.5, address: Relative("/cue")),
-            ])),
-            Slot(),
-        ])],
-    ),
-)"#,
-        )
-        .unwrap();
-
-        let project = load(&file).unwrap();
-        let track = &project.tracks[0];
-        let clip = track.slots[0].clip.as_ref().unwrap();
-        assert_eq!(project.tempo.bpm(), 120.0);
-        assert_eq!(track.route, Route::single(project.outputs[0].id));
-        assert_eq!(track.colour, LIVE_CLIP_PALETTE[0]);
-        assert_eq!(track.delay_ms, 0.0);
-        assert_eq!(clip.length(), BeatTime::from_beats(1).unwrap());
-        assert!(clip.looping);
-        assert_eq!(clip.colour, track.colour);
-        assert_eq!(clip.events[0].position, BeatTime(480));
-        assert!(clip.events[0].arguments.is_empty());
-        assert_eq!(track.slots[1], Slot::default());
-        assert_eq!(
-            ron::from_str::<BeatTime>("0.333333333").unwrap(),
-            BeatTime(320)
+    fn a_format_16_set_is_refused_with_the_version_error() {
+        // Format 17 moved Target entries into the definition registry with no migration
+        // (decided 2026-12-06: no production sets to carry), so a format-16 set, and every
+        // older one, is refused by its header with the version error, whatever its body holds.
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/refused/format-16-particles.ron");
+        assert!(
+            fs::read_to_string(&fixture)
+                .unwrap()
+                .contains("version: 16,")
         );
-        let _ = fs::remove_file(file);
+        let error = load(&fixture).unwrap_err();
+        assert!(
+            matches!(error, FileError::UnsupportedVersion(16)),
+            "{error}"
+        );
+        assert_eq!(
+            error.to_string(),
+            "unsupported project format version 16; this build supports version 24"
+        );
+        // Formats 17 and 18 never shipped and have no reader either: each only adds to the shapes
+        // before it, but a reader would have to say so in the version error, and no set in use
+        // needs one.
+        for version in [1, 2, 10, 15, 17, 18, 20, 21] {
+            let file = path(&format!("format-{version}"));
+            fs::write(&file, format!("(version: {version}, project: ())")).unwrap();
+            assert!(
+                matches!(load(&file), Err(FileError::UnsupportedVersion(v)) if v == version),
+                "format {version}"
+            );
+            let _ = fs::remove_file(file);
+        }
     }
 }

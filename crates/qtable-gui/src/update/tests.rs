@@ -36,6 +36,14 @@ fn send(app: &mut App, message: Message) {
     let _ = update(app, message);
 }
 
+/// A new clip starts with Loop off; the Length field edits the loop length only with Loop on.
+fn turn_loop_on(app: &mut App, track: TrackId) {
+    send(
+        app,
+        Message::Inspector(inspector::Message::ToggleLoop(track, 0)),
+    );
+}
+
 fn select(app: &mut App, track: TrackId, slot: usize) {
     send(app, Message::Grid(grid::Action::Select(track, slot)));
 }
@@ -200,6 +208,7 @@ fn musical_sixteenth_fractions_reach_clip_and_scene_fields() {
     use qtable_engine::model::BeatTime;
     let mut app = app_with_two_tracks_and_clips();
     let track = track_ids(&app)[0];
+    turn_loop_on(&mut app, track);
     let scene = app.project().scenes[0].id;
     for message in [
         Inspector::Length(track, 0, "0.2.1+1/3".into()),
@@ -444,6 +453,7 @@ fn musical_time_whole_text_reaches_clip_markers_follow_time_and_scene_duration()
     for (text, ticks) in [("5", 19200), ("5.2", 21120), ("5.2.3", 21840)] {
         let mut app = app_with_two_tracks_and_clips();
         let track = track_ids(&app)[0];
+        turn_loop_on(&mut app, track);
         let scene = app.project().scenes[0].id;
         for message in [
             I::Length(track, 0, text.into()),
@@ -462,7 +472,7 @@ fn musical_time_whole_text_reaches_clip_markers_follow_time_and_scene_duration()
         for (text, ticks) in [("2", 3840), ("2.2", 4800), ("2.2.3", 5280)] {
             let mut app = app_with_two_tracks_and_clips();
             let track = track_ids(&app)[0];
-            send(&mut app, Message::Inspector(I::ToggleLoop(track, 0)));
+            // A new clip starts with Loop off, so the markers edit independently.
             // Leave a generous valid region for each independently edited marker.
             send(
                 &mut app,
@@ -484,4 +494,36 @@ fn musical_time_whole_text_reaches_clip_markers_follow_time_and_scene_duration()
             );
         }
     }
+}
+
+#[test]
+fn the_tempo_field_follows_a_scene_tempo_that_a_command_took_before_the_tick() {
+    // A scene with no clips launched on a stopped transport sets its tempo at once.
+    let mut project = Project::default();
+    let mut scene = qtable_engine::model::Scene::new(SceneId(1), "A");
+    scene.tempo = Some(qtable_engine::model::Tempo::new(90.0).unwrap());
+    project.scenes.push(scene);
+    let engine = Engine::new(project).expect("engine starts");
+    let mut app = App::new(engine, crate::fields::format_tempo(120.0), None);
+    send(
+        &mut app,
+        Message::Grid(grid::Action::LaunchScene(SceneId(1))),
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while app.engine.snapshot().tempo_bpm != 90.0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the scene's tempo never reached the transport"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    // A command lands between the scheduler's publish and the Tick, and takes the change into
+    // the set first.
+    send(&mut app, Message::Edit(EditMessage::AddTrack));
+    assert_eq!(app.project().tempo.bpm(), 90.0);
+    send(&mut app, Message::Tick);
+    assert_eq!(app.tempo_input, crate::fields::format_tempo(90.0));
+    // Enter on the untouched field leaves the scene's tempo.
+    send(&mut app, Message::TempoSubmitted);
+    assert_eq!(app.project().tempo.bpm(), 90.0);
 }

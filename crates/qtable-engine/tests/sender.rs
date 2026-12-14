@@ -1,6 +1,8 @@
 use std::time::Duration;
 
-use qtable_engine::model::{BeatTime, DeviceId, OscAddress, OscArgument, Track, TrackId};
+use qtable_engine::model::{
+    BeatTime, Definitions, DeviceId, OscAddress, OscArgument, Track, TrackId, TriggerEncoding,
+};
 use qtable_engine::sender::{OscSender, event_packet, resolve_address};
 use qtable_test_support::TestReceiver;
 use rosc::OscType;
@@ -14,6 +16,7 @@ fn sends_resolved_events_with_typed_arguments_and_updated_destination() {
     let play = OscAddress::Relative("/play".into());
     let mut track = Track::new(TrackId(1), "track", 0);
     let event = track.hit(
+        &mut Definitions::default(),
         BeatTime::ZERO,
         play.clone(),
         vec![
@@ -25,7 +28,11 @@ fn sends_resolved_events_with_typed_arguments_and_updated_destination() {
         ],
         || DeviceId(1),
     );
-    let packet = event_packet(&event, &resolve_address("/custom", &play));
+    let packet = event_packet(
+        &event,
+        TriggerEncoding::Bare,
+        &resolve_address("/custom", &play),
+    );
     let mut sender = OscSender::new().unwrap();
     assert_eq!(sender.prepare(&destination).unwrap(), first.addr());
     // Repeated sends exercise the cached endpoint; changing the port must reroute.

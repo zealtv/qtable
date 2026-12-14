@@ -25,6 +25,7 @@ pub(crate) fn changed_field(message: &Message) -> Option<DraftKey> {
             crate::device_chain::particles_face::Action::Draft(key, _),
         )) => Some(*key),
         Message::TempoChanged(_) => Some(DraftKey::Tempo),
+        Message::SignatureChanged(key, _) => Some(*key),
         Message::Edit(EditMessage::PathChanged(id, _)) => {
             Some(DraftKey::Track(*id, TrackField::Path))
         }
@@ -115,6 +116,10 @@ pub(crate) fn commit(app: &mut App) {
     let revision = app.project_revision();
     match key {
         DraftKey::Tempo => crate::transport::commit_tempo(app),
+        DraftKey::SignatureNumerator | DraftKey::SignatureDenominator => {
+            crate::transport::commit_signature(app, key);
+            return;
+        }
         DraftKey::Clip { track, slot, field } => {
             if crate::inspector::clip_panel_update::commit(app, track, slot, field, value)
                 == Report::Settled
@@ -151,6 +156,7 @@ pub(crate) fn submitted_field(message: &Message) -> Option<DraftKey> {
             crate::device_chain::particles_face::Action::Submit(key),
         )) => Some(*key),
         Message::TempoSubmitted => Some(DraftKey::Tempo),
+        Message::SignatureSubmitted(key) => Some(*key),
         Message::Edit(EditMessage::PathSubmitted(id, _)) => {
             Some(DraftKey::Track(*id, TrackField::Path))
         }

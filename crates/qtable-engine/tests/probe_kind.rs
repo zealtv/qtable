@@ -54,6 +54,8 @@ fn project(port: u16) -> Project {
             id: SceneId(1),
             name: "Scene".into(),
             follow_actions: Default::default(),
+            tempo: None,
+            time_signature: None,
         }],
         ..Project::default()
     }
@@ -63,8 +65,11 @@ fn project(port: u16) -> Project {
 fn a_probe_lists_two_parameters_and_the_descriptor_names_them() {
     let project = project(9000);
     let track = project.track(TrackId(1)).unwrap();
-    let keys: Vec<_> = track.parameters().map(|p| p.key.0).collect();
-    assert_eq!(keys, ["level", "mode"]);
+    let keys: Vec<_> = track
+        .parameters(&project.definitions)
+        .map(|p| p.key.0)
+        .collect();
+    assert_eq!(keys, [DEVICE_ON, "level", "mode"]);
     let describe = |parameter: &str| {
         let field = argument(parameter).on(TrackId(1));
         describe_control(&project, &ControlRef::Argument(field)).unwrap()
@@ -90,10 +95,23 @@ fn a_lane_on_a_probe_parameter_validates_with_the_seams_spec_and_axis() {
     project.validate().unwrap();
     let track = project.track(TrackId(1)).unwrap();
     let mode = argument("mode");
-    assert_eq!(track.argument_axis(&mode), Some(Axis::Discrete));
-    assert_eq!(track.argument_spec(&mode).unwrap().max, 2.0);
     assert_eq!(
-        track.argument_info(&mode).unwrap().field().value_labels(),
+        track.argument_axis(&project.definitions, &mode),
+        Some(Axis::Discrete)
+    );
+    assert_eq!(
+        track
+            .argument_spec(&project.definitions, &mode)
+            .unwrap()
+            .max,
+        2.0
+    );
+    assert_eq!(
+        track
+            .argument_info(&project.definitions, &mode)
+            .unwrap()
+            .field()
+            .value_labels(),
         ["Off", "Slow", "Fast"]
     );
     // The spec the seam gives is what validation holds a point to.
@@ -210,13 +228,21 @@ fn a_clip_with_a_probe_lane_moves_pastes_and_takes_a_hit() {
         id: SceneId(2),
         name: "Two".into(),
         follow_actions: Default::default(),
+        tempo: None,
+        time_signature: None,
     });
+    let definition = project
+        .definitions
+        .add(DefinitionData::new(DefinitionId(0), "Target"));
     let track = &mut project.tracks[0];
     track.slots.push(Slot::default());
-    let target = Device::new(DeviceId(2), DeviceKind::Target(TargetDevice::default()));
+    let target = Device::new(
+        DeviceId(2),
+        DeviceKind::Target(TargetDevice::new(definition)),
+    );
     track.devices.insert(0, target);
-    track.devices[0]
-        .target_mut()
+    project
+        .definition_of_mut(DeviceId(2))
         .unwrap()
         .events
         .push(EventDef {
@@ -224,6 +250,9 @@ fn a_clip_with_a_probe_lane_moves_pastes_and_takes_a_hit() {
             name: String::new(),
             path: OscAddress::Relative("/cue".into()),
             fields: vec![],
+            description: String::new(),
+            source: None,
+            trigger_encoding: Default::default(),
         });
     project.validate().unwrap();
     let apply = |project: &mut Project, edit: ProjectEdit| edit::apply(project, edit).unwrap();
@@ -234,8 +263,10 @@ fn a_clip_with_a_probe_lane_moves_pastes_and_takes_a_hit() {
         definition: EventRef {
             device: DeviceId(2),
             key: EntryKey("cue".into()),
-        },
+        }
+        .into(),
         arguments: vec![],
+        variables: Default::default(),
     };
     apply(
         &mut project,
@@ -255,7 +286,11 @@ fn a_clip_with_a_probe_lane_moves_pastes_and_takes_a_hit() {
 
     // Paste a copy into the second slot, then move it back over the first.
     let copy = Box::new(project.clip(TrackId(1), 0).unwrap().clone());
-    let carried = Carried::from_clip(project.track(TrackId(1)).unwrap(), &copy);
+    let carried = Carried::from_clip(
+        &project.definitions,
+        project.track(TrackId(1)).unwrap(),
+        &copy,
+    );
     apply(
         &mut project,
         ProjectEdit::PasteClip {
@@ -305,9 +340,10 @@ fn device_on_gates_a_probes_parameters_like_any_chain_device() {
     };
     assert!(project.parameter(&level).unwrap().enabled);
     assert_eq!(project.parameter_recipients(&level).len(), 1);
+    // Device On doesn't disable the parameter in the model: playback samples it at each send.
     project.tracks[0].devices[0].active = false;
-    assert!(!project.parameter(&level).unwrap().enabled);
-    assert!(project.parameter_recipients(&level).is_empty());
+    assert!(project.parameter(&level).unwrap().enabled);
+    assert_eq!(project.parameter_recipients(&level).len(), 1);
     // Playing the clip sends nothing from an inactive device.
     let mut engine = Engine::new(project).unwrap();
     engine

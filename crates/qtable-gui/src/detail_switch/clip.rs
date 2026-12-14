@@ -52,7 +52,18 @@ impl ClipPicture {
                 (ticks.saturating_sub(span.0) as f64 / length as f64).clamp(0.0, 1.0) as f32
             }
         };
-        let lanes = clip.lane_refs();
+        // Event lanes in the clip's order, then its message lanes, as the editor lists them.
+        let lanes: Vec<qtable_engine::model::HitRef> = clip
+            .lane_refs()
+            .into_iter()
+            .map(Into::into)
+            .chain(
+                clip.lanes
+                    .iter()
+                    .filter_map(|l| l.message())
+                    .map(|m| qtable_engine::model::HitRef::Message(m.key.clone())),
+            )
+            .collect();
         let hits: Vec<(f32, u8)> = clip
             .events
             .iter()

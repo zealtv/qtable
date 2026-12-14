@@ -1,0 +1,214 @@
+{
+  "tree": {
+    "FULL_PATH": "/",
+    "DESCRIPTION": "A fleet of targets, each with the same shape",
+    "CONTENTS": {
+      "strings": {
+        "FULL_PATH": "/strings",
+        "DESCRIPTION": "the strings target",
+        "CONTENTS": {
+          "p": {
+            "FULL_PATH": "/strings/p",
+            "CONTENTS": {
+              "gain": {
+                "FULL_PATH": "/strings/p/gain",
+                "TYPE": "f",
+                "ACCESS": 3,
+                "VALUE": [
+                  0.5
+                ],
+                "RANGE": [
+                  {
+                    "MIN": 0.0,
+                    "MAX": 1.0
+                  }
+                ],
+                "DESCRIPTION": "Output level"
+              },
+              "voice": {
+                "FULL_PATH": "/strings/p/voice",
+                "CONTENTS": {
+                  "cutoff": {
+                    "FULL_PATH": "/strings/p/voice/cutoff",
+                    "TYPE": "f",
+                    "ACCESS": 3,
+                    "VALUE": [
+                      800.0
+                    ],
+                    "RANGE": [
+                      {
+                        "MIN": 20.0,
+                        "MAX": 12000.0
+                      }
+                    ],
+                    "UNIT": "frequency.hz"
+                  }
+                }
+              }
+            }
+          },
+          "e": {
+            "FULL_PATH": "/strings/e",
+            "CONTENTS": {
+              "note": {
+                "FULL_PATH": "/strings/e/note",
+                "TYPE": "ii",
+                "ACCESS": 2,
+                "RANGE": [
+                  {
+                    "MIN": 0,
+                    "MAX": 127
+                  },
+                  {
+                    "MIN": 0,
+                    "MAX": 127
+                  }
+                ],
+                "DESCRIPTION": "Play a note: pitch, velocity"
+              }
+            }
+          }
+        }
+      },
+      "brass": {
+        "FULL_PATH": "/brass",
+        "DESCRIPTION": "the brass target",
+        "CONTENTS": {
+          "p": {
+            "FULL_PATH": "/brass/p",
+            "CONTENTS": {
+              "gain": {
+                "FULL_PATH": "/brass/p/gain",
+                "TYPE": "f",
+                "ACCESS": 3,
+                "VALUE": [
+                  0.5
+                ],
+                "RANGE": [
+                  {
+                    "MIN": 0.0,
+                    "MAX": 1.0
+                  }
+                ],
+                "DESCRIPTION": "Output level"
+              },
+              "voice": {
+                "FULL_PATH": "/brass/p/voice",
+                "CONTENTS": {
+                  "cutoff": {
+                    "FULL_PATH": "/brass/p/voice/cutoff",
+                    "TYPE": "f",
+                    "ACCESS": 3,
+                    "VALUE": [
+                      800.0
+                    ],
+                    "RANGE": [
+                      {
+                        "MIN": 20.0,
+                        "MAX": 12000.0
+                      }
+                    ],
+                    "UNIT": "frequency.hz"
+                  }
+                }
+              }
+            }
+          },
+          "e": {
+            "FULL_PATH": "/brass/e",
+            "CONTENTS": {
+              "note": {
+                "FULL_PATH": "/brass/e/note",
+                "TYPE": "ii",
+                "ACCESS": 2,
+                "RANGE": [
+                  {
+                    "MIN": 0,
+                    "MAX": 127
+                  },
+                  {
+                    "MIN": 0,
+                    "MAX": 127
+                  }
+                ],
+                "DESCRIPTION": "Play a note: pitch, velocity"
+              }
+            }
+          }
+        }
+      },
+      "all": {
+        "FULL_PATH": "/all",
+        "DESCRIPTION": "the all target",
+        "CONTENTS": {
+          "p": {
+            "FULL_PATH": "/all/p",
+            "CONTENTS": {
+              "gain": {
+                "FULL_PATH": "/all/p/gain",
+                "TYPE": "f",
+                "ACCESS": 3,
+                "VALUE": [
+                  0.5
+                ],
+                "RANGE": [
+                  {
+                    "MIN": 0.0,
+                    "MAX": 1.0
+                  }
+                ],
+                "DESCRIPTION": "Output level"
+              },
+              "voice": {
+                "FULL_PATH": "/all/p/voice",
+                "CONTENTS": {
+                  "cutoff": {
+                    "FULL_PATH": "/all/p/voice/cutoff",
+                    "TYPE": "f",
+                    "ACCESS": 3,
+                    "VALUE": [
+                      800.0
+                    ],
+                    "RANGE": [
+                      {
+                        "MIN": 20.0,
+                        "MAX": 12000.0
+                      }
+                    ],
+                    "UNIT": "frequency.hz"
+                  }
+                }
+              }
+            }
+          },
+          "e": {
+            "FULL_PATH": "/all/e",
+            "CONTENTS": {
+              "note": {
+                "FULL_PATH": "/all/e/note",
+                "TYPE": "ii",
+                "ACCESS": 2,
+                "RANGE": [
+                  {
+                    "MIN": 0,
+                    "MAX": 127
+                  },
+                  {
+                    "MIN": 0,
+                    "MAX": 127
+                  }
+                ],
+                "DESCRIPTION": "Play a note: pitch, velocity"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "host_info": {
+    "NAME": "bopOS",
+    "OSC_PORT": 9000,
+    "OSC_TRANSPORT": "UDP"
+  }
+}

@@ -1,5 +1,6 @@
 //! Stored device chains (LOM `Track.devices`).
 use super::*;
+use std::borrow::Cow;
 
 #[cfg(feature = "test-kinds")]
 mod probe;
@@ -27,14 +28,28 @@ pub use particles::{
 mod stream;
 pub use stream::{StreamClass, StreamDecl, StreamOutput};
 
+/// The parameter key Device On answers under in the parameter seam: every device's first
+/// parameter, an address-less on/off toggle with one argument, `DEVICE_ON_FIELD` (as Live lists
+/// Device On as parameter 0). Reserved, so no entry may take it.
 pub const DEVICE_ON: &str = "device_on";
+
+/// The key of Device On's one argument, as every one-argument parameter a kind keeps itself
+/// names its own.
+pub const DEVICE_ON_FIELD: &str = "value";
+
+/// The parameter key a Target's path variables answer under in the parameter seam: one
+/// address-less parameter whose arguments are the variables, keyed by each variable's key.
+/// Reserved, so no entry may take it (decided 2026-12-09, as `device_on` is).
+pub const TARGET_PATH: &str = "target_path";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Device {
     pub id: DeviceId,
     pub name: String,
-    /// LOM "Device On". An inactive device sends nothing.
+    /// LOM "Device On": the stored switch. An envelope or a hand may drive it during playback
+    /// (`DEVICE_ON`); the scheduler samples what is in force at each send's beat, and a device
+    /// that is off then sends nothing.
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub active: bool,
     /// Saved view state; older sets open on the generated controls.
@@ -112,13 +127,36 @@ impl Device {
         }
     }
 
-    /// The Target definition, or None for any other kind.
-    pub fn target(&self) -> Option<&TargetDevice> {
-        self.kind.target()
-    }
-
-    pub fn target_mut(&mut self) -> Option<&mut TargetDevice> {
-        self.kind.target_mut()
+    /// Device On as a parameter (`DEVICE_ON`), which every kind answers, generators included
+    /// (decided 2026-12-11): one Bool toggle, 0 off and 1 on, with no address, so it sends nothing
+    /// itself and gates what the device sends. A generator's stream reads it as playback has it.
+    pub fn device_on_parameter(&self) -> ParameterInfo<'static> {
+        let spec = ParameterSpec {
+            name: Cow::Borrowed("Device On"),
+            min: 0.0,
+            max: 1.0,
+            default: 1.0,
+            kind: ParameterKind::Enum(&["Off", "On"]),
+            unit: Unit::None,
+        };
+        ParameterInfo {
+            key: ParameterKey(DEVICE_ON.into()),
+            name: Cow::Borrowed("Device On"),
+            fields: vec![FieldInfo {
+                key: Cow::Owned(FieldKey(DEVICE_ON_FIELD.into())),
+                name: Cow::Borrowed("Device On"),
+                spec: Cow::Owned(spec),
+                value: if self.active { 1.0 } else { 0.0 },
+                value_type: FieldType::Bool,
+                control: Control::Toggle,
+                options: Cow::Borrowed(&[]),
+                threshold: 0.0,
+                axis: Axis::Discrete,
+            }],
+            output: Cow::Owned(ParameterOutput::default()),
+            mapping: None,
+            enabled: true,
+        }
     }
 
     /// The Particles device's stored shape, or None for any other kind.
@@ -131,58 +169,43 @@ impl Device {
 }
 
 impl DeviceKind {
-    /// The Target definition, or None for any other kind. The match stays exhaustive, so a
-    /// new kind fails to compile here until it says what it answers.
-    pub fn target(&self) -> Option<&TargetDevice> {
-        match self {
-            Self::Target(target) => Some(target),
-            Self::Monitor(_) | Self::Particles(_) => None,
-            #[cfg(feature = "test-kinds")]
-            Self::Probe(_) | Self::Pulse(_) => None,
-        }
-    }
-
-    pub fn target_mut(&mut self) -> Option<&mut TargetDevice> {
-        match self {
-            Self::Target(target) => Some(target),
-            Self::Monitor(_) | Self::Particles(_) => None,
-            #[cfg(feature = "test-kinds")]
-            Self::Probe(_) | Self::Pulse(_) => None,
-        }
-    }
-
     /// The one match a new kind must answer for its parameters ("which parameters do you have,
     /// and where do their values live?"). Everything that lists, resolves, sets or addresses a
-    /// parameter reaches a kind through here, so a kind fails to compile until it answers.
-    pub fn parameters(&self) -> &dyn ParameterHost {
+    /// parameter reaches a kind through here, so a kind fails to compile until it answers. A
+    /// Target's parameters come from its definition in the project's registry, so it answers
+    /// with its instance and `DeviceHost` resolves it.
+    pub fn parameters(&self) -> KindParameters<'_> {
         match self {
-            Self::Target(target) => target,
-            Self::Monitor(monitor) => monitor,
-            Self::Particles(particles) => particles.as_ref(),
+            Self::Target(target) => KindParameters::Target(target),
+            Self::Monitor(monitor) => KindParameters::Own(monitor),
+            Self::Particles(particles) => KindParameters::Own(particles.as_ref()),
             #[cfg(feature = "test-kinds")]
-            Self::Probe(probe) => probe,
+            Self::Probe(probe) => KindParameters::Own(probe),
             #[cfg(feature = "test-kinds")]
-            Self::Pulse(pulse) => pulse,
+            Self::Pulse(pulse) => KindParameters::Own(pulse),
         }
     }
 
-    pub fn parameters_mut(&mut self) -> &mut dyn ParameterHost {
+    pub fn parameters_mut(&mut self) -> KindParametersMut<'_> {
         match self {
-            Self::Target(target) => target,
-            Self::Monitor(monitor) => monitor,
-            Self::Particles(particles) => particles.as_mut(),
+            Self::Target(target) => KindParametersMut::Target(target),
+            Self::Monitor(monitor) => KindParametersMut::Own(monitor),
+            Self::Particles(particles) => KindParametersMut::Own(particles.as_mut()),
             #[cfg(feature = "test-kinds")]
-            Self::Probe(probe) => probe,
+            Self::Probe(probe) => KindParametersMut::Own(probe),
             #[cfg(feature = "test-kinds")]
-            Self::Pulse(pulse) => pulse,
+            Self::Pulse(pulse) => KindParametersMut::Own(pulse),
         }
     }
 
     /// The events this kind defines, in definition order; none for a kind without
-    /// `has_events`. Like `parameters`, an exhaustive match a new kind must answer.
-    pub fn events(&self) -> &[EventDef] {
+    /// `has_events`. Like `parameters`, an exhaustive match a new kind must answer; a Target's
+    /// come from its definition.
+    pub fn events<'a>(&'a self, definitions: &'a Definitions) -> &'a [EventDef] {
         match self {
-            Self::Target(target) => &target.events,
+            Self::Target(target) => definitions
+                .get(target.definition)
+                .map_or(&[], |d| d.events.as_slice()),
             Self::Monitor(_) | Self::Particles(_) => &[],
             #[cfg(feature = "test-kinds")]
             Self::Probe(_) | Self::Pulse(_) => &[],
@@ -266,37 +289,39 @@ impl DeviceKind {
     }
 }
 
-/// A chain device answers for its kind's parameters, adding what only the device holds: Device
-/// On. An inactive device's parameters are disabled, so they send nothing.
-impl ParameterHost for Device {
-    fn host_name(&self) -> std::borrow::Cow<'_, str> {
-        (&self.name).into()
-    }
-    fn parameters(&self) -> Vec<ParameterInfo<'_>> {
-        let mut parameters = self.kind.parameters().parameters();
-        parameters.iter_mut().for_each(|p| self.apply_device_on(p));
-        parameters
-    }
-    fn parameter(&self, key: &ParameterKey) -> Option<ParameterInfo<'_>> {
-        let mut parameter = self.kind.parameters().parameter(key)?;
-        self.apply_device_on(&mut parameter);
-        Some(parameter)
-    }
-    fn set_values(&mut self, key: &ParameterKey, checked: &[(FieldKey, f64)]) {
-        self.kind.parameters_mut().set_values(key, checked);
-    }
-    #[cfg(feature = "test-kinds")]
-    fn output_mut(&mut self, key: &ParameterKey) -> Option<&mut ParameterOutput> {
-        self.kind.parameters_mut().output_mut(key)
-    }
-    fn address_piece(&self, key: &ParameterKey) -> Option<OscAddress> {
-        self.kind.parameters().address_piece(key)
-    }
+/// How a kind answers for its parameters: a Target through its definition, any other kind
+/// from what it stores itself.
+pub enum KindParameters<'a> {
+    Target(&'a TargetDevice),
+    Own(&'a dyn ParameterHost),
 }
+
+pub enum KindParametersMut<'a> {
+    Target(&'a mut TargetDevice),
+    Own(&'a mut dyn ParameterHost),
+}
+
 impl Device {
-    fn apply_device_on(&self, parameter: &mut ParameterInfo<'_>) {
-        parameter.enabled = self.active;
-        parameter.output.to_mut().enabled = self.active;
+    /// Store values the caller has already checked against the parameter's specs.
+    pub(crate) fn set_values(&mut self, key: &ParameterKey, checked: &[(FieldKey, f64)]) {
+        if key.0 == DEVICE_ON {
+            if let Some((_, value)) = checked.iter().find(|(f, _)| f.0 == DEVICE_ON_FIELD) {
+                self.active = *value >= 0.5;
+            }
+            return;
+        }
+        match self.kind.parameters_mut() {
+            KindParametersMut::Target(target) => target.set_values(key, checked),
+            KindParametersMut::Own(host) => host.set_values(key, checked),
+        }
+    }
+
+    #[cfg(feature = "test-kinds")]
+    pub(crate) fn output_mut(&mut self, key: &ParameterKey) -> Option<&mut ParameterOutput> {
+        match self.kind.parameters_mut() {
+            KindParametersMut::Target(_) => None,
+            KindParametersMut::Own(host) => host.output_mut(key),
+        }
     }
 }
 
@@ -324,16 +349,25 @@ impl NewDevice {
         self.kind().default_name()
     }
 
+    /// The kind's shape, for its category and name. A Target's names no definition yet:
+    /// `build` gives it one.
     pub fn kind(self) -> DeviceKind {
         match self {
-            Self::Target => DeviceKind::Target(TargetDevice::default()),
+            Self::Target => DeviceKind::Target(TargetDevice::new(DefinitionId(0))),
             Self::Monitor => DeviceKind::Monitor(MonitorDevice::default()),
             Self::Particles => DeviceKind::Particles(Box::default()),
         }
     }
 
-    pub fn build(self, id: DeviceId) -> Device {
-        Device::new(id, self.kind())
+    /// A new device of this kind. A Target gets a fresh, empty definition of its own in
+    /// `definitions`, named after the device, as a hand-typed Target has always been its own.
+    pub fn build(self, id: DeviceId, definitions: &mut Definitions) -> Device {
+        let mut device = Device::new(id, self.kind());
+        if let Some(instance) = device.kind.target_mut() {
+            instance.definition =
+                definitions.add(DefinitionData::new(DefinitionId(0), &device.name));
+        }
+        device
     }
 }
 
@@ -360,13 +394,33 @@ impl Project {
             .find_map(|track| track.device(id).map(|device| (track, device)))
     }
 
+    /// The track that holds a device, for writing, beside the registry: a Target edit needs
+    /// both. Takes mutable access to that one track only.
+    pub fn device_owner_mut(&mut self, id: DeviceId) -> Option<(&mut Track, &mut Definitions)> {
+        let Project {
+            tracks,
+            outputs,
+            main,
+            definitions,
+            ..
+        } = self;
+        let track = tracks
+            .iter_mut()
+            .chain(outputs.iter_mut())
+            .chain([main])
+            .find(|track| track.device(id).is_some())?;
+        Some((track, definitions))
+    }
+
+    /// Mutable access copies only the strip that holds the device: the search reads, since
+    /// `&mut` on a shared track copies it (`Track` is shared until mutated).
     pub fn device_mut(&mut self, id: DeviceId) -> Option<&mut Device> {
         self.tracks
             .iter_mut()
             .chain(&mut self.outputs)
             .chain([&mut self.main])
-            .flat_map(|track| &mut track.devices)
-            .find(|device| device.id == id)
+            .find(|track| track.device(id).is_some())?
+            .device_mut(id)
     }
 }
 
@@ -383,17 +437,30 @@ impl Track {
     /// (conforming envelopes, rehoming lanes) rewrites. None for anything that doesn't
     /// resolve on this track. Whether an argument exists, and its spec, axis and value, are
     /// asked through `Track::host`, whatever the device kind.
-    pub fn argument(&self, reference: &ArgumentRef) -> Option<(&Device, &ParameterDef, &FieldDef)> {
-        let (device, parameter) = self.argument_parameter(reference)?;
+    pub fn argument<'a>(
+        &'a self,
+        definitions: &'a Definitions,
+        reference: &ArgumentRef,
+    ) -> Option<(&'a Device, &'a ParameterDef, &'a FieldDef)> {
+        let (device, parameter) = self.argument_parameter(definitions, reference)?;
         Some((device, parameter, parameter.field(&reference.field)?))
     }
 
     /// `argument` without the field: the Target definition of the parameter the reference names,
     /// for callers that carry a parameter whose field may be gone.
-    pub fn argument_parameter(&self, reference: &ArgumentRef) -> Option<(&Device, &ParameterDef)> {
+    pub fn argument_parameter<'a>(
+        &'a self,
+        definitions: &'a Definitions,
+        reference: &ArgumentRef,
+    ) -> Option<(&'a Device, &'a ParameterDef)> {
         let DeviceRef::Chain(id) = reference.device;
         let device = self.device(id)?;
-        Some((device, device.target()?.parameter(&reference.parameter)?))
+        Some((
+            device,
+            device
+                .target_view(definitions)?
+                .parameter(&reference.parameter)?,
+        ))
     }
 
     pub fn device_index(&self, id: DeviceId) -> Option<usize> {
@@ -415,23 +482,30 @@ impl Track {
     }
 
     /// Every event the chain's devices define, in chain order.
-    pub fn event_refs(&self) -> impl Iterator<Item = EventRef> {
-        self.devices.iter().flat_map(|device| {
-            device.kind.events().iter().map(|event| EventRef {
-                device: device.id,
-                key: event.key.clone(),
-            })
+    pub fn event_refs<'a>(
+        &'a self,
+        definitions: &'a Definitions,
+    ) -> impl Iterator<Item = EventRef> + 'a {
+        self.devices.iter().flat_map(move |device| {
+            device
+                .kind
+                .events(definitions)
+                .iter()
+                .map(|event| EventRef {
+                    device: device.id,
+                    key: event.key.clone(),
+                })
         })
     }
 
-    /// The chain's Target devices with their definitions, in chain order.
-    pub fn targets(&self) -> impl Iterator<Item = (&Device, &TargetDevice)> {
-        self.devices
-            .iter()
-            .filter_map(|device| Some((device, device.target()?)))
-    }
-
-    pub(super) fn validate_devices_with(&self, address: fn(&str) -> ModelResult) -> ModelResult {
+    /// The chain's order and placement, and each device's own settings. A Target's instance is
+    /// checked against its definition here (Target Path, values); the definition itself once,
+    /// with the registry.
+    pub(super) fn validate_devices_with(
+        &self,
+        definitions: &Definitions,
+        address: fn(&str) -> ModelResult,
+    ) -> ModelResult {
         require(
             self.devices.windows(2).all(|pair| {
                 pair[0].kind.capabilities().category <= pair[1].kind.capabilities().category
@@ -444,10 +518,32 @@ impl Track {
                     .accepts_device(device.kind.capabilities().category),
                 device_refusal(device.kind.capabilities().category),
             )?;
-            if let Some(target) = device.target() {
-                target.validate_with(address)?;
+            if let Some(instance) = device.kind.target() {
+                let definition = definitions.get(instance.definition).ok_or_else(|| {
+                    ModelError("a Target uses a definition the set doesn't have".into())
+                })?;
+                instance.validate_path(address)?;
+                instance.values.validate(definition)?;
             }
             if let DeviceKind::Particles(particles) = &device.kind {
+                // Checked here, where the track is known, so the refusal can name it.
+                let settings = &particles.settings;
+                for template in [
+                    Some(&settings.update),
+                    settings.start.as_ref(),
+                    settings.end.as_ref(),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    refuse_braces(template.address.text(), || {
+                        format!(
+                            "the address of Particles message {:?} on track {:?}",
+                            template.address.text(),
+                            self.name
+                        )
+                    })?;
+                }
                 particles.validate_with(address)?;
             }
         }

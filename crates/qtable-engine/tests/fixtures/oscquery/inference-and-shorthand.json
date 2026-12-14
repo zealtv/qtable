@@ -1,0 +1,56 @@
+{
+  "tree": {
+    "FULL_PATH": "/",
+    "CONTENTS": {
+      "absent": {
+        "FULL_PATH": "/absent",
+        "TYPE": "f",
+        "RANGE": {
+          "MIN": 0,
+          "MAX": 1
+        }
+      },
+      "readwrite": {
+        "FULL_PATH": "/readwrite",
+        "TYPE": "ff",
+        "ACCESS": 3,
+        "RANGE": {
+          "MIN": 0,
+          "MAX": 1
+        }
+      },
+      "writeonly": {
+        "FULL_PATH": "/writeonly",
+        "TYPE": "f",
+        "ACCESS": 2,
+        "RANGE": {
+          "MIN": 0,
+          "MAX": 1
+        }
+      },
+      "bool-f": {
+        "FULL_PATH": "/bool-f",
+        "TYPE": "F",
+        "ACCESS": 3
+      },
+      "bool-t": {
+        "FULL_PATH": "/bool-t",
+        "TYPE": "T",
+        "ACCESS": 3,
+        "VALUE": false
+      },
+      "shorthand": {
+        "FULL_PATH": "/shorthand",
+        "TYPE": "ii",
+        "ACCESS": 3,
+        "VALUE": 4,
+        "RANGE": {
+          "MIN": 0,
+          "MAX": 10
+        },
+        "UNIT": "distance.m"
+      }
+    }
+  },
+  "host_info": {}
+}

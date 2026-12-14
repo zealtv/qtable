@@ -178,9 +178,12 @@ pub(crate) fn slots(app: &App) -> Slots {
     };
     let track = crate::device_chain::chain_track(app).and_then(|id| project.track(id));
     let devices = match track {
-        Some(track) if !track.devices.is_empty() => {
-            DeviceFace::Chain(devices::blocks(&track.devices, &selection.devices))
-        }
+        Some(track) if !track.devices.is_empty() => DeviceFace::Chain(devices::blocks(
+            &track.devices,
+            &project.definitions,
+            &selection.devices,
+            |device| crate::device_chain::shown_on(app, device),
+        )),
         _ => DeviceFace::Empty,
     };
     Slots {

@@ -221,7 +221,7 @@ impl ProbeDevice {
                 value,
                 value_type,
                 control,
-                options,
+                options: Cow::Borrowed(options),
                 threshold: if level {
                     self.level_output.threshold
                 } else {

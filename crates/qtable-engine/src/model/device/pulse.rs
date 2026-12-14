@@ -73,7 +73,7 @@ impl PulseDevice {
                 value: self.level,
                 value_type: FieldType::Float,
                 control: Control::Slider,
-                options: &[],
+                options: Cow::Borrowed(&[]),
                 threshold: 0.0,
                 axis: Axis::Continuous,
             }],

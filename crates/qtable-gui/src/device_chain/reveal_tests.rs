@@ -24,17 +24,21 @@ fn app() -> (App, EventRef) {
     lead.route = Route::single(OUT);
     let mut pad = Track::new(PAD, "Pad", 3);
     pad.route = Route::single(OUT);
-    let device = pad.first_target_mut_or_insert(|| DEVICE);
+    let mut definitions = qtable_engine::model::Definitions::default();
+    let device = pad.first_target_mut_or_insert(&mut definitions, || DEVICE);
     let mut cutoff = ParameterDef {
         key: EntryKey("cutoff".into()),
         name: "cutoff".into(),
         path: OscAddress::Relative("/cutoff".into()),
         fields: vec![FieldDef::new(FieldKey("f".into()), FieldType::Float, true)],
         send_mode: SendMode::Continuous,
+        description: String::new(),
+        source: None,
     };
     cutoff.fields[0].control = Control::Dial;
-    device.target_mut().unwrap().parameters.push(cutoff);
+    device.into_definition().parameters.push(cutoff);
     let hit = pad.hit(
+        &mut definitions,
         BeatTime::ZERO,
         OscAddress::Relative("/hit".into()),
         vec![],
@@ -46,13 +50,18 @@ fn app() -> (App, EventRef) {
         id: qtable_engine::model::SceneId(id),
         name: format!("scene {id}"),
         follow_actions: qtable_engine::model::SceneFollowActions::default(),
+        tempo: None,
+        time_signature: None,
     };
     let project = Project {
         scenes: vec![scene(1), scene(2), scene(3)],
         tracks: vec![lead, pad],
         outputs: vec![Track::new_output(OUT, "Rig", "127.0.0.1", 9000)],
+        definitions,
         ..Project::default()
     };
+    let mut project = project;
+    project.seed_values();
     let mut app = App::new(Engine::new(project).unwrap(), "120".into(), None);
     send(
         &mut app,
@@ -66,7 +75,7 @@ fn app() -> (App, EventRef) {
             expanded: false,
         }),
     );
-    (app, hit.definition)
+    (app, hit.definition.event().unwrap().clone())
 }
 
 fn send(app: &mut App, message: Message) {

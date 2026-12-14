@@ -1,6 +1,8 @@
 //! Independently ordered OSC sends for every enabled output in a route, while
 //! the track is sending (`model::mixer`).
 use super::*;
+use crate::model::{HitRef, Lane};
+use crate::sender::message_packet;
 
 impl Planner {
     pub(super) fn next_packet(&self, voice: &Voice, clock: &impl TempoClock) -> Option<DueEvent> {
@@ -58,16 +60,36 @@ impl Planner {
                     .event_at(clip, &voice.order, cursor)
                     .expect("selected event");
                 let event = &clip.events[index];
-                // The definition gives the piece (Target path + entry path), or None
-                // while its device is off; the route adds the rest.
-                let packet = self
-                    .project
-                    .event_path(track.id, &event.definition)
-                    .and_then(|piece| {
-                        self.project
-                            .resolve_event_address(track.id, output.id, &piece)
-                    })
-                    .map(|address| event_packet(event, &address));
+                // The definition gives the piece (Target path, its variables at the values the
+                // hit pins or the Target's, + entry path); the route adds the rest. A hit that
+                // takes a variable from its Target is resolved again when it is sent, and every
+                // hit asks its device's Device On then. A message lane supplies its whole
+                // message and belongs to no device, so it needs neither following nor a switch.
+                let reference = event.definition.event();
+                let mut follows = None;
+                let packet = match &event.definition {
+                    HitRef::Event(reference) => self
+                        .project
+                        .event_send_following(track.id, reference, &event.variables)
+                        .and_then(|(piece, trigger, following)| {
+                            follows = following.then(|| {
+                                super::following::variables_parameter(track.id, reference.device)
+                            });
+                            self.project
+                                .resolve_event_address(track.id, output.id, &piece)
+                                .map(|address| event_packet(event, trigger, &address))
+                        }),
+                    HitRef::Message(key) => clip
+                        .lanes
+                        .iter()
+                        .filter_map(Lane::message)
+                        .find(|lane| lane.key == *key)
+                        .and_then(|lane| {
+                            self.project
+                                .resolve_event_address(track.id, output.id, &lane.path)
+                                .map(|address| message_packet(lane, &address))
+                        }),
+                };
                 DueEvent {
                     at,
                     voice: voice.id,
@@ -75,6 +97,8 @@ impl Planner {
                     action: PlannedAction::Send {
                         output: output.id,
                         packet,
+                        follows,
+                        switch: reference.map(|r| (track.id, r.device)),
                     },
                 }
             });

@@ -80,9 +80,9 @@ impl Case {
             crate::scheduler::tests::project([-300.0, 0.0, 250.0][rng.below(3)], rng.chance(0.5));
         project.tracks[0].set_probe_on(true);
         let track = &mut project.tracks[0];
-        let device = track.first_target_mut_or_insert(|| DeviceId(99));
-        let device_id = device.id;
-        let definition = device.target_mut().unwrap();
+        let device = track.first_target_mut_or_insert(&mut project.definitions, || DeviceId(99));
+        let device_id = device.id();
+        let definition = device.into_definition();
         let kinds = [
             ("arg0", FieldType::Float, Some([-1.0, 2.0])),
             ("arg1", FieldType::Int, Some([0.0, 127.0])),
@@ -102,11 +102,13 @@ impl Case {
                     if range.is_some() {
                         field.range = *range;
                     }
-                    field.seed_current();
                     field
                 })
                 .collect(),
+            description: String::new(),
+            source: None,
         });
+        project.seed_values();
         let mixed = ParameterRef {
             track: TrackId(1),
             device: DeviceRef::Chain(device_id),

@@ -58,6 +58,8 @@ fn project() -> Project {
             id: SceneId(5),
             name: String::new(),
             follow_actions: Default::default(),
+            tempo: None,
+            time_signature: None,
         }],
         ..Project::default()
     }
@@ -261,6 +263,8 @@ fn scene_selector_spans_every_scene_whatever_range_is_stored() {
         id: SceneId(id),
         name: String::new(),
         follow_actions: Default::default(),
+        tempo: None,
+        time_signature: None,
     }));
     let descriptor = describe_value(
         &project,
@@ -432,4 +436,79 @@ fn a_test_kinds_parameters_map_and_translate_through_the_seam_alone() {
         .unwrap();
         assert_eq!(project.field(&applied).unwrap().value, expected, "{key}");
     }
+}
+
+/// Device On is every Target's first parameter (decided 2026-12-10): Map Mode maps it as a
+/// toggle, a note flips it and a CC sets it by its half, and the effect switches the device.
+#[test]
+fn a_mapping_toggles_a_targets_device_on() {
+    toggles_device_on(NewDevice::Target);
+}
+
+/// A generator's Device On is a parameter too (decided 2026-12-11): a mapping toggles a
+/// Particles device through the parameter seam, with no remote code of its own.
+#[test]
+fn a_mapping_toggles_a_generators_device_on() {
+    toggles_device_on(NewDevice::Particles);
+}
+
+/// Add a device of `kind` to track 1 and map its Device On: a note flips it and a CC sets it by
+/// its half.
+fn toggles_device_on(kind: NewDevice) {
+    use qtable_engine::edit::apply;
+    let mut project = project();
+    let device = project.next_device_id();
+    apply(
+        &mut project,
+        ProjectEdit::AddDevice {
+            track: TrackId(1),
+            kind,
+            before: None,
+        },
+    )
+    .unwrap();
+    let field = FieldRef {
+        parameter: ParameterRef {
+            track: TrackId(1),
+            device: DeviceRef::Chain(device),
+            key: ParameterKey(DEVICE_ON.into()),
+        },
+        field: FieldKey(DEVICE_ON_FIELD.into()),
+    };
+    let control = ControlRef::Argument(field.clone());
+    let descriptor = describe_value(&project, &control).unwrap();
+    assert_eq!(descriptor.kind, ControlKind::Toggle);
+    let mapping = binding(control, 0.0, 1.0);
+    let active = |project: &Project| {
+        project.tracks[0]
+            .devices
+            .iter()
+            .find(|d| d.id == device)
+            .unwrap()
+            .active
+    };
+    let press = |project: &mut Project, gesture: Gesture| {
+        let current = project.field(&field).unwrap().value;
+        let Some(Effect::Parameter(applied, value)) =
+            translate(project, &mapping, &descriptor, gesture, Some(current), None)
+        else {
+            panic!("translated to something else");
+        };
+        assert_eq!(applied, field);
+        apply(
+            project,
+            ProjectEdit::SetParameter {
+                target: applied.parameter.clone(),
+                values: vec![(applied.field.clone(), value)],
+            },
+        )
+        .unwrap();
+    };
+    assert!(active(&project));
+    press(&mut project, Gesture::Press);
+    assert!(!active(&project), "a note turns it off");
+    press(&mut project, Gesture::Press);
+    assert!(active(&project), "and on again");
+    press(&mut project, Gesture::Absolute(0.2));
+    assert!(!active(&project), "a CC's lower half is off");
 }

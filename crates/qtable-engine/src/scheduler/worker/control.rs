@@ -23,9 +23,13 @@ impl Worker {
             .stages
             .deadline(&self.planner.project, &self.sender)
             .map(|at| at.saturating_duration_since(now));
+        // A stream's Device On deadline caps the wait as its packets' does.
         let stream_wait = self
             .streams
             .deadline()
+            .into_iter()
+            .chain(self.streams.turn_deadline())
+            .min()
             .map(|at| at.saturating_duration_since(now));
         let receive = || {
             let receive = || {
@@ -57,6 +61,13 @@ impl Worker {
         self.held.next(next_send, earlier_frame, receive)
     }
     pub(super) fn on_command(&mut self, envelope: Envelope, arrived: Instant) -> bool {
+        #[cfg(feature = "dev-hooks")]
+        let measure = matches!(
+            envelope.command,
+            SchedulerCommand::UpdateProject(_) | SchedulerCommand::UpdateValidatedProject(_)
+        ) && self.diagnostics.measures_commands();
+        #[cfg(feature = "dev-hooks")]
+        let start = measure.then(|| (Instant::now(), marks::thread_cpu()));
         marks::mark_at("command.arrived", arrived);
         marks::mark("command.begin");
         self.late_sends.report(&mut self.io.tx);
@@ -66,7 +77,10 @@ impl Worker {
             .launch_admission(&mut self.io.tx, &envelope, arrived);
         let command = envelope.command;
         let values_only = commands::policy(&command) == commands::Policy::Values;
-        let structural = matches!(command, SchedulerCommand::UpdateProject(_));
+        let structural = matches!(
+            command,
+            SchedulerCommand::UpdateProject(_) | SchedulerCommand::UpdateValidatedProject(_)
+        );
         if !values_only {
             self.pending.clear();
             self.backlogs.clear();
@@ -116,6 +130,18 @@ impl Worker {
             self.late_sends.update_bound(&self.planner.project);
         }
         marks::mark("command.end");
+        #[cfg(feature = "dev-hooks")]
+        if let Some((started, cpu)) = start {
+            let completed = Instant::now();
+            let cpu = cpu
+                .zip(marks::thread_cpu())
+                .map(|(a, b)| b.saturating_sub(a));
+            self.io.tx.send(SchedulerEvent::ProjectApplied {
+                started,
+                completed,
+                cpu,
+            });
+        }
         true
     }
 }

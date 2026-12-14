@@ -19,8 +19,9 @@ fn project() -> Project {
         LIVE_CLIP_PALETTE[0],
     )
     .unwrap();
-    let track = p.track_mut(TrackId(2)).unwrap();
+    let (track, definitions) = p.track_and_definitions_mut(TrackId(2)).unwrap();
     clip.events.push(track.hit(
+        definitions,
         BeatTime::ZERO,
         OscAddress::Relative("/other".into()),
         vec![],
@@ -42,6 +43,32 @@ fn add(p: &mut Project, track: TrackId, before: Option<DeviceId>) -> DeviceId {
     )
     .unwrap();
     id
+}
+
+/// A pasted or duplicated `new` copies `old`: a Target gets its own definition (copies are
+/// unique), with the same name and entries, and keeps the Target Path and values.
+fn copied(p: &Project, old: &Device, new: &Device) {
+    assert_ne!(old.id, new.id);
+    assert_eq!(old.name, new.name);
+    assert_eq!(old.active, new.active);
+    match (old.target(), new.target()) {
+        (Some(from), Some(to)) => {
+            assert_ne!(
+                from.definition, to.definition,
+                "a copy uses its own definition"
+            );
+            assert_eq!((&from.path, &from.values), (&to.path, &to.values));
+            let (from, to) = (
+                p.definitions.get(from.definition).unwrap(),
+                p.definitions.get(to.definition).unwrap(),
+            );
+            assert_eq!(
+                (&from.name, &from.events, &from.parameters),
+                (&to.name, &to.events, &to.parameters)
+            );
+        }
+        _ => assert_eq!(old.kind, new.kind),
+    }
 }
 
 fn ids(p: &Project, track: TrackId) -> Vec<DeviceId> {
@@ -118,16 +145,15 @@ fn duplicate_and_paste_keep_definitions_and_order_with_fresh_ids() {
     assert_eq!(&chain[..2], &[a, b]);
     assert_eq!(chain[4], c);
     for (old, new) in source.iter().zip(&p.tracks[0].devices[2..4]) {
-        assert_ne!(old.id, new.id);
-        assert_eq!(old.name, new.name);
-        assert_eq!(old.kind, new.kind);
-        assert_eq!(old.active, new.active);
+        copied(&p, old, new);
     }
     let before = p.track(TrackId(2)).unwrap().devices[0].id;
+    let definitions = p.definitions.used_by(&source);
     edit::apply(
         &mut p,
         ProjectEdit::PasteDevices {
             track: TrackId(2),
+            definitions,
             devices: source.clone(),
             before: Some(before),
         },
@@ -137,8 +163,7 @@ fn duplicate_and_paste_keep_definitions_and_order_with_fresh_ids() {
         .iter()
         .zip(&p.track(TrackId(2)).unwrap().devices[..2])
     {
-        assert_ne!(old.id, new.id);
-        assert_eq!(old.kind, new.kind);
+        copied(&p, old, new);
     }
     assert_eq!(p.track(TrackId(2)).unwrap().devices[2].id, before);
     p.validate().unwrap();
@@ -154,12 +179,15 @@ fn deletion_cleans_declared_and_derived_lanes_in_all_clips_only_on_its_track() {
         device: retained,
         key: EntryKey("keep".into()),
     };
-    let target = p.device_mut(retained).unwrap().target_mut().unwrap();
+    let target = p.definition_of_mut(retained).unwrap();
     target.events.push(EventDef {
         key: reference.key.clone(),
         name: String::new(),
         path: OscAddress::Relative("/keep".into()),
         fields: vec![],
+        description: String::new(),
+        source: None,
+        trigger_encoding: Default::default(),
     });
     let clip = p.tracks[0].slots[0].clip.as_mut().unwrap();
     clip.lanes
@@ -168,8 +196,9 @@ fn deletion_cleans_declared_and_derived_lanes_in_all_clips_only_on_its_track() {
         }));
     clip.events.push(Event {
         position: BeatTime::ZERO,
-        definition: reference.clone(),
+        definition: reference.clone().into(),
         arguments: vec![],
+        variables: Default::default(),
     });
     let slots = p.tracks[0].slots.len();
     edit::apply(
@@ -234,11 +263,13 @@ fn invalid_device_edits_reject_the_whole_change() {
         ProjectEdit::PasteDevices {
             track: TrackId(1),
             devices: original.tracks[0].devices.clone(),
+            definitions: original.definitions.used_by(&original.tracks[0].devices),
             before: Some(b),
         },
         ProjectEdit::PasteDevices {
             track: TrackId(1),
             devices: vec![],
+            definitions: Definitions::default(),
             before: None,
         },
         ProjectEdit::RenameDevice {
@@ -250,8 +281,11 @@ fn invalid_device_edits_reject_the_whole_change() {
         assert!(edit::apply(&mut p, edit).is_err());
         assert_eq!(p, original);
     }
-    let mut invalid = original.tracks[0].devices.clone();
-    let target = invalid[0].target_mut().unwrap();
+    let invalid = original.tracks[0].devices.clone();
+    let mut definitions = original.definitions.used_by(&invalid);
+    let target = definitions
+        .get_mut(invalid[0].definition_id().unwrap())
+        .unwrap();
     target.events[0].key = EntryKey(DEVICE_ON.into());
     let mut p = original.clone();
     assert!(
@@ -260,6 +294,7 @@ fn invalid_device_edits_reject_the_whole_change() {
             ProjectEdit::PasteDevices {
                 track: TrackId(1),
                 devices: invalid,
+                definitions,
                 before: None
             }
         )
@@ -273,9 +308,11 @@ fn track_and_output_paste_renew_devices_and_clip_refs() {
     let mut p = project();
     for track in [TrackId(1), TrackId(201)] {
         let source = p.track(track).unwrap().clone();
+        let definitions = p.definitions.used_by(&source.devices);
         edit::apply(
             &mut p,
             ProjectEdit::PasteTracks {
+                definitions,
                 tracks: vec![source.clone()],
                 before: None,
                 group: None,
@@ -288,13 +325,12 @@ fn track_and_output_paste_renew_devices_and_clip_refs() {
             p.outputs.last().unwrap()
         };
         for (old, new) in source.devices.iter().zip(&copy.devices) {
-            assert_ne!(old.id, new.id);
-            assert_eq!(old.kind, new.kind);
+            copied(&p, old, new);
         }
         for clip in copy.slots.iter().filter_map(|s| s.clip.as_ref()) {
             for reference in clip.lane_refs() {
-                assert!(copy.event_def(&reference).is_some());
-                assert!(source.event_def(&reference).is_none());
+                assert!(copy.event_def(&p.definitions, &reference).is_some());
+                assert!(source.event_def(&p.definitions, &reference).is_none());
             }
         }
     }
@@ -336,12 +372,14 @@ fn inactive_target_resumes_on_time_without_replaying_muted_hits() {
         receiver.addr().port(),
     )];
     p.tracks = vec![Track::new(TrackId(1), "source", p.scenes.len())];
+    p.definitions = Definitions::default();
     p.tracks[0].route = Route::single(TrackId(201));
     let mut clip = Clip::new(ClipId(1), "ticks", BeatTime(9600), LIVE_CLIP_PALETTE[0]).unwrap();
     clip.quantisation = LaunchQuantisation::None;
     clip.looping = false;
     for index in 0..20 {
         clip.events.push(p.tracks[0].hit(
+            &mut p.definitions,
             BeatTime(index * 384),
             OscAddress::Relative("/tick".into()),
             vec![OscArgument::Int(index as i32)],
@@ -404,6 +442,7 @@ fn targets_on_non_clip_kinds_reject_all_edit_paths_atomically() {
             ProjectEdit::PasteDevices {
                 track,
                 devices: source.clone(),
+                definitions: original.definitions.used_by(&source),
                 before: None,
             },
         ] {
@@ -415,7 +454,7 @@ fn targets_on_non_clip_kinds_reject_all_edit_paths_atomically() {
         }
         // Such an owner cannot enter an Engine. Also guard direct edits of raw model data.
         let mut invalid = original.clone();
-        let device = NewDevice::Target.build(invalid.next_device_id());
+        let device = NewDevice::Target.build(invalid.next_device_id(), &mut invalid.definitions);
         let id = device.id;
         invalid.track_mut(track).unwrap().devices.push(device);
         assert!(Engine::new(invalid.clone()).is_err());
@@ -430,6 +469,9 @@ fn targets_on_non_clip_kinds_reject_all_edit_paths_atomically() {
                 before: Some(id),
             },
             ProjectEdit::PasteTracks {
+                definitions: invalid
+                    .definitions
+                    .used_by(&invalid.track(track).unwrap().devices),
                 tracks: vec![invalid.track(track).unwrap().clone()],
                 before: None,
                 group: None,

@@ -80,6 +80,43 @@ pub(crate) fn run_edit_report(
     command: Command,
     draft_key: Option<DraftKey>,
 ) -> Option<EditReport> {
+    run_edit_reporting(app, command, draft_key, true, None)
+}
+
+/// `run_edit` for a field the engine's refusal doesn't name: the status bar leads with what
+/// was refused ("Message: the quote before lfo is never closed", as the design of 2026-12-13
+/// words it).
+pub(crate) fn run_edit_said(app: &mut App, command: Command, what: &str) -> bool {
+    run_edit_reporting(app, command, None, true, Some(what)).is_some()
+}
+
+/// `run_edit_said` for a field with a draft: the draft is kept, outlined, on a refusal.
+pub(crate) fn run_edit_report_said(
+    app: &mut App,
+    command: Command,
+    draft_key: DraftKey,
+    what: &str,
+) -> Option<EditReport> {
+    run_edit_reporting(app, command, Some(draft_key), true, Some(what))
+}
+
+/// `run_edit_report` for an edit made in the Target editor, beside the Definition row, which
+/// already says "used by 3 Targets": its status notice leaves out the shared-definition line.
+pub(crate) fn run_edit_beside_definition(
+    app: &mut App,
+    command: Command,
+    draft_key: Option<DraftKey>,
+) -> Option<EditReport> {
+    run_edit_reporting(app, command, draft_key, false, None)
+}
+
+fn run_edit_reporting(
+    app: &mut App,
+    command: Command,
+    draft_key: Option<DraftKey>,
+    say_shared: bool,
+    what: Option<&str>,
+) -> Option<EditReport> {
     let submitted = parameter_fields(&command);
     let notice_before = app.project().particles_notice();
     match submit(app, command) {
@@ -94,7 +131,7 @@ pub(crate) fn run_edit_report(
                 crate::parameter_gesture::submitted(app, field);
             }
             app.status.clear_transient();
-            notify_conversions(app, &report);
+            notify_conversions(app, &report, say_shared);
             notify_particles(app, notice_before);
             if let Some(key) = draft_key {
                 app.drafts.forget(key);
@@ -102,9 +139,15 @@ pub(crate) fn run_edit_report(
             Some(report)
         }
         Err(error) => {
-            app.status.show_error(error.to_string());
+            let said = match (what, &error) {
+                // The field's name stands in for the engine's "invalid project".
+                (Some(what), EngineError::Project(refusal)) => format!("{what}: {refusal}"),
+                (Some(what), _) => format!("{what}: {error}"),
+                (None, _) => error.to_string(),
+            };
+            app.status.show_error(said.clone());
             if let Some(key) = draft_key {
-                app.drafts.errors.insert(key, error.to_string());
+                app.drafts.errors.insert(key, said);
             }
             None
         }
@@ -196,7 +239,12 @@ fn notify_particles(app: &mut App, before: Option<String>) {
 }
 
 /// Reports values lost or retyped by an otherwise successful edit.
-fn notify_conversions(app: &mut App, report: &EditReport) {
+fn notify_conversions(app: &mut App, report: &EditReport, say_shared: bool) {
+    let shared_users = if say_shared {
+        report.shared_definition_users
+    } else {
+        0
+    };
     if report.converted_hits == 0
         && report.converted_points == 0
         && report.adopted_lanes == 0
@@ -204,6 +252,10 @@ fn notify_conversions(app: &mut App, report: &EditReport) {
         && report.removed_hits == 0
         && report.removed_points == 0
     {
+        if shared_users > 1 {
+            app.status
+                .show(shared_notice(shared_users), crate::status::Severity::Notice);
+        }
         return;
     }
     let hits = format!(
@@ -278,8 +330,16 @@ fn notify_conversions(app: &mut App, report: &EditReport) {
             }
         ));
     }
+    if shared_users > 1 {
+        parts.push(shared_notice(shared_users));
+    }
     app.status
         .show(parts.join("; "), crate::status::Severity::Notice);
+}
+
+/// What an edit to a shared definition says it reached.
+fn shared_notice(users: usize) -> String {
+    format!("Edited the definition shared by {users} Targets")
 }
 
 /// Reports the lanes and clips affected by removing a device or Target entry.

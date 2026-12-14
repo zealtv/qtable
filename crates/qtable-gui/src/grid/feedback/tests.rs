@@ -45,6 +45,8 @@ fn grid_button_hits_match_drawn_controls_including_group_slots() {
                 id: SceneId(i),
                 name: String::new(),
                 follow_actions: Default::default(),
+                tempo: None,
+                time_signature: None,
             })
             .collect(),
         ..Project::default()
@@ -117,11 +119,14 @@ fn master_feedback_only_hits_scene_triangles_and_stop_all() {
         id: SceneId(1),
         name: String::new(),
         follow_actions: Default::default(),
+        tempo: None,
+        time_signature: None,
     }];
     let main_track = qtable_engine::model::Track::new_main(qtable_engine::model::TrackId(0));
     {
         let mut master = Master {
             header_h: crate::grid::HEADER_H,
+            shown: Default::default(),
             status_row: false,
             main: &main_track,
             clip: None,
@@ -132,6 +137,7 @@ fn master_feedback_only_hits_scene_triangles_and_stop_all() {
             cell: None,
             last_triggered_scene: None,
             queued_follow_scene: None,
+            scene_follow: None,
             follow_enabled: true,
             blink_on: false,
             revision: 0,

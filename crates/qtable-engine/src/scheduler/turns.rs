@@ -159,7 +159,7 @@ fn sends_to(event: &DueEvent, output: TrackId) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{BeatTime, TimeSignature};
+    use crate::model::BeatTime;
     use std::time::Duration;
 
     const A: TrackId = TrackId(1001);
@@ -171,6 +171,8 @@ mod tests {
             action: PlannedAction::Send {
                 output,
                 packet: None,
+                follows: None,
+                switch: None,
             },
             voice,
             cursor: 0,
@@ -232,7 +234,7 @@ mod tests {
     #[test]
     fn lifecycle_and_state_events_are_barriers() {
         let now = Instant::now();
-        let signature = TimeSignature::default();
+        let meter = crate::model::Meter::default();
         let barriers = [
             PlannedAction::TrackSilent(TrackId(1)),
             PlannedAction::StopTrack(TrackId(1)),
@@ -240,14 +242,14 @@ mod tests {
             PlannedAction::Follow {
                 beat: BeatTime::ZERO,
                 launch_beat: BeatTime::ZERO,
-                signature,
+                meter,
             },
             PlannedAction::SceneFollow {
                 scene: crate::model::SceneId(1),
                 beat: BeatTime::ZERO,
                 launch_beat: BeatTime::ZERO,
                 tempo: crate::model::Tempo::new(120.0).unwrap(),
-                signature,
+                meter,
             },
         ];
         for barrier in barriers {
@@ -383,7 +385,7 @@ mod tests {
     fn d6_barriers_stop_a_backlog_pass() {
         let t = Instant::now();
         let us = |n| t + Duration::from_micros(n);
-        let signature = TimeSignature::default();
+        let meter = crate::model::Meter::default();
         let barriers = [
             PlannedAction::TrackSilent(TrackId(1)),
             PlannedAction::StopTrack(TrackId(1)),
@@ -391,14 +393,14 @@ mod tests {
             PlannedAction::Follow {
                 beat: BeatTime::ZERO,
                 launch_beat: BeatTime::ZERO,
-                signature,
+                meter,
             },
             PlannedAction::SceneFollow {
                 scene: crate::model::SceneId(1),
                 beat: BeatTime::ZERO,
                 launch_beat: BeatTime::ZERO,
                 tempo: crate::model::Tempo::new(120.0).unwrap(),
-                signature,
+                meter,
             },
             PlannedAction::Automate {
                 output: A,

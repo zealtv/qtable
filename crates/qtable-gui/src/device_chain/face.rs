@@ -2,7 +2,7 @@
 use super::{monitor_face, particles_face, target_face};
 use crate::{app::App, control_focus::View, messages::Message};
 use iced::Element;
-use qtable_engine::model::{Device, DeviceKind};
+use qtable_engine::model::{Definitions, Device, DeviceKind};
 
 /// The body of a device. A Target has the generated face, a Monitor and the Particles device their
 /// own; a kind with no
@@ -15,20 +15,20 @@ pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Elem
     if device.particles().is_some() {
         return particles_face::view(app, device, location);
     }
-    match device.target() {
+    match device.target_view(&app.project().definitions) {
         Some(_) => target_face::view(app, device, location),
         None => iced::widget::Space::new().into(),
     }
 }
 
-pub(crate) fn width(device: &Device) -> f32 {
+pub(crate) fn width(device: &Device, definitions: &Definitions) -> f32 {
     if matches!(device.kind, DeviceKind::Monitor(_)) {
         return monitor_face::width(device);
     }
     if device.particles().is_some() {
         return particles_face::width(device);
     }
-    match device.target() {
+    match device.target_view(definitions) {
         // Expanding adds the entry editor left of the face and argument inspector right.
         Some(target) if device.expanded => {
             target_face::width(target) + 1.0 + target_face::EDITOR_WIDTH

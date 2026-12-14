@@ -154,6 +154,14 @@ pub(super) fn sections(
     let name = fields.value(ClipField::Name, clip.name.clone());
     let name_key = crate::view::clip_name_key(track, slot);
     let name_invalid = errors.contains_key(&name_key);
+    // A clip with no name shows its message where the name would be (`Clip::label`), as its
+    // grid cell does; typing a name replaces it.
+    let label = clip.label();
+    let placeholder = if label.is_empty() {
+        "Clip name"
+    } else {
+        label.as_ref()
+    };
     let title = Header {
         colour,
         content: row![
@@ -172,7 +180,7 @@ pub(super) fn sections(
             controls.wrap(
                 ControlId::field(View::Clip, name_key),
                 name_invalid,
-                style::input("Clip name", &name)
+                style::input(placeholder, &name)
                     .id(name_key.input_id())
                     .on_input(move |value| Message::Draft(name_key, value))
                     .on_submit(Message::ClipName(track, slot, name))

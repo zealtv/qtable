@@ -7,6 +7,7 @@ use qtable_test_support::TestReceiver;
 use rosc::OscType;
 use std::time::{Duration, Instant};
 fn project(receiver: &TestReceiver) -> Project {
+    let mut definitions = Definitions::default();
     let mut track = Track::new(TrackId(1), "Track", 1).with_probe();
     track.route = Route::single(TrackId(2));
     track.set_probe_on(true);
@@ -14,8 +15,11 @@ fn project(receiver: &TestReceiver) -> Project {
     clip.looping = false;
     let path = OscAddress::Relative("/clip".into());
     let arguments = vec![OscArgument::Float(0.75)];
-    clip.events
-        .push(track.hit(BeatTime::ZERO, path, arguments, || DeviceId(1)));
+    clip.events.push(
+        track.hit(&mut definitions, BeatTime::ZERO, path, arguments, || {
+            DeviceId(1)
+        }),
+    );
     track.slots[0].clip = Some(clip);
     Project {
         tracks: vec![track],
@@ -31,7 +35,10 @@ fn project(receiver: &TestReceiver) -> Project {
             id: SceneId(1),
             name: "Scene".into(),
             follow_actions: Default::default(),
+            tempo: None,
+            time_signature: None,
         }],
+        definitions,
         ..Project::default()
     }
 }
@@ -143,7 +150,7 @@ fn output_controls_self_send_and_endpoint_edits_send_only_to_new_receiver() {
     engine
         .execute(Command::Edit(ProjectEdit::SetDestination {
             output: output.id,
-            destination: output.output,
+            destination: output.output.clone(),
         }))
         .unwrap();
     receive(&b, "/out/level", 0.3);

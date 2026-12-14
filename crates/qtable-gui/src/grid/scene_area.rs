@@ -45,6 +45,7 @@ pub(super) struct OutputArea<'a> {
     pub visible: bool,
     pub revision: u64,
     pub drag: header::Gesture,
+    pub pointer: crate::control::pointer::Pointer,
     pub drag_viewport: crate::control::viewport::Viewport,
     pub drag_h: f32,
     pub shift_down: bool,
@@ -136,6 +137,7 @@ impl Program<Action> for OutputArea<'_> {
                     },
                     visible: self.drag_viewport.get(),
                     pinned: bounds.height <= self.layout.header_h,
+                    window: self.pointer.at(cursor),
                 },
             )
         {
@@ -157,8 +159,11 @@ impl Program<Action> for OutputArea<'_> {
         let double_click = state.clicks.register(p, crate::gesture_clock::now());
         if let Some((ci, col)) = self.column_at(p) {
             if p.y < self.layout.header_h {
-                let (action, drag) =
+                let (action, mut drag) =
                     header::press(col, p, self.layout.xs[ci], self.shift_down, self.revision);
+                if let Some(drag) = drag.as_mut() {
+                    drag.origin = self.pointer.at(cursor)?;
+                }
                 self.drag.set(drag);
                 return Some(canvas::Action::publish(super::detail_open::click(
                     Action::PressHeader(Box::new(action)),

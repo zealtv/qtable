@@ -94,7 +94,9 @@ impl EffectiveFloor {
         let receipt_beat = clock.beat_at(r).ok_or(ClockUnavailable)?;
         let effective_beat = clock.beat_at(e).ok_or(ClockUnavailable)?;
         let dequeue_beat = clock.beat_at(d).ok_or(ClockUnavailable)?;
-        let signature = clock.time_signature();
+        // The grid at receipt; a scene's signature change landing between receipt and
+        // dequeue is rare enough to leave to the effective-time check below.
+        let meter = clock.meter_at(receipt_beat);
         let mut checked = false;
         let mut check = |grid: GlobalQuantisation| -> Result<(), AdmissionOutcome> {
             if grid == GlobalQuantisation::None {
@@ -102,7 +104,7 @@ impl EffectiveFloor {
             }
             checked = true;
             let b = grid
-                .next_boundary(receipt_beat, signature)
+                .next_boundary(receipt_beat, meter)
                 .map_err(|_| ClockUnavailable)?;
             let at = clock.instant_at(b).ok_or(ClockUnavailable)?;
             if at <= d {
@@ -111,15 +113,13 @@ impl EffectiveFloor {
                 }
                 // Strict next-boundary at B is the following point. If that point
                 // has also arrived, B is no longer the most recent boundary.
-                let following = grid
-                    .next_boundary(b, signature)
-                    .map_err(|_| ClockUnavailable)?;
+                let following = grid.next_boundary(b, meter).map_err(|_| ClockUnavailable)?;
                 if following <= dequeue_beat {
                     return Err(OlderBoundary);
                 }
             }
             if grid
-                .next_boundary(effective_beat, signature)
+                .next_boundary(effective_beat, meter)
                 .map_err(|_| ClockUnavailable)?
                 != b
             {

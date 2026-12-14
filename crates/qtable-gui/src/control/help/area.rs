@@ -26,6 +26,7 @@ pub(crate) fn widget_about<'a, M: 'a, H: HelpId>(
         subject: Some(subject),
         drives: None,
         regions: None,
+        about: None,
         on_hover: Box::new(on_hover),
     })
 }
@@ -45,6 +46,7 @@ pub(crate) fn widget_with<'a, M: 'a, H: HelpId>(
         subject,
         drives: identity.drives,
         regions: None,
+        about: None,
         on_hover: Box::new(on_hover),
     })
 }
@@ -62,6 +64,7 @@ pub(crate) fn region<'a, M: 'a, H: HelpId>(
         subject: None,
         drives: None,
         regions: None,
+        about: None,
         on_hover: Box::new(on_hover),
     })
 }
@@ -80,9 +83,31 @@ pub(crate) fn region_declaring<'a, M: 'a, H: HelpId>(
         subject: None,
         drives: None,
         regions: Some(Box::new(regions)),
+        about: None,
         on_hover: Box::new(on_hover),
     })
 }
+
+/// `region` for a canvas whose parts stand for different things in the set: `about` gives the
+/// entry and the subject under a point, so the Info View can list what that part names.
+pub(crate) fn region_about<'a, M: 'a, H: HelpId>(
+    content: impl Into<Element<'a, M>>,
+    about: impl Fn(Point, Size) -> Option<(H, Option<H::Subject>)> + 'a,
+    on_hover: impl Fn(Hover<H>) -> M + 'a,
+) -> Element<'a, M> {
+    Element::new(Area {
+        content: content.into(),
+        at: Box::new(|_, _| None),
+        subject: None,
+        drives: None,
+        regions: None,
+        about: Some(Box::new(about)),
+        on_hover: Box::new(on_hover),
+    })
+}
+
+/// The entry and subject under a point, for `region_about`.
+type About<'a, H> = Box<dyn Fn(Point, Size) -> Option<(H, Option<<H as HelpId>::Subject>)> + 'a>;
 
 struct Area<'a, M, H: HelpId> {
     content: Element<'a, M>,
@@ -91,6 +116,7 @@ struct Area<'a, M, H: HelpId> {
     drives: Option<qtable_engine::model::ControlRef>,
     #[allow(clippy::type_complexity)]
     regions: Option<Box<dyn Fn() -> Vec<(Rectangle, qtable_engine::model::ControlRef)> + 'a>>,
+    about: Option<About<'a, H>>,
     on_hover: Box<dyn Fn(Hover<H>) -> M + 'a>,
 }
 
@@ -251,10 +277,19 @@ impl<M, H: HelpId> Widget<M, Theme, Renderer> for Area<'_, M, H> {
         } else {
             cursor.position().filter(|p| viewport.contains(*p))
         };
-        let next = position
+        let local = position
             .filter(|p| bounds.contains(*p))
-            .and_then(|p| (self.at)(Point::new(p.x - bounds.x, p.y - bounds.y), bounds.size()));
-        if let Some(hover) = state.observe(next, self.subject.as_ref(), position, bounds) {
+            .map(|p| Point::new(p.x - bounds.x, p.y - bounds.y));
+        let (next, subject) = match &self.about {
+            Some(about) => local
+                .and_then(|p| about(p, bounds.size()))
+                .map_or((None, None), |(id, subject)| (Some(id), subject)),
+            None => (
+                local.and_then(|p| (self.at)(p, bounds.size())),
+                self.subject.clone(),
+            ),
+        };
+        if let Some(hover) = state.observe(next, subject.as_ref(), position, bounds) {
             shell.publish((self.on_hover)(hover));
         }
     }

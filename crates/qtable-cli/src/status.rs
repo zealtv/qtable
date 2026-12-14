@@ -1,7 +1,7 @@
 //! Human-readable transport status and scheduler errors.
 use crate::parse::quantisation_label;
-use qtable_engine::engine::{Engine, Snapshot};
-use qtable_engine::model::{Project, TICKS_PER_BEAT};
+use qtable_engine::engine::{Engine, Snapshot, TrackSnapshot};
+use qtable_engine::model::{Project, TICKS_PER_BEAT, TrackId};
 
 pub(super) fn print_help() {
     println!(
@@ -14,6 +14,7 @@ pub(super) fn print_help() {
   start-transport (play)            Start the transport
   stop-transport (halt)             Stop the transport; a second one rewinds to 1.1.1
   tempo <bpm>                       Set the tempo
+  signature <n>/<d>                 Set the time signature
   quantisation <value> (quant)      Set global launch quantisation: none, 1bar, 2bars, 4bars,
                                     8bars, 1/2 1/4 1/8 1/16 1/32, with T for triplets
   follow-actions on|off (follow)    Turn follow actions on or off
@@ -26,11 +27,11 @@ Slots start at 1."
 }
 
 pub(super) fn print_status(snapshot: &Snapshot, project: &Project) {
-    let bar_ticks = project.time_signature.bar_length().ticks();
-    let bar = snapshot.current_beat.ticks() / bar_ticks + 1;
-    let in_bar_ticks = snapshot.current_beat.ticks() % bar_ticks;
-    let beat = in_bar_ticks as f64
-        / (TICKS_PER_BEAT as f64 * 4.0 / f64::from(project.time_signature.denominator()))
+    // The transport's meter, so bars count on through a signature a launched scene changed.
+    let (bar, in_bar) = snapshot.meter.bar_at(snapshot.current_beat);
+    let bar = bar + 1;
+    let beat = in_bar.ticks() as f64
+        / (TICKS_PER_BEAT as f64 * 4.0 / f64::from(snapshot.meter.signature.denominator()))
         + 1.0;
     println!(
         "Transport: {} | {:.2} BPM | {}.{:.2} | quant {}",
@@ -83,58 +84,68 @@ pub(super) fn print_status(snapshot: &Snapshot, project: &Project) {
         println!("Last triggered scene: {} (row {})", scene.name, row + 1);
     }
     for state in &snapshot.tracks {
-        let Some(track) = project.track(state.id) else {
-            continue;
-        };
-        let mut activity = if let Some(slot) = state.playing_slot {
-            let clip = project.clip(track.id, slot);
-            let name = clip.map_or("?", |clip| clip.name.as_str());
-            format!(
-                "{name} (slot {}, {:.2} beats)",
-                slot + 1,
-                state.play_position_beats.unwrap_or(0.0)
-            )
-        } else {
-            "—".to_owned()
-        };
-        if let Some(triggered) = &state.triggered {
-            let name = project
-                .clip(track.id, triggered.slot)
-                .map_or("?", |clip| clip.name.as_str());
-            activity.push_str(&format!(
-                " | triggered: {name} (slot {}, at beat {:.3})",
-                triggered.slot + 1,
-                triggered.launch_beat.ticks() as f64 / TICKS_PER_BEAT as f64
-            ));
+        if let Some(line) = track_line(snapshot, project, state) {
+            println!("{line}");
         }
-        if let Some((_, beat)) = snapshot
-            .pending_stops
-            .iter()
-            .find(|(id, _)| *id == track.id)
-        {
-            activity.push_str(&format!(
-                " | stopping at beat {:.3}",
-                beat.ticks() as f64 / TICKS_PER_BEAT as f64
-            ));
-        }
-        let route = project
-            .routed_outputs(track.id)
-            .map(|o| {
-                format!(
-                    "{}{}",
-                    o.name,
-                    if o.mixer.active { "" } else { " (disabled)" }
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        let route = if route.is_empty() {
-            "empty (sends nothing)"
-        } else {
-            &route
-        };
-        println!("{}: {} | route: {}", track.name, activity, route);
     }
+}
+
+/// A clip as the status line names it: its label, so a clip typed into a slot reads as its
+/// message, or `?` when the slot holds none.
+fn clip_label(project: &Project, track: TrackId, slot: usize) -> String {
+    project
+        .clip(track, slot)
+        .map_or_else(|| "?".to_owned(), |clip| clip.label().into_owned())
+}
+
+/// One track's status line: what plays or waits to, then its route.
+fn track_line(snapshot: &Snapshot, project: &Project, state: &TrackSnapshot) -> Option<String> {
+    let track = project.track(state.id)?;
+    let mut activity = if let Some(slot) = state.playing_slot {
+        let name = clip_label(project, track.id, slot);
+        format!(
+            "{name} (slot {}, {:.2} beats)",
+            slot + 1,
+            state.play_position_beats.unwrap_or(0.0)
+        )
+    } else {
+        "—".to_owned()
+    };
+    if let Some(triggered) = &state.triggered {
+        let name = clip_label(project, track.id, triggered.slot);
+        activity.push_str(&format!(
+            " | triggered: {name} (slot {}, at beat {:.3})",
+            triggered.slot + 1,
+            triggered.launch_beat.ticks() as f64 / TICKS_PER_BEAT as f64
+        ));
+    }
+    if let Some((_, beat)) = snapshot
+        .pending_stops
+        .iter()
+        .find(|(id, _)| *id == track.id)
+    {
+        activity.push_str(&format!(
+            " | stopping at beat {:.3}",
+            beat.ticks() as f64 / TICKS_PER_BEAT as f64
+        ));
+    }
+    let route = project
+        .routed_outputs(track.id)
+        .map(|o| {
+            format!(
+                "{}{}",
+                o.name,
+                if o.mixer.active { "" } else { " (disabled)" }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let route = if route.is_empty() {
+        "empty (sends nothing)"
+    } else {
+        &route
+    };
+    Some(format!("{}: {} | route: {}", track.name, activity, route))
 }
 
 /// Print scheduler errors that arrived since the last call.
@@ -203,5 +214,54 @@ mod tests {
             "B bopOS  600 msg/s  30 pkt/s  21.4 kB/s  merged 1204/s  deferred 112/s  skipped 0/s  oversize 0/s  frame late 0/s (deferring)"
         );
         assert!(!throughput_line("Main", &Throughput::default()).contains("deferring"));
+    }
+
+    /// A clip typed into an empty slot has no name and reads as its message: the status line
+    /// names a playing or waiting clip by that message, not by an empty name.
+    #[test]
+    fn a_typed_clip_shows_its_message_in_the_status_line() {
+        use qtable_engine::edit::ProjectEdit;
+        use qtable_engine::engine::{Command, Engine, TriggeredSlot};
+        use qtable_engine::model::BeatTime;
+        let mut engine = Engine::new(Project::default()).expect("engine starts");
+        let mut edit = |edit| engine.execute(Command::Edit(edit)).expect("edit applies");
+        edit(ProjectEdit::AddTrack {
+            name: "Cues".into(),
+        });
+        edit(ProjectEdit::AddScene {
+            at: 0,
+            name: "Scene".into(),
+        });
+        let track = engine.project().tracks[0].id;
+        engine
+            .execute(Command::Edit(ProjectEdit::CreateMessageClip {
+                track,
+                slot: 0,
+                text: "/trig/gain 0 1 2000".into(),
+            }))
+            .expect("message clip is made");
+        assert_eq!(engine.project().clip(track, 0).unwrap().name, "");
+
+        let mut snapshot = engine.snapshot();
+        let state = snapshot
+            .tracks
+            .iter_mut()
+            .find(|state| state.id == track)
+            .expect("track state");
+        state.playing_slot = Some(0);
+        state.triggered = Some(TriggeredSlot {
+            slot: 0,
+            launch_beat: BeatTime::ZERO,
+        });
+        let state = state.clone();
+        let line = track_line(&snapshot, engine.project(), &state).expect("a line");
+        assert!(
+            line.starts_with("Cues: /trig/gain 0 1 2000 (slot 1,"),
+            "playing clip reads as its message: {line}"
+        );
+        assert!(
+            line.contains("| triggered: /trig/gain 0 1 2000 (slot 1,"),
+            "triggered clip too: {line}"
+        );
     }
 }

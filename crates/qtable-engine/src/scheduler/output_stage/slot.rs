@@ -1,6 +1,8 @@
 //! One parameter's sends to one output: the latest value wins, an unchanged value isn't resent,
 //! Threshold holds small changes until they settle, delay makes edits eligible late, and Every
-//! Frame resends on every frame of a transport run, delayed tail included.
+//! Frame resends on every frame of a transport run, delayed tail included. Under a variable path
+//! the address is resolved at each send, and dedup and Threshold count only against a send to
+//! the same address (`variable_address`).
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -9,6 +11,8 @@ use super::budget::Class;
 use crate::model::SendMode;
 use crate::scheduler::delay;
 use crate::scheduler::parameter_controls::SendValues;
+use crate::scheduler::values::Values;
+use crate::scheduler::variable_address::{Steps, StoredMemo, VariableAddress};
 use crate::source::Source;
 
 /// Play to Stop, in musical (unshifted) time. A stopped run still owns its delayed tail.
@@ -78,7 +82,12 @@ pub(crate) struct Outcome {
 }
 
 pub(crate) struct Slot {
+    /// The control's address; under a variable path, with the braces in place (`address_now`
+    /// gives what a send goes to).
     pub address: String,
+    /// Under a variable path, what resolves each send's address (`route`). Boxed, so a slot with
+    /// a fixed address keeps its old size and pays one pointer test.
+    routing: Option<Box<Routing>>,
     /// The control this slot sends for, as sends carry it to the Monitor and the meters. Set
     /// when the stage applies the project's controls (`None` before that; a send without one
     /// counts as the Output's own).
@@ -99,6 +108,28 @@ pub(crate) struct Slot {
     pub reached: Instant,
 }
 
+/// A slot's variable path and what it last resolved.
+struct Routing {
+    variables: Arc<VariableAddress>,
+    /// The address `route` last resolved, from which steps, at which instant. Its text is
+    /// rewritten only when the steps change, into the same buffer, so a send allocates no more
+    /// than it did before.
+    routed: Routed,
+    /// The address of the last send, as the variables' steps that made it: None before a send,
+    /// or once it can't be compared (the places or the sets of values changed).
+    last_sent_steps: Option<Steps>,
+    /// The project whose stored values the last steps came from, where nothing indexed the
+    /// variables: read again only when another project is in force.
+    stored: StoredMemo,
+}
+
+#[derive(Default)]
+struct Routed {
+    at: Option<Instant>,
+    steps: Option<Steps>,
+    address: String,
+}
+
 impl Slot {
     #[cfg(test)]
     pub(super) fn history_len(&self) -> usize {
@@ -115,6 +146,7 @@ impl Slot {
         let value = value.into();
         Self {
             address,
+            routing: None,
             source: None,
             settings,
             history: VecDeque::from([Entry {
@@ -182,9 +214,14 @@ impl Slot {
         self.compact(at);
     }
 
-    /// Exact jump samples are already delayed, and share transport-start deduplication.
-    pub fn jump(&mut self, value: SendValues, at: Instant) {
+    /// Exact jump samples are already delayed, and share transport-start deduplication (to
+    /// the same address).
+    pub fn jump(&mut self, value: SendValues, at: Instant, values: &Values) {
+        if self.last_sent_at == Some(at) {
+            self.route(at, values);
+        }
         if self.last_sent_at == Some(at)
+            && self.same_address()
             && self
                 .last_sent
                 .as_ref()
@@ -208,9 +245,92 @@ impl Slot {
         self.sampled_at == Some(at)
     }
 
-    /// The automation changed: the next sample counts, whatever its instant.
+    /// The automation changed: the next sample counts, whatever its instant, and the next
+    /// send resolves its address again.
     pub fn forget_sample(&mut self) {
         self.sampled_at = None;
+        if let Some(routing) = &mut self.routing {
+            routing.routed.at = None;
+        }
+    }
+
+    /// Take the control's variable path (None: a fixed address). A change of the variables'
+    /// stored values sends nothing; a change of their places or sets of values leaves the last
+    /// send's address unknown, so the next value counts as a change.
+    pub fn set_variables(&mut self, variables: Option<Arc<VariableAddress>>) {
+        match (&mut self.routing, variables) {
+            (None, None) => {}
+            (Some(routing), Some(variables)) => {
+                if Arc::ptr_eq(&routing.variables, &variables) || routing.variables == variables {
+                    return;
+                }
+                if !routing.variables.same_places(&variables) {
+                    routing.last_sent_steps = None;
+                }
+                routing.variables = variables;
+                routing.routed.at = None;
+                routing.routed.steps = None;
+                routing.stored = StoredMemo::default();
+            }
+            (routing, variables) => {
+                *routing = variables.map(|variables| {
+                    Box::new(Routing {
+                        variables,
+                        routed: Routed::default(),
+                        last_sent_steps: None,
+                        stored: StoredMemo::default(),
+                    })
+                });
+            }
+        }
+    }
+
+    /// Whether this slot's variable path and `other` place the same variables in the same text
+    /// (`VariableAddress::same_places`): then their braced addresses differ only in names, and
+    /// every send resolves to the same address under both.
+    pub fn same_places(&self, other: Option<&VariableAddress>) -> bool {
+        match (&self.routing, other) {
+            (Some(routing), Some(other)) => routing.variables.same_places(other),
+            _ => false,
+        }
+    }
+
+    /// Resolve the address a send at the output time `at` goes to: each variable at its value at
+    /// that send's beat (`at` less this slot's delay). Nothing to do with a fixed address, or
+    /// once resolved at `at`.
+    pub fn route(&mut self, at: Instant, values: &Values) {
+        let Some(routing) = &mut self.routing else {
+            return;
+        };
+        if routing.routed.at == Some(at) {
+            return;
+        }
+        let variables = &routing.variables;
+        let steps = delay::shift(at, -self.settings.delay_ms).map_or_else(
+            || variables.stored(),
+            |musical| variables.steps(values, musical, &mut routing.stored),
+        );
+        if routing.routed.steps != Some(steps) {
+            variables.write(&steps, &mut routing.routed.address);
+            routing.routed.steps = Some(steps);
+        }
+        routing.routed.at = Some(at);
+    }
+
+    /// The address a send goes to: the fixed one, or under a variable path the one `route` last
+    /// resolved.
+    pub fn address_now(&self) -> &str {
+        match &self.routing {
+            Some(routing) => &routing.routed.address,
+            None => &self.address,
+        }
+    }
+
+    /// Whether the address `route` last resolved is the last send's: always with a fixed address.
+    fn same_address(&self) -> bool {
+        self.routing.as_ref().is_none_or(|routing| {
+            routing.last_sent_steps.is_some() && routing.last_sent_steps == routing.routed.steps
+        })
     }
 
     pub fn sent_since(&self, at: Instant) -> bool {
@@ -225,6 +345,9 @@ impl Slot {
     /// The receiver or address changed: the current value goes again.
     pub fn resend(&mut self, now: Instant) {
         self.last_sent = None;
+        if let Some(routing) = &mut self.routing {
+            routing.last_sent_steps = None;
+        }
         if self.history.back().is_some_and(|entry| entry.done) {
             self.push(self.value(), now, false);
         }
@@ -270,9 +393,11 @@ impl Slot {
     }
 
     /// Whether this value is a change too small to send yet. It settles, and sends, once it has
-    /// been eligible for a full frame with no newer edit.
-    fn holds(&self, entry: &Entry, at: Instant, period: Duration) -> bool {
+    /// been eligible for a full frame with no newer edit. Only a send to the same address
+    /// (`same_address`) holds it back.
+    fn holds(&self, entry: &Entry, at: Instant, period: Duration, same_address: bool) -> bool {
         self.settings.mode != SendMode::EveryFrame
+            && same_address
             && !entry.force
             && self
                 .last_sent
@@ -290,22 +415,30 @@ impl Slot {
 
     /// The frame at `at`: take the newest eligible value and decide whether it could go. A
     /// `refresh` step offers the value again even when nothing else would send it. Nothing
-    /// counts as sent until `sent` says so, so a value the Budget defers stays dirty.
+    /// counts as sent until `sent` says so, so a value the Budget defers stays dirty. Under a
+    /// variable path the address at `at` is resolved only where it decides something: for a
+    /// value not yet sent, and for the same-instant check.
     pub fn prepare(
         &mut self,
         at: Instant,
         period: Duration,
         runs: &[Run],
         refresh: bool,
+        values: &Values,
     ) -> Outcome {
         let mut outcome = Outcome::default();
         if !self.compact(at) {
             return outcome;
         }
         outcome.merged = std::mem::take(&mut self.merged);
+        if !self.history[0].done || self.last_sent_at == Some(at) {
+            self.route(at, values);
+        }
+        let same_address = self.same_address();
         // An immediate start/jump and a grid tick at the same instant share one send,
         // including Every Frame and Refresh repeats.
         if self.last_sent_at == Some(at)
+            && same_address
             && self
                 .last_sent
                 .as_ref()
@@ -315,10 +448,12 @@ impl Slot {
             return outcome;
         }
         let streams = self.streams(at, runs);
-        let held = self.holds(&self.history[0], at, period);
+        let held = self.holds(&self.history[0], at, period, same_address);
         let last_sent = self.last_sent.as_ref();
         let entry = &mut self.history[0];
-        let changed = entry.force || last_sent.is_none_or(|last| !last.same(&entry.value));
+        // A value already sent counts as sent only to the same address.
+        let changed =
+            entry.force || !same_address || last_sent.is_none_or(|last| !last.same(&entry.value));
         if !changed {
             entry.done = true;
         }
@@ -337,9 +472,18 @@ impl Slot {
         outcome
     }
 
-    /// The picked value went out.
+    /// The picked value doesn't go: its device is off at this send's beat. It counts as done but
+    /// not as sent, so nothing is owed when the device comes back on, and the next change sends.
+    pub fn drop_value(&mut self) {
+        self.history[0].done = true;
+    }
+
+    /// The picked value went out, to the address `route` last resolved.
     pub fn sent(&mut self, value: impl Into<SendValues>) {
         self.last_sent = Some(value.into());
+        if let Some(routing) = &mut self.routing {
+            routing.last_sent_steps = routing.routed.steps;
+        }
         self.history[0].done = true;
     }
 
@@ -363,7 +507,9 @@ impl Slot {
         for entry in self.history.iter().filter(|entry| !entry.done) {
             if entry.immediate {
                 want(Want::At(entry.eligible));
-            } else if self.holds(entry, entry.eligible, period) {
+            // Under a variable path the address isn't known before the frame resolves it, so
+            // no hold is foreseen: the frame decides.
+            } else if self.holds(entry, entry.eligible, period, self.routing.is_none()) {
                 want(Want::Frame {
                     from: entry.eligible + period,
                     until: None,

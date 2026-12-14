@@ -1,5 +1,8 @@
-//! Scene edits: add, remove, rename, follow actions and reordering.
-use crate::model::{FollowAction, ModelError, Project, Scene, SceneFollowActions, SceneId, Slot};
+//! Scene edits: add, remove, rename, follow actions, tempo and signature, and reordering.
+use crate::model::{
+    FollowAction, ModelError, Project, Scene, SceneFollowActions, SceneId, Slot, Tempo,
+    TimeSignature,
+};
 
 fn err(message: &str) -> ModelError {
     ModelError(message.to_owned())
@@ -10,17 +13,34 @@ pub(super) fn add(project: &mut Project, at: usize, name: String) -> Result<(), 
         return Err(err("scene index out of range"));
     }
     let id = SceneId(project.scenes.iter().map(|s| s.id.0).max().unwrap_or(0) + 1);
-    project.scenes.insert(
-        at,
-        Scene {
-            id,
-            name,
-            follow_actions: Default::default(),
-        },
-    );
+    project.scenes.insert(at, Scene::new(id, name));
     for track in &mut project.tracks {
         track.slots.insert(at, Slot::default());
     }
+    Ok(())
+}
+
+/// Insert below `below`, copying its tempo and time signature (Live 12.1, observed 2026-12-11:
+/// Insert Scene copies a scene's name, tempo and signature but not its colour). Names are the
+/// caller's: qtable's automatic "Scene N" names have no Live counterpart to copy.
+pub(super) fn add_below(
+    project: &mut Project,
+    below: SceneId,
+    name: String,
+) -> Result<(), ModelError> {
+    let row = project
+        .scenes
+        .iter()
+        .position(|s| s.id == below)
+        .ok_or_else(|| err("unknown scene"))?;
+    let (tempo, time_signature) = (
+        project.scenes[row].tempo,
+        project.scenes[row].time_signature,
+    );
+    add(project, row + 1, name)?;
+    let new = &mut project.scenes[row + 1];
+    new.tempo = tempo;
+    new.time_signature = time_signature;
     Ok(())
 }
 
@@ -85,6 +105,33 @@ pub(super) fn set_follow_actions(
         .find(|s| s.id == scene)
         .ok_or_else(|| err("unknown scene"))?
         .follow_actions = follow_actions;
+    Ok(())
+}
+
+fn scene_mut(project: &mut Project, scene: SceneId) -> Result<&mut Scene, ModelError> {
+    project
+        .scenes
+        .iter_mut()
+        .find(|s| s.id == scene)
+        .ok_or_else(|| err("unknown scene"))
+}
+
+pub(super) fn set_tempo(
+    project: &mut Project,
+    scene: SceneId,
+    tempo: Option<Tempo>,
+) -> Result<(), ModelError> {
+    scene_mut(project, scene)?.tempo = tempo;
+    Ok(())
+}
+
+/// The model's validation refuses a signature outside the scene range.
+pub(super) fn set_time_signature(
+    project: &mut Project,
+    scene: SceneId,
+    time_signature: Option<TimeSignature>,
+) -> Result<(), ModelError> {
+    scene_mut(project, scene)?.time_signature = time_signature;
     Ok(())
 }
 

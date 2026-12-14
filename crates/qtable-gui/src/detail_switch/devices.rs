@@ -12,7 +12,7 @@
 //! the same three the real chain uses for its ground, device body and title.
 use iced::widget::canvas::{Frame, LineDash, Path, Stroke};
 use iced::{Color, Point, Size};
-use qtable_engine::model::{Device, DeviceId, DeviceKind};
+use qtable_engine::model::{Definitions, Device, DeviceId, DeviceKind};
 
 use super::DEVICE_SIZE;
 use crate::control::Theme;
@@ -64,16 +64,23 @@ pub(crate) struct Block {
     pub inside: Inside,
 }
 
-pub(crate) fn blocks(devices: &[Device], selected: &[DeviceId]) -> Vec<Block> {
+/// `shown_on` says whether a device shows as on: Device On as playback has it, as the device's
+/// own face shows it, not the stored switch.
+pub(crate) fn blocks(
+    devices: &[Device],
+    definitions: &Definitions,
+    selected: &[DeviceId],
+    shown_on: impl Fn(&Device) -> bool,
+) -> Vec<Block> {
     devices
         .iter()
         .map(|device| Block {
-            width: crate::device_chain::device_width(device),
-            on: device.active,
+            width: crate::device_chain::device_width(device, definitions),
+            on: shown_on(device),
             selected: selected.contains(&device.id),
             inside: match device.kind {
                 DeviceKind::Monitor(_) => Inside::Rows,
-                _ => match crate::device_chain::device_columns(device) {
+                _ => match crate::device_chain::device_columns(device, definitions) {
                     0 => Inside::Plain,
                     columns => Inside::Columns(columns),
                 },

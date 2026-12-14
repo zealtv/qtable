@@ -1,0 +1,35 @@
+{
+  "tree": {
+    "FULL_PATH": "/",
+    "CONTENTS": {
+      "write-state": {
+        "FULL_PATH": "/write-state",
+        "TYPE": "i",
+        "ACCESS": 2,
+        "RANGE": [
+          {
+            "MIN": 0,
+            "MAX": 10
+          }
+        ]
+      },
+      "command": {
+        "FULL_PATH": "/command",
+        "TYPE": "fs",
+        "ACCESS": 3,
+        "RANGE": [
+          {
+            "MIN": 0,
+            "MAX": 1
+          },
+          null
+        ],
+        "VALUE": [
+          0.5,
+          "go"
+        ]
+      }
+    }
+  },
+  "host_info": {}
+}

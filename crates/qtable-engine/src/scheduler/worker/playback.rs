@@ -34,6 +34,26 @@ pub(in crate::scheduler) fn stream_clear(
             .all(|due| due > clear_until)
 }
 
+/// The earliest overdue planned action in `pending` (in time order) that may sync automation at
+/// its beat: anything but a send (a clip launching or stopping on its boundary, a follow action).
+/// Streams stamp nothing due at or after it until it has gone, since it may turn a Device On off
+/// there (decided 2026-12-11).
+pub(in crate::scheduler) fn held_beat(
+    pending: &VecDeque<DueEvent>,
+    now: Instant,
+) -> Option<Instant> {
+    pending
+        .iter()
+        .take_while(|event| event.at <= now)
+        .find(|event| {
+            !matches!(
+                event.action,
+                PlannedAction::Send { .. } | PlannedAction::Automate { .. }
+            )
+        })
+        .map(|event| event.at)
+}
+
 /// Whether stream housekeeping runs this pass: on a quiet one (no send due within a millisecond),
 /// or, once overdue while streams exist, on a pass that is clear for a stream packet (`clear`,
 /// asked only then). Forced regardless, it could take its few µs just before a clip event.
@@ -50,7 +70,11 @@ impl Worker {
         loop {
             marks::pass(GAP);
             let now = Instant::now();
-            self.streams.receive(now);
+            // Device On changes due by now apply before anything is stamped.
+            if self.streams.turn(self.stages.values(), now) {
+                self.sync_generators();
+            }
+            self.streams.receive_until(now, self.held_beat(now));
             self.plan(now);
             if self.stages.sending() {
                 self.dispatch_turn(now);
@@ -145,6 +169,14 @@ impl Worker {
         sent
     }
 
+    /// `held_beat` of the pending plan, while any stream is live.
+    fn held_beat(&self, now: Instant) -> Option<Instant> {
+        if !self.streams.any_live() {
+            return None;
+        }
+        held_beat(&self.pending, now)
+    }
+
     /// Whether stream work may go at `now` (`stream_clear`, from the worker's own state).
     fn stream_clear(&self, now: Instant) -> bool {
         // `pending` is in time order: its front is the next planned action of any kind.
@@ -160,6 +192,10 @@ impl Worker {
     }
 
     pub(super) fn plan(&mut self, now: Instant) {
+        // A scene's tempo or signature change that has come due becomes the clock's own.
+        if self.planner.settle(&mut self.clock, now) {
+            self.publisher.mark_dirty();
+        }
         // A frame that completed since the last pass was its output's turn; the hits
         // due behind it are its backlog.
         for output in self.stages.take_completed() {
@@ -201,6 +237,11 @@ impl Worker {
             self.plan_consumed = true;
             self.late_sends
                 .skip_stale(&mut self.planner, &self.clock, now);
+            // A skipped scene follow action may have launched a scene with a change, which
+            // automation must sample by as the hits are planned by.
+            if self.planner.adopt_transport_change(&mut self.clock) {
+                self.sync_automation(now);
+            }
             self.flush_late_drops();
             let unplanned = marks::len();
             marks::mark(if visibility {
@@ -321,5 +362,46 @@ impl Worker {
                 self.late_sends.report(&mut self.io.tx)
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod held_beat_tests {
+    use super::*;
+
+    fn event(at: Instant, action: PlannedAction) -> DueEvent {
+        DueEvent {
+            at,
+            action,
+            voice: 0,
+            cursor: 0,
+        }
+    }
+
+    fn send() -> PlannedAction {
+        PlannedAction::Send {
+            output: TrackId(2),
+            packet: None,
+            switch: None,
+            follows: None,
+        }
+    }
+
+    /// A pass holds stream stamping back at the first overdue boundary, past any overdue send;
+    /// one not yet due, or overdue sends alone, hold nothing back.
+    #[test]
+    fn streams_wait_for_the_first_overdue_boundary_only() {
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let pending: VecDeque<_> = [
+            event(t0, send()),
+            event(t0 + ms(5), PlannedAction::TrackSilent(TrackId(1))),
+            event(t0 + ms(7), PlannedAction::StopTrack(TrackId(1))),
+        ]
+        .into();
+        assert_eq!(held_beat(&pending, t0 + ms(4)), None);
+        assert_eq!(held_beat(&pending, t0 + ms(5)), Some(t0 + ms(5)));
+        assert_eq!(held_beat(&pending, t0 + ms(9)), Some(t0 + ms(5)));
+        assert_eq!(held_beat(&VecDeque::new(), t0), None);
     }
 }

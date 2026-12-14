@@ -1,0 +1,80 @@
+{
+  "tree": {
+    "FULL_PATH": "/",
+    "CONTENTS": {
+      "fraction-bound": {
+        "FULL_PATH": "/fraction-bound",
+        "TYPE": "i",
+        "ACCESS": 3,
+        "RANGE": [
+          {
+            "MIN": 0.5,
+            "MAX": 3
+          }
+        ]
+      },
+      "descending": {
+        "FULL_PATH": "/descending",
+        "TYPE": "f",
+        "ACCESS": 3,
+        "RANGE": [
+          {
+            "MIN": 3,
+            "MAX": 2
+          }
+        ]
+      },
+      "vals-conflict": {
+        "FULL_PATH": "/vals-conflict",
+        "TYPE": "i",
+        "ACCESS": 3,
+        "RANGE": [
+          {
+            "MIN": 0,
+            "MAX": 1,
+            "VALS": [
+              0,
+              2
+            ]
+          }
+        ]
+      },
+      "array-short": {
+        "FULL_PATH": "/array-short",
+        "TYPE": "ff",
+        "ACCESS": 3,
+        "RANGE": [
+          {
+            "MIN": 0,
+            "MAX": 1
+          }
+        ]
+      },
+      "string-bounds": {
+        "FULL_PATH": "/string-bounds",
+        "TYPE": "s",
+        "ACCESS": 2,
+        "RANGE": [
+          {
+            "MIN": "a",
+            "MAX": "z"
+          }
+        ]
+      },
+      "rounded-options": {
+        "FULL_PATH": "/rounded-options",
+        "TYPE": "f",
+        "ACCESS": 3,
+        "RANGE": [
+          {
+            "VALS": [
+              16777216,
+              16777217
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "host_info": {}
+}

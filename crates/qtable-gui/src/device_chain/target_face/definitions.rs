@@ -12,7 +12,7 @@ use crate::messages::Message;
 use crate::style::detail;
 use iced::widget::{column, container, row, scrollable};
 use iced::{Element, Length};
-use qtable_engine::edit::TargetEdit;
+use qtable_engine::edit::DefinitionEdit;
 use qtable_engine::model::{
     Control as FieldControl, DeviceId, EntryKey, EnumOption, FieldDef, FieldType, OscArgument,
     SendMode,
@@ -102,7 +102,7 @@ impl<'a> Editor<'a> {
     fn key(&self, property: DefinitionField) -> DraftKey {
         DraftKey::Target(self.device, TargetField::Definition(self.index, property))
     }
-    fn action(&self, edit: TargetEdit) -> Message {
+    fn action(&self, edit: DefinitionEdit) -> Message {
         msg(Action::Definition(self.device, edit))
     }
     fn button(
@@ -111,7 +111,7 @@ impl<'a> Editor<'a> {
         name: &'static str,
         help: Id,
         enabled: bool,
-        edit: TargetEdit,
+        edit: DefinitionEdit,
     ) -> Element<'a, Message> {
         self.app.controls().button(
             Control::new(
@@ -237,7 +237,7 @@ impl<'a> Editor<'a> {
         help: Id,
         choices: Vec<Pick<T>>,
         current: T,
-        edit: impl Fn(T) -> TargetEdit + 'a,
+        edit: impl Fn(T) -> DefinitionEdit + 'a,
     ) -> Element<'a, Message> {
         let controls = self.app.controls();
         let device = self.device;
@@ -279,7 +279,7 @@ impl<'a> Editor<'a> {
                 "up",
                 Id::TargetFieldMove,
                 self.index > 0,
-                TargetEdit::MoveField {
+                DefinitionEdit::MoveField {
                     entry: entry.clone(),
                     field: key.clone(),
                     to: self.index.saturating_sub(1)
@@ -290,7 +290,7 @@ impl<'a> Editor<'a> {
                 "down",
                 Id::TargetFieldMove,
                 self.index + 1 < count,
-                TargetEdit::MoveField {
+                DefinitionEdit::MoveField {
                     entry: entry.clone(),
                     field: key.clone(),
                     to: self.index + 1
@@ -301,7 +301,7 @@ impl<'a> Editor<'a> {
                 "remove",
                 Id::TargetFieldRemove,
                 !parameter || count > 1,
-                TargetEdit::RemoveField {
+                DefinitionEdit::RemoveField {
                     entry: entry.clone(),
                     field: key.clone()
                 }
@@ -332,7 +332,7 @@ impl<'a> Editor<'a> {
             {
                 let entry = entry.clone();
                 let field = key.clone();
-                move |value_type| TargetEdit::SetFieldType {
+                move |value_type| DefinitionEdit::SetFieldType {
                     entry: entry.clone(),
                     field: field.clone(),
                     value_type,
@@ -349,7 +349,7 @@ impl<'a> Editor<'a> {
             {
                 let entry = entry.clone();
                 let field = key.clone();
-                move |control| TargetEdit::SetFieldControl {
+                move |control| DefinitionEdit::SetFieldControl {
                     entry: entry.clone(),
                     field: field.clone(),
                     control,
@@ -379,7 +379,7 @@ impl<'a> Editor<'a> {
                     let entry = entry.clone();
                     let field_key = key.clone();
                     let options = field.options.clone();
-                    move |i| TargetEdit::SetFieldDefault {
+                    move |i| DefinitionEdit::SetFieldDefault {
                         entry: entry.clone(),
                         field: field_key.clone(),
                         default: options[i].value.clone(),
@@ -397,7 +397,7 @@ impl<'a> Editor<'a> {
                 {
                     let entry = entry.clone();
                     let field_key = key.clone();
-                    move |on| TargetEdit::SetFieldDefault {
+                    move |on| DefinitionEdit::SetFieldDefault {
                         entry: entry.clone(),
                         field: field_key.clone(),
                         default: OscArgument::Bool(on),
@@ -499,7 +499,7 @@ impl<'a> Editor<'a> {
                     )
                     .role(SizeRole::Fill)
                     .lit(field.range.is_some()),
-                    self.action(TargetEdit::SetFieldRange {
+                    self.action(DefinitionEdit::SetFieldRange {
                         entry: entry.clone(),
                         field: key.clone(),
                         range: proposed,
@@ -561,7 +561,7 @@ impl<'a> Editor<'a> {
             "add-option",
             Id::TargetOptionAdd,
             can_add,
-            TargetEdit::SetFieldOptions {
+            DefinitionEdit::SetFieldOptions {
                 entry: self.entry.clone(),
                 field: field.key.clone(),
                 options,
@@ -612,7 +612,7 @@ impl<'a> Editor<'a> {
                     },
                 )
                 .enabled(field.options.len() > if parameter { 2 } else { 1 }),
-                self.action(TargetEdit::SetFieldOptions {
+                self.action(DefinitionEdit::SetFieldOptions {
                     entry: self.entry.clone(),
                     field: field.key.clone(),
                     options,
@@ -669,7 +669,7 @@ pub(super) fn view<'a>(
             "add-field",
             Id::TargetFieldAdd,
             fields.len() < FieldDef::MAX_ARGUMENTS,
-            TargetEdit::AddField {
+            DefinitionEdit::AddField {
                 entry: entry.clone(),
                 value_type: FieldType::Float,
             },

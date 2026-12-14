@@ -4,6 +4,7 @@ use crate::model::*;
 
 pub(super) fn project(delay: f64, looping: bool) -> Project {
     let mut track = Track::new(TrackId(1), "track", 2);
+    let mut definitions = Definitions::default();
     let mut clip = Clip::new(
         ClipId(1),
         "clip",
@@ -17,7 +18,9 @@ pub(super) fn project(delay: f64, looping: bool) -> Project {
         .enumerate()
         .map(|(i, position)| {
             let path = OscAddress::Absolute(format!("/e{i}"));
-            track.hit(BeatTime(position), path, vec![], || DeviceId(1))
+            track.hit(&mut definitions, BeatTime(position), path, vec![], || {
+                DeviceId(1)
+            })
         })
         .collect();
     let mut second = clip.clone();
@@ -33,10 +36,12 @@ pub(super) fn project(delay: f64, looping: bool) -> Project {
                 id: SceneId(i),
                 name: "scene".into(),
                 follow_actions: SceneFollowActions::default(),
+                tempo: None,
+                time_signature: None,
             })
             .collect(),
         outputs: vec![Track::new_output(TrackId(201), "target", "127.0.0.1", 9999)],
-
+        definitions,
         ..Project::default()
     }
 }
@@ -57,7 +62,7 @@ pub(super) fn copy_track(track: &Track, id: TrackId) -> Track {
             lane.definition.device.0 += 100 * id.0;
         }
         for event in &mut clip.events {
-            event.definition.device.0 += 100 * id.0;
+            event.definition.event_mut().unwrap().device.0 += 100 * id.0;
         }
     }
     copy
@@ -202,7 +207,7 @@ fn tempo_replans_future_but_keeps_elapsed_delayed_events() {
 }
 
 #[test]
-fn hits_on_an_inactive_target_send_nothing_and_still_advance_the_voice() {
+fn hits_on_an_inactive_target_are_planned_with_their_switch_and_still_advance_the_voice() {
     let start = Instant::now();
     let clock = clock(start);
     let mut project = project(0.0, true);
@@ -214,9 +219,18 @@ fn hits_on_an_inactive_target_send_nothing_and_still_advance_the_voice() {
         .iter()
         .filter(|e| matches!(e.action, PlannedAction::Send { .. }))
         .collect();
-    // The same six deadlines as an active Target (`order_wrap_and_consumption`), none sending.
+    // The same six deadlines as an active Target (`order_wrap_and_consumption`), each planned
+    // with its packet and the device whose Device On dispatch samples at the hit's beat: an
+    // envelope may switch the device on before it is due.
     assert_eq!(sends.len(), 6);
-    assert!(sends.iter().all(|e| address(e) == "silent"));
+    assert!(sends.iter().all(|e| address(e) != "silent"));
+    assert!(sends.iter().all(|e| matches!(
+        e.action,
+        PlannedAction::Send {
+            switch: Some((TrackId(1), DeviceId(1))),
+            ..
+        }
+    )));
     for event in &events {
         p.consume(event);
     }
@@ -244,6 +258,7 @@ fn retained_hits_outside_markers_do_not_enter_the_zero_based_playback_order() {
             position,
             definition: definition.clone(),
             arguments: vec![],
+            variables: Default::default(),
         });
     }
     project.validate().unwrap();
@@ -266,7 +281,8 @@ fn upgraded_v8_fixture_keeps_hit_times_and_wire_arguments() {
         let mut project = crate::file::load(&fixture).unwrap();
         let clip = project.tracks[1].slots[0].clip.as_mut().unwrap();
         clip.looping = looping;
-        let expected_arguments = event_packet(&clip.events[0], "");
+        let expected_arguments =
+            event_packet(&clip.events[0], crate::model::TriggerEncoding::Bare, "");
         let start = Instant::now();
         let clock = clock(start);
         let mut p = Planner::new(project, Duration::from_millis(2900)).unwrap();

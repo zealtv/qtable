@@ -10,7 +10,6 @@ fn unranged(key: &str, value_type: FieldType, parameter: bool) -> FieldDef {
     let mut field = FieldDef::new(FieldKey(key.into()), value_type, parameter);
     field.range = None;
     field.control = Control::NumberBox;
-    field.seed_current();
     field
 }
 
@@ -20,7 +19,6 @@ fn ranged(key: &str, value_type: FieldType, parameter: bool, control: Control) -
         field.range = Some([0.0, 8.0]);
     }
     field.control = control;
-    field.seed_current();
     field
 }
 
@@ -28,7 +26,6 @@ fn entries(parameter: bool) -> Vec<(&'static str, FieldDef)> {
     use FieldType::*;
     let mut text = FieldDef::new(FieldKey("value".into()), String, false);
     text.control = Control::Text;
-    text.seed_current();
     let mut enumerated = FieldDef::new(FieldKey("value".into()), String, parameter);
     enumerated.control = Control::Enum;
     if enumerated.options.is_empty() {
@@ -40,7 +37,6 @@ fn entries(parameter: bool) -> Vec<(&'static str, FieldDef)> {
             .to_vec();
         enumerated.default = enumerated.options[0].value.clone();
     }
-    enumerated.seed_current();
     let mut all = vec![
         (
             "float_slider",
@@ -78,10 +74,11 @@ fn entries(parameter: bool) -> Vec<(&'static str, FieldDef)> {
 
 pub(crate) fn project(expanded: bool) -> Project {
     let mut project = crate::files::new_project();
+    let target = NewDevice::Target.build(DeviceId(1), &mut project.definitions);
     let track = &mut project.tracks[0];
-    track.devices.push(NewDevice::Target.build(DeviceId(1)));
+    track.devices.push(target);
     track.devices[0].expanded = expanded;
-    let device = track.devices[0].target_mut().unwrap();
+    let device = project.definition_of_mut(DeviceId(1)).unwrap();
     for (key, field) in entries(true) {
         device.parameters.push(ParameterDef {
             key: EntryKey(format!("p_{key}")),
@@ -89,6 +86,8 @@ pub(crate) fn project(expanded: bool) -> Project {
             path: OscAddress::Relative(format!("/p_{key}")),
             fields: vec![field],
             send_mode: SendMode::Continuous,
+            description: String::new(),
+            source: None,
         });
     }
     for (key, field) in entries(false) {
@@ -97,8 +96,13 @@ pub(crate) fn project(expanded: bool) -> Project {
             name: String::new(),
             path: OscAddress::Relative(format!("/e_{key}")),
             fields: vec![field],
+            description: String::new(),
+            source: None,
+            trigger_encoding: Default::default(),
         });
     }
+    // Every argument holds its default as its current value.
+    project.seed_values();
     project
 }
 
@@ -184,8 +188,11 @@ fn held(app: &App, device: DeviceId, key: &str, parameter: bool) -> Option<f64> 
     match control_for(device, key, parameter) {
         ControlRef::Argument(field) => app.project().field(&field).map(|view| view.value),
         ControlRef::EventArgument { event, .. } => {
-            let (_, definition) = app.project().tracks[0].event_def(&event)?;
-            definition.fields[0].value
+            let target = app.project().target_view(event.device)?;
+            let field = &target.event(&event.key)?.fields[0];
+            target
+                .current(&event.key, &field.key)
+                .and_then(CurrentValue::number)
         }
         _ => unreachable!(),
     }
@@ -286,6 +293,7 @@ fn an_event_offers_its_bang_and_its_arguments() {
                     control,
                     ControlRef::Argument(FieldRef { parameter, .. })
                         if matches!(parameter.device, DeviceRef::Chain(_))
+                            && parameter.key.0 != qtable_engine::model::DEVICE_ON
                 )
             })
             .count();
@@ -293,6 +301,14 @@ fn an_event_offers_its_bang_and_its_arguments() {
             chain_arguments,
             entries(true).len(),
             "the parameters' arguments stay lit, one per parameter"
+        );
+        assert!(
+            found.iter().any(|control| matches!(
+                control,
+                ControlRef::Argument(FieldRef { parameter, .. })
+                    if parameter.key.0 == qtable_engine::model::DEVICE_ON
+            )),
+            "and so does the Device On switch"
         );
     }
 }
@@ -303,7 +319,7 @@ fn an_event_offers_its_bang_and_its_arguments() {
 #[test]
 fn a_multi_argument_parameter_row_is_labelled_by_parameter_and_argument() {
     let mut project = project(false);
-    let device = project.tracks[0].devices[0].target_mut().unwrap();
+    let device = project.definition_of_mut(DeviceId(1)).unwrap();
     let xy = ["x", "y"].map(|k| {
         let mut field = FieldDef::new(FieldKey(k.into()), FieldType::Float, true);
         field.name = if k == "y" { "y".into() } else { String::new() };
@@ -315,6 +331,8 @@ fn a_multi_argument_parameter_row_is_labelled_by_parameter_and_argument() {
         path: OscAddress::Relative("/position".into()),
         fields: xy.to_vec(),
         send_mode: SendMode::Continuous,
+        description: String::new(),
+        source: None,
     });
     let control = ControlRef::Argument(FieldRef {
         parameter: ParameterRef {

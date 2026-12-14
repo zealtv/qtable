@@ -28,6 +28,8 @@ fn project(port: u16, bundle: bool) -> Project {
             id: SceneId(1),
             name: "one".into(),
             follow_actions: SceneFollowActions::default(),
+            tempo: None,
+            time_signature: None,
         }],
         ..Project::default()
     };
@@ -42,16 +44,19 @@ fn project(port: u16, bundle: bool) -> Project {
         let mut track = Track::new(TrackId(id), "hits", 1);
         track.route = Route::single(output);
         track.delay_ms = delay;
-        let definition =
-            track.ensure_event(OscAddress::Relative(format!("/hit/{id}")), &[], || {
-                DeviceId(id)
-            });
+        let definition = track.ensure_event(
+            &mut project.definitions,
+            OscAddress::Relative(format!("/hit/{id}")),
+            &[],
+            || DeviceId(id),
+        );
         let mut clip = Clip::new(ClipId(id), "hits", BeatTime(3840), LIVE_CLIP_PALETTE[0]).unwrap();
         clip.events = (1..=CLUSTERS)
             .map(|k| Event {
                 position: BeatTime(k * 29),
-                definition: definition.clone(),
+                definition: definition.clone().into(),
                 arguments: vec![],
+                variables: Default::default(),
             })
             .collect();
         track.slots[0].clip = Some(clip);

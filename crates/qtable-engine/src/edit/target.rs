@@ -1,76 +1,32 @@
-//! Target definitions and all dependent hits change in one project edit.
-use super::{EditReport, lanes};
+//! Instance edits: what one Target holds for itself, on its own track. Its Target Path, its path
+//! variables, an event's current value and which definition it uses are the instance's;
+//! everything about the entries is the definition's (`DefinitionEdit`), shared by every Target
+//! that uses it.
+use super::EditReport;
 use crate::model::*;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum TargetEdit {
+    /// Set the Target Path. Its braces must each name a path variable this Target declares.
     SetPath(String),
-    AddEvent {
-        path: OscAddress,
+    /// Declare a path variable named `name` (its key made from the name) and append `/{name}` to
+    /// the Target Path, so it works at once.
+    AddVariable {
         name: String,
+        values: VariableValues,
     },
-    AddParameter {
-        path: OscAddress,
-        name: String,
-    },
-    RemoveEntries {
-        keys: Vec<EntryKey>,
-    },
-    SetName {
-        key: EntryKey,
-        name: String,
-    },
-    SetEntryPath {
-        key: EntryKey,
-        path: OscAddress,
-    },
-    AddField {
-        entry: EntryKey,
-        value_type: FieldType,
-    },
-    RemoveField {
-        entry: EntryKey,
-        field: FieldKey,
-    },
-    MoveField {
-        entry: EntryKey,
-        field: FieldKey,
-        to: usize,
-    },
-    SetFieldName {
-        entry: EntryKey,
-        field: FieldKey,
-        name: String,
-    },
-    SetFieldType {
-        entry: EntryKey,
-        field: FieldKey,
-        value_type: FieldType,
-    },
-    SetFieldControl {
-        entry: EntryKey,
-        field: FieldKey,
-        control: Control,
-    },
-    SetFieldRange {
-        entry: EntryKey,
-        field: FieldKey,
-        range: Option<[f64; 2]>,
-    },
-    SetFieldOptions {
-        entry: EntryKey,
-        field: FieldKey,
-        options: Vec<EnumOption>,
-    },
-    SetFieldDefault {
-        entry: EntryKey,
-        field: FieldKey,
-        default: OscArgument,
-    },
-    SetFieldThreshold {
-        entry: EntryKey,
-        field: FieldKey,
-        threshold: f64,
+    /// Remove a path variable and its braces from the Target Path. Hits that pinned it follow
+    /// the Target again; the report counts them (`unpinned_hits`).
+    RemoveVariable(VariableKey),
+    /// Rename a path variable, rewriting its braces in the Target Path. Hits refer to its key,
+    /// so they keep their values.
+    RenameVariable { variable: VariableKey, name: String },
+    /// Give a path variable another set of values. Hits that pinned a value outside it follow the
+    /// Target again (counted in `unpinned_hits`), and a control value outside it goes back to the
+    /// first.
+    SetVariableValues {
+        variable: VariableKey,
+        values: VariableValues,
     },
     /// Set an event field's current value, which a bang sends. The default stays as it is.
     SetFieldValue {
@@ -78,25 +34,19 @@ pub enum TargetEdit {
         field: FieldKey,
         value: OscArgument,
     },
-    SetParameterSendMode {
-        key: EntryKey,
-        mode: SendMode,
-    },
+    /// Point this Target at another definition already in the set, conforming its values, hits
+    /// and lanes by entry and argument key as `ReplaceDefinition` does. This is how two Targets
+    /// come to share one definition: deliberately (decided 2026-12-06). A definition left with
+    /// no Target goes in the same edit.
+    UseDefinition(DefinitionId),
+    /// Give this Target a copy of its definition under a fresh id, with the same keys, so its
+    /// clips stay valid and later edits change it alone. Refused when no other Target shares the
+    /// definition.
+    MakeUnique,
 }
 
 fn err(message: &str) -> ModelError {
     ModelError(message.into())
-}
-
-fn parameter<'a>(
-    target: &'a mut TargetDevice,
-    key: &EntryKey,
-) -> Result<&'a mut ParameterDef, ModelError> {
-    target
-        .parameters
-        .iter_mut()
-        .find(|p| &p.key == key)
-        .ok_or_else(|| err("parameter not found"))
 }
 
 pub(super) fn apply(
@@ -104,377 +54,190 @@ pub(super) fn apply(
     device: DeviceId,
     edit: TargetEdit,
 ) -> Result<EditReport, ModelError> {
-    let track_id = project
+    let (track, definitions) = project
+        .device_owner_mut(device)
+        .ok_or_else(|| err("device not found"))?;
+    let id = track
         .device(device)
-        .ok_or_else(|| err("device not found"))?
-        .0
-        .id;
-    let track = project.track_mut(track_id).unwrap();
-    let index = track.device_index(device).unwrap();
-    let target = track.devices[index]
-        .target_mut()
+        .and_then(|d| d.target_view(definitions))
+        .map(|t| t.instance.definition)
         .ok_or_else(|| err("device is not a Target"))?;
-    let mut conform = None;
-    let mut report = EditReport::default();
+    // Each edit writes the instance alone: it copies the track that holds it and leaves the
+    // definition shared.
     match edit {
-        TargetEdit::SetPath(text) => target.path = Path::new(lead_with_slash(text))?,
-        TargetEdit::AddEvent { path: piece, name } => {
-            let path = piece.normalised()?;
-            target.events.push(EventDef {
-                key: target.fresh_key(&path),
-                path,
-                name,
-                fields: vec![],
-            });
+        TargetEdit::SetPath(text) => {
+            // `apply` works on a candidate, so a refused path leaves the set as it was.
+            let instance = instance_mut(track, device);
+            instance.path = Path::checked_by_caller(lead_with_slash(text));
+            instance.validate_path(validate_address)?;
         }
-        TargetEdit::AddParameter { path: piece, name } => {
-            let path = piece.normalised()?;
-            target.parameters.push(ParameterDef {
-                key: target.fresh_key(&path),
-                path,
-                name,
-                fields: vec![FieldDef::new(FieldKey("f1".into()), FieldType::Float, true)],
-                send_mode: SendMode::Continuous,
-            });
+        TargetEdit::AddVariable { name, values } => {
+            let instance = instance_mut(track, device);
+            let key = VariableKey::fresh(&instance.variables, &name);
+            let path = format!("{}/{{{name}}}", instance.path.as_str());
+            instance
+                .variables
+                .push(PathVariable::new(key, name, values));
+            instance.path = Path::checked_by_caller(path);
+            instance.validate_path(validate_address)?;
         }
-        TargetEdit::RemoveEntries { keys } => {
-            if keys.is_empty() {
-                return Err(err("no entries selected"));
+        TargetEdit::RemoveVariable(key) => {
+            let instance = instance_mut(track, device);
+            let index = variable_index(instance, &key)?;
+            let gone = instance.variables.remove(index);
+            instance.path =
+                Path::checked_by_caller(remove_braces(instance.path.as_str(), &gone.name));
+            instance.validate_path(validate_address)?;
+            return Ok(unpin(track, device));
+        }
+        TargetEdit::RenameVariable { variable, name } => {
+            let instance = instance_mut(track, device);
+            let index = variable_index(instance, &variable)?;
+            let old = std::mem::replace(&mut instance.variables[index].name, name.clone());
+            instance.path =
+                Path::checked_by_caller(rename_braces(instance.path.as_str(), &old, &name));
+            instance.validate_path(validate_address)?;
+        }
+        TargetEdit::SetVariableValues { variable, values } => {
+            let instance = instance_mut(track, device);
+            let index = variable_index(instance, &variable)?;
+            let variable = &mut instance.variables[index];
+            if variable.value.as_ref().is_some_and(|v| !values.contains(v)) {
+                variable.value = None;
             }
-            for key in &keys {
-                if !target.events.iter().any(|e| &e.key == key)
-                    && !target.parameters.iter().any(|p| &p.key == key)
-                {
-                    return Err(err("entry not found"));
-                }
-            }
-            target.events.retain(|e| !keys.contains(&e.key));
-            target.parameters.retain(|p| !keys.contains(&p.key));
-            report = lanes::remove_matching(track, |r| r.device == device && keys.contains(&r.key));
-        }
-        TargetEdit::SetName { key, name } => {
-            if let Some(e) = target.events.iter_mut().find(|e| e.key == key) {
-                e.name = name;
-            } else {
-                parameter(target, &key)?.name = name;
-            }
-        }
-        TargetEdit::SetEntryPath { key, path: piece } => {
-            let path = piece.normalised()?;
-            if let Some(e) = target.events.iter_mut().find(|e| e.key == key) {
-                e.path = path;
-            } else {
-                parameter(target, &key)?.path = path;
-            }
-        }
-        TargetEdit::SetParameterSendMode { key, mode } => parameter(target, &key)?.send_mode = mode,
-        TargetEdit::AddField { entry, value_type } => {
-            conform = apply_field(target, entry, FieldEdit::Add(value_type))?
-        }
-        TargetEdit::RemoveField { entry, field } => {
-            conform = apply_field(target, entry, FieldEdit::Remove(field))?
-        }
-        TargetEdit::MoveField { entry, field, to } => {
-            conform = apply_field(target, entry, FieldEdit::Move(field, to))?
-        }
-        TargetEdit::SetFieldName { entry, field, name } => {
-            conform = apply_field(target, entry, FieldEdit::Set(field, FieldSet::Name(name)))?
-        }
-        TargetEdit::SetFieldType {
-            entry,
-            field,
-            value_type,
-        } => {
-            conform = apply_field(
-                target,
-                entry,
-                FieldEdit::Set(field, FieldSet::Type(value_type)),
-            )?
-        }
-        TargetEdit::SetFieldControl {
-            entry,
-            field,
-            control,
-        } => {
-            conform = apply_field(
-                target,
-                entry,
-                FieldEdit::Set(field, FieldSet::Control(control)),
-            )?
-        }
-        TargetEdit::SetFieldRange {
-            entry,
-            field,
-            range,
-        } => conform = apply_field(target, entry, FieldEdit::Set(field, FieldSet::Range(range)))?,
-        TargetEdit::SetFieldOptions {
-            entry,
-            field,
-            options,
-        } => {
-            conform = apply_field(
-                target,
-                entry,
-                FieldEdit::Set(field, FieldSet::Options(options)),
-            )?
-        }
-        TargetEdit::SetFieldDefault {
-            entry,
-            field,
-            default,
-        } => {
-            conform = apply_field(
-                target,
-                entry,
-                FieldEdit::Set(field, FieldSet::Default(default)),
-            )?
+            variable.values = values;
+            instance.validate_path(validate_address)?;
+            return Ok(unpin(track, device));
         }
         TargetEdit::SetFieldValue {
             entry,
             field,
             value,
-        } => conform = apply_field(target, entry, FieldEdit::Set(field, FieldSet::Value(value)))?,
-        TargetEdit::SetFieldThreshold {
-            entry,
-            field,
-            threshold,
         } => {
-            conform = apply_field(
-                target,
-                entry,
-                FieldEdit::Set(field, FieldSet::Threshold(threshold)),
-            )?
-        }
-    }
-    if let Some((key, before, fields)) = conform {
-        let signature: Vec<_> = fields.iter().map(|f| f.value_type).collect();
-        let mut converted = 0;
-        for clip in track.slots.iter_mut().filter_map(|s| s.clip.as_mut()) {
-            for hit in clip
-                .events
-                .iter_mut()
-                .filter(|e| e.definition.device == device && e.definition.key == key)
-            {
-                let old = std::mem::take(&mut hit.arguments);
-                hit.arguments = fields
-                    .iter()
-                    .map(|f| {
-                        before
-                            .iter()
-                            .position(|k| *k == f.key)
-                            .and_then(|i| old.get(i))
-                            .cloned()
-                            .map(|v| v.convert(f.value_type))
-                            .unwrap_or_else(|| f.default.clone())
-                    })
-                    .collect();
-                converted += usize::from(
-                    before.iter().any(|k| !fields.iter().any(|f| f.key == *k))
-                        || fields.iter().any(|f| {
-                            before
-                                .iter()
-                                .position(|k| *k == f.key)
-                                .and_then(|i| old.get(i))
-                                .is_some_and(|v| FieldType::of(v) != f.value_type)
-                        }),
-                );
-            }
-        }
-        report.converted(converted, &signature);
-    }
-    Ok(report)
-}
-
-/// What conforming an event's hits needs after a field edit: the entry, the argument keys
-/// before the edit and the fields after it.
-type Conform = (EntryKey, Vec<FieldKey>, Vec<FieldDef>);
-
-/// What a field edit does, once the entry's argument list is resolved.
-enum FieldEdit {
-    Add(FieldType),
-    Remove(FieldKey),
-    Move(FieldKey, usize),
-    Set(FieldKey, FieldSet),
-}
-
-/// A change to one argument's definition.
-enum FieldSet {
-    Name(String),
-    Type(FieldType),
-    Control(Control),
-    Range(Option<[f64; 2]>),
-    Options(Vec<EnumOption>),
-    Default(OscArgument),
-    Value(OscArgument),
-    Threshold(f64),
-}
-
-/// A field edit on one entry's arguments, found through `TargetDevice::entry_fields_mut` and
-/// `field_mut`. An event's edit returns what conforming its hits needs: the entry, the keys
-/// before and the fields after.
-fn apply_field(
-    target: &mut TargetDevice,
-    entry: EntryKey,
-    edit: FieldEdit,
-) -> Result<Option<Conform>, ModelError> {
-    let (fields, is_parameter) = target
-        .entry_fields_mut(&entry)
-        .ok_or_else(|| err("parameter not found"))?;
-    let before: Vec<_> = fields.iter().map(|f| f.key.clone()).collect();
-    match edit {
-        FieldEdit::Add(value_type) => {
-            if fields.len() >= FieldDef::MAX_ARGUMENTS {
-                return Err(err(&format!(
-                    "cannot add arguments beyond {}",
-                    FieldDef::MAX_ARGUMENTS
-                )));
-            }
-            fields.push(FieldDef::new(
-                FieldKey::fresh(fields, ""),
-                value_type,
-                is_parameter,
-            ));
-        }
-        FieldEdit::Remove(field) => {
-            if is_parameter && fields.len() == 1 {
-                return Err(err("cannot remove the last parameter argument"));
-            }
-            let index = field_index(fields, &field)?;
-            fields.remove(index);
-        }
-        FieldEdit::Move(field, to) => {
-            if to >= fields.len() {
-                return Err(err("argument position out of range"));
-            }
-            let index = field_index(fields, &field)?;
-            let field = fields.remove(index);
-            fields.insert(to, field);
-        }
-        FieldEdit::Set(key, set) => {
+            let (fields, is_parameter) = definitions
+                .get(id)
+                .and_then(|d| d.entry_fields(&entry))
+                .ok_or_else(|| err("parameter not found"))?;
             let f = fields
-                .iter_mut()
-                .find(|f| f.key == key)
+                .iter()
+                .find(|f| f.key == field)
                 .ok_or_else(|| err("argument not found"))?;
-            match set {
-                FieldSet::Name(name) => f.name = name,
-                FieldSet::Type(value_type) => retype(f, value_type, is_parameter)?,
-                FieldSet::Control(control) => {
-                    let current = if f.control == Control::Enum {
-                        current_argument(f).as_ref().map(argument_number)
-                    } else {
-                        f.value
-                    };
-                    if control == Control::Enum && f.value_type == FieldType::Bool {
-                        return Err(err("control is not allowed for this field type and range"));
-                    }
-                    f.control = control;
-                    if matches!(control, Control::Slider | Control::Dial) && f.range.is_none() {
-                        // A Slider or Dial needs a range: switch one on.
-                        f.range = f.value_type.default_range();
-                    }
-                    if control == Control::Enum && f.options.is_empty() {
-                        f.options = (1..=2)
-                            .filter_map(|n| EnumOption::numbered(f.value_type, n))
-                            .collect();
-                        f.default = f.options[0].value.clone();
-                        f.value = f.value.map(|_| 0.0);
-                    }
-                    if control != Control::Enum {
-                        f.options.clear();
-                        if control == Control::Toggle {
-                            f.default =
-                                toggle_default(f.value_type, argument_number(&f.default) >= 0.5);
-                            f.value = current.map(|v| f64::from(v >= 0.5));
-                        } else if f.value_type != FieldType::String {
-                            let spec = f.spec();
-                            f.default = numeric_default(
-                                f.value_type,
-                                argument_number(&f.default).clamp(spec.min, spec.max),
-                            );
-                            f.value = current
-                                .map(|v| spec.check(v.clamp(spec.min, spec.max)))
-                                .transpose()
-                                .map_err(ModelError)?;
-                        }
-                    }
-                }
-                FieldSet::Range(range) => {
-                    f.range = range;
-                    if range.is_none() && matches!(f.control, Control::Slider | Control::Dial) {
-                        // Without a range there is nothing for the bar or knob to span.
-                        f.control = Control::NumberBox;
-                    }
-                    if let Some([min, max]) = range {
-                        if !min.is_finite() || !max.is_finite() || min >= max {
-                            return Err(err(
-                                "argument range must be finite with min less than max",
-                            ));
-                        }
-                        if !matches!(f.control, Control::Enum | Control::Toggle) {
-                            let clamp = |v: f64| v.clamp(min, max);
-                            f.default = numeric_default(f.value_type, clamp(f.default_value()));
-                            f.value = f.value.map(clamp);
-                        }
-                    }
-                }
-                FieldSet::Options(options) => {
-                    let current = current_argument(f);
-                    let previous = f.default.clone();
-                    f.options = options;
-                    if !f.options.iter().any(|o| o.value == previous)
-                        && let Some(o) = f.options.first()
-                    {
-                        f.default = o.value.clone();
-                    }
-                    f.value = current.map(|value| {
-                        f.options
-                            .iter()
-                            .position(|o| o.value == value)
-                            .map(|i| i as f64)
-                            .unwrap_or_else(|| f.default_value())
-                    });
-                }
-                FieldSet::Default(default) => f.default = default,
-                FieldSet::Value(value) => {
-                    if is_parameter {
-                        return Err(err("parameter values are set with SetParameter"));
-                    }
-                    require_type(f, &value)?;
-                    match (f.control, value) {
-                        (Control::Text, OscArgument::String(text)) => f.text = Some(text),
-                        (Control::Text, _) => {
-                            return Err(err("value must match the argument's wire type"));
-                        }
-                        (control, value) => {
-                            let number = match control {
-                                Control::Enum => f
-                                    .options
-                                    .iter()
-                                    .position(|o| o.value == value)
-                                    .ok_or_else(|| err("value is not one of the options"))?
-                                    as f64,
-                                _ => argument_number(&value),
-                            };
-                            f.value = Some(f.spec().check(number).map_err(ModelError)?);
-                        }
-                    }
-                }
-                FieldSet::Threshold(threshold) => f.threshold = threshold,
+            let value = event_value(f, is_parameter, value)?;
+            instance_mut(track, device)
+                .values
+                .set(&entry, &field, value);
+        }
+        TargetEdit::UseDefinition(new_id) => {
+            if new_id == id {
+                return Err(err("the Target already uses that definition"));
             }
+            let new = definitions
+                .get(new_id)
+                .ok_or_else(|| err("definition not found"))?
+                .clone();
+            let old = definitions.get(id).expect("resolved above").clone();
+            let track = track.id;
+            let mut report = EditReport::default();
+            super::definition::conform_user(project, track, device, &old, &new, &mut report)?;
+            owner(project, device).definition = new_id;
+            return Ok(report);
+        }
+        TargetEdit::MakeUnique => {
+            if project.users_of(id).len() < 2 {
+                return Err(err("no other Target uses this definition"));
+            }
+            let copy = DefinitionData::clone(project.definitions.get(id).expect("resolved above"));
+            let copy = project.definitions.add(copy);
+            owner(project, device).definition = copy;
         }
     }
-    for f in fields.iter_mut() {
-        f.seed_current();
-    }
-    FieldDef::validate_fields(fields, is_parameter)?;
-    Ok((!is_parameter).then(|| (entry, before, fields.clone())))
+    Ok(EditReport::default())
 }
 
-fn field_index(fields: &[FieldDef], key: &FieldKey) -> Result<usize, ModelError> {
-    fields
+fn variable_index(instance: &TargetDevice, key: &VariableKey) -> Result<usize, ModelError> {
+    instance
+        .variables
         .iter()
-        .position(|f| &f.key == key)
-        .ok_or_else(|| err("argument not found"))
+        .position(|v| &v.key == key)
+        .ok_or_else(|| err("path variable not found"))
+}
+
+/// Drop every pinned value on `track`'s hits of Target `device` that no longer fits it, and
+/// report how many hits lost one. Takes mutable access to a clip only where a value goes.
+fn unpin(track: &mut Track, device: DeviceId) -> EditReport {
+    let instance = track
+        .device(device)
+        .and_then(Device::target)
+        .expect("a Target, checked by the caller")
+        .clone();
+    let misfit = |hit: &Event| {
+        hit.definition.event().is_some_and(|r| r.device == device)
+            && !instance.pins_fit(&hit.variables)
+    };
+    let mut report = EditReport::default();
+    for slot in &mut track.slots {
+        if !slot
+            .clip
+            .as_ref()
+            .is_some_and(|c| c.events.iter().any(misfit))
+        {
+            continue;
+        }
+        let clip = slot.clip.as_mut().expect("checked above");
+        for hit in clip.events.iter_mut().filter(|h| misfit(h)) {
+            instance.conform_pins(&mut hit.variables);
+            report.unpinned_hits += 1;
+        }
+    }
+    report
+}
+
+/// The Target that `device` is, found anywhere in the set, for writing its instance.
+fn owner(project: &mut Project, device: DeviceId) -> &mut TargetDevice {
+    let (track, _) = project
+        .device_owner_mut(device)
+        .expect("a Target, checked by the caller");
+    instance_mut(track, device)
+}
+
+/// The Target that `device` is on `track`, for writing its instance. Copies the track if a
+/// snapshot shares it.
+fn instance_mut(track: &mut Track, device: DeviceId) -> &mut TargetDevice {
+    track
+        .device_mut(device)
+        .and_then(Device::target_mut)
+        .expect("a Target, checked by the caller")
+}
+
+/// The current value an event argument takes from `argument`, which a bang sends. Parameter
+/// values go through `SetParameter`.
+fn event_value(
+    f: &FieldDef,
+    is_parameter: bool,
+    argument: OscArgument,
+) -> Result<CurrentValue, ModelError> {
+    if is_parameter {
+        return Err(err("parameter values are set with SetParameter"));
+    }
+    require_type(f, &argument)?;
+    match (f.control, argument) {
+        (Control::Text, OscArgument::String(new)) => Ok(CurrentValue::Text(new)),
+        (Control::Text, _) => Err(err("value must match the argument's wire type")),
+        (control, argument) => {
+            let number = match control {
+                Control::Enum => f
+                    .options
+                    .iter()
+                    .position(|o| o.value == argument)
+                    .ok_or_else(|| err("value is not one of the options"))?
+                    as f64,
+                _ => super::definition::argument_number(&argument),
+            };
+            Ok(CurrentValue::Number(
+                f.spec().check(number).map_err(ModelError)?,
+            ))
+        }
+    }
 }
 
 fn require_type(f: &FieldDef, value: &OscArgument) -> Result<(), ModelError> {
@@ -483,94 +246,4 @@ fn require_type(f: &FieldDef, value: &OscArgument) -> Result<(), ModelError> {
     } else {
         Err(err("value must match the argument's wire type"))
     }
-}
-fn numeric_default(kind: FieldType, value: f64) -> OscArgument {
-    match kind {
-        FieldType::Int => OscArgument::Int(value as i32),
-        FieldType::Float => OscArgument::Float(value as f32),
-        FieldType::Bool => OscArgument::Bool(value >= 0.5),
-        FieldType::String => OscArgument::String(value.to_string()),
-    }
-}
-fn toggle_default(kind: FieldType, on: bool) -> OscArgument {
-    numeric_default(kind, f64::from(on))
-}
-fn argument_number(value: &OscArgument) -> f64 {
-    match value {
-        OscArgument::Float(v) => f64::from(*v),
-        OscArgument::Int(v) => f64::from(*v),
-        OscArgument::Bool(v) => f64::from(*v),
-        OscArgument::String(_) => 0.0,
-    }
-}
-fn current_argument(f: &FieldDef) -> Option<OscArgument> {
-    f.value.and_then(|value| {
-        if f.control == Control::Enum {
-            f.options.get(value as usize).map(|o| o.value.clone())
-        } else {
-            Some(numeric_default(f.value_type, value))
-        }
-    })
-}
-fn retype(f: &mut FieldDef, kind: FieldType, parameter: bool) -> Result<(), ModelError> {
-    let range = match kind {
-        FieldType::Bool | FieldType::String => None,
-        FieldType::Int => f
-            .range
-            .map(|[a, b]| {
-                let min = a.floor().max(f64::from(i32::MIN));
-                let max = b.ceil().min(f64::from(i32::MAX));
-                if !a.is_finite() || !b.is_finite() || min >= max {
-                    return Err(err("argument range cannot convert to an Int range"));
-                }
-                Ok([min, max])
-            })
-            .transpose()?,
-        FieldType::Float => f.range,
-    };
-    let current = current_argument(f).map(|v| v.convert(kind));
-    let was_enum = f.control == Control::Enum;
-    f.default = f.default.clone().convert(kind);
-    for option in &mut f.options {
-        option.value = option.value.clone().convert(kind);
-        if let OscArgument::String(v) = &option.value {
-            option.label = v.clone();
-        }
-    }
-    f.value_type = kind;
-    f.range = range;
-    if parameter && matches!(kind, FieldType::Float | FieldType::Int) && f.range.is_none() {
-        f.range = Some([0.0, 1.0]);
-    }
-    if !kind
-        .controls(parameter, f.range.is_some())
-        .contains(&f.control)
-    {
-        f.control = kind.default_control(parameter, f.range.is_some());
-    }
-    if f.control == Control::Enum {
-        if !was_enum {
-            f.options = (1..=2)
-                .filter_map(|n| EnumOption::numbered(kind, n))
-                .collect();
-            f.default = f.options[0].value.clone();
-            f.value = Some(0.0);
-        }
-    } else {
-        f.options.clear();
-        // Non-enum numeric controls retain f64 precision for same-type edits.
-        if kind == FieldType::Bool || was_enum {
-            f.value = current.as_ref().map(argument_number);
-        }
-        if kind == FieldType::Int {
-            f.value = f.value.map(f64::round);
-        }
-        if let Some([min, max]) = f.range
-            && !matches!(f.control, Control::Toggle)
-        {
-            f.default = numeric_default(kind, f.default_value().clamp(min, max));
-            f.value = f.value.map(|v| v.clamp(min, max));
-        }
-    }
-    Ok(())
 }

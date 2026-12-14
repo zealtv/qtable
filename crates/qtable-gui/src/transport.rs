@@ -6,7 +6,7 @@ mod position;
 use crate::control::{Button, Dropdown, Face, Glyph, Number, ValueFormat};
 use crate::control_focus::{ControlOwner, View};
 use crate::drafts::{Control, ControlId};
-use crate::info::{Help, Id};
+use crate::info::Id;
 use iced::widget::{Space, container, row, text};
 use iced::{Alignment, Element, Font, Length};
 use qtable_engine::model::{ControlRef, GlobalQuantisation, TransportControl};
@@ -65,7 +65,7 @@ pub(super) fn view(app: &App) -> Element<'_, Message> {
         file("Save As", Id::SaveAs, FileMessage::SaveAs),
         crate::settings_pane::button(app),
         tempo_field(app),
-        meter_readout(app),
+        signature_fields(app),
         quantisation_field(app, View::ControlBar),
         position_readout(app),
         // Lit while the transport runs, in Live's ChosenPlay green.
@@ -157,15 +157,127 @@ pub(crate) fn tempo_field(app: &App) -> Element<'_, Message> {
     )
 }
 
-pub(crate) fn meter_readout(app: &App) -> Element<'_, Message> {
-    text(format!(
-        "{}/{}",
-        app.snapshot.time_signature.numerator(),
-        app.snapshot.time_signature.denominator()
-    ))
-    .size(crate::style::detail::HEADER_SIZE)
-    .info(Id::Meter, Message::Info)
+pub(crate) fn signature_fields(app: &App) -> Element<'_, Message> {
+    use crate::drafts::DraftKey::{SignatureDenominator, SignatureNumerator};
+    row![
+        signature_field(app, SignatureNumerator),
+        text("/").size(crate::style::detail::TEXT_SIZE),
+        signature_field(app, SignatureDenominator),
+    ]
+    .align_y(Alignment::Center)
+    .into()
 }
+
+fn signature_field(app: &App, key: crate::drafts::DraftKey) -> Element<'_, Message> {
+    use crate::drafts::DraftKey::SignatureNumerator;
+    let numerator = key == SignatureNumerator;
+    let signature = app.snapshot.time_signature;
+    let shown = if numerator {
+        signature.numerator()
+    } else {
+        signature.denominator()
+    }
+    .to_string();
+    let value = app.drafts.values.get(&key).unwrap_or(&shown);
+    let number = Number::new("").chrome();
+    let number = if numerator {
+        number
+    } else {
+        number.adjust_text(step_denominator)
+    };
+    app.controls().number(
+        Control::new(
+            ControlId::field(View::ControlBar, key),
+            if numerator {
+                Id::SignatureNumerator
+            } else {
+                Id::SignatureDenominator
+            },
+            number,
+        )
+        .role(crate::control::SizeRole::TwoDigits)
+        .nudge(crate::control::Nudge::integer(1.0, 99.0))
+        .invalid(app.drafts.errors.contains_key(&key)),
+        value,
+        move |value| Message::SignatureChanged(key, value),
+        Message::SignatureSubmitted(key),
+        None,
+    )
+}
+
+fn step_denominator(text: &str, up: bool, _: bool) -> Option<String> {
+    let value = text.trim().parse::<f64>().ok().filter(|v| v.is_finite())?;
+    let choices = qtable_engine::model::SCENE_SIGNATURE_DENOMINATORS;
+    let next = if up {
+        choices
+            .into_iter()
+            .find(|&d| f64::from(d) > value)
+            .unwrap_or(16)
+    } else {
+        choices
+            .into_iter()
+            .rev()
+            .find(|&d| f64::from(d) < value)
+            .unwrap_or(1)
+    };
+    Some(next.to_string())
+}
+
+pub(crate) fn commit_signature(app: &mut App, key: crate::drafts::DraftKey) {
+    use crate::drafts::DraftKey::{SignatureDenominator, SignatureNumerator};
+    let Some(text) = app.drafts.values.get(&key) else {
+        return;
+    };
+    let result = text
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite())
+        .ok_or_else(|| "Time signature expects a number".to_owned())
+        .and_then(|value| {
+            app.engine.follow_transport();
+            let signature = app.project().time_signature;
+            let (n, d) = match key {
+                SignatureNumerator => (
+                    value.round().clamp(1.0, 99.0) as u16,
+                    signature.denominator(),
+                ),
+                SignatureDenominator => {
+                    let value = value.clamp(1.0, 16.0);
+                    let d = qtable_engine::model::SCENE_SIGNATURE_DENOMINATORS
+                        .into_iter()
+                        .min_by(|a, b| {
+                            (f64::from(*a) - value)
+                                .abs()
+                                .total_cmp(&(f64::from(*b) - value).abs())
+                                .then_with(|| b.cmp(a))
+                        })
+                        .unwrap();
+                    (signature.numerator(), d)
+                }
+                _ => unreachable!("a signature field"),
+            };
+            let signature =
+                qtable_engine::model::TimeSignature::new(n, d).map_err(|e| e.to_string())?;
+            crate::edit_actions::submit(
+                app,
+                qtable_engine::engine::Command::SetTimeSignature(signature),
+            )
+            .map_err(|e| e.to_string())
+        });
+    match result {
+        Ok(_) => {
+            app.drafts.forget(key);
+            app.status.clear_transient();
+            app.snapshot = app.engine.snapshot();
+        }
+        Err(error) => {
+            app.drafts.errors.insert(key, error.clone());
+            app.status.show_error(error);
+        }
+    }
+}
+
 pub(crate) fn quantisation_field(app: &App, view: View) -> Element<'_, Message> {
     let choices: Vec<QuantChoice> = GlobalQuantisation::CHOICES
         .iter()
@@ -193,10 +305,7 @@ pub(crate) fn position_readout(app: &App) -> Element<'_, Message> {
                 Number::new("").chrome(),
             )
             .role(crate::control::SizeRole::Fill),
-            &position::format_position(
-                app.snapshot.current_beat.ticks(),
-                app.snapshot.time_signature,
-            ),
+            &position::format_position(app.snapshot.current_beat.ticks(), app.snapshot.meter),
             Font::MONOSPACE,
             12,
         ),
@@ -211,6 +320,9 @@ pub(crate) fn commit_tempo(app: &mut crate::app::App) {
     let _ = crate::update::update(app, Message::TempoSubmitted);
     app.pending_field = None;
 }
+
+#[cfg(test)]
+mod signature_tests;
 
 #[cfg(test)]
 mod tests {

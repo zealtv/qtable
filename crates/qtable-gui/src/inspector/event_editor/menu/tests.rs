@@ -44,7 +44,13 @@ fn envelope(app: &App, key: ClipKey, parameter: &str, field: &str) -> lanes::Ide
     lanes::Identity::Envelope(argument(app, key, parameter, field))
 }
 fn kick(app: &App, key: ClipKey) -> lanes::Identity {
-    lanes::Identity::Event(clip_owned(app, key).unwrap().events[0].definition.clone())
+    lanes::Identity::Event(
+        clip_owned(app, key).unwrap().events[0]
+            .definition
+            .event()
+            .unwrap()
+            .clone(),
+    )
 }
 fn points(app: &App, key: ClipKey, lane: &lanes::Identity) -> Vec<Breakpoint> {
     let lanes::Identity::Envelope(target) = lane else {
@@ -136,6 +142,7 @@ fn labels(entries: &[Entry]) -> Vec<String> {
         .iter()
         .map(|entry| match entry {
             Entry::Command { label, .. } => (*label).to_owned(),
+            Entry::Choice { label, .. } => label.clone(),
             Entry::Heading(label) => format!("#{label}"),
             Entry::Separator => "-".to_owned(),
             Entry::Palette { .. } => "palette".to_owned(),
@@ -775,8 +782,12 @@ fn the_keyboard_reaches_each_enabled_row_and_skips_headings_and_dimmed_rows() {
     assert!(app.clip_view.editor.clipboard.is_some(), "Copy ran");
     // Escape closes.
     right_click(&mut app, key, &opacity, Under::Point(1)).unwrap();
+    let content = app.clip_view.editor.content.clone();
+    let lanes = app.clip_view.editor.lanes.clone();
     press(&mut app, Named::Escape);
     assert!(app.overlay.is_none());
+    assert_eq!(app.clip_view.editor.content, content);
+    assert_eq!(app.clip_view.editor.lanes, lanes);
 }
 
 #[test]

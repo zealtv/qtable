@@ -92,26 +92,26 @@ fn unkeyed_edit_keeps_drafts_and_returns_conversion_details_with_a_notice() {
     let mut app = App::new(Engine::new(project).unwrap(), "120".into(), None);
     let track = &app.project().tracks[0];
     let device = track.devices[0].id;
-    let target = track.devices[0].target().unwrap();
-    let entry = target.events[0].key.clone();
-    let field = target.events[0].fields[0].key.clone();
+    let target = track.devices[0]
+        .target_view(&app.project().definitions)
+        .unwrap();
+    let entry = target.events()[0].key.clone();
+    let field = target.events()[0].fields[0].key.clone();
     let key = DraftKey::Track(track.id, TrackField::Name);
     app.drafts.values.insert(key, "unfinished".into());
     app.drafts.errors.insert(key, "previous rejection".into());
     app.status.show_error("old error");
-    let report = run_edit_report(
-        &mut app,
-        Command::Edit(ProjectEdit::EditTarget {
-            device,
-            edit: qtable_engine::edit::TargetEdit::SetFieldType {
-                entry,
-                field,
-                value_type: FieldType::Float,
-            },
-        }),
-        None,
+    let edit = ProjectEdit::edit_definition_of(
+        app.project(),
+        device,
+        qtable_engine::edit::DefinitionEdit::SetFieldType {
+            entry,
+            field,
+            value_type: FieldType::Float,
+        },
     )
     .unwrap();
+    let report = run_edit_report(&mut app, Command::Edit(edit), None).unwrap();
     assert_eq!(report.converted_hits, 1);
     assert_eq!(report.signature.as_ref().unwrap()[0], FieldType::Float);
     assert_eq!(
@@ -132,4 +132,28 @@ fn unkeyed_edit_keeps_drafts_and_returns_conversion_details_with_a_notice() {
     assert_eq!(app.status.severity(), Severity::Notice);
     assert_eq!(app.drafts.values[&key], "unfinished");
     assert_eq!(app.drafts.errors[&key], "previous rejection");
+}
+
+#[test]
+fn a_shared_definition_edit_adds_its_reach_to_what_it_converted() {
+    let mut app = app();
+    let report = |hits, users| EditReport {
+        converted_hits: hits,
+        shared_definition_users: users,
+        ..EditReport::default()
+    };
+    notify_conversions(&mut app, &report(0, 1), true);
+    assert_eq!(app.status.message(), None, "a sole user is not sharing");
+    notify_conversions(&mut app, &report(2, 3), true);
+    assert_eq!(
+        app.status.message(),
+        Some("Converted 2 hits; Edited the definition shared by 3 Targets")
+    );
+    notify_conversions(&mut app, &report(2, 1), true);
+    assert_eq!(app.status.message(), Some("Converted 2 hits"));
+    notify_conversions(&mut app, &report(0, 2), true);
+    assert_eq!(
+        app.status.message(),
+        Some("Edited the definition shared by 2 Targets")
+    );
 }

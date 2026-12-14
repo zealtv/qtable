@@ -1,5 +1,5 @@
 //! Generated controls in whole-entry columns; the title strip selects an entry while expanded.
-use super::{Action, edit, run, target};
+use super::{Action, edit, groups, run, target};
 use crate::app::App;
 use crate::control::device_layout;
 use crate::control::{self, Dropdown, Number, SizeRole, Text, Toggle, ValueFormat};
@@ -14,8 +14,9 @@ use iced::{Element, Length, Task};
 use qtable_engine::edit::{ProjectEdit, TargetEdit};
 use qtable_engine::model::{
     Control as Kind, ControlRef, Device, DeviceId, DeviceRef, EntryKey, EventRef, FieldDef,
-    FieldRef, FieldType, ParameterKey, ParameterRef, TargetDevice,
+    FieldRef, FieldType, ParameterKey, ParameterRef, PathVariable, TARGET_PATH, TargetView,
 };
+use std::borrow::Cow;
 
 /// Room for cells below the headings.
 const HEIGHT: f32 =
@@ -29,30 +30,59 @@ pub(crate) struct FaceField {
     pub parameter: bool,
 }
 
+/// The text a Text argument's box shows: the value the Target holds, else the argument's default.
+pub(super) fn stored_text(app: &App, key: &FaceField, field: &FieldDef) -> String {
+    target(app, key.device)
+        .map(|(_, t)| t.text(&key.entry, field))
+        .unwrap_or_default()
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     pub exact: Option<(FaceField, String)>,
     pub error: bool,
 }
 
-pub(super) fn fields<'a>(app: &'a App, key: &FaceField) -> Option<&'a FieldDef> {
+/// Whether a face field is a path variable's control (`TARGET_PATH`, keyed by the variable).
+fn is_variable(key: &FaceField) -> bool {
+    key.parameter && key.entry.0 == TARGET_PATH
+}
+
+/// The path variable behind a face field of the PATH section.
+fn variable<'a>(app: &'a App, key: &FaceField) -> Option<&'a PathVariable> {
+    let (_, t) = target(app, key.device)?;
+    is_variable(key)
+        .then(|| t.variables().iter().find(|v| v.key.0 == key.field.0))
+        .flatten()
+}
+
+pub(super) fn fields<'a>(app: &'a App, key: &FaceField) -> Option<Cow<'a, FieldDef>> {
+    if is_variable(key) {
+        return variable(app, key).map(|v| Cow::Owned(v.field_def()));
+    }
     let (_, t) = target(app, key.device)?;
     let fields = if key.parameter {
-        &t.parameters.iter().find(|p| p.key == key.entry)?.fields
+        &t.parameters().iter().find(|p| p.key == key.entry)?.fields
     } else {
-        &t.events.iter().find(|e| e.key == key.entry)?.fields
+        &t.events().iter().find(|e| e.key == key.entry)?.fields
     };
-    fields.iter().find(|f| f.key == key.field)
+    fields
+        .iter()
+        .find(|f| f.key == key.field)
+        .map(Cow::Borrowed)
 }
 
 /// The face control's spec, named as its label reads, so a range refusal names the argument.
 fn named_spec(app: &App, key: &FaceField) -> Option<qtable_engine::model::ParameterSpec> {
+    if is_variable(key) {
+        return variable(app, key).map(PathVariable::spec);
+    }
     let (_, t) = target(app, key.device)?;
     if key.parameter {
-        let p = t.parameters.iter().find(|p| p.key == key.entry)?;
+        let p = t.parameters().iter().find(|p| p.key == key.entry)?;
         p.field_spec(p.fields.iter().position(|f| f.key == key.field)?)
     } else {
-        let e = t.events.iter().find(|e| e.key == key.entry)?;
+        let e = t.events().iter().find(|e| e.key == key.entry)?;
         e.field_spec(e.fields.iter().position(|f| f.key == key.field)?)
     }
 }
@@ -92,10 +122,22 @@ pub(crate) fn reset_face(app: &mut App) {
     app.parameter_gesture.end_chain();
 }
 
-/// Choosing from the face: the device, and while expanded the argument's entry and tab too.
+/// Choosing from the face: the device, and while expanded the argument's entry and tab too, or
+/// for a PATH control its path variable, the editor's third kind of selection.
 fn choose_argument(app: &mut App, key: &FaceField) {
     choose(app, key.device);
-    super::select_argument(app, key.device, &key.entry, &key.field);
+    if !is_variable(key) {
+        super::select_argument(app, key.device, &key.entry, &key.field);
+        return;
+    }
+    let expanded = app
+        .project()
+        .device(key.device)
+        .is_some_and(|(_, device)| device.expanded);
+    let variable = qtable_engine::model::VariableKey(key.field.0.clone());
+    if expanded && super::selected_variable(app, key.device).as_ref() != Some(&variable) {
+        super::set_variable(app, key.device, variable);
+    }
 }
 
 fn choose(app: &mut App, device: DeviceId) {
@@ -106,7 +148,13 @@ fn choose(app: &mut App, device: DeviceId) {
 
 /// Return the argument to its default as a release: one edit, and no hold or typed draft left.
 pub(super) fn reset(app: &mut App, key: FaceField) {
-    let Some(default) = fields(app, &key).map(FieldDef::default_value) else {
+    // A variable returns to its first value, the spec's default: its argument's default is
+    // an i32, which a range above 2^31 can't hold.
+    let default = match variable(app, &key) {
+        Some(variable) => Some(variable.spec().default),
+        None => fields(app, &key).map(|f| f.default_value()),
+    };
+    let Some(default) = default else {
         return;
     };
     if app
@@ -123,9 +171,10 @@ pub(super) fn reset(app: &mut App, key: FaceField) {
 }
 
 pub(super) fn value(app: &mut App, key: FaceField, value: f64, release: bool) {
-    let Some(field) = fields(app, &key) else {
+    let Some(field) = fields(app, &key).map(Cow::into_owned) else {
         return;
     };
+    let field = &field;
     let spec = named_spec(app, &key).unwrap_or_else(|| field.spec());
     let value = match spec.check(value) {
         Ok(value) => value,
@@ -152,7 +201,11 @@ pub(super) fn value(app: &mut App, key: FaceField, value: f64, release: bool) {
         }
     } else {
         let argument = argument(field, value);
-        if argument != field.current_argument() {
+        let current = target(app, key.device).map_or_else(
+            || field.current_argument(None),
+            |(_, t)| t.current_argument(&key.entry, field),
+        );
+        if argument != current {
             run(
                 app,
                 edit(
@@ -199,9 +252,10 @@ pub(super) fn commit(app: &mut App, submitted: &FaceField) {
     if &key != submitted {
         return;
     }
-    let Some(field) = fields(app, &key) else {
+    let Some(field) = fields(app, &key).map(Cow::into_owned) else {
         return;
     };
+    let field = &field;
     let built = if field.control == Kind::Text {
         Ok(edit(
             key.device,
@@ -350,18 +404,69 @@ fn cell_height(fields: &[FieldDef], parameter: bool) -> f32 {
         }
 }
 
-fn heights(target: &TargetDevice) -> Vec<f32> {
-    target
-        .events
-        .iter()
-        .map(|e| cell_height(&e.fields, false))
-        .chain(
-            target
-                .parameters
-                .iter()
-                .map(|p| cell_height(&p.fields, true)),
-        )
-        .collect()
+/// One cell of the face: an event or a parameter, by its place in the definition's list, or a
+/// path variable, by its place in the Target's.
+#[derive(Clone, Copy)]
+enum Cell {
+    Entry { parameter: bool, index: usize },
+    Variable(usize),
+}
+
+/// A heading and the cells under it, packed into columns of whole cells.
+struct Section {
+    heading: String,
+    /// The group's segments, for short titles; empty when the face keeps EVENTS and PARAMETERS.
+    segments: Vec<String>,
+    cells: Vec<Cell>,
+    sizes: Vec<f32>,
+    columns: Vec<std::ops::Range<usize>>,
+}
+
+impl Section {
+    fn new(
+        heading: String,
+        segments: Vec<String>,
+        target: TargetView<'_>,
+        cells: Vec<Cell>,
+    ) -> Self {
+        let sizes: Vec<f32> = cells
+            .iter()
+            .map(|c| match *c {
+                Cell::Entry {
+                    parameter: true,
+                    index,
+                } => cell_height(&target.parameters()[index].fields, true),
+                Cell::Entry {
+                    parameter: false,
+                    index,
+                } => cell_height(&target.events()[index].fields, false),
+                Cell::Variable(index) => {
+                    cell_height(&[target.variables()[index].field_def()], true)
+                }
+            })
+            .collect();
+        let columns = columns(&sizes);
+        Self {
+            heading,
+            segments,
+            cells,
+            sizes,
+            columns,
+        }
+    }
+
+    /// The section's width: its columns, any scroll gutters and the gaps between them.
+    fn span(&self) -> f32 {
+        let count = self.columns.len() as f32;
+        let scrolling = self
+            .columns
+            .iter()
+            .filter(|r| is_tall(&self.sizes, r))
+            .count() as f32;
+        count * detail::DEVICE_CELL_WIDTH
+            + scrolling * detail::DEVICE_SCROLL_GUTTER
+            + (count - 1.0) * detail::CONTROL_GAP
+    }
 }
 
 /// Ranges of whole blocks, packed into the fixed body. Tall sections stand alone.
@@ -390,50 +495,66 @@ fn is_tall(sizes: &[f32], range: &std::ops::Range<usize>) -> bool {
     range.len() == 1 && sizes[range.start] > HEIGHT
 }
 
-/// The Events and Parameters sections, each with its columns as ranges over all cells.
-/// Events flow in columns extending right; Parameters always start a new column.
-fn sections(
-    target: &TargetDevice,
-    sizes: &[f32],
-) -> Vec<(&'static str, Vec<std::ops::Range<usize>>)> {
-    let split = target.events.len();
-    let shifted = |range: std::ops::Range<usize>, by: usize| range.start + by..range.end + by;
-    let mut result = Vec::new();
-    if split > 0 {
-        result.push(("EVENTS", columns(&sizes[..split])));
-    }
-    if split < sizes.len() {
-        let parameters = columns(&sizes[split..])
-            .into_iter()
-            .map(|r| shifted(r, split))
-            .collect();
-        result.push(("PARAMETERS", parameters));
-    }
+/// The face's sections. A Target whose entries share one parent has Events and Parameters
+/// (Events flow in columns extending right; Parameters always start a new column). Otherwise
+/// each group of `groups::derive` has a heading, with its events and then its parameters flowing
+/// together in columns.
+fn sections(target: TargetView<'_>) -> Vec<Section> {
+    let cells = |parameter: bool, indices: &mut dyn Iterator<Item = usize>| -> Vec<Cell> {
+        indices
+            .map(|index| Cell::Entry { parameter, index })
+            .collect()
+    };
+    // PATH leads, one cell per path variable, while the Target declares one.
+    let path = (!target.variables().is_empty()).then(|| {
+        let variables = (0..target.variables().len()).map(Cell::Variable).collect();
+        Section::new("PATH".into(), Vec::new(), target, variables)
+    });
+    let mut result: Vec<Section> = path.into_iter().collect();
+    result.extend(entry_sections(target, cells));
     result
 }
 
-/// A section's width: its columns, any scroll gutters and the gaps between them.
-fn span(sizes: &[f32], columns: &[std::ops::Range<usize>]) -> f32 {
-    let count = columns.len() as f32;
-    let scrolling = columns.iter().filter(|r| is_tall(sizes, r)).count() as f32;
-    count * detail::DEVICE_CELL_WIDTH
-        + scrolling * detail::DEVICE_SCROLL_GUTTER
-        + (count - 1.0) * detail::CONTROL_GAP
+/// The sections of the entries, after any PATH section.
+fn entry_sections(
+    target: TargetView<'_>,
+    cells: impl Fn(bool, &mut dyn Iterator<Item = usize>) -> Vec<Cell>,
+) -> Vec<Section> {
+    let Some(groups) = groups::derive(target) else {
+        let mut result = Vec::new();
+        if !target.events().is_empty() {
+            let events = cells(false, &mut (0..target.events().len()));
+            result.push(Section::new("EVENTS".into(), Vec::new(), target, events));
+        }
+        if !target.parameters().is_empty() {
+            let parameters = cells(true, &mut (0..target.parameters().len()));
+            result.push(Section::new(
+                "PARAMETERS".into(),
+                Vec::new(),
+                target,
+                parameters,
+            ));
+        }
+        return result;
+    };
+    groups
+        .into_iter()
+        .map(|g| {
+            let mut all = cells(false, &mut g.events.iter().copied());
+            all.extend(cells(true, &mut g.parameters.iter().copied()));
+            Section::new(g.heading, g.segments, target, all)
+        })
+        .collect()
 }
 
-/// How many columns of cells the face lays out, Events and Parameters together; none for an
+/// How many columns of cells the face lays out, all sections together; none for an
 /// empty face. The status bar's device thumbnail draws that many.
-pub(in crate::device_chain) fn column_count(target: &TargetDevice) -> usize {
-    let sizes = heights(target);
-    sections(target, &sizes)
-        .iter()
-        .map(|(_, columns)| columns.len())
-        .sum()
+pub(in crate::device_chain) fn column_count(target: TargetView<'_>) -> usize {
+    sections(target).iter().map(|s| s.columns.len()).sum()
 }
 
-pub(in crate::device_chain) fn width(target: &TargetDevice) -> f32 {
-    let sizes = heights(target);
-    let sections = sections(target, &sizes);
+pub(in crate::device_chain) fn width(target: TargetView<'_>) -> f32 {
+    let sections = sections(target);
     // The empty face's hint text takes one cell's width.
     let cells = if sections.is_empty() {
         detail::DEVICE_CELL_WIDTH
@@ -441,14 +562,15 @@ pub(in crate::device_chain) fn width(target: &TargetDevice) -> f32 {
         0.0
     };
     cells
-        + sections.iter().map(|(_, c)| span(&sizes, c)).sum::<f32>()
+        + sections.iter().map(Section::span).sum::<f32>()
         + sections.len().saturating_sub(1) as f32 * detail::CONTROL_GAP
         + 2.0 * detail::DEVICE_BODY_INSET
 }
 
 pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Element<'a, Message> {
     let (track, target) = target(app, device.id).unwrap();
-    if target.events.is_empty() && target.parameters.is_empty() {
+    if target.events().is_empty() && target.parameters().is_empty() && target.variables().is_empty()
+    {
         return container(
             text(if device.expanded {
                 "Add events and parameters on the left"
@@ -461,53 +583,84 @@ pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Elem
         .padding(detail::DEVICE_BODY_INSET)
         .into();
     }
-    let sizes = heights(target);
+    // An entry of this face dragged by its title strip (`reorder`): known to every cell and the
+    // face while expanded, which draw it without changing their widget trees.
+    let drag = app
+        .device_chain
+        .entry_drag
+        .as_ref()
+        .filter(|drag| device.expanded && drag.device == device.id);
+    let moving = drag.filter(|drag| drag.moved);
+    let mut dragged_title = None;
     let mut flow = row![].spacing(detail::CONTROL_GAP);
-    for (heading, ranges) in sections(target, &sizes) {
-        let span = span(&sizes, &ranges);
+    for section in sections(target) {
+        let span = section.span();
         let mut columns = row![].spacing(detail::CONTROL_GAP);
-        for range in ranges {
-            let tall = is_tall(&sizes, &range);
+        for range in section.columns.iter().cloned() {
+            let tall = is_tall(&section.sizes, &range);
             let mut blocks = column![]
                 .spacing(detail::CONTROL_GAP)
                 .width(detail::DEVICE_CELL_WIDTH);
-            for at in range {
-                let parameter = at >= target.events.len();
-                let index = if parameter {
-                    at - target.events.len()
-                } else {
-                    at
+            for cell in section.cells[range].iter().copied() {
+                let (parameter, index) = match cell {
+                    Cell::Entry { parameter, index } => (parameter, index),
+                    Cell::Variable(index) => {
+                        blocks = blocks.push(variable_cell(
+                            app,
+                            device,
+                            track.id,
+                            &target.variables()[index],
+                            index,
+                            location,
+                        ));
+                        continue;
+                    }
                 };
-                let (key, name, fields) = if parameter {
-                    let p = &target.parameters[index];
-                    (&p.key, p.display_name().to_owned(), &p.fields)
+                let (key, name, fields, path) = if parameter {
+                    let p = &target.parameters()[index];
+                    (
+                        &p.key,
+                        p.display_name().to_owned(),
+                        &p.fields,
+                        p.path.text(),
+                    )
                 } else {
-                    let e = &target.events[index];
+                    let e = &target.events()[index];
                     (
                         &e.key,
                         track
-                            .event_label(&qtable_engine::model::EventRef {
-                                device: device.id,
-                                key: e.key.clone(),
-                            })
+                            .event_label(
+                                &app.project().definitions,
+                                &qtable_engine::model::EventRef {
+                                    device: device.id,
+                                    key: e.key.clone(),
+                                },
+                            )
                             .into_owned(),
                         &e.fields,
+                        e.path.text(),
                     )
                 };
+                let name = groups::short_title(&name, &section.segments, path);
                 let entry = EntryRef::target(parameter, track.id, device.id, key);
                 let subject = Subject::TargetEntry(entry.clone());
                 let title = container(
-                    device_layout::title_text(app.theme, name.clone(), device.active)
-                        .wrapping(text::Wrapping::None),
+                    device_layout::title_text(
+                        app.theme,
+                        name.clone(),
+                        crate::device_chain::shown_on(app, device),
+                    )
+                    .wrapping(text::Wrapping::None),
                 )
                 .width(Length::Fill)
                 .height(detail::DEVICE_CELL_STRIP)
                 .align_y(iced::alignment::Vertical::Center)
                 .clip(true);
-                // Expanded, the face doubles as the item list: the title selects the entry.
+                // Expanded, the face doubles as the item list: the title selects the entry,
+                // and dragging it reorders the entry.
                 let title: Element<'a, Message> = if device.expanded {
                     mouse_area(title)
-                        .on_press(super::view::msg(Action::Select(device.id, key.clone())))
+                        .on_press(super::view::msg(Action::Grab(device.id, key.clone())))
                         .into()
                 } else {
                     title.into()
@@ -539,7 +692,7 @@ pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Elem
                                     ),
                                     Id::TargetFire,
                                     control::Bang {
-                                        active: device.active,
+                                        active: crate::device_chain::shown_on(app, device),
                                     },
                                 )
                                 .drives(ControlRef::Event {
@@ -589,7 +742,7 @@ pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Elem
                             field,
                             label,
                             location,
-                            (index, position),
+                            TargetField::Face(parameter, index, position),
                             Subject::TargetField(entry.clone(), field.key.clone()),
                         ));
                     }
@@ -605,6 +758,26 @@ pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Elem
                     (!fields.is_empty()).then(|| body.into()),
                     chosen,
                 );
+                let block = if device.expanded {
+                    let slot = moving.map(|drag| {
+                        if &drag.key == key {
+                            dragged_title = Some(name.clone());
+                        }
+                        let line = drag.over.as_ref().filter(|landing| &landing.beside == key);
+                        super::reorder::SlotDrag {
+                            accepts: super::reorder::accepts(target, &drag.key, key),
+                            dragged: &drag.key == key,
+                            line: line.map(|landing| landing.after),
+                            moves: line.is_some_and(|landing| {
+                                super::reorder::destination(target, &drag.key, landing).is_some()
+                            }),
+                            landing: drag.over.is_some(),
+                        }
+                    });
+                    super::reorder::slot(block, key.clone(), slot, app.theme)
+                } else {
+                    block
+                };
                 blocks = blocks.push(block);
             }
             let section: Element<'a, Message> = if tall {
@@ -622,13 +795,87 @@ pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Elem
             columns = columns.push(section);
         }
         flow = flow.push(
-            container(device_layout::section_heading(app.theme, heading, columns)).width(span),
+            container(device_layout::section_heading(
+                app.theme,
+                section.heading,
+                columns,
+            ))
+            .width(span),
         );
     }
-    container(flow)
+    let face = container(flow)
         .padding(detail::DEVICE_BODY_INSET)
-        .height(Length::Fill)
-        .into()
+        .height(Length::Fill);
+    if !device.expanded {
+        return face.into();
+    }
+    let region = drag.map(|drag| (dragged_title.filter(|_| drag.moved), drag.over.is_some()));
+    super::reorder::region(face, region, app.theme)
+}
+
+/// A path variable's cell in the PATH section: its name on the title strip, and its control, a
+/// number box for a lone range or else a dropdown of its values in order, holding the
+/// variable's value.
+fn variable_cell<'a>(
+    app: &'a App,
+    device: &'a Device,
+    track: qtable_engine::model::TrackId,
+    variable: &PathVariable,
+    index: usize,
+    location: View,
+) -> Element<'a, Message> {
+    let entry = EntryRef::target(true, track, device.id, &EntryKey(TARGET_PATH.into()));
+    let subject = Subject::TargetField(entry, variable.field_key());
+    let title = container(
+        device_layout::title_text(
+            app.theme,
+            variable.name.clone(),
+            crate::device_chain::shown_on(app, device),
+        )
+        .wrapping(text::Wrapping::None),
+    )
+    .width(Length::Fill)
+    .height(detail::DEVICE_CELL_STRIP)
+    .align_y(iced::alignment::Vertical::Center)
+    .clip(true);
+    // Expanded, the title selects the variable, as an entry's title selects the entry.
+    let title: Element<'a, Message> = if device.expanded {
+        mouse_area(title)
+            .on_press(super::view::msg(Action::SelectVariable(
+                device.id,
+                variable.key.clone(),
+            )))
+            .into()
+    } else {
+        title.into()
+    };
+    let title = title.info_about(Id::TargetVariable, subject.clone(), Message::Info);
+    let field = variable.field_def();
+    let body = control(
+        app,
+        device,
+        FaceField {
+            device: device.id,
+            entry: EntryKey(TARGET_PATH.into()),
+            field: variable.field_key(),
+            parameter: true,
+        },
+        &field,
+        String::new(),
+        location,
+        TargetField::Variable(index),
+        subject,
+    );
+    let chosen =
+        device.expanded && super::selected_variable(app, device.id).as_ref() == Some(&variable.key);
+    device_layout::cell_with(
+        app.theme,
+        title,
+        detail::DEVICE_CELL_WIDTH,
+        Length::Shrink,
+        Some(body),
+        chosen,
+    )
 }
 
 #[derive(Clone, PartialEq)]
@@ -654,10 +901,10 @@ fn control<'a>(
     app: &'a App,
     device: &Device,
     key: FaceField,
-    field: &'a FieldDef,
+    field: &FieldDef,
     label: String,
     location: View,
-    (index, position): (usize, usize),
+    draft: TargetField,
     subject: Subject,
 ) -> Element<'a, Message> {
     let dial = field.control == Kind::Dial;
@@ -668,14 +915,14 @@ fn control<'a>(
     } else {
         (detail::DEVICE_CONTROL_WIDTH, detail::CONTROL_HEIGHT)
     };
-    let id = ControlId::field(
-        location,
-        DraftKey::Target(
-            key.device,
-            TargetField::Face(key.parameter, index, position),
+    let id = ControlId::field(location, DraftKey::Target(key.device, draft));
+    let stored = match variable(app, &key) {
+        Some(variable) => variable.control_number(),
+        None => target(app, key.device).map_or_else(
+            || field.default_value(),
+            |(_, t)| t.number(&key.entry, field),
         ),
-    );
-    let stored = field.value.unwrap_or_else(|| field.default_value());
+    };
     let value = if key.parameter {
         reference(app, &key)
             .and_then(|reference| parameter_gesture::shown_value(app, &reference))
@@ -684,7 +931,7 @@ fn control<'a>(
         stored
     };
     // A deactivated device stays editable; its controls draw in their inactive colours.
-    let inactive = !device.active;
+    let inactive = !crate::device_chain::shown_on(app, device);
     let controls = app.controls().about(&subject);
     // A numeric argument is what a controller can drive, on a parameter and on an event alike
     // (an event's sets the value its Bang sends and sends nothing itself); a text argument is
@@ -730,7 +977,7 @@ fn control<'a>(
     let caption = (label_row(field.control) && !label.is_empty()).then(|| label.clone());
     let widget = if exact.is_some() || matches!(field.control, Kind::NumberBox | Kind::Text) {
         let stored = if field.control == Kind::Text {
-            field.text.clone().unwrap_or_default()
+            stored_text(app, &key, field)
         } else {
             display(field, value)
         };
@@ -996,10 +1243,10 @@ pub(crate) fn keyboard(
     }
     let (_, t) = target(app, device)?;
     let (entry, fields) = if parameter {
-        let p = t.parameters.get(index)?;
+        let p = t.parameters().get(index)?;
         (&p.key, &p.fields)
     } else {
-        let e = t.events.get(index)?;
+        let e = t.events().get(index)?;
         (&e.key, &e.fields)
     };
     let field = fields.get(position)?;
@@ -1021,6 +1268,39 @@ pub(crate) fn keyboard(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The face's measures for a definition held bare, as a device using it would hold it.
+    fn measure<T>(
+        definition: &qtable_engine::model::DefinitionData,
+        measure: impl FnOnce(TargetView<'_>) -> T,
+    ) -> T {
+        let mut definitions = qtable_engine::model::Definitions::default();
+        let id = definitions.add(definition.clone());
+        let device = Device::new(
+            DeviceId(1),
+            qtable_engine::model::DeviceKind::Target(qtable_engine::model::TargetDevice::new(id)),
+        );
+        measure(device.target_view(&definitions).unwrap())
+    }
+    /// The cell heights, section by section.
+    fn heights_of(target: &qtable_engine::model::DefinitionData) -> Vec<f32> {
+        measure(target, |t| {
+            sections(t).into_iter().flat_map(|s| s.sizes).collect()
+        })
+    }
+    fn sections_of(
+        target: &qtable_engine::model::DefinitionData,
+    ) -> Vec<(String, Vec<std::ops::Range<usize>>)> {
+        measure(target, |t| {
+            sections(t)
+                .into_iter()
+                .map(|s| (s.heading, s.columns))
+                .collect()
+        })
+    }
+    fn width_of(target: &qtable_engine::model::DefinitionData) -> f32 {
+        measure(target, width)
+    }
     #[test]
     fn unnamed_toggles_show_state_and_named_toggles_keep_their_label() {
         for value_type in [FieldType::Bool, FieldType::Int, FieldType::Float] {
@@ -1079,21 +1359,26 @@ mod tests {
                 qtable_engine::model::OscAddress::Relative(format!("/{key}")),
             )
         };
-        let mut target = TargetDevice::default();
-        assert!(sections(&target, &heights(&target)).is_empty());
+        let mut target = qtable_engine::model::DefinitionData::new(
+            qtable_engine::model::DefinitionId(0),
+            "Target",
+        );
+        assert!(sections_of(&target).is_empty());
         let (key, path) = entry("hit");
         target.events.push(qtable_engine::model::EventDef {
             key,
             name: String::new(),
             path,
             fields: Vec::new(),
+            description: String::new(),
+            source: None,
+            trigger_encoding: Default::default(),
         });
-        let sizes = heights(&target);
-        let only_events = sections(&target, &sizes);
+        let only_events = sections_of(&target);
         assert_eq!(only_events.len(), 1);
         assert_eq!(only_events[0].0, "EVENTS");
         assert_eq!(only_events[0].1, std::slice::from_ref(&(0..1)));
-        let events_only_width = width(&target);
+        let events_only_width = width_of(&target);
         let (key, path) = entry("level");
         target.parameters.push(qtable_engine::model::ParameterDef {
             key,
@@ -1101,31 +1386,39 @@ mod tests {
             path,
             fields: Vec::new(),
             send_mode: qtable_engine::model::SendMode::default(),
+            description: String::new(),
+            source: None,
         });
-        let sizes = heights(&target);
-        let both = sections(&target, &sizes);
+        let both = sections_of(&target);
         assert_eq!(both.len(), 2);
         assert_eq!(both[0].0, "EVENTS");
         assert_eq!(both[0].1, std::slice::from_ref(&(0..1)));
         assert_eq!(both[1].0, "PARAMETERS");
-        assert_eq!(both[1].1, std::slice::from_ref(&(1..2)));
+        // A section's column ranges index its own cells.
+        assert_eq!(both[1].1, std::slice::from_ref(&(0..1)));
         // A short event and a short parameter still sit in separate columns.
         assert_eq!(
-            width(&target),
+            width_of(&target),
             events_only_width + detail::CONTROL_GAP + detail::DEVICE_CELL_WIDTH
         );
     }
 
     #[test]
     fn event_blocks_have_no_trailing_heading_even_when_the_fields_scroll() {
-        let mut target = TargetDevice::default();
+        let mut target = qtable_engine::model::DefinitionData::new(
+            qtable_engine::model::DefinitionId(0),
+            "Target",
+        );
         target.events.push(qtable_engine::model::EventDef {
             key: EntryKey("event".into()),
             name: "Event".into(),
             path: qtable_engine::model::OscAddress::Relative("/event".into()),
             fields: Vec::new(),
+            description: String::new(),
+            source: None,
+            trigger_encoding: Default::default(),
         });
-        assert_eq!(heights(&target), [cell_height(&[], false)]);
+        assert_eq!(heights_of(&target), [cell_height(&[], false)]);
         assert_eq!(cell_height(&[], false), 20.0);
         target.events[0].fields = (0..7)
             .map(|i| {
@@ -1137,11 +1430,118 @@ mod tests {
             })
             .collect();
         // Seven labelled rows: 7 x 36 px and six 2 px gaps, in a cell with its strip and edges.
-        assert_eq!(heights(&target), [289.0]);
+        assert_eq!(heights_of(&target), [289.0]);
         assert_eq!(
-            columns(&[heights(&target)[0], detail::CONTROL_HEIGHT]),
+            columns(&[heights_of(&target)[0], detail::CONTROL_HEIGHT]),
             [0..1, 1..2]
         );
+    }
+
+    /// A definition holding bopOS `/all`'s shape (tree read 2026-12-09): eight events and seven
+    /// parameters in four nodes, `play` with five arguments. Entries carry no names, so titles
+    /// read as paths.
+    fn all_nodes() -> qtable_engine::model::DefinitionData {
+        use qtable_engine::model::{EventDef, FieldKey, OscAddress, ParameterDef};
+        let mut target = qtable_engine::model::DefinitionData::new(
+            qtable_engine::model::DefinitionId(0),
+            "bopOS",
+        );
+        let fields = |count: usize, parameter: bool| -> Vec<FieldDef> {
+            (0..count)
+                .map(|i| FieldDef::new(FieldKey(format!("f{i}")), FieldType::Float, parameter))
+                .collect()
+        };
+        let event = |path: &str, arguments: usize| EventDef {
+            key: EntryKey(path.trim_start_matches('/').replace('/', "_")),
+            name: String::new(),
+            path: OscAddress::Absolute(path.into()),
+            fields: fields(arguments, false),
+            description: String::new(),
+            source: None,
+            trigger_encoding: Default::default(),
+        };
+        let parameter = |path: &str| ParameterDef {
+            key: EntryKey(path.trim_start_matches('/').replace('/', "_")),
+            name: String::new(),
+            path: OscAddress::Absolute(path.into()),
+            fields: fields(1, true),
+            send_mode: qtable_engine::model::SendMode::default(),
+            description: String::new(),
+            source: None,
+        };
+        target.events = vec![
+            event("/all/trig/play", 5),
+            event("/all/trig/stop", 0),
+            event("/all/tilt/start", 1),
+            event("/all/tilt/stop", 0),
+            event("/all/bg/start", 1),
+            event("/all/bg/stop", 0),
+            event("/all/point/start", 2),
+            event("/all/point/stop", 0),
+        ];
+        target.parameters = [
+            "trig/gain",
+            "tilt/gain",
+            "tilt/slope",
+            "tilt/angle",
+            "bg/gain",
+        ]
+        .iter()
+        .chain(&["point/gain0", "point/gain1"])
+        .map(|p| parameter(&format!("/all/{p}")))
+        .collect();
+        target
+    }
+
+    #[test]
+    fn a_target_whose_paths_span_nodes_has_a_section_per_node_with_events_then_parameters() {
+        let target = all_nodes();
+        let found = measure(&target, |t| {
+            sections(t)
+                .into_iter()
+                .map(|s| (s.heading, s.cells.len(), s.columns))
+                .collect::<Vec<_>>()
+        });
+        let headings: Vec<&str> = found.iter().map(|(h, _, _)| h.as_str()).collect();
+        assert_eq!(headings, ["TRIG", "TILT", "BG", "POINT"]);
+        assert_eq!(
+            found.iter().map(|(_, n, _)| *n).collect::<Vec<_>>(),
+            [3, 5, 3, 4]
+        );
+        // `play`'s five arguments make it taller than the body, so it stands alone in its column;
+        // `stop` and `gain` share the next. A parameter shares a column with an event's cell.
+        assert_eq!(found[0].2, [0..1, 1..3]);
+        assert_eq!(found[2].2, std::slice::from_ref(&(0..3)));
+        // Fifteen cells, 4 sections: no EVENTS or PARAMETERS heading.
+        assert!(!headings.contains(&"EVENTS") && !headings.contains(&"PARAMETERS"));
+        let columns = measure(&target, column_count);
+        assert_eq!(
+            columns,
+            found.iter().map(|(_, _, c)| c.len()).sum::<usize>()
+        );
+        assert!(width_of(&target) > 4.0 * detail::DEVICE_CELL_WIDTH);
+    }
+
+    #[test]
+    fn a_target_whose_paths_share_a_parent_keeps_events_and_parameters() {
+        let mut target = all_nodes();
+        for (n, event) in target.events.iter_mut().enumerate() {
+            event.path = qtable_engine::model::OscAddress::Relative(format!("/e{n}"));
+        }
+        for (n, parameter) in target.parameters.iter_mut().enumerate() {
+            parameter.path = qtable_engine::model::OscAddress::Relative(format!("/p{n}"));
+        }
+        let found = sections_of(&target);
+        let headings: Vec<&str> = found.iter().map(|(h, _)| h.as_str()).collect();
+        assert_eq!(headings, ["EVENTS", "PARAMETERS"]);
+        // An event and the parameters below its own address are still one flat Target.
+        target.events.truncate(1);
+        target.events[0].path = qtable_engine::model::OscAddress::Relative("/kick".into());
+        for (n, parameter) in target.parameters.iter_mut().enumerate() {
+            parameter.path = qtable_engine::model::OscAddress::Relative(format!("/kick/p{n}"));
+        }
+        let headings: Vec<String> = sections_of(&target).into_iter().map(|(h, _)| h).collect();
+        assert_eq!(headings, ["EVENTS", "PARAMETERS"]);
     }
 
     #[test]

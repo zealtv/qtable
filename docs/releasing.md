@@ -45,6 +45,6 @@ The binaries are plain release builds: `cargo build --release`, no features. `to
 
 ## Project files across versions
 
-A release reads every older project format. A development build may write a newer format that the stable release can't open. Keep production sets on the stable build. Try development builds on copies, and note any format bump in CHANGELOG.md.
+A release reads the project formats its notes say it reads: up to format 16 that was every older format, and format 20 reads only itself. A development build may write a newer format that the stable release can't open. Keep production sets on the stable build. Try development builds on copies, and note any format bump in CHANGELOG.md.
 
-[file-format.md](file-format.md) states the policy: a release reads every older format, no build reads a newer one, none writes an older one, and any new stored field or enum variant bumps `FORMAT_VERSION`.
+[file-format.md](file-format.md) states the policy: a build reads the formats its release notes say it reads (format 20 reads only itself), no build reads a newer one, none writes an older one, and any new stored field or enum variant bumps `FORMAT_VERSION`.

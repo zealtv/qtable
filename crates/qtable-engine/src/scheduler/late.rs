@@ -46,16 +46,18 @@ impl LateSends {
         self.dropped = self.dropped.saturating_add(skipped);
     }
 
-    /// Called only for Send actions, immediately before touching the socket.
+    /// Called only for Send actions, immediately before touching the socket. `sends` says
+    /// whether the event would send anything if it were on time (a hit whose event resolves and
+    /// whose device is on at its beat): only such a one counts as dropped.
     pub(super) fn discard(
         &mut self,
         planner: &mut Planner,
         event: &DueEvent,
         lateness: Duration,
+        sends: bool,
     ) -> bool {
         let has_packet = match &event.action {
-            PlannedAction::Send { packet, .. } => packet.is_some(),
-            PlannedAction::Automate { .. } => true,
+            PlannedAction::Send { .. } | PlannedAction::Automate { .. } => sends,
             _ => return false,
         };
         if !self.is_stale(lateness) {
@@ -141,7 +143,7 @@ mod tests {
         // as well as the backlog subsequently planned at the new wall time.
         let cached = planner.plan(&clock, start).remove(0);
         let now = start + Duration::from_millis(750);
-        assert!(late.discard(&mut planner, &cached, now.duration_since(cached.at)));
+        assert!(late.discard(&mut planner, &cached, now.duration_since(cached.at), true));
         let backlog = planner.plan(&clock, now);
         assert_eq!(backlog.len(), 5);
         let mut fresh = 0;
@@ -150,6 +152,7 @@ mod tests {
                 &mut planner,
                 &event,
                 now.saturating_duration_since(event.at),
+                true,
             ) {
                 fresh += 1;
                 planner.consume(&event);
@@ -178,7 +181,7 @@ mod tests {
         // A discard names the voice's track and the send's output.
         let cached = planner.plan(&clock, start).remove(0);
         let now = start + Duration::from_millis(750);
-        assert!(late.discard(&mut planner, &cached, now.duration_since(cached.at)));
+        assert!(late.discard(&mut planner, &cached, now.duration_since(cached.at), true));
         assert_eq!(
             planner.late_drops,
             [LateDrop {
@@ -223,15 +226,14 @@ mod tests {
         );
     }
 
+    // A hit whose device is off at its beat (the worker samples Device On and passes `sends`
+    // false) would have sent nothing, so a late one is no drop.
     #[test]
     fn a_hit_on_an_inactive_target_is_consumed_without_a_drop_to_attribute() {
         let (start, clock, mut planner, mut late) = setup(0.0, true);
-        let mut project = (*planner.project).clone();
-        project.tracks[0].devices[0].active = false;
-        planner.update_project(project, &clock, start).unwrap();
         let cached = planner.plan(&clock, start).remove(0);
         let now = start + Duration::from_millis(100);
-        assert!(late.discard(&mut planner, &cached, now.duration_since(cached.at)));
+        assert!(late.discard(&mut planner, &cached, now.duration_since(cached.at), false));
         assert!(planner.late_drops.is_empty());
     }
 
@@ -242,12 +244,8 @@ mod tests {
         project.tracks[0].devices[0].active = false;
         planner.update_project(project, &clock, start).unwrap();
         let cached = planner.plan(&clock, start).remove(0);
-        assert!(matches!(
-            cached.action,
-            PlannedAction::Send { packet: None, .. }
-        ));
         let now = start + Duration::from_millis(100);
-        assert!(late.discard(&mut planner, &cached, now.duration_since(cached.at)));
+        assert!(late.discard(&mut planner, &cached, now.duration_since(cached.at), false));
         assert!(planner.plan(&clock, now).is_empty());
         let (tx, rx) = mpsc::sync_channel(4);
         late.report(&mut EventSink::new(tx));
@@ -259,9 +257,14 @@ mod tests {
         let (start, clock, mut planner, mut late) = setup(-200.0, true);
         let event = planner.plan(&clock, start).remove(0);
         assert_eq!(event.at, start - Duration::from_millis(200));
-        assert!(!late.discard(&mut planner, &event, Duration::from_millis(200)));
-        assert!(!late.discard(&mut planner, &event, Duration::from_millis(250)));
-        assert!(late.discard(&mut planner, &event, Duration::from_nanos(250_000_001)));
+        assert!(!late.discard(&mut planner, &event, Duration::from_millis(200), true));
+        assert!(!late.discard(&mut planner, &event, Duration::from_millis(250), true));
+        assert!(late.discard(
+            &mut planner,
+            &event,
+            Duration::from_nanos(250_000_001),
+            true
+        ));
         let mut project = super::super::tests::project(1000.0, true);
         late.update_bound(&project);
         assert!(!late.is_stale(Duration::from_millis(50)));
@@ -279,7 +282,7 @@ mod tests {
         let events = planner.plan(&clock, now);
         assert_eq!(events.len(), 4);
         for event in events {
-            let discarded = late.discard(&mut planner, &event, now.duration_since(event.at));
+            let discarded = late.discard(&mut planner, &event, now.duration_since(event.at), true);
             assert_eq!(
                 discarded,
                 matches!(event.action, PlannedAction::Send { .. })
@@ -306,14 +309,14 @@ mod tests {
             PlannedAction::Follow {
                 beat: BeatTime::ZERO,
                 launch_beat: BeatTime::ZERO,
-                signature: clock.time_signature(),
+                meter: clock.meter_at(BeatTime::ZERO),
             },
             PlannedAction::SceneFollow {
                 scene: crate::model::SceneId(1),
                 beat: BeatTime::ZERO,
                 launch_beat: BeatTime::ZERO,
                 tempo: clock.tempo(),
-                signature: clock.time_signature(),
+                meter: clock.meter_at(BeatTime::ZERO),
             },
         ] {
             let event = DueEvent {
@@ -322,7 +325,7 @@ mod tests {
                 voice: 0,
                 cursor: 0,
             };
-            assert!(!late.discard(&mut planner, &event, Duration::from_secs(1)));
+            assert!(!late.discard(&mut planner, &event, Duration::from_secs(1), true));
         }
         late.report(&mut EventSink::new(tx.clone()));
         assert!(rx.try_recv().is_err());

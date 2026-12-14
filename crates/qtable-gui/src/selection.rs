@@ -23,6 +23,8 @@ pub(crate) struct SelectionState {
     pub clip: Option<grid::Selection>,
     pub scene: Option<SceneId>,
     pub scenes: SceneSelection,
+    /// Read through `selected_clips`, which keeps it subordinate to `clip`.
+    pub clips: ClipSelection,
     pub tracks: Vec<TrackId>,
     pub devices: Vec<DeviceId>,
     pub device_anchor: Option<DeviceId>,
@@ -43,6 +45,7 @@ impl Default for SelectionState {
             clip: None,
             scene: None,
             scenes: SceneSelection::default(),
+            clips: ClipSelection::default(),
             tracks: Vec::new(),
             devices: Vec::new(),
             device_anchor: None,
@@ -145,38 +148,57 @@ impl SelectionState {
     }
 }
 
-/// Stable scene identities in project order, independent of the focused scene.
-/// The anchor remains fixed while a Shift range grows or shrinks. Scene dragging
-/// can carry `members` without reconstructing a selection from row indices.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct SceneSelection {
-    pub members: Vec<SceneId>,
-    pub anchor: Option<SceneId>,
+/// An ordered multi-selection of stable identities: scenes in project order, or the clips of
+/// one track in slot order. The anchor remains fixed while a Shift range grows or shrinks.
+/// Scene dragging can carry `members` without reconstructing a selection from row indices.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OrderedSelection<T> {
+    pub members: Vec<T>,
+    pub anchor: Option<T>,
     /// Selection before the current Shift range; keeps disjoint Cmd selections.
-    range_base: Option<Vec<SceneId>>,
+    range_base: Option<Vec<T>>,
 }
 
-impl SceneSelection {
-    pub(crate) fn single(&mut self, scene: SceneId) {
-        self.members = vec![scene];
-        self.anchor = Some(scene);
+impl<T> Default for OrderedSelection<T> {
+    fn default() -> Self {
+        Self {
+            members: Vec::new(),
+            anchor: None,
+            range_base: None,
+        }
+    }
+}
+
+pub(crate) type SceneSelection = OrderedSelection<SceneId>;
+
+/// Clips selected together, all in one track (decided 2026-12-10: within a single track).
+pub(crate) type ClipSelection = OrderedSelection<grid::Selection>;
+
+impl<T: Copy + PartialEq> OrderedSelection<T> {
+    /// Replaces the selection, as after the members moved.
+    pub(crate) fn set(&mut self, members: Vec<T>, anchor: Option<T>) {
+        self.members = members;
+        self.anchor = anchor;
         self.range_base = None;
     }
 
-    pub(crate) fn click(
-        &mut self,
-        scenes: &[qtable_engine::model::Scene],
-        scene: SceneId,
-        shift: bool,
-        command: bool,
-    ) -> Option<SceneId> {
-        let clicked = scenes.iter().position(|s| s.id == scene)?;
+    pub(crate) fn single(&mut self, item: T) {
+        self.members = vec![item];
+        self.anchor = Some(item);
+        self.range_base = None;
+    }
+
+    /// A pointer press on `item` within `order`, the selectable items in display order: Shift
+    /// selects the run from the anchor, Command adds or removes one item, neither selects
+    /// just it. Returns the item the Detail View follows, if any is left.
+    pub(crate) fn click(&mut self, order: &[T], item: T, shift: bool, command: bool) -> Option<T> {
+        let clicked = order.iter().position(|i| *i == item)?;
         if shift {
             let anchor = self
                 .anchor
-                .and_then(|id| scenes.iter().position(|s| s.id == id))
+                .and_then(|a| order.iter().position(|i| *i == a))
                 .unwrap_or(clicked);
-            let range = &scenes[header_range(anchor, clicked)];
+            let range = &order[header_range(anchor, clicked)];
             // Preserve disjoint selections while extending a range; the recording
             // shows additive selection, but not modifiers or post-toggle anchors.
             // Freeze the base so shrinking the range can release its old rows.
@@ -184,29 +206,42 @@ impl SceneSelection {
                 .range_base
                 .get_or_insert_with(|| self.members.clone())
                 .clone();
-            self.members.extend(range.iter().map(|s| s.id));
-            self.anchor.get_or_insert(scene);
+            self.members.extend(range.iter().copied());
+            self.anchor.get_or_insert(item);
         } else if command {
             self.range_base = None;
-            if self.members.contains(&scene) {
-                self.members.retain(|id| *id != scene);
+            if self.members.contains(&item) {
+                self.members.retain(|i| *i != item);
             } else {
-                self.members.push(scene);
+                self.members.push(item);
             }
-            self.anchor = Some(scene);
+            self.anchor = Some(item);
         } else {
-            self.single(scene);
+            self.single(item);
         }
-        // Normalize both ordering and duplicates against the current project.
-        self.members = scenes
+        // Normalize both ordering and duplicates against the current order.
+        self.members = order
             .iter()
-            .filter(|s| self.members.contains(&s.id))
-            .map(|s| s.id)
+            .filter(|i| self.members.contains(i))
+            .copied()
             .collect();
         self.members
-            .contains(&scene)
-            .then_some(scene)
+            .contains(&item)
+            .then_some(item)
             .or_else(|| self.members.last().copied())
+    }
+}
+
+impl SelectionState {
+    /// The clips the grid shows selected and a clip drag carries: the multi-clip set while it
+    /// still holds the selected clip, otherwise that clip alone. Any other path that moves the
+    /// selected clip elsewhere so leaves a single selection without having to clear the set.
+    pub(crate) fn selected_clips(&self) -> Vec<grid::Selection> {
+        match self.clip {
+            Some(clip) if self.clips.members.contains(&clip) => self.clips.members.clone(),
+            Some(clip) => vec![clip],
+            None => Vec::new(),
+        }
     }
 }
 
@@ -268,6 +303,12 @@ impl SelectionState {
             .is_some_and(|sel| !slot_exists(sel))
         {
             self.ghost_clip = None;
+        }
+        // The multi-clip set names slots, not clips, so after an undo or redo the clips standing
+        // there may be others that were never selected: the set collapses to the primary clip.
+        match self.clip {
+            Some(primary) => self.clips.single(primary),
+            None => self.clips = ClipSelection::default(),
         }
         let gone = |owner: ColumnOwner| match owner {
             ColumnOwner::Track(id) | ColumnOwner::Group(id) => !exists(&id),

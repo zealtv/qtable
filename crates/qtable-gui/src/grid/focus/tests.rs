@@ -105,6 +105,7 @@ fn main_buttons_claim_scene_stop_all_and_follow_actions() {
     let project = crate::files::new_project();
     let master = Master {
         header_h: crate::grid::HEADER_H,
+        shown: Default::default(),
         status_row: true,
         main: &project.main,
         clip: None,
@@ -115,6 +116,7 @@ fn main_buttons_claim_scene_stop_all_and_follow_actions() {
         cell: None,
         last_triggered_scene: None,
         queued_follow_scene: None,
+        scene_follow: None,
         follow_enabled: true,
         blink_on: false,
         revision: 0,
@@ -131,6 +133,7 @@ fn main_buttons_claim_scene_stop_all_and_follow_actions() {
     );
     let rows = Master {
         header_h: crate::grid::HEADER_H,
+        shown: Default::default(),
         status_row: false,
         main: &project.main,
         clip: None,

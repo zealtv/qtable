@@ -1,0 +1,25 @@
+{
+  "tree": {
+    "TYPE": "ff",
+    "VALUE": [
+      1.23,
+      456.78
+    ],
+    "RANGE": [
+      {
+        "MIN": 0.0,
+        "MAX": 10.0
+      },
+      {
+        "MIN": 0.0,
+        "MAX": 987.0
+      }
+    ],
+    "UNIT": [
+      "distance.miles",
+      "distance.m"
+    ],
+    "FULL_PATH": "/example"
+  },
+  "host_info": {}
+}

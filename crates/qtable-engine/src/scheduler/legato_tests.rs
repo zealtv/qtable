@@ -13,7 +13,13 @@ fn legato_project(second_length: u64, looping: bool) -> Project {
             .iter()
             .map(|&beat| {
                 let path = OscAddress::Absolute(format!("/{prefix}{beat}"));
-                track.hit(BeatTime(beat * BEAT), path, vec![], || DeviceId(1))
+                track.hit(
+                    &mut project.definitions,
+                    BeatTime(beat * BEAT),
+                    path,
+                    vec![],
+                    || DeviceId(1),
+                )
             })
             .collect()
     };

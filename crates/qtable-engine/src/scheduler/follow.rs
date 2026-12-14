@@ -64,13 +64,33 @@ impl LaunchOrigin {
         self,
         grid: GlobalQuantisation,
         at: BeatTime,
-        signature: crate::model::TimeSignature,
+        meter: crate::model::Meter,
     ) -> Result<BeatTime, crate::model::ModelError> {
         match self {
-            Self::Manual => grid.next_boundary(at, signature),
-            _ => grid.boundary_at_or_after(at, signature),
+            Self::Manual => grid.next_boundary(at, meter),
+            _ => grid.boundary_at_or_after(at, meter),
         }
     }
+}
+
+/// The launch boundary for a request at `at` on `clock`'s grids. A scene's signature change
+/// still to come starts a new grid at its beat: a boundary the current grid would put past it
+/// is that beat instead, the first point of the new grid.
+pub(super) fn grid_boundary(
+    origin: LaunchOrigin,
+    grid: GlobalQuantisation,
+    at: BeatTime,
+    clock: &impl TempoClock,
+) -> Result<BeatTime, crate::model::ModelError> {
+    let boundary = origin.boundary(grid, at, clock.meter_at(at))?;
+    Ok(match clock.pending_change() {
+        Some(change)
+            if change.signature.is_some() && at < change.beat && boundary > change.beat =>
+        {
+            change.beat
+        }
+        _ => boundary,
+    })
 }
 
 impl Planner {
@@ -132,7 +152,7 @@ impl Planner {
         id: u64,
         beat: BeatTime,
         launch_beat: BeatTime,
-        signature: crate::model::TimeSignature,
+        meter: crate::model::Meter,
     ) -> io::Result<()> {
         let Some(voice) = self.voices.iter().find(|v| v.id == id).cloned() else {
             return Ok(());
@@ -177,7 +197,7 @@ impl Planner {
         let origin = LaunchOrigin::ClipFollow;
         let grid = origin.grid(clip.quantisation, self.project.global_quantisation);
         let launch = origin
-            .boundary(grid, launch_beat, signature)
+            .boundary(grid, launch_beat, meter)
             .map_err(|error| invalid(&error.to_string()))?;
         debug_assert!(
             launch >= launch_beat,

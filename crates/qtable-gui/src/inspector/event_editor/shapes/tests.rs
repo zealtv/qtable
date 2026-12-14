@@ -236,7 +236,7 @@ fn the_ramps_link_to_a_lane_with_no_points_by_its_stored_value() {
     let stored = app
         .project()
         .track(key.track)
-        .and_then(|t| t.argument_spec(&y))
+        .and_then(|t| t.argument_spec(&app.project().definitions, &y))
         .map(|_| {
             app.project()
                 .field(&y.on(key.track))
@@ -286,7 +286,7 @@ fn a_shape_reaches_every_selected_number_lane_and_skips_event_choice_and_switch_
     let before = clip_owned(&app, key).unwrap();
     let all = lanes::identities(&before)
         .iter()
-        .map(|i| i.owned())
+        .filter_map(|i| i.owned())
         .collect();
     select(&mut app, key, 960..1920, all);
     insert(&mut app, key, Shape::Triangle, Place::Selection);

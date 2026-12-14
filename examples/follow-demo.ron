@@ -5,7 +5,7 @@
 // Scene 7 "Scene chain" has a scene Follow Action: Jump to scene 1 after one bar.
 #![enable(implicit_some)]
 (
-    version: 16,
+    version: 24,
     project: (
         tempo: (120.0),
         time_signature: (
@@ -158,38 +158,15 @@
                         id: (1),
                         name: "Receiver",
                         kind: Target((
-                            events: [
-                                (
-                                    key: ("clip"),
-                                    name: "Clip",
-                                    path: Relative("/clip"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            name: "Name",
-                                            value_type: String,
-                                            control: Text,
-                                            default: String("A"),
-                                            text: "A",
-                                        ),
-                                    ],
-                                ),
-                                (
-                                    key: ("half"),
-                                    name: "Half",
-                                    path: Relative("/half"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            name: "Name",
-                                            value_type: String,
-                                            control: Text,
-                                            default: String("A"),
-                                            text: "A",
-                                        ),
-                                    ],
-                                ),
-                            ],
+                            definition: (1),
+                            values: {
+                                ("clip"): {
+                                    ("f1"): "A",
+                                },
+                                ("half"): {
+                                    ("f1"): "A",
+                                },
+                            },
                         )),
                     ),
                 ],
@@ -571,38 +548,15 @@
                         id: (2),
                         name: "Receiver",
                         kind: Target((
-                            events: [
-                                (
-                                    key: ("clip"),
-                                    name: "Clip",
-                                    path: Relative("/clip"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            name: "Name",
-                                            value_type: String,
-                                            control: Text,
-                                            default: String("X"),
-                                            text: "X",
-                                        ),
-                                    ],
-                                ),
-                                (
-                                    key: ("half"),
-                                    name: "Half",
-                                    path: Relative("/half"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            name: "Name",
-                                            value_type: String,
-                                            control: Text,
-                                            default: String("X"),
-                                            text: "X",
-                                        ),
-                                    ],
-                                ),
-                            ],
+                            definition: (2),
+                            values: {
+                                ("clip"): {
+                                    ("f1"): "X",
+                                },
+                                ("half"): {
+                                    ("f1"): "X",
+                                },
+                            },
                         )),
                     ),
                 ],
@@ -854,38 +808,15 @@
                         id: (3),
                         name: "Receiver",
                         kind: Target((
-                            events: [
-                                (
-                                    key: ("clip"),
-                                    name: "Clip",
-                                    path: Relative("/clip"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            name: "Name",
-                                            value_type: String,
-                                            control: Text,
-                                            default: String("Pad 1"),
-                                            text: "Pad 1",
-                                        ),
-                                    ],
-                                ),
-                                (
-                                    key: ("half"),
-                                    name: "Half",
-                                    path: Relative("/half"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            name: "Name",
-                                            value_type: String,
-                                            control: Text,
-                                            default: String("Pad 1"),
-                                            text: "Pad 1",
-                                        ),
-                                    ],
-                                ),
-                            ],
+                            definition: (3),
+                            values: {
+                                ("clip"): {
+                                    ("f1"): "Pad 1",
+                                },
+                                ("half"): {
+                                    ("f1"): "Pad 1",
+                                },
+                            },
                         )),
                     ),
                 ],
@@ -1233,5 +1164,109 @@
             ),
             slots: [],
         ),
+        definitions: [
+            (
+                id: (1),
+                name: "Receiver",
+                events: [
+                    (
+                        key: ("clip"),
+                        name: "Clip",
+                        path: Relative("/clip"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                name: "Name",
+                                value_type: String,
+                                control: Text,
+                                default: String("A"),
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("half"),
+                        name: "Half",
+                        path: Relative("/half"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                name: "Name",
+                                value_type: String,
+                                control: Text,
+                                default: String("A"),
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+            (
+                id: (2),
+                name: "Receiver",
+                events: [
+                    (
+                        key: ("clip"),
+                        name: "Clip",
+                        path: Relative("/clip"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                name: "Name",
+                                value_type: String,
+                                control: Text,
+                                default: String("X"),
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("half"),
+                        name: "Half",
+                        path: Relative("/half"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                name: "Name",
+                                value_type: String,
+                                control: Text,
+                                default: String("X"),
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+            (
+                id: (3),
+                name: "Receiver",
+                events: [
+                    (
+                        key: ("clip"),
+                        name: "Clip",
+                        path: Relative("/clip"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                name: "Name",
+                                value_type: String,
+                                control: Text,
+                                default: String("Pad 1"),
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("half"),
+                        name: "Half",
+                        path: Relative("/half"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                name: "Name",
+                                value_type: String,
+                                control: Text,
+                                default: String("Pad 1"),
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+        ],
     ),
 )

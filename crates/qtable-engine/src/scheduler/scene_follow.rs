@@ -66,6 +66,9 @@ impl Planner {
             .any(|t| t.slots[row].clip.is_some())
     }
 
+    /// Arm the scene's follow action and its tempo and signature change, both from the beat
+    /// its clips start: the first clip's launch, or the launch grid's next boundary for a
+    /// row of no clips (beat zero when stopped).
     pub(super) fn arm_scene(
         &mut self,
         origin: LaunchOrigin,
@@ -87,15 +90,19 @@ impl Planner {
             None
         }
         .unwrap_or(if clock.is_playing() {
-            origin
-                .boundary(
-                    self.project.global_quantisation,
-                    beat,
-                    clock.time_signature(),
-                )
+            follow::grid_boundary(origin, self.project.global_quantisation, beat, clock)
                 .map_err(|e| invalid(&e.to_string()))?
         } else {
             BeatTime::ZERO
+        });
+        // Live 12 manual (Session View, read 2026-12-10): "the project will automatically
+        // adjust to these parameters when the scene is launched". A scene that sets neither
+        // still replaces a change another scene had waiting.
+        let model = &self.project.scenes[row];
+        self.transport_change = Some(crate::clock::TransportChange {
+            beat: boundary,
+            tempo: model.tempo,
+            signature: model.time_signature,
         });
         // Sound On Sound (2026-10-10 capture): jumping to a scene with no clips
         // terminates follow actions, while normal scene launch/stop behaviour still applies.
@@ -130,7 +137,9 @@ impl Planner {
         }
     }
 
-    pub(super) fn queued_follow_scene(&self) -> Option<SceneId> {
+    /// The armed scene follow action's row and outcome, while Follow Actions are on globally
+    /// and for the scene.
+    fn armed_scene_follow(&self) -> Option<(usize, FollowOutcome)> {
         let (scene, _) = self.scene_timer?;
         let row = self.project.scenes.iter().position(|s| s.id == scene)?;
         if !self.project.follow_actions_enabled
@@ -138,10 +147,31 @@ impl Planner {
         {
             return None;
         }
-        match self.scene_follow_outcome(row, self.scene_queued?) {
-            FollowOutcome::Launch(row) => Some(self.project.scenes[row].id),
+        Some((row, self.scene_follow_outcome(row, self.scene_queued?)))
+    }
+
+    pub(super) fn queued_follow_scene(&self) -> Option<SceneId> {
+        match self.armed_scene_follow()? {
+            (_, FollowOutcome::Launch(row)) => Some(self.project.scenes[row].id),
             _ => None,
         }
+    }
+
+    /// The pending scene follow action: armed, and drawn to do something when it falls due.
+    /// `arm_scene` sets the due beat to the launch beat plus the follow time (at least a tick),
+    /// and a follow-time edit keeps that launch beat, so the launch beat is worked back from it.
+    pub fn scene_follow_span(&self) -> Option<SceneFollowSpan> {
+        let (row, outcome) = self.armed_scene_follow()?;
+        if outcome == FollowOutcome::Nothing {
+            return None;
+        }
+        let (scene, due) = self.scene_timer?;
+        let time = self.project.scenes[row].follow_actions.time.0.max(1);
+        Some(SceneFollowSpan {
+            scene,
+            launch: BeatTime(due.0.saturating_sub(time)),
+            due,
+        })
     }
 
     pub(super) fn scene_event(&self, clock: &impl TempoClock, now: Instant) -> Option<DueEvent> {
@@ -160,8 +190,8 @@ impl Planner {
                 scene,
                 beat,
                 launch_beat,
-                tempo: clock.tempo(),
-                signature: clock.time_signature(),
+                tempo: clock.tempo_at(launch_beat),
+                meter: clock.meter_at(launch_beat),
             },
             voice: 0,
             cursor: 0,
@@ -173,7 +203,7 @@ impl Planner {
         beat: BeatTime,
         launch_beat: BeatTime,
         tempo: Tempo,
-        signature: crate::model::TimeSignature,
+        meter: crate::model::Meter,
         at: Instant,
     ) -> io::Result<()> {
         if self.scene_timer != Some((scene, beat)) || !self.project.follow_actions_enabled {
@@ -209,7 +239,7 @@ impl Planner {
             FollowOutcome::Launch(row) => row,
         };
         debug_assert!(launch_beat >= beat, "scene follow launch precedes timer");
-        let mut clock = InternalClock::at_position(tempo, signature, launch_beat, at);
+        let mut clock = InternalClock::at_position(tempo, meter, launch_beat, at);
         let id = self.project.scenes[destination].id;
         self.launch_scene_from(LaunchOrigin::SceneFollow, id, &mut clock, at)?;
         Ok(())

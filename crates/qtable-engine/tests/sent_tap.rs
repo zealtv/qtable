@@ -10,18 +10,22 @@ use std::time::{Duration, Instant};
 const OUT: TrackId = TrackId(1001);
 
 /// A one-bar clip of sixteenths on `output`, sent to `/hit/<id>`.
-fn sixteenths(id: u64, output: TrackId) -> Track {
+fn sixteenths(definitions: &mut Definitions, id: u64, output: TrackId) -> Track {
     let mut track = Track::new(TrackId(id), "hits", 2);
     track.route = Route::single(output);
-    let definition = track.ensure_event(OscAddress::Relative(format!("/hit/{id}")), &[], || {
-        DeviceId(id)
-    });
+    let definition = track.ensure_event(
+        definitions,
+        OscAddress::Relative(format!("/hit/{id}")),
+        &[],
+        || DeviceId(id),
+    );
     let mut clip = Clip::new(ClipId(id), "hits", BeatTime(3840), LIVE_CLIP_PALETTE[0]).unwrap();
     clip.events = (0..16)
         .map(|step| Event {
             position: BeatTime(step * 240),
-            definition: definition.clone(),
+            definition: definition.clone().into(),
             arguments: vec![],
+            variables: Default::default(),
         })
         .collect();
     track.slots[0].clip = Some(clip);
@@ -29,6 +33,7 @@ fn sixteenths(id: u64, output: TrackId) -> Track {
 }
 
 fn project(port: u16, bundle: bool) -> Project {
+    let mut definitions = Definitions::default();
     let mut output = Track::new_output(OUT, "rx", "127.0.0.1", port);
     output.output.as_mut().unwrap().stage.bundle = bundle;
     Project {
@@ -38,10 +43,16 @@ fn project(port: u16, bundle: bool) -> Project {
                 id: SceneId(id),
                 name: format!("scene {id}"),
                 follow_actions: SceneFollowActions::default(),
+                tempo: None,
+                time_signature: None,
             })
             .collect(),
-        tracks: vec![sixteenths(1, OUT), sixteenths(2, OUT)],
+        tracks: vec![
+            sixteenths(&mut definitions, 1, OUT),
+            sixteenths(&mut definitions, 2, OUT),
+        ],
         outputs: vec![output],
+        definitions,
         ..Project::default()
     }
 }

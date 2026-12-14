@@ -1,0 +1,132 @@
+{
+  "context": {
+    "http_host": "receiver.local",
+    "http_port": 9000
+  },
+  "expected": {
+    "target": {
+      "path": "",
+      "description": "",
+      "parameters": [
+        {
+          "key": "parent",
+          "name": "parent",
+          "description": "",
+          "path": "/parent",
+          "address_kind": "Absolute",
+          "source_type": "f",
+          "origin": {
+            "full_path": "/parent",
+            "form": "f"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "Float",
+              "control": "Slider",
+              "range": [
+                0,
+                1
+              ],
+              "options": [],
+              "default": {
+                "type": "Float",
+                "value": 0.5
+              },
+              "value": 0.5,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "observed"
+              }
+            }
+          ],
+          "send_mode": "Continuous"
+        }
+      ],
+      "events": [
+        {
+          "key": "parent_child",
+          "name": "child",
+          "description": "",
+          "path": "/parent/child",
+          "address_kind": "Absolute",
+          "source_type": "i",
+          "origin": {
+            "full_path": "/parent/child",
+            "form": "i"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "Int",
+              "control": "NumberBox",
+              "range": null,
+              "options": [],
+              "default": {
+                "type": "Int",
+                "value": 0
+              },
+              "value": 0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "synthesized"
+              }
+            }
+          ],
+          "trigger_encoding": "Bare"
+        }
+      ]
+    },
+    "skipped": [
+      {
+        "path": "/readonly",
+        "source_type": "f",
+        "reason": "read_only"
+      },
+      {
+        "path": "/novalue",
+        "source_type": "I",
+        "reason": "no_value_access"
+      },
+      {
+        "path": "/unknown",
+        "source_type": null,
+        "reason": "missing_type"
+      },
+      {
+        "path": "/wrong",
+        "source_type": "f",
+        "reason": "invalid_access"
+      },
+      {
+        "path": "/different",
+        "source_type": "i",
+        "reason": "path_mismatch"
+      }
+    ],
+    "notices": [],
+    "output": {
+      "name": "receiver.local:9000",
+      "host": "receiver.local",
+      "port": 9000,
+      "mode": "Unicast",
+      "path": ""
+    }
+  }
+}

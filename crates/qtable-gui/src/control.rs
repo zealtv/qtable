@@ -30,6 +30,8 @@ pub(crate) mod meter_raster;
 pub(crate) mod multi_select;
 mod number_input;
 pub(crate) mod path_field;
+pub(crate) mod path_readout;
+pub(crate) mod pointer;
 pub(crate) mod points_display;
 pub(crate) mod rule;
 pub(crate) mod slider;
@@ -202,6 +204,8 @@ pub(crate) enum Interaction {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum SizeRole {
     Float,
+    /// Two digits in the Chrome number font, with the standard field padding.
+    TwoDigits,
     /// Half-cell numeric values in device bodies.
     DeviceNumber,
     /// Short device choices, including their dropdown arrow.
@@ -232,6 +236,9 @@ impl SizeRole {
     pub(crate) fn width(self) -> Length {
         match self {
             Self::Float => Length::Fixed(72.0),
+            Self::TwoDigits => Length::Fixed(
+                path_field::measure("00", crate::style::detail::TEXT_SIZE.into()) + 8.0,
+            ),
             Self::DeviceNumber => Length::Fixed(crate::style::detail::DEVICE_NUMBER_WIDTH),
             Self::DeviceChoice => Length::Fixed(crate::style::detail::DEVICE_CHOICE_WIDTH),
             Self::HitNumber => Length::Fixed(64.0),

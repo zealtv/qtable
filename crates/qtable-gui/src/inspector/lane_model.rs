@@ -2,26 +2,40 @@
 //! height, a header and (for envelopes) its curve. Both clip editor views and the lane traits
 //! of the event lanes work read this; nothing here draws or edits (`polyline` only shapes the path a view strokes).
 //!
-//! Event rows follow device/definition order, then the clip's envelopes in stored order.
-//! Generated rows need no clip lane; selection and edits keep their stable EventRef.
+//! Event rows follow device/definition order, then the clip's message lanes, then its envelopes,
+//! each in stored order. Generated rows need no clip lane; selection and edits keep their stable
+//! EventRef, and a message row its clip-local key.
 use super::event_timeline_math::{ENVELOPE_LANE_HEIGHT, EVENT_LANE_HEIGHT};
 use super::point_gesture::{Lane as PointLane, Plot};
 use crate::parameter_gesture::{AutomationState, Effective, effective_in};
 use iced::Point;
 use iced::widget::canvas::Path;
 use qtable_engine::model::{
-    ArgumentRef, Axis, BeatTime, Breakpoint, Clip, EventRef, FieldRef, Project, TrackId,
+    ArgumentRef, Axis, BeatTime, Breakpoint, Clip, FieldRef, HitRef, OscAddress, Project, TrackId,
     format_float,
 };
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum RowKind {
-    /// A generated event row; `index` adapts to `Clip::lane_refs` when present.
+    /// A row of hits: a generated Target event row, or one of the clip's message lanes. `index`
+    /// adapts an event row to `Clip::lane_refs` when present; a message row has none.
     Event {
         index: Option<usize>,
-        reference: EventRef,
+        reference: HitRef,
     },
     Envelope(std::rc::Rc<EnvelopeRow>),
+}
+
+impl RowKind {
+    /// The lane this row shows, as selections name it.
+    pub(crate) fn identity(&self) -> super::event_editor::lanes::Identity {
+        match self {
+            Self::Event { reference, .. } => {
+                super::event_editor::lanes::Identity::of_hit(reference)
+            }
+            Self::Envelope(e) => super::event_editor::lanes::Identity::Envelope(e.target.clone()),
+        }
+    }
 }
 
 /// What an envelope lane needs to draw and label itself, resolved once per model build.
@@ -48,9 +62,10 @@ pub(crate) struct LaneRow {
     /// Index in the complete mixed lane list, retained by filtered views.
     pub source: usize,
     pub kind: RowKind,
-    /// The device in parent ink; empty when it no longer resolves.
+    /// The device in parent ink; empty when it no longer resolves. A message row's arguments,
+    /// which its header also draws in parent ink.
     pub device: String,
-    /// The event or argument name.
+    /// The event or argument name; a message row's address (`abs /path` when absolute).
     pub name: String,
     /// Top edge, from the first lane's top.
     pub top: f32,
@@ -125,24 +140,42 @@ impl LaneModel {
             });
             top += height;
         };
-        for identity in super::event_editor::lanes::displayed(owner, clip) {
+        for identity in super::event_editor::lanes::displayed(&project.definitions, owner, clip) {
             match identity {
                 super::event_editor::lanes::Identity::Event(reference) => {
                     let (device, name) = owner.map_or_else(Default::default, |t| {
                         (
-                            t.event_def(&reference)
+                            t.event_def(&project.definitions, &reference)
                                 .map(|(d, _)| d.name.clone())
                                 .unwrap_or_default(),
-                            t.event_label(&reference).into_owned(),
+                            t.event_label(&project.definitions, &reference).into_owned(),
                         )
                     });
                     push(
                         RowKind::Event {
                             index: refs.iter().position(|r| *r == reference),
-                            reference,
+                            reference: HitRef::Event(reference),
                         },
                         device,
                         name,
+                        EVENT_LANE_HEIGHT,
+                    );
+                }
+                super::event_editor::lanes::Identity::Message(key) => {
+                    let message = clip
+                        .lanes
+                        .iter()
+                        .filter_map(|l| l.message())
+                        .find(|m| m.key == key)
+                        .expect("displayed message lane belongs to clip");
+                    let (address, arguments) = message_parts(message);
+                    push(
+                        RowKind::Event {
+                            index: None,
+                            reference: HitRef::Message(key),
+                        },
+                        arguments,
+                        address,
                         EVENT_LANE_HEIGHT,
                     );
                 }
@@ -153,10 +186,16 @@ impl LaneModel {
                         .filter_map(|l| l.envelope())
                         .find(|e| e.target == target)
                         .expect("displayed envelope belongs to clip");
-                    let (device, name) =
-                        owner.map_or_else(Default::default, |t| argument_names(t, &target));
+                    let (device, name) = owner.map_or_else(Default::default, |t| {
+                        argument_names(&project.definitions, t, &target)
+                    });
                     push(
-                        RowKind::Envelope(std::rc::Rc::new(envelope_row(owner, track, envelope))),
+                        RowKind::Envelope(std::rc::Rc::new(envelope_row(
+                            &project.definitions,
+                            owner,
+                            track,
+                            envelope,
+                        ))),
                         device,
                         name,
                         ENVELOPE_LANE_HEIGHT,
@@ -167,7 +206,8 @@ impl LaneModel {
         Self { rows }
     }
 
-    /// Events keeps event identities and order, closing the gaps left by envelope rows.
+    /// Events keeps event and message identities and order, closing the gaps left by envelope
+    /// rows.
     pub(crate) fn events(&self) -> Self {
         let mut top = 0.0;
         let rows = self
@@ -186,7 +226,7 @@ impl LaneModel {
 
     /// A model of plain event lanes, for tests that need rows but no project.
     #[cfg(test)]
-    pub(crate) fn of_events(references: &[EventRef]) -> Self {
+    pub(crate) fn of_events(references: &[qtable_engine::model::EventRef]) -> Self {
         Self {
             rows: references
                 .iter()
@@ -195,7 +235,7 @@ impl LaneModel {
                     source: index,
                     kind: RowKind::Event {
                         index: Some(index),
-                        reference: reference.clone(),
+                        reference: HitRef::Event(reference.clone()),
                     },
                     device: String::new(),
                     name: String::new(),
@@ -219,21 +259,60 @@ impl LaneModel {
         (row < self.rows.len()).then_some(row)
     }
 
-    /// The row of the event lane that plays `reference`.
-    pub(crate) fn event_row(&self, reference: &EventRef) -> Option<usize> {
+    /// The row of the event or message lane that plays `reference`.
+    pub(crate) fn event_row(&self, reference: &HitRef) -> Option<usize> {
         self.rows
             .iter()
             .position(|r| matches!(&r.kind, RowKind::Event { reference: r, .. } if r == reference))
     }
 }
 
+/// A message lane's canonical text split as its header draws it: the address (with `abs` when
+/// absolute) in text ink, and the arguments after it in parent ink. Both as `shown`.
+pub(crate) fn message_parts(message: &qtable_engine::model::MessageLane) -> (String, String) {
+    let text = message.text();
+    let address = match &message.path {
+        OscAddress::Relative(path) => path.len(),
+        OscAddress::Absolute(path) => "abs ".len() + path.len(),
+    };
+    let (address, arguments) = text.split_at(address.min(text.len()));
+    (
+        shown(address).into_owned(),
+        shown(arguments.trim_start()).into_owned(),
+    )
+}
+
+/// A message lane's whole text as the Message field shows it (`shown`).
+pub(crate) fn message_text(message: &qtable_engine::model::MessageLane) -> String {
+    shown(&message.text()).into_owned()
+}
+
+/// Message text for one line of display: each control character (a String in a hand-edited set
+/// may hold a newline or a tab) as its Unicode control picture, `␊` for a newline, so a header,
+/// the Message field and the Info View stay one line and show that something is there.
+pub(crate) fn shown(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.chars().any(char::is_control) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    text.chars()
+        .map(|c| match c {
+            '\u{0}'..='\u{1f}' => char::from_u32(0x2400 + c as u32).unwrap_or('\u{fffd}'),
+            '\u{7f}' => '\u{2421}',
+            c if c.is_control() => '\u{fffd}',
+            c => c,
+        })
+        .collect::<String>()
+        .into()
+}
+
 fn envelope_row(
+    definitions: &qtable_engine::model::Definitions,
     owner: Option<&qtable_engine::model::Track>,
     track: TrackId,
     envelope: &qtable_engine::model::AutomationEnvelope,
 ) -> EnvelopeRow {
     // Everything about the argument comes from its device kind, through the seam.
-    let info = owner.and_then(|t| t.argument_info(&envelope.target));
+    let info = owner.and_then(|t| t.argument_info(definitions, &envelope.target));
     let field = info.as_ref().map(|i| i.field());
     EnvelopeRow {
         field: envelope.target.on(track),
@@ -257,11 +336,12 @@ fn envelope_row(
 /// The device and argument names a lane header shows: what the seam names them, so the lane
 /// header, the chooser and the remote descriptor read one name ("Position x").
 pub(crate) fn argument_names(
+    definitions: &qtable_engine::model::Definitions,
     track: &qtable_engine::model::Track,
     target: &ArgumentRef,
 ) -> (String, String) {
     track
-        .argument_info(target)
+        .argument_info(definitions, target)
         .map_or_else(Default::default, |info| {
             (info.device_name.to_string(), info.name())
         })
@@ -271,6 +351,7 @@ impl EnvelopeRow {
     /// The row of an argument the clip has no lane for (yet): no points, same axis and range.
     pub(crate) fn of_argument(project: &Project, track: TrackId, target: &ArgumentRef) -> Self {
         envelope_row(
+            &project.definitions,
             project.track(track),
             track,
             &qtable_engine::model::AutomationEnvelope {

@@ -282,6 +282,8 @@ fn udp_path_edit_during_playback_keeps_event_count_and_order() {
         id: SceneId(1),
         name: "Scene".into(),
         follow_actions: Default::default(),
+        tempo: None,
+        time_signature: None,
     });
     for t in &mut p.tracks {
         t.slots.push(Slot::default());

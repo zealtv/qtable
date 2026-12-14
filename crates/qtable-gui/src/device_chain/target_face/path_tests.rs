@@ -1,0 +1,564 @@
+//! The face's PATH section: one cell per path variable, before EVENTS, shown while the Target
+//! declares one, with a live control (a number box for a lone range, else a dropdown of the
+//! values in order) holding the variable's value; the variable reaches lanes and Map Mode
+//! through the parameter seam.
+use super::collapsed::FaceField;
+use super::*;
+use crate::control_focus::View;
+use crate::drafts::ControlId;
+use crate::messages::Message;
+use qtable_engine::engine::Engine;
+use qtable_engine::model::{
+    ArgumentRef, BeatTime, ControlRef, DeviceRef, FieldKey, FieldRef, NewDevice, ParameterKey,
+    ParameterRef, PathValue, TARGET_PATH, VariableKey, VariableValues,
+};
+
+/// A new set's first track with an empty Target on it, selected, and one event on the Target.
+fn app() -> (App, DeviceId) {
+    let mut app = App::new(
+        Engine::new(crate::files::new_project()).unwrap(),
+        "120".into(),
+        None,
+    );
+    let track = app.project().tracks[0].id;
+    let _ = crate::update::update(
+        &mut app,
+        Message::Grid(crate::grid::Action::SelectTrack(track, false)),
+    );
+    run_edit(
+        &mut app,
+        ProjectEdit::AddDevice {
+            track,
+            kind: NewDevice::Target,
+            before: None,
+        },
+    );
+    super::super::reconcile(&mut app);
+    let id = app.project().track(track).unwrap().devices[0].id;
+    act(&mut app, Action::Add(id, false));
+    (app, id)
+}
+
+fn run_edit(app: &mut App, edit: ProjectEdit) {
+    crate::edit_actions::run_edit(app, Command::Edit(edit));
+}
+
+fn act(app: &mut App, action: Action) {
+    let _ = crate::update::update(
+        app,
+        Message::Device(crate::device_chain::Action::Target(action)),
+    );
+}
+
+fn add_variable(app: &mut App, id: DeviceId, name: &str, values: &str) {
+    run_edit(
+        app,
+        ProjectEdit::EditTarget {
+            device: id,
+            edit: TargetEdit::AddVariable {
+                name: name.into(),
+                values: VariableValues::parse(values).unwrap(),
+            },
+        },
+    );
+}
+
+fn variable_field(id: DeviceId, key: &str) -> FaceField {
+    FaceField {
+        device: id,
+        entry: EntryKey(TARGET_PATH.into()),
+        field: FieldKey(key.into()),
+        parameter: true,
+    }
+}
+
+fn stored(app: &App, id: DeviceId, index: usize) -> Option<PathValue> {
+    target(app, id).unwrap().1.variables()[index].value.clone()
+}
+
+/// The face's registered controls, as the fixed-height frame lays them out.
+fn rectangles(app: &App, id: DeviceId) -> Vec<(ControlId, iced::Rectangle)> {
+    let mut widget =
+        super::super::frame::device(app, app.project().device(id).unwrap().1, View::Track);
+    crate::control_focus::test_registry::rectangles(&mut widget)
+}
+
+fn variable_control(id: DeviceId, index: usize) -> ControlId {
+    ControlId::field(
+        View::Track,
+        DraftKey::Target(id, TargetField::Variable(index)),
+    )
+}
+
+#[test]
+fn the_path_section_leads_the_face_with_one_cell_per_variable() {
+    let (mut app, id) = app();
+    let fire = ControlId::field_action(
+        View::Track,
+        DraftKey::Target(id, TargetField::Face(false, 0, 0)),
+        "fire",
+    );
+    let found = |app: &App, control: ControlId| {
+        rectangles(app, id)
+            .into_iter()
+            .find(|(c, _)| *c == control)
+            .map(|(_, r)| r)
+    };
+    assert!(
+        found(&app, variable_control(id, 0)).is_none(),
+        "no PATH without a variable"
+    );
+    let width = super::super::width(
+        app.project().device(id).unwrap().1,
+        &app.project().definitions,
+    );
+    add_variable(&mut app, id, "box", "0..3");
+    add_variable(&mut app, id, "group", "strings, brass");
+    let first = found(&app, variable_control(id, 0)).expect("the range's control");
+    let second = found(&app, variable_control(id, 1)).expect("the names' control");
+    let bang = found(&app, fire).unwrap();
+    assert!(
+        first.x < bang.x && second.x < bang.x,
+        "PATH comes before EVENTS"
+    );
+    assert_eq!(first.x, second.x, "one column of cells");
+    assert!(first.y < second.y);
+    assert!(
+        super::super::width(
+            app.project().device(id).unwrap().1,
+            &app.project().definitions,
+        ) > width,
+        "the section widens the face"
+    );
+    // A huge range is one number box like any other: nothing enumerates it.
+    run_edit(
+        &mut app,
+        ProjectEdit::EditTarget {
+            device: id,
+            edit: TargetEdit::SetVariableValues {
+                variable: VariableKey("box".into()),
+                values: VariableValues::range(0, u32::MAX),
+            },
+        },
+    );
+    assert_eq!(found(&app, variable_control(id, 0)).unwrap(), first);
+}
+
+#[test]
+fn the_number_box_and_the_dropdown_set_the_variable_s_value() {
+    let (mut app, id) = app();
+    add_variable(&mut app, id, "box", "0..48");
+    add_variable(&mut app, id, "group", "strings, brass, all");
+    act(
+        &mut app,
+        Action::Exact(variable_field(id, "box"), "17".into()),
+    );
+    act(&mut app, Action::CommitExact(variable_field(id, "box")));
+    assert_eq!(stored(&app, id, 0), Some(PathValue::Int(17)));
+    // Out of range: the draft stays with the error look, the value doesn't move.
+    act(
+        &mut app,
+        Action::Exact(variable_field(id, "box"), "49".into()),
+    );
+    act(&mut app, Action::CommitExact(variable_field(id, "box")));
+    assert!(app.device_chain.face.error);
+    assert_eq!(stored(&app, id, 0), Some(PathValue::Int(17)));
+    let _ = crate::update::update(&mut app, Message::CancelField);
+    // The dropdown picks a name by its index.
+    act(
+        &mut app,
+        Action::Value(variable_field(id, "group"), 2.0, true),
+    );
+    assert_eq!(stored(&app, id, 1), Some(PathValue::String("all".into())));
+    // A double click returns the number box to the first value, stored as none, as one undo
+    // step.
+    crate::gesture_steps::boundary(&mut app);
+    act(&mut app, Action::Reset(variable_field(id, "box")));
+    assert_eq!(stored(&app, id, 0), None);
+    let _ = crate::undo::update(&mut app, crate::undo::Step::Undo);
+    assert_eq!(stored(&app, id, 0), Some(PathValue::Int(17)));
+}
+
+#[test]
+fn the_variable_reaches_the_envelopes_chooser_and_map_mode_through_the_seam() {
+    let (mut app, id) = app();
+    add_variable(&mut app, id, "box", "0..3");
+    let track = app.project().device(id).unwrap().0.id;
+    run_edit(
+        &mut app,
+        ProjectEdit::CreateClip {
+            track,
+            slot: 0,
+            length: BeatTime(3840),
+        },
+    );
+    let argument = ArgumentRef {
+        device: DeviceRef::Chain(id),
+        parameter: ParameterKey(TARGET_PATH.into()),
+        field: FieldKey("box".into()),
+    };
+    let entries = crate::inspector::lane_view::chooser::entries::entries(app.project(), track, 0);
+    let item = entries
+        .iter()
+        .flat_map(|device| &device.items)
+        .find(|item| item.target == argument)
+        .expect("the chooser lists the variable");
+    assert_eq!(item.label, "box");
+    // The face's control drives the argument, so Map Mode can map it.
+    let reference = FieldRef {
+        parameter: ParameterRef {
+            track,
+            device: DeviceRef::Chain(id),
+            key: ParameterKey(TARGET_PATH.into()),
+        },
+        field: FieldKey("box".into()),
+    };
+    let mut widget =
+        super::super::frame::device(&app, app.project().device(id).unwrap().1, View::Track);
+    let declared =
+        crate::control_focus::test_registry::declared(&mut widget, iced::Size::new(2000.0, 400.0));
+    assert!(
+        declared.contains(&ControlRef::Argument(reference)),
+        "{declared:?}"
+    );
+}
+
+#[test]
+fn a_range_above_2_to_the_31_resets_to_its_first_value() {
+    let (mut app, id) = app();
+    add_variable(&mut app, id, "box", "3000000000..3000000004");
+    act(
+        &mut app,
+        Action::Exact(variable_field(id, "box"), "3000000002".into()),
+    );
+    act(&mut app, Action::CommitExact(variable_field(id, "box")));
+    assert_eq!(stored(&app, id, 0), Some(PathValue::Int(3_000_000_002)));
+    act(&mut app, Action::Reset(variable_field(id, "box")));
+    assert_eq!(
+        stored(&app, id, 0),
+        None,
+        "back at 3000000000, stored as none"
+    );
+}
+
+#[test]
+fn moving_a_path_control_selects_its_variable_in_place_of_the_entry() {
+    let (mut app, id) = app();
+    add_variable(&mut app, id, "box", "0..3");
+    assert!(app.project().device(id).unwrap().1.expanded);
+    assert!(selected(&app, id).is_some(), "the added event is selected");
+    act(
+        &mut app,
+        Action::Value(variable_field(id, "box"), 2.0, true),
+    );
+    assert_eq!(stored(&app, id, 0), Some(PathValue::Int(2)));
+    assert_eq!(selected(&app, id), None);
+    assert_eq!(selected_variable(&app, id), Some(VariableKey("box".into())));
+    // Collapsed, the control selects nothing, as an argument's doesn't.
+    clear_entry(&mut app, id);
+    act(&mut app, Action::Fold(id));
+    act(
+        &mut app,
+        Action::Value(variable_field(id, "box"), 1.0, true),
+    );
+    assert_eq!(selected_variable(&app, id), None);
+}
+
+fn variables(app: &App, id: DeviceId) -> Vec<(String, VariableValues)> {
+    target(app, id)
+        .unwrap()
+        .1
+        .variables()
+        .iter()
+        .map(|v| (v.name.clone(), v.values.clone()))
+        .collect()
+}
+
+fn target_path(app: &App, id: DeviceId) -> String {
+    target(app, id).unwrap().1.path().as_str().to_owned()
+}
+
+/// The text fragments the expanded device lays out.
+fn words(app: &App, id: DeviceId) -> Vec<String> {
+    crate::inspector::hit_path::tests::texts(
+        super::super::frame::device(app, app.project().device(id).unwrap().1, View::Track),
+        2000.0,
+    )
+}
+
+#[test]
+fn plus_var_declares_var_0_to_3_places_it_and_selects_it_in_one_undo_step() {
+    let (mut app, id) = app();
+    assert!(words(&app, id).iter().any(|w| w == "+ Var"));
+    let before = target_path(&app, id);
+    crate::gesture_steps::boundary(&mut app);
+    act(&mut app, Action::AddVariable(id));
+    assert_eq!(
+        variables(&app, id),
+        [("var".to_owned(), VariableValues::range(0, 3))]
+    );
+    assert_eq!(target_path(&app, id), format!("{before}/{{var}}"));
+    assert_eq!(selected_variable(&app, id), Some(VariableKey("var".into())));
+    assert_eq!(selected(&app, id), None, "the event is no longer selected");
+    assert_eq!(app.engine.undo_label(), Some("Add Path Variable"));
+    // A second takes the next free name.
+    crate::gesture_steps::boundary(&mut app);
+    act(&mut app, Action::AddVariable(id));
+    assert_eq!(variables(&app, id)[1].0, "var2");
+    assert_eq!(target_path(&app, id), format!("{before}/{{var}}/{{var2}}"));
+    let _ = crate::undo::update(&mut app, crate::undo::Step::Undo);
+    let _ = crate::undo::update(&mut app, crate::undo::Step::Undo);
+    assert!(variables(&app, id).is_empty());
+    assert_eq!(
+        target_path(&app, id),
+        before,
+        "one step each, braces included"
+    );
+}
+
+#[test]
+fn a_selected_variable_shows_name_and_values_and_an_empty_inspector() {
+    let (mut app, id) = app();
+    add_variable(&mut app, id, "box", "0..48");
+    let event = words(&app, id);
+    assert!(event.iter().any(|w| w == "Event Path"), "{event:?}");
+    act(
+        &mut app,
+        Action::SelectVariable(id, VariableKey("box".into())),
+    );
+    let shown = words(&app, id);
+    for label in ["Name", "Values", "Delete"] {
+        assert!(shown.iter().any(|w| w == label), "{label} in {shown:?}");
+    }
+    assert!(!shown.iter().any(|w| w == "Event Path"), "{shown:?}");
+    assert!(edited_field(&app, id).is_none(), "no argument tabs");
+    // An entry's title takes the selection back.
+    let key = target_keys(&app, id)[0].clone();
+    act(&mut app, Action::Select(id, key.clone()));
+    assert_eq!(selected(&app, id), Some(key));
+    assert_eq!(selected_variable(&app, id), None);
+}
+
+/// Types `text` into the field and presses Return, as its own undo step.
+fn submit_field(app: &mut App, id: DeviceId, field: TargetField, text: &str) {
+    crate::gesture_steps::boundary(app);
+    let key = DraftKey::Target(id, field);
+    act(app, Action::Draft(key, text.into()));
+    act(app, Action::Submit(key));
+}
+
+#[test]
+fn name_and_values_edit_the_selected_variable_and_refuse_bad_text() {
+    let (mut app, id) = app();
+    add_variable(&mut app, id, "box", "0..3");
+    act(
+        &mut app,
+        Action::SelectVariable(id, VariableKey("box".into())),
+    );
+    let path = target_path(&app, id);
+    submit_field(&mut app, id, TargetField::VariableName, "seat");
+    assert_eq!(variables(&app, id)[0].0, "seat");
+    assert_eq!(target_path(&app, id), path.replace("{box}", "{seat}"));
+    assert_eq!(app.engine.undo_label(), Some("Rename Path Variable"));
+    assert_eq!(
+        selected_variable(&app, id),
+        Some(VariableKey("box".into())),
+        "the key stays"
+    );
+    submit_field(&mut app, id, TargetField::VariableValues, "0..48");
+    assert_eq!(variables(&app, id)[0].1, VariableValues::range(0, 48));
+    assert_eq!(app.engine.undo_label(), Some("Set Path Variable Values"));
+    submit_field(&mut app, id, TargetField::VariableValues, "strings, brass");
+    assert_eq!(
+        variables(&app, id)[0].1,
+        VariableValues::names(["strings", "brass"])
+    );
+    for (field, text) in [
+        (TargetField::VariableName, "Seat"),
+        (TargetField::VariableValues, "3..1"),
+    ] {
+        submit_field(&mut app, id, field, text);
+        let key = DraftKey::Target(id, field);
+        assert!(app.drafts.errors.contains_key(&key), "{text} refused");
+        assert_eq!(app.drafts.values.get(&key).map(String::as_str), Some(text));
+        assert_eq!(app.status.severity(), crate::status::Severity::Error);
+    }
+    assert_eq!(variables(&app, id)[0].0, "seat");
+}
+
+#[test]
+fn values_mix_ranges_and_names_and_the_control_lists_them_in_order() {
+    let (mut app, id) = app();
+    add_variable(&mut app, id, "box", "0..3");
+    act(
+        &mut app,
+        Action::SelectVariable(id, VariableKey("box".into())),
+    );
+    submit_field(&mut app, id, TargetField::VariableValues, "0..3, all, g1");
+    let values = &variables(&app, id)[0].1;
+    assert_eq!(values.text(), "0..3, all, g1", "the field shows it back");
+    // The face control is a dropdown of every value, in the order written.
+    let field = super::collapsed::fields(&app, &variable_field(id, "box"))
+        .unwrap()
+        .into_owned();
+    assert_eq!(field.control, qtable_engine::model::Control::Enum);
+    let labels: Vec<_> = field.options.iter().map(|o| o.label.as_str()).collect();
+    assert_eq!(labels, ["0", "1", "2", "3", "all", "g1"]);
+    // Choosing the fifth option holds `all`.
+    act(
+        &mut app,
+        Action::Value(variable_field(id, "box"), 4.0, true),
+    );
+    assert_eq!(stored(&app, id, 0), Some(PathValue::String("all".into())));
+    // A refusal names the part at fault, and the set stays.
+    for (text, named) in [
+        ("0..3, all, all", "all appears twice"),
+        ("0..3, 3", "3 appears twice"),
+        ("0..3, x..y", "x..y isn't a range"),
+        ("0..3, a b", "a b can't be a name"),
+    ] {
+        submit_field(&mut app, id, TargetField::VariableValues, text);
+        let key = DraftKey::Target(id, TargetField::VariableValues);
+        assert!(app.drafts.errors.contains_key(&key), "{text} refused");
+        assert!(
+            app.status.message().is_some_and(|m| m.contains(named)),
+            "{text}: {:?}",
+            app.status.message()
+        );
+        assert_eq!(variables(&app, id)[0].1.text(), "0..3, all, g1");
+    }
+}
+
+#[test]
+fn delete_removes_the_selected_variable_and_its_braces_and_counts_the_hits_it_unpins() {
+    let (mut app, id) = app();
+    add_variable(&mut app, id, "box", "0..3");
+    let track = app.project().device(id).unwrap().0.id;
+    run_edit(
+        &mut app,
+        ProjectEdit::CreateClip {
+            track,
+            slot: 0,
+            length: BeatTime(3840),
+        },
+    );
+    let event = qtable_engine::model::EventRef {
+        device: id,
+        key: target_keys(&app, id)[0].clone(),
+    };
+    let mut hit = qtable_engine::model::Event {
+        position: BeatTime::ZERO,
+        definition: event.into(),
+        arguments: vec![],
+        variables: Default::default(),
+    };
+    hit.variables
+        .insert(VariableKey("box".into()), PathValue::Int(2));
+    run_edit(
+        &mut app,
+        ProjectEdit::AddEvent {
+            track,
+            slot: 0,
+            event: hit,
+            carried: None,
+        },
+    );
+    let path = target_path(&app, id);
+    act(
+        &mut app,
+        Action::SelectVariable(id, VariableKey("box".into())),
+    );
+    crate::gesture_steps::boundary(&mut app);
+    assert!(remove_selected(&mut app), "Delete acts on the variable");
+    assert!(variables(&app, id).is_empty());
+    assert_eq!(target_path(&app, id), path.replace("/{box}", ""));
+    assert_eq!(selected_variable(&app, id), None);
+    assert!(
+        app.status
+            .message()
+            .is_some_and(|m| m.contains("box") && m.contains("1 hit")),
+        "{:?}",
+        app.status.message()
+    );
+    assert_eq!(app.engine.undo_label(), Some("Delete Path Variable"));
+    assert!(
+        app.project().clip(track, 0).unwrap().events[0]
+            .variables
+            .is_empty()
+    );
+    // The button does the same.
+    add_variable(&mut app, id, "box", "0..3");
+    act(
+        &mut app,
+        Action::SelectVariable(id, VariableKey("box".into())),
+    );
+    act(&mut app, Action::Remove(id));
+    assert!(variables(&app, id).is_empty());
+}
+
+/// ⌘Z, or with Shift ⇧⌘Z, through the window's key message, as the keyboard sends it.
+fn history(app: &mut App, redo: bool) {
+    use iced::keyboard::{Key, Modifiers};
+    let modifiers = if redo {
+        Modifiers::COMMAND | Modifiers::SHIFT
+    } else {
+        Modifiers::COMMAND
+    };
+    let _ = crate::update::update(
+        app,
+        Message::KeyPressed {
+            key: Key::Character("z".into()),
+            modifiers,
+            repeat: false,
+            ignored: false,
+        },
+    );
+}
+
+#[test]
+fn undo_and_redo_never_leave_a_variable_selected_that_isn_t_there() {
+    let (mut app, id) = app();
+    crate::gesture_steps::boundary(&mut app);
+    act(&mut app, Action::AddVariable(id));
+    assert_eq!(selected_variable(&app, id), Some(VariableKey("var".into())));
+    crate::gesture_steps::boundary(&mut app);
+    history(&mut app, false);
+    assert!(variables(&app, id).is_empty());
+    assert_eq!(selected_variable(&app, id), None, "+ Var undone");
+    assert!(
+        !app.device_chain.variable.contains_key(&id),
+        "nothing kept for it"
+    );
+    history(&mut app, true);
+    assert_eq!(variables(&app, id).len(), 1, "redone");
+    assert_eq!(
+        selected_variable(&app, id),
+        None,
+        "redo restores the variable, not the selection"
+    );
+    // Delete, then undo: the variable comes back unselected, and its draft is gone.
+    act(
+        &mut app,
+        Action::SelectVariable(id, VariableKey("var".into())),
+    );
+    let key = crate::drafts::DraftKey::Target(id, TargetField::VariableName);
+    let _ = crate::update::update(
+        &mut app,
+        Message::Device(crate::device_chain::Action::Target(Action::Draft(
+            key,
+            "half typed".into(),
+        ))),
+    );
+    crate::gesture_steps::boundary(&mut app);
+    act(&mut app, Action::Remove(id));
+    assert!(variables(&app, id).is_empty());
+    assert_eq!(selected_variable(&app, id), None);
+    assert!(
+        !app.drafts.values.contains_key(&key),
+        "the Name draft went with it"
+    );
+    crate::gesture_steps::boundary(&mut app);
+    history(&mut app, false);
+    assert_eq!(variables(&app, id).len(), 1, "undone");
+    assert_eq!(selected_variable(&app, id), None);
+}

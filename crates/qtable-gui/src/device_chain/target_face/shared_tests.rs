@@ -1,0 +1,329 @@
+//! The shared-definition parts of the Target editor (decided 2026-12-06).
+use super::shared;
+use super::*;
+use crate::messages::Message;
+use qtable_engine::edit::{NewTarget, PlacedDefinition};
+use qtable_engine::engine::Engine;
+use qtable_engine::model::NewDevice;
+
+/// A one-track set with one Target, selected and shown.
+fn app() -> (App, DeviceId) {
+    let mut app = App::new(
+        Engine::new(crate::files::new_project()).unwrap(),
+        "120".into(),
+        None,
+    );
+    let track = app.project().tracks[0].id;
+    let _ = crate::update::update(
+        &mut app,
+        Message::Grid(crate::grid::Action::SelectTrack(track, false)),
+    );
+    crate::edit_actions::run_edit(
+        &mut app,
+        Command::Edit(ProjectEdit::AddDevice {
+            track,
+            kind: NewDevice::Target,
+            before: None,
+        }),
+    );
+    super::super::reconcile(&mut app);
+    let id = app.project().track(track).unwrap().devices[0].id;
+    (app, id)
+}
+
+fn act(app: &mut App, action: Action) {
+    let _ = crate::update::update(
+        app,
+        Message::Device(crate::device_chain::Action::Target(action)),
+    );
+}
+
+#[test]
+fn the_definition_row_shows_only_once_another_target_uses_the_definition() {
+    let (mut app, id) = app();
+    let alone = shared::header(&app, id).unwrap();
+    assert_eq!(alone.users, 1);
+    assert!(
+        !alone.is_shared(),
+        "a sole user's definition says nothing beside the device's own title"
+    );
+
+    let copy = linked(&mut app, id);
+    let both = shared::header(&app, id).unwrap();
+    assert_eq!(both.users, 2);
+    assert!(both.is_shared());
+    assert_eq!(both.used_by(), "used by 2 Targets");
+    assert!(shared::header(&app, copy).unwrap().is_shared());
+}
+
+#[test]
+fn an_edit_beside_the_row_stays_quiet_and_one_made_away_from_it_says_what_it_reached() {
+    let (mut app, id) = app();
+    let _copy = linked(&mut app, id);
+
+    // From the editor: the row already says "used by 2 Targets".
+    act(&mut app, Action::Add(id, false));
+    assert_eq!(app.status.message(), None);
+
+    // From elsewhere (a clip's lane, say): nothing on screen says it, so the status bar does.
+    let edit =
+        ProjectEdit::edit_definition_of(app.project(), id, DefinitionEdit::Rename("Cue".into()))
+            .unwrap();
+    crate::edit_actions::run_edit_report(&mut app, Command::Edit(edit), None).unwrap();
+    assert_eq!(
+        app.status.message(),
+        Some("Edited the definition shared by 2 Targets")
+    );
+}
+
+/// Runs a command as its own undo step.
+fn step(app: &mut App, edit: ProjectEdit) {
+    crate::gesture_steps::boundary(app);
+    assert!(crate::edit_actions::run_edit(app, Command::Edit(edit)));
+    crate::gesture_steps::boundary(app);
+}
+
+/// A second Target on the shown track that shares the first's definition.
+fn linked(app: &mut App, id: DeviceId) -> DeviceId {
+    let track = app.project().device(id).unwrap().0.id;
+    let definition = definition(app, id);
+    step(
+        app,
+        ProjectEdit::PlaceTargets {
+            definitions: vec![],
+            targets: vec![NewTarget {
+                track,
+                definition: PlacedDefinition::Existing(definition),
+                path: qtable_engine::model::Path::default(),
+                before: None,
+            }],
+        },
+    );
+    app.project()
+        .track(track)
+        .unwrap()
+        .devices
+        .last()
+        .unwrap()
+        .id
+}
+
+fn rows(app: &App, id: DeviceId) -> Vec<(String, bool)> {
+    crate::device_chain::menu_entries(app, id)
+        .into_iter()
+        .filter_map(|e| match e {
+            crate::context_menu::Entry::Command { label, enabled, .. } => {
+                Some((label.to_owned(), enabled))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn row(app: &App, id: DeviceId, label: &str) -> bool {
+    rows(app, id)
+        .into_iter()
+        .find(|(l, _)| l == label)
+        .unwrap_or_else(|| panic!("no {label} row"))
+        .1
+}
+
+fn used(app: &App, id: DeviceId) -> usize {
+    shared::header(app, id).unwrap().users
+}
+
+fn definition(app: &App, id: DeviceId) -> DefinitionId {
+    shared::definition_of(app, id).unwrap()
+}
+
+use qtable_engine::model::DefinitionId;
+
+#[test]
+fn a_target_menu_offers_the_definition_commands_as_the_use_count_allows() {
+    let (mut app, id) = app();
+    assert!(
+        !row(&app, id, "Make Unique"),
+        "a sole user has nothing to unlink from"
+    );
+    assert!(
+        !row(&app, id, "Use Definition…"),
+        "with one definition in the set there is no other to use"
+    );
+    let copy = linked(&mut app, id);
+    assert!(row(&app, id, "Make Unique"));
+    assert!(row(&app, copy, "Make Unique"));
+    assert!(
+        !row(&app, id, "Use Definition…"),
+        "both Targets use the only definition"
+    );
+}
+
+#[test]
+fn duplicate_gives_the_copy_a_definition_of_its_own() {
+    let (mut app, id) = app();
+    app.selection.devices = vec![id];
+    crate::gesture_steps::boundary(&mut app);
+    let _ = crate::device_chain::shortcut(&mut app, crate::clip_shortcuts::Shortcut::Duplicate);
+    assert_eq!(
+        used(&app, id),
+        1,
+        "Duplicate gives the copy its own definition"
+    );
+    assert_eq!(app.project().definitions.len(), 2);
+    assert_eq!(
+        app.selection.devices.len(),
+        1,
+        "the new copy is the selection"
+    );
+    assert_ne!(app.selection.devices[0], id);
+}
+
+#[test]
+fn make_unique_unlinks_this_target_and_undo_relinks_it() {
+    let (mut app, id) = app();
+    let copy = linked(&mut app, id);
+    act(&mut app, Action::Add(id, false));
+    let shared_definition = definition(&app, id);
+    crate::gesture_steps::boundary(&mut app);
+
+    act(&mut app, Action::MakeUnique(copy));
+    assert_ne!(definition(&app, copy), shared_definition);
+    assert_eq!(definition(&app, id), shared_definition);
+    assert_eq!(used(&app, id), 1);
+    assert_eq!(used(&app, copy), 1);
+    assert_eq!(
+        target(&app, copy).unwrap().1.events().len(),
+        1,
+        "the copy keeps the entries it had"
+    );
+    assert_eq!(
+        app.status.message(),
+        Some("This Target now has a definition of its own")
+    );
+
+    let _ = crate::undo::update(&mut app, crate::undo::Step::Undo);
+    assert_eq!(definition(&app, copy), shared_definition);
+    assert_eq!(used(&app, id), 2);
+}
+
+#[test]
+fn use_definition_lists_the_others_and_points_the_target_at_the_choice() {
+    let (mut app, id) = app();
+    // A second Target holds a definition of its own, named so the list can show it.
+    let track = app.project().device(id).unwrap().0.id;
+    step(
+        &mut app,
+        ProjectEdit::AddDevice {
+            track,
+            kind: NewDevice::Target,
+            before: None,
+        },
+    );
+    let other = app.project().track(track).unwrap().devices[1].id;
+    let edit = ProjectEdit::edit_definition_of(
+        app.project(),
+        other,
+        DefinitionEdit::Rename("Lights".into()),
+    )
+    .unwrap();
+    step(&mut app, edit);
+    let lights = definition(&app, other);
+    assert!(row(&app, id, "Use Definition…"));
+
+    let labels: Vec<_> = shared::choice_entries(&app, id)
+        .into_iter()
+        .filter_map(|e| match e {
+            crate::context_menu::Entry::Choice { label, .. } => Some(label),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(labels.len(), 1, "every definition but the Target's own");
+    assert!(labels[0].starts_with("Lights (on "), "{labels:?}");
+
+    act(&mut app, Action::UseDefinition(id, lights));
+    assert_eq!(definition(&app, id), lights);
+    assert_eq!(used(&app, id), 2);
+    assert_eq!(
+        app.project().definitions.len(),
+        1,
+        "the definition the Target left had no other user, so it went"
+    );
+}
+
+#[test]
+fn the_choice_list_stops_at_a_cap_and_says_how_many_it_leaves_out() {
+    let (mut app, id) = app();
+    let track = app.project().device(id).unwrap().0.id;
+    for _ in 0..16 {
+        step(
+            &mut app,
+            ProjectEdit::AddDevice {
+                track,
+                kind: NewDevice::Target,
+                before: None,
+            },
+        );
+    }
+    let choices: Vec<_> = shared::choice_entries(&app, id)
+        .into_iter()
+        .filter_map(|e| match e {
+            crate::context_menu::Entry::Choice { label, .. } => Some(label),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(choices.len(), 15, "fourteen definitions and the note");
+    assert_eq!(choices.last().unwrap(), "2 more not listed");
+}
+
+#[test]
+fn renaming_from_the_header_renames_every_user() {
+    let (mut app, id) = app();
+    let copy = linked(&mut app, id);
+    let key = DraftKey::Target(id, TargetField::DefinitionName);
+    act(&mut app, Action::Draft(key, "Video sampler".into()));
+    act(&mut app, Action::Submit(key));
+    for device in [id, copy] {
+        assert_eq!(shared::header(&app, device).unwrap().name, "Video sampler");
+    }
+    assert_eq!(
+        app.status.message(),
+        None,
+        "the row beside the field already says \"used by 2 Targets\""
+    );
+    assert!(!app.drafts.values.contains_key(&key), "the draft is spent");
+}
+
+#[test]
+fn an_edit_to_a_definition_one_target_uses_says_nothing_about_sharing() {
+    let (mut app, id) = app();
+    act(&mut app, Action::Add(id, false));
+    assert!(
+        app.status.message().is_none_or(|m| !m.contains("shared")),
+        "{:?}",
+        app.status.message()
+    );
+}
+
+#[test]
+fn undo_after_a_shared_edit_names_the_definition_edit() {
+    let (mut app, id) = app();
+    let _copy = linked(&mut app, id);
+    act(&mut app, Action::Add(id, false));
+    crate::gesture_steps::boundary(&mut app);
+    let _ = crate::undo::update(&mut app, crate::undo::Step::Undo);
+    assert_eq!(app.status.message(), Some("Undo: Edit Definition"));
+    assert_eq!(target(&app, id).unwrap().1.events().len(), 0);
+}
+
+#[test]
+fn a_half_typed_definition_name_survives_choosing_another_entry() {
+    let (mut app, id) = app();
+    act(&mut app, Action::Add(id, false));
+    act(&mut app, Action::Add(id, false));
+    let keys = target_keys(&app, id);
+    select_entry(&mut app, id, keys[0].clone());
+    let key = DraftKey::Target(id, TargetField::DefinitionName);
+    act(&mut app, Action::Draft(key, "Vid".into()));
+    select_entry(&mut app, id, keys[1].clone());
+    assert_eq!(app.drafts.values.get(&key).map(String::as_str), Some("Vid"));
+}

@@ -2,7 +2,7 @@
 use super::*;
 use crate::inspector::draw::Replacement;
 use qtable_engine::edit::{LaneContent, LaneKey, PointReplacement};
-use qtable_engine::model::{EventRef, OscArgument, Project};
+use qtable_engine::model::{OscArgument, Project};
 use std::ops::Range;
 
 /// A finished stroke, at the clip and revision it was started against.
@@ -15,7 +15,7 @@ pub(crate) enum Draw {
     Hits {
         key: ClipKey,
         revision: u64,
-        lane: EventRef,
+        lane: HitRef,
         span: Range<BeatTime>,
         positions: Vec<BeatTime>,
     },
@@ -39,6 +39,7 @@ fn replace(app: &mut App, key: ClipKey, range: Range<BeatTime>, lane: (LaneKey, 
                 range,
                 lanes: vec![lane],
                 point_policy: PointReplacement::KeepEdges,
+                carried: Vec::new(),
             },
         }),
     );
@@ -47,10 +48,10 @@ fn replace(app: &mut App, key: ClipKey, range: Range<BeatTime>, lane: (LaneKey, 
 pub(super) fn commit(app: &mut App, draw: Draw) {
     match draw {
         Draw::Points { lane, replacement } => {
-            let known = app
-                .project()
-                .track(lane.key.track)
-                .is_some_and(|t| t.argument_spec(&lane.target).is_some());
+            let known = app.project().track(lane.key.track).is_some_and(|t| {
+                t.argument_spec(&app.project().definitions, &lane.target)
+                    .is_some()
+            });
             if current(app, lane.key, lane.revision) && known {
                 replace(
                     app,
@@ -86,17 +87,13 @@ pub(super) fn commit(app: &mut App, draw: Draw) {
                     position,
                     arguments: new_arguments(app.project(), key.track, &known, &lane, position),
                     definition: lane.clone(),
+                    variables: Default::default(),
                 };
                 known.push(event.clone());
                 hits.push(event);
             }
             hits.sort_by_key(|e| e.position);
-            replace(
-                app,
-                key,
-                span,
-                (LaneKey::Events(lane), LaneContent::Hits(hits)),
-            );
+            replace(app, key, span, (lane_key(lane), LaneContent::Hits(hits)));
         }
         Draw::Erase(target) if hits::valid_target(app, target) => {
             let Some(clip) = clip_owned(app, target.key) else {
@@ -105,7 +102,8 @@ pub(super) fn commit(app: &mut App, draw: Draw) {
             let Some(gone) = clip.events.get(target.index) else {
                 return;
             };
-            let (lane, at) = (gone.definition.clone(), gone.position);
+            let lane = gone.definition.clone();
+            let at = gone.position;
             let rest: Vec<Event> = clip
                 .events
                 .iter()
@@ -118,22 +116,34 @@ pub(super) fn commit(app: &mut App, draw: Draw) {
                 app,
                 target.key,
                 at..BeatTime(at.ticks() + 1),
-                (LaneKey::Events(lane), LaneContent::Hits(rest)),
+                (lane_key(lane), LaneContent::Hits(rest)),
             );
         }
         _ => {}
     }
 }
 
+/// The lane a hit edit addresses: a Target's event, or a message lane by its key.
+pub(super) fn lane_key(lane: HitRef) -> LaneKey {
+    match lane {
+        HitRef::Event(event) => LaneKey::Events(event),
+        HitRef::Message(key) => LaneKey::Message(key),
+    }
+}
+
 /// The arguments of a new hit at `position`: those of the lane's nearest earlier hit, as Live
-/// reuses the last velocity, or else its event's field defaults.
+/// reuses the last velocity, or else its event's field defaults. A message hit holds none: its
+/// lane holds the message.
 pub(super) fn new_arguments(
     project: &Project,
     track: TrackId,
     events: &[Event],
-    lane: &EventRef,
+    lane: &HitRef,
     position: BeatTime,
 ) -> Vec<OscArgument> {
+    let HitRef::Event(event) = lane else {
+        return Vec::new();
+    };
     events
         .iter()
         .filter(|e| e.definition == *lane && e.position <= position)
@@ -142,7 +152,7 @@ pub(super) fn new_arguments(
             || {
                 project
                     .track(track)
-                    .and_then(|t| t.event_def(lane))
+                    .and_then(|t| t.event_def(&project.definitions, event))
                     .map(|(_, d)| d.fields.iter().map(|field| field.default.clone()).collect())
                     .unwrap_or_default()
             },

@@ -145,6 +145,54 @@ impl Values {
             .sample(values[..len].iter().copied(), moved[..len].iter().copied())
     }
 
+    /// Each argument of `parameter` as it stands at the musical instant `musical`, in control
+    /// units: where a state indexes the parameter there, `values` holds what sets each argument
+    /// (the override, else the envelope, else the held value, else the stored base then) plus
+    /// any offset, in the order of the positions returned. Where none does, the project whose
+    /// stored values were in force then. A following hit reads its Target's path variables
+    /// through this when it is sent, so a hand move made after its beat doesn't reach it.
+    pub(super) fn in_force<'a>(
+        &'a self,
+        parameter: &ParameterRef,
+        musical: Instant,
+        values: &mut [f64; FieldDef::MAX_ARGUMENTS],
+    ) -> InForce<'a> {
+        if let Some(setters) = self.envelopes.setters(parameter, musical, values) {
+            if let Some(offsets) = &self.offsets {
+                for (i, position) in setters.positions.iter().enumerate() {
+                    if offsets.fields().contains(&position.key) {
+                        values[i] += offsets.at(&position.key, musical);
+                    }
+                }
+            }
+            return InForce::Indexed(setters.positions);
+        }
+        match self.envelopes.stored_project(parameter, musical) {
+            Some(project) => InForce::Stored(project),
+            None => InForce::Unknown,
+        }
+    }
+
+    /// Whether Device On of `device` on `track` stands on for a send at the output time `at`
+    /// through an output `delay_ms` late: sampled at the send's beat (`at` less the delay), as a
+    /// parameter's value is, so a track delay shifts the switch with what it gates. What sets it
+    /// there (the override, the envelope or the held value) where automation indexes it, else the
+    /// switch stored then; an instant before the clock's start reads the latest. Only a device
+    /// known to be off closes the gate: one nothing knows (gone since planning, or a slot no
+    /// project names) leaves the send to the rules that already decide it. Allocates nothing.
+    pub fn device_on(
+        &self,
+        track: crate::model::TrackId,
+        device: crate::model::DeviceId,
+        at: Instant,
+        delay_ms: f64,
+    ) -> bool {
+        let musical = delay::shift(at, -delay_ms).unwrap_or(at);
+        self.envelopes
+            .device_on(track, device, musical)
+            .unwrap_or(true)
+    }
+
     /// The next output time at or after `from` that `target` needs a frame for, through an output
     /// `delay_ms` late: an envelope's next changing segment or boundary, or a moving offset.
     pub fn next_frame(
@@ -251,3 +299,13 @@ impl Values {
 pub(super) mod ramp;
 #[cfg(test)]
 mod tests;
+
+/// What `Values::in_force` found for a parameter at one musical instant.
+pub(super) enum InForce<'a> {
+    /// A state indexes it: the values were filled in, one per position.
+    Indexed(&'a [super::automation::Position]),
+    /// Nothing indexes it: its stored values in this project stand.
+    Stored(&'a Arc<Project>),
+    /// Indexed, but a value there failed its spec: the latest stored values stand.
+    Unknown,
+}

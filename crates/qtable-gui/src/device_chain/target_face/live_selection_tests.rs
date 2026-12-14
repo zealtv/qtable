@@ -13,6 +13,8 @@ const SIZE: Size = Size::new(1000.0, 900.0);
 
 #[path = "number_drag_tests.rs"]
 mod number_drag;
+#[path = "reorder_drag_tests.rs"]
+mod reorder_drag;
 
 struct Interaction {
     clock: crate::gesture_clock::test::Clock,
@@ -314,7 +316,7 @@ fn fixture(kind: Control, parameter: bool, expanded: bool) -> (App, DeviceId, Fa
         definition(
             &mut app,
             id,
-            TargetEdit::AddField {
+            DefinitionEdit::AddField {
                 entry: entry.clone(),
                 value_type: FieldType::Float,
             },
@@ -327,12 +329,12 @@ fn fixture(kind: Control, parameter: bool, expanded: bool) -> (App, DeviceId, Fa
         _ => FieldType::Float,
     };
     for edit in [
-        TargetEdit::SetFieldType {
+        DefinitionEdit::SetFieldType {
             entry: entry.clone(),
             field: field.field.clone(),
             value_type,
         },
-        TargetEdit::SetFieldControl {
+        DefinitionEdit::SetFieldControl {
             entry,
             field: field.field.clone(),
             control: kind,
@@ -397,15 +399,13 @@ fn slider_and_dial_continue_across_selection_and_every_view_rebuild() {
                 for blur in [false, true] {
                     let (mut app, id, field) = fixture(kind, true, expanded);
                     // Edit without selecting the control's entry in the editor.
-                    run(
+                    run_definition(
                         &mut app,
-                        edit(
-                            id,
-                            TargetEdit::SetParameterSendMode {
-                                key: field.entry.clone(),
-                                mode,
-                            },
-                        ),
+                        id,
+                        DefinitionEdit::SetParameterSendMode {
+                            key: field.entry.clone(),
+                            mode,
+                        },
                     );
                     let receiver = receiver(&mut app);
                     let control = control(id, true);
@@ -530,15 +530,13 @@ fn double_click_reset_survives_selection_rebuilds_on_active_and_inactive_faces()
                     },
                     field: field.field.clone(),
                 };
-                run(
+                run_definition(
                     &mut app,
-                    edit(
-                        id,
-                        TargetEdit::SetParameterSendMode {
-                            key: field.entry.clone(),
-                            mode: SendMode::OnRelease,
-                        },
-                    ),
+                    id,
+                    DefinitionEdit::SetParameterSendMode {
+                        key: field.entry.clone(),
+                        mode: SendMode::OnRelease,
+                    },
                 );
                 run(
                     &mut app,
@@ -635,13 +633,14 @@ fn number_and_text_keep_native_input_focus_and_typing_across_entry_selection() {
             assert!(app.device_chain.face.exact.is_none());
             let (_, target) = target(&app, id).unwrap();
             if kind == Control::Text {
+                let event = &target.events()[0];
                 assert_eq!(
-                    target.events[0].fields[0].current_argument(),
+                    target.current_argument(&event.key, &event.fields[0]),
                     OscArgument::String(text.into())
                 );
                 no_send(&receiver);
             } else {
-                assert_eq!(target.parameters[0].fields[0].value, Some(0.25));
+                assert_eq!(held(&app, id, 0, 0), Some(0.25));
                 one_send(&receiver);
             }
         }
@@ -675,10 +674,7 @@ fn toggle_and_enum_operate_on_the_first_interaction_while_selecting() {
                 interaction.release(&mut app, id, option);
             }
             one_send(&receiver);
-            assert_eq!(
-                target(&app, id).unwrap().1.parameters[0].fields[0].value,
-                Some(1.0)
-            );
+            assert_eq!(held(&app, id, 0, 0), Some(1.0));
             assert!(app.control_focus.has(control));
         }
     }
@@ -690,7 +686,7 @@ fn target_entry_arrows_preserve_an_on_release_hold() {
     definition(
         &mut app,
         id,
-        TargetEdit::SetParameterSendMode {
+        DefinitionEdit::SetParameterSendMode {
             key: field.entry.clone(),
             mode: SendMode::OnRelease,
         },
@@ -714,7 +710,7 @@ fn target_entry_arrows_preserve_an_on_release_hold() {
         assert_ne!(selected(&app, id), before);
         assert_eq!(super::collapsed::held(&app, &field), Some(0.3));
         assert_eq!(
-            target(&app, id).unwrap().1.parameters[0].fields[0].value,
+            held(&app, id, 0, 0),
             Some(0.0),
             "the drag waits for its release"
         );
@@ -722,10 +718,7 @@ fn target_entry_arrows_preserve_an_on_release_hold() {
     }
     act(&mut app, Action::Value(field.clone(), 0.3, true));
     assert!(app.parameter_gesture.is_empty());
-    assert_eq!(
-        target(&app, id).unwrap().1.parameters[0].fields[0].value,
-        Some(0.3)
-    );
+    assert_eq!(held(&app, id, 0, 0), Some(0.3));
     one_send(&receiver);
 }
 
@@ -742,7 +735,7 @@ fn event_controls_only_edit_current_values_and_the_first_bang_selects_and_fires_
         for expanded in [true, false] {
             let (mut app, id, field) = fixture(kind, false, expanded);
             let receiver = receiver(&mut app);
-            let default = target(&app, id).unwrap().1.events[0].fields[0]
+            let default = target(&app, id).unwrap().1.events()[0].fields[0]
                 .default
                 .clone();
             let control = control(id, false);
@@ -820,12 +813,14 @@ fn event_controls_only_edit_current_values_and_the_first_bang_selects_and_fires_
                 interaction.release(&mut app, id, point);
                 assert!(app.control_focus.has(control));
                 assert_eq!(
-                    target(&app, id).unwrap().1.events[0].fields[0].default,
+                    target(&app, id).unwrap().1.events()[0].fields[0].default,
                     default
                 );
                 no_send(&receiver);
             }
-            let stored = &target(&app, id).unwrap().1.events[0].fields[0];
+            let (_, view) = target(&app, id).unwrap();
+            let event = &view.events()[0];
+            let stored = view.current_argument(&event.key, &event.fields[0]);
             let expected = match kind {
                 Control::Text => OscArgument::String("cue".into()),
                 Control::Enum => OscArgument::String("Two".into()),
@@ -834,13 +829,9 @@ fn event_controls_only_edit_current_values_and_the_first_bang_selects_and_fires_
                 Control::Slider => OscArgument::Float(0.0),
                 Control::NumberBox => OscArgument::Float(0.25),
             };
-            assert_eq!(
-                stored.current_argument(),
-                expected,
-                "{kind:?}, expanded={expanded}"
-            );
+            assert_eq!(stored, expected, "{kind:?}, expanded={expanded}");
             if expanded {
-                let other = target(&app, id).unwrap().1.parameters[0].key.clone();
+                let other = target(&app, id).unwrap().1.parameters()[0].key.clone();
                 act(&mut app, Action::Select(id, other));
             }
             let bang = ControlId::field_action(
@@ -895,7 +886,7 @@ fn expanded_sliders_and_dials_keep_exact_typing_ready_after_escape_until_editor_
             &(field.clone(), "0".into())
         );
         assert!(app.control_focus.has(control));
-        let stored = target(&app, id).unwrap().1.parameters[0].fields[0].current_argument();
+        let stored = held_argument(&app, id, 0, 0);
         interaction.step(
             &mut app,
             id,
@@ -909,10 +900,7 @@ fn expanded_sliders_and_dials_keep_exact_typing_ready_after_escape_until_editor_
         let _ = crate::update::update(&mut app, Message::CancelField);
         assert!(app.device_chain.face.exact.is_none());
         assert!(app.control_focus.has(control));
-        assert_eq!(
-            target(&app, id).unwrap().1.parameters[0].fields[0].current_argument(),
-            stored
-        );
+        assert_eq!(held_argument(&app, id, 0, 0), stored);
         let task = crate::update::update(
             &mut app,
             Message::KeyPressed {
@@ -1104,15 +1092,13 @@ fn composed_face_focus_draws_brackets_for_slider_and_dial_and_one_box_for_number
 fn expanded_slider_first_drag_inside_scrolled_chain_keeps_its_value() {
     for mode in [SendMode::Continuous, SendMode::OnRelease] {
         let (mut app, id, field) = fixture(Control::Slider, true, true);
-        run(
+        run_definition(
             &mut app,
-            edit(
-                id,
-                TargetEdit::SetParameterSendMode {
-                    key: field.entry.clone(),
-                    mode,
-                },
-            ),
+            id,
+            DefinitionEdit::SetParameterSendMode {
+                key: field.entry.clone(),
+                mode,
+            },
         );
         act(&mut app, Action::Value(field.clone(), 0.4, true));
         act(&mut app, Action::Add(id, false));
@@ -1123,10 +1109,7 @@ fn expanded_slider_first_drag_inside_scrolled_chain_keeps_its_value() {
         interaction.scroll_x = 600.0;
         interaction.press(&mut app, id, start);
         selection(&app, id, &field, true);
-        assert_eq!(
-            target(&app, id).unwrap().1.parameters[0].fields[0].value,
-            Some(0.4)
-        );
+        assert_eq!(held(&app, id, 0, 0), Some(0.4));
         no_send(&receiver);
         let moved = Point::new(start.x + bounds.width * 0.1, start.y);
         interaction.step(
@@ -1136,24 +1119,15 @@ fn expanded_slider_first_drag_inside_scrolled_chain_keeps_its_value() {
             moved,
         );
         if mode == SendMode::OnRelease {
-            assert_eq!(
-                target(&app, id).unwrap().1.parameters[0].fields[0].value,
-                Some(0.4)
-            );
+            assert_eq!(held(&app, id, 0, 0), Some(0.4));
             assert_eq!(super::super::collapsed::held(&app, &field), Some(0.5));
             no_send(&receiver);
         } else {
-            assert_eq!(
-                target(&app, id).unwrap().1.parameters[0].fields[0].value,
-                Some(0.5)
-            );
+            assert_eq!(held(&app, id, 0, 0), Some(0.5));
             one_send(&receiver);
         }
         interaction.release(&mut app, id, moved);
-        assert_eq!(
-            target(&app, id).unwrap().1.parameters[0].fields[0].value,
-            Some(0.5)
-        );
+        assert_eq!(held(&app, id, 0, 0), Some(0.5));
         if mode == SendMode::OnRelease {
             one_send(&receiver);
         } else {
@@ -1234,7 +1208,7 @@ fn slider_click_then_type_commits_with_enter_click_outside_or_window_blur() {
                         if expanded {
                             assert_eq!(
                                 selected(&app, id),
-                                Some(target(&app, id).unwrap().1.parameters[1].key.clone())
+                                Some(target(&app, id).unwrap().1.parameters()[1].key.clone())
                             );
                         }
                     }
@@ -1267,12 +1241,17 @@ fn slider_click_then_type_commits_with_enter_click_outside_or_window_blur() {
                 }
                 assert!(app.device_chain.face.exact.is_none());
                 let (_, target) = target(&app, id).unwrap();
-                let field = if parameter {
-                    &target.parameters[0].fields[0]
+                let (entry, field) = if parameter {
+                    let entry = &target.parameters()[0];
+                    (&entry.key, &entry.fields[0])
                 } else {
-                    &target.events[0].fields[0]
+                    let entry = &target.events()[0];
+                    (&entry.key, &entry.fields[0])
                 };
-                assert_eq!(field.current_argument(), OscArgument::Float(0.25));
+                assert_eq!(
+                    target.current_argument(entry, field),
+                    OscArgument::Float(0.25)
+                );
                 if parameter {
                     one_send(&receiver);
                 } else {
@@ -1298,10 +1277,7 @@ fn slider_double_click_sends_only_the_default_once() {
         no_send(&receiver);
         interaction.press(&mut app, id, point);
         interaction.release(&mut app, id, point);
-        assert_eq!(
-            target(&app, id).unwrap().1.parameters[0].fields[0].value,
-            Some(0.0)
-        );
+        assert_eq!(held(&app, id, 0, 0), Some(0.0));
         one_send(&receiver);
     }
 }
@@ -1321,10 +1297,7 @@ fn exact_blur_reply_ignores_stale_drafts_projects_and_focus() {
             Action::ExactFocusChecked(field.clone(), text.into(), generation, focused),
         );
         assert!(app.device_chain.face.exact.is_some());
-        assert_eq!(
-            target(&app, id).unwrap().1.parameters[0].fields[0].value,
-            Some(0.0)
-        );
+        assert_eq!(held(&app, id, 0, 0), Some(0.0));
     }
     act(&mut app, Action::Exact(field.clone(), "2".into()));
     act(
@@ -1333,10 +1306,7 @@ fn exact_blur_reply_ignores_stale_drafts_projects_and_focus() {
     );
     assert!(app.device_chain.face.error);
     assert_eq!(app.device_chain.face.exact.as_ref().unwrap().1, "2");
-    assert_eq!(
-        target(&app, id).unwrap().1.parameters[0].fields[0].value,
-        Some(0.0)
-    );
+    assert_eq!(held(&app, id, 0, 0), Some(0.0));
 }
 
 #[test]
@@ -1375,7 +1345,7 @@ fn numeric_face_arrows_capture_navigation_and_send_according_to_the_gesture_mode
             definition(
                 &mut app,
                 id,
-                TargetEdit::SetParameterSendMode {
+                DefinitionEdit::SetParameterSendMode {
                     key: field.entry.clone(),
                     mode,
                 },
@@ -1460,7 +1430,7 @@ fn integer_number_keeps_nudging_between_zero_and_one_without_reselection() {
         definition(
             &mut app,
             id,
-            TargetEdit::SetFieldType {
+            DefinitionEdit::SetFieldType {
                 entry: field.entry.clone(),
                 field: field.field.clone(),
                 value_type: FieldType::Int,
@@ -1483,10 +1453,7 @@ fn integer_number_keeps_nudging_between_zero_and_one_without_reselection() {
                 point,
             );
             assert!(interaction.captured);
-            assert_eq!(
-                target(&app, id).unwrap().1.parameters[0].fields[0].value,
-                Some(expected)
-            );
+            assert_eq!(held(&app, id, 0, 0), Some(expected));
             assert!(app.device_chain.face.exact.is_none());
         }
     }
@@ -1499,7 +1466,7 @@ fn integer_dial_click_and_shift_drag_use_consistent_pointer_coordinates() {
         definition(
             &mut app,
             id,
-            TargetEdit::SetFieldType {
+            DefinitionEdit::SetFieldType {
                 entry: field.entry.clone(),
                 field: field.field.clone(),
                 value_type: FieldType::Int,
@@ -1508,7 +1475,7 @@ fn integer_dial_click_and_shift_drag_use_consistent_pointer_coordinates() {
         definition(
             &mut app,
             id,
-            TargetEdit::SetFieldRange {
+            DefinitionEdit::SetFieldRange {
                 entry: field.entry.clone(),
                 field: field.field.clone(),
                 range: Some([0.0, 127.0]),
@@ -1527,10 +1494,7 @@ fn integer_dial_click_and_shift_drag_use_consistent_pointer_coordinates() {
         };
         interaction.step(&mut app, id, moved(point), point);
         interaction.release(&mut app, id, point);
-        assert_eq!(
-            target(&app, id).unwrap().1.parameters[0].fields[0].value,
-            Some(0.0)
-        );
+        assert_eq!(held(&app, id, 0, 0), Some(0.0));
         // Begin the next drag directly, without making it a double-click reset.
         interaction.step(
             &mut app,
@@ -1541,10 +1505,7 @@ fn integer_dial_click_and_shift_drag_use_consistent_pointer_coordinates() {
         let next = Point::new(point.x + 10.0, point.y - 10.0);
         interaction.step(&mut app, id, moved(next), next);
         interaction.release(&mut app, id, next);
-        assert_eq!(
-            target(&app, id).unwrap().1.parameters[0].fields[0].value,
-            Some(if fine { 3.0 } else { 13.0 })
-        );
+        assert_eq!(held(&app, id, 0, 0), Some(if fine { 3.0 } else { 13.0 }));
     }
 }
 
@@ -1555,10 +1516,7 @@ fn selected_toggle_enter_uses_the_same_action_as_click() {
     let mut interaction = Interaction::new();
     interaction.press(&mut app, id, point);
     interaction.release(&mut app, id, point);
-    assert_eq!(
-        target(&app, id).unwrap().1.parameters[0].fields[0].value,
-        Some(1.0)
-    );
+    assert_eq!(held(&app, id, 0, 0), Some(1.0));
     for expected in [0.0, 1.0] {
         interaction.step(
             &mut app,
@@ -1571,22 +1529,19 @@ fn selected_toggle_enter_uses_the_same_action_as_click() {
             point,
         );
         assert!(interaction.captured);
-        assert_eq!(
-            target(&app, id).unwrap().1.parameters[0].fields[0].value,
-            Some(expected)
-        );
+        assert_eq!(held(&app, id, 0, 0), Some(expected));
     }
 }
 
 /// The first event of the Target device `id`, by its stable keys.
 fn first_event(app: &App, id: DeviceId) -> crate::info::EntryRef {
-    let (track, device) = app.project().device(id).unwrap();
-    let target = device.target().unwrap();
-    crate::info::EntryRef::target(false, track.id, id, &target.events[0].key)
+    let (track, _) = app.project().device(id).unwrap();
+    let (_, target) = target(app, id).unwrap();
+    crate::info::EntryRef::target(false, track.id, id, &target.events()[0].key)
 }
 
 /// The key of that event's first argument.
 fn first_event_field(app: &App, id: DeviceId) -> qtable_engine::model::FieldKey {
-    let target = app.project().device(id).unwrap().1.target().unwrap();
-    target.events[0].fields[0].key.clone()
+    let (_, target) = target(app, id).unwrap();
+    target.events()[0].fields[0].key.clone()
 }

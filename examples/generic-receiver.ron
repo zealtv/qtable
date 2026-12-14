@@ -2,7 +2,7 @@
 // Each track has a Receiver device that names the events it sends and the arguments they carry.
 #![enable(implicit_some)]
 (
-    version: 16,
+    version: 24,
     project: (
         tempo: (120.0),
         time_signature: (
@@ -84,38 +84,15 @@
                         id: (1),
                         name: "Receiver",
                         kind: Target((
-                            events: [
-                                (
-                                    key: ("pulse"),
-                                    name: "Pulse",
-                                    path: Relative("/pulse"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            name: "Value",
-                                            value_type: Int,
-                                            control: NumberBox,
-                                            default: Int(1),
-                                            value: 1.0,
-                                        ),
-                                    ],
-                                ),
-                                (
-                                    key: ("level"),
-                                    name: "Level",
-                                    path: Absolute("/master/level"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            name: "Value",
-                                            value_type: Float,
-                                            control: NumberBox,
-                                            default: Float(0.75),
-                                            value: 0.75,
-                                        ),
-                                    ],
-                                ),
-                            ],
+                            definition: (1),
+                            values: {
+                                ("level"): {
+                                    ("f1"): 0.75,
+                                },
+                                ("pulse"): {
+                                    ("f1"): 1.0,
+                                },
+                            },
                         )),
                     ),
                 ],
@@ -216,23 +193,12 @@
                         id: (2),
                         name: "Receiver",
                         kind: Target((
-                            events: [
-                                (
-                                    key: ("cue"),
-                                    name: "Cue",
-                                    path: Relative("/cue"),
-                                    fields: [
-                                        (
-                                            key: ("f1"),
-                                            name: "Look",
-                                            value_type: String,
-                                            control: Text,
-                                            default: String("warm"),
-                                            text: "warm",
-                                        ),
-                                    ],
-                                ),
-                            ],
+                            definition: (2),
+                            values: {
+                                ("cue"): {
+                                    ("f1"): "warm",
+                                },
+                            },
                         )),
                     ),
                 ],
@@ -344,5 +310,61 @@
             ),
             slots: [],
         ),
+        definitions: [
+            (
+                id: (1),
+                name: "Receiver",
+                events: [
+                    (
+                        key: ("pulse"),
+                        name: "Pulse",
+                        path: Relative("/pulse"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                name: "Value",
+                                value_type: Int,
+                                control: NumberBox,
+                                default: Int(1),
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("level"),
+                        name: "Level",
+                        path: Absolute("/master/level"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                name: "Value",
+                                value_type: Float,
+                                control: NumberBox,
+                                default: Float(0.75),
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+            (
+                id: (2),
+                name: "Receiver",
+                events: [
+                    (
+                        key: ("cue"),
+                        name: "Cue",
+                        path: Relative("/cue"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                name: "Look",
+                                value_type: String,
+                                control: Text,
+                                default: String("warm"),
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+        ],
     ),
 )

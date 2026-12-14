@@ -1,0 +1,175 @@
+{
+  "context": {
+    "http_host": "receiver.local",
+    "http_port": 9000
+  },
+  "expected": {
+    "target": {
+      "path": "",
+      "description": "",
+      "parameters": [],
+      "events": [
+        {
+          "key": "bare",
+          "name": "bare",
+          "description": "",
+          "path": "/bare",
+          "address_kind": "Absolute",
+          "source_type": "",
+          "origin": {
+            "full_path": "/bare",
+            "form": ""
+          },
+          "category_source": "Import",
+          "fields": [],
+          "trigger_encoding": "Bare"
+        },
+        {
+          "key": "impulse",
+          "name": "impulse",
+          "description": "",
+          "path": "/impulse",
+          "address_kind": "Absolute",
+          "source_type": "I",
+          "origin": {
+            "full_path": "/impulse",
+            "form": "I"
+          },
+          "category_source": "Import",
+          "fields": [],
+          "trigger_encoding": "Impulse"
+        },
+        {
+          "key": "nil",
+          "name": "nil",
+          "description": "",
+          "path": "/nil",
+          "address_kind": "Absolute",
+          "source_type": "N",
+          "origin": {
+            "full_path": "/nil",
+            "form": "N"
+          },
+          "category_source": "Import",
+          "fields": [],
+          "trigger_encoding": "Nil"
+        },
+        {
+          "key": "hit",
+          "name": "hit",
+          "description": "Strike with strength, voice and text",
+          "path": "/hit",
+          "address_kind": "Absolute",
+          "source_type": "fis",
+          "origin": {
+            "full_path": "/hit",
+            "form": "fis"
+          },
+          "category_source": "Import",
+          "fields": [
+            {
+              "key": "arg_1",
+              "name": "",
+              "description": "",
+              "value_type": "Float",
+              "control": "Slider",
+              "range": [
+                0,
+                1
+              ],
+              "options": [],
+              "default": {
+                "type": "Float",
+                "value": 0.0
+              },
+              "value": 0.0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "synthesized"
+              }
+            },
+            {
+              "key": "arg_2",
+              "name": "",
+              "description": "",
+              "value_type": "Int",
+              "control": "Enum",
+              "range": [
+                2,
+                5
+              ],
+              "options": [
+                {
+                  "label": "2",
+                  "value": {
+                    "type": "Int",
+                    "value": 2
+                  }
+                },
+                {
+                  "label": "5",
+                  "value": {
+                    "type": "Int",
+                    "value": 5
+                  }
+                }
+              ],
+              "default": {
+                "type": "Int",
+                "value": 2
+              },
+              "value": 0,
+              "text": null,
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "synthesized"
+              }
+            },
+            {
+              "key": "arg_3",
+              "name": "",
+              "description": "",
+              "value_type": "String",
+              "control": "Text",
+              "range": null,
+              "options": [],
+              "default": {
+                "type": "String",
+                "value": ""
+              },
+              "value": null,
+              "text": "",
+              "threshold": 0,
+              "source": {
+                "unit": null,
+                "extended_type": null,
+                "clipmode": null,
+                "synthetic_bounds": [],
+                "seed_source": "synthesized"
+              }
+            }
+          ],
+          "trigger_encoding": "Bare"
+        }
+      ]
+    },
+    "skipped": [],
+    "notices": [],
+    "output": {
+      "name": "receiver.local:9000",
+      "host": "receiver.local",
+      "port": 9000,
+      "mode": "Unicast",
+      "path": ""
+    }
+  }
+}

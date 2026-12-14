@@ -37,6 +37,8 @@ pub(crate) enum MenuTarget {
     Header(TrackId),
     Lane(crate::inspector::event_editor::lanes::Target),
     Device(qtable_engine::model::DeviceId),
+    /// A Target's Use Definition… list.
+    UseDefinition(qtable_engine::model::DeviceId),
     Scene(SceneId),
     /// Empty space in a region (the outputs area): what that region inserts.
     Region(Region),
@@ -62,6 +64,12 @@ pub(crate) enum Entry {
         checked: bool,
         /// An icon between the check column and the label.
         glyph: Option<crate::control::Glyph>,
+    },
+    /// A row whose label is data (a definition's name): a command with an owned label.
+    Choice {
+        label: String,
+        message: Message,
+        info: Id,
     },
     /// A label row that names the rows beneath it: no press, no hover, never reached by keys.
     Heading(&'static str),
@@ -357,7 +365,9 @@ fn height(entries: &[Entry]) -> f32 {
         entries
             .iter()
             .map(|entry| match entry {
-                Entry::Command { .. } | Entry::Heading(_) => menu::content_height(1, 0),
+                Entry::Command { .. } | Entry::Choice { .. } | Entry::Heading(_) => {
+                    menu::content_height(1, 0)
+                }
                 Entry::Separator => menu::content_height(0, 1),
                 Entry::Palette { .. } => palette_h(),
             })
@@ -374,7 +384,7 @@ fn show_envelope_entry(
     field: Option<qtable_engine::model::FieldRef>,
 ) -> Option<Entry> {
     use crate::inspector::lane_view::{Unavailable, envelope_slot};
-    let track = crate::parameter_gesture::subject_track(subject);
+    let track = crate::parameter_gesture::subject_track(subject)?;
     if !app
         .project()
         .track_capabilities(track)
@@ -419,7 +429,10 @@ pub(crate) fn current_entries(app: &App, target: MenuTarget) -> Vec<Entry> {
             entries.extend(show_envelope_entry(app, &subject, field));
             entries
         }
-        MenuTarget::Device(_) => crate::device_chain::menu_entries(app),
+        MenuTarget::Device(id) => crate::device_chain::menu_entries(app, id),
+        MenuTarget::UseDefinition(id) => {
+            crate::device_chain::target_face::shared::choice_entries(app, id)
+        }
         MenuTarget::Lane(target) => lane_entries(app, target),
         MenuTarget::Content(target) => content::content_entries(app, &target),
         MenuTarget::Slot => {
@@ -460,7 +473,8 @@ pub(crate) fn rows(app: &App, open: &OpenMenu) -> crate::menu_keys::Rows {
                 message,
                 enabled: true,
                 ..
-            } => Some(message),
+            }
+            | Entry::Choice { message, .. } => Some(message),
             _ => None,
         })
         .collect();
@@ -483,7 +497,7 @@ pub(crate) fn view<'a>(app: &App, open: OpenMenu) -> Element<'a, Message> {
         let mut reachable = 0;
         let views = entries.iter().map(|entry| {
             let highlighted = match entry {
-                Entry::Command { enabled: true, .. } => {
+                Entry::Command { enabled: true, .. } | Entry::Choice { .. } => {
                     reachable += 1;
                     highlight == Some(reachable - 1)
                 }
@@ -523,6 +537,17 @@ fn entry_view<'a>(
                 .lead(glyph.map_or(menu::Lead::None, menu::Lead::Glyph))
                 .highlighted(highlighted)
                 .on_press_maybe(enabled.then(|| message.clone())),
+            |row, info| row.info(info, Message::Info),
+        ),
+        Entry::Choice {
+            label,
+            message,
+            info,
+        } => menu::item(
+            theme,
+            Item::new(label.clone(), *info)
+                .highlighted(highlighted)
+                .on_press_maybe(Some(message.clone())),
             |row, info| row.info(info, Message::Info),
         ),
         Entry::Heading(label) => menu::heading(theme, *label),
@@ -697,10 +722,10 @@ fn lane_entries(app: &App, target: crate::inspector::event_editor::lanes::Target
     }
     // An event row's header: the Target device that defines it.
     if let Some(definition) = crate::inspector::event_editor::lanes::event_definition(app, target) {
-        let defined = app
-            .project()
-            .track(target.key.track)
-            .is_some_and(|t| t.event_def(&definition).is_some());
+        let defined = app.project().track(target.key.track).is_some_and(|t| {
+            t.event_def(&app.project().definitions, &definition)
+                .is_some()
+        });
         entries.extend(go_to_device_entry(
             target.key.track,
             Some(definition),
@@ -739,7 +764,7 @@ pub(super) fn go_to_parameter_entry(
     let defined = app
         .project()
         .track(track)
-        .and_then(|t| t.host(argument.device))
+        .and_then(|t| t.host(&app.project().definitions, argument.device))
         .is_some_and(|host| host.parameter(&argument.parameter).is_some());
     command(
         "Go to Device",

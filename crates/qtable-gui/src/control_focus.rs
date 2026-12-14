@@ -29,6 +29,8 @@ pub(crate) enum View {
     Mappings,
     /// The Settings pane.
     Settings,
+    /// The Browser (the Receivers section's address field).
+    Browser,
 }
 
 /// Whose control it is, after the Live Object Model's Song, Track, Scene and ClipSlot.

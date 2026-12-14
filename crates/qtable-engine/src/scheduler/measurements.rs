@@ -93,6 +93,11 @@ impl Diagnostics {
     }
 
     #[cfg(feature = "dev-hooks")]
+    pub(super) fn measures_commands(&self) -> bool {
+        self.phase_marks || self.grid_lead.is_some()
+    }
+
+    #[cfg(feature = "dev-hooks")]
     pub(super) fn command_applied(&self, tx: &mut EventSink, arrived: Instant, applied: Instant) {
         // Plain packet diagnostics keep their existing event stream.
         if self.phase_marks || self.grid_lead.is_some() {

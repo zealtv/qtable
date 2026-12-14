@@ -20,7 +20,13 @@ fn large_project() -> Project {
                 .map(|i| {
                     let path = OscAddress::Relative(format!("/event/{i}"));
                     let arguments = vec![OscArgument::Int(i as i32)];
-                    track.hit(BeatTime(i * 100), path, arguments, || DeviceId(t))
+                    track.hit(
+                        &mut base.definitions,
+                        BeatTime(i * 100),
+                        path,
+                        arguments,
+                        || DeviceId(t),
+                    )
                 })
                 .collect();
             let target = track.devices[0].target_mut().unwrap();
@@ -40,12 +46,16 @@ fn large_project() -> Project {
     let mut group = Track::new_group(TrackId(100), "group", 16).with_path("/group");
     group.route = Route::single(TrackId(201));
     base.tracks.insert(0, group);
+    // The template's own Target went with its track.
+    base.remove_unused_definitions();
     base.outputs[0].path = Path::new("/out").unwrap();
     base.scenes = (1..=16)
         .map(|i| Scene {
             id: SceneId(i),
             name: "scene".into(),
             follow_actions: SceneFollowActions::default(),
+            tempo: None,
+            time_signature: None,
         })
         .collect();
     base
@@ -239,6 +249,7 @@ fn fanout_project(outputs: u64) -> Project {
     project
         .tracks
         .retain(|t| t.is_group() || t.id == TrackId(1));
+    project.remove_unused_definitions();
     project.outputs = (1..=outputs)
         .map(|i| {
             let (host, port) = {
@@ -333,6 +344,7 @@ fn dense_envelope_frame_wake_plan_cost() {
                     track
                 })
                 .collect();
+            project.remove_unused_definitions();
             let mut planner = Planner::new(project, Duration::ZERO).unwrap();
             for id in 1..=256 {
                 planner.launch_at(TrackId(id), 0, BeatTime::ZERO).unwrap();
@@ -405,7 +417,7 @@ unsafe impl std::alloc::GlobalAlloc for CountingAllocator {
         unsafe { std::alloc::System.dealloc(ptr, layout) }
     }
 }
-pub(super) fn allocations(f: impl FnOnce()) -> usize {
+pub(crate) fn allocations(f: impl FnOnce()) -> usize {
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {

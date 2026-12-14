@@ -1,6 +1,6 @@
 //! Inspector-facing musical time helpers; the shared control owns time syntax.
 pub(crate) use crate::control::time_field::{
-    format_duration, format_position, parse_duration, parse_position,
+    format_duration, format_position, format_remaining, parse_duration, parse_position,
 };
 use qtable_engine::model::FollowMultiplier;
 

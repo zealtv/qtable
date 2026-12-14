@@ -10,7 +10,7 @@ struct Outcome {
 
 impl Slot {
     fn frame(&mut self, at: Instant, period: Duration, runs: &[Run]) -> Outcome {
-        let outcome = self.prepare(at, period, runs, false);
+        let outcome = self.prepare(at, period, runs, false, &Values::default());
         let send = outcome.pick.map(|pick| match pick.value.0[0] {
             SendValue::Float(value) => value,
             _ => panic!("expected float"),
@@ -111,21 +111,25 @@ fn compaction_keeps_the_newest_eligible_typed_value_and_the_delay_window() {
     }
     // Edit 70 is eligible at 100 ms; edits 71 through 100 are still delayed.
     assert_eq!(slot.history.len(), 31);
-    let outcome = slot.prepare(ms(start, 100), FRAME, &[], false);
+    let outcome = slot.prepare(ms(start, 100), FRAME, &[], false, &Values::default());
     assert_eq!(
         outcome.pick.unwrap().value,
         SendValues::from(SendValue::Int(16_777_287))
     );
     assert_eq!(outcome.merged, 69);
     slot.sent(SendValue::Int(16_777_287));
-    let outcome = slot.prepare(ms(start, 130), FRAME, &[], false);
+    let outcome = slot.prepare(ms(start, 130), FRAME, &[], false, &Values::default());
     assert_eq!(
         outcome.pick.unwrap().value,
         SendValues::from(SendValue::Int(16_777_317))
     );
     assert_eq!(outcome.merged, 29);
     slot.sent(SendValue::Int(16_777_317));
-    assert_eq!(slot.prepare(ms(start, 150), FRAME, &[], false).merged, 0);
+    assert_eq!(
+        slot.prepare(ms(start, 150), FRAME, &[], false, &Values::default())
+            .merged,
+        0
+    );
 }
 
 #[test]
@@ -140,7 +144,7 @@ fn compaction_preserves_an_unsent_starts_force_and_off_grid_send() {
     assert_eq!(slot.history.len(), 1);
     assert!(slot.starts_by(ms(start, 27)));
     assert_eq!(wants(&slot, &[]), [Want::At(ms(start, 27))]);
-    let outcome = slot.prepare(ms(start, 27), FRAME, &[], false);
+    let outcome = slot.prepare(ms(start, 27), FRAME, &[], false, &Values::default());
     assert!(outcome.pick.unwrap().forced);
     assert_eq!(outcome.merged, 2);
     slot.sent(0.5);
@@ -356,18 +360,35 @@ fn typed_values_keep_their_wire_type_and_threshold_in_delayed_history() {
         now,
     );
     slot.start(now);
-    let pick = slot.prepare(ms(now, 100), FRAME, &[], false).pick.unwrap();
+    let pick = slot
+        .prepare(ms(now, 100), FRAME, &[], false, &Values::default())
+        .pick
+        .unwrap();
     assert_eq!(pick.value, SendValues::from(SendValue::Int(16_777_217)));
     slot.sent(pick.value);
     slot.edit(SendValue::Int(16_777_218), ms(now, 110));
-    assert!(slot.prepare(ms(now, 210), FRAME, &[], false).pick.is_none());
-    let pick = slot.prepare(ms(now, 230), FRAME, &[], false).pick.unwrap();
+    assert!(
+        slot.prepare(ms(now, 210), FRAME, &[], false, &Values::default())
+            .pick
+            .is_none()
+    );
+    let pick = slot
+        .prepare(ms(now, 230), FRAME, &[], false, &Values::default())
+        .pick
+        .unwrap();
     assert_eq!(pick.value, SendValues::from(SendValue::Int(16_777_218)));
     slot.sent(pick.value);
     slot.edit(SendValue::Float(16_777_218.0), ms(now, 240));
-    assert!(slot.prepare(ms(now, 339), FRAME, &[], false).pick.is_none());
+    assert!(
+        slot.prepare(ms(now, 339), FRAME, &[], false, &Values::default())
+            .pick
+            .is_none()
+    );
     // A wire type change is a change even when its numeric distance is zero.
-    let pick = slot.prepare(ms(now, 340), FRAME, &[], false).pick.unwrap();
+    let pick = slot
+        .prepare(ms(now, 340), FRAME, &[], false, &Values::default())
+        .pick
+        .unwrap();
     assert_eq!(pick.value, SendValues::from(SendValue::Float(16_777_218.0)));
 }
 
@@ -393,13 +414,23 @@ fn thresholds_compare_each_changed_field_in_sent_units() {
     let small = values(&[SendValue::Float(0.0), SendValue::Float(10.2)]);
     slot.edit(small.clone(), ms(now, 1));
     // An unchanged zero-Threshold field must not defeat another field's hold.
-    assert!(slot.prepare(ms(now, 20), FRAME, &[], false).pick.is_none());
-    let pick = slot.prepare(ms(now, 40), FRAME, &[], false).pick.unwrap();
+    assert!(
+        slot.prepare(ms(now, 20), FRAME, &[], false, &Values::default())
+            .pick
+            .is_none()
+    );
+    let pick = slot
+        .prepare(ms(now, 40), FRAME, &[], false, &Values::default())
+        .pick
+        .unwrap();
     assert!(pick.value.same(&small));
     slot.sent(pick.value);
     let changed = values(&[SendValue::Float(0.2), SendValue::Float(10.3)]);
     slot.edit(changed.clone(), ms(now, 41));
-    let pick = slot.prepare(ms(now, 60), FRAME, &[], false).pick.unwrap();
+    let pick = slot
+        .prepare(ms(now, 60), FRAME, &[], false, &Values::default())
+        .pick
+        .unwrap();
     assert!(pick.value.same(&changed));
 }
 
@@ -436,7 +467,10 @@ fn a_thousand_one_field_edits_share_storage_through_prepare_and_sent() {
             value.0.shared(),
             slot.history[0].value.0.shared()
         ));
-        let pick = slot.prepare(at, FRAME, &[], false).pick.unwrap();
+        let pick = slot
+            .prepare(at, FRAME, &[], false, &Values::default())
+            .pick
+            .unwrap();
         assert!(Arc::ptr_eq(value.0.shared(), pick.value.0.shared()));
         assert_eq!(Arc::strong_count(value.0.shared()), 3);
         slot.sent(pick.value);
@@ -460,4 +494,300 @@ fn transport_start_keeps_the_automation_sample_it_resends() {
     assert!(slot.value().same(&SendValues::from(0.5)));
     slot.edit(0.25, ms(start, 1));
     assert!(!slot.sampled(start));
+}
+
+/// The variable path `/{box}/gain`, `box` = `0..3`, its control stored at `stored`.
+fn boxes(stored: u32) -> Option<Arc<VariableAddress>> {
+    use crate::model::{PathValue, VariableValues};
+    variable_path(VariableValues::range(0, 3), PathValue::Int(stored))
+}
+
+/// `/{box}/gain`, `box` = `values`, its control stored at `stored`.
+fn variable_path(
+    values: crate::model::VariableValues,
+    stored: crate::model::PathValue,
+) -> Option<Arc<VariableAddress>> {
+    use crate::model::{
+        DeviceId, DeviceRef, ParameterKey, ParameterRef, PathVariable, TARGET_PATH, TrackId,
+        VariableKey,
+    };
+    let mut variable = PathVariable::new(VariableKey("box".into()), "box", values);
+    variable.set_current(stored);
+    let parameter = ParameterRef {
+        track: TrackId(1),
+        device: DeviceRef::Chain(DeviceId(1)),
+        key: ParameterKey(TARGET_PATH.into()),
+    };
+    let variables: Arc<[PathVariable]> = vec![variable].into();
+    Some(Arc::new(
+        VariableAddress::new("/{box}/gain", parameter, &variables).unwrap(),
+    ))
+}
+
+/// What an unbudgeted frame at `at` sends, with the address it goes to, as the stage sends it.
+fn send_to(slot: &mut Slot, at: Instant) -> Option<(String, f32)> {
+    let values = Values::default();
+    let pick = slot.prepare(at, FRAME, &[], false, &values).pick?;
+    let SendValue::Float(value) = pick.value.0[0] else {
+        panic!("expected float");
+    };
+    slot.route(at, &values);
+    slot.sent_at(pick.value, at);
+    Some((slot.address_now().to_owned(), value))
+}
+
+fn to(address: &str, value: f32) -> Option<(String, f32)> {
+    Some((address.to_owned(), value))
+}
+
+#[test]
+fn a_value_counts_as_sent_only_to_the_address_it_went_to() {
+    let start = Instant::now();
+    let mut slot = Slot::new("/{box}/gain".into(), 0.5, continuous(), start);
+    slot.set_variables(boxes(0));
+    assert_eq!(send_to(&mut slot, ms(start, 0)), to("/0/gain", 0.5));
+    // The control moves: nothing is owed, and no frame sends.
+    slot.set_variables(boxes(1));
+    assert!(wants(&slot, &[]).is_empty());
+    assert_eq!(send_to(&mut slot, ms(start, 20)), None);
+    // 0.5 comes back between two frames: sent to /0 only, so it goes to /1.
+    slot.edit(0.6, ms(start, 21));
+    slot.edit(0.5, ms(start, 22));
+    assert_eq!(send_to(&mut slot, ms(start, 40)), to("/1/gain", 0.5));
+    // Again at the same address: already sent there.
+    slot.edit(0.6, ms(start, 41));
+    slot.edit(0.5, ms(start, 42));
+    assert_eq!(send_to(&mut slot, ms(start, 60)), None);
+}
+
+#[test]
+fn the_threshold_holds_a_value_back_only_against_the_same_address() {
+    let start = Instant::now();
+    let mut slot = Slot::new(
+        "/{box}/gain".into(),
+        0.5,
+        settings(SendMode::Continuous, 0.1, 0.0),
+        start,
+    );
+    slot.set_variables(boxes(0));
+    assert_eq!(send_to(&mut slot, ms(start, 0)), to("/0/gain", 0.5));
+    // Inside the Threshold of what /0 holds, but /2 holds nothing from this slot: it goes now.
+    slot.set_variables(boxes(2));
+    slot.edit(0.55, ms(start, 1));
+    assert_eq!(send_to(&mut slot, ms(start, 20)), to("/2/gain", 0.55));
+    // At the same address a small change waits a frame to settle, as anywhere.
+    slot.edit(0.58, ms(start, 21));
+    assert_eq!(send_to(&mut slot, ms(start, 40)), None);
+    assert_eq!(send_to(&mut slot, ms(start, 60)), to("/2/gain", 0.58));
+}
+
+#[test]
+fn a_jump_repeats_a_same_instant_send_only_to_another_address() {
+    let start = Instant::now();
+    let values = Values::default();
+    let mut slot = Slot::new("/{box}/gain".into(), 0.5, continuous(), start);
+    slot.set_variables(boxes(0));
+    let at = ms(start, 10);
+    slot.jump(SendValues::from(0.5), at, &values);
+    assert_eq!(send_to(&mut slot, at), to("/0/gain", 0.5));
+    // The same value at the same instant and address shares that send.
+    slot.jump(SendValues::from(0.5), at, &values);
+    assert_eq!(send_to(&mut slot, at), None);
+    // At another address it goes.
+    slot.set_variables(boxes(3));
+    slot.jump(SendValues::from(0.5), at, &values);
+    assert_eq!(send_to(&mut slot, at), to("/3/gain", 0.5));
+}
+
+#[test]
+fn a_new_set_of_values_leaves_the_last_address_unknown() {
+    use crate::model::{PathValue, VariableValues};
+    let names = |list: &[&str], stored: &str| {
+        variable_path(
+            VariableValues::names(list.iter().copied()),
+            PathValue::String(stored.into()),
+        )
+    };
+    let start = Instant::now();
+    let mut slot = Slot::new("/{box}/gain".into(), 0.5, continuous(), start);
+    slot.set_variables(names(&["a", "b"], "a"));
+    assert_eq!(send_to(&mut slot, ms(start, 0)), to("/a/gain", 0.5));
+    // The list becomes `c, a` with `c` chosen: the same first step, another address. 0.5 comes
+    // back between two frames and goes, to /c.
+    slot.set_variables(names(&["c", "a"], "c"));
+    assert_eq!(send_to(&mut slot, ms(start, 20)), None);
+    slot.edit(0.6, ms(start, 21));
+    slot.edit(0.5, ms(start, 22));
+    assert_eq!(send_to(&mut slot, ms(start, 40)), to("/c/gain", 0.5));
+}
+
+/// A real value seam for a slot under `/{box}/gain`: the planner's fixture set, whose Target
+/// (device 1 on track 1) gets the path `/{box}` and two variables, `box` (placed) and `row`
+/// (declared, not placed), both `0..3`, synced at `start`. Returns the project, the seam and the
+/// slot's variable path.
+struct Seam {
+    project: crate::model::Project,
+    values: Values,
+    variables: Arc<VariableAddress>,
+}
+
+impl Seam {
+    fn new(start: Instant) -> Self {
+        use crate::model::{DeviceId, Path, PathVariable, TrackId, VariableKey, VariableValues};
+        let mut project = crate::scheduler::tests::project(0.0, false);
+        let (instance, _) = project.tracks[0]
+            .first_target_mut_or_insert(&mut project.definitions, || DeviceId(1))
+            .into_split();
+        instance.path = Path::checked_by_caller("/{box}".into());
+        instance.variables = ["box", "row"]
+            .map(|name| {
+                PathVariable::new(VariableKey(name.into()), name, VariableValues::range(0, 3))
+            })
+            .to_vec();
+        let variables: Arc<[crate::model::PathVariable]> = instance.variables.clone().into();
+        let parameter = crate::scheduler::following::variables_parameter(TrackId(1), DeviceId(1));
+        let variables =
+            Arc::new(VariableAddress::new("/{box}/gain", parameter, &variables).unwrap());
+        let planner = crate::scheduler::Planner::new(project.clone(), Duration::ZERO).unwrap();
+        let mut values = Values::default();
+        values.sync(&planner, &crate::clock::InternalClock::default(), start);
+        Self {
+            project,
+            values,
+            variables,
+        }
+    }
+
+    /// The variable `name` moved by hand to `value` at `at`, as a value-only edit lands: a new
+    /// project in force from `at`, with no controls rebuilt.
+    fn hand_move(&mut self, name: &str, value: u32, at: Instant) {
+        use crate::model::{DeviceId, FieldKey, FieldRef, PathValue, TrackId};
+        let (instance, _) = self.project.tracks[0]
+            .first_target_mut_or_insert(&mut self.project.definitions, || DeviceId(1))
+            .into_split();
+        let variable = instance
+            .variables
+            .iter_mut()
+            .find(|v| v.name == name)
+            .unwrap();
+        variable.set_current(PathValue::Int(value));
+        let field = FieldRef {
+            parameter: crate::scheduler::following::variables_parameter(TrackId(1), DeviceId(1)),
+            field: FieldKey(name.into()),
+        };
+        self.values
+            .update_parameters(&Arc::new(self.project.clone()), at, &[field]);
+    }
+
+    /// What a frame at `at` sends for `slot`, as the stage sends it.
+    fn send(&self, slot: &mut Slot, at: Instant, runs: &[Run]) -> Option<(String, f32)> {
+        let pick = slot.prepare(at, FRAME, runs, false, &self.values).pick?;
+        let SendValue::Float(value) = pick.value.0[0] else {
+            panic!("expected float");
+        };
+        slot.route(at, &self.values);
+        slot.sent_at(pick.value, at);
+        Some((slot.address_now().to_owned(), value))
+    }
+}
+
+#[test]
+fn a_slot_reads_a_hand_moved_variable_from_the_values_in_force() {
+    let start = Instant::now();
+    let mut seam = Seam::new(start);
+    let mut slot = Slot::new(
+        "/{box}/gain".into(),
+        0.5,
+        settings(SendMode::Continuous, 0.1, 0.0),
+        start,
+    );
+    slot.set_variables(Some(Arc::clone(&seam.variables)));
+    assert_eq!(seam.send(&mut slot, ms(start, 10), &[]), to("/0/gain", 0.5));
+    // row isn't placed: moving it leaves the address, so the Threshold holds a small change
+    // for a frame, as at any unchanged address.
+    seam.hand_move("row", 3, ms(start, 15));
+    slot.edit(0.55, ms(start, 16));
+    assert_eq!(seam.send(&mut slot, ms(start, 20), &[]), None);
+    assert_eq!(
+        seam.send(&mut slot, ms(start, 40), &[]),
+        to("/0/gain", 0.55)
+    );
+    // box moved by hand: no controls rebuilt, the slot reads it from the project in force. 0.55
+    // comes back between two frames and goes to /2, where it was never sent.
+    seam.hand_move("box", 2, ms(start, 45));
+    slot.edit(0.6, ms(start, 46));
+    slot.edit(0.55, ms(start, 47));
+    assert_eq!(
+        seam.send(&mut slot, ms(start, 60), &[]),
+        to("/2/gain", 0.55)
+    );
+}
+
+#[test]
+fn a_sync_resolves_the_address_again_at_the_same_instant() {
+    // An Every Frame slot sends at an instant; then a value edit lands in force from that same
+    // instant and the stages forget their samples (as every sync and value update does). The
+    // grid frame at that instant sends again, to the new box, not deduplicated against the old.
+    let start = Instant::now();
+    let mut seam = Seam::new(start);
+    let runs = [Run { start, stop: None }];
+    let mut slot = Slot::new(
+        "/{box}/gain".into(),
+        0.5,
+        settings(SendMode::EveryFrame, 0.0, 0.0),
+        start,
+    );
+    slot.set_variables(Some(Arc::clone(&seam.variables)));
+    let at = ms(start, 20);
+    assert_eq!(seam.send(&mut slot, at, &runs), to("/0/gain", 0.5));
+    seam.hand_move("box", 2, at);
+    slot.forget_sample();
+    assert_eq!(seam.send(&mut slot, at, &runs), to("/2/gain", 0.5));
+}
+
+#[test]
+fn a_small_change_at_a_new_address_asks_for_its_frame_at_once() {
+    // Planning can't know a variable slot's address, so it foresees no Threshold hold: a change
+    // inside the Threshold of the old address asks for the frame at its own instant.
+    let start = Instant::now();
+    let mut slot = Slot::new(
+        "/{box}/gain".into(),
+        0.5,
+        settings(SendMode::Continuous, 0.1, 0.0),
+        start,
+    );
+    slot.set_variables(boxes(0));
+    assert_eq!(send_to(&mut slot, ms(start, 0)), to("/0/gain", 0.5));
+    slot.set_variables(boxes(1));
+    slot.edit(0.55, ms(start, 5));
+    assert_eq!(
+        wants(&slot, &[]),
+        [Want::Frame {
+            from: ms(start, 5),
+            until: None
+        }]
+    );
+    assert_eq!(send_to(&mut slot, ms(start, 5)), to("/1/gain", 0.55));
+}
+
+#[test]
+fn a_project_s_stored_values_are_read_once_per_project() {
+    use crate::scheduler::variable_address::StoredMemo;
+    let start = Instant::now();
+    let mut seam = Seam::new(start);
+    seam.hand_move("box", 2, ms(start, 10));
+    let mut memo = StoredMemo::default();
+    let at = ms(start, 20);
+    let steps = seam.variables.steps(&seam.values, at, &mut memo);
+    assert_eq!(steps[0], 2);
+    // While the same project is in force the memo answers; a new project is read afresh.
+    let mut remembered = steps;
+    remembered[0] = 3;
+    memo.remember_for_test(remembered);
+    assert_eq!(seam.variables.steps(&seam.values, at, &mut memo)[0], 3);
+    seam.hand_move("box", 1, ms(start, 30));
+    assert_eq!(
+        seam.variables.steps(&seam.values, ms(start, 40), &mut memo)[0],
+        1
+    );
 }

@@ -27,16 +27,32 @@ pub(crate) enum ClipField {
     PointValue,
     PointCurve,
     LaneMarker(crate::inspector::lane_view::region::Field),
+    /// A path variable's field in the hit row's Path group: by the first selected hit it edits
+    /// and the field's place in the group.
+    HitPath {
+        event: usize,
+        place: usize,
+    },
+    /// The Message field: a new message, or the selected message lane retyped. The draft
+    /// belongs to the lane it was typed for and is dropped when another is selected.
+    Message,
 }
 
 /// A field of the selected entry of a Target device, or of the Target itself (`Path`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum TargetField {
     Path,
+    /// The name of the definition the Target uses.
+    DefinitionName,
     Name,
     EntryPath,
     Definition(usize, DefinitionField),
     Face(bool, usize, usize),
+    /// A path variable's control in the face's PATH section, by the variable's place.
+    Variable(usize),
+    /// The selected path variable's Name and Values in the entry editor.
+    VariableName,
+    VariableValues,
 }
 
 /// A text field of a Particles device's face or editor: a parameter typed as a number, or one of
@@ -72,6 +88,8 @@ pub(crate) enum DefinitionField {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum SceneField {
     Name,
+    Tempo,
+    Signature,
     FollowTime,
     ChanceA,
     ChanceB,
@@ -104,6 +122,8 @@ pub(crate) enum OutputField {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum DraftKey {
     Tempo,
+    SignatureNumerator,
+    SignatureDenominator,
     Clip {
         track: TrackId,
         slot: usize,

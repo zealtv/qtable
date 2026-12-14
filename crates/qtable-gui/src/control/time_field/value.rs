@@ -63,6 +63,14 @@ pub(crate) fn format_duration(time: BeatTime, signature: TimeSignature) -> Strin
     )
 }
 
+/// Time left, as a duration rounded up to a whole sixteenth: it reads the whole time at the
+/// start, "0. 0. 1" through the last sixteenth, and never a fraction.
+pub(crate) fn format_remaining(time: BeatTime, signature: TimeSignature) -> String {
+    let unit = TICKS_PER_BEAT / 4;
+    let ticks = time.ticks().div_ceil(unit).saturating_mul(unit);
+    format_duration(BeatTime(ticks), signature)
+}
+
 pub(crate) fn parse_duration(input: &str, signature: TimeSignature) -> Result<BeatTime, String> {
     let parts: Vec<_> = input.split('.').collect();
     let error = "Enter bars.beats.sixteenths, e.g. 1. 0. 0";
@@ -175,6 +183,32 @@ mod tests {
             format_duration(BeatTime(4320), TimeSignature::default()),
             "1. 0. 2"
         );
+    }
+
+    #[test]
+    fn remaining_time_rounds_up_to_a_whole_sixteenth() {
+        let four_four = TimeSignature::default();
+        for (ticks, text) in [
+            (7680, "2. 0. 0"),
+            (7679, "2. 0. 0"),
+            (7441, "2. 0. 0"),
+            (7440, "1. 3. 3"),
+            (241, "0. 0. 2"),
+            (240, "0. 0. 1"),
+            (1, "0. 0. 1"),
+            (0, "0. 0. 0"),
+        ] {
+            assert_eq!(
+                format_remaining(BeatTime(ticks), four_four),
+                text,
+                "{ticks}"
+            );
+        }
+        // The project's signature: two bars of 3/4, and a sixteenth short of one bar of 7/8.
+        let three_four = TimeSignature::new(3, 4).unwrap();
+        assert_eq!(format_remaining(BeatTime(5759), three_four), "2. 0. 0");
+        let seven_eight = TimeSignature::new(7, 8).unwrap();
+        assert_eq!(format_remaining(BeatTime(3001), seven_eight), "0. 6. 1");
     }
 
     #[test]

@@ -1,0 +1,43 @@
+{
+  "tree": {
+    "TYPE": "i[ff]i",
+    "VALUE": [
+      100,
+      [
+        1.0,
+        1.0
+      ],
+      100
+    ],
+    "RANGE": [
+      {
+        "MIN": 0,
+        "MAX": 100
+      },
+      [
+        {
+          "MIN": 0.0,
+          "MAX": 1.0
+        },
+        {
+          "MIN": 0.0,
+          "MAX": 1.0
+        }
+      ],
+      {
+        "MIN": 0,
+        "MAX": 100
+      }
+    ],
+    "UNIT": [
+      "distance.mm",
+      [
+        "distance.miles",
+        "distance.miles"
+      ],
+      "distance.mm"
+    ],
+    "FULL_PATH": "/array"
+  },
+  "host_info": {}
+}
