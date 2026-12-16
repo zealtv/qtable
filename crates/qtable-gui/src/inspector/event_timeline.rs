@@ -5,7 +5,7 @@ use super::event_editor::{content, lanes, menu};
 use super::{
     Message,
     event_editor::{Action, ClipKey, Draw, HitTarget, PointTarget},
-    event_timeline_math::{Geometry as Layout, Grid, LABEL_WIDTH, MARKER_HALF, RULER_HEIGHT},
+    event_timeline_math::{Geometry as Layout, Grid, MARKER_HALF, RULER_HEIGHT},
     lane_model::{EnvelopeRow, LaneModel, RowKind},
     point_gesture::Gesture,
 };
@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 
 mod headers;
 mod interaction;
+mod label_edge;
 mod markers;
 mod points;
 pub(super) mod ruler;
@@ -41,6 +42,9 @@ pub(super) struct Context {
     pub(super) pins: std::rc::Rc<[Option<String>]>,
     /// The selected message lane: by its header, or by its one selected hit.
     pub(super) message: Option<qtable_engine::model::MessageKey>,
+    /// The lane-name column's width, a drag's preview or the set's (`label_width::current`);
+    /// `None` is the default. Each canvas holds it to the range its own width allows.
+    pub(super) label_width: Option<f32>,
 }
 
 /// The labels the clip's pinned hits carry on their lanes.
@@ -224,6 +228,10 @@ pub(super) struct State {
     hover: Option<String>,
     pointer: Option<Point>,
     curves: RefCell<CurveCache>,
+    /// A drag of the lane-name column's edge.
+    resize: Option<label_edge::Resize>,
+    /// The last press on that edge, for its double-click.
+    last_edge: Option<Instant>,
 }
 /// A Draw Mode stroke in progress on the row it began in.
 struct Paint {
@@ -324,8 +332,8 @@ impl Timeline {
         }
     }
 
-    /// `info_at`, and on a lane's header, hit or point, what that lane sends as the subject: a
-    /// message lane as itself, a Target event or envelope lane as the message line reads it.
+    /// `info_at`, and on a lane's header, hit or point, what that lane sends as the subject, as
+    /// the message line reads it.
     fn info_about(&self, at: Point, size: Size) -> (Id, Option<crate::info::Subject>) {
         use crate::info::Subject;
         let layout = self.layout(Rectangle::new(Point::ORIGIN, size));
@@ -341,21 +349,15 @@ impl Timeline {
         let about =
             |row: usize, items: Vec<usize>, ids: [Id; 3]| -> Option<(Id, Option<Subject>)> {
                 let [message, event, envelope] = ids;
-                match &self.model.rows.get(row)?.kind {
+                let id = match &self.model.rows.get(row)?.kind {
                     RowKind::Event {
-                        reference: HitRef::Message(key),
+                        reference: HitRef::Message(_),
                         ..
-                    } => Some((
-                        message,
-                        Some(Subject::Message {
-                            track,
-                            slot,
-                            key: key.clone(),
-                        }),
-                    )),
-                    RowKind::Event { .. } => Some((event, line(row, items))),
-                    RowKind::Envelope(_) => Some((envelope, line(row, items))),
-                }
+                    } => message,
+                    RowKind::Event { .. } => event,
+                    RowKind::Envelope(_) => envelope,
+                };
+                Some((id, line(row, items)))
             };
         let found = if let Some(row) = layout.header_at(at, &self.model) {
             about(
@@ -395,6 +397,7 @@ impl Timeline {
             crate::inspector::clip_markers::extent(&self.clip, self.signature),
             bounds.width,
             self.context.window,
+            crate::inspector::label_width::shown(self.context.label_width, bounds.width),
         )
     }
 }
@@ -416,11 +419,10 @@ impl Timeline {
         };
         for (row, lane) in self.model.rows.iter().enumerate() {
             let y = RULER_HEIGHT + lane.top;
-            let chosen = self.chosen(row);
             frame.fill_rectangle(
-                Point::new(LABEL_WIDTH, y),
+                Point::new(layout.label, y),
                 Size::new(layout.span(), lane.height),
-                if chosen {
+                if self.chosen(row) {
                     SELECTED_ROW
                 } else if row % 2 == 0 {
                     crate::control::LIVE_DARK.surface_background
@@ -428,11 +430,22 @@ impl Timeline {
                     detail::DETAIL_BACKGROUND
                 },
             );
+        }
+        // Live's subdivision bands across the alternate lanes, under the rules and headers.
+        ruler::bands(
+            frame,
+            &self.axis(layout, colour),
+            RULER_HEIGHT,
+            self.model.height(),
+        );
+        for (row, lane) in self.model.rows.iter().enumerate() {
+            let y = RULER_HEIGHT + lane.top;
+            let chosen = self.chosen(row);
             if chosen {
                 // Like Live's highlighted key: a lighter header with the clip colour at its edge.
                 frame.fill_rectangle(
                     Point::new(0.0, y),
-                    Size::new(LABEL_WIDTH, lane.height),
+                    Size::new(layout.label, lane.height),
                     style::HIGHLIGHT,
                 );
                 frame.fill_rectangle(Point::new(0.0, y), Size::new(3.0, lane.height), colour);
@@ -443,7 +456,7 @@ impl Timeline {
                 Point::new(bounds.width, y + lane.height),
                 style::CONTROL,
             );
-            headers::header(frame, self, row, chosen);
+            headers::header(frame, self, row, chosen, layout.label);
         }
     }
 
@@ -839,7 +852,8 @@ impl canvas::Program<Message> for Timeline {
         // Capture an in-flight drag by driving the real canvas interaction path.
         let scripted = if crate::capture::lane_drag() {
             let mut scripted = State::default();
-            let origin = Point::new(bounds.x + LABEL_WIDTH / 2.0, bounds.y + RULER_HEIGHT + 12.0);
+            let label = self.layout(bounds).label;
+            let origin = Point::new(bounds.x + label / 2.0, bounds.y + RULER_HEIGHT + 12.0);
             self.interact(
                 &mut scripted,
                 &canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
@@ -938,8 +952,21 @@ impl canvas::Program<Message> for Timeline {
         let in_zone = cursor
             .position_in(bounds)
             .is_some_and(|p| ruler::zoom_zone(&self.axis(&self.layout(bounds), style::TEXT), p));
+        let on_edge = || {
+            cursor
+                .position_in(bounds)
+                .is_some_and(|p| self.on_label_edge(p, &self.layout(bounds)))
+        };
         if let Some(drag) = &state.marker {
             drag.part().interaction()
+        } else if state.resize.is_some()
+            || (!state.zoom.dragging()
+                && state.header_drag.is_none()
+                && self.drag(state).is_none()
+                && self.previewing(state).is_none()
+                && on_edge())
+        {
+            mouse::Interaction::ResizingHorizontally
         } else if let Some(part) = part {
             part.interaction()
         } else if in_zone || state.zoom.dragging() {
@@ -964,5 +991,7 @@ impl canvas::Program<Message> for Timeline {
     }
 }
 
+#[cfg(test)]
+mod label_edge_tests;
 #[cfg(test)]
 mod tests;

@@ -383,3 +383,54 @@ fn tab_outside_the_strip_still_moves_through_the_windows_fields() {
     let now = focused(&mut strip, &app).unwrap();
     assert!(now.contains("SignatureNumerator"), "{now}");
 }
+
+/// Which of Clip View and Device View show.
+fn views(app: &App) -> (bool, bool) {
+    use crate::detail_switch::{View, shows};
+    (shows(app, View::Clip), shows(app, View::Devices))
+}
+
+#[test]
+fn command_option_3_and_4_toggle_clip_view_and_device_view_through_the_window_keys() {
+    let mut app = arguments_app();
+    // Room for both views above the grid's minimum.
+    let _ = crate::update::update(&mut app, Root::WindowResized(SIZE));
+    let mut strip = Strip::default();
+    assert_eq!(views(&app), (true, false));
+    let chord = Modifiers::COMMAND | Modifiers::ALT;
+    for (digit, after) in [
+        ("4", (true, true)),
+        ("3", (false, true)),
+        ("3", (true, true)),
+        ("4", (true, false)),
+        ("3", (false, false)),
+    ] {
+        strip.event(
+            &mut app,
+            key(Key::Character(digit.into()), None, chord),
+            Point::ORIGIN,
+        );
+        assert_eq!(views(&app), after, "after Command-Option-{digit}");
+    }
+}
+
+#[test]
+fn shift_tab_with_no_field_focused_switches_between_clip_view_and_device_view() {
+    let mut app = arguments_app();
+    let mut strip = Strip::default();
+    assert_eq!(focused(&mut strip, &app), None);
+    strip.tab(&mut app, true);
+    assert_eq!(views(&app), (false, true));
+    strip.tab(&mut app, true);
+    assert_eq!(views(&app), (true, false));
+}
+
+#[test]
+fn shift_tab_in_a_field_steps_back_and_leaves_the_views_alone() {
+    let mut app = arguments_app();
+    let mut strip = Strip::default();
+    enter(&mut strip, &mut app, "arg 1", "");
+    strip.tab(&mut app, true);
+    assert_eq!(focused(&mut strip, &app).as_deref(), Some("arg 0"));
+    assert_eq!(views(&app), (true, false));
+}

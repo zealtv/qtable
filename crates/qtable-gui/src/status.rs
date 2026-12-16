@@ -6,6 +6,7 @@ use iced::{Alignment, Element, Length};
 use qtable_engine::status::EngineStatus;
 
 use crate::Message;
+use crate::control::drop_whole;
 
 const MESSAGE_LIFETIME: Duration = Duration::from_secs(8);
 
@@ -214,6 +215,10 @@ fn mixer_icon<'a>(
         .into()
 }
 
+/// The least the status message and the space beside it keep before the track's name gives
+/// them room.
+const LEAST_MESSAGE: f32 = 96.0;
+
 pub(crate) fn view<'a>(
     status: &'a StatusLine,
     chrome: crate::chrome::State,
@@ -236,32 +241,42 @@ pub(crate) fn view<'a>(
     .align_y(Alignment::Center)
     .clip(true);
     let label = crate::control::tooltip(label, message.to_owned(), tooltip::Position::Top);
-    let mut strip = row![
-        crate::chrome::toggle(
+    // The message and an equal space beside it share what the rest leave, as before. When that
+    // runs short of `LEAST_MESSAGE`, the track's name leaves whole (decided 2026-12-16); the
+    // toggles, the selectors and the mixer icon never leave.
+    let mut strip = drop_whole::bar(6.0)
+        .push(crate::chrome::toggle(
             "ⓘ",
             "Info View (?)",
             crate::chrome::Region::Info,
-            chrome.info_open
-        ),
-        label,
-        Space::new().width(Length::FillPortion(1))
-    ]
-    .spacing(6)
-    .align_y(Alignment::Center);
+            chrome.info_open,
+        ))
+        .fill(
+            LEAST_MESSAGE,
+            row![label, Space::new().width(Length::FillPortion(1))]
+                .spacing(6)
+                .align_y(Alignment::Center),
+        );
     if status.message().is_some() {
         strip = strip.push(crate::info::help(
             crate::style::flat("×").on_press(Message::DismissStatus),
             crate::info::Id::DismissStatus,
         ));
     }
-    strip = strip.push(crate::detail_switch::view(switch, theme));
-    strip = strip.push(crate::chrome::toggle(
-        if chrome.detail_open { "▼" } else { "▲" },
-        "Detail View (⌘⌥L)",
-        crate::chrome::Region::Detail,
-        chrome.detail_open,
-    ));
-    strip = strip.push(mixer_icon(controls, chrome));
+    // Live's two triangle toggles and their selectors stand in for a single Detail View toggle;
+    // ⌘⌥L still hides or shows the views together. Each toggle joins its selector.
+    let switch = crate::detail_switch::parts(switch, theme, controls);
+    let strip = strip
+        .push(switch.clip_toggle)
+        .push(switch.clip)
+        .gap(0.0)
+        .push(switch.devices_toggle)
+        .gap(crate::style::detail::VIEW_PAIR_GAP)
+        .leaving(1, switch.name)
+        .gap(0.0)
+        .push(switch.devices)
+        .gap(0.0)
+        .push(mixer_icon(controls, chrome));
     container(strip)
         .width(Length::Fill)
         .height(Length::Fixed(24.0))

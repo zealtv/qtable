@@ -35,11 +35,14 @@ fn shortcuts_copy_cut_paste_duplicate_and_delete_through_the_update_router() {
     assert!(app.project().tracks[0].slots[0].clip.is_some());
     command(&mut app, "d");
     assert!(app.project().tracks[0].slots[1].clip.is_some());
+    // The copy is selected, so Backspace deletes it and the original stays.
     press(&mut app, Key::Named(Named::Backspace), Modifiers::NONE);
-    assert!(app.project().tracks[0].slots[0].clip.is_none());
+    assert!(app.project().tracks[0].slots[1].clip.is_none());
+    assert!(app.project().tracks[0].slots[0].clip.is_some());
     command(&mut app, "v");
+    assert!(app.project().tracks[0].slots[1].clip.is_some());
     press(&mut app, Key::Named(Named::Delete), Modifiers::NONE);
-    assert!(app.project().tracks[0].slots[0].clip.is_none());
+    assert!(app.project().tracks[0].slots[1].clip.is_none());
     assert_eq!(app.focus, Focus::Grid);
     assert!(app.is_dirty());
 }
@@ -675,7 +678,8 @@ fn zero_takes_every_selected_clip_to_the_opposite_of_the_primary_in_one_edit() {
     );
     let _ = crate::update::update(&mut app, Message::Grid(grid::Action::Select(track, 0)));
     app.selection.clips.members = [0, 1, 2]
-        .map(|slot| grid::Selection { track, slot })
+        .map(|slot| crate::selection::SlotKey::of(app.project(), grid::Selection { track, slot }))
+        .map(Option::unwrap)
         .to_vec();
     app.focus = Focus::Grid;
     let revision = app.project_revision();
@@ -693,7 +697,10 @@ fn the_slot_menu_s_activate_entry_does_what_zero_does_to_the_whole_selection() {
     let _ = crate::update::update(&mut app, Message::Grid(grid::Action::Select(track, 1)));
     let _ = crate::update::update(&mut app, Message::Edit(EditMessage::CreateSelectedClip));
     let _ = crate::update::update(&mut app, Message::Grid(grid::Action::Select(track, 0)));
-    app.selection.clips.members = [0, 1].map(|slot| grid::Selection { track, slot }).to_vec();
+    app.selection.clips.members = [0, 1]
+        .map(|slot| crate::selection::SlotKey::of(app.project(), grid::Selection { track, slot }))
+        .map(Option::unwrap)
+        .to_vec();
     // A menu entry works wherever the menu opened, not only with the grid focused.
     app.focus = Focus::Detail;
     let _ = crate::update::update(&mut app, Message::ReleaseKeys);

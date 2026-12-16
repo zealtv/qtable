@@ -5,8 +5,7 @@ use crate::inspector::point_gesture::move_point;
 use qtable_engine::model::Axis;
 
 pub(crate) fn valid_point_target(app: &App, target: &PointTarget) -> bool {
-    app.chrome.detail_open
-        && app.selection.inspector_tab == crate::inspector_panel::Tab::Clip
+    crate::detail_switch::clip_editor_shown(app)
         && active(app, target.key)
         && target.revision == app.project_revision()
         && points_of(app, target.key, &target.target).is_some()
@@ -142,8 +141,7 @@ fn select_point(app: &mut App, key: ClipKey, target: &ArgumentRef, index: usize)
 /// A first point for an argument that has no lane: the same checks as `valid_point_target`,
 /// but the lane must be absent, and the argument must still resolve on its device.
 pub(crate) fn valid_start(app: &App, target: &PointTarget) -> bool {
-    app.chrome.detail_open
-        && app.selection.inspector_tab == crate::inspector_panel::Tab::Clip
+    crate::detail_switch::clip_editor_shown(app)
         && active(app, target.key)
         && target.revision == app.project_revision()
         && points_of(app, target.key, &target.target).is_none()

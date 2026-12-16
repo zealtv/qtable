@@ -425,6 +425,67 @@ fn undo_keeps_a_fold_and_an_expand_made_after_the_step() {
     );
 }
 
+#[test]
+fn a_width_makes_no_step_marks_the_set_changed_and_survives_undo() {
+    let (mut engine, _receiver) = engine();
+    rename(&mut engine, "Resized");
+    let saved = engine.content_id();
+    let label = engine.undo_label();
+    let main = engine.project().main.id;
+    engine
+        .execute(Command::Edit(ProjectEdit::SetTrackWidths {
+            tracks: vec![TrackId(1), main],
+            width: Some(208),
+        }))
+        .unwrap();
+    assert_eq!(engine.undo_label(), label, "a width makes no step");
+    assert_ne!(engine.content_id(), saved, "the saved file would differ");
+    engine.execute(Command::Undo).unwrap();
+    assert_ne!(
+        clip_name(&engine),
+        "Resized",
+        "the undo took the rename back"
+    );
+    assert_eq!(engine.project().track(TrackId(1)).unwrap().width, Some(208));
+    assert_eq!(engine.project().main.width, Some(208));
+    engine.execute(Command::Redo).unwrap();
+    assert_eq!(engine.project().track(TrackId(1)).unwrap().width, Some(208));
+    assert!(
+        engine
+            .execute(Command::Edit(ProjectEdit::SetTrackWidths {
+                tracks: vec![TrackId(9_999)],
+                width: None,
+            }))
+            .is_err()
+    );
+}
+
+#[test]
+fn the_lane_name_width_makes_no_step_marks_the_set_changed_and_survives_undo() {
+    let (mut engine, _receiver) = engine();
+    rename(&mut engine, "Wider");
+    let saved = engine.content_id();
+    let label = engine.undo_label();
+    engine
+        .execute(Command::Edit(ProjectEdit::SetLaneLabelWidth {
+            width: Some(300),
+        }))
+        .unwrap();
+    assert_eq!(engine.undo_label(), label, "a width makes no step");
+    assert_ne!(engine.content_id(), saved, "the saved file would differ");
+    engine.execute(Command::Undo).unwrap();
+    assert_ne!(clip_name(&engine), "Wider", "the undo took the rename back");
+    assert_eq!(engine.project().lane_label_width, Some(300));
+    engine.execute(Command::Redo).unwrap();
+    assert_eq!(engine.project().lane_label_width, Some(300));
+    engine
+        .execute(Command::Edit(ProjectEdit::SetLaneLabelWidth {
+            width: None,
+        }))
+        .unwrap();
+    assert_eq!(engine.project().lane_label_width, None);
+}
+
 // --- Playing while restoring ---
 
 fn wait_until(what: &str, mut done: impl FnMut() -> bool) {

@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::model::Project;
 
 mod v24;
+mod v25;
 
 /// Format 17 moved Target definitions into the project's registry (`Project.definitions`), and
 /// format 18 added to those definitions descriptions, an event's trigger encoding (Bare, Nil or
@@ -21,14 +22,16 @@ mod v24;
 /// scene's `tempo` and `time_signature`, and format 23 a variable's `values` as one ordered list of
 /// parts, ranges and names mixed (`[Range(0, 49), Name("all")]`), where 21 and 22 had one `Range`
 /// or one `Names`. Format 24 adds clip-owned message lanes and message hits, and shipped in release
-/// 4.1.0. Format 25 opens the release after it, and holds no shape of its own: later changes in the same release add
-/// to it. A release carries a public format forward (decided 2026-12-15), so this build reads
-/// format 24 through the frozen reader in `file/v24.rs`, and its own format. It refuses every
-/// other by its header: formats 17 to 23 never shipped, and the frozen readers for formats 1 to 15
-/// went with format 16 (no migration, decided 2026-12-06: there were no production sets to carry).
-/// A reader for format 19, which format 20 only adds one optional field to, was cut on 2026-12-08:
-/// no release wrote it, and only sets saved by that week's development builds hold it.
-pub const FORMAT_VERSION: u32 = 25;
+/// 4.1.0. Format 25 added the Clip Activator and expressions in messages, and shipped in release
+/// 4.2.0. Format 26 opens the release after it, and holds no shape of its own yet: later changes
+/// in the same release add to it. A release carries a public format forward (decided 2026-12-15),
+/// so this build reads formats 24 and 25 through the frozen readers in `file/v24.rs` and
+/// `file/v25.rs`, and its own format. It refuses every other by its header: formats 17 to 23 never
+/// shipped, and the frozen readers for formats 1 to 15 went with format 16 (no migration, decided
+/// 2026-12-06: there were no production sets to carry). A reader for format 19, which format 20
+/// only adds one optional field to, was cut on 2026-12-08: no release wrote it, and only sets saved
+/// by that week's development builds hold it.
+pub const FORMAT_VERSION: u32 = 26;
 
 #[derive(Debug)]
 pub enum FileError {
@@ -64,7 +67,7 @@ struct ProjectFile {
 /// Bump checklist, in order:
 /// 1. Before reshaping or adding to a stored type, copy its present shape (and the types above it
 ///    that aren't copied yet) into the frozen reader `file/vN.rs` that still reads the format
-///    (today `file/v24.rs`, which states the rule), and extend that reader's upgrade step to the new
+///    (today `file/v24.rs` and `file/v25.rs`, which state the rule), and extend that reader's upgrade step to the new
 ///    model. Only a format that shipped needs a reader; a development-only format may be refused
 ///    instead, as formats 17 and 18 are.
 /// 2. Bump `FORMAT_VERSION` for any new stored field or enum variant, defaulted or not.
@@ -81,6 +84,7 @@ fn read(version: u32, source: &str, options: &ron::Options) -> Result<Project, F
             .map_err(FileError::Ron)?
             .project),
         24 => v24::read(source, options),
+        25 => v25::read(source, options),
         _ => Err(FileError::UnsupportedVersion(version)),
     }
 }
@@ -385,6 +389,40 @@ mod tests {
     }
 
     #[test]
+    fn the_lane_name_width_saves_with_the_set_and_the_default_writes_nothing() {
+        let file = path("lane-name-width");
+        let mut project = sample();
+        save(&file, &project).unwrap();
+        let unset = fs::read_to_string(&file).unwrap();
+        project.lane_label_width = Some(300);
+        save(&file, &project).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        let loaded = load(&file);
+        fs::remove_file(&file).unwrap();
+        assert!(!unset.contains("lane_label_width"), "{unset}");
+        assert_eq!(text.matches("lane_label_width: 300").count(), 1, "{text}");
+        assert_eq!(loaded.unwrap(), project);
+    }
+
+    #[test]
+    fn widths_save_with_the_set_and_a_default_width_writes_nothing() {
+        let file = path("widths");
+        let mut project = sample();
+        project.tracks[0].width = Some(24);
+        project.main.width = Some(936);
+        save(&file, &project).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        let loaded = load(&file);
+        fs::remove_file(&file).unwrap();
+        assert_eq!(text.matches("width:").count(), 2, "{text}");
+        let loaded = loaded.unwrap();
+        assert_eq!(loaded, project);
+        assert_eq!(loaded.tracks[0].width, Some(24));
+        assert_eq!(loaded.main.width, Some(936));
+        assert!(loaded.tracks[1..].iter().all(|track| track.width.is_none()));
+    }
+
+    #[test]
     fn examples_load_and_validate() {
         for file in [
             "../../examples/generic-receiver.ron",
@@ -495,7 +533,7 @@ mod tests {
         );
         assert_eq!(
             error.to_string(),
-            "unsupported project format version 16; this build supports version 25"
+            "unsupported project format version 16; this build supports version 26"
         );
         // Formats 17 and 18 never shipped and have no reader either: each only adds to the shapes
         // before it, but a reader would have to say so in the version error, and no set in use

@@ -91,6 +91,7 @@ impl Project24 {
             main: self.main.upgrade(),
             mappings: self.mappings,
             definitions: self.definitions,
+            lane_label_width: None,
         }
     }
 }
@@ -161,6 +162,7 @@ impl Track24 {
             fold_state: self.fold_state,
             slots: self.slots.into_iter().map(Slot24::upgrade).collect(),
             output: self.output,
+            width: None,
         }
         .into()
     }

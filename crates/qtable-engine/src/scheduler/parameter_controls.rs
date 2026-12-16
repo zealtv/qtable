@@ -4,7 +4,7 @@ use super::output_stage::slot::Settings;
 use super::variable_address::VariableAddress;
 use super::*;
 use crate::model::{Definition, DefinitionId, DeviceRef, ParameterKey, Track};
-use crate::model::{OscArgument, ParameterRef, parameter_value_flow};
+use crate::model::{OscArgument, ParameterRef, wire_input};
 use crate::source::Source;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -553,20 +553,20 @@ impl WireField {
         self.convert_offset(value, 0.0)
     }
 
-    /// An Enum's value is an option index: past its options it selects nothing, so a frame sends
-    /// nothing rather than the last option; nothing modulates it yet, so it ignores `offset`.
-    /// Every other value takes the pipeline, offset and all.
+    /// An Enum's value is an option index, which the flow doesn't touch (`wire_input`).
     fn enumerated(&self) -> bool {
         self.conversion.control == crate::model::Control::Enum
     }
 
     fn convert_offset(&self, value: f64, offset: f64) -> Option<SendValue> {
         use crate::model::Wire;
-        let value = if self.enumerated() {
-            value
-        } else {
-            parameter_value_flow(&self.spec, value, offset, self.mapping).ok()?
-        };
+        let value = wire_input(
+            &self.spec,
+            self.mapping,
+            self.conversion.control,
+            value,
+            offset,
+        )?;
         Some(match self.conversion.wire(value)? {
             Wire::Float(v) => SendValue::Float(v),
             Wire::Int(v) => SendValue::Int(v),

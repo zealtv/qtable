@@ -100,3 +100,52 @@ fn fit_address_measures_within_the_room() {
     assert_eq!(shown, "/synth/…/cutoff");
     assert!(width(&shown, face()) <= room);
 }
+
+#[test]
+fn a_message_that_fits_is_kept_whole() {
+    let fits = chars_within(12);
+    assert_eq!(
+        middle_message("/fader/1", "0.5", fits),
+        ("/fader/1".into(), "0.5".into())
+    );
+}
+
+#[test]
+fn a_message_loses_its_arguments_then_the_middle_of_its_address() {
+    // As the lane-name column narrows (design of 2026-12-16): the arguments go first, then the
+    // middle segments, keeping the first and the last, so lanes that differ at the end differ.
+    let (address, arguments) = ("/{shuffle(0..49)}/cue/hp/freq", "{rand(200, 4000)}");
+    let shown = |n| {
+        let (a, b) = middle_message(address, arguments, chars_within(n));
+        if b.is_empty() { a } else { format!("{a} {b}") }
+    };
+    assert_eq!(shown(47), "/{shuffle(0..49)}/cue/hp/freq {rand(200, 4000)}");
+    assert_eq!(shown(46), "/{shuffle(0..49)}/cue/hp/freq …");
+    assert_eq!(shown(31), "/{shuffle(0..49)}/cue/hp/freq …");
+    assert_eq!(shown(30), "/{shuffle(0..49)}/…/hp/freq …");
+    assert_eq!(shown(28), "/{shuffle(0..49)}/…/freq …");
+    assert_eq!(shown(26), "/{shuffle(0..49)}/…/freq …");
+    assert_eq!(shown(25), "…/freq {rand(200, 4000)}");
+    assert_eq!(shown(23), "…/freq …");
+    assert_eq!(shown(8), "…/freq …");
+    assert_eq!(shown(7), "…/freq");
+    assert_eq!(shown(4), "…req");
+}
+
+#[test]
+fn a_slash_inside_an_expression_divides_no_segment() {
+    assert_eq!(
+        middle_message("/a/{n/2}/b/c", "", chars_within(11)),
+        ("/a/…/b/c".into(), String::new())
+    );
+}
+
+#[test]
+fn fit_message_measures_within_the_room() {
+    let (address, arguments) = ("/{shuffle(0..49)}/cue/hp/freq", "{rand(200, 4000)}");
+    let whole = width(&format!("{address} {arguments}"), face());
+    let room = whole - 1.0;
+    let (shown, rest) = fit_message(address, arguments, room, face());
+    assert_eq!((shown.as_str(), rest.as_str()), (address, "…"));
+    assert!(width(&format!("{shown} {rest}"), face()) <= room);
+}

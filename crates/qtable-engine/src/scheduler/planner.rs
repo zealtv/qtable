@@ -89,8 +89,8 @@ pub(super) struct Voice {
     pub(super) jump_cursors: HashMap<TrackId, BeatTime>,
     pub(super) output_cursors: HashMap<TrackId, u64>,
     pub(super) order: Vec<usize>,
-    /// Each lane that shuffles, with its own hits in `order`'s order: its count of hits before
-    /// a beat is a shuffle's k. Empty for a clip that shuffles nothing.
+    /// Each lane that shuffles or steps, with its own hits in `order`'s order: its count of
+    /// hits before a beat is a shuffle's or step's k. Empty for a clip that counts nothing.
     pub(super) lane_orders: Vec<(crate::model::MessageKey, Vec<usize>)>,
     pub(super) follow_done: bool,
     /// Follow choice drawn at launch; `None` only for voices armed after the fact.
@@ -132,7 +132,7 @@ impl Voice {
         }
     }
 
-    /// The hits of the lane `key` in playback order, if it shuffles.
+    /// The hits of the lane `key` in playback order, if it shuffles or steps.
     pub(super) fn lane_order(&self, key: &crate::model::MessageKey) -> Option<&[usize]> {
         self.lane_orders
             .iter()

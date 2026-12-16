@@ -21,6 +21,16 @@ impl FieldType {
         }
     }
 
+    /// The OSC type tag a value of this type goes out with (a Bool's is `T`).
+    pub fn type_tag(self) -> &'static str {
+        match self {
+            Self::Int => "i",
+            Self::Float => "f",
+            Self::String => "s",
+            Self::Bool => "T",
+        }
+    }
+
     /// The letter a signature shows: `i f s b`.
     pub fn letter(self) -> char {
         match self {
@@ -33,6 +43,14 @@ impl FieldType {
 }
 
 impl OscArgument {
+    /// The OSC type tag the argument goes out with: `i`, `f`, `s`, and `T` or `F` for a Bool.
+    pub fn type_tag(&self) -> &'static str {
+        match self {
+            Self::Bool(false) => "F",
+            other => FieldType::of(other).type_tag(),
+        }
+    }
+
     /// Retype a value by the target design's conversion table.
     pub fn convert(self, kind: FieldType) -> Self {
         match (self, kind) {

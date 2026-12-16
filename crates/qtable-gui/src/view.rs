@@ -13,7 +13,7 @@ pub(crate) fn view(app: &App) -> Element<'_, Message> {
         &app.snapshot,
         grid::ViewState {
             selected: app.selection.clip,
-            selected_clips: app.selection.selected_clips(),
+            selected_clips: app.selection.selected_clips(app.project()),
             ghost: app.selection.ghost_clip,
             owner: app.selection.owner,
             cell: app.selection.cell,
@@ -44,7 +44,11 @@ pub(crate) fn view(app: &App) -> Element<'_, Message> {
             scene_viewport: Some(app.scene_follow.viewport()),
         },
     );
-    let detail = app.chrome.detail_open.then(|| detail_view(app));
+    use crate::detail_switch::{View, shows};
+    let detail = Detail {
+        clip: shows(app, View::Clip).then(|| clip_view(app)),
+        devices: shows(app, View::Devices).then(|| device_view(app)),
+    };
     let window = crate::control::map_layer::map_layer(
         chrome::view(app, grid, detail),
         app.map_mode.on,
@@ -64,17 +68,15 @@ pub(crate) fn view(app: &App) -> Element<'_, Message> {
     )
 }
 
-pub(crate) fn detail_view(app: &App) -> Element<'_, Message> {
-    let layout = match app.selection.inspector_tab {
-        inspector_panel::Tab::Clip => inspector::view(
-            app.project(),
-            app.selection.clip.map(|s| (s.track, s.slot)),
-            &app.drafts.values,
-            &app.drafts.errors,
-            (&app.clip_view, &app.detail_layout),
-            app.controls(),
-        )
-        .map(Message::Inspector),
+/// The Detail View's two views, each present while it shows.
+pub(crate) struct Detail<'a> {
+    pub clip: Option<Element<'a, Message>>,
+    pub devices: Option<Element<'a, Message>>,
+}
+
+/// Clip View: the selected clip (or the last one), or the selected scene.
+pub(crate) fn clip_view(app: &App) -> Element<'_, Message> {
+    let layout = match crate::detail_switch::clip_tab(app) {
         inspector_panel::Tab::Scene => inspector::scene_view(
             app.project(),
             app.selection.scene,
@@ -85,11 +87,37 @@ pub(crate) fn detail_view(app: &App) -> Element<'_, Message> {
             app.controls(),
         )
         .map(Message::Inspector),
-        inspector_panel::Tab::Track => crate::track_detail::view(app),
-        inspector_panel::Tab::Output => crate::output_detail::view(app),
-        inspector_panel::Tab::Main => crate::main_detail::view(app),
+        _ => inspector::view(
+            app.project(),
+            crate::detail_switch::shown_clip(app).map(|s| (s.track, s.slot)),
+            &app.drafts.values,
+            &app.drafts.errors,
+            (&app.clip_view, &app.detail_layout),
+            app.controls(),
+            app.remote.show_other_envelopes(),
+        )
+        .map(Message::Inspector),
     };
     layout.view(Message::Info)
+}
+
+/// Device View: the chain of the selected track, output or Main.
+pub(crate) fn device_view(app: &App) -> Element<'_, Message> {
+    let layout = match crate::detail_switch::device_tab(app) {
+        inspector_panel::Tab::Output => crate::output_detail::view(app),
+        inspector_panel::Tab::Main => crate::main_detail::view(app),
+        _ => crate::track_detail::view(app),
+    };
+    layout.view(Message::Info)
+}
+
+/// The view on the selection's side, for tests that look at one view.
+#[cfg(test)]
+pub(crate) fn detail_view(app: &App) -> Element<'_, Message> {
+    match crate::detail_switch::view_of(app.selection.inspector_tab) {
+        crate::detail_switch::View::Clip => clip_view(app),
+        crate::detail_switch::View::Devices => device_view(app),
+    }
 }
 
 /// Draft key for the Clip name field of one slot.

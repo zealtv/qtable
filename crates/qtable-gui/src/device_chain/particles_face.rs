@@ -23,7 +23,6 @@
 //! how.
 use crate::app::App;
 use crate::drafts::{DraftKey, ParticlesField};
-use crate::focus::Focus;
 use iced::Task;
 use qtable_engine::edit::ProjectEdit;
 use qtable_engine::engine::Command;
@@ -107,7 +106,7 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<crate::messages::Mes
 fn choose(app: &mut App, device: DeviceId) {
     app.selection.devices = vec![device];
     app.selection.device_anchor = Some(device);
-    app.focus = Focus::Detail;
+    crate::detail_switch::focus(app, crate::detail_switch::View::Devices);
 }
 
 /// Selection for a control that took focus: the same as a press on it.

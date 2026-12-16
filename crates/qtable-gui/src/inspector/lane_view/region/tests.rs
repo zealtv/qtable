@@ -136,7 +136,7 @@ fn linked_region_controls_leave_the_widget_and_focus_tree_until_unlinked() {
     fn controls(app: &App, target: &PointTarget) -> Vec<ControlId> {
         let focus = crate::drafts::ControlFocus::default();
         let controls = Controls::new(crate::control::LIVE_DARK, &focus);
-        let mut widget = bar(
+        let (link, unlinked) = bar(
             app.project(),
             target.key,
             app.project_revision(),
@@ -145,6 +145,13 @@ fn linked_region_controls_leave_the_widget_and_focus_tree_until_unlinked() {
             &app.drafts.values,
             &app.drafts.errors,
         );
+        let mut widget: Element<'_, _> = iced::widget::row![link]
+            .extend(
+                unlinked
+                    .into_iter()
+                    .flat_map(|u| [u.looping, u.start_end, u.position_length]),
+            )
+            .into();
         crate::control_focus::test_registry::controls(&mut widget)
     }
     let (mut app, target) = setup();

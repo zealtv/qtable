@@ -1,26 +1,72 @@
-//! Duplicate always uses the next row. Scene insertion preserves all existing slots.
-use super::{ProjectEdit, apply_inner, get_slot, paste_clip};
+//! Duplicate copies clips straight down their own tracks and replaces what is below them. Scenes
+//! are added at the end only when a copy runs past the last one (decided 2026-12-16).
+use super::{ProjectEdit, apply_inner, paste_clip};
 use crate::model::{ModelError, Project, TrackId};
 
+fn err(message: &str) -> ModelError {
+    ModelError(message.to_owned())
+}
+
+/// One clip is a block of one: it is copied into the slot below, replacing the clip there. Live
+/// 12 replaced what was below a copied 2 by 2 block on 2026-12-16 and added no scene; the same
+/// rule covers one clip, which Live wasn't seen duplicating onto an occupied slot. The scene
+/// at the bottom is added as Live 12 did on 2026-10-11.
 pub(super) fn apply(project: &mut Project, track: TrackId, slot: usize) -> Result<(), ModelError> {
-    let clip = get_slot(project, track, slot)?
-        .clip
-        .clone()
-        .ok_or_else(|| ModelError("source slot is empty".into()))?;
-    let dest = slot + 1;
-    if dest == project.scenes.len() || get_slot(project, track, dest)?.clip.is_some() {
-        // Bottom-row expansion was observed in Live 12 on 2026-10-11. Insertion
-        // for an occupied next slot is inferred; AbletonOSC does not expose
-        // Track.duplicate_clip_slot.
+    apply_many(project, &[(track, slot)], 1)
+}
+
+/// Copies each clip of `clips` `rows` scenes down its own track (fresh ids, " copy" after the
+/// name), replacing what is there, after appending the scenes the lowest copy needs. Every source
+/// is read before any slot changes, so a copy may land on a source. Refused, with nothing
+/// changed, if the list is empty, `rows` is 0, a slot is listed twice or a source names no clip.
+pub(super) fn apply_many(
+    project: &mut Project,
+    clips: &[(TrackId, usize)],
+    rows: usize,
+) -> Result<(), ModelError> {
+    if clips.is_empty() {
+        return Err(err("no clips to duplicate"));
+    }
+    if rows == 0 {
+        return Err(err("duplicate must move down at least one scene"));
+    }
+    let mut copies = Vec::with_capacity(clips.len());
+    for (i, &(track, slot)) in clips.iter().enumerate() {
+        if clips[..i].contains(&(track, slot)) {
+            return Err(err("a slot is listed twice"));
+        }
+        // Read only: a track detaches from the undo history's copy on any `&mut`.
+        let clip = project
+            .track(track)
+            .ok_or_else(|| err("unknown track"))?
+            .clip_slot(slot)
+            .ok_or_else(|| err("slot index out of range"))?
+            .clip
+            .clone()
+            .ok_or_else(|| err("source slot is empty"))?;
+        let dest = slot
+            .checked_add(rows)
+            .ok_or_else(|| err("slot index out of range"))?;
+        copies.push((track, dest, clip));
+    }
+    let needed = copies
+        .iter()
+        .map(|(_, dest, _)| dest + 1)
+        .max()
+        .unwrap_or(0);
+    while project.scenes.len() < needed {
         apply_inner(
             project,
             ProjectEdit::AddScene {
-                at: dest,
+                at: project.scenes.len(),
                 name: format!("Scene {}", project.scenes.len() + 1),
             },
         )?;
     }
-    paste_clip(project, track, dest, clip, " copy")
+    for (track, dest, clip) in copies {
+        paste_clip(project, track, dest, clip, " copy")?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -98,7 +144,7 @@ mod tests {
     }
 
     #[test]
-    fn occupied_next_slot_inserts_a_row_and_preserves_every_existing_slot() {
+    fn occupied_next_slot_is_replaced_and_no_scene_is_inserted() {
         let mut p = project();
         p.tracks[0].slots[1].clip = Some(
             Clip::new(
@@ -129,16 +175,11 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(p.scenes.len(), before.scenes.len() + 1);
-        assert!(before.scenes.iter().all(|s| s.id != p.scenes[1].id));
-        assert_eq!(p.scenes[0], before.scenes[0]);
-        assert_eq!(&p.scenes[2..], &before.scenes[1..]);
-        for (track, old) in p.tracks.iter().zip(&before.tracks) {
-            assert_eq!(track.slots.len(), p.scenes.len());
-            assert_eq!(track.slots[0], old.slots[0]);
-            assert_eq!(&track.slots[2..], &old.slots[1..]);
-        }
-        assert_eq!(p.tracks[1].slots[1], Slot::default());
+        assert_eq!(p.scenes, before.scenes);
+        assert_eq!(p.tracks[1], before.tracks[1]);
+        assert_eq!(p.tracks[0].slots[0], before.tracks[0].slots[0]);
+        assert_eq!(p.tracks[0].slots[2], before.tracks[0].slots[2]);
+        assert!(!p.tracks[0].slots[1].has_stop_button);
         assert_copy(&p, 0, 1);
         p.validate().unwrap();
     }

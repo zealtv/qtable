@@ -80,9 +80,9 @@ impl Grid<'_> {
 impl Master<'_> {
     pub(super) fn button_hit(&self, point: Point) -> Option<Hit> {
         if self.status_row {
-            return status_row::master_hit(point);
+            return status_row::master_hit(point, self.width);
         }
-        master_hit_test(point, self.scenes.len(), self.header_h)
+        master_hit_test(point, self.scenes.len(), self.header_h, self.width)
             .filter(|hit| matches!(hit, Hit::SceneLaunch(_)))
     }
 }

@@ -367,9 +367,9 @@ pub(crate) enum Unavailable {
     OtherTrack,
 }
 
-/// The slot of the selected clip when it sits on `track` (envelopes are track-local).
+/// The slot of the clip Clip View shows when it sits on `track` (envelopes are track-local).
 pub(crate) fn envelope_slot(app: &App, track: TrackId) -> Result<usize, Unavailable> {
-    match app.selection.clip {
+    match crate::detail_switch::shown_clip(app) {
         Some(selected) if selected.track == track => Ok(selected.slot),
         Some(_) => Err(Unavailable::OtherTrack),
         None => Err(Unavailable::NoClip),
@@ -405,6 +405,16 @@ pub(crate) fn toggle_only_adjusted(app: &mut App, track: TrackId, slot: usize) {
     let mut choice = current(app, track, slot);
     choice.only_adjusted = !choice.only_adjusted;
     app.clip_view.editor.views.set(track, id, choice);
+}
+
+/// Toggles *Show other envelopes*: one choice for every clip, saved on this computer, so the
+/// project stays clean. The list stays open, as for *Only show adjusted envelopes*; a file that
+/// cannot be written keeps the choice for the session and says so in the status bar.
+pub(crate) fn toggle_other_envelopes(app: &mut App) {
+    let show = !app.remote.show_other_envelopes();
+    if let Err(error) = app.remote.set_show_other_envelopes(show) {
+        app.status.show_error(error);
+    }
 }
 
 /// Opens one of the two choosers at the cursor.

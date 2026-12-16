@@ -7,6 +7,7 @@ use crate::control_focus::{ControlOwner, View};
 use crate::drafts::OutputField;
 use crate::drafts::TrackField;
 use crate::drafts::{Control, ControlId, DraftKey};
+use crate::grid::narrow::{Fit, Part};
 use crate::info::Id;
 use crate::messages::{Message, OutputMessage};
 use crate::style::{self, detail};
@@ -18,8 +19,9 @@ use qtable_engine::model::{Region, Track, TrackId};
 const DELAY: ValueFormat = ValueFormat::Parameter(&TRACK_DELAY);
 const LATENCY: ValueFormat = ValueFormat::Parameter(&OUTPUT_LATENCY);
 
-/// The strip's Track Delay row for one column: the label over the field and its unit.
-pub(crate) fn strip(app: &App, track: TrackId) -> Element<'_, Message> {
+/// The strip's Track Delay row for one column: the label over the field and its unit, which
+/// leaves a column too narrow for it (`narrow`).
+pub(crate) fn strip(app: &App, track: TrackId, fit: Fit) -> Element<'_, Message> {
     let role = SizeRole::Strip;
     let input = match app.project().output(track) {
         Some(output) => latency_input(app, output, View::Mixer, role),
@@ -37,7 +39,10 @@ pub(crate) fn strip(app: &App, track: TrackId) -> Element<'_, Message> {
                 .color(style::DISABLED)
                 .wrapping(text::Wrapping::None),
             // The chip fills the row's height, so it matches the field beside it.
-            row![input, unit].spacing(2).height(detail::CONTROL_HEIGHT),
+            row![input]
+                .push(fit.shows(Part::DelayUnit).then_some(unit))
+                .spacing(2)
+                .height(detail::CONTROL_HEIGHT),
         ]
         .spacing(detail::LABEL_GAP),
     )

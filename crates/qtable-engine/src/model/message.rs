@@ -283,14 +283,14 @@ impl MessageLane {
                 .any(|a| matches!(a, MessageArgument::Expr(_)))
     }
 
-    /// Whether an expression in the lane shuffles, so its hits count their place in the lane
-    /// ([`Draw::count`]).
-    pub fn shuffles(&self) -> bool {
-        self.path.expressions().any(Expression::is_shuffle)
+    /// Whether an expression in the lane shuffles or steps, so its hits count their place in
+    /// the lane ([`Draw::count`]).
+    pub fn counts_hits(&self) -> bool {
+        self.path.expressions().any(Expression::counts_hits)
             || self
                 .arguments
                 .iter()
-                .any(|a| matches!(a, MessageArgument::Expr(e) if e.is_shuffle()))
+                .any(|a| matches!(a, MessageArgument::Expr(e) if e.counts_hits()))
     }
 
     /// Whether two lanes send the same message. Floats compare by their bits: `0.0` and

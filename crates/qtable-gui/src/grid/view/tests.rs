@@ -168,7 +168,14 @@ fn the_cache_key_follows_the_slot_rows_and_track_columns_at_one_region_size() {
     let size = Size::new(1400.0, 900.0);
     let all = [Row::Output, Row::Path, Row::Mixer, Row::TrackDelay];
     let region = |map_mode, checked: &[Row], between_width| {
-        Areas::of(size, map_mode, checked, 16, HEADER_H, between_width)
+        Areas::of(
+            size,
+            map_mode,
+            checked,
+            16,
+            HEADER_H,
+            (between_width, crate::grid::MASTER_W),
+        )
     };
     let shown = region(false, &all, 300.0);
     assert_eq!(shown.open_rows, all, "every checked row fits");

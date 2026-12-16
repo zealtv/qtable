@@ -17,7 +17,10 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Region {
     Browser,
+    /// Every open view of the Detail View at once (⌘⌥L), as Live's Show/Hide Detail View.
     Detail,
+    /// One view's triangle toggle: Clip View (⌘⌥3) or Device View (⌘⌥4), as in Live 12.
+    View(crate::detail_switch::View),
     Info,
     Outputs,
     /// The strip switch, Live's mixer icon (⌘⌥M): shows or hides every checked section.
@@ -29,7 +32,13 @@ pub(crate) enum Region {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct State {
     pub(crate) browser_open: bool,
+    /// Whether the Detail View shows at all. Which of its views show is `detail_switch::open`'s
+    /// to say: the selection's side, and the other one too while `both_views` is on.
     pub(crate) detail_open: bool,
+    /// Clip View and Device View show together, Clip above Device, as Live 12 stacks them.
+    pub(crate) both_views: bool,
+    /// The view keys go to while both show; with one view, it is the one showing.
+    pub(crate) focus_view: crate::detail_switch::View,
     pub(crate) info_open: bool,
     pub(crate) outputs_open: bool,
     /// The strip switch: the checked sections show only while it is on.
@@ -51,6 +60,8 @@ impl Default for State {
             // Retain the compact startup layout; the Browser opens with its switch or ⌥5.
             browser_open: false,
             detail_open: true,
+            both_views: false,
+            focus_view: crate::detail_switch::View::Clip,
             info_open: false,
             outputs_open: true,
             strip_open: true,
@@ -105,6 +116,8 @@ impl State {
         let open = match region {
             Region::Browser => &mut self.browser_open,
             Region::Detail => &mut self.detail_open,
+            // A view's toggle needs the selection to choose its side (`detail_switch::toggle`).
+            Region::View(_) => return,
             Region::Info => &mut self.info_open,
             Region::Outputs => &mut self.outputs_open,
             Region::Strip => &mut self.strip_open,
@@ -137,6 +150,9 @@ pub(crate) fn shortcut(key: &Key, modifiers: Modifiers, repeat: bool) -> Option<
     match key.as_ref() {
         Key::Character("b" | "B") => Some(Region::Browser),
         Key::Character("l" | "L") => Some(Region::Detail),
+        // Live 12 manual 3.12: Cmd+Option+3 toggles Clip View, Cmd+Option+4 Device View.
+        Key::Character("3") => Some(Region::View(crate::detail_switch::View::Clip)),
+        Key::Character("4") => Some(Region::View(crate::detail_switch::View::Devices)),
         Key::Character("r" | "R") => Some(Region::Outputs),
         Key::Character("i" | "I") => Some(Region::Section(Row::Output)),
         Key::Character("m" | "M") => Some(Region::Strip),
@@ -194,6 +210,7 @@ fn layout_switch(state: &mut State, switch: &str) -> bool {
     match switch {
         "--collapse-browser" => state.browser_open = false,
         "--collapse-detail" => state.detail_open = false,
+        "--both-views" => state.both_views = true,
         "--show-info" => state.info_open = true,
         "--collapse-outputs" => state.outputs_open = false,
         "--collapse-output" => state.output_open = false,
@@ -211,7 +228,7 @@ fn layout_switch(state: &mut State, switch: &str) -> bool {
 pub(crate) fn view<'a>(
     app: &'a App,
     grid: Element<'a, Message>,
-    detail: Option<Element<'a, Message>>,
+    detail: crate::view::Detail<'a>,
 ) -> Element<'a, Message> {
     let control = container(
         row![
@@ -233,8 +250,19 @@ pub(crate) fn view<'a>(
     .width(Length::Fill)
     .style(surface);
 
-    let devices = crate::device_chain::shown(app);
-    let detail_height = app.dividers.shown_detail_height(devices);
+    let crate::view::Detail { clip, devices } = detail;
+    // Clip View alone takes its dragged or default height; Device View its one height; both
+    // stack, Clip above Device, with Device View's height under Clip View's.
+    let detail_height = match (&clip, &devices) {
+        (Some(_), Some(_)) => Some(
+            app.dividers.clip_height()
+                + dividers::THICKNESS
+                + app.dividers.shown_detail_height(true).unwrap_or_default(),
+        ),
+        (Some(_), None) => app.dividers.shown_detail_height(false),
+        (None, Some(_)) => app.dividers.shown_detail_height(true),
+        (None, None) => None,
+    };
     let mut main = column![focus_area(
         container(grid)
             .padding(4)
@@ -249,23 +277,37 @@ pub(crate) fn view<'a>(
     )]
     .width(Length::Fill)
     .height(Length::Fill);
-    if let Some(detail) = detail {
-        main = main.push(dividers::handle(Divider::Detail, !devices));
+    if clip.is_some() || devices.is_some() {
+        // Only Clip View resizes, by its top edge, as in Live; Device View alone keeps its height.
+        main = main.push(dividers::handle(Divider::Detail, clip.is_some()));
         let band_height = detail_height.map_or(Length::FillPortion(2), Length::Fixed);
-        let detail = focus_area(
-            container(detail)
-                .padding(crate::style::detail::DETAIL_INSET)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .style(region_style(detail_surface, app.focus == Focus::Detail)),
-            Focus::Detail,
-        );
-        // Live puts the Info View at the left of the bottom band, top-aligned with the Detail View.
-        let mut band = row![].spacing(4).height(band_height);
-        if app.chrome.info_open {
-            band = band.push(info::view(&app.info, app.project(), &app.receivers));
+        let info = app
+            .chrome
+            .info_open
+            .then(|| info::view(&app.info, app.project(), &app.receivers));
+        let clip = clip.map(|clip| detail_pane(app, clip, crate::detail_switch::View::Clip));
+        let devices =
+            devices.map(|devices| detail_pane(app, devices, crate::detail_switch::View::Devices));
+        // Live puts the Info View at the left of the bottom band, top-aligned with the Detail View;
+        // with both views, beside Device View, Clip View spanning the window above them.
+        let mut lower = row![].spacing(4);
+        if let Some(info) = info {
+            lower = lower.push(info);
         }
-        main = main.push(band.push(detail));
+        let band: Element<'a, Message> = match (clip, devices) {
+            (Some(clip), Some(devices)) => column![
+                container(clip).height(Length::Fixed(app.dividers.clip_height())),
+                dividers::handle(Divider::Detail, false),
+                lower.push(devices).height(Length::Fill),
+            ]
+            .height(band_height)
+            .into(),
+            (clip, devices) => lower
+                .extend(clip.into_iter().chain(devices))
+                .height(band_height)
+                .into(),
+        };
+        main = main.push(band);
     }
     let mut workspace = row![].height(Length::Fill);
     // Map Mode puts the mapping list in the Browser's place, as Live does, and gives it back
@@ -311,6 +353,25 @@ pub(crate) fn view<'a>(
     .into()
 }
 
+/// One view of the Detail View in its region frame. A press anywhere in it gives it the keys; the
+/// focus outline shows on the view that has them.
+fn detail_pane<'a>(
+    app: &App,
+    view: Element<'a, Message>,
+    which: crate::detail_switch::View,
+) -> Element<'a, Message> {
+    let active = app.focus == Focus::Detail && crate::detail_switch::focused(app) == which;
+    mouse_area(
+        container(view)
+            .padding(crate::style::detail::DETAIL_INSET)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(region_style(detail_surface, active)),
+    )
+    .on_press(Message::FocusDetailView(which))
+    .into()
+}
+
 /// Clicking anywhere in a region, even on empty space, makes it the active region.
 fn focus_area<'a>(content: impl Into<Element<'a, Message>>, focus: Focus) -> Element<'a, Message> {
     mouse_area(content)
@@ -351,6 +412,8 @@ pub(crate) fn toggle<'a>(
         match region {
             Region::Browser => Id::Browser,
             Region::Detail => Id::Detail,
+            Region::View(crate::detail_switch::View::Clip) => Id::ClipViewToggle,
+            Region::View(crate::detail_switch::View::Devices) => Id::DeviceViewToggle,
             Region::Info => Id::InfoView,
             Region::Outputs => Id::OutputArea,
             Region::Strip => Id::StripSwitch,
@@ -395,5 +458,7 @@ fn detail_surface(theme: &Theme) -> container::Style {
     }
 }
 
+#[cfg(test)]
+mod bar_fit_tests;
 #[cfg(test)]
 mod tests;

@@ -164,6 +164,7 @@ fn update_received(app: &mut App, message: Message) -> Task<Message> {
                 | Message::CancelField
                 | Message::TabField(_)
                 | Message::SetFocus(_)
+                | Message::FocusDetailView(_)
                 | Message::Files(
                     crate::messages::FileMessage::ProjectSaved(..)
                         | crate::messages::FileMessage::ProjectLoaded(..)
@@ -222,6 +223,7 @@ fn update_received(app: &mut App, message: Message) -> Task<Message> {
     }
     app.validate_overlay();
     crate::meter_popup::sync_focus(app);
+    crate::detail_switch::reconcile(app);
     crate::device_chain::reconcile(app);
     crate::inspector::event_editor::reconcile(app);
     if let Some(key) = submitted {
@@ -317,7 +319,10 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             crate::browser::cursor(app, position);
         }
         Message::BeginDrag(divider) => {
-            if divider != crate::dividers::Divider::Detail || !crate::device_chain::shown(app) {
+            // Only Clip View resizes: Device View alone keeps its one height.
+            if divider != crate::dividers::Divider::Detail
+                || crate::detail_switch::shows(app, crate::detail_switch::View::Clip)
+            {
                 app.dividers.begin(divider, app.cursor);
             }
         }
@@ -342,7 +347,7 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             {
                 app.selection.devices = vec![device];
                 app.selection.device_anchor = Some(device);
-                app.focus = crate::focus::Focus::Detail;
+                crate::detail_switch::focus(app, crate::detail_switch::View::Devices);
                 crate::device_chain::target_face::select_face_control(
                     app, device, parameter, index, position,
                 );
@@ -356,6 +361,11 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             crate::typing::commit(app, &[Draft::Field]);
             app.control_focus.clear();
             return crate::inspector::argument_cycle::tab(app, backwards);
+        }
+        Message::FocusDetailView(view) => crate::detail_switch::focus(app, view),
+        Message::SwitchDetailView => {
+            app.close_overlay();
+            crate::detail_switch::switch(app);
         }
         Message::SetFocus(focus) => {
             app.focus = focus;
@@ -486,7 +496,13 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
         Message::Inspector(message) => {
             // Hover help does not move focus; any other Detail View use does.
             if !matches!(message, crate::inspector::Message::Info(_)) {
-                app.focus = crate::focus::Focus::Detail;
+                let view = match message {
+                    crate::inspector::Message::ToggleSection(tab, _) => {
+                        crate::detail_switch::view_of(tab)
+                    }
+                    _ => crate::detail_switch::View::Clip,
+                };
+                crate::detail_switch::focus(app, view);
             }
             handle_inspector(app, message);
         }
@@ -513,7 +529,11 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
         Message::DismissStatus => app.status.clear(),
         Message::ToggleRegion(region) => {
             app.close_overlay();
-            app.chrome.toggle(region);
+            if let crate::chrome::Region::View(view) = region {
+                crate::detail_switch::toggle(app, view);
+            } else {
+                app.chrome.toggle(region);
+            }
             crate::browser::cancel(app);
             if region != crate::chrome::Region::Info {
                 app.info.update(crate::info::Hover::Clear);
@@ -703,7 +723,7 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
         }
         Message::Files(message) => return project_files::update(app, message),
         Message::Outputs(message) => {
-            app.focus = crate::focus::Focus::Detail;
+            crate::detail_switch::focus(app, crate::detail_switch::View::Devices);
             // Like a click in the grid, a click in the output columns keeps a typed name.
             crate::header_actions::commit_draft(app);
             return outputs::update(app, message);

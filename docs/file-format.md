@@ -4,7 +4,7 @@ A set (a project) saves as RON text, by convention with the `.ron` extension. Th
 
 ```ron
 (
-    version: 25,
+    version: 26,
     project: ( ... ),
 )
 ```
@@ -13,7 +13,7 @@ A set (a project) saves as RON text, by convention with the `.ron` extension. Th
 
 ## What a build reads and writes
 
-- A build reads the formats its release notes say it reads. Up to format 16 every release read every older format, through a frozen reader per format that walked a set forward one format at a time. Format 24 read only itself (formats 17 to 23 existed only in development builds, and no set in production use needed carrying forward, decided 2026-12-06). Format 25 opens the release after 4.1.0, which wrote format 24, so from 2026-12-15 a release carries a public format forward: this build reads format 24 through a frozen reader (`file/v24.rs`) as well as its own format 25. It refuses a set from format 23 or earlier with "unsupported project format version N", and reads a format-24 set as a set it then saves as format 25. A later format that must open older sets brings a frozen reader for each format it reads.
+- A build reads the formats its release notes say it reads. Up to format 16 every release read every older format, through a frozen reader per format that walked a set forward one format at a time. Format 24 read only itself (formats 17 to 23 existed only in development builds, and no set in production use needed carrying forward, decided 2026-12-06). From 2026-12-15 a release carries a public format forward: format 25 read format 24 through a frozen reader, and format 26, which opens the release after 4.2.0 (it wrote format 25), reads formats 24 and 25 through frozen readers (`file/v24.rs`, `file/v25.rs`) as well as its own format 26. It refuses a set from format 23 or earlier with "unsupported project format version N", and reads a set from format 24 or 25 as a set it then saves as format 26. A later format that must open older sets brings a frozen reader for each format it reads.
 - No build reads a newer format than its own `FORMAT_VERSION`.
 - No build writes an older format. Saving a set always writes the current one. Keep a copy first if you may want to open it with an older build.
 - Format 12 was the first public format.
@@ -76,7 +76,7 @@ kind: Target((
 ```
 
 - `variables` belong to the instance, never to the definition, so Targets sharing a definition each choose their own. Each has a `key`, fixed when it was made, and a `name` (lower-case letters, digits, `_` and `-`); both differ from the Target's other variables'. A Target with none doesn't write `variables`.
-- `values` is a list of parts, in order: `Range(first, last)`, the whole numbers from `first` to `last`, both included, and `Name("all")`, one name, a valid path part without `..`. The values are the parts' values in the order written: `[Range(0, 49), Name("all"), Name("g1")]` holds 0 to 49, then `all`, then `g1`. The first value is the default. A list holds at least one part and at most 256 names. A single `Range` may span any whole numbers; any other list holds at most 1024 values in all, since it is listed value by value. No two values send the same text: a range holding 5 and the name `5` collide, and are an error. Format 23 made this one shape; formats 21 and 22 stored `Range(first, last)` or `Names([...])`, and are refused.
+- `values` is a list of parts, in order: `Range(first, last)`, the whole numbers from `first` to `last`, both included, listed from `first` to `last` (from format 26 `last` may be below `first`: `Range(48, 0)` lists 48 down to 0, and nothing in the stored shape changes), and `Name("all")`, one name, a valid path part without `..`. The values are the parts' values in the order written: `[Range(0, 49), Name("all"), Name("g1")]` holds 0 to 49, then `all`, then `g1`. The first value is the default. A list holds at least one part and at most 256 names. A single `Range` may span any whole numbers; any other list holds at most 1024 values in all, since it is listed value by value. No two values send the same text: a range holding 5 and the name `5` collide, and are an error. Format 23 made this one shape; formats 21 and 22 stored `Range(first, last)` or `Names([...])`, and are refused.
 - `value` is the variable's own current value, one of its `values`: what its control on the Target's face holds. It isn't written at the first value. Hits that pin no value, the bang and parameters under the variable path take it, unless automation moves the variable. A parameter resolves its address each time it sends, at that send's beat; a change of `value` sends nothing by itself.
 - `path` may hold `{name}` for any variable the Target declares: `/{box}`, `/kites/{box}/in`, `/box{n}`. A brace that names no variable, or one left unclosed, is an error. No other path takes braces: from 2026-12-10 a set whose track, group or output Path, event or parameter path, or Particles message address holds a `{` or `}` is refused on load, with a message naming the path (before then such a set loaded and sent the brace as text). Format 21 is unchanged. When a message is sent, each brace is replaced by its variable's value as text (plain digits for a range), so no brace reaches the wire. An absolute entry path ignores the Target Path, and its variables with it.
 
@@ -148,8 +148,14 @@ function call in braces, stored as the text typed between them:
   OSC type is fixed by its text: whole numbers send an Int, a Float among them a Float, names a String.
 
 The functions are `pick(set)`, `shuffle(set)` and `rand(a, b)`, with `truepick`, `trueshuffle` and
-`truerand`. A `shuffle` takes up to 1024 values; a set over that is refused when it loads. A set lists whole numbers, ranges (`0..48`), Floats
-(arguments only) and names, comma-separated, each value once. A lane without an expression stores exactly
+`truerand`, and from format 26 `step(set)` (decided 2026-12-16), which has no `true` twin. A `shuffle` takes up to 1024 values; a set over that is refused when it loads. A set lists whole numbers, ranges (`0..48`), Floats
+(arguments only) and names, comma-separated, each value once; a `step`'s set may list a value more than once. From format 26 a range may be typed high to low
+(decided 2026-12-16): `48..0` holds the values of `0..48`, listed from the first typed to the second, and as another
+spelling it draws apart from `0..48`. `rand(5, 1)` takes its bounds in either order too: an Int from 1 to 5, or for
+a Float `rand(0.8, 0.2)` from 0.2 up to just under 0.8; equal Float bounds hold nothing and are refused. An
+expression stores as its text and `Range` keeps its shape, so no format bump comes with it. The frozen format-25
+reader reads through the live types, so it takes a backwards range typed by hand into a `version: 25` file; no
+format-25 writer saved one, because both parsers refused it then. A build older than format 26 refuses such a set. A lane without an expression stores exactly
 as in format 24. A String argument is never read as an expression: `String("{pick(a, b)}")` sends that
 text. The frozen format-24 reader refuses both spellings: `Expr` is unknown to it, and a brace in a path is
 refused as it always was.
@@ -163,11 +169,26 @@ in the same clip on the same beat draws the same value, so `/{pick(0..48)}/opaci
 twice. A `shuffle` draws from the lane's own count of hits in the voice in place of the beat: its k-th hit
 takes the k-th value of a round's order, so each value comes once a round, and two lanes with the same
 `shuffle` that hit together stay in step. So the same launches after loading draw the same values, every output draws the same values for one
-hit, and editing other hits moves no pick (a shuffle's: none on other lanes). `truepick`, `trueshuffle`
+hit, and editing other hits moves no pick (a shuffle's: none on other lanes). A `step` reads the same count
+and nothing random: its k-th hit takes the k-th value of the set in the order typed, wrapping at the end, so
+`step(0..3, 2..1)` sends 0, 1, 2, 3, 2, 1, 0… The count starts again at each launch and runs on across the
+loop. Two lanes with the same `step` send the same value on a beat only if they hit on all the same beats.
+A `step` is text inside a stored String, no new field or variant, so no format bump comes with it. The frozen
+format-25 reader reads expressions through the live types, so it takes a `step` typed by hand into a
+`version: 25` file; a build older than format 26 refuses one ("no function 'step'") unless the version line
+refuses it first. `truepick`, `trueshuffle`
 and `truerand` also mix in a seed the engine takes
 from the system each time it starts, so they differ between sessions. See
 `crates/qtable-engine/tests/fixtures/v25-message-expressions.ron`, and `examples/random-debug-id.ron` for a
 set that sends to a random box.
+
+## Track widths (format 26)
+
+From format 26 a track, a group track, an output or Main may hold `width: 208`, its Session View column width in points, saved with the set (decided 2026-12-16). A track without the field draws at the default width (104 points), and the writer leaves the field out while it is unset, so a later change to the default moves every track left alone. The application snaps a stored width to its nearest set size when it draws: 24, 64, 104, 208 or 292 for a track, group or output, and 104, 208, 416 or 936 for Main. A width is view state, as a group's fold and a device's expanded flag are: changing it marks the set as changed and makes no undo step, and an undo leaves it as it stands. The frozen format-24 and format-25 readers refuse the field.
+
+## Lane-name width (format 26)
+
+From format 26 the project may hold `lane_label_width: 300`, the width in points of the clip editor's lane-name column, one width for the whole set, saved with it (decided 2026-12-16). A set without the field draws the column at the default width (148 points), and the writer leaves the field out while it is unset. The application holds a stored width to the range it can draw: at least 64 points, and at most the editor's width less 240 points, so the timeline keeps room. It is view state, like a track's width: changing it marks the set as changed and makes no undo step, and an undo leaves it as it stands. The frozen format-24 and format-25 readers refuse the field.
 
 ## The frozen format-24 reader
 
@@ -176,6 +197,14 @@ set that sends to a random box.
 **The rule:** a field added to a live type later in format 25 must still be refused by the v24 reader. A set that says `version: 24` and holds a field only format 25 knows is refused with the field named, never loaded with it dropped or accepted. So before adding a field to a stored type, removing one or reshaping one, copy its present shape into `file/v24.rs`, with every type between it and the root that isn't copied yet, then change the live type. A copy keeps its fields and serde attributes for good; only its `upgrade` step changes, to carry the format-24 shape into the live model. A live type with no copy yet reads a version-24 file as the live type does, so it would take the new field without complaint.
 
 `crates/qtable-engine/tests/fixtures/format-24/` holds sets the format-24 writer saved (the `version: 24` line stays as it is), and tests load each through the frozen reader, compare it with the same text read as the current format, and plant an unknown field in each copied struct.
+
+## The frozen format-25 reader
+
+`file/v25.rs` reads exactly what format 25 holds, on the same terms as the format-24 reader. Today its copies run from the file down to the track: the file, `Project` and `Track`, the types a stored width is likeliest to reshape. Everything below a track (`Slot`, `Clip`, `Lane` and the message lane's expressions) it reads through the live model, so it accepts the same expression text the current reader does.
+
+**The rule:** a field added to a live type later in format 26 must still be refused by the v25 reader, and by the v24 reader, which keeps its own copies. A set that says `version: 25` and holds a field only format 26 knows is refused with the field named. So before adding a field to a stored type, removing one or reshaping one, copy its present shape into `file/v25.rs` (and into `file/v24.rs` where that reader reads the type through the live model), with every type between it and the root that isn't copied yet, then change the live type.
+
+`crates/qtable-engine/tests/fixtures/format-25/` holds sets the format-25 writer saved (the `version: 25` line stays as it is), and tests load each through the frozen reader, compare it with the same text read as the current format, and plant an unknown field in each copied struct. A `width` planted in a track or in Main, or a `lane_label_width` planted in the project, which the current reader takes, shows that the reader reads the track and the project through its own copies.
 
 ## Changing the format
 

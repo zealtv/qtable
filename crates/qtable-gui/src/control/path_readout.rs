@@ -94,6 +94,9 @@ pub(crate) struct SpanLine {
 
 /// The ellipsis a cut end takes.
 const CUT: &str = "…";
+/// The lead before the text, as a path field's text sits (its 1 px frame and 4 px lead), so nothing
+/// shifts when a row swaps one for the other. Part of the line, so a line that gave way has none.
+const INSET: f32 = 5.0;
 
 impl SpanLine {
     pub(crate) fn new<S>(kind: &PathReadout<S>, size: u32, theme: Theme, enabled: bool) -> Self {
@@ -182,12 +185,18 @@ impl<M> Widget<M, iced::Theme, Renderer> for SpanLine {
 
     fn layout(&mut self, _: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
         self.shown = self
-            .spans(limits.max().width)
+            .spans(limits.max().width - INSET)
             .into_iter()
             .filter(|(text, _)| !text.is_empty())
             .map(|(text, colour)| (paragraph(&text, self.size, Size::INFINITE), colour))
             .collect();
-        let width: f32 = self.shown.iter().map(|(p, _)| p.min_bounds().width).sum();
+        let text: f32 = self.shown.iter().map(|(p, _)| p.min_bounds().width).sum();
+        // A line that gave way has no width at all, inset included, so it leaves nothing to hover.
+        let width = if self.shown.is_empty() {
+            0.0
+        } else {
+            INSET + text
+        };
         let height = iced::widget::text::LineHeight::default()
             .to_absolute(self.size)
             .0;
@@ -206,7 +215,7 @@ impl<M> Widget<M, iced::Theme, Renderer> for SpanLine {
     ) {
         use iced::advanced::text::Renderer as _;
         let bounds = layout.bounds();
-        let mut x = bounds.x;
+        let mut x = bounds.x + INSET;
         for (paragraph, colour) in &self.shown {
             let anchor = Rectangle { x, ..bounds }.anchor(
                 paragraph.min_bounds(),

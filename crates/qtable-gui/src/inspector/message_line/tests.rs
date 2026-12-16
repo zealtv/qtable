@@ -12,6 +12,29 @@ use qtable_engine::model::*;
 // Named here, so the model's glob doesn't shadow them.
 use super::{ArgumentInk, Line, Source, State, Value};
 
+impl Line {
+    /// The address at the first destination (the line's), resolved as playback resolves it. The
+    /// tests check it against the entry's addresses; the drawn line uses `segments`.
+    pub(crate) fn address(&self) -> String {
+        let prefix = self
+            .destinations
+            .first()
+            .map_or(&[][..], |d| d.prefix.as_slice());
+        self.resolve(prefix)
+    }
+
+    /// The whole line as text: the address at the first destination, then the arguments.
+    pub(crate) fn text(&self) -> String {
+        let arguments = self.arguments_text();
+        let address = self.address();
+        if arguments.is_empty() {
+            address
+        } else {
+            format!("{address} {arguments}")
+        }
+    }
+}
+
 const TRACK: TrackId = TrackId(1);
 const DEVICE: DeviceId = DeviceId(1);
 const A: TrackId = TrackId(201);
@@ -76,6 +99,11 @@ fn envelope(target: ArgumentRef, values: &[f64]) -> Lane {
 
 /// The set described above, its track routed to `outputs`, output A on `port`.
 fn project_on(outputs: &[TrackId], port: u16) -> Project {
+    project_with(outputs, port, Vec::new())
+}
+
+/// `project_on`, the Target holding `more` parameters after `/pos`.
+fn project_with(outputs: &[TrackId], port: u16, more: Vec<ParameterDef>) -> Project {
     let mut track = Track::new(TRACK, "Point", 1).with_path("/point");
     track.route = Route::Outputs(outputs.to_vec());
     let mut definitions = Definitions::default();
@@ -121,6 +149,7 @@ fn project_on(outputs: &[TrackId], port: u16) -> Project {
         // Declared y before x, so definition order and key order differ.
         parameter("pos", vec![y, named("x", FieldType::Float, true)]),
     ];
+    definition.parameters.extend(more);
     let mut clip = Clip::new(ClipId(1), "Clip", beats(4), LIVE_CLIP_PALETTE[0]).unwrap();
     clip.looping = false;
     clip.lanes = vec![
@@ -249,7 +278,10 @@ fn nothing_selected_is_the_empty_message_field_after_the_tracks_paths() {
 fn a_message_lane_or_its_hit_is_the_field_holding_its_message() {
     let project = project();
     let lane = lanes::Identity::Message(MessageKey("m1".into()));
-    for state in [header(&project, lane), one_hit(&project, 2)] {
+    for (state, items) in [
+        (header(&project, lane.clone()), Vec::new()),
+        (one_hit(&project, 2), vec![2]),
+    ] {
         let line = line(&project, &state).unwrap();
         assert!(line.editable);
         assert_eq!(
@@ -264,11 +296,12 @@ fn a_message_lane_or_its_hit_is_the_field_holding_its_message() {
         assert_eq!(line.arguments[1].ink, ArgumentInk::Text);
         assert_eq!(
             line.subject,
-            Some(Subject::Message {
+            Some(Subject::Line(Source {
                 track: TRACK,
                 slot: 0,
-                key: MessageKey("m1".into()),
-            })
+                lane: lane.clone(),
+                items,
+            }))
         );
     }
 }
@@ -427,7 +460,7 @@ fn an_envelope_lane_names_its_argument_in_automation_red_and_a_point_gives_its_v
     assert_eq!(point.text(), "/all/point/one/opacity 0.4");
     assert_eq!(
         argument_inks(&point),
-        [("0.4".to_owned(), ArgumentInk::Enveloped)]
+        [("0.4".to_owned(), ArgumentInk::Text)]
     );
     assert_eq!(point.sends(), "Sends f: opacity 0.4");
     // Points picked by a time selection: the same value reads as it, different ones as mixed.
@@ -609,7 +642,10 @@ fn the_lines_address_is_the_entrys_address_at_every_destination() {
         let addresses = line.addresses();
         let found = addresses
             .iter()
-            .find(|a| a.destination.is_none() || a.destination == Some(name(entry.recipient)))
+            .find(|a| {
+                a.destination
+                    .is_none_or(|d| d.name == name(entry.recipient))
+            })
             .unwrap_or_else(|| panic!("no address for {entry:?} in {addresses:?}"));
         assert_eq!(found.address, entry.address, "{entry:?}");
     }
@@ -724,27 +760,31 @@ fn a_header_or_several_hits_keep_the_braces() {
     );
 }
 
-/// The packet a two-argument parameter's envelope sends carries its arguments in definition
-/// order (`y` then `x`, though `x` is the one enveloped), as the line lists them, at the line's
-/// address. Settles the order the design of 2026-12-14 assumed. Loopback UDP: run unsandboxed.
-#[test]
-fn a_multi_argument_parameters_packet_matches_the_line_in_order_and_values() {
+/// The line of the one envelope on `target` (its first point), and the arguments of the packet
+/// the engine sends to the line's address once the clip launches, with only that envelope
+/// playing. Loopback UDP: run unsandboxed.
+fn envelope_line_and_packet(
+    mut project: Project,
+    receiver: &qtable_test_support::TestReceiver,
+    target: &ArgumentRef,
+) -> (Line, Vec<OscArgument>) {
     use qtable_engine::engine::{Command, Engine};
-    let receiver = qtable_test_support::TestReceiver::bind().unwrap();
-    let mut project = project_on(&[A], receiver.addr().port());
     // Only the envelope plays: no hits, no message lane, no other envelope.
     let clip = project.clip_mut(TRACK, 0).unwrap();
     clip.events.clear();
-    clip.lanes.retain(|l| {
-        l.envelope()
-            .is_some_and(|e| e.target == argument("pos", "x"))
-    });
+    clip.lanes
+        .retain(|l| l.envelope().is_some_and(|e| e.target == *target));
+    assert_eq!(
+        clip.lanes.len(),
+        1,
+        "the clip holds the envelope on {target:?}"
+    );
     let line = of_source(
         &project,
         &Source {
             track: TRACK,
             slot: 0,
-            lane: lanes::Identity::Envelope(argument("pos", "x")),
+            lane: lanes::Identity::Envelope(target.clone()),
             items: vec![0],
         },
     )
@@ -757,15 +797,18 @@ fn a_multi_argument_parameters_packet_matches_the_line_in_order_and_values() {
         })
         .unwrap();
     // Every parameter of the Target sends; the one under the envelope goes to the line's address.
-    let packets = receiver
-        .wait_for_messages(2, std::time::Duration::from_secs(2))
-        .unwrap();
-    let message = packets
-        .iter()
-        .map(|(_, message)| message)
-        .find(|message| message.addr == line.address())
-        .unwrap_or_else(|| panic!("no packet to {} in {packets:?}", line.address()));
-    let sent: Vec<OscArgument> = message
+    let mut seen = Vec::new();
+    let message = loop {
+        let batch = receiver
+            .wait_for_messages(1, std::time::Duration::from_secs(2))
+            .unwrap_or_else(|e| panic!("no packet to {}: {e}; saw {seen:?}", line.address()));
+        let (_, message) = batch.into_iter().next().unwrap();
+        if message.addr == line.address() {
+            break message;
+        }
+        seen.push(message.addr);
+    };
+    let sent = message
         .args
         .iter()
         .map(|arg| match arg {
@@ -776,16 +819,122 @@ fn a_multi_argument_parameters_packet_matches_the_line_in_order_and_values() {
             other => panic!("unexpected {other:?}"),
         })
         .collect();
-    let shown: Vec<OscArgument> = line
-        .arguments
+    (line, sent)
+}
+
+/// The arguments a line shows, which must all be values.
+fn shown_arguments(line: &Line) -> Vec<OscArgument> {
+    line.arguments
         .iter()
         .map(|a| match &a.value {
             Value::Sent(argument) => argument.clone(),
             other => panic!("{other:?}"),
         })
-        .collect();
-    assert_eq!(sent, shown);
+        .collect()
+}
+
+/// The packet a two-argument parameter's envelope sends carries its arguments in definition
+/// order (`y` then `x`, though `x` is the one enveloped), as the line lists them, at the line's
+/// address. Settles the order the design of 2026-12-14 assumed. Loopback UDP: run unsandboxed.
+#[test]
+fn a_multi_argument_parameters_packet_matches_the_line_in_order_and_values() {
+    let receiver = qtable_test_support::TestReceiver::bind().unwrap();
+    let project = project_on(&[A], receiver.addr().port());
+    let (line, sent) = envelope_line_and_packet(project, &receiver, &argument("pos", "x"));
+    assert_eq!(sent, shown_arguments(&line));
     assert_eq!(sent, [OscArgument::Int(7), OscArgument::Float(0.25)]);
+}
+
+/// The Target's `flag` (a Toggle) and `mode` (an Enum of three String options) parameters.
+fn discrete_parameters() -> Vec<ParameterDef> {
+    let parameter = |key: &str, field: FieldDef| ParameterDef {
+        key: EntryKey(key.into()),
+        name: key.into(),
+        path: OscAddress::Relative(format!("/{key}")),
+        description: String::new(),
+        fields: vec![field],
+        send_mode: SendMode::default(),
+        source: None,
+    };
+    let mut flag = named("value", FieldType::Bool, true);
+    flag.control = qtable_engine::model::Control::Toggle;
+    let mut mode = named("value", FieldType::String, true);
+    mode.control = qtable_engine::model::Control::Enum;
+    mode.options = ["slow", "fast", "off"]
+        .map(|label| EnumOption {
+            label: label.into(),
+            value: OscArgument::String(label.into()),
+        })
+        .to_vec();
+    mode.default = mode.options[0].value.clone();
+    vec![parameter("flag", flag), parameter("mode", mode)]
+}
+
+/// `project`'s clip with a constant envelope on `target`, at `value` through two points.
+fn with_envelope(mut project: Project, target: &ArgumentRef, value: f64) -> Project {
+    project
+        .clip_mut(TRACK, 0)
+        .unwrap()
+        .lanes
+        .push(envelope(target.clone(), &[value, value]));
+    project
+}
+
+/// A Toggle's Bool, an Enum's option and a mapped parameter's value reach the wire through the
+/// same value step the line reads its "sent" values by (`wire_input`): each packet carries what
+/// the line shows, and what the control value selects. Loopback UDP: run unsandboxed.
+#[test]
+fn a_toggles_packet_matches_the_line() {
+    let receiver = qtable_test_support::TestReceiver::bind().unwrap();
+    let target = argument("flag", "value");
+    let project = with_envelope(
+        project_with(&[A], receiver.addr().port(), discrete_parameters()),
+        &target,
+        1.0,
+    );
+    let (line, sent) = envelope_line_and_packet(project, &receiver, &target);
+    assert_eq!(sent, [OscArgument::Bool(true)]);
+    assert_eq!(shown_arguments(&line), sent);
+}
+
+#[test]
+fn an_enums_packet_matches_the_line() {
+    let receiver = qtable_test_support::TestReceiver::bind().unwrap();
+    let target = argument("mode", "value");
+    let project = with_envelope(
+        project_with(&[A], receiver.addr().port(), discrete_parameters()),
+        &target,
+        1.0,
+    );
+    let (line, sent) = envelope_line_and_packet(project, &receiver, &target);
+    assert_eq!(sent, [OscArgument::String("fast".into())]);
+    assert_eq!(shown_arguments(&line), sent);
+}
+
+/// A Probe's Level over 0 to 1 with a mapping onto 10 to 20: the envelope's 0.5 reaches the wire
+/// as 15, in the receiver's units.
+#[test]
+fn a_mapped_parameters_packet_matches_the_line_in_the_receivers_units() {
+    let receiver = qtable_test_support::TestReceiver::bind().unwrap();
+    let mut project = project_on(&[A], receiver.addr().port());
+    project.tracks[0].devices.push(Device::new(
+        probe_id(TRACK),
+        DeviceKind::Probe(ProbeDevice {
+            level_only: true,
+            level_output: ParameterOutput {
+                enabled: true,
+                address: "/level".into(),
+                mapping: Mapping::new([0.0, 1.0], [10.0, 20.0], 1.0, 0.0).unwrap(),
+                ..ParameterOutput::default()
+            },
+            ..ProbeDevice::default()
+        }),
+    ));
+    let level = ArgumentRef::probe_level(TRACK);
+    let (line, sent) =
+        envelope_line_and_packet(with_envelope(project, &level, 0.5), &receiver, &level);
+    assert_eq!(sent, [OscArgument::Float(15.0)]);
+    assert_eq!(shown_arguments(&line), sent);
 }
 
 /// The Envelopes tab reads out the argument its choosers show, whatever else is selected, with

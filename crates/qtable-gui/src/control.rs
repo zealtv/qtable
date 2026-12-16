@@ -16,6 +16,7 @@ pub(crate) mod device_layout;
 pub(crate) mod dial;
 mod double_click;
 pub(crate) mod drag_scroll;
+pub(crate) mod drop_whole;
 pub(crate) mod height_reserve;
 pub(crate) mod help;
 pub(crate) mod key_gate;
@@ -47,7 +48,7 @@ pub(crate) mod widgets;
 pub(crate) use adjustment::Nudge;
 pub(crate) use bang::Bang;
 pub(crate) use canvas::outline;
-pub(crate) use canvas_kinds::{Fold, FollowToggle, Launch, Solo, Stop, StripIcon};
+pub(crate) use canvas_kinds::{Fold, FollowToggle, Launch, Solo, Stop, StripIcon, ViewToggle};
 pub(crate) use dial::Dial;
 pub(crate) use kinds::{
     Activator, Button, Dropdown, Face, Glyph, Number, Readout, Text, Toggle, Unit, ViewTab,

@@ -218,6 +218,8 @@ fn scene_follow_pulse_changes_icon_and_cache_only_while_queued() {
     let destination = SceneId(2);
     let main_track = qtable_engine::model::Track::new_main(qtable_engine::model::TrackId(0));
     let mut master = Master {
+        width: crate::grid::MASTER_W,
+        pointer: Default::default(),
         header_h: crate::grid::HEADER_H,
         shown: Default::default(),
         status_row: false,

@@ -450,7 +450,7 @@ pub(crate) fn select_device(app: &mut App, track: TrackId, device: DeviceId) {
     app.selection.devices = vec![device];
     app.selection.device_anchor = Some(device);
     request_reveal(app, device);
-    app.focus = Focus::Detail;
+    crate::detail_switch::focus(app, crate::detail_switch::View::Devices);
     app.control_focus.clear();
 }
 

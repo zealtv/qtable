@@ -207,6 +207,7 @@ fn empty_or_deleted_selection_uses_the_common_empty_frame() {
         &app.drafts.errors,
         (&app.clip_view, &app.detail_layout),
         app.controls(),
+        app.remote.show_other_envelopes(),
     );
     assert!(clip.sections.is_empty());
     assert!(clip.leading.is_some());

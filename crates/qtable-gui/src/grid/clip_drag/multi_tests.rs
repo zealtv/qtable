@@ -1,5 +1,6 @@
 //! Several clips of one track selected with Shift and Command, then dragged together
-//! (Live's behaviour within a track, decided 2026-12-10).
+//! (Live's behaviour within a track, decided 2026-12-10). Selections across tracks are in
+//! `grid/block_selection_tests.rs`.
 use super::*;
 use crate::app::App;
 use crate::grid::{GAP, TRACK_W, cache::GridState, test_support};
@@ -75,7 +76,7 @@ fn sel(track: TrackId, slot: usize) -> Selection {
 fn grid(app: &App) -> Grid<'_> {
     let mut grid = test_support::grid(app.project());
     grid.selected = app.selection.clip;
-    grid.selected_clips = app.selection.selected_clips();
+    grid.selected_clips = app.selection.selected_clips(app.project());
     grid
 }
 
@@ -156,33 +157,43 @@ fn select_three(app: &mut App) {
 }
 
 #[test]
-fn shift_selects_a_run_and_command_toggles_within_one_track() {
+fn shift_selects_a_run_and_command_toggles_one_slot() {
     let mut app = app();
     select_three(&mut app);
     assert_eq!(
-        app.selection.selected_clips(),
+        app.selection.selected_clips(app.project()),
         [sel(T1, 0), sel(T1, 1), sel(T1, 3)]
     );
     // The Detail View shows the clicked clip.
     assert_eq!(app.selection.clip, Some(sel(T1, 3)));
     // Command again takes one out; the Detail View moves to a remaining member.
     click(&mut app, 0, 3, keyboard::Modifiers::COMMAND);
-    assert_eq!(app.selection.selected_clips(), [sel(T1, 0), sel(T1, 1)]);
+    assert_eq!(
+        app.selection.selected_clips(app.project()),
+        [sel(T1, 0), sel(T1, 1)]
+    );
     assert_eq!(app.selection.clip, Some(sel(T1, 1)));
-    // Shift runs from the anchor across the empty row 2, selecting the clips in it.
+    // Shift runs from the anchor across the empty row 2, which it selects too, as Live 12 did on
+    // 2026-12-16.
     click(&mut app, 0, 0, keyboard::Modifiers::NONE);
     click(&mut app, 0, 4, keyboard::Modifiers::SHIFT);
     assert_eq!(
-        app.selection.selected_clips(),
-        [sel(T1, 0), sel(T1, 1), sel(T1, 3), sel(T1, 4)]
+        app.selection.selected_clips(app.project()),
+        (0..5).map(|slot| sel(T1, slot)).collect::<Vec<_>>()
     );
-    // A modified click in another track starts a new selection there.
+    // A Command-click in another track adds that slot to the selection.
     click(&mut app, 1, 0, keyboard::Modifiers::COMMAND);
-    assert_eq!(app.selection.selected_clips(), [sel(T2, 0)]);
+    assert_eq!(
+        app.selection.selected_clips(app.project()),
+        (0..5)
+            .map(|slot| sel(T1, slot))
+            .chain([sel(T2, 0)])
+            .collect::<Vec<_>>()
+    );
     // A plain click selects just that clip.
     select_three(&mut app);
     click(&mut app, 0, 4, keyboard::Modifiers::NONE);
-    assert_eq!(app.selection.selected_clips(), [sel(T1, 4)]);
+    assert_eq!(app.selection.selected_clips(app.project()), [sel(T1, 4)]);
 }
 
 #[test]
@@ -229,7 +240,7 @@ fn three_clips_dragged_down_two_slots_move_together_and_undo_as_one() {
     assert_eq!(app.project().scenes.len(), 6);
     // The moved clips stay selected, the Detail View on the clip it showed.
     assert_eq!(
-        app.selection.selected_clips(),
+        app.selection.selected_clips(app.project()),
         [sel(T1, 2), sel(T1, 3), sel(T1, 5)]
     );
     assert_eq!(app.selection.clip, Some(sel(T1, 5)));
@@ -249,7 +260,7 @@ fn undoing_a_multi_clip_move_collapses_the_set_to_the_primary_clip() {
     let _ = crate::undo::update(&mut app, crate::undo::Step::Undo);
     // C stands again on row 3, where the moved set had been; it was never selected.
     assert_eq!(names(&app), ["A", "B", "-", "C", "X", "Y"]);
-    assert_eq!(app.selection.selected_clips(), [sel(T1, 5)]);
+    assert_eq!(app.selection.selected_clips(app.project()), [sel(T1, 5)]);
     // The next drag carries the one clip, not C with it.
     let press = grid(&app)
         .press_clip(0, 5, (at(0, 5), at(0, 5)), false)
@@ -285,7 +296,7 @@ fn option_drag_copies_the_selection() {
     assert_eq!(names(&app), ["A", "B", "A", "B", "X", "C"]);
     assert_eq!(app.engine.undo_label(), Some("Copy Clips"));
     assert_eq!(
-        app.selection.selected_clips(),
+        app.selection.selected_clips(app.project()),
         [sel(T1, 2), sel(T1, 3), sel(T1, 5)]
     );
 }
@@ -308,9 +319,9 @@ fn selecting_one_clip_elsewhere_leaves_a_single_selection() {
     select_three(&mut app);
     // Keyboard and other programmatic paths select one slot.
     let _ = crate::update::update(&mut app, Message::Grid(Action::Select(T1, 4)));
-    assert_eq!(app.selection.selected_clips(), [sel(T1, 4)]);
+    assert_eq!(app.selection.selected_clips(app.project()), [sel(T1, 4)]);
     // A path that sets the selected clip directly collapses the set the same way.
     select_three(&mut app);
     app.selection.clip = Some(sel(T2, 0));
-    assert_eq!(app.selection.selected_clips(), [sel(T2, 0)]);
+    assert_eq!(app.selection.selected_clips(app.project()), [sel(T2, 0)]);
 }

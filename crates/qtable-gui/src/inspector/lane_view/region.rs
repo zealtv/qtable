@@ -137,7 +137,15 @@ pub(crate) fn commit(app: &mut App, track: TrackId, slot: usize, field: Field, v
     );
 }
 
-/// Beside the choosers; only unlinked envelopes show their own region controls.
+/// An unlinked envelope's own region controls, as the groups that leave a narrow Envelopes bar
+/// whole (`clip::footer`).
+pub(crate) struct Unlinked {
+    pub looping: Element<'static, Message>,
+    pub start_end: Element<'static, Message>,
+    pub position_length: Element<'static, Message>,
+}
+
+/// Beside the choosers: Linked, and only for an unlinked envelope its own region controls.
 pub(crate) fn bar(
     project: &Project,
     key: ClipKey,
@@ -146,7 +154,7 @@ pub(crate) fn bar(
     controls: &Controls<'_>,
     drafts: &std::collections::HashMap<DraftKey, String>,
     errors: &std::collections::HashMap<DraftKey, String>,
-) -> Element<'static, Message> {
+) -> (Element<'static, Message>, Option<Unlinked>) {
     let clip = project.clip(key.track, key.slot).expect("selected clip");
     let envelope = clip
         .lanes
@@ -186,7 +194,7 @@ pub(crate) fn bar(
         )),
     );
     let Some(markers) = region else {
-        return link;
+        return (link, None);
     };
     let mut loop_region = markers;
     loop_region.looping = !markers.looping;
@@ -201,47 +209,60 @@ pub(crate) fn bar(
         .lit(markers.looping),
         Message::Timeline(Action::LaneRegion(target.clone(), Some(loop_region))),
     );
-    let mut bar = row![link, looping]
-        .spacing(detail::CONTROL_GAP)
-        .align_y(alignment::Vertical::Center);
-    for field in Field::ALL {
-        let time = match field {
-            Field::Start => markers.start,
-            Field::End => markers.end,
-            Field::Position => markers.loop_start,
-            Field::Length => {
-                qtable_engine::model::BeatTime(markers.loop_end.0 - markers.loop_start.0)
-            }
-        };
-        let key = DraftKey::clip(key.track, key.slot, ClipField::LaneMarker(field));
-        let value = drafts.get(&key).cloned().unwrap_or_else(|| {
-            if field == Field::Length {
-                musical_time::format_duration(time, project.time_signature)
-            } else {
-                musical_time::format_position(time, project.time_signature)
-            }
-        });
-        let number = controls.time_field(
-            Control::new(
-                ControlId::field(View::Clip, key),
-                field.help(),
+    let mut pairs = Vec::with_capacity(2);
+    for fields in [[Field::Start, Field::End], [Field::Position, Field::Length]] {
+        let mut pair = row![]
+            .spacing(detail::CONTROL_GAP)
+            .align_y(alignment::Vertical::Center);
+        for field in fields {
+            let time = match field {
+                Field::Start => markers.start,
+                Field::End => markers.end,
+                Field::Position => markers.loop_start,
+                Field::Length => {
+                    qtable_engine::model::BeatTime(markers.loop_end.0 - markers.loop_start.0)
+                }
+            };
+            let key = DraftKey::clip(key.track, key.slot, ClipField::LaneMarker(field));
+            let value = drafts.get(&key).cloned().unwrap_or_else(|| {
                 if field == Field::Length {
-                    TimeField::duration(project.time_signature)
+                    musical_time::format_duration(time, project.time_signature)
                 } else {
-                    TimeField::position(project.time_signature)
-                },
-            )
-            .role(SizeRole::DeviceNumber)
-            .invalid(errors.contains_key(&key)),
-            &value,
-            move |text| Message::Draft(key, text),
-            Message::Timeline(Action::LaneRegionText(target.clone(), field, value.clone())),
-        );
-        bar = bar
-            .push(label(field.label()).size(detail::TEXT_SIZE))
-            .push(number);
+                    musical_time::format_position(time, project.time_signature)
+                }
+            });
+            let number = controls.time_field(
+                Control::new(
+                    ControlId::field(View::Clip, key),
+                    field.help(),
+                    if field == Field::Length {
+                        TimeField::duration(project.time_signature)
+                    } else {
+                        TimeField::position(project.time_signature)
+                    },
+                )
+                .role(SizeRole::DeviceNumber)
+                .invalid(errors.contains_key(&key)),
+                &value,
+                move |text| Message::Draft(key, text),
+                Message::Timeline(Action::LaneRegionText(target.clone(), field, value.clone())),
+            );
+            pair = pair
+                .push(label(field.label()).size(detail::TEXT_SIZE))
+                .push(number);
+        }
+        pairs.push(pair.into());
     }
-    bar.into()
+    let [start_end, position_length]: [Element<'static, Message>; 2] =
+        pairs.try_into().ok().expect("two pairs");
+    (
+        link,
+        Some(Unlinked {
+            looping,
+            start_end,
+            position_length,
+        }),
+    )
 }
 
 #[cfg(test)]

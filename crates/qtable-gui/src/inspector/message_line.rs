@@ -26,9 +26,9 @@ use crate::control_focus::{ControlOwner, View};
 use crate::drafts::{Control, ControlId, Controls, DraftKey};
 use crate::info::{Id, Subject};
 use qtable_engine::model::{
-    ArgumentRef, Clip, DeviceRef, Event, FieldDef, FieldType, HitRef, HitValues, MessageArgument,
-    OscAddress, OscArgument, PathLevel, Project, TargetView, TrackId, TriggerEncoding,
-    canonical_argument, resolve_address,
+    ArgumentRef, Clip, DeviceRef, Event, FieldDef, HitRef, HitValues, MessageArgument, OscAddress,
+    OscArgument, PathLevel, Project, TargetView, TrackId, TriggerEncoding, canonical_argument,
+    resolve_address,
 };
 use std::borrow::Cow;
 
@@ -73,13 +73,11 @@ pub(crate) enum Value {
 /// How an argument reads beside the address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ArgumentInk {
-    /// A hit's own value, or a message lane's.
+    /// A hit's own value, a message lane's, or the value of the argument an envelope drives.
     Text,
     /// A header's argument name, or a parameter's argument at the Target's current value beside
     /// the one an envelope drives.
     Dim,
-    /// The argument the envelope drives, at the selected points' value.
-    Enveloped,
     /// The argument the envelope drives, by name while no point is selected: automation red.
     Automation,
 }
@@ -133,10 +131,9 @@ impl Argument {
 
 /// One address the line resolves to, as the Info View lists it.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Address {
-    /// The destination's name, or None for an absolute address, which ignores every Path.
-    pub(crate) destination: Option<String>,
-    pub(crate) active: bool,
+pub(crate) struct Address<'a> {
+    /// The destination it resolves at, or None for an absolute address, which ignores every Path.
+    pub(crate) destination: Option<&'a Destination>,
     pub(crate) address: String,
     /// The non-empty pieces it comes from: `Output /bop · Track /kick · Event /hit`.
     pub(crate) breakdown: String,
@@ -173,17 +170,6 @@ impl Line {
         prefix.into_iter().chain(self.piece.clone()).collect()
     }
 
-    /// The address at the first destination (the line's), resolved as playback resolves it.
-    /// The tests check it against the entry's addresses; the drawn line uses `segments`.
-    #[cfg(test)]
-    pub(crate) fn address(&self) -> String {
-        let prefix = self
-            .destinations
-            .first()
-            .map_or(&[][..], |d| d.prefix.as_slice());
-        self.resolve(prefix)
-    }
-
     fn resolve(&self, prefix: &[Segment]) -> String {
         let namespace: String = prefix.iter().map(|s| s.path.as_str()).collect();
         match &self.piece {
@@ -194,7 +180,7 @@ impl Line {
     }
 
     /// Every address, one per destination, or the absolute one alone.
-    pub(crate) fn addresses(&self) -> Vec<Address> {
+    pub(crate) fn addresses(&self) -> Vec<Address<'_>> {
         let breakdown = |segments: &[Segment]| {
             segments
                 .iter()
@@ -207,7 +193,6 @@ impl Line {
             let piece: Vec<_> = self.piece.iter().cloned().collect();
             return vec![Address {
                 destination: None,
-                active: true,
                 address: self.resolve(&[]),
                 breakdown: format!("{} (Absolute)", breakdown(&piece)),
             }];
@@ -217,8 +202,7 @@ impl Line {
             .map(|d| {
                 let segments: Vec<_> = d.prefix.iter().cloned().chain(self.piece.clone()).collect();
                 Address {
-                    destination: Some(d.name.clone()),
-                    active: d.active,
+                    destination: Some(d),
                     address: self.resolve(&d.prefix),
                     breakdown: breakdown(&segments),
                 }
@@ -244,18 +228,6 @@ impl Line {
             .map(|a| a.text().into_owned())
             .collect::<Vec<_>>()
             .join(" ")
-    }
-
-    /// The whole line as text: the address at the first destination, then the arguments.
-    #[cfg(test)]
-    pub(crate) fn text(&self) -> String {
-        let arguments = self.arguments_text();
-        let address = self.address();
-        if arguments.is_empty() {
-            address
-        } else {
-            format!("{address} {arguments}")
-        }
     }
 
     /// The Info View's "Sends" line: the type tags, then each argument by name and value
@@ -290,7 +262,7 @@ pub(crate) fn readout<M: ControlMessage<DraftKey> + 'static>(
         .iter()
         .map(|argument| {
             let ink = match argument.ink {
-                ArgumentInk::Text | ArgumentInk::Enveloped => Ink::Value,
+                ArgumentInk::Text => Ink::Value,
                 ArgumentInk::Dim => Ink::Dim,
                 ArgumentInk::Automation => Ink::Automation,
             };
@@ -322,7 +294,7 @@ pub(crate) fn readout<M: ControlMessage<DraftKey> + 'static>(
 
 /// What the editor's selection names, for the line.
 #[derive(Debug, PartialEq)]
-enum Selected {
+pub(super) enum Selected {
     Nothing,
     One(Identity, Vec<usize>),
     Several,
@@ -331,7 +303,7 @@ enum Selected {
 /// The selection in the clip at `key`, as the Message field reads it (`State::message_for`): the
 /// one picked hit's or point's lane, else the content selection's one lane with the items on it,
 /// else the one selected header with its selected point; more than one lane is several.
-fn selected(state: &State, key: ClipKey, clip: &Clip) -> Selected {
+pub(super) fn selected(state: &State, key: ClipKey, clip: &Clip) -> Selected {
     if let Some(content) = state.content.as_ref().filter(|s| s.key == key) {
         if content.count() == 1 {
             if let Some(event) = content.hits.first().and_then(|&i| clip.events.get(i)) {
@@ -345,12 +317,7 @@ fn selected(state: &State, key: ClipKey, clip: &Clip) -> Selected {
             [] => Selected::Nothing,
             [lane] => {
                 let items = match lane {
-                    Identity::Envelope(target) => content
-                        .points
-                        .iter()
-                        .filter(|(t, _)| t == target)
-                        .map(|(_, i)| *i)
-                        .collect(),
+                    Identity::Envelope(target) => envelope_items(state, key, target),
                     _ => content
                         .hits
                         .iter()
@@ -375,17 +342,34 @@ fn selected(state: &State, key: ClipKey, clip: &Clip) -> Selected {
     {
         None | Some([]) => Selected::Nothing,
         Some([lane]) => {
-            let point = match lane {
-                Identity::Envelope(target) => state
-                    .point
-                    .as_ref()
-                    .filter(|p| p.lane.key == key && p.lane.target == *target)
-                    .map(|p| p.index),
-                _ => None,
+            let items = match lane {
+                Identity::Envelope(target) => envelope_items(state, key, target),
+                _ => Vec::new(),
             };
-            Selected::One(lane.clone(), point.into_iter().collect())
+            Selected::One(lane.clone(), items)
         }
         Some(_) => Selected::Several,
+    }
+}
+
+/// The points of the envelope `target` the editor has selected in the clip at `key`: a content
+/// selection's, else the one selected point's. The one reading of an envelope's selection, for
+/// `selected` and `of_chosen`.
+fn envelope_items(state: &State, key: ClipKey, target: &ArgumentRef) -> Vec<usize> {
+    match state.content.as_ref().filter(|s| s.key == key) {
+        Some(content) => content
+            .points
+            .iter()
+            .filter(|(t, _)| t == target)
+            .map(|(_, i)| *i)
+            .collect(),
+        None => state
+            .point
+            .as_ref()
+            .filter(|p| p.lane.key == key && p.lane.target == *target)
+            .map(|p| p.index)
+            .into_iter()
+            .collect(),
     }
 }
 
@@ -439,21 +423,7 @@ pub(crate) fn of_chosen(
     key: ClipKey,
     target: &ArgumentRef,
 ) -> Option<Line> {
-    let items = match state.content.as_ref().filter(|s| s.key == key) {
-        Some(content) => content
-            .points
-            .iter()
-            .filter(|(t, _)| t == target)
-            .map(|(_, i)| *i)
-            .collect(),
-        None => state
-            .point
-            .as_ref()
-            .filter(|p| p.lane.key == key && p.lane.target == *target)
-            .map(|p| p.index)
-            .into_iter()
-            .collect(),
-    };
+    let items = envelope_items(state, key, target);
     of_source(
         project,
         &Source {
@@ -508,7 +478,6 @@ struct Owner<'a> {
     target: Option<TargetView<'a>>,
     /// A message lane is the Message field; a device's event reads out.
     editable: bool,
-    subject: Subject,
 }
 
 /// The line of a lane that holds hits, whichever owns its message (a clip's message lane or a
@@ -531,11 +500,6 @@ fn hits(project: &Project, source: &Source, clip: &Clip, lane: &HitRef) -> Optio
                 level: PathLevel::Under,
                 target: None,
                 editable: true,
-                subject: Subject::Message {
-                    track,
-                    slot: source.slot,
-                    key: key.clone(),
-                },
             }
         }
         HitRef::Event(event) => {
@@ -548,7 +512,6 @@ fn hits(project: &Project, source: &Source, clip: &Clip, lane: &HitRef) -> Optio
                 level: PathLevel::Device(device.id),
                 target: device.target_view(&project.definitions),
                 editable: false,
-                subject: Subject::Line(source.clone()),
             }
         }
     };
@@ -575,7 +538,7 @@ fn hits(project: &Project, source: &Source, clip: &Clip, lane: &HitRef) -> Optio
             .iter()
             .map(|argument| Argument {
                 name: String::new(),
-                tag: tag(argument).into(),
+                tag: argument.type_tag().into(),
                 value: Value::Sent(argument.clone()),
                 ink: ArgumentInk::Text,
             })
@@ -588,7 +551,7 @@ fn hits(project: &Project, source: &Source, clip: &Clip, lane: &HitRef) -> Optio
                 // the type it was fixed to when typed.
                 MessageArgument::Expr(expression) => Argument {
                     name: String::new(),
-                    tag: field_tag(expression.field_type()).into(),
+                    tag: expression.field_type().type_tag().into(),
                     value: Value::Drawn(expression.text().to_owned()),
                     ink: ArgumentInk::Text,
                 },
@@ -596,7 +559,7 @@ fn hits(project: &Project, source: &Source, clip: &Clip, lane: &HitRef) -> Optio
                     let value = constant.value().expect("a value argument has a value");
                     Argument {
                         name: String::new(),
-                        tag: tag(&value).into(),
+                        tag: value.type_tag().into(),
                         value: Value::Sent(value),
                         ink: ArgumentInk::Text,
                     }
@@ -608,12 +571,13 @@ fn hits(project: &Project, source: &Source, clip: &Clip, lane: &HitRef) -> Optio
             .enumerate()
             .map(|(position, field)| Argument {
                 name: field.display_name(position).into_owned(),
-                tag: tag(&match (&owner.target, lane) {
+                tag: (match (&owner.target, lane) {
                     (Some(target), HitRef::Event(event)) => {
                         target.current_argument(&event.key, field)
                     }
                     _ => field.default.clone(),
                 })
+                .type_tag()
                 .into(),
                 value: Value::Unset,
                 ink: ArgumentInk::Dim,
@@ -630,7 +594,7 @@ fn hits(project: &Project, source: &Source, clip: &Clip, lane: &HitRef) -> Optio
         arguments,
         trigger: owner.trigger.letter(),
         editable: owner.editable,
-        subject: Some(owner.subject),
+        subject: Some(Subject::Line(source.clone())),
     })
 }
 
@@ -650,8 +614,8 @@ fn hit_arguments(fields: &[FieldDef], hits: &[&Event]) -> Vec<Argument> {
             };
             let mut tags: Vec<&str> = Vec::new();
             for found in values.into_iter().flatten() {
-                if !tags.contains(&tag(found)) {
-                    tags.push(tag(found));
+                if !tags.contains(&found.type_tag()) {
+                    tags.push(found.type_tag());
                 }
             }
             Argument {
@@ -710,7 +674,7 @@ fn envelope(project: &Project, source: &Source, clip: &Clip, target: &ArgumentRe
             };
             let current = parameter.sent_argument(field, field.value);
             let fallback = || match &current {
-                Some(argument) => tag(argument).to_owned(),
+                Some(argument) => argument.type_tag().to_owned(),
                 None => field.value_type.letter().to_string(),
             };
             if *field.key != target.field {
@@ -728,12 +692,12 @@ fn envelope(project: &Project, source: &Source, clip: &Clip, target: &ArgumentRe
             let (value, ink) = match sent.first() {
                 None => (Value::Unset, ArgumentInk::Automation),
                 Some(Some(first)) if sent.iter().all(|s| s.as_ref() == Some(first)) => {
-                    (Value::Sent(first.clone()), ArgumentInk::Enveloped)
+                    (Value::Sent(first.clone()), ArgumentInk::Text)
                 }
-                Some(_) => (Value::Mixed, ArgumentInk::Enveloped),
+                Some(_) => (Value::Mixed, ArgumentInk::Text),
             };
             let tag = match &value {
-                Value::Sent(argument) => tag(argument).to_owned(),
+                Value::Sent(argument) => argument.type_tag().to_owned(),
                 _ => fallback(),
             };
             Argument {
@@ -794,34 +758,11 @@ fn destinations(
         .collect()
 }
 
-/// The OSC type tag of a value of `field` (a Bool's is `T`).
-fn field_tag(field: FieldType) -> &'static str {
-    match field {
-        FieldType::Int => "i",
-        FieldType::Float => "f",
-        FieldType::String => "s",
-        FieldType::Bool => "T",
-    }
-}
-
-/// An argument's OSC type tag.
-fn tag(argument: &OscArgument) -> &'static str {
-    match argument {
-        OscArgument::Int(_) => "i",
-        OscArgument::Float(_) => "f",
-        OscArgument::String(_) => "s",
-        OscArgument::Bool(true) => "T",
-        OscArgument::Bool(false) => "F",
-    }
-}
-
-/// An argument as the "Sends" line lists it, as message lanes list theirs.
+/// An argument as the "Sends" line lists it, as message lanes list theirs: a String bare.
 fn plain(argument: &OscArgument) -> String {
     match argument {
-        OscArgument::Int(value) => value.to_string(),
-        OscArgument::Float(value) => format!("{value:?}"),
         OscArgument::String(value) => super::lane_model::shown(value).into_owned(),
-        OscArgument::Bool(value) => value.to_string(),
+        other => canonical_argument(other),
     }
 }
 

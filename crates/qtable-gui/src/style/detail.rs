@@ -44,6 +44,23 @@ pub const CLIP_FLAG_TOP: f32 = 10.0;
 pub const CLIP_FLAG_BOTTOM: f32 = 19.0;
 pub const CLIP_FLAG_WIDTH: f32 = 6.0;
 pub const CLIP_BRACE_TOP: f32 = 20.0;
+/// The ruler's numbered tick, after Live's: it runs from here down to the brace, with a foot
+/// this long pointing right at its top, and its number this far to its right. It stands taller
+/// than Live's 5 pt because the Start and End flags share the number row.
+pub const RULER_TICK_TOP: f32 = 6.0;
+pub const RULER_TICK_FOOT: f32 = 3.0;
+pub const RULER_LABEL_INSET: f32 = 5.0;
+/// The short ticks between the numbers, standing on the brace.
+pub const RULER_MINOR_TICK: f32 = 3.0;
+/// The least spacing between ruler numbers, and the room a number keeps beyond its own text:
+/// inside the 33 to 46 pt that Live 12's numbers kept (observed 2026-11-18 and 2026-12-16).
+pub const RULER_LABEL_GAP: f32 = 40.0;
+pub const RULER_LABEL_PAD: f32 = 10.0;
+/// Short ticks closer than this are left out.
+pub const RULER_MIN_TICK_GAP: f32 = 5.0;
+/// The narrowest time band: a band spans the finest of a beat, a bar, 2, 4, 8 … bars that is
+/// at least this wide, so the bands follow the zoom as Live's do.
+pub const TIME_BAND_WIDTH: f32 = 96.0;
 pub const CLIP_MARKER_HIT_SLOP: f32 = 7.0;
 pub const CLIP_MARKER_DRAG_THRESHOLD: f32 = 3.0;
 pub const INSERT_MARKER_HALF: f32 = 3.0;
@@ -65,6 +82,14 @@ pub const CHAIN_GAP: f32 = 8.0;
 /// 2026-10-15) draws its gaps at rgb 47 behind rgb 67 bodies; the same ratio on our rgb 62.
 pub const CHAIN_BACKGROUND: Color = LIVE_DARK.chain_background;
 pub const DETAIL_INSET: f32 = 6.0;
+/// The status bar's Clip and Device View triangle toggles: squares as tall as their selectors
+/// (Live's are about 19 pt; 18 here to match the 96 x 18 and 72 x 18 selectors), as the accepted
+/// layout design of 2026-12-16 draws them.
+pub const VIEW_TOGGLE_SIZE: f32 = 18.0;
+/// The toggle's filled triangle: its long side, across the direction it points.
+pub const VIEW_TOGGLE_TRIANGLE: f32 = 8.0;
+/// Between the Clip pair (toggle and selector) and the Device pair, as in Live's status bar.
+pub const VIEW_PAIR_GAP: f32 = 8.0;
 /// Device frame, chain insets, track title and outer Detail View insets.
 pub const DEVICE_DETAIL_HEIGHT: f32 = DEVICE_TITLE_HEIGHT
     + DEVICE_BODY_HEIGHT

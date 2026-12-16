@@ -279,6 +279,106 @@ impl ControlKind for StripIcon {
     }
 }
 
+/// Live 12's triangle toggle for one Detail View (Clip or Device), at the left of its selector in
+/// the status bar. Closed: a dark face with a pale triangle pointing right. Open (`Lit::On`): the
+/// toggle orange with a dark triangle pointing up. `Lit::Partial` is qtable's "waits": open, but
+/// the window has no room for it, so the face stays dark with an orange outline and triangle.
+/// Only its outer (left) corners round, as Live's do (measured 2026-12-16); the right edge joins
+/// the selector.
+pub(crate) struct ViewToggle {
+    /// Open or waiting: the triangle points up.
+    pub open: bool,
+}
+
+impl ControlKind for ViewToggle {
+    fn activates_on_enter(&self) -> bool {
+        true
+    }
+    fn look(&self, theme: &Theme, state: State, _: Interaction) -> Look {
+        let (fill, ink, frame) = match state.lit {
+            Lit::On => (
+                theme.chosen_default,
+                theme.control_on_foreground,
+                theme.chosen_default,
+            ),
+            Lit::Partial => (
+                theme.display_background,
+                theme.chosen_default,
+                theme.chosen_default,
+            ),
+            Lit::Off => (
+                theme.display_background,
+                theme.control_foreground,
+                theme.display_background,
+            ),
+        };
+        Look {
+            fill,
+            ink,
+            frame,
+            accent: ink,
+        }
+    }
+
+    fn role(&self) -> SizeRole {
+        SizeRole::Fixed {
+            width: crate::style::detail::VIEW_TOGGLE_SIZE,
+            height: crate::style::detail::VIEW_TOGGLE_SIZE,
+        }
+    }
+
+    fn paint(&self, frame: &mut Frame, area: Rectangle, look: &Look) {
+        let corner = super::LIVE_DARK.corner_device;
+        let face = Path::rounded_rectangle(
+            area.position(),
+            area.size(),
+            iced::border::Radius::default()
+                .top_left(corner)
+                .bottom_left(corner),
+        );
+        frame.fill(&face, look.fill);
+        if look.frame != look.fill {
+            let edge = Path::rounded_rectangle(
+                Point::new(area.x + 0.5, area.y + 0.5),
+                Size::new(area.width - 1.0, area.height - 1.0),
+                iced::border::Radius::default()
+                    .top_left(corner - 0.5)
+                    .bottom_left(corner - 0.5),
+            );
+            frame.stroke(
+                &edge,
+                Stroke::default().with_color(look.frame).with_width(1.0),
+            );
+        }
+        // Filled and pointed, not a chevron: right while closed, up while open.
+        let (c, long, short) = (
+            area.center(),
+            crate::style::detail::VIEW_TOGGLE_TRIANGLE,
+            crate::style::detail::VIEW_TOGGLE_TRIANGLE * 0.75,
+        );
+        let points = if self.open {
+            [
+                Point::new(c.x - long / 2.0, c.y + short / 2.0),
+                Point::new(c.x, c.y - short / 2.0),
+                Point::new(c.x + long / 2.0, c.y + short / 2.0),
+            ]
+        } else {
+            [
+                Point::new(c.x - short / 2.0, c.y - long / 2.0),
+                Point::new(c.x + short / 2.0, c.y),
+                Point::new(c.x - short / 2.0, c.y + long / 2.0),
+            ]
+        };
+        let glyph = Path::new(|p| {
+            p.move_to(points[0]);
+            p.line_to(points[1]);
+            p.line_to(points[2]);
+            p.close();
+        });
+        frame.fill(&glyph, look.ink);
+    }
+}
+
 pub(crate) struct Fold {
     pub folded: bool,
 }

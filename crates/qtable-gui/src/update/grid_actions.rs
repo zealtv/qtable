@@ -3,7 +3,7 @@ use crate::app::App;
 use crate::edit_actions::{
     clear_drafts, create_clip, execute, execute_edit, execute_structural_edit, move_clip_edit,
 };
-use crate::selection::ColumnOwner;
+use crate::selection::{ClipSelection, ColumnOwner, SlotGrid, SlotKey};
 use crate::{grid, inspector_panel};
 use qtable_engine::edit::ProjectEdit;
 use qtable_engine::engine::Command;
@@ -97,7 +97,10 @@ pub(crate) fn update(app: &mut App, action: grid::Action) {
                 .select_column(ColumnOwner::Track(track), Some(slot));
             app.selection.inspector_tab = inspector_panel::Tab::Clip;
             let destination = grid::Selection { track, slot };
-            app.selection.clips.single(destination);
+            match SlotKey::of(app.engine.project(), destination) {
+                Some(key) => app.selection.clips.single(key),
+                None => app.selection.clips = Default::default(),
+            }
             if app.selection.move_clip {
                 if let Some(source) = app.selection.clip
                     && let Some(edit) = move_clip_edit(source, destination)
@@ -127,7 +130,7 @@ pub(crate) fn update(app: &mut App, action: grid::Action) {
             // A right-click inside a multi-clip selection keeps it, as in Live 12.1 (checked
             // 2026-12-11), so a colour pick reaches every selected clip.
             let at = grid::Selection { track, slot };
-            let kept = Some(app.selection.selected_clips())
+            let kept = Some(app.selection.selected_clips(app.project()))
                 .filter(|clips| clips.len() > 1 && clips.contains(&at))
                 .map(|_| app.selection.clips.clone());
             update(app, grid::Action::Select(track, slot));
@@ -301,6 +304,13 @@ pub(crate) fn update(app: &mut App, action: grid::Action) {
                 Command::Edit(ProjectEdit::SetGroupFolded { group, folded }),
             )
         }
+        grid::Action::ResizeColumns { tracks, width } => execute_edit(
+            app,
+            Command::Edit(ProjectEdit::SetTrackWidths {
+                tracks,
+                width: grid::width::stored(width),
+            }),
+        ),
         grid::Action::StopGroup(group) => execute(app, Command::StopGroup { group }),
         grid::Action::DropClip { from, to, copy } => {
             if from == to {
@@ -367,35 +377,33 @@ pub(crate) fn update(app: &mut App, action: grid::Action) {
     }
 }
 
-/// A Shift or Command press on a clip: Live's range or toggle, within the clip's track. A press
-/// in another track starts a new selection there.
-fn click_clip(app: &mut App, track: TrackId, slot: usize, range: bool) {
+/// A Shift or Command press on a slot, clip or empty: a rectangle from the anchor or a toggle of
+/// that slot, across the visible clip tracks and scenes, as Live 12 selected on 2026-12-16.
+pub(super) fn click_clip(app: &mut App, track: TrackId, slot: usize, range: bool) {
     let at = grid::Selection { track, slot };
-    let Some(model) = app.project().track(track) else {
+    let Some(key) = SlotKey::of(app.project(), at) else {
         return;
     };
-    let order: Vec<_> = (0..model.slots.len())
-        .filter(|&s| model.clip(s).is_some())
-        .map(|slot| grid::Selection { track, slot })
-        .collect();
-    if app.selection.move_clip || !order.contains(&at) {
+    if app.selection.move_clip {
         return update(app, grid::Action::Select(track, slot));
     }
-    // Extend the current set only while it stands and lies in this track.
-    let mut clips = crate::selection::ClipSelection::default();
-    if let Some(clip) = app.selection.clip.filter(|c| c.track == track) {
-        if app.selection.clips.members.contains(&clip) {
+    // Extend the current selection while it stands; otherwise start from the selected slot.
+    let mut clips = ClipSelection::default();
+    if let Some(corner) = app.selection.corner(app.project()) {
+        if app.selection.clips.members.contains(&corner.1) {
             clips = app.selection.clips.clone();
         } else {
-            clips.single(clip);
+            clips.single(corner.1);
         }
     }
-    let primary = clips.click(&order, at, range, !range);
-    let shown = primary.unwrap_or(at);
+    let primary = clips.click(&SlotGrid::of(app.project()), key, range, !range);
+    let Some(shown) = primary.unwrap_or(key).resolve(app.project()) else {
+        return;
+    };
     update(app, grid::Action::Select(shown.track, shown.slot));
     app.selection.clips = clips;
     if primary.is_none() {
-        // Command took the last clip out: nothing stays selected, as for scenes.
+        // Command took the last slot out: nothing stays selected, as for scenes.
         app.selection.clip = None;
         app.selection.clear_cell();
     }
@@ -424,6 +432,7 @@ fn drop_clips(app: &mut App, from: grid::Selection, slots: Vec<usize>, offset: i
         .selection
         .clips
         .anchor
+        .and_then(|a| a.resolve(app.project()))
         .filter(|a| a.track == track && slots.contains(&a.slot))
         .unwrap_or(primary);
     if !execute_structural_edit(app, Command::Edit(edit)) {
@@ -434,8 +443,11 @@ fn drop_clips(app: &mut App, from: grid::Selection, slots: Vec<usize>, offset: i
         return;
     };
     update(app, grid::Action::Select(track, shown.slot));
-    app.selection.clips.set(
-        slots.into_iter().filter_map(shifted).collect(),
-        shifted(anchor.slot),
-    );
+    let key = |sel: grid::Selection| SlotKey::of(app.project(), sel);
+    let members = slots
+        .into_iter()
+        .filter_map(|slot| key(shifted(slot)?))
+        .collect();
+    let anchor = shifted(anchor.slot).and_then(key);
+    app.selection.clips.set(members, anchor);
 }

@@ -1,7 +1,7 @@
 //! Borrowed canvas models; only lightweight cell status is built on each tick.
 use super::{
-    Action, CELL_H, Cell, CellBuilder, FOLD_W, FOOTER_H, GAP, Grid, Layout, LayoutCache, MASTER_W,
-    Master, RenameTarget, Row, Selection, cell_status, follow_queued,
+    Action, CELL_H, Cell, CellBuilder, FOLD_W, FOOTER_H, GAP, Grid, Layout, LayoutCache, Master,
+    RenameTarget, Row, Selection, cell_status, follow_queued,
 };
 
 use super::band;
@@ -129,14 +129,15 @@ struct Areas {
 
 impl Areas {
     /// The region at `size`, with the strip rows `checked` (none when the window draws no
-    /// strip), Map Mode's navigation row if on, and the output columns `between_width` wide.
+    /// strip), Map Mode's navigation row if on, the output columns `between_width` wide and
+    /// Main `main_w` wide.
     fn of(
         size: iced::Size,
         map_mode: bool,
         checked: &[Row],
         scenes: usize,
         header_h: f32,
-        between_width: f32,
+        (between_width, main_w): (f32, f32),
     ) -> Self {
         let navigation_h = if map_mode { CELL_H } else { 0.0 };
         // A short window hides whole sections in Live's order; the checks are not touched.
@@ -145,7 +146,7 @@ impl Areas {
         let footer_h = FOOTER_H + navigation_h;
         let column_h = size.height.max(footer_h + band_h);
         let body_h = (column_h - footer_h - band_h).max(0.0);
-        let track_viewport = (size.width - between_width - MASTER_W - 2.0 * REGION_GAP).max(0.0);
+        let track_viewport = (size.width - between_width - main_w - 2.0 * REGION_GAP).max(0.0);
         Self {
             navigation_h,
             open_rows,
@@ -197,6 +198,8 @@ fn build<'a, M: 'a>(
     let cols = &layout.columns;
     let grid_width = cols.iter().map(|c| c.width + GAP).sum::<f32>();
     let width = GAP + grid_width;
+    // ⌘A can select every slot: look members up by hash, not by a scan per cell.
+    let members: std::collections::HashSet<_> = selected_clips.iter().copied().collect();
     let cells = project
         .tracks
         .iter()
@@ -223,7 +226,7 @@ fn build<'a, M: 'a>(
                                 track: track.id,
                                 slot,
                             })
-                            || selected_clips.contains(&Selection {
+                            || members.contains(&Selection {
                                 track: track.id,
                                 slot,
                             })
@@ -300,8 +303,11 @@ fn build<'a, M: 'a>(
         visible: between_width > 0.0,
         shift_down,
     };
+    let main_w = super::width::of(&project.main);
     let master = Master {
         header_h,
+        width: main_w,
+        pointer: header_gestures.pointer.clone(),
         shown: Default::default(),
         status_row: false,
         main: &project.main,
@@ -342,7 +348,7 @@ fn build<'a, M: 'a>(
             },
             project.scenes.len(),
             header_h,
-            between_width,
+            (between_width, main_w),
         );
         let open_rows: &[Row] = &fitted;
         let mut grid = grid.clone();
@@ -494,7 +500,7 @@ fn build<'a, M: 'a>(
             header_outputs,
             header_gutter(),
             crate::browser::columns(
-                Element::from(master.clone().with_help(MASTER_W, header_h)).map(wrap),
+                Element::from(master.clone().with_help(main_w, header_h)).map(wrap),
                 "main-header",
                 device_geometry.clone(),
                 &main_layout.columns,
@@ -511,15 +517,15 @@ fn build<'a, M: 'a>(
             gutter(),
             main_column(
                 crate::browser::columns(
-                    Element::from(master.clone().with_help(MASTER_W, content_h)).map(wrap),
+                    Element::from(master.clone().with_help(main_w, content_h)).map(wrap),
                     "main",
                     device_geometry.clone(),
                     &main_layout.columns,
                     &main_layout.xs,
                     device_drag
                 ),
-                scene_editor_layer(project, name_editor.as_ref(), header_h),
-                content_h,
+                scene_editor_layer(project, name_editor.as_ref(), header_h, main_w),
+                (main_w, content_h),
             )
         ]
         .spacing(0);
@@ -529,6 +535,7 @@ fn build<'a, M: 'a>(
             scene_layers = scene_layers.push(
                 crate::control::viewport::report(
                     iced::widget::canvas(super::scene_drag::SceneDrag {
+                        main_w,
                         viewport: viewport.clone(),
                         pointer: header_gestures.pointer.clone(),
                         header_h,
@@ -575,7 +582,7 @@ fn build<'a, M: 'a>(
                 pinned = pinned.push(band::tracks(
                     &layout,
                     &grid.selection_view(),
-                    &|owner| build(row, owner),
+                    &|owner, fit| build(row, owner, fit),
                     row,
                 ));
             }
@@ -616,8 +623,8 @@ fn build<'a, M: 'a>(
             status_tip(CELL_H, "Global Follow Actions"),
             Space::new().width(Length::Fixed(GAP)),
         ]
-        .width(Length::Fixed(MASTER_W));
-        let status = iced::widget::stack![status.with_help(MASTER_W, FOOTER_H), tips];
+        .width(Length::Fixed(main_w));
+        let status = iced::widget::stack![status.with_help(main_w, FOOTER_H), tips];
         let output_content_width = output_layout.end().max(between_width);
         let output_status = iced::widget::Canvas::new(super::status_row::Outputs {
             layout: Rc::clone(&output_layout),
@@ -638,7 +645,7 @@ fn build<'a, M: 'a>(
                 output_pinned = output_pinned.push(band::tracks(
                     &output_layout,
                     &scene_area.selection(),
-                    &|owner| build(row, owner),
+                    &|owner, fit| build(row, owner, fit),
                     row,
                 ));
             }
@@ -671,13 +678,12 @@ fn build<'a, M: 'a>(
                 main_band = main_band.push(band::tracks(
                     &main_layout,
                     &main_selection,
-                    &|owner| build(row, owner),
+                    &|owner, fit| build(row, owner, fit),
                     row,
                 ));
             }
         }
-        let mut main_footer =
-            column![Element::from(status).map(wrap)].width(Length::Fixed(MASTER_W));
+        let mut main_footer = column![Element::from(status).map(wrap)].width(Length::Fixed(main_w));
         if map_mode {
             main_footer = main_footer.push(super::navigation::view(selected_row).map(wrap));
         }
@@ -696,10 +702,10 @@ fn build<'a, M: 'a>(
 fn main_column<'a, M: 'a>(
     canvas: Element<'a, M>,
     editor: Option<iced::widget::Container<'a, M>>,
-    height: f32,
+    (width, height): (f32, f32),
 ) -> Element<'a, M> {
     match editor {
-        Some(editor) => stack![canvas, editor.width(MASTER_W).height(height)].into(),
+        Some(editor) => stack![canvas, editor.width(width).height(height)].into(),
         None => canvas,
     }
 }
@@ -759,18 +765,14 @@ fn scene_editor_layer<'a, M: 'a>(
     project: &Project,
     rename: Option<&NameEditor<'a, M>>,
     header_h: f32,
+    main_w: f32,
 ) -> Option<iced::widget::Container<'a, M>> {
     let (RenameTarget::Scene(id), editor) = rename? else {
         return None;
     };
     let row = project.scenes.iter().position(|s| s.id == *id)?;
     let top = header_h + row as f32 * (CELL_H + GAP);
-    Some(place(
-        editor,
-        CELL_H,
-        top,
-        MASTER_W - CELL_H - SCENE_NUMBER_W,
-    ))
+    Some(place(editor, CELL_H, top, main_w - CELL_H - SCENE_NUMBER_W))
 }
 
 /// `editor`, `width` wide, with its top-left corner at (`left`, `top`) in the grid canvas.

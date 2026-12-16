@@ -3,7 +3,8 @@
 //! Shift+Tab to the previous, and each wraps from the last box to the first and back, so the
 //! keys cycle among the hit's boxes and the hit stays selected. A box iced cannot focus (a
 //! Bool toggle, a listed Path variable's dropdown) is not in the cycle. From anywhere else,
-//! Tab keeps moving through the window's fields as before.
+//! Tab keeps moving through the window's fields as before. Shift+Tab with no field focused is
+//! Live's Toggle Clip/Device View (`detail_switch::switch`), not a step to the last field.
 use crate::app::App;
 use crate::drafts::{ClipField, DraftKey};
 use crate::messages::Message;
@@ -19,7 +20,7 @@ use std::collections::HashSet;
 /// fields, and, for a single hit, its arguments. Whether they are drawn (and so focusable) is
 /// the widget tree's to say.
 fn strip_keys(app: &App) -> Vec<DraftKey> {
-    let Some(selection) = app.selection.clip else {
+    let Some(selection) = crate::detail_switch::shown_clip(app) else {
         return Vec::new();
     };
     let (track, slot) = (selection.track, selection.slot);
@@ -52,6 +53,7 @@ pub(crate) fn tab(app: &App, backwards: bool) -> Task<Message> {
             .collect(),
         backwards,
         boxes: Vec::new(),
+        any_focused: false,
     })
 }
 
@@ -61,6 +63,8 @@ struct Cycle {
     strip: HashSet<Id>,
     backwards: bool,
     boxes: Vec<(Id, bool)>,
+    /// Whether any field in the window holds focus, in the strip or not.
+    any_focused: bool,
 }
 
 impl Operation<Message> for Cycle {
@@ -69,12 +73,16 @@ impl Operation<Message> for Cycle {
     }
 
     fn focusable(&mut self, id: Option<&Id>, _: Rectangle, state: &mut dyn Focusable) {
+        self.any_focused |= state.is_focused();
         if let Some(id) = id.filter(|id| self.strip.contains(*id)) {
             self.boxes.push((id.clone(), state.is_focused()));
         }
     }
 
     fn finish(&self) -> Outcome<Message> {
+        if self.backwards && !self.any_focused {
+            return Outcome::Some(Message::SwitchDetailView);
+        }
         let count = self.boxes.len();
         // One box has nowhere to cycle to: Tab leaves it, as it leaves any lone field.
         let target = self

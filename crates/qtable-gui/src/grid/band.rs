@@ -1,6 +1,7 @@
 //! The five rows under the grid: Output, Path, Mixer, Track Delay and Throughput. Every column (track, group, output, Main) gets a cell in each open
 //! row at the same height, so the rows line up; a kind that lacks a row's content draws nothing.
 use super::layout::ColumnKey;
+use super::narrow::Fit;
 use super::{CELL_H, FOOTER_H, GAP, HEADER_H, Layout};
 use crate::control::LIVE_DARK;
 use crate::control::rule::{Axis, Level, rule_sized};
@@ -70,14 +71,9 @@ const HIDE_ORDER: [Row; 4] = [Row::TrackDelay, Row::Output, Row::Path, Row::Thro
 /// the window brings them back in reverse; the user's checks stay as they are.
 pub(crate) fn fitting(rows: &[Row], height: f32, scenes: usize, header_h: f32) -> Vec<Row> {
     let wanted = scenes.min(PREFERRED_SLOT_ROWS) as f32 * (CELL_H + GAP);
-    let mut shown = rows.to_vec();
-    for hidden in HIDE_ORDER {
-        if header_h + wanted + FOOTER_H + rows_height(&shown) <= height {
-            break;
-        }
-        shown.retain(|row| *row != hidden);
-    }
-    shown
+    crate::control::drop_whole::keep(rows, &HIDE_ORDER, |shown| {
+        header_h + wanted + FOOTER_H + rows_height(shown) <= height
+    })
 }
 
 /// The least a grid column needs: the header row, the status row, the Mixer and
@@ -86,9 +82,10 @@ pub(crate) const fn least_height() -> f32 {
     HEADER_H + LEAST_SLOT_ROWS as f32 * (CELL_H + GAP) + FOOTER_H + Row::Mixer.height()
 }
 
-/// Draws a band cell under one column, whatever its kind: the grid decides the geometry, the
-/// caller draws the content and branches on the track's capabilities.
-pub(crate) type CellBuilder<'a, M> = Rc<dyn Fn(Row, TrackId) -> Element<'a, M> + 'a>;
+/// Draws a band cell under one column, whatever its kind: the grid decides the geometry and what
+/// the column's width shows (`narrow::Fit`), the caller draws the content and branches on the
+/// track's capabilities.
+pub(crate) type CellBuilder<'a, M> = Rc<dyn Fn(Row, TrackId, Fit) -> Element<'a, M> + 'a>;
 
 /// A row's content under its rule, `row.height()` tall in all.
 pub(crate) fn framed<'a, M: 'a>(row: Row, content: Element<'a, M>) -> Element<'a, M> {
@@ -101,10 +98,13 @@ pub(crate) fn framed<'a, M: 'a>(row: Row, content: Element<'a, M>) -> Element<'a
     .into()
 }
 
+/// A column's cell. Its content keeps inside the column: what a narrow column can't hold leaves
+/// whole (`narrow`), and the clip is a backstop so nothing ever draws over its neighbour.
 fn cell<'a, M: 'a>(content: Element<'a, M>, width: f32, selected: bool) -> Element<'a, M> {
     container(content)
         .width(Length::Fixed(width))
         .height(Length::Fill)
+        .clip(true)
         .style(move |_| container::Style {
             background: Some(
                 if selected {
@@ -123,14 +123,20 @@ fn cell<'a, M: 'a>(content: Element<'a, M>, width: f32, selected: bool) -> Eleme
 pub(super) fn tracks<'a, M: 'a>(
     layout: &Layout,
     selection: &SelectionView<'_>,
-    build: &dyn Fn(TrackId) -> Element<'a, M>,
+    build: &dyn Fn(TrackId, Fit) -> Element<'a, M>,
     row: Row,
 ) -> Element<'a, M> {
     let mut cells = row![Space::new().width(0)].spacing(GAP);
     for col in &layout.columns {
         let ColumnKey::Track(owner) = col.key;
+        let fit = Fit::at(col.width);
+        let content = if fit.shows_row(row) {
+            build(owner, fit)
+        } else {
+            Space::new().into()
+        };
         cells = cells.push(cell(
-            framed(row, build(owner)),
+            framed(row, content),
             col.width,
             selection.column_selected(col),
         ));

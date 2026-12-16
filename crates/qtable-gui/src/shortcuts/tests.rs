@@ -86,6 +86,10 @@ fn the_chords_are_recognised_with_cmd_alone_or_with_shift() {
     assert_eq!(chord(&capital, shifted), Some(Shortcut::SaveAs));
     assert_eq!(chord(&s, shifted), Some(Shortcut::SaveAs));
     assert_eq!(chord(&comma, Modifiers::COMMAND), Some(Shortcut::Settings));
+    let (n, o) = (Key::Character("n".into()), Key::Character("O".into()));
+    assert_eq!(chord(&n, Modifiers::COMMAND), Some(Shortcut::New));
+    assert_eq!(chord(&o, Modifiers::COMMAND), Some(Shortcut::Open));
+    assert_eq!(chord(&n, shifted), None);
     // Undo and redo stay on the same path.
     let z = Key::Character("z".into());
     assert!(matches!(

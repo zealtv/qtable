@@ -71,12 +71,13 @@ impl ParameterInfo<'_> {
     /// with no modulation: an Enum's index as it is, anything else through the parameter flow
     /// (the clamp, then the mapping), then the wire conversion. None where it selects nothing.
     pub fn sent_argument(&self, field: &FieldInfo<'_>, value: f64) -> Option<OscArgument> {
-        let value = if field.control == Control::Enum {
-            value
-        } else {
-            parameter_value_flow(&field.spec, value, 0.0, self.mapping).ok()?
-        };
-        field.argument(value)
+        field.argument(wire_input(
+            &field.spec,
+            self.mapping,
+            field.control,
+            value,
+            0.0,
+        )?)
     }
 }
 

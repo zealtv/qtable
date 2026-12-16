@@ -5,7 +5,14 @@
 //! `rand(a, b)` and `shuffle(set)`, and each has a `true` twin (`truepick`, `truerand`,
 //! `trueshuffle`) that draws from a seed the engine takes from the system once each time it
 //! starts. `shuffle` visits every value of its set once in a random order, then a new order,
-//! counted per lane: a lane's k-th hit takes the k-th value.
+//! counted per lane: a lane's k-th hit takes the k-th value. `step(set)` (decided 2026-12-16)
+//! counts the same way and sends the set in the order typed, then starts again from the first;
+//! it draws nothing, so it has no `true` twin, and it may list a value more than once
+//! (`step(0..3, 2..1)` goes up and back down), which `pick` and `shuffle` refuse.
+//!
+//! A range lists its values from the first number typed to the second, both included (decided
+//! 2026-12-16): `48..0` holds the values of `0..48`, and `rand(5, 1)` takes its bounds as
+//! `rand(1, 5)` does. Another spelling draws apart, so `pick(48..0)` and `pick(0..48)` differ.
 //!
 //! An expression's type is fixed when it is parsed. In an argument a set is all whole numbers
 //! (an Int), Floats and whole numbers (a Float), or names (a String), and `rand` follows its
@@ -15,7 +22,7 @@
 //! The evaluator is pure: a value is a function of the expression and a [`Draw`], the key of
 //! one send (the set's seed, the voice, the hit's beat and the hit's rank among hits of its lane
 //! on the same beat; for `shuffle`, the lane's own count of hits before this one in place of the
-//! beat). The expression adds its own key ([`Expression::key`]): its spelling, not the lane or
+//! beat; `step` reads only that count). The expression adds its own key ([`Expression::key`]): its spelling, not the lane or
 //! where it sits in its message. So the same expression in the same clip
 //! on the same beat sends the same value, on every lane and twice in one message (decided
 //! 2026-12-16, before v4.2 shipped expressions): `/{pick(0..48)}/opacity 0.5` and
@@ -43,6 +50,7 @@ pub enum Place {
 enum Function {
     Pick,
     Shuffle,
+    Step,
     Rand,
 }
 
@@ -58,7 +66,9 @@ pub enum Gives {
 
 #[derive(Clone, Debug, PartialEq)]
 enum Item {
-    /// Whole numbers from the first to the second, both included; one number is `n..n`.
+    /// Whole numbers from the first typed to the second, both included, listed in that
+    /// order: `0..48` counts up and `48..0` counts down over the same values; one number is
+    /// `n..n`.
     Whole(i32, i32),
     Float(f32),
     Name(String),
@@ -67,7 +77,7 @@ enum Item {
 impl Item {
     fn count(&self) -> u64 {
         match self {
-            Self::Whole(low, high) => (i64::from(*high) - i64::from(*low) + 1) as u64,
+            Self::Whole(first, last) => (i64::from(*last) - i64::from(*first)).unsigned_abs() + 1,
             Self::Float(_) | Self::Name(_) => 1,
         }
     }
@@ -75,7 +85,7 @@ impl Item {
 
 #[derive(Clone, Debug, PartialEq)]
 enum Body {
-    /// `pick` or `shuffle`: the items in the order typed, and how many values they hold.
+    /// `pick`, `shuffle` or `step`: the items in the order typed, and how many values they hold.
     Set { items: Vec<Item>, count: u64 },
     /// `rand` of two whole numbers: both ends included.
     WholeRange(i32, i32),
@@ -98,7 +108,7 @@ pub struct Expression {
     key: u64,
 }
 
-const FUNCTIONS: &str = "pick, shuffle, rand, truepick, trueshuffle, truerand";
+const FUNCTIONS: &str = "pick, shuffle, step, rand, truepick, trueshuffle, truerand";
 
 impl Expression {
     /// Parse the text between an expression's braces, for `place`.
@@ -118,6 +128,7 @@ impl Expression {
         let (function, fresh) = match name {
             "pick" => (Function::Pick, false),
             "shuffle" => (Function::Shuffle, false),
+            "step" => (Function::Step, false),
             "rand" => (Function::Rand, false),
             "truepick" => (Function::Pick, true),
             "trueshuffle" => (Function::Shuffle, true),
@@ -145,7 +156,8 @@ impl Expression {
         )?;
         let (body, gives) = match function {
             Function::Rand => rand_body(name, &items, place, &usage)?,
-            Function::Pick | Function::Shuffle => set_body(inner, &items, place)?,
+            Function::Pick | Function::Shuffle => set_body(inner, &items, place, false)?,
+            Function::Step => set_body(inner, &items, place, true)?,
         };
         if function == Function::Shuffle
             && let Body::Set { count, .. } = body
@@ -187,9 +199,15 @@ impl Expression {
         self.fresh
     }
 
-    /// Whether it is `shuffle` or `trueshuffle`, which counts its lane's hits ([`Draw::count`]).
+    /// Whether it is `shuffle` or `trueshuffle`.
     pub fn is_shuffle(&self) -> bool {
         self.function == Function::Shuffle
+    }
+
+    /// Whether it reads its lane's count of hits ([`Draw::count`]): `shuffle`, `trueshuffle`
+    /// and `step`.
+    pub fn counts_hits(&self) -> bool {
+        matches!(self.function, Function::Shuffle | Function::Step)
     }
 
     /// The type an argument expression sends: Text (an address's) reads as a String.
@@ -250,10 +268,12 @@ impl Expression {
 
 impl Expression {
     /// Which of a set's `count` values one send takes: `pick` any, evenly; `shuffle` the
-    /// value its lane's count of hits reaches in the round's order.
+    /// value its lane's count of hits reaches in the round's order; `step` the value its
+    /// lane's count of hits reaches in the order typed, wrapping at the end.
     fn place(&self, draw: &Draw, count: u64) -> u64 {
         match self.function {
             Function::Shuffle => draw.shuffled(self.key, self.fresh, count),
+            Function::Step => draw.count % count.max(1),
             Function::Pick | Function::Rand => scale(draw.raw(self.key, self.fresh), count),
         }
     }
@@ -295,7 +315,11 @@ fn nth(items: &[Item], mut index: u64) -> Value<'_> {
         let count = item.count();
         if index < count {
             return match item {
-                Item::Whole(low, _) => Value::Whole((i64::from(*low) + index as i64) as i32),
+                Item::Whole(first, last) => {
+                    let offset = index as i64;
+                    let offset = if last < first { -offset } else { offset };
+                    Value::Whole((i64::from(*first) + offset) as i32)
+                }
                 Item::Float(value) => Value::Float(*value),
                 Item::Name(name) => Value::Name(name),
             };
@@ -417,9 +441,8 @@ fn item(text: &str) -> ModelResult<Typed> {
                 ))),
             }
         };
-        let (low, high) = (bound(low)?, bound(high)?);
-        require(low <= high, &format!("{text} holds no values"))?;
-        return Ok(Typed::Whole(low, high));
+        // Typed order is kept: `48..0` lists the values of `0..48` downwards.
+        return Ok(Typed::Whole(bound(low)?, bound(high)?));
     }
     if let Some(number) = infer_number(text)? {
         return Ok(number);
@@ -489,7 +512,8 @@ fn rand_body(name: &str, items: &[&str], place: Place, usage: &str) -> ModelResu
                     require(value >= 0, &format!("an address can't take {text}"))?;
                 }
             }
-            require(low <= high, &empty().0)?;
+            // Either order draws from the same values; the body keeps them low to high.
+            let (low, high) = (low.min(high), low.max(high));
             let gives = match place {
                 Place::Address => Gives::Text,
                 Place::Argument => Gives::Int,
@@ -511,19 +535,29 @@ fn rand_body(name: &str, items: &[&str], place: Place, usage: &str) -> ModelResu
                 _ => unreachable!("rand's bounds are numbers"),
             };
             let (low, high) = (float(low), float(high));
-            require(low < high, &empty().0)?;
+            // Either order spans the same values: the lower bound up to just under the higher.
+            // Equal bounds span no width and hold nothing.
+            require(low != high, &empty().0)?;
+            let (low, high) = (low.min(high), low.max(high));
             Ok((Body::FloatRange(low, high), Gives::Float))
         }
     }
 }
 
-fn set_body(call: &str, items: &[&str], place: Place) -> ModelResult<(Body, Gives)> {
+/// A set's body; `repeats` lets it list a value more than once (`step` only).
+fn set_body(call: &str, items: &[&str], place: Place, repeats: bool) -> ModelResult<(Body, Gives)> {
     let mut parsed = Vec::with_capacity(items.len());
     for text in items {
         let typed = item(text)?;
         let item = match (place, typed) {
-            (Place::Address, Typed::Whole(low, _)) if low < 0 => {
-                let shown = text.split("..").next().unwrap_or(text).trim();
+            (Place::Address, Typed::Whole(first, last)) if first.min(last) < 0 => {
+                // The end that is negative: the first typed when both are.
+                let mut ends = text.split("..").map(str::trim);
+                let (first_text, last_text) = (ends.next().unwrap_or(text), ends.next());
+                let shown = match last_text {
+                    Some(last_text) if first >= 0 => last_text,
+                    _ => first_text,
+                };
                 return Err(ModelError(format!("an address can't take {shown}")));
             }
             (Place::Address, Typed::Float(_)) => {
@@ -572,7 +606,7 @@ fn set_body(call: &str, items: &[&str], place: Place) -> ModelResult<(Body, Give
             }
         }
     };
-    if let Some(twice) = repeated(&parsed, items) {
+    if !repeats && let Some(twice) = repeated(&parsed, items) {
         return Err(ModelError(format!("{call}: {twice} is there twice")));
     }
     let count = parsed.iter().map(Item::count).sum();
@@ -591,10 +625,11 @@ fn repeated(items: &[Item], texts: &[&str]) -> Option<String> {
     let mut wholes: Vec<(i32, i32)> = items
         .iter()
         .filter_map(|item| match item {
-            Item::Whole(low, high) => Some((*low, *high)),
+            Item::Whole(first, last) => Some(((*first).min(*last), (*first).max(*last))),
             _ => None,
         })
         .collect();
+    // Ranges compare by their lower end, whichever way they were typed.
     wholes.sort_unstable();
     if let Some(pair) = wholes.windows(2).find(|pair| pair[1].0 <= pair[0].1) {
         return Some(pair[1].0.to_string());
@@ -650,8 +685,9 @@ pub struct Draw {
     /// How many hits of the same lane sit on the same position before this one.
     pub tie: u64,
     /// The lane's own count of hits before this one (its k): those the voice's timeline puts
-    /// before this hit's beat, then its tie rank. Only `shuffle` reads it; it is worked out
-    /// only for a lane that shuffles, and is 0 elsewhere.
+    /// before this hit's beat, then its tie rank. Only `shuffle` and `step` read it; it is
+    /// worked out only for a lane that holds one ([`MessageLane::counts_hits`]), and is 0
+    /// elsewhere.
     pub count: u64,
 }
 
@@ -781,7 +817,7 @@ pub struct SendAt<'a> {
     /// The clip's event indices sorted by position, ties in index order (the voice's order).
     pub by_position: &'a [usize],
     /// How many of the lane's hits the voice's timeline puts before this hit's beat; worked out
-    /// only for a lane that shuffles ([`MessageLane::shuffles`]), else 0.
+    /// only for a lane that shuffles or steps ([`MessageLane::counts_hits`]), else 0.
     pub lane_before: u64,
 }
 

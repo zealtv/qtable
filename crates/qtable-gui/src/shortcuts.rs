@@ -6,6 +6,7 @@
 //! | Space | starts or stops the transport; a text field that has the keyboard types the space, and an open pop-up menu swallows it |
 //! | Cmd-S | commits unsaved typing, then Save, and the field releases the keyboard; a rejected value shows its error, nothing saves, the field keeps the keyboard, and the draft stays so the next save refuses too until Escape drops it |
 //! | Cmd-Shift-S | the same, then Save As |
+//! | Cmd-N, Cmd-O | the same, then New or Open: the Control Bar's file buttons can leave a narrow window (2026-12-17), so each keeps a key, as in Live |
 //! | Cmd-, | commits unsaved typing as a click elsewhere does, then opens Settings and releases the field; a rejected value reverts to the set's value, as Escape does |
 //! | Cmd-Z, Cmd-Shift-Z | undo and redo (`undo.rs`): they drop the typing instead |
 //!
@@ -26,6 +27,8 @@ pub(crate) enum Shortcut {
     History(crate::undo::Step),
     Save,
     SaveAs,
+    New,
+    Open,
     /// Cmd-, (Ctrl-, off the Mac).
     Settings,
 }
@@ -40,6 +43,8 @@ pub(crate) fn chord(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
         Key::Character("s" | "S") if modifiers == Modifiers::COMMAND | Modifiers::SHIFT => {
             Some(Shortcut::SaveAs)
         }
+        Key::Character("n" | "N") if modifiers == Modifiers::COMMAND => Some(Shortcut::New),
+        Key::Character("o" | "O") if modifiers == Modifiers::COMMAND => Some(Shortcut::Open),
         Key::Character(",") if modifiers == Modifiers::COMMAND => Some(Shortcut::Settings),
         _ => None,
     }
@@ -79,6 +84,8 @@ pub(crate) fn update(app: &mut App, shortcut: Shortcut) -> Task<Message> {
         Shortcut::History(step) => crate::undo::update(app, step),
         Shortcut::Save => save(app, FileMessage::Save),
         Shortcut::SaveAs => save(app, FileMessage::SaveAs),
+        Shortcut::New => save(app, FileMessage::New),
+        Shortcut::Open => save(app, FileMessage::Open),
         Shortcut::Settings => settings(app),
     }
 }
@@ -90,9 +97,10 @@ pub(crate) fn release_field() -> Task<Message> {
     iced::advanced::widget::operate(iced::advanced::widget::operation::focusable::unfocus())
 }
 
-/// Save and Save As write the file, so they never write over a value the engine rejected. A
-/// rejected value leaves the field focused and its error showing, so it can be put right. After a
-/// save that went ahead, the field releases the keyboard.
+/// Save and Save As write the file, so they never write over a value the engine rejected; New
+/// and Open, which leave the set, take the same path. A rejected value leaves the field focused
+/// and its error showing, so it can be put right. After a file action that went ahead, the field
+/// releases the keyboard.
 fn save(app: &mut App, message: FileMessage) -> Task<Message> {
     if !commit_typing(app) {
         return Task::none();

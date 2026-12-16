@@ -242,7 +242,7 @@ fn detail_band_uses_fixed_device_height_and_only_clip_scene_offer_a_drag() {
             let mut widget = view(
                 &app,
                 Space::new().height(Length::Fill).into(),
-                Some(crate::view::detail_view(&app)),
+                detail_of(&app),
             );
             let mut tree = Tree::new(widget.as_widget());
             let node = widget.as_widget_mut().layout(
@@ -374,5 +374,14 @@ fn browser_tooltip_clears_its_switch_at_the_top_window_edge() {
             bounds.x + bounds.width,
             bounds.y + bounds.height
         )));
+    }
+}
+
+/// The views the window shows for `app`, as `view::view` builds them.
+fn detail_of(app: &App) -> crate::view::Detail<'_> {
+    use crate::detail_switch::{View, shows};
+    crate::view::Detail {
+        clip: shows(app, View::Clip).then(|| crate::view::clip_view(app)),
+        devices: shows(app, View::Devices).then(|| crate::view::device_view(app)),
     }
 }

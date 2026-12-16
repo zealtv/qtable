@@ -1,11 +1,12 @@
 //! Keyboard navigation of the Session grid: arrows move a cursor between track titles,
 //! clip slots and scenes (Live 12 manual, Accessibility and Keyboard Navigation, 2026-10-11).
-use super::{edit, grid_actions};
+use super::{edit, grid_actions, scene_actions};
 use crate::app::App;
 use crate::edit_actions::execute;
 use crate::focus::{Direction, Focus, GridKey};
 use crate::grid;
 use crate::messages::{EditMessage, Message};
+use crate::selection::{ColumnOwner, SlotGrid};
 use iced::Task;
 use qtable_engine::engine::Command;
 use qtable_engine::model::{Project, TrackId};
@@ -24,15 +25,21 @@ pub(super) fn update(app: &mut App, key: GridKey) -> Task<Message> {
     if app.focus != Focus::Grid {
         return Task::none();
     }
-    if matches!(key, GridKey::Move(_) | GridKey::Launch) {
+    if matches!(key, GridKey::Move(_) | GridKey::Extend(_) | GridKey::Launch) {
         app.control_focus.clear();
     }
     match key {
         GridKey::Move(direction) => step(app, direction),
+        GridKey::Extend(direction) => extend(app, direction),
         GridKey::Reorder(direction) => reorder(app, direction),
         GridKey::Launch => launch(app),
     }
-    reveal(app)
+    match key {
+        GridKey::Extend(_) if let Some(id) = title_corner(app) => {
+            grid::reveal_column(app.project(), id)
+        }
+        _ => reveal(app),
+    }
 }
 
 /// Scroll the track columns to show the cursor's column when the tracks overflow the window,
@@ -46,6 +53,116 @@ fn reveal(app: &App) -> Task<Message> {
         }
         Some(Cursor::Scene(_)) | None => Task::none(),
     }
+}
+
+/// Shift+arrow, from what is selected: clip slots grow or shrink as a rectangle from the anchor
+/// (Live 12, 2026-12-16); track titles extend left and right, scenes up and down (decided
+/// 2026-12-16). The moving corner stops at the first and last clip track and scene
+/// and never steps into the title row or the scene column. A direction a selection has no use
+/// for does nothing, and with nothing selected the key starts navigation as an arrow does.
+fn extend(app: &mut App, direction: Direction) {
+    if app.selection.clip.is_some() {
+        extend_slots(app, direction);
+    } else if app.selection.scene.is_some() {
+        extend_scenes(app, direction);
+    } else if app.selection.cell.is_some_and(|cell| cell.active) {
+        // A group's slot selects a row of the group, not clips.
+    } else if let Some(corner) = title_corner(app) {
+        extend_titles(app, corner, direction);
+    } else if cursor(app, &columns(app.project())).is_none() {
+        step(app, direction);
+    }
+}
+
+/// One slot from the moving corner, in the visible clip-track columns and the scenes, then the
+/// rectangle re-formed from the anchor as a Shift-click on that slot would.
+fn extend_slots(app: &mut App, direction: Direction) {
+    let project = app.project();
+    let Some((_, corner)) = app.selection.corner(project) else {
+        return;
+    };
+    let grid = SlotGrid::of(project);
+    let Some((column, row)) = grid.place(corner) else {
+        return;
+    };
+    let target = match direction {
+        Direction::Left => column.checked_sub(1).map(|c| (c, row)),
+        Direction::Up => row.checked_sub(1).map(|r| (column, r)),
+        Direction::Right => Some((column + 1, row)),
+        Direction::Down => Some((column, row + 1)),
+    };
+    let Some(key) = target.and_then(|(c, r)| grid.key_at(c, r)) else {
+        return;
+    };
+    let Some(slot) = key.resolve(project) else {
+        return;
+    };
+    // Navigating cancels a pending "Move clip…" instead of dropping the clip on the corner.
+    app.selection.move_clip = false;
+    grid_actions::click_clip(app, slot.track, slot.slot, true);
+}
+
+fn extend_scenes(app: &mut App, direction: Direction) {
+    let Some(current) = app.selection.scene else {
+        return;
+    };
+    let scenes = &app.project().scenes;
+    let Some(row) = scenes.iter().position(|s| s.id == current) else {
+        return;
+    };
+    let next = match direction {
+        Direction::Up => row.checked_sub(1),
+        Direction::Down => Some(row + 1),
+        Direction::Left | Direction::Right => None,
+    };
+    let Some(scene) = next.and_then(|r| scenes.get(r)).map(|s| s.id) else {
+        return;
+    };
+    app.selection.move_clip = false;
+    scene_actions::press(app, scene, true, false);
+}
+
+/// The track or group column the last title press or arrow reached, while titles are what is
+/// selected: the moving end of a Shift range of titles. A Main or Output title never counts.
+fn title_corner(app: &App) -> Option<TrackId> {
+    let selection = &app.selection;
+    if selection.clip.is_some() || selection.scene.is_some() {
+        return None;
+    }
+    let Some(ColumnOwner::Track(id) | ColumnOwner::Group(id)) = selection.owner else {
+        return None;
+    };
+    let in_tracks = app
+        .project()
+        .track_capabilities(id)
+        .is_some_and(|caps| caps.region == qtable_engine::model::Region::Tracks);
+    (in_tracks && selection.tracks.contains(&id)).then_some(id)
+}
+
+fn extend_titles(app: &mut App, corner: TrackId, direction: Direction) {
+    let columns = columns(app.project());
+    let Some(index) = column_of(&columns, corner) else {
+        return;
+    };
+    let next = match direction {
+        Direction::Left => index.checked_sub(1),
+        Direction::Right => Some(index + 1),
+        Direction::Up | Direction::Down => None,
+    };
+    let Some(column) = next.and_then(|i| columns.get(i)) else {
+        return;
+    };
+    app.selection.move_clip = false;
+    crate::edit_actions::clear_drafts(app);
+    let id = track_id(column);
+    let action = if column.caps.foldable {
+        grid::Action::SelectGroup(id, true)
+    } else {
+        grid::Action::SelectTrack(id, true)
+    };
+    grid_actions::update(app, action);
+    app.selection.clip = None;
+    app.selection.scene = None;
 }
 
 fn columns(project: &Project) -> Vec<Column> {

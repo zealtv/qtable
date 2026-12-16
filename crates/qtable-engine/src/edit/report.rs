@@ -61,6 +61,35 @@ impl EditReport {
         self.removed_in_clips += 1;
     }
 
+    /// Adds `other`'s counts to these, as one edit that applied both: a signature stays only
+    /// while every converted hit matches it, and the shared-definition count is the larger.
+    pub(super) fn absorb(&mut self, other: EditReport) {
+        if other.converted_hits > 0 {
+            match other.signature.as_deref() {
+                Some(signature) => self.converted(other.converted_hits, signature),
+                None => {
+                    self.converted_hits += other.converted_hits;
+                    self.signature = None;
+                }
+            }
+        }
+        self.removed_mappings += other.removed_mappings;
+        self.removed_lanes += other.removed_lanes;
+        self.removed_hits += other.removed_hits;
+        self.removed_points += other.removed_points;
+        self.adopted_lanes += other.adopted_lanes;
+        self.removed_in_clips += other.removed_in_clips;
+        self.unpinned_hits += other.unpinned_hits;
+        self.converted_points += other.converted_points;
+        self.shared_definition_users = self
+            .shared_definition_users
+            .max(other.shared_definition_users);
+        self.made_relative += other.made_relative;
+        self.replaced_envelopes += other.replaced_envelopes;
+        self.history_step = self.history_step.or(other.history_step);
+        self.captured_slot = self.captured_slot.or(other.captured_slot);
+    }
+
     pub(super) fn converted(&mut self, hits: usize, signature: &[FieldType]) {
         if hits == 0 {
             return;
@@ -90,5 +119,31 @@ mod tests {
         report.converted(1, &[FieldType::Float]);
         report.converted(1, &[FieldType::Int]);
         assert_eq!((report.converted_hits, report.signature), (5, None));
+    }
+
+    #[test]
+    fn absorbing_reports_sums_their_counts_and_keeps_a_shared_signature() {
+        let one = |hits| {
+            let mut r = EditReport::default();
+            r.converted(hits, &[FieldType::Int]);
+            r.adopted_lanes = 1;
+            r.removed(1, 2);
+            r
+        };
+        let mut sum = EditReport::default();
+        sum.absorb(one(1));
+        sum.absorb(EditReport::default());
+        sum.absorb(one(2));
+        assert_eq!(sum.converted_hits, 3);
+        assert_eq!(sum.signature, Some(vec![FieldType::Int]));
+        assert_eq!(
+            (sum.adopted_lanes, sum.removed_lanes, sum.removed_hits),
+            (2, 2, 4)
+        );
+        assert_eq!(sum.removed_in_clips, 2);
+        let mut other = EditReport::default();
+        other.converted(1, &[FieldType::Float]);
+        sum.absorb(other);
+        assert_eq!((sum.converted_hits, sum.signature), (4, None));
     }
 }

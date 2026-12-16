@@ -130,6 +130,8 @@ pub(super) struct GridState {
     /// A clip body held down, which becomes a drag once the cursor travels.
     pub clip_drag: Option<super::clip_drag::ClipDrag>,
     pub modifiers: iced::keyboard::Modifiers,
+    /// A title-bar edge held down.
+    pub resize: Option<super::resize::Drag>,
 }
 
 /// Presses closer than this many logical pixels, and within [`DOUBLE_CLICK_WINDOW`], chain.
@@ -362,6 +364,8 @@ pub(super) struct MasterState {
     /// layer never redraws for it, and the overlay redraws once a pixel.
     scene_bar: std::cell::Cell<Option<(usize, u32)>>,
     names: Names,
+    /// Main's title-bar edge held down.
+    pub resize: Option<super::resize::Drag>,
 }
 
 #[derive(Debug, PartialEq)]

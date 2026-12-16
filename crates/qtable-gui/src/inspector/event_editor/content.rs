@@ -347,8 +347,7 @@ pub(crate) fn keyboard(
         || app.focus != crate::focus::Focus::Detail
         || !app.clip_view.editor.focused
         || app.pending_field.is_some()
-        || !app.chrome.detail_open
-        || app.selection.inspector_tab != crate::inspector_panel::Tab::Clip
+        || !crate::detail_switch::clip_editor_shown(app)
     {
         return false;
     }
@@ -551,7 +550,7 @@ pub(crate) fn capture(app: &mut App) {
     let mut drag = Drag::new(key, iced::Point::ORIGIN, BeatTime(480), first);
     let selection = drag.update(iced::Point::new(100.0, 80.0), BeatTime(2880), lanes);
     handle(app, Action::Content(selection.clone()));
-    app.focus = crate::focus::Focus::Detail;
+    crate::detail_switch::focus(app, crate::detail_switch::View::Clip);
     if let Ok(scenario) = std::env::var("QTABLE_CAPTURE_REGION") {
         use crate::clip_shortcuts::Shortcut;
         match scenario.as_str() {
@@ -633,7 +632,7 @@ pub(crate) fn capture_markers(app: &mut App, scenario: &str) {
         app,
         Action::Content(Selection::time(key, at..at, vec![lane])),
     );
-    app.focus = crate::focus::Focus::Detail;
+    crate::detail_switch::focus(app, crate::detail_switch::View::Clip);
     if scenario == "playing" {
         // Pressing Play takes keyboard ownership away from the editor, leaving the triangle.
         app.clip_view.editor.focused = false;
@@ -646,7 +645,7 @@ pub(crate) fn capture_markers(app: &mut App, scenario: &str) {
 pub(crate) fn hold_marker_capture(app: &mut App) {
     if let Ok(mode) = std::env::var("QTABLE_CAPTURE_MARKERS") {
         app.clip_view.editor.focused = mode != "playing";
-        app.focus = crate::focus::Focus::Detail;
+        crate::detail_switch::focus(app, crate::detail_switch::View::Clip);
     }
 }
 

@@ -108,6 +108,10 @@ pub(crate) struct Theme {
     pub divider: Color,
     /// qtable's own: the event timeline's selected lane, lighter than both row shades.
     pub lane_selected: Color,
+    /// qtable's own: the wash over every other time band in the clip editor, after Live's
+    /// alternating bar shading. It darkens the alternate lanes beneath it, so lanes and bands
+    /// read together as four greys in a check (the strength chosen by eye, 2026-12-16).
+    pub time_band: Color,
     /// AutomationColor: an envelope that follows its clip, and its lane's dot.
     pub automation_color: Color,
     /// AutomationMouseOver: the hovered segment of an envelope and its two points. Live 12 draws
@@ -192,6 +196,10 @@ pub(crate) const LIVE_DARK: Theme = Theme {
     automation_disabled: rgb(100, 100, 100),
     brace_end_mark: rgb(40, 40, 40),
     lane_selected: Color::from_rgb(78.0 / 255.0, 78.0 / 255.0, 78.0 / 255.0),
+    time_band: Color {
+        a: 0.13,
+        ..Color::BLACK
+    },
     selection_inactive: rgb(104, 125, 133),
     clip_text: Color::BLACK,
     clip_text_light: Color::WHITE,

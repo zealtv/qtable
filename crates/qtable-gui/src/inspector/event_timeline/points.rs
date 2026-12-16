@@ -20,7 +20,7 @@ impl Timeline {
     pub(super) fn plot(&self, row: usize, layout: &Layout) -> Plot {
         let lane = &self.model.rows[row];
         Plot {
-            left: LABEL_WIDTH,
+            left: layout.label,
             width: layout.span(),
             top: RULER_HEIGHT + lane.top + CURVE_PAD,
             height: lane.height - 2.0 * CURVE_PAD,

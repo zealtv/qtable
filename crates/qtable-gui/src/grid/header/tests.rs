@@ -56,7 +56,7 @@ fn region_columns_share_keys_capabilities_and_optional_numbers() {
 fn main_is_selected_after_its_header_and_not_after_a_scene() {
     let mut app = App::new(Engine::new(project()).unwrap(), "120".into(), None);
     let main = app.project().main.id;
-    let col = Column::main(main);
+    let col = Column::main(main, crate::grid::MASTER_W);
     let _ = crate::update::update(
         &mut app,
         Message::Grid(Action::SelectColumn(ColumnOwner::Track(main), None)),
@@ -240,7 +240,7 @@ fn main_menu_omits_palette_rename_and_delete_and_remains_valid() {
     assert!(
         app.selection
             .view(&[])
-            .column_selected(&Column::main(app.project().main.id))
+            .column_selected(&Column::main(app.project().main.id, crate::grid::MASTER_W))
     );
     let revision = app.project_revision();
     crate::header_actions::begin_rename(&mut app, crate::grid::RenameTarget::Header(owner));
@@ -253,7 +253,7 @@ fn main_menu_omits_palette_rename_and_delete_and_remains_valid() {
 fn main_header_facts_come_from_the_project_and_a_clip_moves_the_selection_off_it() {
     let mut app = App::new(Engine::new(project()).unwrap(), "120".into(), None);
     let main = app.project().main.clone();
-    let col = Column::main(main.id);
+    let col = Column::main(main.id, crate::grid::MASTER_W);
     let unselected = look(&col, &HeaderFacts::track(&main), &app.selection.view(&[]));
     assert_eq!(unselected.title, "Main");
     assert_eq!(
@@ -284,7 +284,7 @@ fn main_band_rows_go_through_the_shared_band_builder() {
     let _ = band::tracks::<Message>(
         &layout,
         &app.selection.view(&[]),
-        &|cell| {
+        &|cell, _| {
             seen.borrow_mut().push(cell == project().main.id);
             iced::widget::Space::new().into()
         },

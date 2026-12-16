@@ -372,6 +372,12 @@ pub struct TrackData {
     /// Destination component: required for Output, optional for Main.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<Output>,
+    /// View state (format 26), outside the LOM: the Session View column's width in points, saved
+    /// with the set (decided 2026-12-16). None draws the default width, so a later change to the
+    /// default moves every track left alone. Clients choose and snap the widths; the model keeps
+    /// the number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u16>,
 }
 
 /// One track shared by project snapshots, copied only when a caller mutates it.
@@ -436,6 +442,7 @@ impl Track {
             fold_state: false,
             slots: vec![Slot::default(); scene_count],
             output: None,
+            width: None,
         }
         .into()
     }
@@ -512,6 +519,12 @@ pub struct Project {
     /// removes it too.
     #[serde(default, skip_serializing_if = "Definitions::is_empty")]
     pub definitions: Definitions,
+    /// View state (format 26), outside the LOM: the clip editor's lane-name column width in
+    /// points, one for the whole set, saved with it (decided 2026-12-16). None draws the default
+    /// width, so a later change to the default moves every set left alone. Clients choose and
+    /// clamp the width; the model keeps the number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lane_label_width: Option<u16>,
 }
 
 impl Default for Project {
@@ -529,6 +542,7 @@ impl Default for Project {
             main: Track::new_main(TrackId(0)),
             mappings: Vec::new(),
             definitions: Definitions::default(),
+            lane_label_width: None,
         }
     }
 }

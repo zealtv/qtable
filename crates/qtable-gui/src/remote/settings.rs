@@ -11,6 +11,11 @@
 //! settings were never changed, and refuses (rather than misreads or overwrites) one that was.
 //! A later section does the same: the file names the lowest version that can hold it.
 //!
+//! Version 3 adds the Display section's `show_other_envelopes` (the Envelopes tab's *Show other
+//! envelopes*, decided 2026-12-16 to default to on). The field is written only while it is off,
+//! and only then does the file say version 3, so a version-2 build refuses that file rather than
+//! drop the field, and keeps reading every file whose choice was never changed.
+//!
 //! The first builds stored an unversioned `(remote: {...})` in `settings.ron`. Newer builds
 //! read that shape once, when `config.ron` does not exist yet, and write only `config.ron`. They
 //! never touch `settings.ron`, so a build from before the version keeps working beside them.
@@ -23,7 +28,7 @@ use crate::meter_setting::MeterChoice;
 
 /// The newest settings format this build reads. It writes the lowest that holds the settings
 /// (`Settings::version`).
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(super) struct Settings {
@@ -35,17 +40,45 @@ impl Settings {
     /// The lowest format that holds these settings, so a build that does not know a section
     /// still reads a file that never needed it.
     fn version(&self) -> u32 {
-        if self.display.is_default() { 1 } else { 2 }
+        if !self.display.show_other_envelopes {
+            3
+        } else if self.display.is_default() {
+            1
+        } else {
+            2
+        }
     }
 }
 
 /// How qtable looks on this machine, whichever project is open.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Display {
     /// The meter kind every strip's meter shows.
     #[serde(default)]
     pub meter: MeterChoice,
+    /// Whether the Envelopes tab draws the clip's other envelopes faintly behind the chosen one.
+    /// On by default; version 3 only, and written only while off.
+    #[serde(default = "shown", skip_serializing_if = "is_shown")]
+    pub show_other_envelopes: bool,
+}
+
+impl Default for Display {
+    fn default() -> Self {
+        Self {
+            meter: MeterChoice::default(),
+            show_other_envelopes: true,
+        }
+    }
+}
+
+fn shown() -> bool {
+    true
+}
+
+/// serde's `skip_serializing_if` passes a reference.
+fn is_shown(show: &bool) -> bool {
+    *show
 }
 
 impl Display {
@@ -69,7 +102,7 @@ struct Stored {
     version: u32,
     #[serde(default)]
     midi: Midi,
-    /// Version 2 only; left out while it holds the defaults.
+    /// Version 2 and later; left out while it holds the defaults.
     #[serde(default, skip_serializing_if = "Display::is_default")]
     display: Display,
 }
@@ -324,6 +357,89 @@ mod tests {
         );
     }
 
+    /// The Display section as a version-2 build reads it: the meter alone.
+    #[derive(Default, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    #[allow(dead_code)]
+    struct DisplayV2 {
+        #[serde(default)]
+        meter: MeterChoice,
+    }
+
+    /// The whole file as a version-2 build reads it, after its header check.
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    #[allow(dead_code)]
+    struct StoredV2 {
+        version: u32,
+        #[serde(default)]
+        midi: Midi,
+        #[serde(default)]
+        display: DisplayV2,
+    }
+
+    fn hiding_others(meter: MeterChoice) -> Settings {
+        let mut settings = with_meter(meter);
+        settings.display.show_other_envelopes = false;
+        settings
+    }
+
+    #[test]
+    fn other_envelopes_show_by_default_and_in_every_older_file() {
+        assert!(Settings::default().display.show_other_envelopes);
+        let dir = Dir::new("others-old-file");
+        let location = dir.location();
+        for old in [
+            "(version: 1, midi: (remote: {\"Pad\": true}))",
+            "(version: 2, midi: (remote: {}), display: (meter: RasterScope))",
+        ] {
+            fs::write(&location.current, old).unwrap();
+            assert!(
+                load(&location).unwrap().display.show_other_envelopes,
+                "{old}"
+            );
+        }
+    }
+
+    #[test]
+    fn hiding_other_envelopes_survives_a_restart_as_version_3() {
+        let dir = Dir::new("others-hidden");
+        let location = dir.location();
+        let settings = hiding_others(MeterChoice::PeakFlow);
+        save(&location.current, &settings).unwrap();
+        let text = fs::read_to_string(&location.current).unwrap();
+        assert!(text.contains("version: 3"), "{text}");
+        assert!(text.contains("show_other_envelopes: false"), "{text}");
+        assert_eq!(load(&location).unwrap(), settings);
+        assert!(!load(&location).unwrap().display.show_other_envelopes);
+    }
+
+    #[test]
+    fn a_version_2_build_refuses_a_file_hiding_other_envelopes_and_reads_one_showing_them() {
+        let dir = Dir::new("others-frozen");
+        let location = dir.location();
+        // Hidden: the header says 3, which a version-2 build refuses before reading further;
+        // and its Display shape could not hold the field anyway.
+        save(&location.current, &hiding_others(MeterChoice::AddressBands)).unwrap();
+        let text = fs::read_to_string(&location.current).unwrap();
+        let header: Header = ron::from_str(&text).unwrap();
+        assert!(header.version > 2, "{text}");
+        assert!(ron::from_str::<StoredV2>(&text).is_err(), "{text}");
+        // Shown again (the default): the file goes back to what a version-2 build writes.
+        save(&location.current, &with_meter(MeterChoice::AddressBands)).unwrap();
+        let text = fs::read_to_string(&location.current).unwrap();
+        assert!(text.contains("version: 2"), "{text}");
+        assert!(!text.contains("show_other_envelopes"), "{text}");
+        let before: StoredV2 = ron::from_str(&text).unwrap();
+        assert_eq!(before.version, 2);
+        save(&location.current, &with_port("Pad", true)).unwrap();
+        let text = fs::read_to_string(&location.current).unwrap();
+        assert!(
+            text.contains("version: 1") && !text.contains("display"),
+            "{text}"
+        );
+    }
+
     #[test]
     fn saved_file_names_its_version_and_a_midi_section() {
         let dir = Dir::new("shape");
@@ -373,7 +489,7 @@ mod tests {
         let dir = Dir::new("newer");
         let location = dir.location();
         // A newer build may add sections this one does not know.
-        let newer = "(version: 3, midi: (remote: {\"Pad\": true}), osc: (port: 9000))";
+        let newer = "(version: 4, midi: (remote: {\"Pad\": true}), osc: (port: 9000))";
         fs::write(&location.current, newer).unwrap();
         let error = load(&location).unwrap_err();
         assert!(error.contains("written by a newer qtable"), "{error}");
@@ -391,6 +507,10 @@ mod tests {
             (
                 &location.current,
                 "(version: 2, display: (meter: NoSuchKind))",
+            ),
+            (
+                &location.current,
+                "(version: 3, display: (show_other_envelopes: maybe))",
             ),
             (&location.current, "(remote: {\"Pad\": true})"),
             (&location.current, "(version: 0)"),

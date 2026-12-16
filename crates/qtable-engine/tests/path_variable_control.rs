@@ -218,6 +218,36 @@ fn a_ramp_sends_49_following_hits_to_0_through_48() {
 }
 
 #[test]
+fn a_backwards_range_turns_its_control_over() {
+    // `48..0` holds the values of `0..48` the other way round, and its control's low end sends
+    // 48 (decided 2026-12-16): the same rising ramp that walks 0..48 up walks 48..0 down.
+    let receiver = TestReceiver::bind().unwrap();
+    let (mut p, device) = following_hits(receiver.addr().port(), 49, 60, "48..0");
+    p.tempo = Tempo::new(240.0).unwrap();
+    automate(&mut p, device, &[(0, 0.0), (48 * 60, 48.0)]);
+    let mut engine = Engine::new(p).unwrap();
+    launch(&mut engine);
+    assert_eq!(addresses(&receiver, 49), boxes((0..49).rev()));
+}
+
+#[test]
+fn a_backwards_range_starts_at_its_first_value_and_a_hand_move_reads_turned_over() {
+    // No envelope and no hand move: the first value typed. Control number 1 is the second.
+    for (control, sent) in [(None, [3, 3]), (Some(1.0), [2, 2]), (Some(3.0), [0, 0])] {
+        let receiver = TestReceiver::bind().unwrap();
+        let (p, device) = following_hits(receiver.addr().port(), 2, 960, "3..0");
+        let mut engine = Engine::new(p).unwrap();
+        if let Some(control) = control {
+            engine
+                .execute(Command::Edit(set_control(device, control)))
+                .unwrap();
+        }
+        launch(&mut engine);
+        assert_eq!(addresses(&receiver, 2), boxes(sent), "control {control:?}");
+    }
+}
+
+#[test]
 fn a_choice_envelope_sends_hits_to_names() {
     let receiver = TestReceiver::bind().unwrap();
     let (mut p, device) = following_hits(receiver.addr().port(), 3, 960, "strings, brass, all");

@@ -35,6 +35,7 @@ pub(crate) fn handle(app: &mut App, message: Message) -> Option<Message> {
         Message::OnlyAdjusted(track, slot) => {
             super::lane_view::toggle_only_adjusted(app, track, slot)
         }
+        Message::OtherEnvelopes => super::lane_view::toggle_other_envelopes(app),
         Message::PointText(track, slot, field, text) => {
             event_editor::commit_text(app, track, slot, field, &text)
         }

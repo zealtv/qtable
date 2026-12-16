@@ -24,6 +24,7 @@ pub fn view(
     errors: &HashMap<DraftKey, String>,
     states: (&super::clip_panels::State, &detail_layout::State),
     controls: crate::drafts::Controls<'_>,
+    other_envelopes: bool,
 ) -> Layout<'static, Message> {
     let (state, layout_state) = states;
     let Some((track, slot)) = selected else {
@@ -90,6 +91,7 @@ pub fn view(
     let context_message = state.editor.message_for(key, clip);
     // The Message row's line; Envelopes reads out its chosen argument after the choosers.
     let line = super::message_line::of_tab(project, &state.editor, key, clip, &choice);
+    let label_width = super::label_width::current(project, state.editor.label_drag);
     let context = super::event_timeline::Context {
         events_only: choice.tab == EditorTab::Events,
         content: state.editor.content.clone(),
@@ -114,6 +116,7 @@ pub fn view(
             clip.id,
             super::clip_markers::extent(clip, project.time_signature),
         ),
+        label_width,
     };
     // Envelopes' argument as the lane draws it, and its value now (also the choosers' LEDs).
     let chosen = choice.one_lane().map(|target| {
@@ -146,6 +149,7 @@ pub fn view(
                 playhead: state.editor.playhead_for(target, unlinked),
                 context,
                 hover: state.editor.hover.clone(),
+                others: other_envelopes,
             })
         }
         (EditorTab::Envelopes, None) => container(
@@ -190,7 +194,9 @@ pub fn view(
                         iced::Padding {
                             top: super::event_timeline_math::RULER_HEIGHT
                                 + f32::from(detail::PANEL_INSET),
-                            left: super::event_timeline_math::LABEL_WIDTH
+                            // The canvas's width is not known here, so the hint takes the
+                            // set's width held only to the least.
+                            left: super::label_width::shown(label_width, f32::INFINITY)
                                 + f32::from(detail::PANEL_INSET),
                             ..iced::Padding::ZERO
                         }

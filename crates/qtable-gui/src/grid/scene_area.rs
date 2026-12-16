@@ -55,6 +55,9 @@ pub(super) struct OutputArea<'a> {
 pub(super) struct HeaderState {
     clicks: cache::Clicks,
     names: cache::Names,
+    modifiers: iced::keyboard::Modifiers,
+    /// An output's title-bar edge held down.
+    resize: Option<super::resize::Drag>,
 }
 
 impl<'a> OutputArea<'a> {
@@ -106,6 +109,38 @@ impl<'a> OutputArea<'a> {
             visible,
         )
     }
+    /// A press on the edge of column `ci`: the resize it starts, over every output with `every`
+    /// (Option held).
+    fn press_edge(
+        &self,
+        ci: usize,
+        every: bool,
+        cursor: mouse::Cursor,
+    ) -> Option<super::resize::Drag> {
+        let col = &self.layout.columns[ci];
+        let super::layout::ColumnKey::Track(pressed) = col.key;
+        let selection = self.selection();
+        let selected = self
+            .layout
+            .columns
+            .iter()
+            .filter(|c| selection.column_selected(c))
+            .map(|c| {
+                let super::layout::ColumnKey::Track(id) = c.key;
+                id
+            });
+        let tracks =
+            super::resize::targets(pressed, selected, self.outputs.iter().map(|t| t.id), every);
+        let kind = self.outputs.get(col.index?)?.kind;
+        Some(super::resize::Drag::new(
+            col,
+            kind,
+            tracks,
+            col.width,
+            self.pointer.at(cursor)?.x,
+        ))
+    }
+
     fn column_at(&self, p: Point) -> Option<(usize, &Column)> {
         self.visible
             .then(|| column_at(&self.layout.columns, &self.layout.xs, p.x))
@@ -122,6 +157,12 @@ impl Program<Action> for OutputArea<'_> {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Option<canvas::Action<Action>> {
+        if let canvas::Event::Keyboard(iced::keyboard::Event::ModifiersChanged(modifiers)) = event {
+            state.modifiers = *modifiers;
+        }
+        if let Some(action) = super::resize::update(&mut state.resize, event) {
+            return Some(action);
+        }
         if self.visible
             && let Some(action) = header::shared_drag_update(
                 (self.outputs, self.revision),
@@ -156,6 +197,12 @@ impl Program<Action> for OutputArea<'_> {
         ) {
             return None;
         }
+        if self.visible
+            && let Some(ci) = super::resize::edge_at(&self.layout.columns, &self.layout.xs, p)
+        {
+            state.resize = Some(self.press_edge(ci, state.modifiers.alt(), cursor)?);
+            return Some(canvas::Action::request_redraw().and_capture());
+        }
         let double_click = state.clicks.register(p, crate::gesture_clock::now());
         if let Some((ci, col)) = self.column_at(p) {
             if p.y < self.layout.header_h {
@@ -187,11 +234,17 @@ impl Program<Action> for OutputArea<'_> {
     }
     fn mouse_interaction(
         &self,
-        _state: &HeaderState,
+        state: &HeaderState,
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> mouse::Interaction {
-        if self.drag.get().is_some_and(|drag| drag.dragging()) {
+        let edge = cursor.position_in(bounds).is_some_and(|p| {
+            self.visible
+                && super::resize::edge_at(&self.layout.columns, &self.layout.xs, p).is_some()
+        });
+        if state.resize.is_some() || edge {
+            super::resize::INTERACTION
+        } else if self.drag.get().is_some_and(|drag| drag.dragging()) {
             mouse::Interaction::Grabbing
         } else if cursor
             .position_in(bounds)

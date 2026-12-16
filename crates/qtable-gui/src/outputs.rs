@@ -25,7 +25,10 @@ pub(crate) fn width(app: &App) -> f32 {
         } else {
             outputs.len().min(MAX_VISIBLE)
         };
-        visible as f32 * (COLUMN_W + GAP)
+        outputs[..visible]
+            .iter()
+            .map(|output| crate::grid::width::of(output) + GAP)
+            .sum()
     }
 }
 

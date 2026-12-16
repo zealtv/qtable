@@ -1,11 +1,13 @@
 //! One content-space gesture/marker across tracks, gutters, returns and Main.
-use super::{Action, CELL_H, GAP, MASTER_W, draw, scene_area};
+use super::{Action, CELL_H, GAP, draw, scene_area};
 use iced::widget::canvas::{self, Frame, Geometry, Program};
 use iced::{Point, Rectangle, Size, Theme, keyboard, mouse};
 use qtable_engine::model::{Scene, SceneId};
 
 pub(super) struct SceneDrag<'a> {
     pub header_h: f32,
+    /// Main's width: its launch squares sit that far from the right end.
+    pub main_w: f32,
     pub scenes: &'a [Scene],
     pub selected: &'a [SceneId],
     pub revision: u64,
@@ -179,7 +181,7 @@ impl Program<Action> for SceneDrag<'_> {
         match event {
             canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let at = cursor.position_in(bounds)?;
-                if at.x < bounds.width - MASTER_W + CELL_H {
+                if at.x < bounds.width - self.main_w + CELL_H {
                     return None;
                 }
                 let scene = self
@@ -389,6 +391,7 @@ mod tests {
         for selection in [&[][..], &selected[..]] {
             let clock = crate::gesture_clock::test::Clock::new();
             let view = SceneDrag {
+                main_w: crate::grid::MASTER_W,
                 header_h: HEADER_H,
                 scenes: &scenes,
                 selected: selection,
@@ -432,6 +435,7 @@ mod tests {
         let scenes = scenes();
         let selected = [SceneId(3), SceneId(4), SceneId(5)];
         let view = SceneDrag {
+            main_w: crate::grid::MASTER_W,
             header_h: HEADER_H,
             scenes: &scenes,
             selected: &selected,
@@ -470,6 +474,7 @@ mod tests {
     fn scene_drag_single_press_modifiers_launch_area_and_cancel() {
         let scenes = scenes();
         let view = SceneDrag {
+            main_w: crate::grid::MASTER_W,
             header_h: HEADER_H,
             scenes: &scenes,
             selected: &[],

@@ -1,5 +1,6 @@
-//! Clip dragging: one clip, or the selected clips of one track together. Where Live's drop
-//! rules are unknown, qtable's own choices apply (decided 2026-10-12).
+//! Clip dragging: one clip, or the selected clips of one track together; a selection across
+//! tracks doesn't drag yet. Where Live's drop rules are unknown, qtable's own choices apply
+//! (decided 2026-10-12).
 use super::{Action, CELL_H, Grid, Hit, Selection, cache::GridState, draw, hit_test_layout};
 use iced::widget::canvas::{self, Frame};
 use iced::{Point, Rectangle, Size, keyboard, mouse};
@@ -20,6 +21,10 @@ pub(super) struct ClipDrag {
     /// A plain press on a member of a multi-clip selection selects just it on release, unless
     /// it became a drag.
     pub deferred: bool,
+    /// The press was on a member of a selection that spans several tracks. Moving such a
+    /// selection is the block drag's to define, so until then it drops nowhere rather than
+    /// moving one track's part of it.
+    across_tracks: bool,
     double_click: bool,
 }
 
@@ -32,6 +37,7 @@ impl ClipDrag {
             cursor: origin,
             started: false,
             deferred: false,
+            across_tracks: false,
             double_click: false,
         }
     }
@@ -82,6 +88,7 @@ impl Grid<'_> {
                 .filter_map(|c| Some((c.slot, track.clip(c.slot)?.id)))
                 .collect();
             drag.deferred = true;
+            drag.across_tracks = self.selected_clips.iter().any(|c| c.track != track.id);
         }
         Some(drag)
     }
@@ -89,7 +96,7 @@ impl Grid<'_> {
     /// Where the held clip would land, or None when the release would change nothing. Several
     /// clips stay in their track and move by whole rows, clamped so all stay on the scenes.
     pub(super) fn clip_drop(&self, drag: &ClipDrag, at: Point) -> Option<Selection> {
-        if !drag.started || self.status_row {
+        if !drag.started || self.status_row || drag.across_tracks {
             return None;
         }
         // A source removed/replaced during the gesture must not move a different clip.

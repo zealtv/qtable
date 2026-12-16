@@ -40,6 +40,10 @@ pub(crate) enum Message {
     ToggleSectionsMenu,
     ToggleDetailSection(crate::inspector_panel::Tab, crate::detail_layout::SectionId),
     SetFocus(crate::focus::Focus),
+    /// A press in Clip View or Device View: the Detail View takes focus, and that view the keys.
+    FocusDetailView(crate::detail_switch::View),
+    /// Shift+Tab with no field focused: Live's Toggle Clip/Device View.
+    SwitchDetailView,
     /// Press on a divider between window regions; the drag follows the cursor until release.
     BeginDrag(crate::dividers::Divider),
     WindowResized(iced::Size),

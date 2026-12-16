@@ -103,6 +103,8 @@ fn group_controls_and_folded_slots_report_their_group_scope() {
 fn main_canvas_routes_scene_launch_labels_and_stop_all() {
     let project = project();
     let mut master = Master {
+        width: crate::grid::MASTER_W,
+        pointer: Default::default(),
         header_h: crate::grid::HEADER_H,
         shown: Default::default(),
         status_row: false,
@@ -267,7 +269,7 @@ fn the_main_column_declares_scene_launch_stop_all_and_follow_actions() {
         drives(&master, Point::new(4.0, 4.0)),
         Some(ControlRef::Transport(TransportControl::StopAll))
     );
-    let follow = status_row::follow_area();
+    let follow = status_row::follow_area(crate::grid::MASTER_W);
     assert!(follow.x < MASTER_W);
     assert_eq!(
         drives(&master, follow.center()),

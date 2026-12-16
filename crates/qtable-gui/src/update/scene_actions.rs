@@ -30,7 +30,7 @@ pub(super) fn insert(app: &mut App) {
     let row_of = |id: SceneId| scenes.iter().position(|s| s.id == id);
     let (row, landing) = if let Some(clip) = selection.clip {
         let slot = selection
-            .selected_clips()
+            .selected_clips(app.project())
             .iter()
             .map(|c| c.slot)
             .max()
@@ -127,14 +127,16 @@ pub(super) fn delete(app: &mut App, scene: SceneId) {
 /// Programmatic navigation stays a single selection even while modifiers are held.
 /// Only a pointer press extends or toggles the scene set.
 pub(super) fn click(app: &mut App, scene: SceneId) {
+    let (shift, command) = (app.selection.shift_down, app.selection.command_down);
+    press(app, scene, shift, command);
+}
+
+/// A press on `scene` with the modifiers given: Shift selects the run from the anchor, Command
+/// toggles one scene. A Shift+arrow is the same press on the neighbouring scene.
+pub(super) fn press(app: &mut App, scene: SceneId, shift: bool, command: bool) {
     let mut selected = app.selection.scenes.clone();
     let order: Vec<SceneId> = app.project().scenes.iter().map(|s| s.id).collect();
-    let primary = selected.click(
-        &order,
-        scene,
-        app.selection.shift_down,
-        app.selection.command_down,
-    );
+    let primary = selected.click(&order, scene, shift, command);
     if !app.project().scenes.iter().any(|s| s.id == scene) {
         return;
     }

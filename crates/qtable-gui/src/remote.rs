@@ -103,6 +103,29 @@ impl State {
         settings::save(path, &self.settings)
     }
 
+    /// Whether the Envelopes tab draws the clip's other envelopes behind the chosen one (the
+    /// Control chooser's *Show other envelopes*; the settings file's Display section).
+    pub fn show_other_envelopes(&self) -> bool {
+        self.settings.display.show_other_envelopes
+    }
+
+    /// Show or hide the other envelopes and save the choice for this computer. Like `set_meter`,
+    /// the choice holds for the session even when the file cannot be written; the error says so.
+    pub fn set_show_other_envelopes(&mut self, show: bool) -> Result<(), String> {
+        self.settings.display.show_other_envelopes = show;
+        let path = self
+            .settings_path
+            .as_deref()
+            .ok_or("Settings could not be loaded; changes apply for this session only")?;
+        settings::save(path, &self.settings)
+    }
+
+    /// A capture shows or hides the other envelopes without saving the choice.
+    #[cfg(any(test, feature = "dev-hooks"))]
+    pub(crate) fn hold_other_envelopes(&mut self, show: bool) {
+        self.settings.display.show_other_envelopes = show;
+    }
+
     /// A capture draws a meter kind without saving it: the computer's own choice stays as it was.
     #[cfg(any(test, feature = "dev-hooks"))]
     pub(crate) fn hold_meter(&mut self, choice: crate::meter_setting::MeterChoice) {

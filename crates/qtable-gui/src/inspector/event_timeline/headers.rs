@@ -52,8 +52,9 @@ fn is_message(lane: &crate::inspector::lane_model::LaneRow) -> bool {
 }
 
 /// A message lane reads as its message: the address in text ink, an expression in it and the
-/// arguments after it in parent ink (`lane_model::header_runs`), the run cut with an ellipsis at
-/// the column's edge (the Message field and the Info View show it whole).
+/// arguments after it in parent ink (`lane_model::header_runs`). One that doesn't fit the column
+/// loses its middle, not its end (`measure::fit_message`, design of 2026-12-16), so lanes that
+/// differ only at the end still read apart; the Message field and the Info View show it whole.
 fn message_label(
     frame: &mut Frame,
     lane: &crate::inspector::lane_model::LaneRow,
@@ -61,29 +62,90 @@ fn message_label(
     y: f32,
     ink: iced::Color,
 ) {
-    use crate::inspector::lane_model::{HeaderInk, header_runs};
-    let mut x = EVENT_LABEL_X;
-    for (run, run_ink) in header_runs(&lane.name, &lane.device) {
-        if x >= width {
-            return;
-        }
-        let shown = measure::fit_ellipsis(&run, width - x, face());
-        let cut = shown != run;
+    use crate::inspector::lane_model::HeaderInk;
+    for (x, shown, run_ink) in message_runs(lane, width) {
         let colour = match run_ink {
             HeaderInk::Text => ink,
             HeaderInk::Parent => LIVE_DARK.path_parent,
         };
         text(frame, shown, Point::new(x, y + 5.0), colour);
+    }
+}
+
+/// What a message lane's header draws in a column `width` px wide, less its inset: each run's x,
+/// its text and its ink.
+pub(super) fn message_runs(
+    lane: &crate::inspector::lane_model::LaneRow,
+    width: f32,
+) -> Vec<(f32, String, crate::inspector::lane_model::HeaderInk)> {
+    let mut x = EVENT_LABEL_X;
+    // The runs are measured one by one below, which can come out a fraction wider than the
+    // line measured whole; a point of slack keeps the run-by-run cut from adding a second `…`.
+    let (address, arguments) = measure::fit_message(
+        &lane.name,
+        &lane.device,
+        width - EVENT_LABEL_X - 1.0,
+        face(),
+    );
+    let mut runs = Vec::new();
+    for (run, run_ink) in crate::inspector::lane_model::header_runs(&address, &arguments) {
+        if x >= width {
+            break;
+        }
+        let shown = measure::fit_ellipsis(&run, width - x, face());
+        let cut = shown != run;
+        runs.push((x, shown, run_ink));
         if cut {
-            return;
+            break;
         }
         x += measure::width(&run, face());
     }
+    runs
+}
+
+/// A message row's header text as it draws in a column `label` px wide.
+#[cfg(test)]
+pub(super) fn message_header(lane: &crate::inspector::lane_model::LaneRow, label: f32) -> String {
+    // The header's clip leaves 6 px of the column (`header`).
+    message_runs(lane, label - 6.0)
+        .into_iter()
+        .map(|(_, shown, _)| shown)
+        .collect()
+}
+
+/// How wide the column must be for row `row`'s header to show whole, less the margin right of
+/// its text: where its text starts, the text, and an unlinked envelope's glyph.
+pub(super) fn needed(timeline: &Timeline, row: usize) -> f32 {
+    let lane = &timeline.model.rows[row];
+    match timeline.envelope(row) {
+        None if is_message(lane) => {
+            let line = header_runs_text(&lane.name, &lane.device);
+            EVENT_LABEL_X + measure::width(&line, face())
+        }
+        None => EVENT_LABEL_X + measure::width(&lane.name, face()),
+        Some(envelope) => {
+            let device = if lane.device.is_empty() {
+                0.0
+            } else {
+                measure::width(&format!("{} · ", lane.device), face())
+            };
+            let glyph = if envelope.region.is_some() { 18.0 } else { 0.0 };
+            ENVELOPE_LABEL_X + device + measure::width(&lane.name, face()) + glyph
+        }
+    }
+}
+
+/// A message lane's header text whole, as its runs draw it.
+fn header_runs_text(address: &str, arguments: &str) -> String {
+    crate::inspector::lane_model::header_runs(address, arguments)
+        .into_iter()
+        .map(|(run, _)| run)
+        .collect()
 }
 
 /// The header column of one row. Event lanes keep their label; envelope lanes add the
 /// automation dot, the device in parent ink beside the argument name, and the live value.
-pub(super) fn header(frame: &mut Frame, timeline: &Timeline, row: usize, chosen: bool) {
+pub(super) fn header(frame: &mut Frame, timeline: &Timeline, row: usize, chosen: bool, label: f32) {
     let lane = &timeline.model.rows[row];
     let y = RULER_HEIGHT + lane.top;
     let ink_text = if chosen {
@@ -95,7 +157,7 @@ pub(super) fn header(frame: &mut Frame, timeline: &Timeline, row: usize, chosen:
     let clip = Rectangle::new(
         Point::new(0.0, y),
         Size::new(
-            LABEL_WIDTH
+            label
                 - if timeline.envelope(row).is_some_and(|e| e.region.is_some()) {
                     24.0
                 } else {
@@ -122,10 +184,7 @@ pub(super) fn header(frame: &mut Frame, timeline: &Timeline, row: usize, chosen:
     if envelope.region.is_some() {
         crate::control::Glyph::Unlinked.paint(
             frame,
-            Rectangle::new(
-                Point::new(LABEL_WIDTH - 20.0, y + 5.0),
-                Size::new(12.0, 12.0),
-            ),
+            Rectangle::new(Point::new(label - 20.0, y + 5.0), Size::new(12.0, 12.0)),
             LIVE_DARK.chosen_alternative,
         );
     }
@@ -160,8 +219,8 @@ pub(super) fn header(frame: &mut Frame, timeline: &Timeline, row: usize, chosen:
     });
     if let Some(live) = live {
         let content = envelope.value_text(live.value);
-        let (width, height) = (LABEL_WIDTH - 24.0 - 8.0, 18.0);
-        let origin = Point::new(LABEL_WIDTH - 8.0 - width, y + lane.height - height - 6.0);
+        let (width, height) = (label - 24.0 - 8.0, 18.0);
+        let origin = Point::new(label - 8.0 - width, y + lane.height - height - 6.0);
         frame.fill(
             &Path::rounded_rectangle(
                 origin,
@@ -352,8 +411,8 @@ pub(super) fn guides(frame: &mut Frame, timeline: &Timeline, layout: &Layout) {
         let y = timeline.lane(row, layout).map_or(0.0, |l| l.y(live.value));
         frame.stroke(
             &Path::line(
-                Point::new(LABEL_WIDTH, y),
-                Point::new(LABEL_WIDTH + layout.span(), y),
+                Point::new(layout.label, y),
+                Point::new(layout.label + layout.span(), y),
             ),
             Stroke {
                 line_dash: canvas::LineDash {

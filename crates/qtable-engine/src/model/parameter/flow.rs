@@ -20,6 +20,27 @@ pub fn parameter_value_flow(
     Ok(processors(mapped))
 }
 
+/// The value an argument's wire conversion takes, from its control value and the modulation
+/// `offset` on it: an Enum's value is an option index, which no clamp or mapping may move (past
+/// its options it selects nothing, so a frame sends nothing rather than the last option, and
+/// nothing modulates it yet, so `offset` is ignored); every other value takes
+/// `parameter_value_flow`. None where the mapping refuses the value. The scheduler's send
+/// (`WireField::convert_offset`) and the Info View's "sent" value (`ParameterInfo::sent_argument`)
+/// both take this step, so they can't disagree on what reaches the wire.
+pub(crate) fn wire_input(
+    spec: &ParameterSpec,
+    mapping: Option<Mapping>,
+    control: Control,
+    value: f64,
+    offset: f64,
+) -> Option<f64> {
+    if control == Control::Enum {
+        Some(value)
+    } else {
+        parameter_value_flow(spec, value, offset, mapping).ok()
+    }
+}
+
 /// The effective control value: the base (whatever sets the argument) plus the modulation offsets,
 /// clamped to the spec. The one clamp of a modulated value, so an offset can never push it out of
 /// range. An offset that isn't finite contributes nothing.

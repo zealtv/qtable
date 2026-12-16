@@ -235,7 +235,7 @@ fn output_drags_offer_region_boundaries_and_never_into_targets() {
 #[test]
 fn main_selects_without_drag_and_the_fold_button_only_toggles() {
     let main_id = project(false).main.id;
-    let main = Column::main(main_id);
+    let main = Column::main(main_id, crate::grid::MASTER_W);
     let (action, drag) = press(&main, Point::new(50.0, 10.0), 0.0, false, 0);
     assert_eq!(
         action,

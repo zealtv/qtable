@@ -122,13 +122,13 @@ pub use main_track::Main;
 pub use mixer::{MixerState, SoloLook, Valve};
 pub use osc::*;
 pub use output_stage::{BUDGET, EVERY_FRAME_RATE_NOTICE, FRAME_RATE, OutputStage, REFRESH};
-pub(crate) use parameter::ParameterRoute;
 pub use parameter::{
     ArgumentInfo, DeviceHost, DeviceRef, FieldInfo, FieldRef, Mapping, MappingError,
     OUTPUT_LATENCY, Parameter, ParameterHost, ParameterInfo, ParameterKey, ParameterKind,
     ParameterOutput, ParameterRef, ParameterSpec, STREAM_RATE, SendMode, THRESHOLD, TRACK_DELAY,
     Unit, effective_value, format_float, parameter_value_flow,
 };
+pub(crate) use parameter::{ParameterRoute, wire_input};
 pub use path::{Path, lead_with_slash};
 pub use project::*;
 pub use quantisation::*;

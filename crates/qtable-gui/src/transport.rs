@@ -3,6 +3,7 @@
 //! far left.
 mod position;
 
+use crate::control::drop_whole;
 use crate::control::{Button, Dropdown, Face, Glyph, Number, ValueFormat};
 use crate::control_focus::{ControlOwner, View};
 use crate::drafts::{Control, ControlId};
@@ -58,50 +59,20 @@ pub(super) fn view(app: &App) -> Element<'_, Message> {
             message,
         )
     };
-    let bar = row![
-        file("New", Id::New, FileMessage::New),
-        file("Open", Id::Open, FileMessage::Open),
-        file("Save", Id::Save, FileMessage::Save),
-        file("Save As", Id::SaveAs, FileMessage::SaveAs),
-        crate::settings_pane::button(app),
-        tempo_field(app),
-        signature_fields(app),
-        quantisation_field(app, View::ControlBar),
-        position_readout(app),
-        // Lit while the transport runs, in Live's ChosenPlay green.
-        transport(
-            "Play",
-            Id::Play,
-            TransportControl::Play,
-            Glyph::Play,
-            app.snapshot.playing,
-            Message::Play
-        ),
-        transport(
-            "Stop",
-            Id::Stop,
-            TransportControl::Stop,
-            Glyph::Stop,
-            false,
-            Message::Stop
-        ),
-        controls.button(
-            Control::new(
-                ControlId::action(View::ControlBar, "re-enable-automation", ControlOwner::Song),
-                Id::ReEnableAutomation,
-                Button {
-                    face: Face::Text("Re-Enable Automation".into()),
-                    latched: false,
-                }
-            )
-            .drives(ControlRef::Transport(TransportControl::ReEnableAutomation))
-            .lit(any_overridden(app))
-            .enabled(any_overridden(app)),
-            Message::ReEnableAutomation(None),
-        ),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
+    let re_enable = controls.button(
+        Control::new(
+            ControlId::action(View::ControlBar, "re-enable-automation", ControlOwner::Song),
+            Id::ReEnableAutomation,
+            Button {
+                face: Face::Text("Re-Enable Automation".into()),
+                latched: false,
+            },
+        )
+        .drives(ControlRef::Transport(TransportControl::ReEnableAutomation))
+        .lit(any_overridden(app))
+        .enabled(any_overridden(app)),
+        Message::ReEnableAutomation(None),
+    );
     // Draw Mode sits with the mapping switches, immediately left of Key, as in Live 12.
     let draw_mode = controls.button(
         Control::new(
@@ -115,20 +86,92 @@ pub(super) fn view(app: &App) -> Element<'_, Message> {
         .lit(app.clip_view.editor.draw.on),
         Message::ToggleDrawMode,
     );
-    container(
-        row![
-            bar,
-            Space::new().width(Length::Fill),
-            draw_mode,
+    let gap = crate::style::detail::LABEL_GAP;
+    let bar = drop_whole::bar(8.0)
+        .leaving(Leaves::New as u8, file("New", Id::New, FileMessage::New))
+        .leaving(
+            Leaves::Open as u8,
+            file("Open", Id::Open, FileMessage::Open),
+        )
+        .leaving(
+            Leaves::Save as u8,
+            file("Save", Id::Save, FileMessage::Save),
+        )
+        .leaving(
+            Leaves::SaveAs as u8,
+            file("Save As", Id::SaveAs, FileMessage::SaveAs),
+        )
+        .leaving(Leaves::Settings as u8, crate::settings_pane::button(app))
+        .push(tempo_field(app))
+        .leaving(Leaves::Signature as u8, signature_fields(app))
+        .leaving(
+            Leaves::Quantisation as u8,
+            quantisation_field(app, View::ControlBar),
+        )
+        .push(position_readout(app))
+        // Lit while the transport runs, in Live's ChosenPlay green.
+        .push(transport(
+            "Play",
+            Id::Play,
+            TransportControl::Play,
+            Glyph::Play,
+            app.snapshot.playing,
+            Message::Play,
+        ))
+        .push(transport(
+            "Stop",
+            Id::Stop,
+            TransportControl::Stop,
+            Glyph::Stop,
+            false,
+            Message::Stop,
+        ));
+    // Lit, it has something to do and stays; unlit, it does nothing and may leave.
+    let bar = if any_overridden(app) {
+        bar.push(re_enable)
+    } else {
+        bar.leaving(Leaves::ReEnableAutomation as u8, re_enable)
+    };
+    bar.fill(0.0, Space::new().width(Length::Fill))
+        .gap(gap)
+        .leaving(Leaves::DrawMode as u8, draw_mode)
+        .gap(gap)
+        .leaving(
+            Leaves::KeyMap as u8,
             crate::map_mode::switch(app, crate::map_mode::Mode::Key),
+        )
+        .gap(gap)
+        .leaving(
+            Leaves::MidiMap as u8,
             crate::map_mode::switch(app, crate::map_mode::Mode::Midi),
-            crate::remote::indicator(app)
-        ]
-        .spacing(crate::style::detail::LABEL_GAP)
-        .align_y(Alignment::Center),
-    )
-    .width(Length::Fill)
-    .into()
+        )
+        .gap(gap)
+        .push(crate::remote::indicator(app))
+        .gap(gap)
+        .into()
+}
+
+/// The order the Control Bar's groups leave a window too narrow for all of them, first to
+/// leave first (decided 2026-12-16): Live drops its right-hand items (Draw Mode, then the Key
+/// and MIDI Map switches) before the rest, as a recording of Live 12 showed on 2026-11-02; the
+/// file buttons, Re-Enable Automation while unlit, Quantization and the signature follow.
+/// Tempo, the position, Play, Stop and the MIDI light never leave. Each that can leave keeps
+/// another way in: B, Command-K, Command-M, Command-S, Command-Shift-S, Command-comma,
+/// Command-N and Command-O; at the window's least width Quantization and the signature still fit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum Leaves {
+    DrawMode = 1,
+    KeyMap,
+    MidiMap,
+    SaveAs,
+    Settings,
+    New,
+    Open,
+    Save,
+    ReEnableAutomation,
+    Quantisation,
+    Signature,
 }
 
 /// Whether any argument is overridden: Re-Enable Automation lights and enables meanwhile.

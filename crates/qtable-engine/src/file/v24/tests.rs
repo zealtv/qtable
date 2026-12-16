@@ -40,7 +40,7 @@ fn message_lane_count(project: &Project) -> usize {
 }
 
 #[test]
-fn format_24_fixtures_load_and_save_as_format_25() {
+fn format_24_fixtures_load_and_save_as_the_current_format() {
     let mut messages = 0;
     for path in fixtures() {
         let shown = path.display();

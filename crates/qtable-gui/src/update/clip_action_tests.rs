@@ -67,13 +67,13 @@ fn paste_with_an_empty_clipboard_changes_nothing() {
 }
 
 #[test]
-fn duplicate_lands_below_and_delete_clears() {
+fn duplicate_lands_below_and_delete_clears_the_selected_copy() {
     let (mut app, _) = app_with_clip();
     send(&mut app, EditMessage::DuplicateSelectedClip);
     assert_eq!(clip_name(&app, 1).as_deref(), Some("Clip copy"));
     send(&mut app, EditMessage::DeleteSelectedClip);
-    assert_eq!(clip_name(&app, 0), None);
-    assert!(clip_name(&app, 1).is_some());
+    assert_eq!(clip_name(&app, 1), None);
+    assert!(clip_name(&app, 0).is_some());
 }
 
 #[test]
@@ -98,20 +98,40 @@ fn duplicate_at_bottom_expands_the_grid_and_dirties_the_project() {
 }
 
 #[test]
-fn duplicate_inserts_before_an_occupied_next_slot_instead_of_skipping_it() {
+fn duplicate_replaces_an_occupied_next_slot_adds_no_scene_and_selects_the_copy() {
     let (mut app, track) = app_with_clip();
     send(&mut app, EditMessage::CopySelectedClip);
     select(&mut app, track, 1);
     send(&mut app, EditMessage::PasteClip);
-    let occupied = app.project().tracks[0].slots[1].clone();
-    let scenes = app.project().scenes.clone();
+    let before = app.project().clone();
     select(&mut app, track, 0);
+    let _ = update(&mut app, Message::ReleaseKeys);
     send(&mut app, EditMessage::DuplicateSelectedClip);
-    assert_eq!(app.project().scenes.len(), scenes.len() + 1);
+    // Live 12 replaced what was below a duplicated block on 2026-12-16; one clip follows suit.
+    assert_eq!(app.project().scenes, before.scenes);
     assert_eq!(clip_name(&app, 1).as_deref(), Some("Clip copy"));
-    assert_eq!(app.project().tracks[0].slots[2], occupied);
-    assert_eq!(&app.project().scenes[2..], &scenes[1..]);
-    assert_eq!(app.selection.clip, Some(grid::Selection { track, slot: 0 }));
+    assert_eq!(app.project().tracks[0].slots[2], before.tracks[0].slots[2]);
+    assert_eq!(app.engine.undo_label(), Some("Duplicate Clip"));
+    assert_eq!(
+        app.selection.clip,
+        Some(grid::Selection { track, slot: 1 }),
+        "the copy is selected, so Command-D again continues the chain"
+    );
+    let _ = crate::undo::update(&mut app, crate::undo::Step::Undo);
+    assert_eq!(
+        *app.project(),
+        before,
+        "one undo restores the replaced clip"
+    );
+}
+
+#[test]
+fn duplicating_again_continues_down_the_track() {
+    let (mut app, _) = app_with_clip();
+    send(&mut app, EditMessage::DuplicateSelectedClip);
+    send(&mut app, EditMessage::DuplicateSelectedClip);
+    assert_eq!(clip_name(&app, 1).as_deref(), Some("Clip copy"));
+    assert_eq!(clip_name(&app, 2).as_deref(), Some("Clip copy copy"));
 }
 
 #[test]
@@ -246,10 +266,10 @@ fn a_colour_pick_recolours_every_selected_clip_in_one_undo_step() {
     let before = clip_colours(&app);
     select(&mut app, track, 0);
     click(&mut app, track, 2, true);
-    assert_eq!(app.selection.selected_clips().len(), 3);
+    assert_eq!(app.selection.selected_clips(app.project()).len(), 3);
     // A right-click on one of them keeps the whole selection.
     right_click(&mut app, track, 1);
-    assert_eq!(app.selection.selected_clips().len(), 3);
+    assert_eq!(app.selection.selected_clips(app.project()).len(), 3);
     let colour = qtable_engine::model::LIVE_CLIP_PALETTE[20];
     // The click that chose the swatch ended the earlier span, so the pick is a step of its own.
     let _ = update(&mut app, Message::ReleaseKeys);
@@ -269,7 +289,7 @@ fn a_right_click_outside_the_selection_collapses_it_and_recolours_only_that_clip
     select(&mut app, track, 0);
     click(&mut app, track, 1, true);
     right_click(&mut app, track, 2);
-    assert_eq!(app.selection.selected_clips().len(), 1);
+    assert_eq!(app.selection.selected_clips(app.project()).len(), 1);
     let colour = qtable_engine::model::LIVE_CLIP_PALETTE[21];
     send(&mut app, EditMessage::RecolourSelected(colour));
     let after = clip_colours(&app);
@@ -293,11 +313,14 @@ fn the_detail_view_swatch_recolours_the_whole_selection() {
 }
 
 #[test]
-fn an_empty_slot_in_the_selection_is_skipped() {
+fn a_member_that_names_no_clip_is_skipped() {
     let (mut app, track) = app_with_three_clips();
     select(&mut app, track, 0);
-    // Slots 0-2 hold clips; give the selection a member whose clip has gone.
-    let gone = grid::Selection { track, slot: 3 };
+    // Slots 0-2 hold clips; give the selection a member whose slot has gone.
+    let gone = crate::selection::SlotKey {
+        track,
+        scene: qtable_engine::model::SceneId(9999),
+    };
     app.selection.clips.members.push(gone);
     let colour = qtable_engine::model::LIVE_CLIP_PALETTE[23];
     send(&mut app, EditMessage::RecolourSelected(colour));

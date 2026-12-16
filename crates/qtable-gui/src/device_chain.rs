@@ -218,15 +218,20 @@ pub(crate) fn device_columns(
         .map_or(0, target_face::column_count)
 }
 
+/// Whether the chain takes the keys: Device View shows, alone or as the view last clicked.
 pub(crate) fn shown(app: &App) -> bool {
-    matches!(
-        app.selection.inspector_tab,
-        Tab::Track | Tab::Output | Tab::Main
-    )
+    crate::detail_switch::has_focus(app, crate::detail_switch::View::Devices)
 }
 
+/// The track whose chain Device View holds: while the selection is on the device side, or while
+/// Device View is open beside Clip View.
 pub(crate) fn shown_track(app: &App) -> Option<TrackId> {
-    match app.selection.inspector_tab {
+    use crate::detail_switch::{View, open, view_of};
+    let on_side = view_of(app.selection.inspector_tab) == View::Devices;
+    if !on_side && !(open(app, View::Devices) && open(app, View::Clip)) {
+        return None;
+    }
+    match crate::detail_switch::device_tab(app) {
         Tab::Main => Some(app.project().main.id),
         Tab::Output => app.selection.anchor,
         Tab::Track => app.selection.track(),
@@ -245,7 +250,8 @@ pub(crate) fn chain_track(app: &App) -> Option<TrackId> {
 }
 
 pub(crate) fn reconcile(app: &mut App) {
-    if shown(app) {
+    // Device View alone keeps its one height: a divider drag ends when Clip View goes.
+    if !crate::detail_switch::shows(app, crate::detail_switch::View::Clip) {
         app.dividers.lock_detail();
     }
     let track = chain_track(app);
@@ -278,7 +284,7 @@ pub(crate) fn reconcile(app: &mut App) {
     }
     target_face::reconcile(app);
     particles_face::reconcile(app);
-    if !shown(app) || !app.chrome.detail_open {
+    if !crate::detail_switch::shows(app, crate::detail_switch::View::Devices) {
         app.device_chain.drag = None;
         app.device_chain.entry_drag = None;
     }
@@ -319,7 +325,7 @@ fn select(app: &mut App, id: DeviceId) {
         app.selection.devices = vec![id];
         app.selection.device_anchor = Some(id);
     }
-    app.focus = Focus::Detail;
+    crate::detail_switch::focus(app, crate::detail_switch::View::Devices);
     app.control_focus.clear();
 }
 
@@ -377,7 +383,7 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
             if !app.selection.devices.contains(&id) {
                 select(app, id);
             }
-            app.focus = Focus::Detail;
+            crate::detail_switch::focus(app, crate::detail_switch::View::Devices);
             app.open_overlay(crate::overlay::Overlay::Context(
                 crate::context_menu::OpenMenu {
                     at,
@@ -386,7 +392,7 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
             ));
         }
         Action::Toggle(id) => {
-            app.focus = Focus::Detail;
+            crate::detail_switch::focus(app, crate::detail_switch::View::Devices);
             if let Some((track, device)) = app.project().device(id) {
                 // Device On is every device's parameter: the switch sets it as any control sets
                 // its argument, so while an envelope drives it the click overrides the envelope

@@ -611,7 +611,7 @@ fn a_refused_expression_says_why_in_the_status_bar() {
         ),
         (
             "/cue {pik(1, 2)}",
-            "Message: no function 'pik': pick, shuffle, rand, truepick, trueshuffle, truerand",
+            "Message: no function 'pik': pick, shuffle, step, rand, truepick, trueshuffle, truerand",
         ),
         ("/{pick(0.5, 1)}/id", "Message: an address can't take 0.5"),
     ] {

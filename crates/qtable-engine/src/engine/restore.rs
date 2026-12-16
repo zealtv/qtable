@@ -127,16 +127,21 @@ fn carry_transport(current: &Project, restored: &mut Project, label: &str) -> bo
     before != (restored.tempo, restored.time_signature)
 }
 
-/// Give `restored` what the history doesn't hold: the fold of every group and the expanded flag
-/// of every device that also exists in `current`, and the mappings (2026-11-12: mapping
-/// isn't part of the undo steps). Returns whether that changed anything, and the mappings
-/// the restore dropped with their control, for the step that takes this one back.
+/// Give `restored` what the history doesn't hold: the fold of every group, the column width of
+/// every track and the expanded flag of every device that also exists in `current`, the set's
+/// lane-name column width, and the mappings (2026-11-12: mapping isn't part of the undo steps).
+/// Returns whether that changed anything, and the mappings the restore dropped with their
+/// control, for the step that takes this one back.
 fn carry_outside_history(
     current: &Project,
     restored: &mut Project,
     brought_back: Vec<RemoteMapping>,
 ) -> (bool, Vec<RemoteMapping>) {
     let (mut changed, dropped) = carry_mappings(current, restored, brought_back);
+    if restored.lane_label_width != current.lane_label_width {
+        restored.lane_label_width = current.lane_label_width;
+        changed = true;
+    }
     let strips = restored
         .tracks
         .iter_mut()
@@ -148,6 +153,13 @@ fn carry_outside_history(
             && strip.fold_state != now.fold_state
         {
             strip.fold_state = now.fold_state;
+            changed = true;
+        }
+        if let Some(width) = current
+            .track(strip.id)
+            .and_then(|now| (strip.width != now.width).then_some(now.width))
+        {
+            strip.width = width;
             changed = true;
         }
         // Read before requesting mutable access: a shared track must detach only when

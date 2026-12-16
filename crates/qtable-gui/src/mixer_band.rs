@@ -1,7 +1,10 @@
 //! The Mixer row: the meter's box across the top of the cell, and under it the numbered
 //! Activator and Solo as one row of two equal switches (a design choice of 2026-12-01; Live
 //! stacks its switches beside a tall meter). Every strip kind has the same box in the same place.
-//! Group tracks share the control layout and alone show the half-coloured Solo.
+//! Group tracks share the control layout and alone show the half-coloured Solo. A narrow column
+//! keeps all three (they never leave): the meter and switches narrow to it, and below the width
+//! that holds the switches side by side, Solo stacks under the Activator, as Live stacks them at
+//! a track's least width (a Live 12 check, 2026-12-16).
 use crate::app::App;
 use crate::control::meter::{BOX_HEIGHT, BOX_WIDTH, Marks, MeterState};
 use crate::control::meter_bands::BandMark;
@@ -9,6 +12,7 @@ use crate::control::meter_raster::Raster;
 use crate::control::{Lit, Meter, SizeRole, Solo, Toggle};
 use crate::control_focus::{ControlOwner, View};
 use crate::drafts::{Control, ControlId};
+use crate::grid::narrow::{Fit, Part};
 use crate::grid::{COLUMN_W, Row};
 use crate::info::Id;
 use crate::messages::{Message, OutputMessage};
@@ -87,7 +91,7 @@ pub(crate) fn key(
 
 /// Every strip has a meter that lights on OSC activity. Tracks, groups and outputs also have
 /// Activator and Solo switches; Main has neither mute nor solo.
-pub(crate) fn mixer(app: &App, strip: TrackId) -> Element<'_, Message> {
+pub(crate) fn mixer(app: &App, strip: TrackId, fit: Fit) -> Element<'_, Message> {
     let project = app.project();
     let Some(facts) = project.track_facts(strip) else {
         return Space::new().into();
@@ -98,13 +102,15 @@ pub(crate) fn mixer(app: &App, strip: TrackId) -> Element<'_, Message> {
     } else {
         facts.number.unwrap_or_default().to_string()
     };
+    let size = Sizes::of(fit);
     let switches = facts.capabilities.switched.then(|| {
-        row![
-            switch(app, strip, caption, facts.mixer.active),
-            solo(app, strip, facts.solo_look),
-        ]
-        .spacing(SWITCH_GAP)
-        .into()
+        let activator = switch(app, strip, caption, facts.mixer.active, size.switch);
+        let solo = solo(app, strip, facts.solo_look, size.switch);
+        if size.beside {
+            row![activator, solo].spacing(SWITCH_GAP).into()
+        } else {
+            column![activator, solo].spacing(SWITCH_GAP).into()
+        }
     });
     let state = meter_state::state(
         project,
@@ -112,7 +118,47 @@ pub(crate) fn mixer(app: &App, strip: TrackId) -> Element<'_, Message> {
         &app.meter_cleared,
         strip,
     );
-    controls_cell(app, switches, face(app, strip), state, strip)
+    controls_cell(app, switches, face(app, strip), state, strip, size)
+}
+
+/// The Mixer's sizes in a column: the meter and switches span its width up to the default's,
+/// and stacking the switches gives their second row's height from the meter.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Sizes {
+    beside: bool,
+    inner: f32,
+    meter: f32,
+    switch: f32,
+}
+
+impl Sizes {
+    fn of(fit: Fit) -> Self {
+        let inner = (fit.width().min(COLUMN_W) - 2.0 * detail::STRIP_INSET).max(0.0);
+        let beside = fit.shows(Part::SoloBeside);
+        Self {
+            beside,
+            inner,
+            meter: if beside {
+                BOX_HEIGHT
+            } else {
+                BOX_HEIGHT - SWITCH_H - SWITCH_GAP
+            },
+            switch: if beside {
+                (inner - SWITCH_GAP) / 2.0
+            } else {
+                inner
+            },
+        }
+    }
+
+    /// The height the switches take under the meter.
+    fn switches(self) -> f32 {
+        if self.beside {
+            SWITCH_H
+        } else {
+            2.0 * SWITCH_H + SWITCH_GAP
+        }
+    }
 }
 
 /// What the strip's meter draws: the marks its flow has reached (`meter_flow`), and, on Outputs
@@ -160,13 +206,14 @@ fn controls_cell<'a>(
     face: Face,
     state: MeterState,
     strip: TrackId,
+    size: Sizes,
 ) -> Element<'a, Message> {
     let controls = column![
-        meter(app, strip, face, state),
-        switches.unwrap_or_else(|| Space::new().height(SWITCH_H).into()),
+        meter(app, strip, face, state, size),
+        switches.unwrap_or_else(|| Space::new().height(size.switches()).into()),
     ]
     .spacing(SWITCH_GAP)
-    .width(INNER_W);
+    .width(size.inner);
     container(controls)
         .padding(detail::STRIP_INSET)
         .center_x(Length::Fill)
@@ -177,7 +224,13 @@ fn controls_cell<'a>(
 /// that only while one is latched, and a right-click opens its popup (`meter_popup`); it never
 /// takes keyboard focus: the mark is there to look at, and the Monitor is where to find what
 /// dropped.
-fn meter(app: &App, strip: TrackId, face: Face, state: MeterState) -> Element<'_, Message> {
+fn meter(
+    app: &App,
+    strip: TrackId,
+    face: Face,
+    state: MeterState,
+    size: Sizes,
+) -> Element<'_, Message> {
     app.controls().pointer_canvas(
         Control::new(
             ControlId::action(View::Mixer, "meter", ControlOwner::Track(strip)),
@@ -188,6 +241,10 @@ fn meter(app: &App, strip: TrackId, face: Face, state: MeterState) -> Element<'_
                 (None, None) => Meter::new(&app.theme, face.marks, state),
             },
         )
+        .role(SizeRole::Fixed {
+            width: size.inner,
+            height: size.meter,
+        })
         .enabled(app.meter_cleared.latched(&app.snapshot.meters, strip)),
         Message::Mixer(MixerMessage::ClearMeter(strip)),
         move |band| Message::Mixer(MixerMessage::MeterPopup(strip, band)),
@@ -591,7 +648,13 @@ fn is_output(app: &App, strip: TrackId) -> bool {
 
 /// Live's Track Activator: lit orange with the track number (or the output's positional letter) while the
 /// track plays out, grey when it is muted.
-fn switch(app: &App, strip: TrackId, caption: String, active: bool) -> Element<'_, Message> {
+fn switch(
+    app: &App,
+    strip: TrackId,
+    caption: String,
+    active: bool,
+    width: f32,
+) -> Element<'_, Message> {
     let (message, help) = if is_output(app, strip) {
         (
             Message::Outputs(OutputMessage::ToggleOutputEnabled(strip)),
@@ -615,7 +678,7 @@ fn switch(app: &App, strip: TrackId, caption: String, active: bool) -> Element<'
         )
         .drives(ControlRef::TrackActivator(strip))
         .role(SizeRole::Fixed {
-            width: SWITCH_W,
+            width,
             height: SWITCH_H,
         })
         .lit(active),
@@ -625,7 +688,7 @@ fn switch(app: &App, strip: TrackId, caption: String, active: bool) -> Element<'
 
 /// Solo, drawn so a group with only some soloed members can show Live's half-coloured
 /// button (manual 18.3).
-fn solo(app: &App, strip: TrackId, look: SoloLook) -> Element<'_, Message> {
+fn solo(app: &App, strip: TrackId, look: SoloLook, width: f32) -> Element<'_, Message> {
     let (message, help) = if is_output(app, strip) {
         (
             Message::Mixer(MixerMessage::OutputSolo(strip)),
@@ -653,6 +716,10 @@ fn solo(app: &App, strip: TrackId, look: SoloLook) -> Element<'_, Message> {
             Solo,
         )
         .drives(ControlRef::TrackSolo(strip))
+        .role(SizeRole::Fixed {
+            width,
+            height: SWITCH_H,
+        })
         .lit_as(lit),
         Some(message),
     )
@@ -919,7 +986,7 @@ mod tests {
 
     /// The Mixer cell as the grid frames it: under its rule, in one Session column.
     fn cell(app: &App, strip: TrackId) -> Element<'_, Message> {
-        crate::grid::band::framed(Row::Mixer, mixer(app, strip))
+        crate::grid::band::framed(Row::Mixer, mixer(app, strip, Fit::ALL))
     }
 
     const CELL: iced::Size = iced::Size::new(COLUMN_W, Row::Mixer.height());
@@ -1377,7 +1444,7 @@ mod tests {
             // Latched or not, the Mixer cell registers the switches and nothing else.
             for count in [0, 2] {
                 dropped(&mut app, strip, count);
-                let mut element = mixer(&app, strip);
+                let mut element = mixer(&app, strip, Fit::ALL);
                 let focusable = crate::control_focus::test_registry::controls::<
                     _,
                     crate::drafts::DraftKey,
@@ -1600,7 +1667,7 @@ mod tests {
         let app = App::new(Engine::new(project).unwrap(), "120".into(), None);
         let main = app.project().main.id;
         for strip in [TrackId(1), TrackId(2), TrackId(3)] {
-            let mut element = mixer(&app, strip);
+            let mut element = mixer(&app, strip, Fit::ALL);
             let declared = crate::control_focus::test_registry::declared(
                 &mut element,
                 iced::Size::new(200.0, 700.0),
@@ -1615,7 +1682,7 @@ mod tests {
             }
         }
         // Main has a meter and no Activator or Solo, so it declares no control.
-        let mut element = mixer(&app, main);
+        let mut element = mixer(&app, main, Fit::ALL);
         let declared = crate::control_focus::test_registry::declared(
             &mut element,
             iced::Size::new(200.0, 700.0),

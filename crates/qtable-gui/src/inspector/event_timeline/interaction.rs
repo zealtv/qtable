@@ -13,14 +13,20 @@ impl Timeline {
             || state.revision != self.context.revision
             || state.events_only != self.context.events_only
         {
+            // The column's edge belongs to the set, not the clip: its drag outlives a change.
             *state = State {
                 key: Some(self.key),
                 events_only: self.context.events_only,
                 revision: self.context.revision,
+                resize: state.resize,
+                last_edge: state.last_edge,
                 ..Default::default()
             };
         }
         let layout = self.layout(bounds);
+        if let Some(action) = self.label_edge(state, &layout, event, bounds, cursor) {
+            return Some(action);
+        }
         let axis = self.axis(&layout, crate::outputs::to_colour(self.clip.colour));
         if self.part == Part::Header {
             return self.interact_header(state, &layout, &axis, event, bounds, cursor);
@@ -232,7 +238,7 @@ impl Timeline {
                     });
                 }
 
-                if point.x < LABEL_WIDTH {
+                if point.x < layout.label {
                     state.last_click = None;
                     return None;
                 }
@@ -501,7 +507,7 @@ impl Timeline {
             canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
         ) && cursor.is_over(bounds)
             && let Some(point) = cursor.position_in(bounds)
-            && point.x >= LABEL_WIDTH
+            && point.x >= layout.label
             && (super::super::event_timeline_math::INSERT_STRIP_TOP..RULER_HEIGHT)
                 .contains(&point.y)
         {
@@ -538,7 +544,7 @@ impl Timeline {
     ) -> Option<canvas::Action<Message>> {
         state.paint = None;
         state.last_alt = None;
-        if point.x < LABEL_WIDTH || point.y < RULER_HEIGHT {
+        if point.x < layout.label || point.y < RULER_HEIGHT {
             return None;
         }
         let click = |lane, under| {

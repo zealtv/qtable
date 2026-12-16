@@ -65,6 +65,16 @@ fn selection_of(app: &App) -> impl PartialEq + std::fmt::Debug + use<> {
     )
 }
 
+/// The one view whose toggle is lit, as the single orange frame used to say; `None` with none.
+fn lit(slots: &Slots) -> Option<View> {
+    match (slots.clip_toggle, slots.devices_toggle) {
+        (Lit::On, Lit::Off) => Some(View::Clip),
+        (Lit::Off, Lit::On) => Some(View::Devices),
+        (Lit::Off, Lit::Off) => None,
+        other => panic!("one view at most: {other:?}"),
+    }
+}
+
 fn add_output(app: &mut App) -> TrackId {
     crate::edit_actions::run_edit(
         app,
@@ -138,22 +148,30 @@ fn the_toggle_and_selecting_keep_choosing_the_view_as_before() {
 }
 
 #[test]
-fn a_header_click_blanks_the_clip_thumbnail_and_the_clip_side_shows_its_empty_state() {
+fn a_header_click_keeps_the_last_clip_in_the_clip_thumbnail_and_clip_view() {
     let mut app = app();
     let t = track(&app);
     grid(&mut app, grid::Action::Select(t, 0));
     assert!(matches!(slots(&app).clip, ClipFace::Clip { .. }));
     grid(&mut app, grid::Action::SelectTrack(t, false));
     let shown = slots(&app);
-    assert_eq!(shown.clip, ClipFace::Well);
-    assert!(shown.clip_active, "the blank well still answers a click");
-    assert_eq!(shown.lit, Some(View::Devices));
+    assert!(
+        matches!(shown.clip, ClipFace::Clip { .. }),
+        "Live keeps its detail clip: {:?}",
+        shown.clip
+    );
+    assert!(shown.clip_active);
+    assert_eq!(lit(&shown), Some(View::Devices));
     let before = selection_of(&app);
     click(&mut app, View::Clip);
     assert_eq!(app.selection.inspector_tab, Tab::Clip);
-    assert_eq!(app.selection.clip, None);
+    assert_eq!(app.selection.clip, None, "the header stays selected");
+    assert_eq!(
+        shown_clip(&app),
+        Some(grid::Selection { track: t, slot: 0 })
+    );
     assert_eq!(selection_of(&app), before);
-    assert_eq!(slots(&app).lit, Some(View::Clip));
+    assert_eq!(lit(&slots(&app)), Some(View::Clip));
 }
 
 #[test]
@@ -173,7 +191,7 @@ fn a_scene_sits_on_the_clip_side_and_the_device_side_shows_mains_chain() {
     let shown = slots(&app);
     assert!(matches!(shown.clip, ClipFace::Scene(_)));
     assert!(shown.clip_active);
-    assert_eq!(shown.lit, Some(View::Clip));
+    assert_eq!(lit(&shown), Some(View::Clip));
     assert_eq!(crate::device_chain::chain_track(&app), Some(main));
     assert_eq!(shown.name, "Main");
 
@@ -181,7 +199,7 @@ fn a_scene_sits_on_the_clip_side_and_the_device_side_shows_mains_chain() {
     click(&mut app, View::Devices);
     assert_eq!(app.selection.inspector_tab, Tab::Main);
     assert_eq!(selection_of(&app), before, "the scene stays selected");
-    assert_eq!(slots(&app).lit, Some(View::Devices));
+    assert_eq!(lit(&slots(&app)), Some(View::Devices));
     assert!(matches!(slots(&app).clip, ClipFace::Scene(_)));
     assert!(
         slots(&app).clip_active,
@@ -205,7 +223,7 @@ fn an_output_and_main_get_a_hatched_inert_clip_thumbnail_and_their_own_chain() {
     let shown = slots(&app);
     assert_eq!(shown.clip, ClipFace::Hatched);
     assert!(!shown.clip_active);
-    assert_eq!(shown.lit, Some(View::Devices));
+    assert_eq!(lit(&shown), Some(View::Devices));
     assert_eq!(shown.name, "Stage");
     // The click does nothing, even with the Detail View closed.
     app.chrome.detail_open = false;
@@ -236,15 +254,15 @@ fn the_orange_frame_marks_the_view_showing_and_neither_when_the_detail_view_is_c
     let mut app = app();
     let t = track(&app);
     grid(&mut app, grid::Action::Select(t, 0));
-    assert_eq!(slots(&app).lit, Some(View::Clip));
+    assert_eq!(lit(&slots(&app)), Some(View::Clip));
     click(&mut app, View::Devices);
-    assert_eq!(slots(&app).lit, Some(View::Devices));
+    assert_eq!(lit(&slots(&app)), Some(View::Devices));
     send(
         &mut app,
         Message::ToggleRegion(crate::chrome::Region::Detail),
     );
     assert!(!app.chrome.detail_open);
-    assert_eq!(slots(&app).lit, None);
+    assert_eq!(lit(&slots(&app)), None);
 }
 
 #[test]

@@ -2,6 +2,7 @@ use super::*;
 use crate::drafts::TrackField;
 use crate::{app::App, drafts::DraftKey, files, grid, update::update};
 use qtable_engine::engine::Engine;
+use qtable_engine::model::{MessageKey, MessageLane};
 
 #[test]
 fn every_registered_control_has_plain_nonempty_help() {
@@ -103,26 +104,34 @@ fn a_subject_without_destinations_says_so_and_a_stale_one_shows_nothing() {
     );
     let gone = qtable_engine::model::TrackId(99);
     assert_eq!(addresses(&p, &Subject::Path(gone)), None);
-    let event = qtable_engine::model::EventRef {
-        device: qtable_engine::model::DeviceId(1),
-        key: qtable_engine::model::EntryKey("hit".into()),
+}
+
+/// A message line's subject for the event lane `event` of the first clip, by its header.
+fn event_line(event: &EventRef) -> Subject {
+    Subject::Line(crate::inspector::message_line::Source {
+        track: TrackId(1),
+        slot: 0,
+        lane: crate::inspector::event_editor::lanes::Identity::Event(event.clone()),
+        items: Vec::new(),
+    })
+}
+
+/// The addresses a message line's subject lists, as `line_addresses` words them.
+fn line_addresses_of(project: &Project, subject: &Subject) -> Option<Vec<String>> {
+    let Subject::Line(source) = subject else {
+        return None;
     };
-    let lane = Subject::Lane {
-        track,
-        scene: qtable_engine::model::SceneId(1),
-        event: event.clone(),
-    };
-    assert_eq!(addresses(&p, &lane), None, "no clip in slot");
-    let gone = Subject::Lane {
-        track,
-        scene: qtable_engine::model::SceneId(99),
-        event,
-    };
-    assert_eq!(addresses(&p, &gone), None, "no such scene");
+    let line = crate::inspector::message_line::of_source(project, source)?;
+    Some(
+        line_addresses(&line)
+            .into_iter()
+            .map(|l| l.address)
+            .collect(),
+    )
 }
 
 #[test]
-fn lane_subjects_follow_the_lane_and_absolute_lanes_show_one_line() {
+fn event_lane_subjects_list_one_line_per_destination_and_absolute_lanes_show_one() {
     use qtable_engine::model::*;
     let mut p = crate::files::new_project();
     p.outputs
@@ -143,85 +152,27 @@ fn lane_subjects_follow_the_lane_and_absolute_lanes_show_one_line() {
     .collect();
     let events: Vec<_> = clip.lane_refs();
     p.tracks[0].slots[0].clip = Some(clip);
-    let scene = p.scenes[0].id;
-    let lane = |event: &EventRef| Subject::Lane {
-        track,
-        scene,
-        event: event.clone(),
-    };
     let name = p.tracks[0].path.as_str().to_owned();
     assert_eq!(
-        addresses(&p, &lane(&events[0])).unwrap(),
+        line_addresses_of(&p, &event_line(&events[0])).unwrap(),
         [format!("A: /bop{name}/hit")]
     );
-    assert_eq!(addresses(&p, &lane(&events[1])).unwrap(), ["/abs/x"]);
+    assert_eq!(
+        line_addresses_of(&p, &event_line(&events[1])).unwrap(),
+        ["/abs/x"]
+    );
     let other = EventRef {
         device: events[0].device,
         key: EntryKey("gone".into()),
     };
-    assert_eq!(addresses(&p, &lane(&other)), None, "unknown event");
-}
-
-#[test]
-fn a_hovered_lane_shows_nothing_once_its_lane_leaves_the_list() {
-    use qtable_engine::model::*;
-    let mut p = crate::files::new_project();
-    p.outputs
-        .push(Track::new_output(TrackId(201), "A", "127.0.0.1", 9000).with_path("/bop"));
-    let track = p.tracks[0].id;
-    p.tracks[0].route = Route::single(TrackId(201));
-    let mut clip = Clip::new(ClipId(1), "C", BeatTime(960), LIVE_CLIP_PALETTE[0]).unwrap();
-    clip.lanes = ["/first", "/second"]
-        .into_iter()
-        .map(|path| {
-            Lane::Events(EventLane {
-                definition: p
-                    .ensure_event(track, OscAddress::Relative(path.into()), &[])
-                    .unwrap(),
-            })
-        })
-        .collect();
-    let events = clip.lane_refs();
-    p.tracks[0].slots[0].clip = Some(clip);
-    let scene = p.scenes[0].id;
-    let hovered = Subject::Lane {
-        track,
-        scene,
-        event: events[1].clone(),
-    };
-    assert_eq!(label(&p, &hovered).as_deref(), Some("/second"));
-    // The first lane goes: the hovered event moves up to position 0. A positional ref would
-    // now name another lane or none; the stable ref keeps naming its own event.
-    p.tracks[0].slots[0].clip.as_mut().unwrap().lanes.remove(0);
-    assert_eq!(label(&p, &hovered).as_deref(), Some("/second"));
-    // The hovered lane goes too: nothing resolves, and nothing else stands in for it.
-    p.tracks[0].slots[0].clip.as_mut().unwrap().lanes.clear();
-    assert_eq!(label(&p, &hovered), None);
-    assert_eq!(addresses(&p, &hovered), None);
+    assert_eq!(
+        line_addresses_of(&p, &event_line(&other)),
+        None,
+        "unknown event"
+    );
     // A different clip shown under the same position does not borrow the old lane.
     p.tracks[0].slots[0].clip = None;
-    assert_eq!(label(&p, &hovered), None);
-}
-
-#[test]
-fn a_lane_subject_names_its_event_by_label() {
-    use qtable_engine::model::TrackId;
-    let p = qtable_engine::file::load("../qtable-engine/tests/fixtures/v6-lanes.ron").unwrap();
-    let refs = p.tracks[0].clip(0).unwrap().lane_refs();
-    let scene = p.scenes[0].id;
-    let lane = |event: &EventRef| Subject::Lane {
-        track: TrackId(1),
-        scene,
-        event: event.clone(),
-    };
-    assert_eq!(label(&p, &lane(&refs[2])).as_deref(), Some("/kick (f)"));
-    assert_eq!(label(&p, &lane(&refs[3])).as_deref(), Some("abs /kick"));
-    let stale = EventRef {
-        device: refs[0].device,
-        key: EntryKey("gone".into()),
-    };
-    assert_eq!(label(&p, &lane(&stale)), None, "stale event");
-    assert_eq!(label(&p, &Subject::Path(TrackId(1))), None);
+    assert_eq!(line_addresses_of(&p, &event_line(&events[0])), None);
 }
 
 #[test]
@@ -542,6 +493,8 @@ fn the_info_view_tells_a_variable_s_span_and_a_hit_s_value_and_address() {
     // in values.
     for (values, said) in [
         ("0..49, all, g1", "box: 0 to 49, all, g1, 52 addresses"),
+        ("48..0", "box: 48 to 0, 49 addresses"),
+        ("3..0, all", "box: 3 to 0, all, 5 addresses"),
         (
             "a, b, c, d, e, 0..9, f, 10..19",
             "box: a, b, c, d, e, 0 to 9 and 11 more, 26 addresses",
@@ -571,19 +524,30 @@ fn messages_fixture() -> qtable_engine::model::Project {
     .unwrap()
 }
 
-fn message_subject(key: &str) -> Subject {
-    Subject::Message {
+fn message_source(key: &str) -> crate::inspector::message_line::Source {
+    crate::inspector::message_line::Source {
         track: TrackId(1),
         slot: 0,
-        key: MessageKey(key.into()),
+        lane: crate::inspector::event_editor::lanes::Identity::Message(MessageKey(key.into())),
+        items: Vec::new(),
     }
+}
+
+/// The addresses a message lane's subject lists, whole with their values and breakdowns.
+fn message_details(project: &Project, key: &str) -> Option<Vec<AddressDetail>> {
+    let line = crate::inspector::message_line::of_source(project, &message_source(key))?;
+    Some(line_addresses(&line))
+}
+
+/// What a message lane says it sends, as the Info View's "Sends" line.
+fn message_sends(project: &Project, key: &str) -> Option<String> {
+    Some(crate::inspector::message_line::of_source(project, &message_source(key))?.sends())
 }
 
 #[test]
 fn a_message_lane_lists_its_whole_message_per_destination_and_what_it_sends() {
     let project = messages_fixture();
-    let relative = message_subject("m2");
-    let lines = address_details(&project, &relative).unwrap();
+    let lines = message_details(&project, "m2").unwrap();
     assert_eq!(lines.len(), 1);
     assert_eq!(
         lines[0].address,
@@ -591,21 +555,20 @@ fn a_message_lane_lists_its_whole_message_per_destination_and_what_it_sends() {
     );
     assert_eq!(lines[0].breakdown, "Track /all · Message /trig/gain");
     assert_eq!(
-        message_sends(&project, &relative).as_deref(),
+        message_sends(&project, "m2").as_deref(),
         Some("Sends s s f f s: lfo, sine, 0.2, 1.0, 4s")
     );
     // An absolute lane skips every Path; Ints and Bools show their own tags.
-    let absolute = message_subject("m3");
-    let lines = address_details(&project, &absolute).unwrap();
+    let lines = message_details(&project, "m3").unwrap();
     assert_eq!(lines[0].address, "/bop/master 0.8");
     assert_eq!(lines[0].breakdown, "Message /bop/master (Absolute)");
     assert_eq!(
-        message_sends(&project, &message_subject("m1")).as_deref(),
+        message_sends(&project, "m1").as_deref(),
         Some("Sends i i i: 0, 1, 2000")
     );
     // A lane that has gone resolves to nothing.
-    assert!(address_details(&project, &message_subject("m9")).is_none());
-    assert!(message_sends(&project, &message_subject("m9")).is_none());
+    assert!(message_details(&project, "m9").is_none());
+    assert!(message_sends(&project, "m9").is_none());
 }
 
 #[test]
@@ -619,13 +582,12 @@ fn a_message_lane_shows_control_characters_as_their_pictures() {
         qtable_engine::model::OscArgument::String("two\nlines".into()).into(),
         qtable_engine::model::OscArgument::Bool(true).into(),
     ];
-    let subject = message_subject("m1");
     assert_eq!(
-        message_sends(&project, &subject).as_deref(),
+        message_sends(&project, "m1").as_deref(),
         Some("Sends s T: two␊lines, true")
     );
     assert_eq!(
-        address_details(&project, &subject).unwrap()[0].address,
+        message_details(&project, "m1").unwrap()[0].address,
         "bopOS: /all/trig/gain \"two␊lines\" true"
     );
 }
@@ -651,10 +613,9 @@ fn a_message_lanes_expressions_each_get_a_line_saying_what_they_draw_from() {
     );
     set(
         "m2",
-        "/box{rand(1, 4)}/in {rand(0, 127)} {pick(7)} {shuffle(0..48)} {trueshuffle(a, b)}",
+        "/box{rand(1, 4)}/in {rand(0, 127)} {pick(7)} {shuffle(0..48)} {trueshuffle(a, b)} {step(48..0)}",
     );
-    let first = message_subject("m1");
-    let lines = address_details(&project, &first).unwrap();
+    let lines = message_details(&project, "m1").unwrap();
     assert_eq!(
         lines[0].address,
         "bopOS: /all/{pick(0..48)}/debug/id 1 {rand(0.2, 0.8)} {truepick(intro, verse)}",
@@ -665,7 +626,7 @@ fn a_message_lanes_expressions_each_get_a_line_saying_what_they_draw_from() {
         "Track /all · Message /{pick(0..48)}/debug/id"
     );
     assert_eq!(
-        expression_lines(&project, &first),
+        expression_lines(&project, &message_source("m1")),
         [
             "pick(0..48): one of 49 values, chosen at each send",
             "rand(0.2, 0.8): a Float from 0.2 to 0.8, chosen at each send",
@@ -673,22 +634,22 @@ fn a_message_lanes_expressions_each_get_a_line_saying_what_they_draw_from() {
         ]
     );
     assert_eq!(
-        message_sends(&project, &first).as_deref(),
+        message_sends(&project, "m1").as_deref(),
         Some("Sends i f s: 1, rand(0.2, 0.8), truepick(intro, verse)")
     );
     // A whole-number rand in an address makes text; as an argument it sends an Int.
     assert_eq!(
-        expression_lines(&project, &message_subject("m2")),
+        expression_lines(&project, &message_source("m2")),
         [
             "rand(1, 4): a whole number from 1 to 4, chosen at each send",
             "rand(0, 127): an Int from 0 to 127, chosen at each send",
             "pick(7): one of 1 value, chosen at each send",
             "shuffle(0..48): each of 49 values once, then reshuffled",
             "trueshuffle(a, b): each of 2 values once, then reshuffled, different every session",
+            "step(48..0): 49 values in order, then from the start",
         ]
     );
-    // A constant lane, a gone lane and another subject have none.
-    assert!(expression_lines(&project, &message_subject("m3")).is_empty());
-    assert!(expression_lines(&project, &message_subject("m9")).is_empty());
-    assert!(expression_lines(&project, &Subject::Path(TrackId(1))).is_empty());
+    // A constant lane and a gone lane have none.
+    assert!(expression_lines(&project, &message_source("m3")).is_empty());
+    assert!(expression_lines(&project, &message_source("m9")).is_empty());
 }

@@ -49,9 +49,13 @@ pub(super) fn look(col: &Column, facts: &HeaderFacts<'_>, selection: &SelectionV
                 )
             })
             .collect(),
-        title: col.number.map_or_else(
-            || facts.name.to_owned(),
-            |number| format!("{number} {}", facts.name),
+        title: super::narrow::title(
+            super::narrow::Fit::at(col.width),
+            col.number.map_or_else(
+                || facts.name.to_owned(),
+                |number| format!("{number} {}", facts.name),
+            ),
+            facts.name,
         ),
         folded: facts.folded,
     }

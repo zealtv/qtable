@@ -34,6 +34,10 @@ pub(crate) struct SelectionState {
     pub command_down: bool,
     pub move_clip: bool,
     pub inspector_tab: inspector_panel::Tab,
+    /// The last clip selected, and its id: Clip View keeps showing it after a header click, as
+    /// Live keeps its detail clip. Read through `detail_switch::shown_clip`, which checks that
+    /// the clip is still there.
+    pub detail_clip: Option<(grid::Selection, qtable_engine::model::ClipId)>,
 }
 
 impl Default for SelectionState {
@@ -54,6 +58,7 @@ impl Default for SelectionState {
             command_down: false,
             move_clip: false,
             inspector_tab: inspector_panel::Tab::Clip,
+            detail_clip: None,
         }
     }
 }
@@ -148,9 +153,9 @@ impl SelectionState {
     }
 }
 
-/// An ordered multi-selection of stable identities: scenes in project order, or the clips of
-/// one track in slot order. The anchor remains fixed while a Shift range grows or shrinks.
-/// Scene dragging can carry `members` without reconstructing a selection from row indices.
+/// An ordered multi-selection of stable identities: scenes in project order. The anchor remains
+/// fixed while a Shift range grows or shrinks. Scene dragging can carry `members` without
+/// reconstructing a selection from row indices.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OrderedSelection<T> {
     pub members: Vec<T>,
@@ -171,11 +176,9 @@ impl<T> Default for OrderedSelection<T> {
 
 pub(crate) type SceneSelection = OrderedSelection<SceneId>;
 
-/// Clips selected together, all in one track (decided 2026-12-10: within a single track).
-pub(crate) type ClipSelection = OrderedSelection<grid::Selection>;
-
 impl<T: Copy + PartialEq> OrderedSelection<T> {
     /// Replaces the selection, as after the members moved.
+    #[cfg(test)]
     pub(crate) fn set(&mut self, members: Vec<T>, anchor: Option<T>) {
         self.members = members;
         self.anchor = anchor;
@@ -233,15 +236,267 @@ impl<T: Copy + PartialEq> OrderedSelection<T> {
 }
 
 impl SelectionState {
-    /// The clips the grid shows selected and a clip drag carries: the multi-clip set while it
-    /// still holds the selected clip, otherwise that clip alone. Any other path that moves the
-    /// selected clip elsewhere so leaves a single selection without having to clear the set.
-    pub(crate) fn selected_clips(&self) -> Vec<grid::Selection> {
-        match self.clip {
-            Some(clip) if self.clips.members.contains(&clip) => self.clips.members.clone(),
-            Some(clip) => vec![clip],
-            None => Vec::new(),
+    /// The slots the grid shows selected, empty ones included, in track then slot order: the
+    /// clip selection while it still holds the selected slot, otherwise that slot alone. Any
+    /// other path that moves the selected slot elsewhere so leaves a single selection without
+    /// having to clear the set. Commands on clips skip the empty slots.
+    pub(crate) fn selected_clips(
+        &self,
+        project: &qtable_engine::model::Project,
+    ) -> Vec<grid::Selection> {
+        let Some(clip) = self.clip else {
+            return Vec::new();
+        };
+        if !SlotKey::of(project, clip).is_some_and(|key| self.clips.members.contains(&key)) {
+            return vec![clip];
         }
+        // A member the grid doesn't show (its folded group hides the track) drops out.
+        let shown = SlotGrid::of(project);
+        let mut slots: Vec<_> = self
+            .clips
+            .members
+            .iter()
+            .filter(|key| shown.place(**key).is_some())
+            .filter_map(|key| key.resolve(project))
+            .collect();
+        let order = |sel: &grid::Selection| {
+            (
+                project.tracks.iter().position(|t| t.id == sel.track),
+                sel.slot,
+            )
+        };
+        slots.sort_by_key(order);
+        slots
+    }
+
+    /// The selected slot named by track and scene, taken before an edit so `follow` can find it
+    /// again after one.
+    pub(crate) fn corner(
+        &self,
+        project: &qtable_engine::model::Project,
+    ) -> Option<(grid::Selection, SlotKey)> {
+        let clip = self.clip?;
+        Some((clip, SlotKey::of(project, clip)?))
+    }
+
+    /// After an edit that changed the set, the selected slot still names the slot it named
+    /// before (`corner`), wherever scenes were inserted, removed or reordered, or nothing when
+    /// its track or scene went. Never another slot the user didn't pick (decided 2026-12-16).
+    /// A path that selected another slot meanwhile is left alone.
+    pub(crate) fn follow(
+        &mut self,
+        corner: Option<(grid::Selection, SlotKey)>,
+        project: &qtable_engine::model::Project,
+    ) {
+        let Some((was, key)) = corner.filter(|(was, _)| self.clip == Some(*was)) else {
+            return;
+        };
+        match key.resolve(project) {
+            Some(now) => {
+                self.clip = Some(now);
+                if let Some(cell) = self
+                    .cell
+                    .as_mut()
+                    .filter(|c| c.owner == ColumnOwner::Track(was.track) && c.row == was.slot)
+                {
+                    cell.row = now.slot;
+                }
+            }
+            None => {
+                self.clip = None;
+                self.clips = ClipSelection::default();
+                self.clear_cell();
+            }
+        }
+    }
+}
+
+/// A clip slot named by its track and scene, which stay true when tracks or scenes are
+/// inserted, removed or reordered, where a slot index would come to name another slot. An empty
+/// slot has no clip id, so this is how a selection names it (decided 2026-12-16).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct SlotKey {
+    pub track: TrackId,
+    pub scene: SceneId,
+}
+
+impl SlotKey {
+    pub(crate) fn of(project: &qtable_engine::model::Project, at: grid::Selection) -> Option<Self> {
+        Some(Self {
+            track: at.track,
+            scene: project.scenes.get(at.slot)?.id,
+        })
+    }
+
+    /// Where the slot stands now, if its track still holds clips and its scene is still there.
+    pub(crate) fn resolve(
+        self,
+        project: &qtable_engine::model::Project,
+    ) -> Option<grid::Selection> {
+        let slot = project.scenes.iter().position(|s| s.id == self.scene)?;
+        project
+            .tracks
+            .iter()
+            .find(|t| t.id == self.track)
+            .filter(|t| t.capabilities().holds_clips && slot < t.slots.len())?;
+        Some(grid::Selection {
+            track: self.track,
+            slot,
+        })
+    }
+}
+
+/// The slots a clip selection can take, as the grid shows them: the visible clip-track columns
+/// left to right, and the scenes top to bottom. A folded group hides its members' columns, so a
+/// rectangle across it takes nothing from them: what can't be seen isn't selected (decided
+/// 2026-12-16). Group, Output and Main columns hold no clips and never join.
+pub(crate) struct SlotGrid {
+    columns: Vec<TrackId>,
+    scenes: Vec<SceneId>,
+}
+
+impl SlotGrid {
+    pub(crate) fn of(project: &qtable_engine::model::Project) -> Self {
+        use grid::layout::ColumnKey;
+        Self {
+            columns: grid::layout::columns(project, qtable_engine::model::Region::Tracks)
+                .iter()
+                .filter(|col| col.track().is_some())
+                .map(|col| match col.key {
+                    ColumnKey::Track(id) => id,
+                })
+                .collect(),
+            scenes: project.scenes.iter().map(|s| s.id).collect(),
+        }
+    }
+
+    /// Column and row of `key`, while it is visible.
+    pub(crate) fn place(&self, key: SlotKey) -> Option<(usize, usize)> {
+        Some((
+            self.columns.iter().position(|id| *id == key.track)?,
+            self.scenes.iter().position(|id| *id == key.scene)?,
+        ))
+    }
+
+    /// How many clip-track columns the grid shows.
+    pub(crate) fn columns(&self) -> usize {
+        self.columns.len()
+    }
+
+    /// The track the grid shows in `column`, if any.
+    pub(crate) fn column(&self, column: usize) -> Option<TrackId> {
+        self.columns.get(column).copied()
+    }
+
+    /// The slot in `column` and `row`, if the grid has one there.
+    pub(crate) fn key_at(&self, column: usize, row: usize) -> Option<SlotKey> {
+        Some(SlotKey {
+            track: *self.columns.get(column)?,
+            scene: *self.scenes.get(row)?,
+        })
+    }
+
+    /// Every slot of the rectangle with corners `a` and `b`, both given as column and row.
+    fn rectangle(&self, a: (usize, usize), b: (usize, usize)) -> Vec<SlotKey> {
+        let columns = &self.columns[header_range(a.0, b.0)];
+        let scenes = &self.scenes[header_range(a.1, b.1)];
+        columns
+            .iter()
+            .flat_map(|&track| scenes.iter().map(move |&scene| SlotKey { track, scene }))
+            .collect()
+    }
+}
+
+/// Clip slots selected together, in any clip tracks and scenes, empty slots as well as clips,
+/// as Live 12 selected them on 2026-12-16. Members are named
+/// by `SlotKey`. The anchor is where a Shift rectangle starts; the slot the Detail View follows
+/// (the moving corner) is `SelectionState::clip`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ClipSelection {
+    pub members: Vec<SlotKey>,
+    pub anchor: Option<SlotKey>,
+    /// Selection before the current Shift rectangle, so slots picked earlier with Command stay
+    /// selected and a second Shift-click re-forms the rectangle from the same anchor.
+    range_base: Option<Vec<SlotKey>>,
+}
+
+impl ClipSelection {
+    /// Replaces the selection, as after the members moved.
+    pub(crate) fn set(&mut self, members: Vec<SlotKey>, anchor: Option<SlotKey>) {
+        self.members = members;
+        self.anchor = anchor;
+        self.range_base = None;
+    }
+
+    pub(crate) fn single(&mut self, item: SlotKey) {
+        self.set(vec![item], Some(item));
+    }
+
+    /// A pointer press on slot `item` of `grid`: Shift selects the rectangle from the anchor to
+    /// it, Command adds or removes that one slot and moves the anchor there, neither selects just
+    /// it. Returns the slot the Detail View follows, if any is left.
+    pub(crate) fn click(
+        &mut self,
+        grid: &SlotGrid,
+        item: SlotKey,
+        shift: bool,
+        command: bool,
+    ) -> Option<SlotKey> {
+        let clicked = grid.place(item)?;
+        if shift {
+            let anchor = self
+                .anchor
+                .and_then(|a| Some((a, grid.place(a)?)))
+                .unwrap_or((item, clicked));
+            let mut members = self
+                .range_base
+                .get_or_insert_with(|| self.members.clone())
+                .clone();
+            members.extend(grid.rectangle(anchor.1, clicked));
+            self.members = members;
+            self.anchor = Some(anchor.0);
+        } else if command {
+            self.range_base = None;
+            if self.members.contains(&item) {
+                self.members.retain(|i| *i != item);
+            } else {
+                self.members.push(item);
+            }
+            self.anchor = Some(item);
+        } else {
+            self.single(item);
+        }
+        self.tidy(grid);
+        self.members
+            .contains(&item)
+            .then_some(item)
+            .or_else(|| self.members.last().copied())
+    }
+
+    /// ⌘A: every slot of the visible clip tracks. The anchor goes to the top-left slot, so a
+    /// later Shift-click re-forms the rectangle from there.
+    pub(crate) fn all(&mut self, grid: &SlotGrid) {
+        let (Some(&track), Some(&scene)) = (grid.columns.first(), grid.scenes.first()) else {
+            return;
+        };
+        let last = (grid.columns.len() - 1, grid.scenes.len() - 1);
+        let top_left = SlotKey { track, scene };
+        self.members = grid.rectangle((0, 0), last);
+        self.anchor = Some(top_left);
+        self.range_base = Some(vec![top_left]);
+    }
+
+    /// Drops what the grid doesn't show and any repeat, and orders the rest column by column,
+    /// top to bottom.
+    fn tidy(&mut self, grid: &SlotGrid) {
+        let mut placed: Vec<_> = self
+            .members
+            .iter()
+            .filter_map(|&key| Some((grid.place(key)?, key)))
+            .collect();
+        placed.sort_by_key(|(place, _)| *place);
+        placed.dedup_by_key(|(place, _)| *place);
+        self.members = placed.into_iter().map(|(_, key)| key).collect();
     }
 }
 
@@ -304,9 +559,9 @@ impl SelectionState {
         {
             self.ghost_clip = None;
         }
-        // The multi-clip set names slots, not clips, so after an undo or redo the clips standing
-        // there may be others that were never selected: the set collapses to the primary clip.
-        match self.clip {
+        // The clip selection names slots, not clips, so after an undo or redo the clips standing
+        // there may be others that were never selected: the set collapses to the primary slot.
+        match self.clip.and_then(|primary| SlotKey::of(project, primary)) {
             Some(primary) => self.clips.single(primary),
             None => self.clips = ClipSelection::default(),
         }

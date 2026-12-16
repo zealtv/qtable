@@ -8,6 +8,7 @@ use crate::model::{
 mod capture;
 pub use capture::{CaptureDestination, device_arguments, new_clip_slot};
 mod clips;
+pub use clips::PastedClip;
 mod definition;
 mod envelopes;
 pub use envelopes::EnvelopeEdit;
@@ -242,6 +243,17 @@ pub enum ProjectEdit {
         group: TrackId,
         folded: bool,
     },
+    /// Give these tracks (clip tracks, groups, outputs or Main) one Session View column width;
+    /// None returns them to the default. View state: no undo step.
+    SetTrackWidths {
+        tracks: Vec<TrackId>,
+        width: Option<u16>,
+    },
+    /// The clip editor's lane-name column width for the whole set; None returns it to the
+    /// default. View state: no undo step.
+    SetLaneLabelWidth {
+        width: Option<u16>,
+    },
     AddScene {
         at: usize,
         name: String,
@@ -313,10 +325,30 @@ pub enum ProjectEdit {
         track: TrackId,
         slot: usize,
     },
-    /// Copies directly below, inserting a scene if that slot is occupied or missing.
+    /// Empties several clip slots (track, slot), in any tracks, as one step: the slots, their
+    /// stop buttons and every other clip stay where they are, as Live 12 deleted a selection on
+    /// 2026-12-16. `cut` only names the step ("Cut Clips"): a client that copied the clips
+    /// first. The whole edit is refused if the list is empty, names a slot twice, or names an
+    /// empty slot.
+    DeleteClips {
+        clips: Vec<(TrackId, usize)>,
+        cut: bool,
+    },
+    /// Copies the clip directly below it, replacing what is there; a scene is added at the end
+    /// only if the copy runs past the last one (Live 12, 2026-10-11 and 2026-12-16).
     DuplicateClip {
         track: TrackId,
         slot: usize,
+    },
+    /// Copies several clips (track, slot) `rows` scenes down their own tracks as one step, each
+    /// replacing what is there, as `DuplicateClip` does for one: a client sends the height of
+    /// the selection's bounding box, so the block lands directly below itself, keeping its
+    /// layout (Live 12, 2026-12-16). Scenes are added at the end only if a copy runs past the
+    /// last. The whole edit is refused if the list is empty, `rows` is 0, a slot is named twice
+    /// or a source holds no clip.
+    DuplicateClips {
+        clips: Vec<(TrackId, usize)>,
+        rows: usize,
     },
     /// Puts a copy of `clip` (fresh id) into the slot, replacing any clip already there.
     /// Refs that don't resolve on `track` are adopted from `carried` (`Carried::from_clip`).
@@ -325,6 +357,16 @@ pub enum ProjectEdit {
         slot: usize,
         clip: Box<Clip>,
         carried: Vec<Carried>,
+    },
+    /// Puts copies of several clips (fresh ids) into slots of any clip tracks as one step, each
+    /// replacing any clip already there and leaving every other slot as it is: a copied block's
+    /// empty slots are see-through, as Live 12 pasted them on 2026-12-16. Each clip that lands
+    /// on a track it doesn't resolve on adopts what it plays from its `carried`, as `PasteClip`
+    /// does; the report sums them. A slot past the last scene adds scenes at the end to hold it.
+    /// The whole edit is refused if the list is empty, names a slot twice, or names a track
+    /// that holds no clips.
+    PasteClips {
+        clips: Vec<PastedClip>,
     },
     /// Moves to an existing slot, replacing its clip and retaining both stop flags. A clip
     /// moved to another track brings the definitions it plays.
@@ -712,6 +754,18 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
         ProjectEdit::SetGroupFolded { group, folded } => {
             get_group(project, group)?.fold_state = folded
         }
+        ProjectEdit::SetTrackWidths { tracks, width } => {
+            if tracks.iter().any(|id| project.track(*id).is_none()) {
+                return Err(err("unknown track"));
+            }
+            for id in tracks {
+                // Read first: a track already at the width stays shared with the history.
+                if project.track(id).is_some_and(|track| track.width != width) {
+                    project.track_mut(id).expect("checked above").width = width;
+                }
+            }
+        }
+        ProjectEdit::SetLaneLabelWidth { width } => project.lane_label_width = width,
         ProjectEdit::AddScene { at, name } => scenes::add(project, at, name)?,
         ProjectEdit::AddSceneBelow { below, name } => scenes::add_below(project, below, name)?,
         ProjectEdit::RemoveScene { scene } => scenes::remove(project, &[scene])?,
@@ -744,13 +798,18 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
             destination,
         } => report = capture::apply(project, track, values, destination)?,
         ProjectEdit::DeleteClip { track, slot } => clips::delete(project, track, slot)?,
+        ProjectEdit::DeleteClips { clips: targets, .. } => clips::delete_many(project, &targets)?,
         ProjectEdit::DuplicateClip { track, slot } => duplicate::apply(project, track, slot)?,
+        ProjectEdit::DuplicateClips { clips, rows } => {
+            duplicate::apply_many(project, &clips, rows)?
+        }
         ProjectEdit::PasteClip {
             track,
             slot,
             clip,
             carried,
         } => report = clips::paste(project, track, slot, clip, carried)?,
+        ProjectEdit::PasteClips { clips: pasted } => report = clips::paste_many(project, pasted)?,
         ProjectEdit::MoveClip { from, to } => report = clips::move_clip(project, from, to)?,
         ProjectEdit::MoveClips {
             track,

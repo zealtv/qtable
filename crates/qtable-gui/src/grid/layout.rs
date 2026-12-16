@@ -1,7 +1,7 @@
 //! Columns and hit testing. As in Live 12, a group has a column of its own (its group track)
 //! left of its members; folding the group hides the members and leaves that column
 //! (screenshots of Live 12, 2026-10-12).
-use super::{CELL_H, GAP, HEADER_H, Hit, MASTER_W, TRACK_W, scene_area};
+use super::{CELL_H, GAP, HEADER_H, Hit, scene_area, width};
 use iced::{Color, Point, Rectangle, Size};
 use qtable_engine::model::Track;
 
@@ -100,11 +100,12 @@ impl Column {
         }
     }
 
-    pub fn main(id: qtable_engine::model::TrackId) -> Self {
+    /// Main's column, in a canvas `width` wide (`width::of`): the column and a gap.
+    pub fn main(id: qtable_engine::model::TrackId, width: f32) -> Self {
         Self {
             key: ColumnKey::Track(id),
             caps: qtable_engine::model::TrackKind::Main.capabilities(),
-            width: MASTER_W - GAP,
+            width: width - GAP,
             index: None,
             number: None,
             leaves: Vec::new(),
@@ -131,7 +132,7 @@ pub(crate) fn columns(
             .map(|(index, track)| Column {
                 key: ColumnKey::Track(track.id),
                 caps: track.capabilities(),
-                width: TRACK_W,
+                width: width::of(track),
                 index: Some(index),
                 number: None,
                 leaves: Vec::new(),
@@ -140,7 +141,7 @@ pub(crate) fn columns(
                 header_h: HEADER_H,
             })
             .collect(),
-        Region::Main => vec![Column::main(project.main.id)],
+        Region::Main => vec![Column::main(project.main.id, width::of(&project.main))],
     };
     for col in &mut result {
         col.header_h = header_h;
@@ -177,7 +178,7 @@ pub(super) fn track_columns(tracks: &[Track]) -> Vec<Column> {
         result.push(Column {
             key: ColumnKey::Track(track.id),
             caps,
-            width: TRACK_W,
+            width: width::of(track),
             index: Some(index),
             number: caps.numbered.then_some(index + 1),
             parent: track.group,
@@ -267,9 +268,15 @@ pub(super) fn hit_test_layout(point: Point, cols: &[Column], scene_count: usize)
     })
 }
 
-/// Hit-testing for the master column, whose canvas starts at its own left edge.
-pub(super) fn master_hit_test(point: Point, scene_count: usize, header_h: f32) -> Option<Hit> {
-    if point.x < 0.0 || point.x >= MASTER_W || point.y < header_h {
+/// Hit-testing for the master column, whose canvas starts at its own left edge and is `width`
+/// wide.
+pub(super) fn master_hit_test(
+    point: Point,
+    scene_count: usize,
+    header_h: f32,
+    width: f32,
+) -> Option<Hit> {
+    if point.x < 0.0 || point.x >= width || point.y < header_h {
         return None;
     }
     let row_y = point.y - header_h;

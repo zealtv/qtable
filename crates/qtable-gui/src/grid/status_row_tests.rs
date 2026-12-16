@@ -186,17 +186,17 @@ fn status_controls_are_pinned_while_scene_rows_scroll_above_them() {
 
 #[test]
 fn main_status_row_has_a_stop_all_square_and_a_follow_toggle_at_the_right() {
-    let follow = super::status_row::follow_area();
+    let follow = super::status_row::follow_area(crate::grid::MASTER_W);
     assert_eq!(
-        super::status_row::master_hit(Point::new(4.0, 4.0)),
+        super::status_row::master_hit(Point::new(4.0, 4.0), crate::grid::MASTER_W),
         Some(Hit::StopAll)
     );
     assert_eq!(
-        super::status_row::master_hit(Point::new(follow.x + 4.0, 4.0)),
+        super::status_row::master_hit(Point::new(follow.x + 4.0, 4.0), crate::grid::MASTER_W),
         Some(Hit::FollowToggle)
     );
     assert_eq!(
-        super::status_row::master_hit(Point::new(follow.x - 4.0, 4.0)),
+        super::status_row::master_hit(Point::new(follow.x - 4.0, 4.0), crate::grid::MASTER_W),
         None
     );
 }
@@ -216,7 +216,7 @@ fn pinned_status_cells_follow_the_shared_selection_for_every_column_kind() {
     project.insert_group(Track::new_group(TrackId(101), "Group", 0), &[TrackId(2)]);
     let columns = super::layout::columns(&project, Region::Tracks);
     let output = super::layout::columns(&project, Region::Outputs);
-    let main = Column::main(project.main.id);
+    let main = Column::main(project.main.id, crate::grid::MASTER_W);
     for (col, owner, selected_tracks, models) in [
         (
             &columns[0],

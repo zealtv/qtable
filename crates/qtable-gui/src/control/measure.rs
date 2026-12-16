@@ -139,5 +139,76 @@ fn middle_address(address: &str, fits: impl Fn(&str) -> bool) -> String {
     ELLIPSIS.to_string()
 }
 
+/// A message line, an OSC address and its arguments, cut in the middle as a lane-name column
+/// shows it (design of 2026-12-16): whole if it fits `room`; else the arguments go first, as
+/// ` …`; then the address loses its middle segments, keeping its first and its last
+/// (`/{shuffle(0..49)}/…/hp/freq`), with the arguments whole and then as ` …`; then `…/freq`;
+/// then the address alone, cut as `fit_address` cuts it. Returns the address and the arguments to
+/// show; the arguments are empty when none show.
+pub(crate) fn fit_message(
+    address: &str,
+    arguments: &str,
+    room: f32,
+    face: Face,
+) -> (String, String) {
+    middle_message(address, arguments, |shown| width(shown, face) <= room)
+}
+
+/// An address and its arguments as one line: the address, a space, the arguments.
+fn message_line(address: &str, arguments: &str) -> String {
+    if arguments.is_empty() {
+        address.to_owned()
+    } else {
+        format!("{address} {arguments}")
+    }
+}
+
+fn middle_message(address: &str, arguments: &str, fits: impl Fn(&str) -> bool) -> (String, String) {
+    let cut = ELLIPSIS.to_string();
+    let mut candidates = vec![(address.to_owned(), arguments.to_owned())];
+    if !arguments.is_empty() {
+        candidates.push((address.to_owned(), cut.clone()));
+    }
+    for shown in address_cuts(address) {
+        if arguments.is_empty() {
+            candidates.push((shown, String::new()));
+        } else {
+            candidates.push((shown.clone(), arguments.to_owned()));
+            candidates.push((shown, cut.clone()));
+        }
+    }
+    candidates
+        .into_iter()
+        .find(|(shown, arguments)| fits(&message_line(shown, arguments)))
+        .unwrap_or_else(|| (middle_address(address, &fits), String::new()))
+}
+
+/// An address's middle cuts, longest first: the first segment, `…` and each shorter run of
+/// trailing segments, then `…` and the last segment. A `/` inside an expression's braces
+/// (`{n/2}`) divides no segment.
+fn address_cuts(address: &str) -> Vec<String> {
+    let mut depth = 0_usize;
+    let mut starts = Vec::new();
+    for (i, c) in address.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            '/' if depth == 0 => starts.push(i),
+            _ => {}
+        }
+    }
+    let mut cuts = Vec::new();
+    if starts.len() >= 3 && starts[0] == 0 {
+        let head = &address[..starts[1]];
+        for &from in &starts[2..] {
+            cuts.push(format!("{head}/{ELLIPSIS}{}", &address[from..]));
+        }
+    }
+    if let Some(&last) = starts.last().filter(|&&last| last > 0) {
+        cuts.push(format!("{ELLIPSIS}{}", &address[last..]));
+    }
+    cuts
+}
+
 #[cfg(test)]
 mod tests;

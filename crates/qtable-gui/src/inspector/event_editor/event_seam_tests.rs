@@ -119,20 +119,8 @@ fn a_probe_hit_holds_no_arguments_and_draws_none_while_a_target_hit_keeps_its_fi
 }
 
 #[test]
-fn the_probes_lane_and_its_line_read_out_in_the_info_view() {
+fn the_probes_line_reads_out_in_the_info_view() {
     let project = with_probe();
-    let lane = crate::info::Subject::Lane {
-        track: TRACK,
-        scene: SceneId(1),
-        event: ping(),
-    };
-    assert_eq!(crate::info::label(&project, &lane).as_deref(), Some("Ping"));
-    assert_eq!(
-        crate::info::addresses(&project, &lane),
-        Some(vec!["A: /all/point/probe/ping".to_owned()])
-    );
-    // A Probe holds no path variables.
-    assert!(crate::info::variable_spans(&project, &lane).is_empty());
     assert_eq!(
         crate::info::line_lines(&project, &crate::info::Subject::Line(header())),
         Some(vec![

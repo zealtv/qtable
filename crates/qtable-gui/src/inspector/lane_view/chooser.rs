@@ -3,8 +3,9 @@
 //! overlay slot, with red LEDs marking existing envelopes.
 //!
 //! Device chooser: the track's devices in chain order; the Overview tab
-//! took over v3.4's *All lanes* row. Control chooser: *Only show adjusted envelopes*, then the
-//! device's parameter arguments; events live in the Events tab, so they aren't listed. An entry
+//! took over v3.4's *All lanes* row. Control chooser: *Only show adjusted envelopes* and *Show
+//! other envelopes* (decided 2026-12-16: one choice for every clip, saved on this computer, on
+//! by default), then the device's parameter arguments; events live in the Events tab, so they aren't listed. An entry
 //! with a lane in this clip carries the red dot, and the closed faces carry it too (`leds`), as
 //! Live's do. An argument's envelope starts with the first point.
 pub(crate) mod entries;
@@ -162,16 +163,30 @@ fn device_rows(project: &Project, track: TrackId, slot: usize, choice: &Choice) 
         .collect()
 }
 
-/// The control chooser's rows for the chosen device: its arguments. An argument without a lane
-/// can always be picked (its view invites the first point).
-fn control_rows(project: &Project, track: TrackId, slot: usize, choice: &Choice) -> Vec<RowSpec> {
-    let mut rows = vec![RowSpec {
-        label: "Only show adjusted envelopes".into(),
-        led: false,
-        checked: choice.only_adjusted,
-        press: Some(Inspect::OnlyAdjusted(track, slot)),
-        open: false,
-    }];
+/// The control chooser's rows: its two view options, then the chosen device's arguments. An
+/// argument without a lane can always be picked (its view invites the first point).
+fn control_rows(
+    project: &Project,
+    (track, slot): (TrackId, usize),
+    choice: &Choice,
+    others: bool,
+) -> Vec<RowSpec> {
+    let mut rows = vec![
+        RowSpec {
+            label: "Only show adjusted envelopes".into(),
+            led: false,
+            checked: choice.only_adjusted,
+            press: Some(Inspect::OnlyAdjusted(track, slot)),
+            open: false,
+        },
+        RowSpec {
+            label: "Show other envelopes".into(),
+            led: false,
+            checked: others,
+            press: Some(Inspect::OtherEnvelopes),
+            open: false,
+        },
+    ];
     let Some(device) = choice.device else {
         return rows;
     };
@@ -206,7 +221,12 @@ pub(crate) fn rows(app: &App, open: OpenChooser) -> Vec<RowSpec> {
     let choice = super::current(app, open.track, open.slot);
     match open.which {
         Which::Device => device_rows(app.project(), open.track, open.slot, &choice),
-        Which::Control => control_rows(app.project(), open.track, open.slot, &choice),
+        Which::Control => control_rows(
+            app.project(),
+            (open.track, open.slot),
+            &choice,
+            app.remote.show_other_envelopes(),
+        ),
     }
 }
 

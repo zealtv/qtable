@@ -13,9 +13,8 @@ use iced::widget::{column, container, scrollable, text};
 use iced::{Element, Length};
 use qtable_engine::model::{
     DeviceId, DeviceRef, EntryKey, EventRef, Expression, FieldKey, FieldRef, Gives,
-    MessageArgument, MessageKey, MessageLane, OscAddress, ParameterKey, ParameterRef, PathLevel,
-    PathVariable, Project, SceneId, Summary, TARGET_PATH, TargetView, TrackId, ValuePart,
-    VariableKey,
+    MessageArgument, OscAddress, ParameterKey, ParameterRef, PathLevel, PathVariable, Project,
+    Summary, TARGET_PATH, TargetView, TrackId, ValuePart, VariableKey,
 };
 pub(crate) use registry::Id;
 
@@ -92,15 +91,6 @@ impl EntryRef {
 pub(crate) enum Subject {
     /// A track's own Path.
     Path(TrackId),
-    /// A clip lane, by the clip's track and scene and the lane's event, so a hover that
-    /// outlives a change to the lane list resolves to nothing rather than to another lane.
-    /// Only a capture builds one without a pointer (`dev-hooks`).
-    #[cfg_attr(not(any(test, feature = "dev-hooks")), allow(dead_code))]
-    Lane {
-        track: TrackId,
-        scene: SceneId,
-        event: EventRef,
-    },
     /// A Target's own Path.
     TargetPath(TrackId, DeviceId),
     /// An argument of a Target entry, by the entry and the argument's key.
@@ -113,13 +103,6 @@ pub(crate) enum Subject {
     ReceiverNode(crate::browser::receivers::NodeRef),
     /// One of a node's other forms (an `OVERLOADS` entry), by its place in the node's list.
     ReceiverForm(crate::browser::receivers::NodeRef, usize),
-    /// One of a clip's message lanes, by the clip's track and slot and the lane's key: its
-    /// header, a hit on it, or the Message field showing it.
-    Message {
-        track: TrackId,
-        slot: usize,
-        key: MessageKey,
-    },
     /// The hits a Path field in the hit row edits, through one of their path variables: one
     /// hit's value and the address it sends to, or how several hits stand.
     Hit {
@@ -128,8 +111,9 @@ pub(crate) enum Subject {
         hits: Vec<usize>,
         variable: VariableKey,
     },
-    /// What a Target event or envelope lane sends, as the clip editor's message line reads it:
-    /// the lane by its header, or by some of its hits or points.
+    /// What a clip's lane sends, as the clip editor's message line reads it: a message lane (its
+    /// header, a hit on it, or the Message field showing it), a Target event or an envelope lane,
+    /// by its header or by some of its hits or points.
     Line(crate::inspector::message_line::Source),
 }
 
@@ -267,22 +251,6 @@ fn path_subject(
                 false,
             ))
         }
-        Subject::Lane {
-            track,
-            scene,
-            event,
-        } => {
-            let owner = project.track(*track)?;
-            let reference = lane_event(project, *track, *scene, event)?;
-            let path = owner.event(&project.definitions, &reference)?.1.path;
-            let (OscAddress::Absolute(text) | OscAddress::Relative(text)) = path;
-            Some((
-                *track,
-                PathLevel::Device(reference.device),
-                piece("Event", text),
-                matches!(path, OscAddress::Absolute(_)),
-            ))
-        }
         Subject::Hit {
             track, slot, hits, ..
         } => {
@@ -313,16 +281,6 @@ fn path_subject(
             let (OscAddress::Absolute(text) | OscAddress::Relative(text)) = &piece_path;
             Some((*track, PathLevel::Under, piece("Hit", text), absolute))
         }
-        Subject::Message { track, slot, key } => {
-            let lane = message_lane(project, *track, *slot, key)?;
-            let (OscAddress::Absolute(text) | OscAddress::Relative(text)) = lane.path.address();
-            Some((
-                *track,
-                PathLevel::Under,
-                piece("Message", text),
-                matches!(lane.path.address(), OscAddress::Absolute(_)),
-            ))
-        }
         Subject::Receiver(_)
         | Subject::ReceiverNode(_)
         | Subject::ReceiverForm(..)
@@ -330,48 +288,23 @@ fn path_subject(
     }
 }
 
-/// The message lane a subject names, while the clip still holds it.
-fn message_lane<'a>(
-    project: &'a Project,
-    track: TrackId,
-    slot: usize,
-    key: &MessageKey,
-) -> Option<&'a MessageLane> {
-    project
-        .clip(track, slot)?
-        .lanes
-        .iter()
-        .filter_map(|l| l.message())
-        .find(|m| m.key == *key)
-}
-
-/// What a message lane or a Target lane sends, as its OSC type tags and its values: `Sends s s f
-/// f s: lfo, sine, 0.2, 1.0, 4s`, with each argument's name first for a Target's (`Sends s:
-/// file clicks`). Control characters (only a hand-edited set can hold one) show as their
-/// Unicode pictures. The message line composes it, so the two can't disagree.
-pub(crate) fn message_sends(project: &Project, subject: &Subject) -> Option<String> {
-    let source = match subject {
-        Subject::Message { track, slot, key } => crate::inspector::message_line::Source {
-            track: *track,
-            slot: *slot,
-            lane: crate::inspector::event_editor::lanes::Identity::Message(key.clone()),
-            items: Vec::new(),
-        },
-        Subject::Line(source) => source.clone(),
-        _ => return None,
-    };
-    Some(crate::inspector::message_line::of_source(project, &source)?.sends())
-}
-
 /// A message lane's expressions, one line each in the order they sit (the address's, then the
 /// arguments'), saying what each draws from (design of 2026-12-15, "How it reads"): `pick(0..48):
 /// one of 49 values, chosen at each send`. Which value a coming send takes depends on the launch,
 /// so no line says; the Monitor shows what was sent.
-pub(crate) fn expression_lines(project: &Project, subject: &Subject) -> Vec<String> {
-    let Subject::Message { track, slot, key } = subject else {
+pub(crate) fn expression_lines(
+    project: &Project,
+    source: &crate::inspector::message_line::Source,
+) -> Vec<String> {
+    let crate::inspector::event_editor::lanes::Identity::Message(key) = &source.lane else {
         return Vec::new();
     };
-    let Some(lane) = message_lane(project, *track, *slot, key) else {
+    let Some(lane) = project.clip(source.track, source.slot).and_then(|clip| {
+        clip.lanes
+            .iter()
+            .filter_map(|l| l.message())
+            .find(|m| m.key == *key)
+    }) else {
         return Vec::new();
     };
     let arguments = lane.arguments.iter().filter_map(|argument| match argument {
@@ -394,6 +327,9 @@ fn expression_line(expression: &Expression) -> String {
         }
         Summary::Shuffle { count } => {
             format!("each of {count} {} once, then reshuffled", values(count))
+        }
+        Summary::Step { count } => {
+            format!("{count} {} in order, then from the start", values(count))
         }
         Summary::Whole { low, high } => {
             let kind = match expression.gives() {
@@ -578,23 +514,6 @@ pub(crate) fn variable_spans(project: &Project, subject: &Subject) -> Vec<String
             path.map(|path| spans(target, Some(path)))
                 .unwrap_or_default()
         }
-        Subject::Lane {
-            track,
-            scene,
-            event,
-        } => {
-            let Some(reference) = lane_event(project, *track, *scene, event) else {
-                return Vec::new();
-            };
-            // Path variables are a Target's own; another owner's lane spans none.
-            project
-                .event(*track, &reference)
-                .and_then(|(device, event)| {
-                    let target = device.target_view(&project.definitions)?;
-                    Some(spans(target, Some(event.path)))
-                })
-                .unwrap_or_default()
-        }
         _ => Vec::new(),
     }
 }
@@ -609,18 +528,9 @@ fn address_details(project: &Project, subject: &Subject) -> Option<Vec<AddressDe
             .collect::<Vec<_>>()
             .join(" · ")
     };
-    // A message lane's address line is the whole message: the address, then its values.
-    let values = match subject {
-        Subject::Message { track, slot, key } => message_lane(project, *track, *slot, key)
-            .map(|lane| crate::inspector::lane_model::message_parts(lane).1)
-            .filter(|values| !values.is_empty())
-            .map(|values| format!(" {values}"))
-            .unwrap_or_default(),
-        _ => String::new(),
-    };
     if absolute {
         return Some(vec![AddressDetail {
-            address: format!("{}{values}", piece.path),
+            address: piece.path.clone(),
             breakdown: format!("{} (Absolute)", breakdown(&[piece])),
         }]);
     }
@@ -629,7 +539,6 @@ fn address_details(project: &Project, subject: &Subject) -> Option<Vec<AddressDe
         .map(|(destination, mut segments)| {
             segments.push(piece.clone());
             let address: String = segments.iter().map(|s| s.path.as_str()).collect();
-            let address = format!("{address}{values}");
             let off = if destination.mixer.active {
                 ""
             } else {
@@ -693,38 +602,6 @@ pub(crate) fn uses(project: &Project, subject: &Subject) -> Option<String> {
         plural(lanes, "lane", "lanes"),
         plural(clips, "clip", "clips")
     ))
-}
-
-/// The lane's event, if the clip on that track and scene still has a lane for it.
-fn lane_event(
-    project: &Project,
-    track: TrackId,
-    scene: SceneId,
-    event: &EventRef,
-) -> Option<EventRef> {
-    let slot = project.scenes.iter().position(|s| s.id == scene)?;
-    let clip = project.track(track)?.clip(slot)?;
-    clip.lane_refs().into_iter().find(|r| r == event)
-}
-
-/// A lane's event, as `Track::event_label` tells it apart; `None` for other subjects.
-pub(crate) fn label(project: &Project, subject: &Subject) -> Option<String> {
-    let Subject::Lane {
-        track,
-        scene,
-        event,
-    } = subject
-    else {
-        return None;
-    };
-    let owner = project.track(*track)?;
-    let reference = lane_event(project, *track, *scene, event)?;
-    owner.event(&project.definitions, &reference)?;
-    Some(
-        owner
-            .event_label(&project.definitions, &reference)
-            .into_owned(),
-    )
 }
 
 fn field_label(project: &Project, subject: &Subject) -> Option<String> {
@@ -807,9 +684,6 @@ pub(crate) fn view(
     receivers: &crate::browser::receivers::State,
 ) -> Element<'static, Message> {
     let entry = state.id().entry();
-    if let Some(subject @ Subject::Message { .. }) = state.subject() {
-        return frame(message_body(project, entry, subject));
-    }
     if let Some(Subject::Line(source)) = state.subject() {
         return frame(line_body(project, entry, source));
     }
@@ -818,10 +692,6 @@ pub(crate) fn view(
         text(entry.text).size(TEXT_SIZE)
     ]
     .spacing(6);
-    if let Some(label) = state.subject().and_then(|s| label(project, s)) {
-        body = body.push(text("Event").size(TEXT_SIZE).color(crate::style::DISABLED));
-        body = body.push(text(label).size(TEXT_SIZE));
-    }
     if let Some(name) = state.subject().and_then(|s| field_label(project, s)) {
         body = body.push(text(name).size(TEXT_SIZE));
     }
@@ -865,34 +735,10 @@ pub(crate) fn view(
     frame(body)
 }
 
-/// A message lane reads as what it sends: its whole address with its values per destination
-/// (an expression in its braces), where that address comes from, a line per expression, its
-/// type tags and values, then what the entry says, dim.
-fn message_body(
-    project: &Project,
-    entry: registry::Entry,
-    subject: &Subject,
-) -> iced::widget::Column<'static, Message> {
-    let dim = crate::style::DISABLED;
-    let mut body = column![text(entry.title).size(HEADER_SIZE)].spacing(6);
-    for line in address_details(project, subject).unwrap_or_default() {
-        body = body.push(text(line.address).size(TEXT_SIZE));
-        if !line.breakdown.is_empty() {
-            body = body.push(text(line.breakdown).size(TEXT_SIZE).color(dim));
-        }
-    }
-    for line in expression_lines(project, subject) {
-        body = body.push(text(line).size(TEXT_SIZE));
-    }
-    if let Some(sends) = message_sends(project, subject) {
-        body = body.push(text(sends).size(TEXT_SIZE));
-    }
-    body.push(text(entry.text).size(TEXT_SIZE).color(dim))
-}
-
-/// A Target lane, its hits or points, read as the message line reads them: the whole message at
-/// each destination (off ones marked), where the address comes from, its type tags and values,
-/// then what the entry says, dim. A lane that has gone shows the entry alone.
+/// A lane of a clip, its hits or points, read as the message line reads them: the whole message
+/// at each destination (off ones marked, an expression in its braces), where the address comes
+/// from, a line per expression of a message lane, its type tags and values, then what the entry
+/// says, dim. A lane that has gone shows the entry alone.
 fn line_body(
     project: &Project,
     entry: registry::Entry,
@@ -906,6 +752,9 @@ fn line_body(
             if !line.breakdown.is_empty() {
                 body = body.push(text(line.breakdown).size(TEXT_SIZE).color(dim));
             }
+        }
+        for expression in expression_lines(project, source) {
+            body = body.push(text(expression).size(TEXT_SIZE));
         }
         body = body.push(text(line.sends()).size(TEXT_SIZE));
     }
@@ -930,10 +779,16 @@ fn line_addresses(line: &crate::inspector::message_line::Line) -> Vec<AddressDet
         .addresses()
         .into_iter()
         .map(|address| {
-            let off = if address.active { "" } else { " (off)" };
+            let off = if address.destination.is_none_or(|d| d.active) {
+                ""
+            } else {
+                " (off)"
+            };
             AddressDetail {
                 address: match address.destination {
-                    Some(name) => format!("{name}: {}{values}{off}", address.address),
+                    Some(destination) => {
+                        format!("{}: {}{values}{off}", destination.name, address.address)
+                    }
                     None => format!("{}{values}", address.address),
                 },
                 breakdown: address.breakdown,

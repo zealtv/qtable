@@ -24,11 +24,18 @@ mod group_column;
 pub(crate) mod header;
 mod info;
 pub(crate) mod layout;
+pub(crate) mod narrow;
+#[cfg(test)]
+mod narrow_tests;
 mod navigation;
+mod resize;
+#[cfg(test)]
+mod resize_tests;
 pub(crate) mod scene_area;
 mod scene_drag;
 mod status_row;
 mod view;
+pub(crate) mod width;
 
 pub(crate) use band::{CellBuilder, Row};
 pub(crate) use cache::LayoutCache;
@@ -42,16 +49,20 @@ pub(crate) use view::{Extras, NameEditor, RenameEditor};
 pub use view::{ViewState, view_with_outputs};
 pub(crate) use view::{reveal_column, scroll_columns, scroll_scenes};
 
-/// Shared Session View width for tracks, group tracks, outputs and Main.
-/// Fixed for now; a later narrow mode can collapse labels at this geometry boundary.
+/// The default Session View width of tracks, group tracks, outputs and Main; each can be
+/// resized from its title-bar edge (`width`).
 pub(crate) const COLUMN_W: f32 = 104.0;
+/// A track at its default width, where tests and the dev hooks place it.
+#[cfg(any(test, feature = "dev-hooks"))]
 pub(super) const TRACK_W: f32 = COLUMN_W;
 pub(crate) const TRACK_H: f32 = 20.0;
 /// Top of the first clip row: the title row and a gap.
 const HEADER_H: f32 = TRACK_H + GAP;
 const CELL_H: f32 = 20.0;
+/// Main at its default width, where tests place it.
+#[cfg(test)]
+const MASTER_W: f32 = width::DEFAULT;
 pub(crate) const FOOTER_H: f32 = 20.0;
-const MASTER_W: f32 = COLUMN_W;
 const GAP: f32 = 1.0;
 /// Bright core in a retained Live scene-drag recording (2026-11-06).
 const SCENE_DROP_LINE: f32 = 3.0;
@@ -73,7 +84,7 @@ const PROGRESS_H: f32 = 2.0;
 const SELECTION_OUTLINE: f32 = 2.0;
 const THIN_OUTLINE: f32 = 1.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Selection {
     pub track: TrackId,
     pub slot: usize,
@@ -111,8 +122,8 @@ pub enum Action {
     /// Click on Main's global Follow Actions button.
     ToggleFollowActions,
     Select(TrackId, usize),
-    /// A Shift (`range`) or Command press on a clip: extends or toggles the clip selection
-    /// within that clip's track. A plain press is `Select`.
+    /// A Shift (`range`) or Command press on a slot, clip or empty: the rectangle from the
+    /// anchor, or that slot in or out of the clip selection. A plain press is `Select`.
     ClickClip {
         track: TrackId,
         slot: usize,
@@ -138,6 +149,11 @@ pub enum Action {
     /// Click on a group header: select all its tracks (`true` extends the selection, as for tracks).
     SelectGroup(TrackId, bool),
     ToggleGroup(TrackId),
+    /// A title-bar edge dragged to another size: give these columns this width.
+    ResizeColumns {
+        tracks: Vec<TrackId>,
+        width: u16,
+    },
     StopGroup(TrackId),
     /// A dragged track title dropped: before `before` (last when None), in `group` or none.
     PlaceTrack {
@@ -270,6 +286,10 @@ impl Shown {
 #[derive(Clone)]
 struct Master<'a> {
     header_h: f32,
+    /// Main's width (`width::of`): its canvas's, its column's and a gap.
+    width: f32,
+    /// Reported by the window's root widget, as for the track grid.
+    pointer: crate::control::pointer::Pointer,
     /// What the canvases show on screen, as [`Grid`]'s.
     shown: Shown,
     status_row: bool,
@@ -300,6 +320,9 @@ impl Program<Action> for Master<'_> {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Option<canvas::Action<Action>> {
+        if let Some(action) = resize::update(&mut state.resize, event) {
+            return Some(action);
+        }
         let hit = cursor.position_in(bounds).and_then(|p| self.button_hit(p));
         let changed = state.feedback.update(event, hit, self.revision);
         if changed {
@@ -309,13 +332,11 @@ impl Program<Action> for Master<'_> {
             && !self.status_row
             && let Some(p) = cursor.position_in(bounds)
         {
-            if p.y < self.header_h && p.x < MASTER_W {
-                return Some(canvas::Action::publish(header::menu(&Column::main(
-                    self.main.id,
-                ))));
+            if p.y < self.header_h && p.x < self.width {
+                return Some(canvas::Action::publish(header::menu(&self.column())));
             }
             if let Some(Hit::SceneLaunch(slot) | Hit::SceneSelect(slot)) =
-                master_hit_test(p, self.scenes.len(), self.header_h)
+                master_hit_test(p, self.scenes.len(), self.header_h, self.width)
             {
                 return Some(canvas::Action::publish(Action::SceneMenu(
                     self.scenes.get(slot)?.id,
@@ -329,8 +350,18 @@ impl Program<Action> for Master<'_> {
             return changed.then(canvas::Action::request_redraw);
         }
         let p = cursor.position_in(bounds)?;
+        if !self.status_row && resize::on_edge(&self.column(), 0.0, p) {
+            state.resize = Some(resize::Drag::new(
+                &self.column(),
+                self.main.kind,
+                vec![self.main.id],
+                self.width,
+                self.pointer.at(cursor)?.x,
+            ));
+            return Some(canvas::Action::request_redraw().and_capture());
+        }
         let double_click = state.clicks.register(p, crate::gesture_clock::now());
-        if p.x < 0.0 || p.x >= MASTER_W {
+        if p.x < 0.0 || p.x >= self.width {
             return None;
         }
         if !self.status_row
@@ -339,7 +370,7 @@ impl Program<Action> for Master<'_> {
         {
             return Some(canvas::Action::publish(if p.y < self.header_h {
                 detail_open::click(
-                    header::press(&Column::main(self.main.id), p, 0.0, false, self.revision).0,
+                    header::press(&self.column(), p, 0.0, false, self.revision).0,
                     crate::inspector_panel::Tab::Main,
                     double_click,
                 )
@@ -348,9 +379,9 @@ impl Program<Action> for Master<'_> {
             }));
         }
         let hit = if self.status_row {
-            status_row::master_hit(p)
+            status_row::master_hit(p, self.width)
         } else {
-            master_hit_test(p, self.scenes.len(), self.header_h)
+            master_hit_test(p, self.scenes.len(), self.header_h, self.width)
         }?;
         let action = match hit {
             Hit::SceneLaunch(slot) => Action::LaunchScene(self.scenes.get(slot)?.id),
@@ -367,10 +398,16 @@ impl Program<Action> for Master<'_> {
     }
     fn mouse_interaction(
         &self,
-        _state: &Self::State,
+        state: &Self::State,
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> mouse::Interaction {
+        let edge = cursor
+            .position_in(bounds)
+            .is_some_and(|p| !self.status_row && resize::on_edge(&self.column(), 0.0, p));
+        if state.resize.is_some() || edge {
+            return resize::INTERACTION;
+        }
         feedback::interaction(cursor.position_in(bounds).and_then(|p| self.button_hit(p)))
     }
 
@@ -383,6 +420,15 @@ impl Program<Action> for Master<'_> {
         _cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
         state.draw(self, renderer, bounds)
+    }
+}
+
+impl Master<'_> {
+    /// Main's column, as the grid lays it out.
+    fn column(&self) -> Column {
+        let mut col = Column::main(self.main.id, self.width);
+        col.header_h = self.header_h;
+        col
     }
 }
 
@@ -465,6 +511,30 @@ impl Grid<'_> {
     pub(super) fn column_selected(&self, col: &Column) -> bool {
         self.selection_view().column_selected(col)
     }
+
+    /// A press on `col`'s title-bar edge: the resize it starts, over every track and group
+    /// with `every` (Option held).
+    fn press_edge(&self, col: &Column, every: bool, cursor: mouse::Cursor) -> Option<resize::Drag> {
+        let layout::ColumnKey::Track(pressed) = col.key;
+        let selected = self
+            .layout
+            .columns
+            .iter()
+            .filter(|c| self.column_selected(c))
+            .map(|c| {
+                let layout::ColumnKey::Track(id) = c.key;
+                id
+            });
+        let tracks = resize::targets(pressed, selected, self.tracks.iter().map(|t| t.id), every);
+        let kind = self.tracks.get(col.index?)?.kind;
+        Some(resize::Drag::new(
+            col,
+            kind,
+            tracks,
+            col.width,
+            self.pointer.at(cursor)?.x,
+        ))
+    }
 }
 
 impl Program<Action> for Grid<'_> {
@@ -476,6 +546,9 @@ impl Program<Action> for Grid<'_> {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Option<canvas::Action<Action>> {
+        if let Some(action) = resize::update(&mut state.resize, event) {
+            return Some(action);
+        }
         let hit = cursor.position_in(bounds).and_then(|p| self.button_hit(p));
         let changed = state.feedback.update(event, hit, self.revision);
         if changed {
@@ -517,8 +590,14 @@ impl Program<Action> for Grid<'_> {
             return changed.then(canvas::Action::request_redraw);
         }
         let p = cursor.position_in(bounds)?;
-        let double_click = state.register_click(p, crate::gesture_clock::now());
         let cols = &self.layout.columns;
+        if !self.status_row
+            && let Some(ci) = resize::edge_at(cols, &self.layout.xs, p)
+        {
+            state.resize = Some(self.press_edge(&cols[ci], state.modifiers.alt(), cursor)?);
+            return Some(canvas::Action::request_redraw().and_capture());
+        }
+        let double_click = state.register_click(p, crate::gesture_clock::now());
         if !self.status_row && double_click && p.x >= self.layout.end() {
             return Some(canvas::Action::publish(Action::AddTrack));
         }
@@ -558,6 +637,8 @@ impl Program<Action> for Grid<'_> {
         } else {
             hit_test_layout(p, cols, self.scenes.len())
         }?;
+        // As for scenes, a modified press on a slot only changes the selection; it drags nothing.
+        let modified = state.modifiers.shift() || state.modifiers.command();
         let action = match hit {
             Hit::ClipLaunch(t, s) => {
                 let track = self.tracks.get(t)?.id;
@@ -566,6 +647,12 @@ impl Program<Action> for Grid<'_> {
                     Action::LaunchClip(track, s)
                 } else if cell.stop_button {
                     Action::StopSlot(track, s)
+                } else if modified {
+                    Action::ClickClip {
+                        track,
+                        slot: s,
+                        range: state.modifiers.shift(),
+                    }
                 } else if double_click {
                     Action::CreateClip(track, s)
                 } else {
@@ -575,8 +662,7 @@ impl Program<Action> for Grid<'_> {
             Hit::ClipName(t, s) => {
                 let track = self.tracks.get(t)?.id;
                 let has_clip = self.cells.get(t)?.get(s)?.clip.is_some();
-                if has_clip && (state.modifiers.shift() || state.modifiers.command()) {
-                    // As for scenes, a modified press only changes the selection; it drags nothing.
+                if modified {
                     state.clip_drag = None;
                     Action::ClickClip {
                         track,
@@ -625,10 +711,16 @@ impl Program<Action> for Grid<'_> {
 
     fn mouse_interaction(
         &self,
-        _state: &Self::State,
+        state: &Self::State,
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> mouse::Interaction {
+        let edge = cursor.position_in(bounds).is_some_and(|p| {
+            !self.status_row && resize::edge_at(&self.layout.columns, &self.layout.xs, p).is_some()
+        });
+        if state.resize.is_some() || edge {
+            return resize::INTERACTION;
+        }
         feedback::interaction(cursor.position_in(bounds).and_then(|p| self.button_hit(p)))
     }
 
@@ -677,6 +769,21 @@ mod context_tests;
 
 #[cfg(test)]
 mod selection_tests;
+
+#[cfg(test)]
+mod block_selection_tests;
+
+#[cfg(test)]
+mod block_clipboard_tests;
+
+#[cfg(test)]
+mod block_paste_tests;
+
+#[cfg(test)]
+mod block_duplicate_tests;
+
+#[cfg(test)]
+mod shift_arrow_tests;
 
 #[cfg(test)]
 pub(crate) use last_row_tests::renderer as test_renderer;

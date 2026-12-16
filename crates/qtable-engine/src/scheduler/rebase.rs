@@ -9,13 +9,13 @@ pub(super) fn event_order(clip: &Clip) -> Vec<usize> {
     order
 }
 
-/// Each lane of `clip` that shuffles, with its own hits in `order`: a shuffle counts only its
-/// lane's hits, so other lanes' hits leave its rounds whole.
+/// Each lane of `clip` that shuffles or steps, with its own hits in `order`: a shuffle or step
+/// counts only its lane's hits, so other lanes' hits leave its rounds and its walk whole.
 pub(super) fn lane_orders(clip: &Clip, order: &[usize]) -> Vec<(MessageKey, Vec<usize>)> {
     clip.lanes
         .iter()
         .filter_map(Lane::message)
-        .filter(|lane| lane.shuffles())
+        .filter(|lane| lane.counts_hits())
         .map(|lane| {
             let hits = order
                 .iter()

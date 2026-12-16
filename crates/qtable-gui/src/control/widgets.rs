@@ -989,15 +989,11 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         control: Control<PathReadout<S>, Key>,
     ) -> Element<'e, M> {
         let line = SpanLine::new(&control.kind, TEXT_SIZE, self.theme, control.state.enabled);
-        // The path field's 1 px frame and 4 px lead.
-        let face = container(
-            iced::widget::row![Space::new().width(5), Element::from(line)]
-                .align_y(alignment::Vertical::Center),
-        )
-        .width(control.role.width())
-        .height(CONTROL_HEIGHT)
-        .align_y(alignment::Vertical::Center)
-        .clip(true);
+        let face = container(Element::from(line))
+            .width(control.role.width())
+            .height(CONTROL_HEIGHT)
+            .align_y(alignment::Vertical::Center)
+            .clip(true);
         help::widget_with(
             face,
             control.identity.clone(),

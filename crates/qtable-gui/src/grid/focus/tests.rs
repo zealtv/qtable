@@ -104,6 +104,8 @@ fn the_outline_rectangle_is_the_rectangle_that_was_hit() {
 fn main_buttons_claim_scene_stop_all_and_follow_actions() {
     let project = crate::files::new_project();
     let master = Master {
+        width: crate::grid::MASTER_W,
+        pointer: Default::default(),
         header_h: crate::grid::HEADER_H,
         shown: Default::default(),
         status_row: true,
@@ -126,12 +128,14 @@ fn main_buttons_claim_scene_stop_all_and_follow_actions() {
         master.control_at(Point::new(5.0, 5.0)),
         Some(id("stop-all", ControlOwner::Song))
     );
-    let follow = super::super::status_row::follow_area().center();
+    let follow = super::super::status_row::follow_area(crate::grid::MASTER_W).center();
     assert_eq!(
         master.control_at(follow),
         Some(id("follow-actions", ControlOwner::Song))
     );
     let rows = Master {
+        width: crate::grid::MASTER_W,
+        pointer: Default::default(),
         header_h: crate::grid::HEADER_H,
         shown: Default::default(),
         status_row: false,

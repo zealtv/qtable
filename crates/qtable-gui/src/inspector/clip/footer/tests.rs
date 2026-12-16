@@ -281,11 +281,14 @@ fn wrapped_hits_fit_without_scrollbars_and_reserve_their_height_when_unselected(
     assert!(heights[1] >= heights[2]);
 }
 
-/// The Envelopes chooser row's read-out: after the choosers and region fields, which stay
-/// where they are with or without it, and gone whole (not cut) when the room they leave runs
-/// short of it, as it does first when Unlinked shows the region fields.
-#[test]
-fn the_envelopes_readout_follows_the_choosers_and_gives_way_whole() {
+/// The lanes fixture's clip, linked as it is and with its first envelope unlinked, and the
+/// Envelopes choice of that envelope.
+fn envelopes() -> (
+    qtable_engine::model::Project,
+    qtable_engine::model::Project,
+    ClipKey,
+    Choice,
+) {
     let linked =
         qtable_engine::file::load(std::path::Path::new("tests/fixtures/lanes.ron")).unwrap();
     let track = linked.tracks[0].id;
@@ -315,48 +318,142 @@ fn the_envelopes_readout_follows_the_choosers_and_gives_way_whole() {
     let choice = Choice {
         tab: EditorTab::Envelopes,
         device: Some(target.device),
-        argument: Some(target.clone()),
+        argument: Some(target),
         only_adjusted: false,
     };
+    (linked, unlinked, key, choice)
+}
+
+/// The Envelopes bar's items laid out at `width`, through the footer's real view: the two
+/// choosers, Linked, then (unlinked) Loop, Start and End, Position and Length, then the
+/// read-out if `line` gives one. A hidden item is None.
+fn envelope_bar(
+    project: &qtable_engine::model::Project,
+    (key, choice): (ClipKey, &Choice),
+    line: Option<&Line>,
+    width: f32,
+) -> Vec<Option<iced::Rectangle>> {
     let (drafts, errors) = (HashMap::new(), HashMap::new());
     let focus = ControlFocus::default();
-    let renderer = crate::grid::test_renderer();
-    // The chooser row's two parts, laid out at `width`: the choosers and region fields (in their
-    // scroller), and the read-out after them, if the row has one.
-    let row = |project: &qtable_engine::model::Project, line: Option<&Line>, width: f32| {
-        let fields = Fields {
-            track,
-            slot: 0,
-            drafts: &drafts,
-            errors: &errors,
-            controls: Controls::new(crate::control::LIVE_DARK, &focus),
-        };
-        let mut footer = view(
-            project,
-            key,
-            0,
-            (&choice, None, None, line),
-            &fields,
-            Space::new().into(),
-        );
-        let mut tree = Tree::new(&footer);
-        let node = footer.as_widget_mut().layout(
-            &mut tree,
-            &renderer,
-            &layout::Limits::new(Size::ZERO, Size::new(width, 600.0)),
-        );
-        let row = &node.children()[0];
-        (
-            row.children()[0].bounds(),
-            row.children().get(1).map(|n| n.bounds()),
-        )
+    let fields = Fields {
+        track: key.track,
+        slot: key.slot,
+        drafts: &drafts,
+        errors: &errors,
+        controls: Controls::new(crate::control::LIVE_DARK, &focus),
     };
+    let mut footer = view(
+        project,
+        key,
+        0,
+        (choice, None, None, line),
+        &fields,
+        Space::new().into(),
+    );
+    let renderer = crate::grid::test_renderer();
+    let mut tree = Tree::new(&footer);
+    let scroll: Element<'_, Message> = iced::widget::scrollable(Space::new()).into();
+    let scroll_tag = Tree::new(&scroll).tag;
+    fn has_tag(tree: &Tree, tag: iced::advanced::widget::tree::Tag) -> bool {
+        tree.tag == tag || tree.children.iter().any(|child| has_tag(child, tag))
+    }
+    assert!(
+        !has_tag(&tree, scroll_tag),
+        "the Envelopes bar never scrolls"
+    );
+    let node = footer.as_widget_mut().layout(
+        &mut tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(width, 600.0)),
+    );
+    // The footer's first row is the bar in its container.
+    let bar = &node.children()[0].children()[0];
+    let origin = bar.bounds().position();
+    bar.children()
+        .iter()
+        .map(|item| {
+            let bounds = item.bounds();
+            (bounds.size() != Size::ZERO).then(|| bounds + iced::Vector::new(origin.x, origin.y))
+        })
+        .collect()
+}
+
+/// A narrow Detail View drops the Envelopes bar's groups whole, in order, rather than scroll
+/// it: Position and Length together, then Start and End, then Loop. The choosers and Linked
+/// never leave, and the groups come back in reverse as it widens.
+#[test]
+fn a_narrow_envelopes_bar_drops_whole_groups_in_order_and_never_scrolls() {
+    let (_, unlinked, key, choice) = envelopes();
+    let at = |width| envelope_bar(&unlinked, (key, &choice), None, width);
+    let full = at(4000.0);
+    assert_eq!(
+        full.len(),
+        6,
+        "choosers, Linked, Loop, Start-End, Position-Length"
+    );
+    assert!(full.iter().all(Option::is_some));
+    let right = |items: &[Option<iced::Rectangle>]| {
+        items
+            .iter()
+            .flatten()
+            .map(|r| r.x + r.width)
+            .fold(0.0_f32, f32::max)
+    };
+    let gap = detail::CONTROL_GAP;
+    let width = |i: usize| full[i].unwrap().width;
+    let natural = right(&full);
+    let shown = |items: &[Option<iced::Rectangle>]| -> Vec<bool> {
+        items.iter().map(Option::is_some).collect()
+    };
+    assert_eq!(shown(&at(natural)), [true; 6]);
+    let no_position = natural - width(5) - gap;
+    assert_eq!(
+        shown(&at(natural - 1.0)),
+        [true, true, true, true, true, false],
+        "Position and Length leave together, first"
+    );
+    // (A hundredth over each boundary, for the sums' rounding.)
+    assert_eq!(shown(&at(no_position + 0.01)), shown(&at(natural - 1.0)));
+    let no_start = no_position - width(4) - gap;
+    assert_eq!(
+        shown(&at(no_position - 1.0)),
+        [true, true, true, true, false, false],
+        "then Start and End"
+    );
+    assert_eq!(
+        shown(&at(no_start - 1.0)),
+        [true, true, true, false, false, false],
+        "then Loop"
+    );
+    let least = at(40.0);
+    assert_eq!(
+        shown(&least),
+        [true, true, true, false, false, false],
+        "the choosers and Linked never leave"
+    );
+    // What stays never squeezes: each item keeps its natural width wherever it shows.
+    for width in [natural, no_position + 0.01, no_start + 0.01, 40.0] {
+        for (item, whole) in at(width).iter().zip(&full) {
+            if let (Some(item), Some(whole)) = (item, whole) {
+                assert_eq!(item.width, whole.width, "at {width}");
+            }
+        }
+    }
+}
+
+/// The Envelopes bar's read-out: after the groups that show, which stay where they are with or
+/// without it, and gone whole (not cut) when the room they leave runs short of it, so it leaves
+/// before any group does.
+#[test]
+fn the_envelopes_readout_follows_the_choosers_and_gives_way_whole() {
+    let (linked, unlinked, key, choice) = envelopes();
+    let target = choice.argument.clone().unwrap();
     let line = message_line::of_source(
         &linked,
         &message_line::Source {
-            track,
+            track: key.track,
             slot: 0,
-            lane: Identity::Envelope(target.clone()),
+            lane: Identity::Envelope(target),
             items: vec![1],
         },
     )
@@ -369,42 +466,44 @@ fn the_envelopes_readout_follows_the_choosers_and_gives_way_whole() {
     );
     // Its gap and the path field's text inset come before the text.
     let lead = detail::CONTROL_GAP + 5.0;
-    let natural = |project| row(project, None, 4000.0).0.width;
+    let right = |items: &[Option<iced::Rectangle>]| {
+        items
+            .iter()
+            .flatten()
+            .map(|r| r.x + r.width)
+            .fold(0.0_f32, f32::max)
+    };
+    let natural = |project| right(&envelope_bar(project, (key, &choice), None, 4000.0));
     let (narrow, wide) = (natural(&linked), natural(&unlinked));
     assert!(wide > narrow + 100.0, "Unlinked adds the region fields");
-    // Wide enough for both; room for Linked only; room for neither; too narrow for the choosers.
     for width in [
         wide + lead + text + 40.0,
         wide + 20.0,
         narrow + lead + text / 2.0,
-        narrow / 2.0,
     ] {
         for (project, natural) in [(&linked, narrow), (&unlinked, wide)] {
-            let (choosers, readout) = row(project, Some(&line), width);
+            let with = envelope_bar(project, (key, &choice), Some(&line), width);
+            let without = envelope_bar(project, (key, &choice), None, width);
+            let (readout, groups) = with.split_last().unwrap();
             assert_eq!(
-                choosers,
-                row(project, None, width).0,
-                "the choosers never move for the read-out, at {width}"
+                groups, without,
+                "the groups never move for the read-out, at {width}"
             );
-            assert_eq!(
-                choosers.width,
-                natural.min(width),
-                "nor do they clip for it"
-            );
-            let readout = readout.expect("the row places the read-out");
-            let fits = width - natural >= lead + text;
-            if fits {
-                assert!(readout.width >= lead + text - 0.5, "{readout:?} at {width}");
-                assert!((readout.x - choosers.x - choosers.width).abs() < 0.01);
-            } else {
+            if width - natural >= lead + text {
+                let readout = readout.expect("it fits");
+                assert!(readout.width >= text - 0.5, "{readout:?} at {width}");
                 assert!(
-                    readout.width <= lead + 0.01,
+                    (readout.x - right(groups) - detail::CONTROL_GAP).abs() < 0.01,
+                    "it follows the last group"
+                );
+                assert!(readout.x + readout.width <= width + 0.01);
+            } else {
+                // It draws nothing: what is left of it is at most its text inset.
+                assert!(
+                    readout.is_none_or(|r| r.width <= lead),
                     "gone whole: {readout:?} at {width}"
                 );
             }
-            assert!(readout.x + readout.width <= width + 0.01);
-            assert_eq!(readout.y, choosers.y);
-            assert_eq!(readout.height, detail::CONTROL_HEIGHT);
         }
     }
 }

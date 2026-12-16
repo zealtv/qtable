@@ -143,7 +143,7 @@ fn choose_argument(app: &mut App, key: &FaceField) {
 fn choose(app: &mut App, device: DeviceId) {
     app.selection.devices = vec![device];
     app.selection.device_anchor = Some(device);
-    app.focus = crate::focus::Focus::Detail;
+    crate::detail_switch::focus(app, crate::detail_switch::View::Devices);
 }
 
 /// Return the argument to its default as a release: one edit, and no hold or typed draft left.
@@ -334,8 +334,7 @@ pub(super) fn reconcile(app: &mut App) {
             .device(key.device)
             .is_some_and(|(track, _)| super::super::shown_track(app) == Some(track.id))
             && fields(app, key).is_some()
-            && super::super::shown(app)
-            && app.chrome.detail_open
+            && crate::detail_switch::shows(app, crate::detail_switch::View::Devices)
     };
     if app
         .device_chain

@@ -8,8 +8,7 @@ pub(crate) struct HitTarget {
     pub(crate) revision: u64,
 }
 pub(crate) fn valid_target(app: &App, target: HitTarget) -> bool {
-    app.chrome.detail_open
-        && app.selection.inspector_tab == crate::inspector_panel::Tab::Clip
+    crate::detail_switch::clip_editor_shown(app)
         && active(app, target.key)
         && target.revision == app.project_revision()
         && clip(app.project(), target.key.track, target.key.slot)
@@ -55,7 +54,7 @@ pub(crate) fn capture(app: &mut App, menu: bool) {
     if !valid_target(app, target) {
         return;
     }
-    app.focus = crate::focus::Focus::Detail;
+    crate::detail_switch::focus(app, crate::detail_switch::View::Clip);
     app.cursor = iced::Point::new(460.0, 540.0);
     let click = menu::Click {
         key,

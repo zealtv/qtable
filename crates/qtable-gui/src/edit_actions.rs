@@ -20,7 +20,14 @@ pub(crate) fn submit(app: &mut App, command: Command) -> Result<EditReport, Engi
             })
         })
         .with_gesture(gesture);
-    app.engine.execute_with_context(command, context)
+    let corner = app.selection.corner(app.engine.project());
+    let revision = app.project_revision();
+    let result = app.engine.execute_with_context(command, context);
+    if app.project_revision() != revision {
+        // Scenes may have moved under the selected slot (an edit from a controller, an undo).
+        app.selection.follow(corner, app.engine.project());
+    }
+    result
 }
 
 pub(crate) fn execute(app: &mut App, command: Command) {
@@ -240,6 +247,14 @@ fn notify_particles(app: &mut App, before: Option<String>) {
 
 /// Reports values lost or retyped by an otherwise successful edit.
 fn notify_conversions(app: &mut App, report: &EditReport, say_shared: bool) {
+    if let Some(text) = conversions_text(report, say_shared) {
+        app.status.show(text, crate::status::Severity::Notice);
+    }
+}
+
+/// What an otherwise successful edit retyped, adopted or lost, as the status bar says it, or
+/// None when it did none of that.
+pub(crate) fn conversions_text(report: &EditReport, say_shared: bool) -> Option<String> {
     let shared_users = if say_shared {
         report.shared_definition_users
     } else {
@@ -252,11 +267,7 @@ fn notify_conversions(app: &mut App, report: &EditReport, say_shared: bool) {
         && report.removed_hits == 0
         && report.removed_points == 0
     {
-        if shared_users > 1 {
-            app.status
-                .show(shared_notice(shared_users), crate::status::Severity::Notice);
-        }
-        return;
+        return (shared_users > 1).then(|| shared_notice(shared_users));
     }
     let hits = format!(
         "{} {}",
@@ -333,8 +344,7 @@ fn notify_conversions(app: &mut App, report: &EditReport, say_shared: bool) {
     if shared_users > 1 {
         parts.push(shared_notice(shared_users));
     }
-    app.status
-        .show(parts.join("; "), crate::status::Severity::Notice);
+    Some(parts.join("; "))
 }
 
 /// What an edit to a shared definition says it reached.

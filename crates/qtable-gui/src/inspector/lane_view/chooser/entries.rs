@@ -71,7 +71,8 @@ pub(crate) fn entries(project: &Project, track: TrackId, slot: usize) -> Vec<Dev
 pub(crate) struct RowSpec {
     pub(crate) label: String,
     pub(crate) led: bool,
-    /// A ✓ in the check column (*Only show adjusted envelopes* while on).
+    /// A ✓ in the check column (*Only show adjusted envelopes* or *Show other envelopes* while
+    /// on).
     pub(crate) checked: bool,
     pub(crate) press: Option<crate::inspector::Message>,
     pub(crate) open: bool,

@@ -799,7 +799,11 @@ fn the_browser_draws_the_section_and_the_bar_has_no_import_button() {
     }
     assert!(texts.iter().any(|t| t.ends_with(" entries")), "{texts:?}");
 
-    let bar = crate::browser::tests::rendered_texts(crate::transport::view(&app));
+    // At a window's width: a 300 pt Control Bar has dropped Save As.
+    let bar = crate::browser::tests::rendered_texts_at(
+        crate::transport::view(&app),
+        iced::Size::new(1600.0, 40.0),
+    );
     assert!(bar.iter().any(|t| t == "Save As"), "{bar:?}");
     assert!(!bar.iter().any(|t| t == "Import"), "{bar:?}");
 }

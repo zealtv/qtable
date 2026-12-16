@@ -547,3 +547,15 @@ fn escape_cancels_a_refused_value_which_reports_once() {
     assert!(!app.drafts.errors.contains_key(&key));
     assert_eq!(pins(&app, track, 1), [const { None }; 4]);
 }
+
+#[test]
+fn a_range_typed_high_to_low_nudges_between_its_ends() {
+    // The arrow keys clamp to the span, which panics if the low end comes first typed high.
+    for (start, end) in [(0, 48), (48, 0)] {
+        let nudge = format!("{:?}", super::range_nudge(start, end));
+        assert!(
+            nudge.contains("min: 0.0, max: 48.0"),
+            "{start}..{end}: {nudge}"
+        );
+    }
+}

@@ -7,11 +7,11 @@ use crate::messages::Message;
 use std::rc::Rc;
 
 pub(crate) fn cells(app: &App) -> CellBuilder<'_, Message> {
-    Rc::new(move |row, cell| match row {
+    Rc::new(move |row, cell, fit| match row {
         Row::Output => crate::output_band::output(app, cell),
         Row::Path => crate::path_band::path(app, cell),
-        Row::Mixer => crate::mixer_band::mixer(app, cell),
-        Row::TrackDelay => crate::delay_fields::strip(app, cell),
-        Row::Throughput => crate::throughput::strip(app, cell),
+        Row::Mixer => crate::mixer_band::mixer(app, cell, fit),
+        Row::TrackDelay => crate::delay_fields::strip(app, cell, fit),
+        Row::Throughput => crate::throughput::strip(app, cell, fit),
     })
 }

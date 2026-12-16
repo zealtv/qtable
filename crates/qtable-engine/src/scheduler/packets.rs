@@ -67,8 +67,8 @@ impl Planner {
                 // Device On then. A message lane belongs to no device, so it needs neither.
                 // A lane's expressions draw from where this send falls, worked out only
                 // when the message holds one; the key holds no output, so every output gets
-                // the same values. A lane that shuffles also counts its own hits before this
-                // beat, from the timeline, so a rebuilt look-ahead counts the same.
+                // the same values. A lane that shuffles or steps also counts its own hits
+                // before this beat, from the timeline, so a rebuilt look-ahead counts the same.
                 let draw = || {
                     let lane_before = match &event.definition {
                         HitRef::Message(key) => voice

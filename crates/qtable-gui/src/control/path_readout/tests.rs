@@ -108,3 +108,57 @@ fn a_readout_that_gives_way_draws_whole_or_nothing() {
     let cutting = SpanLine::new(&readout(1), TEXT_SIZE, LIVE_DARK, true).spans(least - 1.0);
     assert!(text(&cutting).ends_with('…'), "{}", text(&cutting));
 }
+
+/// Where a read-out gives way it leaves no strip behind: the element the row places is as wide as
+/// what it draws, so there is nothing for the pointer to find (and show the Info View's entry for).
+#[test]
+fn a_readout_that_gave_way_takes_no_room_to_hover() {
+    use crate::control_focus::{ControlOwner, View};
+    use crate::drafts::{Control, ControlFocus, ControlId, Controls, DraftKey};
+    use iced::advanced::{layout, renderer::Headless, widget::Tree};
+    use iced::{Renderer, Size};
+    let mut future = std::pin::pin!(Renderer::new(
+        iced::Font::default(),
+        iced::Pixels(TEXT_SIZE as f32),
+        Some("tiny-skia")
+    ));
+    let std::task::Poll::Ready(Some(renderer)) = std::future::Future::poll(
+        future.as_mut(),
+        &mut std::task::Context::from_waker(std::task::Waker::noop()),
+    ) else {
+        panic!("software renderer must be available");
+    };
+    let focus = ControlFocus::default();
+    let controls = Controls::new(LIVE_DARK, &focus);
+    let width_in = |room: f32| {
+        let kind = PathReadout {
+            address: readout(0).address,
+            values: readout(0).values,
+            more: 0,
+            short: Short::GiveWay,
+            subject: None::<crate::info::Subject>,
+        };
+        let mut element: iced::Element<'static, crate::messages::Message> = controls.path_readout(
+            Control::new(
+                ControlId::action(
+                    View::Clip,
+                    "message line",
+                    ControlOwner::ClipSlot(qtable_engine::model::TrackId(1), 0),
+                ),
+                crate::info::Id::MessageLine,
+                kind,
+            )
+            .role(crate::control::SizeRole::Content),
+        );
+        let mut tree = Tree::new(&element);
+        let node = element.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(room, 20.0)),
+        );
+        node.size().width
+    };
+    assert!(width_in(2000.0) > 100.0, "it draws when there is room");
+    assert_eq!(width_in(30.0), 0.0, "it gave way");
+    let _: Option<DraftKey> = None;
+}

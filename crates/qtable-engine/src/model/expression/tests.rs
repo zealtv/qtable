@@ -81,7 +81,7 @@ fn the_syntax_errors_read_as_written() {
         (
             "pik(1, 2)",
             Argument,
-            "no function 'pik': pick, shuffle, rand, truepick, trueshuffle, truerand",
+            "no function 'pik': pick, shuffle, step, rand, truepick, trueshuffle, truerand",
         ),
         ("pick()", Argument, "pick takes a set: pick(0..48)"),
         ("pick(1, , 2)", Argument, "pick takes a set: pick(0..48)"),
@@ -105,10 +105,14 @@ fn the_syntax_errors_read_as_written() {
             Argument,
             "rand takes two numbers: rand(0.2, 0.8)",
         ),
-        ("pick(0..-1)", Argument, "0..-1 holds no values"),
-        ("rand(5, 1)", Argument, "rand(5, 1) holds no values"),
         ("rand(0.5, 0.5)", Argument, "rand(0.5, 0.5) holds no values"),
         ("pick(1, 1)", Argument, "pick(1, 1): 1 is there twice"),
+        ("pick(3..0, 2)", Argument, "pick(3..0, 2): 2 is there twice"),
+        (
+            "pick(0..3, 5..2)",
+            Argument,
+            "pick(0..3, 5..2): 2 is there twice",
+        ),
         (
             "pick(0..4, 3..8)",
             Argument,
@@ -135,6 +139,10 @@ fn the_syntax_errors_read_as_written() {
         ("pick(-1, 1)", Address, "an address can't take -1"),
         ("pick(-4..4)", Address, "an address can't take -4"),
         ("rand(-1, 4)", Address, "an address can't take -1"),
+        ("pick(0..-1)", Address, "an address can't take -1"),
+        ("pick(4..-4)", Address, "an address can't take -4"),
+        ("pick(-1..-4)", Address, "an address can't take -1"),
+        ("rand(4, -1)", Address, "an address can't take -1"),
         ("rand(0, 1.5)", Address, "an address can't take 1.5"),
         (
             "pick(\"a\", b)",
@@ -465,6 +473,118 @@ fn rand_stays_in_its_bounds() {
     assert_eq!(float_in(0, 0.2, 0.8), 0.2);
 }
 
+/// Decided 2026-12-16: a range lists its values from the first number typed to the second,
+/// both included, so `48..0` holds the values of `0..48`; no range holds nothing.
+#[test]
+fn a_range_typed_high_to_low_holds_the_same_values() {
+    let down = argument("pick(48..0)");
+    assert_eq!(down.count(), Some(49));
+    assert_eq!(down.gives(), Gives::Int);
+    assert_eq!(argument("pick(5..5)").count(), Some(1));
+    assert_eq!(address("pick(3..0, all)").count(), Some(5));
+    let mut seen = BTreeSet::new();
+    for draw in draws(2000) {
+        let OscArgument::Int(value) = down.evaluate(&draw) else {
+            panic!("a whole set sends Ints");
+        };
+        assert!((0..=48).contains(&value), "{value}");
+        seen.insert(value);
+    }
+    assert_eq!(seen.len(), 49, "every value is reachable");
+
+    // Below zero, an argument takes the values and an address refuses the negative end.
+    let signed = argument("pick(0..-1)");
+    let mut sent = BTreeSet::new();
+    for draw in draws(100) {
+        let OscArgument::Int(value) = signed.evaluate(&draw) else {
+            panic!("a whole set sends Ints");
+        };
+        sent.insert(value);
+    }
+    assert_eq!(sent, BTreeSet::from([-1, 0]));
+
+    // The listing order is the typed order: `nth` walks from the first typed value.
+    let items = [Item::Whole(3, 0), Item::Name("all".into())];
+    let listed: Vec<String> = (0..5)
+        .map(|index| match nth(&items, index) {
+            Value::Whole(value) => value.to_string(),
+            Value::Name(name) => name.to_owned(),
+            Value::Float(_) => unreachable!(),
+        })
+        .collect();
+    assert_eq!(listed, ["3", "2", "1", "0", "all"]);
+    let up = [Item::Whole(-1, 1)];
+    assert!(matches!(nth(&up, 0), Value::Whole(-1)));
+    assert!(matches!(nth(&up, 2), Value::Whole(1)));
+}
+
+/// Another spelling draws apart (decided 2026-12-16: `pick(0..48)` and `pick(48..0)` give
+/// different results).
+#[test]
+fn a_backwards_range_draws_apart_from_its_forwards_spelling() {
+    for (one, other) in [
+        ("pick(0..48)", "pick(48..0)"),
+        ("rand(1, 5)", "rand(5, 1)"),
+        ("rand(0.2, 0.8)", "rand(0.8, 0.2)"),
+    ] {
+        assert_ne!(
+            argument(one).key(),
+            argument(other).key(),
+            "{one} / {other}"
+        );
+    }
+    let (forwards, backwards) = (argument("pick(0..48)"), argument("pick(48..0)"));
+    assert!(
+        draws(40).any(|draw| forwards.evaluate(&draw) != backwards.evaluate(&draw)),
+        "the two spellings never differ in 40 draws"
+    );
+}
+
+#[test]
+fn rand_takes_its_bounds_in_either_order() {
+    let whole = argument("rand(5, 1)");
+    let mut seen = BTreeSet::new();
+    for draw in draws(300) {
+        let OscArgument::Int(value) = whole.evaluate(&draw) else {
+            panic!("whole bounds send an Int");
+        };
+        assert!((1..=5).contains(&value), "{value}");
+        seen.insert(value);
+    }
+    assert_eq!(seen.len(), 5, "both ends included: {seen:?}");
+    assert_eq!(
+        whole.summary(),
+        Summary::Whole { low: 1, high: 5 },
+        "summaries read low to high"
+    );
+
+    let float = argument("rand(0.8, 0.2)");
+    for draw in draws(300) {
+        let OscArgument::Float(value) = float.evaluate(&draw) else {
+            panic!("a Float bound sends a Float");
+        };
+        assert!((0.2..0.8).contains(&value), "{value}");
+    }
+    assert_eq!(
+        float.summary(),
+        Summary::Float {
+            low: 0.2,
+            high: 0.8
+        }
+    );
+    assert_eq!(
+        argument("rand(2, 0.5)").summary(),
+        Summary::Float {
+            low: 0.5,
+            high: 2.0
+        }
+    );
+    assert_eq!(
+        address("rand(5, 1)").summary(),
+        Summary::Whole { low: 1, high: 5 }
+    );
+}
+
 #[test]
 fn an_address_expression_writes_numbers_and_names_as_text() {
     let set = address("pick(0..1, all)");
@@ -540,5 +660,126 @@ fn a_summary_says_what_each_function_draws_from() {
             low: 0.0,
             high: 0.5
         }
+    );
+}
+
+fn stepped(expression: &Expression, n: u64) -> Vec<OscArgument> {
+    (0..n)
+        .map(|count| {
+            expression.evaluate(&Draw {
+                count,
+                ..Draw::default()
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn a_step_sends_its_set_in_the_order_typed_and_wraps() {
+    let ints = |values: &[i32]| {
+        values
+            .iter()
+            .map(|v| OscArgument::Int(*v))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        stepped(&argument("step(0..2)"), 7),
+        ints(&[0, 1, 2, 0, 1, 2, 0])
+    );
+    assert_eq!(
+        stepped(&argument("step(3..1, 7)"), 5),
+        ints(&[3, 2, 1, 7, 3])
+    );
+    // Repeats are a step's own: ping-pong and stride are spelled out.
+    assert_eq!(
+        stepped(&argument("step(0..3, 2..1)"), 8),
+        ints(&[0, 1, 2, 3, 2, 1, 0, 1])
+    );
+    assert_eq!(
+        stepped(&argument("step(0, 4, 8, 12)"), 5),
+        ints(&[0, 4, 8, 12, 0])
+    );
+    assert_eq!(
+        stepped(&argument("step(0.5, 1)"), 3),
+        [0.5, 1.0, 0.5].map(OscArgument::Float)
+    );
+    assert_eq!(
+        stepped(&argument("step(a, b, a)"), 4),
+        ["a", "b", "a", "a"].map(|s| OscArgument::String(s.into()))
+    );
+    let expression = address("step(48..46, all)");
+    let parts: Vec<String> = (0..5)
+        .map(|count| {
+            let mut text = String::new();
+            expression.write_to(
+                &mut text,
+                &Draw {
+                    count,
+                    ..Draw::default()
+                },
+            );
+            text
+        })
+        .collect();
+    assert_eq!(parts, ["48", "47", "46", "all", "48"]);
+}
+
+#[test]
+fn a_step_reads_only_its_lane_s_count() {
+    let expression = argument("step(0..9)");
+    for (draw, count) in draws(20).zip(0..) {
+        let moved = Draw {
+            count,
+            voice: draw.voice + count,
+            tie: count % 3,
+            ..draw
+        };
+        assert_eq!(
+            expression.evaluate(&moved),
+            OscArgument::Int((count % 10) as i32)
+        );
+    }
+    assert!(expression.counts_hits() && !expression.is_shuffle());
+    assert!(argument("shuffle(0..9)").counts_hits());
+    assert!(!argument("pick(0..9)").counts_hits());
+    assert!(!expression.is_fresh());
+}
+
+#[test]
+fn a_step_parses_as_pick_does_but_may_repeat_and_has_no_limit() {
+    for (text, place, gives) in [
+        ("step(0..48)", Place::Address, Gives::Text),
+        ("step(0..7, all, g1)", Place::Address, Gives::Text),
+        ("step(a, b)", Place::Argument, Gives::String),
+        ("step(0.25, 1)", Place::Argument, Gives::Float),
+        ("step(-4..4)", Place::Argument, Gives::Int),
+        ("step(1, 1)", Place::Argument, Gives::Int),
+        ("step(0..3, 2..1)", Place::Argument, Gives::Int),
+    ] {
+        let expression = Expression::parse(text, place).unwrap_or_else(|e| panic!("{text}: {e}"));
+        assert_eq!(expression.gives(), gives, "{text}");
+    }
+    assert_eq!(argument("step(0..100000)").count(), Some(100_001));
+    assert_eq!(argument("step(0..3, 2..1)").count(), Some(6));
+    assert_ne!(argument("step(0..48)").key(), argument("pick(0..48)").key());
+    for (text, place, error) in [
+        (
+            "truestep(0..3)",
+            Place::Argument,
+            "no function 'truestep': pick, shuffle, step, rand, truepick, trueshuffle, truerand",
+        ),
+        ("step()", Place::Argument, "step takes a set: step(0..48)"),
+        ("step(-1..3)", Place::Address, "an address can't take -1"),
+        (
+            "step(a, 1)",
+            Place::Argument,
+            "pick from one type of value in an argument",
+        ),
+    ] {
+        assert_eq!(refused(text, place), error, "{text}");
+    }
+    assert_eq!(
+        argument("step(0..48)").summary(),
+        Summary::Step { count: 49 }
     );
 }

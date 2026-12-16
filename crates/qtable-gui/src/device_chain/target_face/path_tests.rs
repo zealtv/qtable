@@ -373,9 +373,14 @@ fn name_and_values_edit_the_selected_variable_and_refuse_bad_text() {
         variables(&app, id)[0].1,
         VariableValues::names(["strings", "brass"])
     );
+    // A range typed high to low is accepted and kept as typed.
+    submit_field(&mut app, id, TargetField::VariableValues, "48..0");
+    assert_eq!(variables(&app, id)[0].1, VariableValues::range(48, 0));
+    assert_eq!(variables(&app, id)[0].1.text(), "48..0");
+    submit_field(&mut app, id, TargetField::VariableValues, "strings, brass");
     for (field, text) in [
         (TargetField::VariableName, "Seat"),
-        (TargetField::VariableValues, "3..1"),
+        (TargetField::VariableValues, "3..0, 2"),
     ] {
         submit_field(&mut app, id, field, text);
         let key = DraftKey::Target(id, field);

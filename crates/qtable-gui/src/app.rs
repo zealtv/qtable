@@ -192,7 +192,7 @@ impl App {
         self.detail_layout.toggle(tab, section);
         self.control_focus.clear();
         self.close_overlay();
-        self.focus = crate::focus::Focus::Detail;
+        crate::detail_switch::focus(self, crate::detail_switch::view_of(tab));
     }
 
     pub(crate) fn project(&self) -> &Project {

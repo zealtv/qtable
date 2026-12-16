@@ -1,4 +1,5 @@
 use super::*;
+use crate::inspector::event_timeline_math::LABEL_WIDTH;
 use canvas::Program;
 use qtable_engine::model::{ClipId, DeviceId, OscAddress, Track, TrackId};
 fn setup() -> Timeline {
@@ -2077,7 +2078,7 @@ mod zoom {
     }
 
     #[test]
-    fn a_zoomed_window_asks_for_labels_down_to_sixteenths_and_a_fitted_one_does_not() {
+    fn the_ruler_numbers_a_fitted_clip_by_the_rule_a_zoomed_one_takes() {
         let labels = |window: Option<Window>| {
             let mut timeline = setup();
             timeline.context.window = window;
@@ -2087,8 +2088,8 @@ mod zoom {
         };
         assert_eq!(
             labels(None),
-            vec!["1", "2"],
-            "a fitted clip shows bar numbers only"
+            vec!["1", "1.2", "1.3", "1.4", "2"],
+            "a one-bar clip shown whole numbers its beats, as Live's does"
         );
         let beats = labels(Some(Window {
             start: 0.0,
@@ -2310,21 +2311,32 @@ mod message_rows {
         let timeline = messages();
         let size = Size::new(558.0, 400.0);
         let layout = timeline.layout(Rectangle::new(Point::ORIGIN, size));
-        let subject = |key: &str| {
-            Some(crate::info::Subject::Message {
-                track: TrackId(1),
-                slot: 0,
-                key: MessageKey(key.into()),
-            })
+        let subject = |key: &str, items: Vec<usize>| {
+            Some(crate::info::Subject::Line(
+                crate::inspector::message_line::Source {
+                    track: TrackId(1),
+                    slot: 0,
+                    lane: crate::inspector::event_editor::lanes::Identity::Message(MessageKey(
+                        key.into(),
+                    )),
+                    items,
+                },
+            ))
         };
         assert_eq!(
             timeline.info_about(Point::new(40.0, row_y(&timeline, 3)), size),
-            (Id::MessageLane, subject("m2"))
+            (Id::MessageLane, subject("m2", vec![]))
         );
         let hit = Point::new(layout.x(BeatTime(960)), row_y(&timeline, 3));
+        let index = timeline
+            .clip
+            .events
+            .iter()
+            .position(|e| e.definition == m("m2") && e.position == BeatTime(960))
+            .expect("m2 has a hit at beat 1");
         assert_eq!(
             timeline.info_about(hit, size),
-            (Id::MessageHit, subject("m2"))
+            (Id::MessageHit, subject("m2", vec![index]))
         );
         // Empty message-lane space keeps the timeline's own entry.
         let empty = Point::new(layout.x(BeatTime(1920)), row_y(&timeline, 4));

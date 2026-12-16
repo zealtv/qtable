@@ -54,7 +54,8 @@ impl PathValue {
     }
 }
 
-/// One part of a variable's values: a range of whole numbers, both ends included, or a name.
+/// One part of a variable's values: a range of whole numbers, both ends included, listed from
+/// the first typed to the second (`48..0` counts down), or a name.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ValuePart {
     Range(u32, u32),
@@ -65,7 +66,7 @@ impl ValuePart {
     /// How many values the part holds.
     pub fn count(&self) -> u64 {
         match self {
-            Self::Range(first, last) => u64::from(last.saturating_sub(*first)) + 1,
+            Self::Range(first, last) => u64::from(first.abs_diff(*last)) + 1,
             Self::Name(_) => 1,
         }
     }
@@ -81,11 +82,18 @@ impl ValuePart {
     /// The part's value at `index`, counted from its start.
     fn get(&self, index: u64) -> Option<ValueRef<'_>> {
         match self {
-            Self::Range(first, last) => u32::try_from(index)
-                .ok()
-                .and_then(|i| first.checked_add(i))
-                .filter(|n| n <= last)
-                .map(ValueRef::Int),
+            Self::Range(first, last) => {
+                let i = u32::try_from(index).ok()?;
+                // Counting from the first typed, up or down.
+                let n = if last < first {
+                    first.checked_sub(i)?
+                } else {
+                    first.checked_add(i)?
+                };
+                (*first.min(last)..=*first.max(last))
+                    .contains(&n)
+                    .then_some(ValueRef::Int(n))
+            }
             Self::Name(name) => (index == 0).then_some(ValueRef::Name(name)),
         }
     }
@@ -93,9 +101,9 @@ impl ValuePart {
     /// Where `value` sits in the part, counted from its start.
     fn index_of(&self, value: ValueRef<'_>) -> Option<u64> {
         match (self, value) {
-            (Self::Range(first, last), ValueRef::Int(n)) => {
-                (first..=last).contains(&&n).then(|| u64::from(n - first))
-            }
+            (Self::Range(first, last), ValueRef::Int(n)) => (first.min(last)..=first.max(last))
+                .contains(&&n)
+                .then(|| u64::from(n.abs_diff(*first))),
             (Self::Name(name), ValueRef::Name(theirs)) => (name == theirs).then_some(0),
             _ => None,
         }
@@ -136,7 +144,9 @@ impl PathValue {
 ///
 /// The control steps through the values in order. Its number for a value is the value's index
 /// in that order, except in a set of one range, where it is the number itself (`2..5` spans 2
-/// to 5): a range there is never listed and may hold billions of values.
+/// to 5): a range there is never listed and may hold billions of values. A range typed high to
+/// low (`5..2`) lists the same values downwards and spans the same numbers, turned over
+/// (decided 2026-12-16): the control's low end, 2, sends 5, and its high end, 5, sends 2.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct VariableValues(Vec<ValuePart>);
@@ -166,8 +176,9 @@ impl VariableValues {
         &self.0
     }
 
-    /// Read the Values field: parts separated by commas, each `a..b` (whole numbers, `a` no
-    /// more than `b`) or a name. Spaces around a part are ignored. An error names the part.
+    /// Read the Values field: parts separated by commas, each `a..b` (whole numbers, either way
+    /// round: `48..0` lists 48 down to 0) or a name. Spaces around a part are ignored. An error
+    /// names the part.
     pub fn parse(text: &str) -> ModelResult<Self> {
         require(
             !text.trim().is_empty(),
@@ -190,10 +201,7 @@ impl VariableValues {
         let mut names = 0;
         for part in &self.0 {
             match part {
-                ValuePart::Range(first, last) => require(
-                    first <= last,
-                    &format!("in {first}..{last}, a range's first value is more than its last"),
-                )?,
+                ValuePart::Range(..) => {}
                 ValuePart::Name(name) => {
                     require(!name.is_empty(), "a value between commas is empty")?;
                     require(
@@ -250,9 +258,10 @@ impl VariableValues {
     /// The values in order. A set of one range may hold billions: list only a listed set.
     pub fn iter(&self) -> impl Iterator<Item = PathValue> + '_ {
         self.0.iter().flat_map(|part| match part {
-            ValuePart::Range(first, last) => {
-                Box::new((*first..=*last).map(PathValue::Int)) as Box<dyn Iterator<Item = _>>
+            ValuePart::Range(first, last) if last < first => {
+                Box::new((*last..=*first).rev().map(PathValue::Int)) as Box<dyn Iterator<Item = _>>
             }
+            ValuePart::Range(first, last) => Box::new((*first..=*last).map(PathValue::Int)),
             ValuePart::Name(name) => Box::new(std::iter::once(PathValue::String(name.clone()))),
         })
     }
@@ -307,10 +316,11 @@ impl VariableValues {
         false
     }
 
-    /// The control's span: a lone range's ends, else the first and last index.
+    /// The control's span: a lone range's ends, lower first (`48..0` spans 0 to 48, as `0..48`
+    /// does), else the first and last index.
     pub fn bounds(&self) -> (f64, f64) {
         match self.single_range() {
-            Some((first, last)) => (f64::from(first), f64::from(last)),
+            Some((first, last)) => (f64::from(first.min(last)), f64::from(first.max(last))),
             None => (0.0, self.len().saturating_sub(1) as f64),
         }
     }
@@ -324,7 +334,12 @@ impl VariableValues {
     /// `value`'s control number as a step; None outside the set. Allocates nothing.
     fn step_of(&self, value: ValueRef<'_>) -> Option<u32> {
         match (self.single_range(), value) {
-            (Some((first, last)), ValueRef::Int(n)) => (first..=last).contains(&n).then_some(n),
+            (Some((first, last)), ValueRef::Int(n)) => {
+                let (low, high) = (first.min(last), first.max(last));
+                (low..=high)
+                    .contains(&n)
+                    .then(|| if last < first { low + (high - n) } else { n })
+            }
             (Some(_), ValueRef::Name(_)) => None,
             // A listed set holds at most MAX_LISTED_VALUES, so an index fits.
             (None, _) => self.index_of(value).and_then(|i| u32::try_from(i).ok()),
@@ -334,9 +349,16 @@ impl VariableValues {
     /// The value at control step `step`; None past the set's end.
     fn at_step(&self, step: u32) -> Option<ValueRef<'_>> {
         match self.single_range() {
-            Some((first, last)) => (first..=last)
-                .contains(&step)
-                .then_some(ValueRef::Int(step)),
+            Some((first, last)) => {
+                let (low, high) = (first.min(last), first.max(last));
+                (low..=high).contains(&step).then(|| {
+                    ValueRef::Int(if last < first {
+                        low + (high - step)
+                    } else {
+                        step
+                    })
+                })
+            }
             None => self.get(u64::from(step)),
         }
     }
@@ -550,8 +572,10 @@ impl PathVariable {
             range: (!listed).then_some([min, max]),
             options: self.options(),
             default: match self.values.first() {
-                PathValue::Int(n) if !listed => {
-                    OscArgument::Int(i32::try_from(n).unwrap_or(i32::MAX))
+                // The control number of the first value: the lower end, whichever way round
+                // the range was typed.
+                PathValue::Int(_) if !listed => {
+                    OscArgument::Int(i32::try_from(min as u32).unwrap_or(i32::MAX))
                 }
                 first => OscArgument::String(first.text().into_owned()),
             },
@@ -849,7 +873,7 @@ mod tests {
     #[test]
     fn values_refuse_what_makes_no_path_part() {
         for bad in [
-            "", "3..1", "-1..4", "0..x", "0.5..2", "a,,b", "a, a", "a b", "a/b", "{a}",
+            "", "-1..4", "0..x", "0.5..2", "a,,b", "a, a", "a b", "a/b", "{a}",
         ] {
             assert!(VariableValues::parse(bad).is_err(), "{bad:?}");
         }
@@ -959,6 +983,72 @@ mod tests {
         }
     }
 
+    /// Decided 2026-12-16: a range typed high to low lists its values downwards.
+    #[test]
+    fn a_range_typed_high_to_low_lists_its_values_downwards() {
+        let down = VariableValues::parse("48..0").unwrap();
+        assert_eq!(down.parts(), [ValuePart::Range(48, 0)]);
+        assert_eq!(down.text(), "48..0");
+        assert_eq!(VariableValues::parse(&down.text()).unwrap(), down);
+        assert_eq!(down.first(), PathValue::Int(48));
+        assert_eq!(down.len(), 49);
+        assert_eq!(down.bounds(), (0.0, 48.0));
+        assert!(!down.is_listed());
+        assert!(down.contains(&PathValue::Int(0)) && down.contains(&PathValue::Int(48)));
+        assert!(!down.contains(&PathValue::Int(49)));
+        assert_eq!(VariableValues::parse("5..5").unwrap().len(), 1);
+
+        // The control turns over: its low end sends the first value typed, its high end the last.
+        assert_eq!(down.quantise(0.0), PathValue::Int(48));
+        assert_eq!(down.quantise(48.0), PathValue::Int(0));
+        assert_eq!(down.quantise(12.0), PathValue::Int(36));
+        assert_eq!(down.quantise(f64::NAN), PathValue::Int(48));
+        assert_eq!(down.quantise(-9.0), PathValue::Int(48));
+        assert_eq!(down.quantise(99.0), PathValue::Int(0));
+        assert_eq!(down.number(&PathValue::Int(48)), Some(0.0));
+        assert_eq!(down.number(&PathValue::Int(36)), Some(12.0));
+        assert_eq!(down.number(&PathValue::Int(49)), None);
+        // A range not starting at 0 spans the numbers its forwards twin does, turned over.
+        let down = VariableValues::parse("5..2").unwrap();
+        assert_eq!(down.bounds(), (2.0, 5.0));
+        for (number, value) in [(2.0, 5), (3.0, 4), (4.0, 3), (5.0, 2)] {
+            assert_eq!(down.quantise(number), PathValue::Int(value), "{number}");
+            assert_eq!(down.number(&PathValue::Int(value)), Some(number));
+        }
+        let mut push = String::new();
+        down.push_step(2, &mut push);
+        assert_eq!(push, "5");
+
+        // The control drawn as an argument starts at the control number of the first value.
+        let variable = PathVariable::new(VariableKey("v".into()), "v", down);
+        assert_eq!(variable.control_number(), 2.0);
+        assert_eq!(variable.field_def().default_value(), 2.0);
+        assert_eq!(variable.current(), PathValue::Int(5));
+        assert_eq!(variable.spec().default, 2.0);
+    }
+
+    #[test]
+    fn a_backwards_range_among_other_parts_lists_in_the_order_written() {
+        let values = VariableValues::parse("3..0, all").unwrap();
+        assert!(values.is_listed());
+        assert_eq!(values.len(), 5);
+        let texts: Vec<_> = values.iter().map(|v| v.text().into_owned()).collect();
+        assert_eq!(texts, ["3", "2", "1", "0", "all"]);
+        assert_eq!(values.text(), "3..0, all");
+        assert_eq!(values.first(), PathValue::Int(3));
+        // The control number counts that order: 0 sends /3, 3 sends /0, 4 sends /all.
+        let mut push = String::new();
+        values.push_step(0, &mut push);
+        assert_eq!(push, "3");
+        assert_eq!(values.quantise(3.0), PathValue::Int(0));
+        assert_eq!(values.number(&PathValue::Int(1)), Some(2.0));
+        assert_eq!(values.number(&PathValue::String("all".into())), Some(4.0));
+        assert_eq!(values.bounds(), (0.0, 4.0));
+        // Repeats are seen by value, whichever way a range runs.
+        assert!(VariableValues::parse("3..0, 2").is_err());
+        assert!(VariableValues::parse("0..3, 5..2").is_err());
+    }
+
     fn mixed() -> VariableValues {
         VariableValues::parse("0..3, all, g1").unwrap()
     }
@@ -1063,10 +1153,8 @@ mod tests {
             ("0..3, 2..5", "2 appears twice"),
             ("a, 0..1, a", "a appears twice"),
             ("0..3, all, x..y", "x..y isn't a range"),
-            (
-                "0..3, 5..2",
-                "in 5..2, a range's first value is more than its last",
-            ),
+            ("0..3, 5..2", "3 appears twice"),
+            ("3..0, 2", "2 appears twice"),
             ("0..3, -1..4", "-1..4 isn't a range"),
             ("0..3, 0.5..2", "0.5..2 isn't a range"),
             ("0..3, a b", "a b can't be a name"),

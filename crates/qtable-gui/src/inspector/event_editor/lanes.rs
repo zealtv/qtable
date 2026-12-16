@@ -168,8 +168,7 @@ fn values(clip: &Clip) -> Vec<Lane> {
 }
 pub(crate) fn valid(app: &App, target: Target) -> bool {
     active(app, target.key)
-        && app.chrome.detail_open
-        && app.selection.inspector_tab == crate::inspector_panel::Tab::Clip
+        && crate::detail_switch::clip_editor_shown(app)
         && target.revision == app.project_revision()
         && clip(app.project(), target.key.track, target.key.slot)
             .is_some_and(|c| target.row < displayed_in(app, target.key, c).len())
@@ -682,7 +681,7 @@ pub(crate) fn capture(app: &mut App, scenario: &str) {
         }
         _ => {}
     }
-    app.focus = crate::focus::Focus::Detail;
+    crate::detail_switch::focus(app, crate::detail_switch::View::Clip);
 }
 
 #[cfg(test)]

@@ -113,10 +113,13 @@ fn field(
     let draft = self::key(track, slot);
     let value = value(project, fields, selected);
     let error = crate::drafts::field_error(fields.drafts, fields.errors, draft, Ok(()));
-    let subject = lane(project, (track, slot), selected).map(|lane| Subject::Message {
-        track,
-        slot,
-        key: lane.key.clone(),
+    let subject = lane(project, (track, slot), selected).map(|lane| {
+        Subject::Line(super::message_line::Source {
+            track,
+            slot,
+            lane: Identity::Message(lane.key.clone()),
+            items: Vec::new(),
+        })
     });
     fields.controls.path(
         Control::new(

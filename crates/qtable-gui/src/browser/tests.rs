@@ -649,7 +649,12 @@ fn arrow_keys_step_through_the_flat_list_and_stop_at_its_ends() {
 
 /// Every text widget in `element`, laid out by the test renderer, as the widget reports it to
 /// an `Operation`.
-pub(super) fn rendered_texts(mut element: Element<'_, Message>) -> Vec<String> {
+pub(super) fn rendered_texts(element: Element<'_, Message>) -> Vec<String> {
+    rendered_texts_at(element, Size::new(300.0, 600.0))
+}
+
+/// The texts `element` draws laid out in `size` (a bar drops what doesn't fit its width).
+pub(super) fn rendered_texts_at(mut element: Element<'_, Message>, size: Size) -> Vec<String> {
     use iced::advanced::widget::Operation;
     struct Texts(Vec<String>);
     impl Operation for Texts {
@@ -665,7 +670,7 @@ pub(super) fn rendered_texts(mut element: Element<'_, Message>) -> Vec<String> {
     let node = element.as_widget_mut().layout(
         &mut tree,
         &renderer,
-        &layout::Limits::new(Size::ZERO, Size::new(300.0, 600.0)),
+        &layout::Limits::new(Size::ZERO, size),
     );
     let mut texts = Texts(Vec::new());
     element

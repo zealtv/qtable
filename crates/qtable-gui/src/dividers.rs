@@ -1,5 +1,9 @@
 //! Draggable dividers between window regions, as in Live: the Browser's width and the
 //! Detail View's height. Sizes belong to the GUI session, not the set.
+//!
+//! With Clip View and Device View both on, Clip View sits above Device View, as in Live 12:
+//! Device View keeps its one height and the divider above Clip View sizes Clip View alone. When
+//! the window can't hold both above the grid's minimum, Device View waits (`devices_wait`).
 use crate::messages::Message;
 use crate::style::detail::DEFAULT_BROWSER_WIDTH;
 use iced::widget::{container, mouse_area};
@@ -26,7 +30,8 @@ const MIN_GRID_HEIGHT: f32 = crate::grid::band::least_height();
 /// Height taken by the Control Bar, Status bar and the gaps between regions.
 const WINDOW_CHROME_HEIGHT: f32 = 90.0;
 /// The shortest window that still shows the grid's minimum above the Detail View's, so nothing
-/// overlaps the track header row or the first slot rows.
+/// overlaps the track header row or the first slot rows. It holds one view: a window too short
+/// for both lets Device View wait rather than raising this.
 pub(crate) const MIN_WINDOW_HEIGHT: f32 =
     WINDOW_CHROME_HEIGHT + MIN_GRID_HEIGHT + MIN_DETAIL_HEIGHT;
 /// The window size iced opens with, assumed until the first resize event.
@@ -54,6 +59,8 @@ pub(crate) struct Sizes {
     detail_height: Option<f32>,
     window: Size,
     drag: Option<Drag>,
+    /// Both views are on: Device View's height and the line between the views sit under Clip View.
+    stacked: bool,
 }
 
 impl Default for Sizes {
@@ -63,6 +70,7 @@ impl Default for Sizes {
             detail_height: None,
             window: DEFAULT_WINDOW,
             drag: None,
+            stacked: false,
         }
     }
 }
@@ -112,6 +120,41 @@ impl Sizes {
     /// View's column scrolls (down to `DETAIL_FLOOR_HEIGHT`); the Detail View is never hidden.
     fn min_detail_height(&self) -> f32 {
         MIN_DETAIL_HEIGHT.min(self.max(Divider::Detail))
+    }
+
+    /// Both views are on (or not): set after every message from the app's state.
+    pub(crate) fn stack(&mut self, stacked: bool) {
+        self.stacked = stacked;
+    }
+
+    /// Room under the grid's minimum for the Detail View.
+    fn room(&self) -> f32 {
+        (self.window.height - WINDOW_CHROME_HEIGHT - MIN_GRID_HEIGHT).max(0.0)
+    }
+
+    /// The window can't hold Clip View's minimum and Device View above the grid's minimum, so
+    /// with both on Device View waits, hidden whole, until there is room again.
+    pub(crate) fn devices_wait(&self) -> bool {
+        self.room() < MIN_DETAIL_HEIGHT + THICKNESS + crate::style::detail::DEVICE_DETAIL_HEIGHT
+    }
+
+    /// Device View and the line above it, while both views show: what Clip View can't take.
+    fn under_clip(&self) -> f32 {
+        if self.stacked && !self.devices_wait() {
+            THICKNESS + crate::style::detail::DEVICE_DETAIL_HEIGHT
+        } else {
+            0.0
+        }
+    }
+
+    /// Clip View's height while both views show: dragged, or its default share, kept clear of
+    /// the grid's minimum and Device View.
+    pub(crate) fn clip_height(&self) -> f32 {
+        self.detail_height().unwrap_or_else(|| {
+            self.default_detail_height()
+                .max(self.min_detail_height())
+                .min(self.max(Divider::Detail))
+        })
     }
 
     /// Device mode has one height; the remembered Clip/Scene size is left untouched.
@@ -192,8 +235,7 @@ impl Sizes {
     fn max(&self, divider: Divider) -> f32 {
         match divider {
             Divider::Browser => (self.window.width - MIN_GRID_WIDTH).max(MIN_BROWSER_WIDTH),
-            Divider::Detail => (self.window.height - WINDOW_CHROME_HEIGHT - MIN_GRID_HEIGHT)
-                .max(DETAIL_FLOOR_HEIGHT),
+            Divider::Detail => (self.room() - self.under_clip()).max(DETAIL_FLOOR_HEIGHT),
         }
     }
 }

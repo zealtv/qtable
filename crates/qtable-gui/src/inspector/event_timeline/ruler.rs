@@ -8,10 +8,15 @@ use qtable_engine::model::{BeatTime, TimeSignature};
 use std::ops::RangeInclusive;
 
 use super::super::event_timeline_math::RULER_HEIGHT;
+use crate::control::LIVE_DARK;
 use crate::control::time_axis::{TimeAxis, Window};
 use crate::control::timeline_brace::Brace;
 pub(crate) use crate::control::timeline_brace::Drag;
-use crate::style::detail::{INSERT_MARKER_HALF, INSERT_MARKER_INSET, INSERT_STRIP_TOP};
+use crate::style::detail::{
+    CLIP_BRACE_TOP, INSERT_MARKER_HALF, INSERT_MARKER_INSET, INSERT_STRIP_TOP, RULER_LABEL_GAP,
+    RULER_LABEL_INSET, RULER_LABEL_PAD, RULER_MIN_TICK_GAP, RULER_MINOR_TICK, RULER_TICK_FOOT,
+    RULER_TICK_TOP, TIME_BAND_WIDTH,
+};
 
 /// What the time axis shows: the window of a clip's content that the canvas lays across its
 /// pixels.
@@ -67,6 +72,7 @@ pub(crate) fn paint(frame: &mut Frame, axis: &Axis, size: Size) {
 pub(crate) fn paint_with_flags(frame: &mut Frame, axis: &Axis, size: Size, flag_ink: iced::Color) {
     let bar = axis.signature.bar_length().ticks();
     let time = &axis.time;
+    let marks = marks(axis);
     time.within(frame, |frame| {
         // Bound line count even for very long clips; grid choice still sets precise snapping.
         // The count thins by the ticks the window shows, so a zoomed window gets its own lines.
@@ -84,35 +90,49 @@ pub(crate) fn paint_with_flags(frame: &mut Frame, axis: &Axis, size: Size, flag_
                 style::HIGHLIGHT,
             );
         }
-        let bar_stride = ((time.visible / bar as f64) / (time.span / 48.0).max(1.0) as f64)
-            .ceil()
-            .max(1.0) as u64;
-        let ruler_step = bar.saturating_mul(bar_stride).max(1);
-        for i in lines(time, ruler_step) {
-            let x = axis.x(BeatTime(i * ruler_step));
+        // Bar lines down the lanes, at the numbered bars once the numbers step over bars.
+        let bar_step = bar.max(marks.label);
+        for i in lines(time, bar_step) {
+            let x = axis.x(BeatTime(i * bar_step));
             line(
                 frame,
-                Point::new(x, 18.0),
+                Point::new(x, RULER_HEIGHT),
                 Point::new(x, size.height),
                 style::CONTROL,
             );
         }
-        // Labels: bar numbers, and once the window is zoomed far enough, the beats and
-        // sixteenths between them, whichever is the finest that keeps 48 px apart.
-        for (ticks, content) in labels(axis) {
-            let x = axis.x(BeatTime(ticks));
-            if ticks % bar != 0 {
-                line(
+        let rule = |frame: &mut Frame, x: f32, top: f32, colour| {
+            frame.fill_rectangle(
+                Point::new(x.round(), top),
+                Size::new(1.0, CLIP_BRACE_TOP - top),
+                colour,
+            );
+        };
+        // Live's short ticks one level under the numbers, standing on the brace.
+        if let Some(tick) = marks.tick {
+            for i in lines(time, tick).filter(|i| (i * tick) % marks.label != 0) {
+                let x = axis.x(BeatTime(i * tick));
+                rule(
                     frame,
-                    Point::new(x, 18.0),
-                    Point::new(x, 28.0),
-                    style::CONTROL,
+                    x,
+                    CLIP_BRACE_TOP - RULER_MINOR_TICK,
+                    LIVE_DARK.text_disabled,
                 );
             }
+        }
+        // Each number just right of its tick, which has a foot at its top, as in Live.
+        for (ticks, content) in labels(axis, marks.label) {
+            let x = axis.x(BeatTime(ticks));
+            rule(frame, x, RULER_TICK_TOP, LIVE_DARK.path_parent);
+            frame.fill_rectangle(
+                Point::new(x.round(), RULER_TICK_TOP),
+                Size::new(RULER_TICK_FOOT, 1.0),
+                LIVE_DARK.path_parent,
+            );
             if x + 20.0 <= size.width {
                 frame.fill_text(Text {
                     content,
-                    position: Point::new(x + 3.0, 1.0),
+                    position: Point::new(x.round() + RULER_LABEL_INSET, 1.0),
                     color: style::TEXT,
                     size: iced::Pixels(crate::style::detail::TEXT_SIZE as f32),
                     ..Default::default()
@@ -135,8 +155,7 @@ pub(crate) fn paint_with_flags(frame: &mut Frame, axis: &Axis, size: Size, flag_
 }
 
 /// Where the ruler is labelled across the window, and with what.
-fn labels(axis: &Axis) -> Vec<(u64, String)> {
-    let unit = label_unit(axis);
+fn labels(axis: &Axis, unit: u64) -> Vec<(u64, String)> {
     lines(&axis.time, unit)
         .map(|i| (i * unit, label(i * unit, axis.signature)))
         .collect()
@@ -144,34 +163,129 @@ fn labels(axis: &Axis) -> Vec<(u64, String)> {
 
 /// The text of each ruler label, for tests.
 #[cfg(test)]
-pub(super) fn label_texts(axis: &Axis) -> Vec<String> {
-    labels(axis).into_iter().map(|(_, text)| text).collect()
+pub(crate) fn label_texts(axis: &Axis) -> Vec<String> {
+    labels(axis, marks(axis).label)
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect()
 }
 
-/// The least spacing between ruler labels, in px.
-const LABEL_GAP: f32 = 48.0;
+/// What the ruler marks, in ticks: a number every `label`, and a short tick every `tick`
+/// between them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Marks {
+    pub label: u64,
+    pub tick: Option<u64>,
+}
 
-/// The ticks between ruler labels. A fitted axis labels bars only, thinned when they crowd,
-/// as it always has. A zoomed one steps down to beats and then sixteenths as the window
-/// narrows: the finest of the three that still leaves `LABEL_GAP` px between labels.
-fn label_unit(axis: &Axis) -> u64 {
+/// Live's ruler, one rule whether the clip shows whole or zoomed (Live 12, 2026-12-16): number
+/// the finest of sixteenths, beats, bars, then every 2, 4, 8 … bars whose spacing reaches both
+/// `RULER_LABEL_GAP` and the widest number at that level with `RULER_LABEL_PAD` to spare. The
+/// numbers follow the zoom, never the Grid. The short ticks go one level under: beats under
+/// bars, sixteenths under beats, thirty-seconds under sixteenths, and under a bar step the
+/// finest of bar, 2 bars … at least `RULER_MIN_TICK_GAP` apart.
+pub(crate) fn marks(axis: &Axis) -> Marks {
     let time = &axis.time;
-    let bar = axis.signature.bar_length().ticks();
-    let thinned = || {
-        let stride = ((time.visible / bar as f64) / (time.span / LABEL_GAP).max(1.0) as f64)
-            .ceil()
-            .max(1.0) as u64;
-        bar.saturating_mul(stride).max(1)
+    let (bar, beat) = (
+        axis.signature.bar_length().ticks(),
+        beat_length(axis.signature),
+    );
+    let px = |unit: u64| unit as f64 / time.visible * f64::from(time.span);
+    let extent = time.extent.ticks().max(1);
+    let face = crate::control::measure::Face::canvas(crate::style::detail::TEXT_SIZE as f32);
+    // A level fits once its numbers keep the least spacing and the widest of them its room;
+    // the last number at a level is its widest (the most digits, in the last bar).
+    let fits = |unit: u64| {
+        px(unit) >= f64::from(RULER_LABEL_GAP) && {
+            let widest = label((extent - 1) / unit * unit, axis.signature);
+            px(unit) >= f64::from(crate::control::measure::width(&widest, face) + RULER_LABEL_PAD)
+        }
     };
-    if !time.is_windowed() {
-        return thinned();
+    let label = first_fitting(levels(axis, [SIXTEENTH, beat]), fits);
+    let tick = if label > bar {
+        std::iter::successors(Some(bar), |unit| Some(unit * 2))
+            .find(|unit| *unit >= label || px(*unit) >= f64::from(RULER_MIN_TICK_GAP))
+            .filter(|unit| *unit < label)
+    } else if label == bar && beat < bar {
+        Some(beat)
+    } else if label >= beat && SIXTEENTH < beat {
+        Some(SIXTEENTH)
+    } else {
+        Some(SIXTEENTH / 2)
     }
-    let (beat, sixteenth) = (beat_length(axis.signature), SIXTEENTH);
-    [sixteenth, beat, bar]
-        .into_iter()
-        .filter(|unit| *unit <= bar)
-        .find(|unit| *unit as f64 / time.visible * f64::from(time.span) >= f64::from(LABEL_GAP))
-        .unwrap_or_else(thinned)
+    .filter(|unit| px(*unit) >= f64::from(RULER_MIN_TICK_GAP));
+    Marks { label, tick }
+}
+
+/// The units a ruler level can take, finest first: `finer` (those under a bar), the bar, then
+/// 2, 4, 8 … bars until one covers the whole clip.
+fn levels(axis: &Axis, finer: [u64; 2]) -> impl Iterator<Item = u64> {
+    let bar = axis.signature.bar_length().ticks();
+    let extent = axis.time.extent.ticks().max(1);
+    let mut under: Vec<u64> = finer.into_iter().filter(|unit| *unit < bar).collect();
+    under.sort_unstable();
+    under.dedup();
+    let steps = std::iter::successors(Some(bar.saturating_mul(2)), move |unit| {
+        (*unit < extent).then(|| unit.saturating_mul(2))
+    });
+    under.into_iter().chain(std::iter::once(bar)).chain(steps)
+}
+
+/// The first of `levels` that `fits`, else the coarsest.
+fn first_fitting(levels: impl Iterator<Item = u64>, fits: impl Fn(u64) -> bool) -> u64 {
+    let mut chosen = 1;
+    for unit in levels {
+        chosen = unit;
+        if fits(unit) {
+            break;
+        }
+    }
+    chosen
+}
+
+/// The ticks one time band spans: the finest of a beat, a bar, 2, 4, 8 … bars at least
+/// `TIME_BAND_WIDTH` px wide, so the bands follow the zoom as Live's do.
+fn band_unit(axis: &Axis) -> u64 {
+    let time = &axis.time;
+    let beat = beat_length(axis.signature);
+    first_fitting(levels(axis, [beat, beat]), |unit| {
+        unit as f64 / time.visible * f64::from(time.span) >= f64::from(TIME_BAND_WIDTH)
+    })
+}
+
+/// The x extents of the shaded time bands, every other one counted from the clip's start, held
+/// to the time area and to the clip's end.
+pub(crate) fn band_spans(axis: &Axis) -> Vec<(f32, f32)> {
+    let time = &axis.time;
+    let unit = band_unit(axis);
+    let extent = time.extent.ticks();
+    let (lo, hi) = (time.left, time.left + time.span);
+    let (first, last) = time.visible_range();
+    let first = (first / unit as f64).floor() as u64;
+    let last = (last.min(extent as f64) / unit as f64).ceil() as u64;
+    (first..last)
+        .filter(|k| k % 2 == 1)
+        .map(|k| {
+            let end = ((k + 1) * unit).min(extent);
+            (
+                axis.x(BeatTime(k * unit)).clamp(lo, hi),
+                axis.x(BeatTime(end)).clamp(lo, hi),
+            )
+        })
+        .filter(|(a, b)| b > a)
+        .collect()
+}
+
+/// Live's subdivision shading: every other time band washed darker, from `top` down
+/// `height` px, over the lanes' own alternating shades.
+pub(crate) fn bands(frame: &mut Frame, axis: &Axis, top: f32, height: f32) {
+    for (a, b) in band_spans(axis) {
+        frame.fill_rectangle(
+            Point::new(a, top),
+            Size::new(b - a, height.max(0.0)),
+            LIVE_DARK.time_band,
+        );
+    }
 }
 
 /// A sixteenth note, the finest label.
@@ -628,3 +742,6 @@ pub(crate) fn reference_brace(
 ) {
     crate::control::timeline_brace::reference(frame, &axis.time, region);
 }
+
+#[cfg(test)]
+mod tests;

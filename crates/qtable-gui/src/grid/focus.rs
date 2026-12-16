@@ -121,7 +121,7 @@ impl Master<'_> {
                 (id("stop-all", ControlOwner::Song), status_area(0.0)),
                 (
                     id("follow-actions", ControlOwner::Song),
-                    super::status_row::follow_area(),
+                    super::status_row::follow_area(self.width),
                 ),
             ]
             .into_iter()

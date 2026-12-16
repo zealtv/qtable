@@ -194,6 +194,11 @@ pub(crate) fn apply(
     if std::env::var_os("QTABLE_CAPTURE_METER_KIND").is_some() {
         settings_pane::apply_meter(&app);
     }
+    // `QTABLE_CAPTURE_OTHER_ENVELOPES=off` hides the Envelopes tab's other envelopes, as the
+    // Control chooser's *Show other envelopes* does, without saving the choice.
+    if std::env::var("QTABLE_CAPTURE_OTHER_ENVELOPES").as_deref() == Ok("off") {
+        app.remote.hold_other_envelopes(false);
+    }
     // `QTABLE_CAPTURE_METER_POPUP=<scene>` opens the meter popup on the first track (not saved).
     crate::meter_popup::capture::apply(&mut app);
     if std::env::var_os("QTABLE_CAPTURE_HIT_ARGUMENTS").is_some() {
@@ -272,28 +277,24 @@ pub(crate) fn apply(
                 app.dividers.capture_lanes();
             }
             app.clip_view.editor.select_hit(&clip, key, Some(hit));
-            // Capture-only: show the Info View on that message lane.
-            if std::env::var("QTABLE_CAPTURE_INFO").as_deref() == Ok("message")
-                && let qtable_engine::model::HitRef::Message(lane) = &clip.events[hit].definition
-            {
-                let subject = info::Subject::Message {
+            // Capture-only: show the Info View on that hit's lane.
+            let info = std::env::var("QTABLE_CAPTURE_INFO");
+            let lane = &clip.events[hit].definition;
+            let shown = match (info.as_deref(), lane) {
+                (Ok("message"), qtable_engine::model::HitRef::Message(_)) => {
+                    Some(info::Id::MessageLane)
+                }
+                (Ok("lane"), qtable_engine::model::HitRef::Event(_)) => Some(info::Id::EventLane),
+                _ => None,
+            };
+            if let Some(id) = shown {
+                let subject = info::Subject::Line(inspector::message_line::Source {
                     track: selected.track,
                     slot: selected.slot,
-                    key: lane.clone(),
-                };
-                app.info.show(info::Id::MessageLane, subject);
-            }
-            // Capture-only: show the Info View on that hit's lane.
-            if std::env::var("QTABLE_CAPTURE_INFO").as_deref() == Ok("lane")
-                && let Some(scene) = app.project().scenes.get(selected.slot).map(|s| s.id)
-                && let Some(reference) = clip.events[hit].definition.event()
-            {
-                let subject = info::Subject::Lane {
-                    track: selected.track,
-                    scene,
-                    event: reference.clone(),
-                };
-                app.info.show(info::Id::TargetEntryPath, subject);
+                    lane: inspector::event_editor::lanes::Identity::of_hit(lane),
+                    items: vec![hit],
+                });
+                app.info.show(id, subject);
             }
         }
         if std::env::var("QTABLE_CAPTURE_CLIP").as_deref() == Ok("launch") {
@@ -644,6 +645,9 @@ pub(crate) fn apply(
     if let Ok(scenario) = std::env::var("QTABLE_CAPTURE_LINE") {
         inspector::message_field::capture(&mut app, &scenario);
     }
+    if let Ok(ticks) = std::env::var("QTABLE_CAPTURE_GRID") {
+        inspector::event_editor::capture_grid(&mut app, &ticks);
+    }
     if let Ok(window) = std::env::var("QTABLE_CAPTURE_ZOOM") {
         inspector::event_editor::capture_zoom(&mut app, &window);
     }
@@ -768,12 +772,19 @@ pub(crate) fn apply(
     (app, capture_task)
 }
 
-/// `QTABLE_CAPTURE_CLIPS=selected|moved`: on the first clip track, clips A, B and C on rows 1, 2
+/// `QTABLE_CAPTURE_CLIPS=selected|moved|block|pasted` (`block`: see `clip_block`; `pasted`: see
+/// `clip_paste`): on the first clip track, clips A, B and C on rows 1, 2
 /// and 4 and X and Y on rows 5 and 6 (made through ordinary edits), selected by a click on A, a
 /// Shift-click on B and a Command-click on C; `moved` then drops them as a drag of B two rows
 /// down publishes it. No pointer input.
 #[cfg(any(test, feature = "dev-hooks"))]
 fn multi_clip(app: &mut crate::app::App, scenario: &str) {
+    if scenario == "block" {
+        return clip_block(app);
+    }
+    if scenario == "pasted" {
+        return clip_paste(app);
+    }
     use qtable_engine::edit::ProjectEdit;
     use qtable_engine::engine::Command;
     use qtable_engine::model::BeatTime;
@@ -822,6 +833,77 @@ fn multi_clip(app: &mut crate::app::App, scenario: &str) {
             offset: 2,
             copy: false,
         };
+        let _ = update(app, Message::Grid(action));
+    }
+}
+
+/// A block copied and pasted: a click on the first visible clip track's second scene and a
+/// Shift-click on the second track's fourth select three scenes of two tracks, ⌘C copies them,
+/// and ⌘V pastes them with their top-left on the third track's second-to-last scene, so the
+/// block runs past the last scene and adds scenes. The pasted clips are left selected, with the
+/// status bar's count.
+#[cfg(any(test, feature = "dev-hooks"))]
+fn clip_paste(app: &mut crate::app::App) {
+    let tracks: Vec<_> = grid::layout::columns(app.project(), qtable_engine::model::Region::Tracks)
+        .iter()
+        .filter(|col| col.track().is_some())
+        .map(|col| match col.key {
+            grid::layout::ColumnKey::Track(id) => id,
+        })
+        .take(3)
+        .collect();
+    let [first, second, third] = tracks[..] else {
+        return;
+    };
+    let last = app.project().scenes.len().saturating_sub(1);
+    for action in [
+        grid::Action::Select(first, 1),
+        grid::Action::ClickClip {
+            track: second,
+            slot: 3,
+            range: true,
+        },
+    ] {
+        let _ = update(app, Message::Grid(action));
+    }
+    crate::clip_actions::copy(app);
+    let _ = update(
+        app,
+        Message::Grid(grid::Action::Select(third, last.saturating_sub(1))),
+    );
+    crate::clip_actions::paste(app);
+}
+
+/// A block selected across the first four visible clip tracks, made 208, 24, 64 and 104 points
+/// wide: a click on the first track's second scene, then a Shift-click on the fourth track's sixth.
+#[cfg(any(test, feature = "dev-hooks"))]
+fn clip_block(app: &mut crate::app::App) {
+    let tracks: Vec<_> = grid::layout::columns(app.project(), qtable_engine::model::Region::Tracks)
+        .iter()
+        .filter(|col| col.track().is_some())
+        .map(|col| match col.key {
+            grid::layout::ColumnKey::Track(id) => id,
+        })
+        .take(4)
+        .collect();
+    let [first, .., last] = tracks[..] else {
+        return;
+    };
+    for (&track, width) in tracks.iter().zip([208, 24, 64, 104]) {
+        let action = grid::Action::ResizeColumns {
+            tracks: vec![track],
+            width,
+        };
+        let _ = update(app, Message::Grid(action));
+    }
+    for action in [
+        grid::Action::Select(first, 1),
+        grid::Action::ClickClip {
+            track: last,
+            slot: 5,
+            range: true,
+        },
+    ] {
         let _ = update(app, Message::Grid(action));
     }
 }

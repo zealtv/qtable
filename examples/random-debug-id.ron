@@ -4,7 +4,7 @@
 // way; the second clip, a cue with no name, uses truepick, which picks differently every session.
 #![enable(implicit_some)]
 (
-    version: 25,
+    version: 26,
     project: (
         tempo: (120.0),
         time_signature: (

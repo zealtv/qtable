@@ -344,7 +344,7 @@ pub(super) fn group(
                         Id::HitPath,
                         Number::new(field.placeholder.clone()),
                     )
-                    .nudge(Nudge::integer(f64::from(*start), f64::from(*end)))
+                    .nudge(range_nudge(*start, *end))
                     .role(SizeRole::HitNumber)
                     .invalid(fields.errors.contains_key(&key)),
                     &shown,
@@ -397,6 +397,12 @@ pub(super) fn group(
         );
     }
     Some(group)
+}
+
+/// The arrow keys' span over a lone range typed `start..end`: its lower end to its upper, so a
+/// range typed high to low (`48..0`) nudges between the same numbers as `0..48`.
+fn range_nudge(start: u32, end: u32) -> Nudge {
+    Nudge::integer(f64::from(start.min(end)), f64::from(start.max(end)))
 }
 
 #[cfg(test)]

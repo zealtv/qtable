@@ -9,6 +9,8 @@ pub enum Summary {
     Pick { count: u64 },
     /// `shuffle`: each of `count` values once in a random order, then a new order.
     Shuffle { count: u64 },
+    /// `step`: `count` values in the order typed, then from the first again.
+    Step { count: u64 },
     /// `rand` of two whole numbers: an Int from `low` to `high`, both included.
     Whole { low: i32, high: i32 },
     /// `rand` with a Float bound: a Float with `low` ≤ x < `high`.
@@ -20,6 +22,7 @@ impl Expression {
     pub fn summary(&self) -> Summary {
         match (&self.body, self.function) {
             (Body::Set { count, .. }, Function::Shuffle) => Summary::Shuffle { count: *count },
+            (Body::Set { count, .. }, Function::Step) => Summary::Step { count: *count },
             (Body::Set { count, .. }, _) => Summary::Pick { count: *count },
             (Body::WholeRange(low, high), _) => Summary::Whole {
                 low: *low,

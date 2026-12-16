@@ -62,8 +62,7 @@ pub(crate) enum ContentCommand {
 
 /// Whether the menu's clip, editor epoch and project revision still stand.
 pub(crate) fn valid_content(app: &App, target: &ContentTarget) -> bool {
-    app.chrome.detail_open
-        && app.selection.inspector_tab == crate::inspector_panel::Tab::Clip
+    crate::detail_switch::clip_editor_shown(app)
         && active(app, target.key)
         && target.revision == app.project_revision()
 }
@@ -76,8 +75,7 @@ pub(super) fn open(app: &mut App, click: Click) -> Option<ContentTarget> {
         lane,
         under,
     } = click;
-    if !(app.chrome.detail_open
-        && app.selection.inspector_tab == crate::inspector_panel::Tab::Clip
+    if !(crate::detail_switch::clip_editor_shown(app)
         && active(app, key)
         && revision == app.project_revision())
     {

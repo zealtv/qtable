@@ -340,10 +340,9 @@ fn deletion(
 }
 
 pub(super) fn shortcut(app: &mut App, command: Shortcut) {
-    if !app.chrome.detail_open
+    if !crate::detail_switch::clip_editor_shown(app)
         || !app.clip_view.editor.focused
         || app.pending_field.is_some()
-        || app.selection.inspector_tab != crate::inspector_panel::Tab::Clip
     {
         return;
     }

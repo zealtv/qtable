@@ -42,6 +42,7 @@ fn lane_for(project: &Project, target: &ArgumentRef) -> OneLane {
         signature: TimeSignature::default(),
         playhead: None,
         context: Context::default(),
+        others: true,
     }
 }
 
@@ -349,15 +350,7 @@ fn ghosts_are_the_other_lanes_and_take_no_clicks() {
     let project = mixed_project();
     let lane = lane_for(&project, &argument("opacity", "value"));
     // The model holds every envelope; the ghost pass skips the chosen one by target.
-    let others = lane
-        .model
-        .rows
-        .iter()
-        .filter(|r| {
-            matches!(&r.kind, RowKind::Envelope(e)
-                if e.target != lane.chosen.target && !e.points.is_empty())
-        })
-        .count();
+    let others = lane.ghosts().count();
     assert_eq!(others, 4); // Steps, Strobe, Mode and Mixer Volume; Position y is empty.
     // A press on a ghost's point (Steps' 6 at 1920) is a press on empty lane space for this
     // lane: it selects time on Opacity, never moves the ghost.
@@ -372,6 +365,18 @@ fn ghosts_are_the_other_lanes_and_take_no_clicks() {
         vec![lanes::Identity::Envelope(argument("opacity", "value"))]
     );
     assert!(selection.range.is_empty());
+}
+
+#[test]
+fn hiding_other_envelopes_draws_no_ghosts_and_repaints_the_static_layer() {
+    let project = mixed_project();
+    let mut lane = lane_for(&project, &argument("opacity", "value"));
+    let shown: Vec<usize> = lane.ghosts().map(|(index, _)| index).collect();
+    assert_eq!(shown.len(), 4); // Steps, Strobe, Mode and Mixer Volume.
+    let key = lane.static_key();
+    lane.others = false;
+    assert_eq!(lane.ghosts().count(), 0);
+    assert_ne!(lane.static_key(), key, "the cached ghosts are redrawn");
 }
 
 #[test]

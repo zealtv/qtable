@@ -14,6 +14,7 @@ mod event_timeline_math;
 mod follow_controls;
 pub(crate) mod follow_edit;
 pub(crate) mod hit_path;
+pub(crate) mod label_width;
 pub(crate) mod lane_model;
 pub(crate) mod lane_update;
 pub(crate) mod lane_view;
@@ -72,6 +73,9 @@ pub enum Message {
     ChooseControl(TrackId, usize, qtable_engine::model::ArgumentRef),
     /// Toggles *Only show adjusted envelopes* in the Control chooser.
     OnlyAdjusted(TrackId, usize),
+    /// Toggles *Show other envelopes* in the Control chooser: one choice for every clip, saved
+    /// on this computer.
+    OtherEnvelopes,
     /// Typed text for the selected point's Position, Value or Curve.
     PointText(TrackId, usize, ClipField, String),
     /// A level chosen for the selected point's Value (a Toggle press or an Enum option).

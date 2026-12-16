@@ -148,7 +148,7 @@ type Check = fn(&str, &[OscType]);
 
 #[test]
 fn each_example_parses_stores_reads_back_as_typed_and_sends_within_its_range_and_type() {
-    let examples: [(&str, Check); 18] = [
+    let examples: [(&str, Check); 20] = [
         ("/{pick(0..48)}/debug/id 1", |address, args| {
             let id: u32 = part(address, "/out/track/", "/debug/id").parse().unwrap();
             assert!(id <= 48, "{id}");
@@ -211,6 +211,15 @@ fn each_example_parses_stores_reads_back_as_typed_and_sends_within_its_range_and
             assert_eq!(args, [OscType::Int(1)]);
         }),
         ("/cue {trueshuffle(intro, verse, chorus)}", |_, args| {
+            let [value] = args else { panic!("{args:?}") };
+            assert!(["intro", "verse", "chorus"].contains(&string(value)));
+        }),
+        ("/{step(48..0)}/debug/id 1", |address, args| {
+            let id: u32 = part(address, "/out/track/", "/debug/id").parse().unwrap();
+            assert!(id <= 48, "{id}");
+            assert_eq!(args, [OscType::Int(1)]);
+        }),
+        ("/cue {step(intro, verse, intro, chorus)}", |_, args| {
             let [value] = args else { panic!("{args:?}") };
             assert!(["intro", "verse", "chorus"].contains(&string(value)));
         }),
@@ -959,4 +968,156 @@ fn two_lanes_shuffling_one_set_on_one_beat_stay_in_step() {
     assert!(a.len() >= 100);
     assert_eq!(a, b);
     assert_shuffled("m1", &a.into_values().collect::<Vec<_>>(), 8);
+}
+
+/// The last address part (or the first argument) of each send whose address ends with `suffix`.
+fn stepped(sent: &[(Instant, TrackId, String, Vec<OscType>)], suffix: &str) -> Vec<String> {
+    sent.iter()
+        .filter(|(_, _, address, _)| address.ends_with(suffix))
+        .map(|(_, _, address, args)| match args.first() {
+            Some(OscType::Int(value)) => value.to_string(),
+            Some(OscType::String(value)) => value.clone(),
+            _ => address
+                .trim_end_matches(suffix)
+                .rsplit('/')
+                .next()
+                .unwrap()
+                .to_owned(),
+        })
+        .collect()
+}
+
+/// `values` repeated over `n` sends.
+fn cycled(values: &[&str], n: usize) -> Vec<String> {
+    values
+        .iter()
+        .cycle()
+        .take(n)
+        .map(|v| v.to_string())
+        .collect()
+}
+
+#[test]
+fn a_step_sends_its_set_in_the_order_typed_and_wraps_at_the_end() {
+    for (text, suffix, order) in [
+        ("/{step(0..2)}/id", "/id", &["0", "1", "2"][..]),
+        ("/cue {step(a, b, c, d)}", "/cue", &["a", "b", "c", "d"]),
+        // A range typed high to low walks down.
+        ("/{step(3..0)}/id", "/id", &["3", "2", "1", "0"]),
+        ("/x {step(10..8, 0)}", "/x", &["10", "9", "8", "0"]),
+    ] {
+        let sent = stepped(
+            &a_minute_of(beat_loop(&[("m1", text)], &[("m1", 0)])),
+            suffix,
+        );
+        assert!(sent.len() >= 100, "{text}: {}", sent.len());
+        assert_eq!(sent, cycled(order, sent.len()), "{text}");
+    }
+}
+
+#[test]
+fn a_step_may_repeat_values_to_ping_pong_or_stride() {
+    for (text, order) in [
+        (
+            "/{step(0..3, 2..1)}/id",
+            &["0", "1", "2", "3", "2", "1"][..],
+        ),
+        ("/{step(0, 4, 8, 12)}/id", &["0", "4", "8", "12"]),
+        ("/{step(0, 0, 7, 0)}/id", &["0", "0", "7", "0"]),
+    ] {
+        let sent = stepped(
+            &a_minute_of(beat_loop(&[("m1", text)], &[("m1", 0)])),
+            "/id",
+        );
+        assert!(sent.len() >= 100, "{text}: {}", sent.len());
+        assert_eq!(sent, cycled(order, sent.len()), "{text}");
+    }
+}
+
+#[test]
+fn a_step_s_count_runs_on_through_the_loop_s_wrap() {
+    // Three values on a two-hit loop: the walk drifts against the loop, as a shuffle's count does.
+    let project = beat_loop(&[("m1", "/{step(0..2)}/id")], &[("m1", 0), ("m1", 2)]);
+    let sent = stepped(&a_minute_of(project), "/id");
+    assert!(sent.len() >= 200, "{}", sent.len());
+    assert_eq!(sent, cycled(&["0", "1", "2"], sent.len()));
+}
+
+#[test]
+fn two_hits_of_a_step_on_one_beat_take_the_next_two_values() {
+    let project = beat_loop(
+        &[("m1", "/{step(0..4)}/id")],
+        &[("m1", 0), ("m1", 0), ("m1", 2)],
+    );
+    let sent = stepped(&a_minute_of(project), "/id");
+    assert!(sent.len() >= 300, "{}", sent.len());
+    assert_eq!(sent, cycled(&["0", "1", "2", "3", "4"], sent.len()));
+}
+
+#[test]
+fn a_relaunch_starts_a_step_again_from_its_first_value() {
+    let project = beat_loop(&[("m1", "/{step(0..7)}/id")], &[("m1", 0)]);
+    let start = Instant::now();
+    let mut clock = InternalClock::default();
+    clock.play(start);
+    let mut planner = Planner::new(project, Duration::from_secs(10)).unwrap();
+    planner.launch_at(TRACK, 0, BeatTime::ZERO).unwrap();
+    // The same clip launched again on beat 5 cuts the first voice off there.
+    planner
+        .launch_at(TRACK, 0, BeatTime::from_beats(5).unwrap())
+        .unwrap();
+    let sent = stepped(&sends(&planner.plan(&clock, start)), "/id");
+    assert!(sent.len() >= 12, "{}", sent.len());
+    let mut expected = cycled(&["0", "1", "2", "3", "4"], 5);
+    expected.extend(cycled(
+        &["0", "1", "2", "3", "4", "5", "6", "7"],
+        sent.len() - 5,
+    ));
+    assert_eq!(sent, expected);
+}
+
+#[test]
+fn same_spelled_steps_on_lanes_with_different_rhythms_count_apart() {
+    // A step counts its own lane's hits, as a shuffle does (decided 2026-12-16), so on the
+    // sixteenth both lanes hit (2), m1 has reached its third value and m2 its second.
+    let project = beat_loop(
+        &[("m1", "/{step(0..3)}/a"), ("m2", "/{step(0..3)}/b")],
+        &[
+            ("m1", 0),
+            ("m1", 1),
+            ("m1", 2),
+            ("m1", 3),
+            ("m2", 0),
+            ("m2", 2),
+        ],
+    );
+    let sent = a_minute_of(project);
+    let (a, b) = (stepped(&sent, "/a"), stepped(&sent, "/b"));
+    assert!(a.len() >= 400 && b.len() >= 200, "{} {}", a.len(), b.len());
+    assert_eq!(a, cycled(&["0", "1", "2", "3"], a.len()));
+    assert_eq!(b, cycled(&["0", "1", "2", "3"], b.len()));
+    assert_eq!((&a[2], &b[1]), (&"2".to_owned(), &"1".to_owned()));
+}
+
+#[test]
+fn a_step_replays_from_load_and_through_a_rebuilt_look_ahead() {
+    // Two step spellings in one message read the same lane count: the address walks six
+    // values, the argument two.
+    let base = beat_loop(
+        &[("m2", "/other"), ("m1", "/{step(0..5)}/id {step(0, 1)}")],
+        &[("m2", 1), ("m1", 0), ("m1", 2)],
+    );
+    let sent = values(&played(base.clone()), "/id");
+    assert!(sent.len() >= 16, "{}", sent.len());
+    let expected: Vec<String> = (0..sent.len())
+        .map(|k| format!("/out/track/{}/id [Int({})]", k % 6, k % 2))
+        .collect();
+    assert_eq!(sent, expected);
+
+    let loaded = through_the_file(&base);
+    assert_eq!(loaded, base);
+    assert_eq!(values(&played(loaded), "/id"), sent);
+    let (start, clock, planner) = rig(base);
+    assert_eq!(values(&sends(&planner.plan(&clock, start)), "/id"), sent);
+    assert_eq!(values(&sends(&planner.plan(&clock, start)), "/id"), sent);
 }

@@ -23,8 +23,7 @@ pub(crate) enum Draw {
 }
 
 fn current(app: &App, key: ClipKey, revision: u64) -> bool {
-    app.chrome.detail_open
-        && app.selection.inspector_tab == crate::inspector_panel::Tab::Clip
+    crate::detail_switch::clip_editor_shown(app)
         && active(app, key)
         && revision == app.project_revision()
 }
@@ -258,5 +257,5 @@ pub(crate) fn capture(app: &mut App, scenario: &str) {
     if let Some(draw) = draw {
         commit(app, draw);
     }
-    app.focus = crate::focus::Focus::Detail;
+    crate::detail_switch::focus(app, crate::detail_switch::View::Clip);
 }

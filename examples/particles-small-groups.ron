@@ -15,7 +15,7 @@
 // or Clear ends them.
 #![enable(implicit_some)]
 (
-    version: 25,
+    version: 26,
     project: (
         tempo: (120.0),
         time_signature: (

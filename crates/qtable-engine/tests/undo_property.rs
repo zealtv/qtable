@@ -7,7 +7,8 @@
 use qtable_engine::{
     edit::{
         CaptureDestination, Carried, DefinitionEdit, EnvelopeEdit, ImportOutput, ImportReceiver,
-        ImportTarget, LaneEdit, MappingEdit, NewTarget, PlacedDefinition, ProjectEdit, TargetEdit,
+        ImportTarget, LaneEdit, MappingEdit, NewTarget, PastedClip, PlacedDefinition, ProjectEdit,
+        TargetEdit,
     },
     engine::{Command, Engine, EngineError},
     model::*,
@@ -87,6 +88,8 @@ kinds!(
     Ungroup,
     UngroupTracks,
     SetGroupFolded,
+    SetTrackWidths,
+    SetLaneLabelWidth,
     AddScene,
     AddSceneBelow,
     RemoveScene,
@@ -101,8 +104,11 @@ kinds!(
     CreateMessageClip,
     CaptureToClip,
     DeleteClip,
+    DeleteClips,
     DuplicateClip,
+    DuplicateClips,
     PasteClip,
+    PasteClips,
     MoveClip,
     MoveClips,
     RecolourClip,
@@ -168,6 +174,8 @@ fn kind_of(edit: &ProjectEdit) -> Kind {
         ProjectEdit::Ungroup { .. } => Kind::Ungroup,
         ProjectEdit::UngroupTracks { .. } => Kind::UngroupTracks,
         ProjectEdit::SetGroupFolded { .. } => Kind::SetGroupFolded,
+        ProjectEdit::SetTrackWidths { .. } => Kind::SetTrackWidths,
+        ProjectEdit::SetLaneLabelWidth { .. } => Kind::SetLaneLabelWidth,
         ProjectEdit::AddScene { .. } => Kind::AddScene,
         ProjectEdit::AddSceneBelow { .. } => Kind::AddSceneBelow,
         ProjectEdit::RemoveScene { .. } => Kind::RemoveScene,
@@ -182,8 +190,11 @@ fn kind_of(edit: &ProjectEdit) -> Kind {
         ProjectEdit::CreateMessageClip { .. } => Kind::CreateMessageClip,
         ProjectEdit::CaptureToClip { .. } => Kind::CaptureToClip,
         ProjectEdit::DeleteClip { .. } => Kind::DeleteClip,
+        ProjectEdit::DeleteClips { .. } => Kind::DeleteClips,
         ProjectEdit::DuplicateClip { .. } => Kind::DuplicateClip,
+        ProjectEdit::DuplicateClips { .. } => Kind::DuplicateClips,
         ProjectEdit::PasteClip { .. } => Kind::PasteClip,
+        ProjectEdit::PasteClips { .. } => Kind::PasteClips,
         ProjectEdit::MoveClip { .. } => Kind::MoveClip,
         ProjectEdit::MoveClips { .. } => Kind::MoveClips,
         ProjectEdit::RecolourClip { .. } => Kind::RecolourClip,
@@ -209,7 +220,13 @@ fn kind_of(edit: &ProjectEdit) -> Kind {
 }
 
 fn is_view_state(kind: Kind) -> bool {
-    matches!(kind, Kind::SetGroupFolded | Kind::SetDeviceExpanded)
+    matches!(
+        kind,
+        Kind::SetGroupFolded
+            | Kind::SetDeviceExpanded
+            | Kind::SetTrackWidths
+            | Kind::SetLaneLabelWidth
+    )
 }
 
 /// Mapping edits make no step and no undo or redo restores mappings (2026-11-12).
@@ -796,6 +813,13 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
             group: *rng.pick(&v.groups())?,
             folded: rng.flip(),
         },
+        Kind::SetTrackWidths => ProjectEdit::SetTrackWidths {
+            tracks: vec![*rng.pick(&v.clip_tracks())?],
+            width: rng.flip().then(|| [24, 64, 208, 292][rng.below(4)]),
+        },
+        Kind::SetLaneLabelWidth => ProjectEdit::SetLaneLabelWidth {
+            width: rng.flip().then(|| [64, 200, 420][rng.below(3)]),
+        },
         Kind::AddScene => ProjectEdit::AddScene {
             at: rng.below(scenes.len() + 1),
             name: rng.word(),
@@ -888,9 +912,38 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
             let (track, slot) = *rng.pick(&clips)?;
             ProjectEdit::DeleteClip { track, slot }
         }
+        Kind::DeleteClips => {
+            // One to three clips, in any tracks.
+            let mut picked = Vec::new();
+            for _ in 0..=rng.below(3) {
+                let at = *rng.pick(&clips)?;
+                if !picked.contains(&at) {
+                    picked.push(at);
+                }
+            }
+            ProjectEdit::DeleteClips {
+                clips: picked,
+                cut: rng.flip(),
+            }
+        }
         Kind::DuplicateClip => {
             let (track, slot) = *rng.pick(&clips)?;
             ProjectEdit::DuplicateClip { track, slot }
+        }
+        Kind::DuplicateClips => {
+            // One to three clips from anywhere, a few scenes down: some copies run past the last
+            // scene and add scenes, some land on clips and replace them.
+            let mut picked = Vec::new();
+            for _ in 0..=rng.below(3) {
+                let at = *rng.pick(&clips)?;
+                if !picked.contains(&at) {
+                    picked.push(at);
+                }
+            }
+            ProjectEdit::DuplicateClips {
+                clips: picked,
+                rows: 1 + rng.below(3),
+            }
         }
         Kind::PasteClip => {
             let (from, at) = (*rng.pick(&clips)?, *rng.pick(&v.slots())?);
@@ -901,6 +954,29 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                 carried: Carried::from_clip(&p.definitions, p.track(from.0)?, &clip),
                 clip: Box::new(clip),
             }
+        }
+        Kind::PasteClips => {
+            // One to three clips from anywhere, each into a different slot of any clip track, one
+            // of them up to two scenes past the last so the paste adds scenes.
+            let mut pasted: Vec<PastedClip> = Vec::new();
+            for _ in 0..=rng.below(3) {
+                let from = *rng.pick(&clips)?;
+                let (track, mut slot) = *rng.pick(&v.slots())?;
+                if rng.below(4) == 0 {
+                    slot = p.scenes.len() + rng.below(2);
+                }
+                if pasted.iter().any(|c| (c.track, c.slot) == (track, slot)) {
+                    continue;
+                }
+                let clip = p.clip(from.0, from.1)?.clone();
+                pasted.push(PastedClip {
+                    track,
+                    slot,
+                    carried: Carried::from_clip(&p.definitions, p.track(from.0)?, &clip),
+                    clip,
+                });
+            }
+            ProjectEdit::PasteClips { clips: pasted }
         }
         Kind::MoveClip => ProjectEdit::MoveClip {
             from: *rng.pick(&clips)?,
@@ -1194,6 +1270,7 @@ fn carried(current: &Project, snapshot: &Project) -> Project {
     if returned {
         result.mappings.sort_by_key(|m| m.id.0);
     }
+    result.lane_label_width = current.lane_label_width;
     let strips = result
         .tracks
         .iter_mut()
@@ -1204,6 +1281,9 @@ fn carried(current: &Project, snapshot: &Project) -> Project {
             && let Some(now) = current.track(strip.id).filter(|t| t.is_group())
         {
             strip.fold_state = now.fold_state;
+        }
+        if let Some(now) = current.track(strip.id) {
+            strip.width = now.width;
         }
         for device in &mut strip.devices {
             if let Some((_, now)) = current.device(device.id) {
@@ -1339,7 +1419,7 @@ fn walk(seed: u64, steps: usize, with_view_state: bool) -> (HashSet<Kind>, HashS
     }
     let steps_made = states.len();
     println!("seed {seed}: {steps_made} steps, {} kinds", applied.len());
-    // Each undo and redo must land exactly on the snapshot with the current fold and expand
+    // Each undo and redo must land exactly on the snapshot with the current fold, widths and expand
     // carried over, and on its recorded identity unless the carry changed the snapshot.
     let check = |engine: &Engine, current: &Project, snapshot: &(Project, u64), what: &str| {
         let expected = carried(current, &snapshot.0);

@@ -221,6 +221,8 @@ fn master_program_maps_canvas_clicks_to_scene_ids_and_rejects_blank_space() {
     let event = canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
     {
         let master = Master {
+            width: crate::grid::MASTER_W,
+            pointer: Default::default(),
             header_h: crate::grid::HEADER_H,
             shown: Default::default(),
             status_row: false,
@@ -265,8 +267,10 @@ fn master_program_maps_canvas_clicks_to_scene_ids_and_rejects_blank_space() {
             ))
         );
         assert_eq!(click(MASTER_W + 1.0, top + 4.0), None);
+        // The title's left edge grabs for a resize, which asks for nothing until a move.
+        assert_eq!(click(4.0, top - 1.0), None);
         assert_eq!(
-            click(4.0, top - 1.0),
+            click(10.0, top - 1.0),
             Some(Action::SelectColumn(
                 crate::selection::ColumnOwner::Track(main_track.id),
                 None
@@ -428,24 +432,27 @@ fn wide_grid_maps_tracks_and_selects_scenes_between_and_after_them() {
 fn master_column_hits_scenes_and_rejects_space_below_them() {
     let row = |slot: usize| HEADER_H + slot as f32 * (CELL_H + GAP) + 4.0;
     assert_eq!(
-        master_hit_test(Point::new(4.0, row(0)), 2, HEADER_H),
+        master_hit_test(Point::new(4.0, row(0)), 2, HEADER_H, MASTER_W),
         Some(Hit::SceneLaunch(0))
     );
     assert_eq!(
-        master_hit_test(Point::new(40.0, row(1)), 2, HEADER_H),
+        master_hit_test(Point::new(40.0, row(1)), 2, HEADER_H, MASTER_W),
         Some(Hit::SceneSelect(1))
     );
     let stop_all = HEADER_H + 2.0 * (CELL_H + GAP) + 2.0;
     assert_eq!(
-        master_hit_test(Point::new(4.0, stop_all), 2, HEADER_H),
+        master_hit_test(Point::new(4.0, stop_all), 2, HEADER_H, MASTER_W),
         None
     );
     // Outside the master's own width, or above its first row, is nothing.
     assert_eq!(
-        master_hit_test(Point::new(MASTER_W + 1.0, row(0)), 2, HEADER_H),
+        master_hit_test(Point::new(MASTER_W + 1.0, row(0)), 2, HEADER_H, MASTER_W),
         None
     );
-    assert_eq!(master_hit_test(Point::new(4.0, 2.0), 2, HEADER_H), None);
+    assert_eq!(
+        master_hit_test(Point::new(4.0, 2.0), 2, HEADER_H, MASTER_W),
+        None
+    );
 }
 
 #[test]

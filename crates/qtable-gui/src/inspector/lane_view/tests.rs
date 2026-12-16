@@ -123,6 +123,7 @@ fn the_control_chooser_leads_with_only_adjusted_then_arguments_with_red_dots_and
         labels,
         [
             ("Only show adjusted envelopes", false),
+            ("Show other envelopes", false),
             ("Device On", false),
             ("Opacity", true),
             ("Steps", true),
@@ -198,6 +199,100 @@ fn only_show_adjusted_envelopes_keeps_the_list_open_and_drops_entries_without_a_
     assert!(labels.contains(&"Position y".to_owned()));
     send(&mut app, Inspect::OnlyAdjusted(TrackId(1), 0));
     assert!(!choice(&app).only_adjusted);
+}
+
+/// A settings file of its own for one test, removed on drop.
+struct SettingsFile(std::path::PathBuf);
+impl SettingsFile {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "qtable-lane-view-{name}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir.join("config.ron"))
+    }
+}
+impl Drop for SettingsFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(self.0.parent().unwrap());
+    }
+}
+
+/// The Control chooser's *Show other envelopes* row: whether it is ticked, and its press.
+fn others_row(app: &App) -> (bool, Inspect) {
+    let Some(Overlay::Chooser(open)) = app.overlay else {
+        panic!("a chooser is open");
+    };
+    let row = super::chooser::rows(app, open)
+        .into_iter()
+        .find(|row| row.label == "Show other envelopes")
+        .expect("the Control chooser has the row");
+    (row.checked, row.press.expect("the row takes a press"))
+}
+
+#[test]
+fn show_other_envelopes_is_on_by_default_and_its_row_toggles_it_for_every_clip_and_saves_it() {
+    let file = SettingsFile::new("others");
+    let mut app = app_with(mixed_project());
+    app.remote.use_settings_file(file.0.clone()).unwrap();
+    let (revision, project) = (app.project_revision(), app.project().clone());
+    send(&mut app, Inspect::ChooseDevice(TrackId(1), 0, bop()));
+    send(
+        &mut app,
+        Inspect::OpenChooser(TrackId(1), 0, chooser::Which::Control),
+    );
+    // Second in the list, under *Only show adjusted envelopes*, ticked while on: the default.
+    let labels: Vec<String> = chooser_rows(&app).into_iter().map(|r| r.0).collect();
+    assert_eq!(
+        labels[..2],
+        ["Only show adjusted envelopes", "Show other envelopes"]
+    );
+    assert!(app.remote.show_other_envelopes());
+    let (ticked, press) = others_row(&app);
+    assert!(ticked);
+    // The row's own press turns it off; the list stays open, unticked.
+    send(&mut app, press);
+    assert!(matches!(app.overlay, Some(Overlay::Chooser(_))));
+    assert!(!app.remote.show_other_envelopes());
+    let (ticked, press) = others_row(&app);
+    assert!(!ticked);
+    // It is not the clip's choice: the clip's own options are untouched, and the project is clean.
+    assert!(!choice(&app).only_adjusted);
+    assert!(!app.is_dirty());
+    assert_eq!(app.project_revision(), revision);
+    assert_eq!(app.project(), &project);
+    assert_eq!(app.status.errors_reported(), 0);
+    // Saved on this computer: a fresh app reading the same file starts with it off.
+    let mut second = app_with(mixed_project());
+    assert!(second.remote.show_other_envelopes());
+    second.remote.use_settings_file(file.0.clone()).unwrap();
+    assert!(!second.remote.show_other_envelopes());
+    // And on again.
+    send(&mut app, press);
+    assert!(app.remote.show_other_envelopes());
+    assert!(others_row(&app).0);
+    let mut third = app_with(mixed_project());
+    third.remote.use_settings_file(file.0.clone()).unwrap();
+    assert!(third.remote.show_other_envelopes());
+}
+
+#[test]
+fn show_other_envelopes_that_cannot_be_saved_holds_for_the_session_and_says_so() {
+    let mut app = app_with(mixed_project());
+    // No settings file was loaded, as when the file is unreadable.
+    send(&mut app, Inspect::ChooseDevice(TrackId(1), 0, bop()));
+    send(
+        &mut app,
+        Inspect::OpenChooser(TrackId(1), 0, chooser::Which::Control),
+    );
+    let (_, press) = others_row(&app);
+    send(&mut app, press);
+    assert!(!app.remote.show_other_envelopes());
+    assert_eq!(app.status.errors_reported(), 1, "the status bar reports it");
+    assert!(!app.is_dirty());
 }
 
 #[test]
@@ -747,6 +842,41 @@ fn overview_and_events_share_the_hit_selection_and_keep_every_key() {
     tab(&mut app, EditorTab::Overview);
     assert_eq!(choice(&app), Choice::default());
     assert_eq!(app.clip_view.editor.selected_for(start), Some(1));
+}
+
+/// An envelope's header selected on Overview doesn't follow to Events: its lane isn't there, so
+/// the Message row stays the empty field and takes typing, not a read-out for a hidden lane.
+#[test]
+fn an_envelope_header_selected_on_overview_leaves_the_message_row_empty_on_events() {
+    use crate::inspector::event_editor::lanes::Identity;
+    let mut app = app_with(mixed_project());
+    let start = key(&app);
+    app.clip_view
+        .editor
+        .select_lane(start, Identity::Envelope(volume()));
+    let row = |app: &App| {
+        let clip = app.project().clip(TrackId(1), 0).unwrap();
+        crate::inspector::message_line::of_tab(
+            app.project(),
+            &app.clip_view.editor,
+            key(app),
+            clip,
+            &choice(app),
+        )
+        .unwrap()
+    };
+    let on_overview = row(&app);
+    assert!(
+        !on_overview.editable,
+        "on Overview the header reads out its lane"
+    );
+    assert!(on_overview.piece.is_some());
+    tab(&mut app, EditorTab::Events);
+    let on_events = row(&app);
+    assert!(on_events.editable, "the Message field, not a read-out");
+    assert_eq!(on_events.piece, None, "no hidden envelope's address");
+    let clip = app.project().clip(TrackId(1), 0).unwrap();
+    assert_eq!(app.clip_view.editor.message_for(key(&app), clip), None);
 }
 
 #[test]

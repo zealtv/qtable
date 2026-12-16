@@ -1,7 +1,6 @@
 //! Hover regions reuse the canvas's click geometry, group tracks included.
 use super::{
-    Action, CELL_H, GAP, Grid, Hit, MASTER_W, Master, column_at, hit_test_layout, master_hit_test,
-    status_row,
+    Action, CELL_H, GAP, Grid, Hit, Master, column_at, hit_test_layout, master_hit_test, status_row,
 };
 use crate::control::help::Identity;
 use crate::control_focus::region as focus_region;
@@ -177,19 +176,25 @@ impl<'a> Master<'a> {
     /// Stop All, the Follow Actions button and each scene's launch square.
     fn declared_regions(&self) -> Vec<(Rectangle, ControlRef)> {
         let mut squares: Vec<Rectangle> = if self.status_row {
-            vec![status_row::area(0.0, CELL_H), status_row::follow_area()]
+            vec![
+                status_row::area(0.0, CELL_H),
+                status_row::follow_area(self.width),
+            ]
         } else {
             (0..self.scenes.len())
                 .map(|row| {
                     let y = self.header_h + row as f32 * (CELL_H + GAP);
-                    Rectangle::new(Point::new(0.0, y), Size::new(CELL_H.min(MASTER_W), CELL_H))
+                    Rectangle::new(
+                        Point::new(0.0, y),
+                        Size::new(CELL_H.min(self.width), CELL_H),
+                    )
                 })
                 .collect()
         };
         if !self.status_row {
             squares.push(Rectangle::new(
                 Point::new(0.0, self.header_h - super::HEADER_H),
-                Size::new(MASTER_W, super::TRACK_H),
+                Size::new(self.width, super::TRACK_H),
             ));
         }
         squares
@@ -207,7 +212,7 @@ impl<'a> Master<'a> {
             drives: Some(ControlRef::Transport(control)),
         };
         if self.status_row {
-            return status_row::master_hit(point).map(|hit| match hit {
+            return status_row::master_hit(point, self.width).map(|hit| match hit {
                 Hit::FollowToggle => song(Id::FollowActionsToggle, TransportControl::FollowActions),
                 _ => song(Id::StopAll, TransportControl::StopAll),
             });
@@ -218,7 +223,7 @@ impl<'a> Master<'a> {
                 drives: Some(ControlRef::TrackSelect(self.main.id)),
             });
         }
-        match master_hit_test(point, self.scenes.len(), self.header_h)? {
+        match master_hit_test(point, self.scenes.len(), self.header_h, self.width)? {
             Hit::SceneLaunch(i) => Some(Identity {
                 help: Id::SceneLaunch,
                 drives: self.scenes.get(i).map(|scene| ControlRef::Scene(scene.id)),

@@ -208,7 +208,11 @@ fn every_strip_kind_has_a_track_delay_field_on_its_row_level_with_the_others() {
     let cells = crate::strip_rows::cells(&app);
     let mut fields = vec![];
     for (id, key) in kinds {
-        let mut cell = cells(crate::grid::Row::TrackDelay, id);
+        let mut cell = cells(
+            crate::grid::Row::TrackDelay,
+            id,
+            crate::grid::narrow::Fit::ALL,
+        );
         let found = test_registry::rectangles_in::<_, DraftKey>(&mut cell, Size::new(104.0, 40.0));
         let field = found
             .iter()
@@ -248,7 +252,11 @@ fn the_row_edits_an_output_latency_and_main_delay_through_the_strip_field_keys()
         // The row shows the draft while it is typed.
         let found = {
             let cells = crate::strip_rows::cells(&app);
-            let mut cell = cells(crate::grid::Row::TrackDelay, id);
+            let mut cell = cells(
+                crate::grid::Row::TrackDelay,
+                id,
+                crate::grid::narrow::Fit::ALL,
+            );
             crate::control_focus::test_registry::controls::<_, crate::drafts::DraftKey>(&mut cell)
         };
         assert_eq!(found.len(), 1);

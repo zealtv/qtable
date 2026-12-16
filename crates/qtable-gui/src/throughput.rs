@@ -3,6 +3,7 @@ use crate::app::App;
 use crate::control::{LoadMeter, Readout};
 use crate::control_focus::{ControlOwner, View};
 use crate::drafts::{Control, ControlId};
+use crate::grid::narrow::{Fit, Part};
 use crate::info::{Help, Id};
 use crate::messages::Message;
 use crate::style::detail;
@@ -13,8 +14,9 @@ use qtable_engine::scheduler::Throughput;
 
 pub(crate) const STRIP_HEIGHT: f32 = 22.0;
 
-pub(crate) fn strip(app: &App, id: TrackId) -> Element<'_, Message> {
-    container(load(app, id))
+/// The strip's Throughput row; a column too narrow for the messages/s figure keeps the bars.
+pub(crate) fn strip(app: &App, id: TrackId, fit: Fit) -> Element<'_, Message> {
+    container(load(app, id, fit.shows(Part::ThroughputRate)))
         .padding(detail::STRIP_INSET)
         .width(Length::Fill)
         .into()
@@ -66,7 +68,7 @@ fn fraction(app: &App, id: TrackId, messages: u64) -> f64 {
     }
 }
 
-pub(crate) fn load(app: &App, id: TrackId) -> Element<'_, Message> {
+fn load(app: &App, id: TrackId, rate_shown: bool) -> Element<'_, Message> {
     if !app
         .project()
         .track_capabilities(id)
@@ -86,19 +88,19 @@ pub(crate) fn load(app: &App, id: TrackId) -> Element<'_, Message> {
     } else {
         format!("{:.1}k/s", value.messages as f64 / 1000.0)
     };
-    row![
-        app.controls().canvas(
-            Control::new(
-                ControlId::action(View::Mixer, "output-load", ControlOwner::Track(id)),
-                Id::OutputLoad,
-                LoadMeter {
-                    fraction: fraction(app, id, value.messages),
-                    deferring: value.deferring
-                },
-            )
-            .enabled(enabled),
-            None
-        ),
+    let bars = app.controls().canvas(
+        Control::new(
+            ControlId::action(View::Mixer, "output-load", ControlOwner::Track(id)),
+            Id::OutputLoad,
+            LoadMeter {
+                fraction: fraction(app, id, value.messages),
+                deferring: value.deferring,
+            },
+        )
+        .enabled(enabled),
+        None,
+    );
+    let rate = rate_shown.then(|| {
         text(rate)
             .size(detail::COMPACT_TEXT_SIZE)
             .color(if !enabled {
@@ -110,12 +112,14 @@ pub(crate) fn load(app: &App, id: TrackId) -> Element<'_, Message> {
             })
             .width(Length::Fill)
             .align_x(iced::alignment::Horizontal::Right)
-            .wrapping(iced::widget::text::Wrapping::None),
-    ]
-    .spacing(2)
-    .height(14)
-    .align_y(iced::alignment::Vertical::Center)
-    .info(Id::OutputLoad, Message::Info)
+            .wrapping(iced::widget::text::Wrapping::None)
+    });
+    row![bars]
+        .push(rate)
+        .spacing(2)
+        .height(14)
+        .align_y(iced::alignment::Vertical::Center)
+        .info(Id::OutputLoad, Message::Info)
 }
 
 pub(crate) fn view(app: &App, id: TrackId) -> Element<'_, Message> {
@@ -349,7 +353,7 @@ mod tests {
             crate::control_focus::test_registry::controls::<_, crate::drafts::DraftKey>(&mut panel)
                 .is_empty()
         );
-        let mut meter = load(&app, output);
+        let mut meter = load(&app, output, true);
         assert!(
             crate::control_focus::test_registry::controls::<_, crate::drafts::DraftKey>(&mut meter)
                 .is_empty()

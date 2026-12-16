@@ -4,6 +4,7 @@ use crate::control::time_axis::TimeAxis;
 use iced::Point;
 use qtable_engine::model::{BeatTime, Event};
 
+/// The lane-name column's default width; the set may store another (`label_width`).
 pub(super) const LABEL_WIDTH: f32 = 148.0;
 /// The insert strip occupies the space immediately below the loop brace.
 pub(super) use crate::style::detail::INSERT_STRIP_TOP;
@@ -60,33 +61,33 @@ impl std::fmt::Display for Grid {
     }
 }
 
-/// Where the Events and Overview canvas puts time: its time axis, from `LABEL_WIDTH` to the
-/// right gutter.
+/// Where the Events and Overview canvas puts time: its time axis, from the lane-name column's
+/// edge to the right gutter. The timeline keeps its right edge whatever the column's width.
 pub(super) struct Geometry {
     pub(super) axis: TimeAxis,
+    /// The lane-name column's width: where the names end and the time area starts.
+    pub(super) label: f32,
 }
 impl Geometry {
-    /// The whole of `length` across a canvas `width` px wide.
+    /// The whole of `length` across a canvas `width` px wide, with the default column.
     #[cfg(test)]
     pub(super) fn fitted(length: BeatTime, width: f32) -> Self {
         Self {
             axis: TimeAxis::fitted(LABEL_WIDTH, (width - LABEL_WIDTH - 10.0).max(1.0), length),
+            label: LABEL_WIDTH,
         }
     }
     /// `length` across a canvas `width` px wide as the clip's zoom window shows it (`None` is
-    /// the whole of it).
+    /// the whole of it), right of a lane-name column `label` px wide.
     pub(super) fn new(
         length: BeatTime,
         width: f32,
         window: Option<crate::control::time_axis::Window>,
+        label: f32,
     ) -> Self {
         Self {
-            axis: TimeAxis::zoomed(
-                LABEL_WIDTH,
-                (width - LABEL_WIDTH - 10.0).max(1.0),
-                length,
-                window,
-            ),
+            axis: TimeAxis::zoomed(label, (width - label - 10.0).max(1.0), length, window),
+            label,
         }
     }
     /// The content's extent: what snapping and drags clamp to.
@@ -101,13 +102,13 @@ impl Geometry {
     }
     /// The row whose header (the address column) is under `point`.
     pub(super) fn header_at(&self, point: Point, model: &LaneModel) -> Option<usize> {
-        if point.x < 0.0 || point.x >= LABEL_WIDTH || point.y < RULER_HEIGHT {
+        if point.x < 0.0 || point.x >= self.label || point.y < RULER_HEIGHT {
             return None;
         }
         model.row_at(point.y - RULER_HEIGHT)
     }
     pub(super) fn lane_at(&self, point: Point, model: &LaneModel) -> Option<usize> {
-        if point.x < LABEL_WIDTH || point.x > LABEL_WIDTH + self.span() || point.y < RULER_HEIGHT {
+        if point.x < self.label || point.x > self.label + self.span() || point.y < RULER_HEIGHT {
             return None;
         }
         model.row_at(point.y - RULER_HEIGHT)
@@ -136,8 +137,8 @@ impl Geometry {
         } else {
             MARKER_HALF
         };
-        if point.x < LABEL_WIDTH - reach
-            || point.x > LABEL_WIDTH + self.span() + reach
+        if point.x < self.label - reach
+            || point.x > self.label + self.span() + reach
             || point.y < RULER_HEIGHT
         {
             return None;

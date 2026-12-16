@@ -1,8 +1,6 @@
 //! Fixed status canvases share their local geometry with drawing and hit testing.
 use super::draw::{DISABLED, INK, LIT, colour, rect, stop_button};
-use super::{
-    CELL_H, CellStatus, Column, FOOTER_H, GAP, Grid, Hit, Layout, MASTER_W, Master, x_positions,
-};
+use super::{CELL_H, CellStatus, Column, FOOTER_H, GAP, Grid, Hit, Layout, Master, x_positions};
 use crate::control::{self, ControlKind, FollowToggle, LIVE_DARK};
 use crate::selection::SelectionView;
 use iced::widget::canvas::{Frame, Geometry, Program};
@@ -47,16 +45,18 @@ pub(super) fn track_hit(point: Point, cols: &[Column]) -> Option<Hit> {
 }
 
 /// Live 12 puts the global Follow Actions button at the right end of Main's status row
-/// (screenshot, 2026-10-11).
-pub(super) fn follow_area() -> Rectangle {
-    area(MASTER_W - GAP - CELL_H, CELL_H)
+/// (screenshot, 2026-10-11), here in a Main column `width` wide.
+pub(super) fn follow_area(width: f32) -> Rectangle {
+    area(width - GAP - CELL_H, CELL_H)
 }
 
-pub(super) fn master_hit(point: Point) -> Option<Hit> {
+pub(super) fn master_hit(point: Point, width: f32) -> Option<Hit> {
     if area(0.0, CELL_H).contains(point) {
         Some(Hit::StopAll)
     } else {
-        follow_area().contains(point).then_some(Hit::FollowToggle)
+        follow_area(width)
+            .contains(point)
+            .then_some(Hit::FollowToggle)
     }
 }
 
@@ -69,8 +69,8 @@ pub(super) fn master(frame: &mut Frame, master: &Master<'_>) {
         clip: master.clip,
         scene: master.selected_scene,
     };
-    let fill = cell_background(&selection, &Column::main(master.main.id));
-    background(frame, 0.0, MASTER_W - GAP, fill);
+    let fill = cell_background(&selection, &master.column());
+    background(frame, 0.0, master.width - GAP, fill);
     stop_button(frame, area(0.0, CELL_H), fill, DISABLED);
     let state = control::State {
         lit: if master.follow_enabled {
@@ -81,7 +81,7 @@ pub(super) fn master(frame: &mut Frame, master: &Master<'_>) {
         ..control::State::default()
     };
     let look = FollowToggle.look(&LIVE_DARK, state, control::Interaction::Idle);
-    FollowToggle.paint(frame, follow_area(), &look);
+    FollowToggle.paint(frame, follow_area(master.width), &look);
 }
 
 pub(super) fn tracks(grid: &Grid<'_>, frame: &mut Frame) {
@@ -103,8 +103,11 @@ pub(super) fn tracks(grid: &Grid<'_>, frame: &mut Frame) {
             (idle, DISABLED)
         };
         stop_button(frame, area(x, CELL_H), bg, fg);
-        if let Some((progress, clip_colour)) = playing {
-            let bar = col.width - CELL_H - 4.0;
+        // A column too narrow for the line keeps the stop button alone.
+        if let Some((progress, clip_colour)) = playing
+            .filter(|_| super::narrow::Fit::at(col.width).shows(super::narrow::Part::Progress))
+        {
+            let bar = (col.width - CELL_H - 4.0).max(0.0);
             rect(
                 frame,
                 Rectangle::new(

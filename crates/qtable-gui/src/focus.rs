@@ -26,6 +26,9 @@ pub(crate) enum GridKey {
     Move(Direction),
     /// Command-arrow: move the selected track (left/right) or scene (up/down).
     Reorder(Direction),
+    /// Shift-arrow: move the selection's moving corner one step and re-form the selection from
+    /// its anchor: clip slots as a rectangle, track titles left and right, scenes up and down.
+    Extend(Direction),
     /// Return: launch the selected clip or scene.
     Launch,
 }
@@ -58,7 +61,7 @@ fn grid_key_for_platform(
     ignored: bool,
     macos: bool,
 ) -> Option<GridKey> {
-    if !ignored || modifiers.alt() || (macos && modifiers.control()) || modifiers.shift() {
+    if !ignored || modifiers.alt() || (macos && modifiers.control()) {
         return None;
     }
     // iced's Command is Logo on macOS and Ctrl elsewhere; Ctrl must not be rejected there.
@@ -74,10 +77,13 @@ fn grid_key_for_platform(
         Key::Named(Named::ArrowDown) => Some(Direction::Down),
         _ => None,
     };
-    match (direction, command) {
-        (Some(direction), false) => Some(GridKey::Move(direction)),
-        (Some(direction), true) => Some(GridKey::Reorder(direction)),
-        (None, false) if matches!(key.as_ref(), Key::Named(Named::Enter)) => Some(GridKey::Launch),
+    match (direction, command, modifiers.shift()) {
+        (Some(direction), false, false) => Some(GridKey::Move(direction)),
+        (Some(direction), false, true) => Some(GridKey::Extend(direction)),
+        (Some(direction), true, false) => Some(GridKey::Reorder(direction)),
+        (None, false, false) if matches!(key.as_ref(), Key::Named(Named::Enter)) => {
+            Some(GridKey::Launch)
+        }
         _ => None,
     }
 }
@@ -160,7 +166,15 @@ mod tests {
             Some(GridKey::Reorder(Direction::Left))
         );
         assert_eq!(grid_key(&left, Modifiers::NONE, false), None);
-        assert_eq!(grid_key(&left, Modifiers::SHIFT, true), None);
+        assert_eq!(
+            grid_key(&left, Modifiers::SHIFT, true),
+            Some(GridKey::Extend(Direction::Left))
+        );
+        assert_eq!(grid_key(&left, Modifiers::SHIFT, false), None);
+        assert_eq!(
+            grid_key(&Key::Named(Named::Enter), Modifiers::SHIFT, true),
+            None
+        );
         assert_eq!(
             grid_key(&Key::Named(Named::Enter), Modifiers::NONE, true),
             Some(GridKey::Launch)
@@ -194,11 +208,17 @@ mod tests {
                     grid_key_for_platform(&key, command, true, macos),
                     Some(GridKey::Reorder(direction))
                 );
-                for extra in [Modifiers::ALT, Modifiers::SHIFT] {
-                    assert_eq!(
-                        grid_key_for_platform(&key, command | extra, true, macos),
-                        None
-                    );
+                assert_eq!(
+                    grid_key_for_platform(&key, Modifiers::SHIFT, true, macos),
+                    Some(GridKey::Extend(direction))
+                );
+                // Alt, or Command with Shift, belong to no grid key.
+                for held in [
+                    command | Modifiers::ALT,
+                    command | Modifiers::SHIFT,
+                    Modifiers::SHIFT | Modifiers::ALT,
+                ] {
+                    assert_eq!(grid_key_for_platform(&key, held, true, macos), None);
                 }
                 assert_eq!(grid_key_for_platform(&key, command, false, macos), None);
                 if macos {

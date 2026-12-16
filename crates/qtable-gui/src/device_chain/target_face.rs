@@ -3,7 +3,6 @@
 //! model state; the entry selection is GUI state on the chain (`State::entry`).
 use crate::app::App;
 use crate::drafts::{DefinitionField, DraftKey, TargetField};
-use crate::focus::Focus;
 use iced::Task;
 use qtable_engine::edit::{DefinitionEdit, EditReport, ProjectEdit, TargetEdit};
 use qtable_engine::engine::Command;
@@ -150,7 +149,7 @@ pub(super) fn set_variable(app: &mut App, id: DeviceId, key: VariableKey) {
     app.device_chain.track = Some(track);
     app.selection.devices = vec![id];
     app.selection.device_anchor = Some(id);
-    app.focus = Focus::Detail;
+    crate::detail_switch::focus(app, crate::detail_switch::View::Devices);
 }
 
 /// The fields of an entry.
@@ -236,7 +235,7 @@ fn set_entry(app: &mut App, id: DeviceId, key: EntryKey) {
     app.device_chain.track = Some(track);
     app.selection.devices = vec![id];
     app.selection.device_anchor = Some(id);
-    app.focus = Focus::Detail;
+    crate::detail_switch::focus(app, crate::detail_switch::View::Devices);
 }
 
 /// Expanded, selects an argument's entry and its inspector tab, as the face's controls do on a
@@ -552,7 +551,7 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<crate::messages::Mes
                 });
             app.selection.devices = vec![field.device];
             app.selection.device_anchor = Some(field.device);
-            app.focus = Focus::Detail;
+            crate::detail_switch::focus(app, crate::detail_switch::View::Devices);
             select_argument(app, field.device, &field.entry, &field.field);
             app.device_chain.face.exact = Some((field, text));
             app.device_chain.face.error = false;

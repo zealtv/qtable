@@ -4,8 +4,10 @@
 //! thing beside the lane, as in Live's Envelopes editor. The ruler starts where the lane does. Nothing here knows curve maths (`EnvelopeRow::samples` is the engine's own
 //! evaluation) or edits the project (a release publishes one `Action`).
 //!
-//! Ghosts, on by default with no switch (decision B5): the clip's other envelopes at half alpha,
-//! each on its own range, plus a tick on the floor for every hit. They take no clicks.
+//! Ghosts (decision B5): the clip's other envelopes at half alpha, each on its own range, plus a
+//! tick on the floor for every hit. They take no clicks. The Control chooser's *Show other
+//! envelopes* hides the ghosts (decided 2026-12-16; on by default, as they were drawn before);
+//! the floor ticks stay either way.
 use crate::control::LIVE_DARK;
 use crate::control::time_axis::TimeAxis;
 use crate::info::Id;
@@ -54,6 +56,8 @@ pub(in crate::inspector) struct Input<'a> {
     pub playhead: Option<BeatTime>,
     pub context: Context,
     pub hover: Option<String>,
+    /// *Show other envelopes*: draw the ghosts.
+    pub others: bool,
 }
 
 /// The lane, filling its space; the value being dragged or hovered reads out beside the pointer.
@@ -72,6 +76,7 @@ pub(in crate::inspector) fn view(input: Input<'_>) -> Element<'static, Message> 
         signature: input.signature,
         playhead: input.playhead,
         context: input.context,
+        others: input.others,
     };
     let probe = lane.clone();
     let canvas = crate::info::region(
@@ -98,6 +103,7 @@ struct OneLane {
     signature: TimeSignature,
     playhead: Option<BeatTime>,
     context: Context,
+    others: bool,
 }
 
 /// A point gesture in progress, and what it was started against.
@@ -107,7 +113,8 @@ struct PointDrag {
 }
 
 /// What the static layer depends on: the clip, its revision, which lanes are overridden (their
-/// ghosts grey), the grid (its lines), and the lane the labels describe.
+/// ghosts grey), the grid (its lines), the lane the labels describe, the zoom window, and whether
+/// the ghosts show.
 type StaticKey = (
     ClipKey,
     u64,
@@ -115,6 +122,7 @@ type StaticKey = (
     u64,
     ArgumentRef,
     Option<crate::control::time_axis::Window>,
+    bool,
 );
 
 #[derive(Default)]
@@ -252,6 +260,7 @@ impl OneLane {
             self.grid.ticks(),
             self.chosen.target.clone(),
             self.context.window,
+            self.others,
         )
     }
 
@@ -270,6 +279,7 @@ impl OneLane {
                     Size::new(plot.width, size.height - RULER_HEIGHT),
                     LIVE_DARK.surface_background,
                 );
+                ruler::bands(frame, &axis, RULER_HEIGHT, size.height - RULER_HEIGHT);
             }
             1 => {
                 self.paint_ruler(frame, &axis, size);
@@ -354,15 +364,27 @@ impl OneLane {
         }
     }
 
+    /// The rows drawn as ghosts, with their index in `model.rows` (and `live`): the clip's other
+    /// envelopes that have points, or none while *Show other envelopes* is off.
+    fn ghosts(&self) -> impl Iterator<Item = (usize, &EnvelopeRow)> {
+        self.model
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|_| self.others)
+            .filter_map(|(index, lane)| match &lane.kind {
+                RowKind::Envelope(other)
+                    if other.target != self.chosen.target && !other.points.is_empty() =>
+                {
+                    Some((index, &**other))
+                }
+                _ => None,
+            })
+    }
+
     /// The clip's other envelopes at half alpha, each scaled to its own range.
     fn paint_ghosts(&self, frame: &mut Frame, plot: &Plot) {
-        for (index, lane) in self.model.rows.iter().enumerate() {
-            let RowKind::Envelope(other) = &lane.kind else {
-                continue;
-            };
-            if other.target == self.chosen.target || other.points.is_empty() {
-                continue;
-            }
+        for (index, other) in self.ghosts() {
             let colour = Color {
                 a: detail::NON_EDITABLE_ALPHA,
                 ..Self::ink(self.live.get(index).copied().flatten())

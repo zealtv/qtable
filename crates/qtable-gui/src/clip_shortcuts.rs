@@ -2,7 +2,8 @@
 //! ⌘R renames whatever is selected there, not only a clip. ⌘T, ⌘I, ⇧⌘M, ⌘G, ⇧⌘G and ⌘E
 //! follow Live's Create menu and replace the Detail View's old button row. `/` on a selected
 //! empty slot opens the cell's field to type a message (design of 2026-12-13). `0` turns the
-//! selected clips' Clip Activator off or on, as in Live.
+//! selected clips' Clip Activator off or on, as in Live. ⌘A with a slot selected selects every
+//! slot of the visible clip tracks (Live's "Select All Clips/Slots").
 use crate::messages::{EditMessage, OutputMessage};
 use crate::{app::App, clip_actions, focus::Focus, messages::Message};
 use iced::Task;
@@ -26,6 +27,8 @@ pub(crate) enum Shortcut {
     TypeMessage,
     /// `0`: turn the selected clips' Clip Activator off or on, as Live's `0` does.
     ToggleActive,
+    /// ⌘A with a slot selected: every slot of the visible clip tracks, as Live's Select All.
+    SelectAll,
 }
 
 pub(crate) fn key(
@@ -53,6 +56,7 @@ pub(crate) fn key(
             Some(Shortcut::Ungroup)
         }
         (Key::Character("e" | "E"), Modifiers::COMMAND) => Some(Shortcut::ToggleStop),
+        (Key::Character("a" | "A"), Modifiers::COMMAND) => Some(Shortcut::SelectAll),
         (Key::Named(Named::Delete | Named::Backspace), Modifiers::NONE) => Some(Shortcut::Delete),
         (Key::Character("0"), Modifiers::NONE) => Some(Shortcut::ToggleActive),
         _ => None,
@@ -132,6 +136,7 @@ pub(crate) fn update(app: &mut App, shortcut: Shortcut) -> Task<Message> {
         Shortcut::Rename => return crate::header_actions::begin_rename_selected(app),
         Shortcut::TypeMessage => return clip_actions::begin_message(app),
         Shortcut::ToggleActive => clip_actions::toggle_selected_active(app),
+        Shortcut::SelectAll => clip_actions::select_all(app),
     }
     crate::inspector::event_editor::reconcile(app);
     Task::none()

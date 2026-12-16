@@ -174,11 +174,21 @@ time. Type them in the Message field or straight into an empty slot after `/`, a
 
 - `pick(set)` sends one value of the set, chosen evenly: `pick(0..48)`, `pick(intro, verse)`,
   `pick(0..7, all, g1)`. A set lists whole numbers, ranges, names and (as an argument) Floats,
-  each value once.
+  each value once. A range lists its values from the first number typed to the second, both
+  included, so `48..0` holds the same 49 values as `0..48`; no range holds nothing. It draws
+  from the same values, but as another spelling it draws on its own.
 - `shuffle(set)` sends each value of the set once in a random order, then a new order, never the
   same value twice in a row: up to 1024 values, counted along the lane's hits.
+- `step(set)` sends the set's values in the order typed, one per hit of its lane, then starts
+  again from the first: `step(0..3)` sends 0, 1, 2, 3, 0… and `step(48..0)` walks down. Like
+  `shuffle` it counts its own lane's hits, from the launch and on through the loop, so a
+  four-value step on a three-hit loop drifts against it. It may list a value more than once,
+  which spells out a ping-pong (`step(0..3, 2..1)`) or a stride (`step(0, 4, 8, 12)`). It draws
+  nothing, so it has no `true` twin.
 - `rand(a, b)` sends a number from `a` to `b`: an Int from two whole numbers, both ends included,
-  else a Float from `a` up to just under `b`.
+  else a Float from `a` up to just under `b`. Either may come first: `rand(5, 1)` sends 1 to 5,
+  and `rand(0.8, 0.2)` a Float from 0.2 up to just under 0.8 (`rand(0.5, 0.5)` holds nothing and is
+  refused).
 - `truepick`, `trueshuffle` and `truerand` do the same, but differently every session. The
   others repeat: load the set and launch it the same way and the same values play, as follow
   actions do.
@@ -236,7 +246,10 @@ One Target can reach many receivers that differ in one part of their address, su
 rename it, which rewrites its braces in the Target Path, or to change its Values: ranges and
 names separated by commas, in order. `0..48` is a whole-number range, `strings, brass, all` three
 names, and `0..48, all, g1` the 49 numbers then two names. The first value is the default, and no
-value may appear twice (a range holding 5 and a name `5` collide). Braces may sit anywhere in the
+value may appear twice (a range holding 5 and a name `5` collide). A range may run backwards:
+`48..0` lists 48 down to 0. Alone, it turns its control over: the control's low end sends 48 and
+its high end 0, so a rising envelope walks the receivers downwards; among other parts
+(`3..0, all`) the dropdown lists 3, 2, 1, 0, all in that order. Braces may sit anywhere in the
 Target Path (`/kites/{box}/in`, `/box{n}`), and nowhere else.
 
 Each hit then sends to the address its variable's value gives. In the clip editor, the hit row's

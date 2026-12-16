@@ -73,6 +73,8 @@ impl ProjectEdit {
             ProjectEdit::CreateGroup { .. } => "Group Tracks",
             ProjectEdit::Ungroup { .. } | ProjectEdit::UngroupTracks { .. } => "Ungroup Tracks",
             ProjectEdit::SetGroupFolded { .. } => "Fold Group",
+            ProjectEdit::SetTrackWidths { .. } => "Resize Track",
+            ProjectEdit::SetLaneLabelWidth { .. } => "Resize Lane Names",
             ProjectEdit::AddScene { .. } | ProjectEdit::AddSceneBelow { .. } => "Add Scene",
             ProjectEdit::RemoveScene { .. } | ProjectEdit::RemoveScenes { .. } => "Delete Scenes",
             ProjectEdit::RenameScene { .. } => "Rename Scene",
@@ -83,8 +85,14 @@ impl ProjectEdit {
             ProjectEdit::CreateClip { .. } | ProjectEdit::CreateMessageClip { .. } => "Create Clip",
             ProjectEdit::CaptureToClip { .. } => "Capture to Clip",
             ProjectEdit::DeleteClip { .. } => "Delete Clip",
+            ProjectEdit::DeleteClips { cut: false, .. } => "Delete Clips",
+            ProjectEdit::DeleteClips { cut: true, .. } => "Cut Clips",
             ProjectEdit::DuplicateClip { .. } => "Duplicate Clip",
+            ProjectEdit::DuplicateClips { clips, .. } if clips.len() == 1 => "Duplicate Clip",
+            ProjectEdit::DuplicateClips { .. } => "Duplicate Clips",
             ProjectEdit::PasteClip { .. } => "Paste Clip",
+            ProjectEdit::PasteClips { clips } if clips.len() == 1 => "Paste Clip",
+            ProjectEdit::PasteClips { .. } => "Paste Clips",
             ProjectEdit::MoveClip { .. } => "Move Clip",
             ProjectEdit::MoveClips { copy: false, .. } => "Move Clips",
             ProjectEdit::MoveClips { copy: true, .. } => "Copy Clips",
@@ -121,12 +129,16 @@ impl ProjectEdit {
         !self.is_view_state() && !matches!(self, ProjectEdit::EditMapping(_))
     }
 
-    /// Whether the edit changes only what is shown, never what plays: a group's fold or a
-    /// device's expanded flag. These make no undo step, and an undo carries them over.
+    /// Whether the edit changes only what is shown, never what plays: a group's fold, a
+    /// device's expanded flag, a column's width or the lane-name column's width. These make no
+    /// undo step, and an undo carries them over.
     pub fn is_view_state(&self) -> bool {
         matches!(
             self,
-            ProjectEdit::SetGroupFolded { .. } | ProjectEdit::SetDeviceExpanded { .. }
+            ProjectEdit::SetGroupFolded { .. }
+                | ProjectEdit::SetDeviceExpanded { .. }
+                | ProjectEdit::SetTrackWidths { .. }
+                | ProjectEdit::SetLaneLabelWidth { .. }
         )
     }
 }
@@ -201,7 +213,7 @@ mod tests {
     }
 
     #[test]
-    fn view_state_edits_are_the_fold_and_expand_edits_only() {
+    fn view_state_edits_are_the_fold_expand_and_width_edits_only() {
         use crate::model::{DeviceId, TrackId};
         assert!(
             ProjectEdit::SetGroupFolded {
@@ -217,6 +229,14 @@ mod tests {
             }
             .is_view_state()
         );
+        assert!(
+            ProjectEdit::SetTrackWidths {
+                tracks: vec![TrackId(1)],
+                width: Some(208)
+            }
+            .is_view_state()
+        );
+        assert!(ProjectEdit::SetLaneLabelWidth { width: Some(300) }.is_view_state());
         assert!(
             !ProjectEdit::RenameTrack {
                 track: TrackId(1),

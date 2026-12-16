@@ -8,6 +8,7 @@ mod identity;
 mod mapping;
 mod output;
 mod routing;
+pub(crate) use flow::wire_input;
 pub use flow::{effective_value, parameter_value_flow};
 pub use host::*;
 pub use identity::*;

@@ -1,7 +1,7 @@
 //! Drawing for the grid and master canvases, in Live 12's dark theme colours.
 use super::{
-    CELL_H, CLIP_NAME_INSET, Cell, CellStatus, GAP, Grid, HINT_INSET, HINT_LINE_H, MASTER_W,
-    Master, PROGRESS_H, SCENE_NAME_INSET, SCENE_NUMBER_INSET, SCENE_NUMBER_ROOM, SELECTION_OUTLINE,
+    CELL_H, CLIP_NAME_INSET, Cell, CellStatus, GAP, Grid, HINT_INSET, HINT_LINE_H, Master,
+    PROGRESS_H, SCENE_NAME_INSET, SCENE_NUMBER_INSET, SCENE_NUMBER_ROOM, SELECTION_OUTLINE,
     THIN_OUTLINE, cache,
 };
 
@@ -44,8 +44,16 @@ pub(super) fn row_y(slot: usize) -> f32 {
 
 /// The longest prefix of `text` whose measured width fits in `width` (at least one character),
 /// in the grid's canvas face.
+/// `text` cut to `width`; empty when not even its first character fits, so a narrow column
+/// draws no label rather than one past its edge.
 pub(super) fn fit(text: &str, width: f32) -> String {
-    control::measure::fit(text, width, control::measure::Face::canvas(TEXT_SIZE))
+    let face = control::measure::Face::canvas(TEXT_SIZE);
+    let fitted = control::measure::fit(text, width, face);
+    if control::measure::width(&fitted, face) > width {
+        String::new()
+    } else {
+        fitted
+    }
 }
 
 /// A scene's tempo and signature as its launch cell shows them, after Live's scene column:
@@ -182,7 +190,7 @@ impl SceneBar {
     pub(super) fn of(m: &Master<'_>) -> Option<Self> {
         let (scene, progress) = m.scene_follow.filter(|_| !m.status_row)?;
         let row = m.scenes.iter().position(|s| s.id == scene)?;
-        let width = ((MASTER_W - GAP) * progress.clamp(0.0, 1.0)).floor() as u32;
+        let width = ((m.width - GAP) * progress.clamp(0.0, 1.0)).floor() as u32;
         Some(Self {
             row,
             width,
@@ -193,7 +201,7 @@ impl SceneBar {
     pub(super) fn cell(&self, m: &Master<'_>) -> Rectangle {
         Rectangle::new(
             Point::new(0.0, m.header_h + self.row as f32 * (CELL_H + GAP)),
-            Size::new(MASTER_W - GAP, CELL_H),
+            Size::new(m.width - GAP, CELL_H),
         )
     }
 
@@ -204,14 +212,13 @@ impl SceneBar {
 }
 
 pub(super) fn master(m: &Master<'_>, frame: &mut Frame, names: &cache::Names) {
-    let w = MASTER_W - GAP;
+    let w = m.width - GAP;
     rect(
         frame,
         Rectangle::new(Point::ORIGIN, frame.size()),
         TRACK_BODY,
     );
-    let mut col = super::layout::Column::main(m.main.id);
-    col.header_h = m.header_h;
+    let col = m.column();
     let selection = crate::selection::SelectionView {
         models: &[],
         tracks: &[],
@@ -398,6 +405,12 @@ pub(super) fn grid_overlay(g: &Grid<'_>, frame: &mut Frame) {
 
 fn clip_slot(frame: &mut Frame, cell: &Cell<'_>, at: Point, width: f32, names: &cache::Names) {
     let area = Rectangle::new(at, Size::new(width, CELL_H));
+    // A column too narrow for names keeps the launch buttons alone.
+    let room = if super::narrow::Fit::at(width).shows(super::narrow::Part::ClipNames) {
+        width - CELL_H - 2.0 * CLIP_NAME_INSET
+    } else {
+        0.0
+    };
     let launch = Rectangle::new(at, Size::new(CELL_H, CELL_H));
     if let Some(clip) = cell.clip.filter(|clip| !clip.active) {
         // Clip Activator off: dark grey with a dim name, and an empty slot's stop button in
@@ -407,7 +420,7 @@ fn clip_slot(frame: &mut Frame, cell: &Cell<'_>, at: Point, width: f32, names: &
         stop_button(frame, launch, BUTTON, DISABLED);
         label(
             frame,
-            names.fit(&clip.label(), width - CELL_H - 2.0 * CLIP_NAME_INSET),
+            names.fit(&clip.label(), room),
             at.x + CELL_H + CLIP_NAME_INSET,
             at.y + CELL_H / 2.0,
             LIVE_DARK.deactivated_clip_foreground,
@@ -430,7 +443,7 @@ fn clip_slot(frame: &mut Frame, cell: &Cell<'_>, at: Point, width: f32, names: &
         );
         label(
             frame,
-            names.fit(&clip.label(), width - CELL_H - 2.0 * CLIP_NAME_INSET),
+            names.fit(&clip.label(), room),
             at.x + CELL_H + CLIP_NAME_INSET,
             at.y + CELL_H / 2.0,
             ink(base),

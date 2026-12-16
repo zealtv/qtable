@@ -1,6 +1,8 @@
 //! Live's five map-only scene controls. The same rectangles declare mapping and help;
 //! the shared Button kind and glyphs supply the look.
-use super::{Action, CELL_H, GAP, MASTER_W, draw};
+use super::{Action, CELL_H, GAP, draw};
+/// The five controls keep the default Main width, at the left of a wider Main.
+const MASTER_W: f32 = super::width::DEFAULT;
 use crate::control::{Button, ControlKind, Face, Glyph, Interaction, LIVE_DARK, State};
 use crate::info::{Id, region_declaring};
 use iced::widget::canvas::{Frame, Geometry, Program};

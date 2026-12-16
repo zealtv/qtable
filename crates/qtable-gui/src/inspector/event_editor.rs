@@ -105,6 +105,10 @@ pub(crate) enum Action {
     StartEnvelope(PointTarget, Vec<Breakpoint>, Option<usize>),
     /// The value to show beside the pointer, from hovering or dragging on an envelope lane.
     Hover(Option<String>),
+    /// A drag of the lane-name column's edge: the width both canvases draw until the release.
+    LabelDrag(f32),
+    /// The lane-name column's width for the set, from a drag's release or a double-click's fit.
+    LabelWidth(f32),
 }
 
 #[derive(Default)]
@@ -140,6 +144,8 @@ pub(crate) struct State {
     pub(crate) views: super::lane_view::Views,
     /// Each clip's zoom window, kept across clip changes and, like `views`, not saved.
     pub(crate) zooms: super::lane_view::Zooms,
+    /// The lane-name column's width while its edge is dragged; the set stores it on release.
+    pub(crate) label_drag: Option<f32>,
     pub(super) owner: Option<(TrackId, usize, ClipId)>,
     /// The message lane the Message field last showed, so a draft typed for one lane is
     /// dropped when another (or none) is selected.
@@ -193,29 +199,12 @@ impl State {
             _ => None,
         }
     }
-    /// The one selected message lane: the one selected hit's, a one-lane time selection's, or
-    /// the one selected header's. Several lanes name none, so the Message field never retypes
+    /// The one selected message lane: the one the Message line reads from the selection
+    /// (`message_line::selected`). Several lanes name none, so the Message field never retypes
     /// one of them by chance.
     pub(crate) fn message_for(&self, key: ClipKey, clip: &Clip) -> Option<MessageKey> {
-        let one = |items: &[lanes::Identity]| match items {
-            [one] => Some(one.clone()),
-            _ => None,
-        };
-        let identity = if let Some(content) = self.content.as_ref().filter(|s| s.key == key) {
-            if content.count() == 1 {
-                content
-                    .hits
-                    .first()
-                    .and_then(|i| clip.events.get(*i))
-                    .map(|e| lanes::Identity::of_hit(&e.definition))
-            } else {
-                one(&content.lanes)
-            }
-        } else {
-            one(&self.lanes.as_ref().filter(|s| s.key == key)?.items)
-        };
-        match identity? {
-            lanes::Identity::Message(key) => Some(key),
+        match super::message_line::selected(self, key, clip) {
+            super::message_line::Selected::One(lanes::Identity::Message(key), _) => Some(key),
             _ => None,
         }
     }
@@ -381,9 +370,7 @@ pub(crate) fn reconcile(app: &mut App) {
 }
 fn active(app: &App, key: ClipKey) -> bool {
     key.epoch == app.clip_view.editor.epoch
-        && app
-            .selection
-            .clip
+        && crate::detail_switch::shown_clip(app)
             .is_some_and(|s| (s.track, s.slot) == (key.track, key.slot))
         && clip(app.project(), key.track, key.slot).is_some_and(|c| c.id == key.id)
 }
@@ -391,7 +378,7 @@ fn active(app: &App, key: ClipKey) -> bool {
 /// A captured canvas press never reaches the outer mouse area's region-focus handler.
 /// Claim both kinds of focus so idle Escape reaches the editor's keyboard handler.
 fn focus(app: &mut App) {
-    app.focus = crate::focus::Focus::Detail;
+    crate::detail_switch::focus(app, crate::detail_switch::View::Clip);
     app.clip_view.editor.focused = true;
 }
 
@@ -524,6 +511,8 @@ pub(crate) fn handle(app: &mut App, action: Action) {
         }
         // A pointer over an open menu is not reading a value beneath it.
         Action::Hover(text) if app.overlay.is_none() => app.clip_view.editor.hover = text,
+        Action::LabelDrag(width) => super::label_width::preview(app, width),
+        Action::LabelWidth(width) => super::label_width::commit(app, width),
         _ => {}
     }
 }
@@ -563,6 +552,20 @@ fn zoom_to(app: &mut App, key: ClipKey) {
         .filter(|target| !same(*target, current))
         .flatten();
     zoom(app, key, next);
+}
+
+/// Capture hook: set the editor's Grid to the one `ticks` long (`QTABLE_CAPTURE_GRID=480` for
+/// 1/8, `1` for Off), through the ordinary Grid action.
+#[cfg(any(test, feature = "dev-hooks"))]
+pub(crate) fn capture_grid(app: &mut App, ticks: &str) {
+    let grid = ticks
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .and_then(|ticks| Grid::ALL.into_iter().find(|g| g.ticks() == ticks));
+    if let Some(grid) = grid {
+        handle(app, Action::Grid(grid));
+    }
 }
 
 /// Capture hook: zoom the shown clip to `start,visible` ticks (`QTABLE_CAPTURE_ZOOM=960,1920`),

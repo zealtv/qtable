@@ -47,6 +47,8 @@ pub(super) fn grid(project: &Project) -> Grid<'_> {
 
 pub(super) fn master<'a>(main: &'a Track, scenes: &'a [Scene]) -> Master<'a> {
     Master {
+        width: crate::grid::MASTER_W,
+        pointer: Default::default(),
         header_h: crate::grid::HEADER_H,
         shown: Default::default(),
         status_row: false,

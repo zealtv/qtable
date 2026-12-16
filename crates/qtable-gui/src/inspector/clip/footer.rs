@@ -1,6 +1,7 @@
 //! One bottom area for every clip-editor tab: the tab's lane tools, then the selected
 //! hit/point inspector (or content summary). Events and Overview use the same inspector slot.
 //! Event paths belong to the Target device; clip region fields live in the clip box.
+use crate::control::drop_whole;
 use crate::control::path_readout::Short;
 use crate::inspector::Message;
 use crate::inspector::event_editor::ClipKey;
@@ -8,7 +9,7 @@ use crate::inspector::event_strip::Fields;
 use crate::inspector::lane_view::{Choice, EditorTab, chooser, region};
 use crate::parameter_gesture::Effective;
 use crate::style::detail;
-use iced::widget::{Space, column, container, row, scrollable, stack};
+use iced::widget::{Space, column, container, stack};
 use iced::{Element, Length};
 use qtable_engine::model::Project;
 
@@ -40,11 +41,15 @@ pub(super) fn view(
             (key.track, key.slot),
             (choice, live),
         );
-        let mut bar = row![device, control]
-            .spacing(detail::CONTROL_GAP)
-            .align_y(iced::alignment::Vertical::Center);
+        // A narrow Detail View drops whole groups rather than scroll the row, as Live 12 drops
+        // the envelope bar's Position and Length together from a narrow window (a recording,
+        // 2026-11-02). First to go is the read-out, then Position and Length, Start and End,
+        // and Loop (decided 2026-12-16); the two choosers and Linked never leave.
+        let mut bar = drop_whole::bar(detail::CONTROL_GAP)
+            .push(device)
+            .push(control);
         if let Some(target) = choice.one_lane() {
-            bar = bar.push(region::bar(
+            let (link, unlinked) = region::bar(
                 project,
                 key,
                 revision,
@@ -52,35 +57,34 @@ pub(super) fn view(
                 &fields.controls,
                 fields.drafts,
                 fields.errors,
-            ));
+            );
+            bar = bar.push(link);
+            if let Some(unlinked) = unlinked {
+                bar = bar
+                    .leaving(Leaves::Loop as u8, unlinked.looping)
+                    .leaving(Leaves::StartEnd as u8, unlinked.start_end)
+                    .leaving(Leaves::PositionLength as u8, unlinked.position_length);
+            }
         }
-        // Reserve the scrollbar's own gutter so it never covers the controls. The natural
-        // row width keeps every field reachable when the Detail View is narrow.
-        let choosers = scrollable(bar.width(Length::Shrink).height(detail::CONTROL_HEIGHT))
-            .direction(scrollable::Direction::Horizontal(detail::scrollbar()))
-            .width(Length::Shrink)
-            .height(detail::CONTROL_HEIGHT + detail::SCROLLBAR_GUTTER);
-        // The chosen argument's message, read out in the room the choosers and region fields
-        // leave: the row's lowest-priority element, laid out after them so they never move, and
-        // gone whole when that room runs short of its shortest form (Unlinked's region fields
-        // take the room first). Its gap is its own padding, so the choosers keep the row's
-        // whole width before they scroll.
-        let mut chooser_row = row![choosers].width(Length::Fill);
+        // The chosen argument's message, read out in the room the rest leave: laid out after
+        // them so they never move, and gone whole when that room runs short of its shortest
+        // form (`Short::GiveWay`), so it leaves before any group does.
         if let Some(line) = line.filter(|line| !line.editable) {
-            chooser_row = chooser_row.push(
-                container(crate::inspector::message_line::readout(
+            bar = bar.fill(
+                0.0,
+                crate::inspector::message_line::readout(
                     &fields.controls,
                     (key.track, key.slot),
                     line,
                     Short::GiveWay,
-                ))
-                .padding(iced::Padding {
-                    left: detail::CONTROL_GAP,
-                    ..iced::Padding::ZERO
-                }),
+                ),
             );
         }
-        bottom = bottom.push(chooser_row);
+        bottom = bottom.push(
+            container(bar)
+                .height(detail::CONTROL_HEIGHT)
+                .align_y(iced::alignment::Vertical::Center),
+        );
     }
     // Measure one hit per event definition, at the real available width. Wrapping can add
     // rows, but changing selection cannot move the timeline. Point fields set the minimum.
@@ -111,6 +115,15 @@ pub(super) fn view(
         .spacing(detail::CONTROL_GAP)
         .width(Length::Fill)
         .into()
+}
+
+/// The order the Envelopes bar's groups leave a narrow Detail View, first to leave first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+enum Leaves {
+    PositionLength = 1,
+    StartEnd,
+    Loop,
 }
 
 #[cfg(test)]

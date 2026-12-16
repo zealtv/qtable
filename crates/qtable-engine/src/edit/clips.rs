@@ -1,5 +1,7 @@
 //! Clip and event edits: create, move, recolour and the event lanes/hits they hold.
-use super::{Carried, EditReport, get_slot, get_track, paste_clip, rehome};
+use super::{
+    Carried, EditReport, ProjectEdit, apply_inner, get_slot, get_track, paste_clip, rehome,
+};
 use crate::model::{
     BeatTime, Clip, ClipFollowActions, Colour, Event, HitRef, LaunchQuantisation, ModelError,
     PathValue, Project, TrackId, VariableKey,
@@ -54,6 +56,35 @@ pub(super) fn delete(project: &mut Project, track: TrackId, slot: usize) -> Resu
     Ok(())
 }
 
+/// Empties every slot of `clips`; refused, with nothing changed, if the list is empty, repeats a
+/// slot or names one that holds no clip, so a client never deletes less than it meant.
+pub(super) fn delete_many(
+    project: &mut Project,
+    clips: &[(TrackId, usize)],
+) -> Result<(), ModelError> {
+    if clips.is_empty() {
+        return Err(err("no clips to delete"));
+    }
+    for (i, &(track, slot)) in clips.iter().enumerate() {
+        if clips[..i].contains(&(track, slot)) {
+            return Err(err("a slot is listed twice"));
+        }
+        // Read only: a track detaches from the undo history's copy on any `&mut`.
+        project
+            .track(track)
+            .ok_or_else(|| err("unknown track"))?
+            .clip_slot(slot)
+            .ok_or_else(|| err("slot index out of range"))?
+            .clip
+            .as_ref()
+            .ok_or_else(|| err("slot is empty"))?;
+    }
+    for &(track, slot) in clips {
+        delete(project, track, slot)?;
+    }
+    Ok(())
+}
+
 pub(super) fn paste(
     project: &mut Project,
     track: TrackId,
@@ -63,6 +94,68 @@ pub(super) fn paste(
 ) -> Result<EditReport, ModelError> {
     let report = rehome::rehome_clip(project, track, &mut clip, &carried)?;
     paste_clip(project, track, slot, *clip, "")?;
+    Ok(report)
+}
+
+/// One clip of `ProjectEdit::PasteClips`: the slot it lands in, and the definitions it plays
+/// (`Carried::from_clip` on the track it was copied from).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PastedClip {
+    pub track: TrackId,
+    pub slot: usize,
+    pub clip: Clip,
+    pub carried: Vec<Carried>,
+}
+
+/// Pastes each clip into its slot, replacing what is there, after appending the scenes the
+/// lowest slot needs. Each clip is rehomed by the rule one pasted clip follows, in turn, so clips
+/// that play one definition on a track without it add it once: the first adds it, the rest find
+/// it there. The reports are summed.
+pub(super) fn paste_many(
+    project: &mut Project,
+    clips: Vec<PastedClip>,
+) -> Result<EditReport, ModelError> {
+    if clips.is_empty() {
+        return Err(err("no clips to paste"));
+    }
+    for (i, pasted) in clips.iter().enumerate() {
+        if clips[..i]
+            .iter()
+            .any(|other| (other.track, other.slot) == (pasted.track, pasted.slot))
+        {
+            return Err(err("a slot is listed twice"));
+        }
+        // Read only: a track detaches from the undo history's copy on any `&mut`.
+        if !project
+            .track(pasted.track)
+            .ok_or_else(|| err("unknown track"))?
+            .capabilities()
+            .holds_clips
+        {
+            return Err(err("this track holds no clips"));
+        }
+    }
+    let needed = clips.iter().map(|c| c.slot + 1).max().unwrap_or(0);
+    while project.scenes.len() < needed {
+        apply_inner(
+            project,
+            ProjectEdit::AddScene {
+                at: project.scenes.len(),
+                name: format!("Scene {}", project.scenes.len() + 1),
+            },
+        )?;
+    }
+    let mut report = EditReport::default();
+    for PastedClip {
+        track,
+        slot,
+        mut clip,
+        carried,
+    } in clips
+    {
+        report.absorb(rehome::rehome_clip(project, track, &mut clip, &carried)?);
+        paste_clip(project, track, slot, clip, "")?;
+    }
     Ok(report)
 }
 
