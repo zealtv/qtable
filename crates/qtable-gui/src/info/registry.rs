@@ -29,6 +29,8 @@ entries! {
     ReEnableAutomation: "Re-Enable Automation", "Return overridden arguments to their clip envelopes. Manual changes override one argument until re-enabled or a clip containing its envelope launches.";
     ShowEnvelope: "Show Envelope", "Open this control's envelope at full height in the selected clip's Detail View. The first point you draw adds the envelope if the clip has none.";
     ShowEnvelopeNoClip: "Show Envelope", "Unavailable: no clip is selected. Select a clip on this control's track; a playing clip does not count.";
+    CaptureToSelectedClip: "Capture to Selected Clip", "Write this control's current value into the selected clip, replacing its envelope there if it has one. Launching the clip sets the control to this value.";
+    CaptureToNewClip: "Capture to New Clip", "Make a clip on this track that holds this control's current value: in the selected empty slot, else the next one free. Launching it sets the control to this value.";
     ShowEnvelopeOtherTrack: "Show Envelope", "Unavailable: the selected clip is on another track. Select a clip on this control's track; a playing clip does not count.";
     TargetPath: "Target Path", "The Target's own path piece, between the track's path and each relative entry path. The parent is mid-grey; older ancestors are dim. Two Targets of one receiver differ only here.";
     TargetAddEvent: "Add Event", "Add an event: a momentary message with typed arguments that clips play. It starts with a free path to change.";
@@ -78,6 +80,9 @@ entries! {
     PasteDevice: "Paste Devices", "Paste copied devices after the selected devices, or at the end of their category when nothing is selected.";
     DuplicateDevice: "Duplicate Devices", "Duplicate selected devices after the last selected device, with fresh ids and the same definitions.";
     DeleteDevice: "Delete Devices", "Remove selected devices and the clip lanes and hits that play their events.";
+    CaptureDevices: "Capture to New Clip", "Make a new clip on this track holding the current value of every parameter of the selected devices. Launching the clip brings them back to these values.";
+    CaptureDevicesNothing: "Capture to New Clip", "Unavailable: the selected devices have no parameters to capture.";
+    CaptureDevicesNoClips: "Capture to New Clip", "Unavailable: this track holds no clips.";
     MakeUnique: "Make Unique", "Give this Target its own copy of its definition, so edits to its entries stop reaching the other Targets that use it. Available while another Target uses it.";
     UseDefinition: "Use Definition…", "List the other definitions in this set and point this Target at the one you choose. Clips, envelopes and values keep what it also has, by entry.";
     UseDefinitionChoice: "Use This Definition", "Point this Target at this definition. Clips, envelopes and values keep what it also has, matched by entry; the rest is removed. Undo restores it.";
@@ -235,6 +240,7 @@ entries! {
     LaunchSection: "Launch", "Show or hide the clip's launch and Follow Action settings.";
     ClipQuantisation: "Launch Quantisation", "Choose this clip's launch boundary. Global uses the Control Bar setting; None launches immediately.";
     LaunchMode: "Launch Mode", "Trigger starts the clip when its launch button is pressed.";
+    ClipActivator: "Clip Activator", "Turn this clip on or off. A deactivated clip plays nothing: launching it, or its scene, stops its track, and Follow Actions pass over it. 0 toggles the selected clips.";
     Legato: "Legato", "When on, this clip takes over the play position of the clip that was playing in the track, instead of starting from its beginning.";
     FollowEnabled: "Follow Action", "Enable or disable the actions that run after this clip or scene is launched.";
     FollowA: "Follow Action A", "Choose the first possible action. Jump chooses a specific scene.";
@@ -266,7 +272,7 @@ entries! {
     EventLane: "Event lane", "Every hit on this lane sends this event of its Target, each with its own values.";
     EventHit: "Hit", "This hit sends its lane's event with its own values. The row below edits them.";
     EnvelopeLane: "Envelope lane", "This envelope moves one argument of a parameter. The parameter sends all its arguments together, the others at their current values.";
-    MessageField: "Message", "An address, then its values: 1 an Int, 1.0 a Float, true a Bool, else a String; quotes keep a String. abs skips every Path. Return adds a lane, or retypes the selected message lane.";
+    MessageField: "Message", "An address, then values: 1 an Int, 1.0 a Float, true a Bool, else a String; quotes keep a String. {pick(0..48)} picks at each send. abs skips every Path. Return adds or retypes a lane.";
     MessageLine: "Message", "What the selected lane (on Envelopes, the chosen argument) sends: older Paths dim, the Target's Path mid-grey, its own path bright, then its values. Its Target defines the path and types.";
     EditorTabEvents: "Events Tab", "Show this clip's event lanes, one row per event, as Live's Notes tab. Select a hit to edit it below.";
     EditorTabEnvelopes: "Envelopes Tab", "Edit one envelope at full height. Choose it with the Device and Control choosers; with no choice yet, the clip's first envelope shows.";

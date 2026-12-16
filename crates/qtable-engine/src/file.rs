@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::Project;
 
+mod v24;
+
 /// Format 17 moved Target definitions into the project's registry (`Project.definitions`), and
 /// format 18 added to those definitions descriptions, an event's trigger encoding (Bare, Nil or
 /// Impulse), and what an imported entry records about its source, and format 19 the definition's
@@ -18,13 +20,15 @@ use crate::model::Project;
 /// `value` (stored now, so the build that makes the control live needs no bump), and format 22 a
 /// scene's `tempo` and `time_signature`, and format 23 a variable's `values` as one ordered list of
 /// parts, ranges and names mixed (`[Range(0, 49), Name("all")]`), where 21 and 22 had one `Range`
-/// or one `Names`. Format 24 adds clip-owned message lanes and message hits. No migration
-/// (decided 2026-12-06: there were no production sets to carry), so this build reads only its own
-/// format and refuses every other by its header (17 to 22 never shipped); the frozen readers for
-/// formats 1 to 15 went with format 16. A reader for format 19, which format 20 only adds one
-/// optional field to, was cut on 2026-12-08: no release wrote it, and only sets saved by that
-/// week's development builds hold it.
-pub const FORMAT_VERSION: u32 = 24;
+/// or one `Names`. Format 24 adds clip-owned message lanes and message hits, and shipped in release
+/// 4.1.0. Format 25 opens the release after it, and holds no shape of its own: later changes in the same release add
+/// to it. A release carries a public format forward (decided 2026-12-15), so this build reads
+/// format 24 through the frozen reader in `file/v24.rs`, and its own format. It refuses every
+/// other by its header: formats 17 to 23 never shipped, and the frozen readers for formats 1 to 15
+/// went with format 16 (no migration, decided 2026-12-06: there were no production sets to carry).
+/// A reader for format 19, which format 20 only adds one optional field to, was cut on 2026-12-08:
+/// no release wrote it, and only sets saved by that week's development builds hold it.
+pub const FORMAT_VERSION: u32 = 25;
 
 #[derive(Debug)]
 pub enum FileError {
@@ -58,10 +62,11 @@ struct ProjectFile {
 }
 
 /// Bump checklist, in order:
-/// 1. Before reshaping or adding to a stored type, decide whether older sets must still load. A
-///    format that must keeps a frozen reader in `file/vN.rs` with the old shapes it needs, and an
-///    upgrade step to the new model; while there are no production sets, a bump may refuse older sets
-///    instead, as formats 17 and 18 do.
+/// 1. Before reshaping or adding to a stored type, copy its present shape (and the types above it
+///    that aren't copied yet) into the frozen reader `file/vN.rs` that still reads the format
+///    (today `file/v24.rs`, which states the rule), and extend that reader's upgrade step to the new
+///    model. Only a format that shipped needs a reader; a development-only format may be refused
+///    instead, as formats 17 and 18 are.
 /// 2. Bump `FORMAT_VERSION` for any new stored field or enum variant, defaulted or not.
 /// 3. Rewrite or add the fixtures and goldens the new format needs.
 /// 4. Give each new stored type `#[serde(deny_unknown_fields)]` and list it in `STORED_TYPES`
@@ -70,13 +75,14 @@ struct ProjectFile {
 ///
 /// The policy for readers is in `docs/file-format.md`.
 fn read(version: u32, source: &str, options: &ron::Options) -> Result<Project, FileError> {
-    if version != FORMAT_VERSION {
-        return Err(FileError::UnsupportedVersion(version));
+    match version {
+        FORMAT_VERSION => Ok(options
+            .from_str::<ProjectFile>(source)
+            .map_err(FileError::Ron)?
+            .project),
+        24 => v24::read(source, options),
+        _ => Err(FileError::UnsupportedVersion(version)),
     }
-    Ok(options
-        .from_str::<ProjectFile>(source)
-        .map_err(FileError::Ron)?
-        .project)
 }
 
 /// Load a versioned RON project, retaining newly invalid address characters for repair.
@@ -428,7 +434,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(seen, 9);
+        assert_eq!(seen, 10);
     }
 
     #[test]
@@ -489,12 +495,12 @@ mod tests {
         );
         assert_eq!(
             error.to_string(),
-            "unsupported project format version 16; this build supports version 24"
+            "unsupported project format version 16; this build supports version 25"
         );
         // Formats 17 and 18 never shipped and have no reader either: each only adds to the shapes
         // before it, but a reader would have to say so in the version error, and no set in use
         // needs one.
-        for version in [1, 2, 10, 15, 17, 18, 20, 21] {
+        for version in [1, 2, 10, 15, 17, 18, 20, 21, 22, 23] {
             let file = path(&format!("format-{version}"));
             fs::write(&file, format!("(version: {version}, project: ())")).unwrap();
             assert!(

@@ -61,6 +61,8 @@ pub(crate) enum Message {
     AutomationMenu(crate::info::Subject),
     /// Open the argument's one-lane view in the selected clip.
     ShowEnvelope(qtable_engine::model::FieldRef),
+    /// A control's Capture to Clip: its argument into the selected clip on its track, or a new one.
+    CaptureToClip(qtable_engine::model::FieldRef),
     Play,
     Stop,
     GlobalQuantisation(qtable_engine::model::GlobalQuantisation),
@@ -92,6 +94,8 @@ pub(crate) enum EditMessage {
     DeleteScenes(SceneId),
     CreateSelectedClip,
     ToggleSelectedStop,
+    /// The slot menu's Activate or Deactivate Clip: what `0` does on the grid.
+    ToggleSelectedActive,
     PathChanged(TrackId, String),
     PathSubmitted(TrackId, String),
     /// A press on a field's dim part: focus its input with the cursor at the start.

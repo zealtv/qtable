@@ -155,7 +155,11 @@ impl Move {
     ) {
         use iced::{mouse, widget::canvas};
         let pointer = match event {
-            canvas::Event::Mouse(mouse::Event::CursorMoved { position }) => Some(*position),
+            // The cursor, as at the press: inside the lanes' scrollable it is shifted by the
+            // scroll offset, while the event's own position stays in window coordinates.
+            canvas::Event::Mouse(mouse::Event::CursorMoved { position }) => {
+                Some(cursor.land().position().unwrap_or(*position))
+            }
             canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 cursor.position()
             }

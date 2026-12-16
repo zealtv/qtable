@@ -67,6 +67,7 @@ mod settings_pane;
 mod shortcuts;
 mod source_name;
 mod stage_settings;
+mod state_capture;
 mod status;
 mod strip_rows;
 mod style;

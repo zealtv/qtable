@@ -91,7 +91,7 @@ pub fn describe_value(project: &Project, control: &ControlRef) -> Option<Control
     Some(match control {
         ControlRef::Argument(field) => argument_value(&project.field(field)?),
         ControlRef::Event { track, event } => {
-            project.event_def(*track, event)?;
+            project.event(*track, event)?;
             ControlValue {
                 kind: ControlKind::Bang,
                 ..ControlValue::trigger()
@@ -168,10 +168,10 @@ pub fn describe_control(project: &Project, control: &ControlRef) -> Option<Contr
         }
         ControlRef::Event { track, event } => {
             let owner = project.track(*track)?;
-            let (device, def) = owner.event_def(&project.definitions, event)?;
+            let (device, info) = owner.event(&project.definitions, event)?;
             (
                 format!("{} / {}", owner.name, device.name),
-                def.display_name().into(),
+                info.display_name().into_owned(),
             )
         }
         ControlRef::EventArgument {

@@ -723,20 +723,20 @@ fn an_import_of_a_subtree_without_a_template_keeps_the_whole_address() {
 }
 
 #[test]
-fn format_24_reads_only_itself() {
+fn formats_before_24_are_refused_by_their_header() {
     // Format 19 existed only in development builds, and its reader was cut with the rest of
     // the pre-release trim (2026-12-08): a set saved as 19 is refused like any other version.
-    // Formats 20 to 23 never shipped either; format 24 (message lanes) reads only
-    // itself, as they did.
+    // Formats 20 to 23 never shipped either. Format 24 shipped, so a frozen reader opens it;
+    // the format 24 tests in `file/v24/tests.rs` cover that.
     let kept = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v19-template.ron");
     let text = fs::read_to_string(&kept).unwrap();
-    assert!(text.contains("version: 24,"));
+    assert!(text.contains("version: 25,"));
     assert!(file::load(&kept).is_ok());
     for version in [23, 22, 21, 20, 19, 18] {
         let path = temp(&format!("v{version}"));
         fs::write(
             &path,
-            text.replace("version: 24,", &format!("version: {version},")),
+            text.replace("version: 25,", &format!("version: {version},")),
         )
         .unwrap();
         let loaded = file::load(&path);
@@ -792,7 +792,7 @@ fn the_format_20_fixture_of_an_import_keeps_what_the_receiver_sent() {
     assert!(
         fs::read_to_string(&file_path)
             .unwrap()
-            .contains("version: 24,")
+            .contains("version: 25,")
     );
     let project = file::load(&file_path).unwrap();
     let definition = project.definitions.iter().next().unwrap();

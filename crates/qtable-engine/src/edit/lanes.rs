@@ -1,7 +1,13 @@
-//! Clip lane edits. Path edits and the legacy single removal use event-only indices
-//! (`Clip::lane_refs`); list operations address the one mixed `Clip::lanes` list.
+//! Clip lane edits. Lanes are addressed by stable identity (`LaneKey`, `EventRef`, `MessageKey`)
+//! or by index in the one mixed `Clip::lanes` list.
+//!
+//! A clip adds no event of its own: a device lane comes from an event the track's devices
+//! define (`AddEvent`), and a clip's own lanes are message lanes. The edits that typed a lane's
+//! path and created or renamed an event in the track's first Target (`AddPath`, `SetPath`) and
+//! the removal by event-only index went on 2026-12-15: no client had sent them since the clip
+//! editor stopped managing lanes (2026-11-02, 2026-11-03).
 use super::{Carried, EditReport};
-use crate::model::{Device, EventLane, EventRef, ModelError, OscAddress, Project, Track, TrackId};
+use crate::model::{EventLane, EventRef, ModelError, Project, Track, TrackId};
 
 /// Stable identity of a clip lane: Target refs are track-local, message keys clip-local.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -93,19 +99,9 @@ pub enum LaneEdit {
         point_policy: PointReplacement,
         carried: Vec<Carried>,
     },
-    /// Append a lane for the event at this relative path on the clip's track, creating the event (with
-    /// no arguments) in the track's first Target, and that Target, when none matches.
-    AddPath(String),
-    /// Append a lane for this existing event on the clip's track, preserving its identity
-    /// even when another Target has the same path, or the path is absolute.
+    /// Append a lane for an event a device on the clip's track answers for, preserving its
+    /// identity even when another event has the same path, or the path is absolute.
     AddEvent(EventRef),
-    /// Rename the lane's event in place when this lane is its only user, else re-point the
-    /// lane at the first event with this path (creating one with the old signature) and
-    /// conform its hits. The path takes the current event's kind (relative or absolute).
-    SetPath { lane: usize, path: String },
-    /// Legacy event-only index: remove this event lane and its hits; keep the definition.
-    /// Use RemoveMany for mixed-list indices.
-    Remove { lane: usize },
     /// Move a nonempty contiguous range in the mixed list to its final start index,
     /// as MoveTrack does (the destination is measured after removing the range).
     Move {
@@ -149,8 +145,6 @@ pub(super) fn apply(
     slot: usize,
     edit: LaneEdit,
 ) -> Result<EditReport, ModelError> {
-    // Legacy event edits keep their event-only indices. All new operations share one
-    // implementation over the mixed list, including the legacy single removal.
     match edit {
         LaneEdit::SetRegion { lane, region } => {
             let region = region.map(|r| r.normalised());
@@ -175,222 +169,40 @@ pub(super) fn apply(
                 .find(|envelope| envelope.target == target)
                 .ok_or_else(|| ModelError("envelope lane not found".into()))?;
             envelope.region = region;
-            return Ok(EditReport::default());
+            Ok(EditReport::default())
         }
         LaneEdit::ReplaceRange {
             range,
             lanes,
             point_policy,
             carried,
-        } => {
-            return super::replace_range::apply(
-                project,
-                track,
-                slot,
-                range,
-                lanes,
-                point_policy,
-                carried,
-            );
-        }
-        LaneEdit::AddMessage(text) => return super::messages::add(project, track, slot, &text),
+        } => super::replace_range::apply(project, track, slot, range, lanes, point_policy, carried),
+        LaneEdit::AddMessage(text) => super::messages::add(project, track, slot, &text),
         LaneEdit::SetMessage { lane, text } => {
-            return super::messages::set(project, track, slot, lane, &text);
+            super::messages::set(project, track, slot, lane, &text)
         }
-        LaneEdit::Move { from, to } => {
-            return super::lane_list::move_lanes(project, track, slot, from, to);
-        }
-        LaneEdit::RemoveMany { lanes } => {
-            return super::lane_list::remove(project, track, slot, lanes);
-        }
+        LaneEdit::Move { from, to } => super::lane_list::move_lanes(project, track, slot, from, to),
+        LaneEdit::RemoveMany { lanes } => super::lane_list::remove(project, track, slot, lanes),
         LaneEdit::Paste {
             at,
             lanes,
             hits,
             carried,
-        } => return super::lane_list::paste(project, track, slot, at, lanes, hits, carried),
-        LaneEdit::Remove { lane } => {
-            let clip = super::lane_list::get_clip(project, track, slot)?;
-            let reference = clip
-                .lane_refs()
-                .get(lane)
-                .cloned()
-                .ok_or_else(|| ModelError("lane index out of range".into()))?;
-            super::lane_list::declare_events(clip);
-            let index = clip
-                .lanes
-                .iter()
-                .position(|l| l.event().is_some_and(|l| l.definition == reference))
-                .unwrap();
-            return super::lane_list::remove(project, track, slot, vec![index]);
-        }
-        _ => {}
-    }
-    let mut report = EditReport::default();
-    let device = project.next_device_id();
-    // Lanes on other tracks that play a re-pathed lane's event through a shared definition:
-    // renaming the event in place, or removing it once unused, would change it under them.
-    let elsewhere = match &edit {
-        LaneEdit::SetPath { lane, .. } => project
-            .track(track)
-            .and_then(|t| {
-                t.slots
-                    .get(slot)?
-                    .clip
-                    .as_ref()?
-                    .lane_refs()
-                    .get(*lane)
-                    .cloned()
-            })
-            .map_or(0, |reference| {
-                project.event_uses_elsewhere(track, &reference)
-            }),
-        _ => 0,
-    };
-    let (track, definitions) = project
-        .track_and_definitions_mut(track)
-        .ok_or_else(|| ModelError("unknown track".into()))?;
-    let mut clip = track
-        .slots
-        .get(slot)
-        .ok_or_else(|| ModelError("slot index out of range".into()))?
-        .clip
-        .clone()
-        .ok_or_else(|| ModelError("slot is empty".into()))?;
-    let mut lanes = clip.lane_refs();
-    let original = lanes.clone();
-    let mut repointed = None;
-    let out_of_range = || ModelError("lane index out of range".into());
-    match edit {
-        LaneEdit::AddPath(path) => {
-            let path = OscAddress::Relative(path).normalised()?;
-            let reference = match track.find_event(definitions, &path) {
-                Some(reference) => reference,
-                None => track.ensure_event(definitions, path, &[], || device),
-            };
-            taken(&lanes, &reference)?;
-            lanes.push(reference);
-        }
+        } => super::lane_list::paste(project, track, slot, at, lanes, hits, carried),
         LaneEdit::AddEvent(reference) => {
-            if track.event_def(definitions, &reference).is_none() {
+            if project.event(track, &reference).is_none() {
                 return Err(ModelError("the lane's event isn't on its track".into()));
             }
-            taken(&lanes, &reference)?;
-            lanes.push(reference);
-        }
-        LaneEdit::SetPath { lane, path } => {
-            let current = lanes.get(lane).ok_or_else(out_of_range)?.clone();
-            let (_, definition) = track
-                .event_def(definitions, &current)
-                .ok_or_else(|| ModelError("the lane's event isn't on its track".into()))?;
-            let path = match definition.path {
-                OscAddress::Relative(_) => OscAddress::Relative(path),
-                OscAddress::Absolute(_) => OscAddress::Absolute(path),
-            }
-            .normalised()?;
-            if path == definition.path {
-                return Ok(report);
-            }
-            let signature: Vec<_> = definition.signature().collect();
-            // This lane is the event's only user, on every track that shares its definition.
-            if track.event_uses(&current).0 == 1
-                && elsewhere == 0
-                && track.find_event(definitions, &path).is_none()
-            {
-                track
-                    .event_def_mut(definitions, &current)
-                    .expect("resolved above")
-                    .path = path;
-                return Ok(report);
-            }
-            let target = match track.find_event(definitions, &path) {
-                Some(reference) => reference,
-                None => track.ensure_event(definitions, path, &signature, || device),
-            };
-            taken(&lanes, &target)?;
-            let (_, definition) = track
-                .event_def(definitions, &target)
-                .expect("found or added above");
-            let signature: Vec<_> = definition.signature().collect();
-            // Re-pointed to another Target, a hit keeps a pinned path-variable value only where
-            // that Target declares the same key and the value fits.
-            let instance = (target.device != current.device)
-                .then(|| track.device(target.device).and_then(Device::target))
-                .flatten();
-            let mut converted = 0;
-            for event in clip.events.iter_mut().filter(|e| e.definition == current) {
-                event.definition = target.clone().into();
-                converted += usize::from(event.conform(&signature));
-                if let Some(instance) = instance {
-                    report.unpinned_hits +=
-                        usize::from(instance.conform_pins(&mut event.variables));
-                }
-            }
-            report.converted(converted, &signature);
-            lanes[lane] = target;
-            repointed = Some(current);
-        }
-        LaneEdit::Remove { .. }
-        | LaneEdit::SetRegion { .. }
-        | LaneEdit::ReplaceRange { .. }
-        | LaneEdit::Move { .. }
-        | LaneEdit::RemoveMany { .. }
-        | LaneEdit::AddMessage(_)
-        | LaneEdit::SetMessage { .. }
-        | LaneEdit::Paste { .. } => unreachable!("handled above"),
-    }
-    // Keep envelope positions when an event lane is removed or repointed.
-    let mut declared = Vec::new();
-    clip.lanes = clip
-        .lanes
-        .into_iter()
-        .filter_map(|lane| match lane {
-            crate::model::Lane::Envelope(_) | crate::model::Lane::Message(_) => Some(lane),
-            crate::model::Lane::Events(event) => {
-                let index = original.iter().position(|r| *r == event.definition)?;
-                let definition = if let Some(old) = &repointed {
-                    if *old == event.definition {
-                        lanes.get(index)?.clone()
-                    } else {
-                        event.definition
-                    }
-                } else {
-                    event.definition
-                };
-                if !lanes.contains(&definition) {
-                    return None;
-                }
-                declared.push(definition.clone());
-                Some(crate::model::Lane::Events(EventLane { definition }))
-            }
-        })
-        .collect();
-    clip.lanes.extend(
-        lanes
-            .into_iter()
-            .filter(|r| !declared.contains(r))
-            .map(|definition| crate::model::Lane::Events(EventLane { definition })),
-    );
-    track.slots[slot].clip = Some(clip);
-    if let Some(old) = repointed
-        && track.event_uses(&old).0 == 0
-        && elsewhere == 0
-        && let Some((_, definition)) = track.event_def(definitions, &old)
-        && definition.name.is_empty()
-        && definition.fields.is_empty()
-    {
-        let device = track
-            .devices
-            .iter_mut()
-            .find(|d| d.id == old.device)
-            .unwrap();
-        if let Some(target) = device.target_view_mut(definitions) {
-            let (instance, entries) = target.into_split();
-            entries.events.retain(|e| e.key != old.key);
-            instance.values.remove_entry(&old.key);
+            let clip = super::lane_list::get_clip(project, track, slot)?;
+            taken(&clip.lane_refs(), &reference)?;
+            // Lanes derived from hits are declared first, so the new lane comes after them.
+            super::lane_list::declare_events(clip);
+            clip.lanes.push(crate::model::Lane::Events(EventLane {
+                definition: reference,
+            }));
+            Ok(EditReport::default())
         }
     }
-    Ok(report)
 }
 
 /// Remove matching lanes (declared or derived) and their hits from every clip on a track,
@@ -552,221 +364,24 @@ mod tests {
     }
 
     #[test]
-    fn text_edits_add_relative_paths_and_preserve_an_absolute_events_kind() {
+    fn add_event_takes_an_event_a_device_answers_for_itself() {
         let mut p = project();
-        lane(&mut p, 1, LaneEdit::AddPath("kick".into())).unwrap();
-        let reference = &clip(&p, 1).lanes[0].event().unwrap().definition;
-        assert_eq!(path(&p, reference), relative("/kick"));
-        lane(
-            &mut p,
-            0,
-            LaneEdit::SetPath {
-                lane: 1,
-                path: "cue".into(),
-            },
-        )
-        .unwrap();
-        assert_eq!(clip_lanes(&p)[1], OscAddress::Absolute("/cue".into()));
-    }
-
-    #[test]
-    fn add_path_creates_the_target_and_event_or_reuses_one() {
-        let mut p = Project::default();
-        p.scenes.push(Scene {
-            id: SceneId(0),
-            name: "S".into(),
-            follow_actions: Default::default(),
-            tempo: None,
-            time_signature: None,
-        });
-        p.tracks.push(Track::new(TrackId(1), "T", 1));
-        let new = Clip::new(ClipId(1), "C", BeatTime(960), LIVE_CLIP_PALETTE[0]).unwrap();
-        p.tracks[0].slots[0].clip = Some(new);
-        lane(&mut p, 0, LaneEdit::AddPath("kick".into())).unwrap();
-        assert_eq!(p.tracks[0].devices.len(), 1);
-        assert_eq!(p.tracks[0].devices[0].name, "Target");
-        assert_eq!(events(&p), vec![(relative("/kick"), vec![])]);
-        assert_eq!(clip_lanes(&p), vec![relative("/kick")]);
-
-        let mut p = project();
-        lane(&mut p, 1, LaneEdit::AddPath("/a".into())).unwrap();
-        assert_eq!(events(&p).len(), 2);
-        let reused = &clip(&p, 1).lanes[0].event().unwrap().definition;
-        assert_eq!(*reused, clip(&p, 0).events[0].definition);
-        // Also a lane may not play an event another lane of its clip plays.
-        let err = lane(&mut p, 1, LaneEdit::AddPath("/a".into())).unwrap_err();
-        assert!(err.to_string().contains("another lane already plays"));
-        assert!(lane(&mut p, 1, LaneEdit::AddPath("a b".into())).is_err());
-    }
-
-    fn clip_lanes(p: &Project) -> Vec<OscAddress> {
-        clip(p, 0).lane_refs().iter().map(|r| path(p, r)).collect()
-    }
-
-    #[test]
-    fn set_path_renames_in_place_when_the_lane_is_the_only_user() {
-        let mut p = project();
-        let before = clip(&p, 0).clone();
-        let edit = |path: &str| LaneEdit::SetPath {
-            lane: 0,
-            path: path.into(),
-        };
-        lane(&mut p, 0, edit("kick")).unwrap();
-        // The same event, renamed: refs and hits are untouched, no event is added.
-        assert_eq!(clip(&p, 0).events, before.events);
-        assert_eq!(events(&p)[0], (relative("/kick"), vec![FieldType::Int]));
-        assert_eq!(events(&p).len(), 2);
-        // The same text again changes nothing; an absolute event keeps its kind.
-        lane(&mut p, 0, edit("/kick")).unwrap();
-        let absolute = LaneEdit::SetPath {
-            lane: 1,
-            path: "/c".into(),
-        };
-        lane(&mut p, 0, absolute).unwrap();
-        assert_eq!(events(&p)[1].0, OscAddress::Absolute("/c".into()));
-        assert!(lane(&mut p, 0, edit("a b")).is_err());
-        let missing = LaneEdit::SetPath {
-            lane: 9,
-            path: "/q".into(),
-        };
-        assert!(lane(&mut p, 0, missing).is_err());
-    }
-
-    #[test]
-    fn set_path_re_points_a_shared_lane_creating_an_event_with_the_old_signature() {
-        let mut p = project();
-        lane(&mut p, 1, LaneEdit::AddPath("/a".into())).unwrap();
-        let shared = clip(&p, 0).events[0].definition.clone();
-        let edit = LaneEdit::SetPath {
-            lane: 0,
-            path: "/z".into(),
-        };
-        lane(&mut p, 0, edit).unwrap();
-        // Slot 1 still plays /a; slot 0's lane and both hits moved to a new /z (i).
-        assert_eq!(path(&p, shared.event().unwrap()), relative("/a"));
-        assert_eq!(clip(&p, 1).lanes[0].event().unwrap().definition, shared);
-        assert_eq!(events(&p)[2], (relative("/z"), vec![FieldType::Int]));
-        let moved = &clip(&p, 0).lane_refs()[0];
-        assert_ne!(*moved, shared);
-        assert_eq!(
-            clip(&p, 0)
-                .events
-                .iter()
-                .filter(|e| e.definition == *moved)
-                .count(),
-            2
-        );
-        // A path an event already has re-points instead of renaming: no event is added.
-        let edit = LaneEdit::SetPath {
-            lane: 0,
-            path: "/a".into(),
-        };
-        lane(&mut p, 1, LaneEdit::Remove { lane: 0 }).unwrap();
-        lane(&mut p, 0, edit).unwrap();
-        assert_eq!(clip(&p, 0).lane_refs()[0], shared);
-        assert_eq!(events(&p).len(), 3);
-    }
-
-    #[test]
-    fn re_pointing_conforms_hits_to_the_event_they_now_play() {
-        let mut p = project();
-        let target = p
-            .ensure_event(
-                TrackId(1),
-                relative("/f"),
-                &[FieldType::Float, FieldType::String],
-            )
-            .unwrap();
-        let edit = LaneEdit::SetPath {
-            lane: 0,
-            path: "/f".into(),
-        };
-        lane(&mut p, 0, edit).unwrap();
-        let hits: Vec<_> = clip(&p, 0)
-            .events
-            .iter()
-            .filter(|e| e.definition == target)
-            .map(|e| e.arguments.clone())
-            .collect();
-        let conformed = vec![OscArgument::Float(1.0), OscArgument::String(String::new())];
-        assert_eq!(hits, vec![conformed.clone(), conformed]);
-        // Another lane of the clip already plays /f now.
-        let err = lane(&mut p, 0, LaneEdit::AddPath("/f".into())).unwrap_err();
-        assert!(err.to_string().contains("another lane already plays"));
-    }
-
-    #[test]
-    fn remove_drops_the_lane_and_its_hits_and_keeps_the_definition() {
-        let mut p = project();
-        lane(&mut p, 0, LaneEdit::Remove { lane: 0 }).unwrap();
-        assert_eq!(clip_lanes(&p), vec![OscAddress::Absolute("/b".into())]);
-        assert_eq!(clip(&p, 0).events.len(), 1);
-        assert_eq!(events(&p).len(), 2);
-        assert!(lane(&mut p, 0, LaneEdit::Remove { lane: 1 }).is_err());
-    }
-
-    #[test]
-    fn repoint_removes_only_an_unused_unnamed_argument_free_event() {
-        for (name, arguments, shared, retained) in [
-            ("", false, false, false),
-            ("Cue", false, false, true),
-            ("", true, false, true),
-            ("", false, true, true),
-        ] {
-            let mut p = project();
-            let old = p.ensure_event(TrackId(1), relative("/event"), &[]).unwrap();
-            let definition = p.event_def_mut(TrackId(1), &old).unwrap();
-            definition.name = name.into();
-            if arguments {
-                definition
-                    .fields
-                    .push(FieldDef::new(FieldKey("f1".into()), FieldType::Int, false));
-            }
-            p.seed_values();
-            lane(&mut p, 1, LaneEdit::AddPath("/event".into())).unwrap();
-            if shared {
-                lane(&mut p, 0, LaneEdit::AddPath("/event".into())).unwrap();
-            }
-            lane(
-                &mut p,
-                1,
-                LaneEdit::SetPath {
-                    lane: 0,
-                    path: "/a".into(),
-                },
-            )
-            .unwrap();
-            let track = p.track(TrackId(1)).unwrap();
-            assert_eq!(
-                track.event_def(&p.definitions, &old).is_some(),
-                retained,
-                "{name:?}, arguments={arguments}, shared={shared}"
-            );
-            assert_eq!(
-                clip(&p, 1).lanes[0].event().unwrap().definition,
-                clip(&p, 0).events[0].definition
-            );
-            assert_eq!(track.devices.len(), 1);
-        }
-    }
-
-    #[test]
-    fn rejected_repoint_keeps_the_placeholder_and_project_unchanged() {
-        let mut p = project();
-        lane(&mut p, 0, LaneEdit::AddPath("/event".into())).unwrap();
-        let before = p.clone();
-        assert!(
-            lane(
-                &mut p,
-                0,
-                LaneEdit::SetPath {
-                    lane: 2,
-                    path: "/a".into()
-                }
-            )
-            .is_err()
-        );
-        assert_eq!(p, before);
+        p.tracks[0].devices.push(Device::new(
+            probe_id(TrackId(1)),
+            DeviceKind::Probe(ProbeDevice {
+                ping: true,
+                ..ProbeDevice::default()
+            }),
+        ));
+        let ping = EventRef::probe_ping(TrackId(1));
+        lane(&mut p, 1, LaneEdit::AddEvent(ping.clone())).unwrap();
+        assert_eq!(clip(&p, 1).lane_refs(), vec![ping.clone()]);
+        // Slot 0's lanes are derived from its hits: they are declared first, in order.
+        let derived = clip(&p, 0).lane_refs();
+        lane(&mut p, 0, LaneEdit::AddEvent(ping.clone())).unwrap();
+        assert_eq!(clip(&p, 0).lanes.len(), 3);
+        assert_eq!(clip(&p, 0).lane_refs(), [derived, vec![ping]].concat());
+        p.validate().unwrap();
     }
 
     #[test]

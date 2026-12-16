@@ -204,6 +204,13 @@ pub(crate) fn apply(
     {
         app.dividers.capture_lanes();
     }
+    // `QTABLE_CAPTURE_DETAIL_HEIGHT=<points>` drags the Detail View to that height.
+    if let Some(height) = std::env::var("QTABLE_CAPTURE_DETAIL_HEIGHT")
+        .ok()
+        .and_then(|height| height.parse().ok())
+    {
+        app.dividers.capture_detail_height(height);
+    }
     if let Some(width) = std::env::var("QTABLE_CAPTURE_BROWSER_WIDTH")
         .ok()
         .and_then(|width| width.parse().ok())
@@ -492,11 +499,15 @@ pub(crate) fn apply(
             &mut app,
             Message::ClipShortcut(clip_shortcuts::Shortcut::TypeMessage),
         ));
-        let typed = if kind == "refused" {
-            "/trig/gain \"lfo sine 0.2"
-        } else {
-            "/trig/gain lfo sine 0.2 1 4s"
-        };
+        // `QTABLE_CAPTURE_TYPED_TEXT` types that text instead (an expression, say).
+        let typed = std::env::var("QTABLE_CAPTURE_TYPED_TEXT").unwrap_or_else(|_| {
+            if kind == "refused" {
+                "/trig/gain \"lfo sine 0.2".into()
+            } else {
+                "/trig/gain lfo sine 0.2 1 4s".into()
+            }
+        });
+        let typed = typed.as_str();
         let _ = update(
             &mut app,
             Message::Edit(crate::messages::EditMessage::RenameDraftChanged(

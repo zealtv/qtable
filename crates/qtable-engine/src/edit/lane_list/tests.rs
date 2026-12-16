@@ -216,7 +216,7 @@ fn remove_a_mixed_set_counts_content_once_and_keeps_definitions() {
 }
 
 #[test]
-fn legacy_edits_route_to_the_same_move_and_remove_rules() {
+fn envelope_edits_route_to_the_same_move_and_remove_rules() {
     let mut p = setup();
     let mut mixed = p.clone();
     let target = clip(&p, 1, 0).lanes[1].envelope().unwrap().target.clone();
@@ -244,10 +244,6 @@ fn legacy_edits_route_to_the_same_move_and_remove_rules() {
     )
     .unwrap();
     let b = run(&mut mixed, 1, 0, LaneEdit::RemoveMany { lanes: vec![3] }).unwrap();
-    assert_eq!((&p, a), (&mixed, b));
-    // Event ordinal 1 is mixed index 1 after those edits, originally index 2.
-    let a = run(&mut p, 1, 0, LaneEdit::Remove { lane: 1 }).unwrap();
-    let b = run(&mut mixed, 1, 0, LaneEdit::RemoveMany { lanes: vec![1] }).unwrap();
     assert_eq!((&p, a), (&mixed, b));
 }
 

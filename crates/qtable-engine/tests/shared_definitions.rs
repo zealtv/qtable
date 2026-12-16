@@ -662,90 +662,6 @@ fn a_duplicated_track_gives_its_targets_definitions_of_their_own_with_the_same_k
     p.validate().unwrap();
 }
 
-fn set_path(p: &mut Project, track: TrackId, path: &str) -> Result<edit::EditReport, ModelError> {
-    edit::apply(
-        p,
-        ProjectEdit::EditLane {
-            track,
-            slot: 0,
-            edit: edit::LaneEdit::SetPath {
-                lane: 0,
-                path: path.into(),
-            },
-        },
-    )
-}
-
-fn played(p: &Project, track: TrackId) -> OscAddress {
-    let clip = p.track(track).unwrap().slots[0].clip.as_ref().unwrap();
-    let (_, event) = p.event_def(track, &clip.lane_refs()[0]).unwrap();
-    event.path.clone()
-}
-
-/// Typing a path into a lane renames its event in place only when no other lane plays it, and
-/// lanes on every track that shares the definition count: otherwise the rename would change the
-/// event under them too.
-#[test]
-fn typing_a_lane_path_counts_lanes_on_every_track_that_shares_the_definition() {
-    let s = shared();
-    let mut p = s.p.clone();
-    set_path(&mut p, s.strings.0, "/go").unwrap();
-    assert_eq!(played(&p, s.strings.0), OscAddress::Relative("/go".into()));
-    assert_eq!(played(&p, s.brass.0), OscAddress::Relative("/cue".into()));
-    // The new event joins the shared definition, so Brass can play it too (decided 2026-12-06).
-    let shared = p.definitions.get(s.shared).unwrap();
-    assert_eq!(shared.events.len(), 2);
-    p.validate().unwrap();
-    // On a definition of its own, the lane's event is renamed in place, as before.
-    set_path(&mut p, s.other.0, "/go").unwrap();
-    let own = p.definition_of(s.other.1).unwrap();
-    assert_eq!(own.events.len(), 1);
-    assert_eq!(own.events[0].path, OscAddress::Relative("/go".into()));
-}
-
-/// An unnamed event with no arguments that a re-pathed lane leaves unused on its track is
-/// removed, but not while a track sharing its definition still plays it.
-#[test]
-fn an_event_left_unused_on_one_track_stays_while_another_user_plays_it() {
-    let s = shared();
-    let mut p = s.p.clone();
-    for track in [s.strings.0, s.brass.0] {
-        edit::apply(
-            &mut p,
-            ProjectEdit::EditLane {
-                track,
-                slot: 0,
-                edit: edit::LaneEdit::AddPath("/x".into()),
-            },
-        )
-        .unwrap();
-        // Put the `/x` lane first, so lane 0 is the one re-pathed below.
-        let lanes = p.track(track).unwrap().slots[0]
-            .clip
-            .as_ref()
-            .unwrap()
-            .lanes
-            .len();
-        edit::apply(
-            &mut p,
-            ProjectEdit::EditLane {
-                track,
-                slot: 0,
-                edit: edit::LaneEdit::Move {
-                    from: lanes - 1..lanes,
-                    to: 0,
-                },
-            },
-        )
-        .unwrap();
-    }
-    assert_eq!(played(&p, s.brass.0), OscAddress::Relative("/x".into()));
-    set_path(&mut p, s.strings.0, "/y").unwrap();
-    assert_eq!(played(&p, s.strings.0), OscAddress::Relative("/y".into()));
-    assert_eq!(played(&p, s.brass.0), OscAddress::Relative("/x".into()));
-    p.validate().unwrap();
-}
-
 /// Shared, with a decoy Target first in Brass's chain: its own definition, with the same `/cue`
 /// event and `/gain` parameter. Strings' clip also automates `gain`.
 fn shared_with_decoy() -> (Shared, DeviceId) {
@@ -917,18 +833,25 @@ fn a_dry_run_reports_a_replacement_without_making_it() {
     );
 }
 
-/// An entry added from one track's clip joins a shared definition, so it appears on every track
+/// An entry added through one Target joins a shared definition, so it appears on every track
 /// that uses it (decided 2026-12-06); the report counts them, for the notice that says so.
 #[test]
 fn a_change_to_a_shared_definition_reports_how_many_targets_it_reached() {
     let s = shared();
-    let add_path = |track| ProjectEdit::EditLane {
-        track,
-        slot: 0,
-        edit: edit::LaneEdit::AddPath("/new".into()),
+    let add_event = |p: &Project, device| {
+        ProjectEdit::edit_definition_of(
+            p,
+            device,
+            DefinitionEdit::AddEvent {
+                path: OscAddress::Relative("/new".into()),
+                name: String::new(),
+            },
+        )
+        .unwrap()
     };
     let mut p = s.p.clone();
-    let report = edit::apply(&mut p, add_path(s.strings.0)).unwrap();
+    let edit = add_event(&p, s.strings.1);
+    let report = edit::apply(&mut p, edit).unwrap();
     assert_eq!(report.shared_definition_users, 2);
     assert!(
         p.definitions
@@ -947,7 +870,8 @@ fn a_change_to_a_shared_definition_reports_how_many_targets_it_reached() {
         2
     );
     // A definition of its own reports nothing.
-    let report = edit::apply(&mut p, add_path(s.other.0)).unwrap();
+    let edit = add_event(&p, s.other.1);
+    let report = edit::apply(&mut p, edit).unwrap();
     assert_eq!(report.shared_definition_users, 0);
     // Nor does an edit that changes no definition.
     let report = edit::apply(
@@ -1311,68 +1235,6 @@ fn a_carried_parameter_id_is_trusted_only_when_its_path_matches() {
     p.validate().unwrap();
 }
 
-/// Two Targets on one track sharing a definition (placed with `PlaceTargets`): typing a path into
-/// a lane of one doesn't rename the event while the other's lane on the same track plays it.
-#[test]
-fn a_lane_path_counts_a_linked_target_on_the_same_track() {
-    let s = shared();
-    let mut p = s.p.clone();
-    let (track, device) = s.other;
-    let own = definition(&p, device);
-    edit::apply(
-        &mut p,
-        ProjectEdit::PlaceTargets {
-            definitions: vec![],
-            targets: vec![NewTarget {
-                track,
-                definition: PlacedDefinition::Existing(own),
-                path: Path::default(),
-                before: None,
-            }],
-        },
-    )
-    .unwrap();
-    let linked = p.track(track).unwrap().devices.last().unwrap().id;
-    assert_ne!(linked, device);
-    assert_eq!(definition(&p, linked), own);
-    let mut hit = p.track(track).unwrap().slots[0]
-        .clip
-        .as_ref()
-        .unwrap()
-        .events[0]
-        .clone();
-    hit.definition.event_mut().unwrap().device = linked;
-    hit.position = BeatTime(960);
-    edit::apply(
-        &mut p,
-        ProjectEdit::AddEvent {
-            track,
-            slot: 0,
-            event: hit,
-            carried: None,
-        },
-    )
-    .unwrap();
-    let lanes = p.track(track).unwrap().slots[0]
-        .clip
-        .as_ref()
-        .unwrap()
-        .lane_refs();
-    assert_eq!(lanes[0].device, device);
-    assert!(lanes.iter().any(|l| l.device == linked));
-    set_path(&mut p, track, "/go").unwrap();
-    let definition = p.definitions.get(own).unwrap();
-    assert_eq!(definition.events.len(), 2);
-    assert!(
-        definition
-            .events
-            .iter()
-            .any(|e| e.path == OscAddress::Relative("/cue".into()))
-    );
-    assert_eq!(played(&p, track), OscAddress::Relative("/go".into()));
-    p.validate().unwrap();
-}
-
 /// Replacing a definition with what it already holds changes nothing: no definition or track is
 /// copied, and the report is empty (no shared-change notice).
 #[test]
@@ -1542,8 +1404,8 @@ fn a_reordered_set_saves_and_reloads_in_its_new_order_at_format_20() {
     let text = std::fs::read_to_string(&path).unwrap();
     let loaded = qtable_engine::file::load(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
-    assert_eq!(qtable_engine::file::FORMAT_VERSION, 24);
-    assert!(text.contains("version: 24"), "{}", &text[..80]);
+    assert_eq!(qtable_engine::file::FORMAT_VERSION, 25);
+    assert!(text.contains("version: 25"), "{}", &text[..80]);
     for device in [s.strings.1, s.brass.1] {
         assert_eq!(event_keys(&loaded, device), ["cue", "stop", "go"]);
         assert_eq!(parameter_keys(&loaded, device), ["pan", "gain"]);

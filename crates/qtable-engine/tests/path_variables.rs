@@ -586,7 +586,7 @@ fn a_set_round_trips_its_variables_pins_and_control_value() {
     let outside = file::load(&path);
     std::fs::remove_dir_all(&dir).unwrap();
     for written in [
-        "version: 24,",
+        "version: 25,",
         "path: \"/{box}/{group}\"",
         "values: [Range(0, 3),]",
         "values: [Name(\"strings\"), Name(\"brass\")",
@@ -601,68 +601,6 @@ fn a_set_round_trips_its_variables_pins_and_control_value() {
     }
     assert_eq!(loaded.unwrap(), p);
     assert!(outside.is_err());
-}
-
-#[test]
-fn a_lane_retyped_onto_another_target_keeps_a_value_only_where_it_fits() {
-    // Two Targets on one track: the copy declares `box` with two values and an event `/other`.
-    let (mut p, device) = four_box_chase(9000);
-    apply(
-        &mut p,
-        ProjectEdit::DuplicateDevices {
-            devices: vec![device],
-        },
-    );
-    let copy = p[CHASE]
-        .devices
-        .iter()
-        .map(|d| d.id)
-        .find(|&d| d != device)
-        .unwrap();
-    let definition = p.target_view(copy).unwrap().instance.definition;
-    apply(
-        &mut p,
-        ProjectEdit::EditDefinition {
-            definition,
-            edit: edit::DefinitionEdit::AddEvent {
-                path: relative("/other"),
-                name: "other".into(),
-            },
-        },
-    );
-    apply(
-        &mut p,
-        edit_target(
-            copy,
-            TargetEdit::SetVariableValues {
-                variable: key("box"),
-                values: range(0, 1),
-            },
-        ),
-    );
-    let report = apply(
-        &mut p,
-        ProjectEdit::EditLane {
-            track: CHASE,
-            slot: 0,
-            edit: edit::LaneEdit::SetPath {
-                lane: 0,
-                path: "/other".into(),
-            },
-        },
-    );
-    assert_eq!(report.unpinned_hits, 2);
-    let hits = &p[CHASE].slots[0].clip.as_ref().unwrap().events;
-    assert!(
-        hits.iter()
-            .all(|h| h.definition.event().unwrap().device == copy)
-    );
-    let pins: Vec<_> = hits
-        .iter()
-        .map(|h| h.variables.get(&key("box")).cloned())
-        .collect();
-    let n = |v| Some(PathValue::Int(v));
-    assert_eq!(pins, [n(0), n(1), None, None]);
 }
 
 #[test]

@@ -9,7 +9,10 @@
 //!
 //! The composition reuses what playback and the path fields already use: `path_context::paths`
 //! for the Paths, `TargetView::resolved_path` and `hit_path::sounding_pins` for one hit's path
-//! variables, `ParameterInfo::sent_argument` for a parameter's values. A parameter sends every
+//! variables, `ParameterInfo::sent_argument` for a parameter's values. A lane that holds hits has
+//! one builder whichever owns its message, a clip's message lane or a device's event: the owner
+//! says where the values live (`HitValues`), as playback asks it (`Track::hit_message`), and only
+//! a Target adds path variables and current values. A parameter sends every
 //! argument in its definition's order, the enveloped one among them (checked against the packet
 //! in this module's tests, 2026-12-14).
 
@@ -23,8 +26,9 @@ use crate::control_focus::{ControlOwner, View};
 use crate::drafts::{Control, ControlId, Controls, DraftKey};
 use crate::info::{Id, Subject};
 use qtable_engine::model::{
-    ArgumentRef, Clip, DeviceRef, Event, EventRef, FieldDef, MessageKey, OscAddress, OscArgument,
-    PathLevel, Project, TrackId, canonical_argument, resolve_address,
+    ArgumentRef, Clip, DeviceRef, Event, FieldDef, FieldType, HitRef, HitValues, MessageArgument,
+    OscAddress, OscArgument, PathLevel, Project, TargetView, TrackId, TriggerEncoding,
+    canonical_argument, resolve_address,
 };
 use std::borrow::Cow;
 
@@ -61,6 +65,9 @@ pub(crate) enum Value {
     /// No value to tell: a lane header, or an envelope lane with no point selected. The line
     /// shows the argument's name.
     Unset,
+    /// A message lane's expression, drawn at each send: the text between its braces, as typed.
+    /// The line keeps it in its braces, as the lane does; the "Sends" line lists it bare.
+    Drawn(String),
 }
 
 /// How an argument reads beside the address.
@@ -101,6 +108,9 @@ impl Argument {
             }
             Value::Mixed => Cow::Borrowed(MIXED),
             Value::Unset => Cow::Borrowed(&self.name),
+            Value::Drawn(text) => {
+                Cow::Owned(super::lane_model::shown(&format!("{{{text}}}")).into_owned())
+            }
         }
     }
 
@@ -111,6 +121,7 @@ impl Argument {
             Value::Sent(argument) => Some(plain(argument)),
             Value::Mixed => Some(MIXED.to_owned()),
             Value::Unset => None,
+            Value::Drawn(text) => Some(super::lane_model::shown(text.trim()).into_owned()),
         };
         [Some(self.name.clone()).filter(|n| !n.is_empty()), value]
             .into_iter()
@@ -460,8 +471,10 @@ pub(crate) fn of_chosen(
 pub(crate) fn of_source(project: &Project, source: &Source) -> Option<Line> {
     let clip = project.clip(source.track, source.slot)?;
     match &source.lane {
-        Identity::Message(key) => message(project, source, clip, key),
-        Identity::Event(reference) => event(project, source, clip, reference),
+        Identity::Message(key) => hits(project, source, clip, &HitRef::Message(key.clone())),
+        Identity::Event(reference) => {
+            hits(project, source, clip, &HitRef::Event(reference.clone()))
+        }
         Identity::Envelope(target) => envelope(project, source, clip, target),
     }
 }
@@ -479,22 +492,86 @@ fn nothing(project: &Project, track: TrackId) -> Line {
     }
 }
 
-fn message(project: &Project, source: &Source, clip: &Clip, key: &MessageKey) -> Option<Line> {
-    let lane = clip
-        .lanes
+/// What a lane's owner says its message is, for the line: the clip for its own message lane,
+/// else the device that answers for the event (`Track::event`).
+struct Owner<'a> {
+    /// The piece's label: "Message" for the clip's own lane, "Event" for a device's.
+    label: &'static str,
+    path: &'a OscAddress,
+    values: HitValues<'a>,
+    trigger: TriggerEncoding,
+    /// The Paths the piece sits under: the track's for a message lane, the device's own Path
+    /// after them for an event.
+    level: PathLevel,
+    /// The Target whose path variables one hit resolves and whose current values a header shows:
+    /// the Target's own answer, which no other owner has.
+    target: Option<TargetView<'a>>,
+    /// A message lane is the Message field; a device's event reads out.
+    editable: bool,
+    subject: Subject,
+}
+
+/// The line of a lane that holds hits, whichever owns its message (a clip's message lane or a
+/// device's event); None while its owner no longer answers for it.
+fn hits(project: &Project, source: &Source, clip: &Clip, lane: &HitRef) -> Option<Line> {
+    let track = source.track;
+    let owner = match lane {
+        HitRef::Message(key) => {
+            let message = clip
+                .lanes
+                .iter()
+                .filter_map(|l| l.message())
+                .find(|m| m.key == *key)?;
+            // What `MessageLane::hit_message` sends, as typed: an expression stays unevaluated.
+            Owner {
+                label: "Message",
+                path: message.path.address(),
+                values: HitValues::OnLane(&message.arguments),
+                trigger: TriggerEncoding::Bare,
+                level: PathLevel::Under,
+                target: None,
+                editable: true,
+                subject: Subject::Message {
+                    track,
+                    slot: source.slot,
+                    key: key.clone(),
+                },
+            }
+        }
+        HitRef::Event(event) => {
+            let (device, info) = project.event(track, event)?;
+            Owner {
+                label: "Event",
+                path: info.path,
+                values: info.values,
+                trigger: info.trigger,
+                level: PathLevel::Device(device.id),
+                target: device.target_view(&project.definitions),
+                editable: false,
+                subject: Subject::Line(source.clone()),
+            }
+        }
+    };
+    let selected: Vec<&Event> = source
+        .items
         .iter()
-        .filter_map(|l| l.message())
-        .find(|m| m.key == *key)?;
-    let (piece, absolute) = own("Message", &lane.path);
-    Some(Line {
-        destinations: relative(absolute, || {
-            destinations(project, source.track, PathLevel::Under, None)
-        }),
-        piece: Some(piece),
-        absolute,
-        // A message hit holds no values: the lane's message is what every hit sends.
-        arguments: lane
-            .arguments
+        .filter_map(|&i| clip.events.get(i))
+        .filter(|e| e.definition == *lane)
+        .collect();
+    // One hit sends its own variables' values; a header or several hits keep the braces, as the
+    // lane and the Info View show them.
+    let resolved = match (selected.as_slice(), &owner.target) {
+        ([hit], Some(target)) => Some(
+            target
+                .resolved_path(&super::hit_path::sounding_pins(project, track, clip, hit))
+                .into_owned(),
+        ),
+        _ => None,
+    };
+    let (piece, absolute) = own(owner.label, owner.path);
+    let arguments = match owner.values {
+        // The owner holds the message: what every hit sends.
+        HitValues::OnEvent(arguments) => arguments
             .iter()
             .map(|argument| Argument {
                 name: String::new(),
@@ -503,67 +580,57 @@ fn message(project: &Project, source: &Source, clip: &Clip, key: &MessageKey) ->
                 ink: ArgumentInk::Text,
             })
             .collect(),
-        trigger: None,
-        editable: true,
-        subject: Some(Subject::Message {
-            track: source.track,
-            slot: source.slot,
-            key: key.clone(),
-        }),
-    })
-}
-
-fn event(project: &Project, source: &Source, clip: &Clip, event: &EventRef) -> Option<Line> {
-    let track = source.track;
-    let (device, definition) = project.event_def(track, event)?;
-    let target = device.target_view(&project.definitions)?;
-    let hits: Vec<&Event> = source
-        .items
-        .iter()
-        .filter_map(|&i| clip.events.get(i))
-        .filter(|e| e.definition.event() == Some(event))
-        .collect();
-    // One hit sends its own variables' values; a header or several hits keep the braces, as the
-    // lane and the Info View show them.
-    let resolved = match hits.as_slice() {
-        [hit] => Some(
-            target
-                .resolved_path(&super::hit_path::sounding_pins(project, track, clip, hit))
-                .into_owned(),
-        ),
-        _ => None,
-    };
-    let (piece, absolute) = own("Event", &definition.path);
-    let arguments = if hits.is_empty() {
-        definition
-            .fields
+        // A message lane's: constant values as sent, an expression as typed.
+        HitValues::OnLane(arguments) => arguments
+            .iter()
+            .map(|argument| match argument {
+                // An expression's value is drawn at each send: the line shows it as typed, with
+                // the type it was fixed to when typed.
+                MessageArgument::Expr(expression) => Argument {
+                    name: String::new(),
+                    tag: field_tag(expression.field_type()).into(),
+                    value: Value::Drawn(expression.text().to_owned()),
+                    ink: ArgumentInk::Text,
+                },
+                constant => {
+                    let value = constant.value().expect("a value argument has a value");
+                    Argument {
+                        name: String::new(),
+                        tag: tag(&value).into(),
+                        value: Value::Sent(value),
+                        ink: ArgumentInk::Text,
+                    }
+                }
+            })
+            .collect(),
+        HitValues::OnHit(fields) if selected.is_empty() => fields
             .iter()
             .enumerate()
             .map(|(position, field)| Argument {
                 name: field.display_name(position).into_owned(),
-                tag: tag(&target.current_argument(&event.key, field)).into(),
+                tag: tag(&match (&owner.target, lane) {
+                    (Some(target), HitRef::Event(event)) => {
+                        target.current_argument(&event.key, field)
+                    }
+                    _ => field.default.clone(),
+                })
+                .into(),
                 value: Value::Unset,
                 ink: ArgumentInk::Dim,
             })
-            .collect()
-    } else {
-        hit_arguments(&definition.fields, &hits)
+            .collect(),
+        HitValues::OnHit(fields) => hit_arguments(fields, &selected),
     };
     Some(Line {
         destinations: relative(absolute, || {
-            destinations(
-                project,
-                track,
-                PathLevel::Device(device.id),
-                resolved.as_deref(),
-            )
+            destinations(project, track, owner.level, resolved.as_deref())
         }),
         piece: Some(piece),
         absolute,
         arguments,
-        trigger: definition.trigger_encoding.letter(),
-        editable: false,
-        subject: Some(Subject::Line(source.clone())),
+        trigger: owner.trigger.letter(),
+        editable: owner.editable,
+        subject: Some(owner.subject),
     })
 }
 
@@ -725,6 +792,16 @@ fn destinations(
             }
         })
         .collect()
+}
+
+/// The OSC type tag of a value of `field` (a Bool's is `T`).
+fn field_tag(field: FieldType) -> &'static str {
+    match field {
+        FieldType::Int => "i",
+        FieldType::Float => "f",
+        FieldType::String => "s",
+        FieldType::Bool => "T",
+    }
 }
 
 /// An argument's OSC type tag.

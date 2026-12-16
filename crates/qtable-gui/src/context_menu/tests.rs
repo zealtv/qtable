@@ -25,7 +25,7 @@ fn a_clip_menu_lists_live_s_commands_then_the_palette() {
         green: 2,
         blue: 3,
     };
-    let entries = slot_entries(Some(colour), true, false);
+    let entries = slot_entries(Some((colour, true)), true, false);
     assert_eq!(
         labels(&entries),
         [
@@ -36,12 +36,28 @@ fn a_clip_menu_lists_live_s_commands_then_the_palette() {
             "Delete",
             "Rename",
             "Move Clip…",
+            "Deactivate Clip",
             "Toggle Stop Button"
         ]
     );
     assert!(
         matches!(entries.last(), Some(Entry::Palette { current, owner: None, .. }) if *current == colour)
     );
+}
+
+#[test]
+fn a_deactivated_clip_s_menu_offers_activate_clip() {
+    let entries = slot_entries(Some((LIVE_CLIP_PALETTE[0], false)), false, false);
+    assert_eq!(enabled(&entries, "Activate Clip"), Some(true));
+    assert_eq!(enabled(&entries, "Deactivate Clip"), None);
+    assert!(entries.iter().any(|entry| matches!(
+        entry,
+        Entry::Command {
+            label: "Activate Clip",
+            message: Message::Edit(EditMessage::ToggleSelectedActive),
+            ..
+        }
+    )));
 }
 
 #[test]
@@ -70,7 +86,13 @@ fn paste_is_enabled_only_with_something_on_the_clipboard() {
 fn the_palette_fills_five_rows_of_fourteen() {
     assert_eq!(LIVE_CLIP_PALETTE.len(), 70);
     assert_eq!(LIVE_CLIP_PALETTE.len() / SWATCHES_PER_ROW, 5);
-    assert!(height(&slot_entries(Some(LIVE_CLIP_PALETTE[0]), true, false)) > palette_h());
+    assert!(
+        height(&slot_entries(
+            Some((LIVE_CLIP_PALETTE[0], true)),
+            true,
+            false
+        )) > palette_h()
+    );
 }
 
 fn command_message(entries: &[Entry], wanted: &str) -> Option<Message> {

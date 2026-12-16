@@ -22,18 +22,31 @@ pub(super) fn create(
     slot: usize,
     length: BeatTime,
 ) -> Result<(), ModelError> {
-    let id = project.next_clip_id();
-    let colour = get_track(project, track)?.colour;
+    let clip = new_clip(project, track, "Clip", length)?;
     let target = get_slot(project, track, slot)?;
     if target.clip.is_some() {
         return Err(err("slot already contains a clip"));
     }
-    let mut clip = Clip::new(id, "Clip", length, colour)?;
+    target.clip = Some(clip);
+    Ok(())
+}
+
+/// A clip a user makes on `track`: a fresh id, the track's colour, Loop off. Every edit that
+/// makes a new clip (rather than copying one) builds it here, so a later `Clip` field takes the
+/// same default for all of them.
+pub(super) fn new_clip(
+    project: &mut Project,
+    track: TrackId,
+    name: &str,
+    length: BeatTime,
+) -> Result<Clip, ModelError> {
+    let id = project.next_clip_id();
+    let colour = get_track(project, track)?.colour;
+    let mut clip = Clip::new(id, name, length, colour)?;
     // A new clip plays once; Loop is on only if the user turns it on. `Clip::new` keeps Loop on,
     // since file load, paste, duplicate and the sims build clips through it.
     clip.looping = false;
-    target.clip = Some(clip);
-    Ok(())
+    Ok(clip)
 }
 
 pub(super) fn delete(project: &mut Project, track: TrackId, slot: usize) -> Result<(), ModelError> {
@@ -203,6 +216,16 @@ pub(super) fn set_legato(
     legato: bool,
 ) -> Result<(), ModelError> {
     get_clip(project, track, slot)?.legato = legato;
+    Ok(())
+}
+
+pub(super) fn set_active(
+    project: &mut Project,
+    track: TrackId,
+    slot: usize,
+    active: bool,
+) -> Result<(), ModelError> {
+    get_clip(project, track, slot)?.active = active;
     Ok(())
 }
 

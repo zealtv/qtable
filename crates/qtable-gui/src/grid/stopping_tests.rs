@@ -239,3 +239,65 @@ fn scene_stop_feedback_reaches_nested_groups_and_only_pending_descendants_keep_p
         }
     }
 }
+
+/// Clip Activator off, as Live 12.1 drew one on 2026-12-15: a grey body and an empty slot's stop
+/// square in place of the launch triangle, which fires as an empty slot's does when it is
+/// launched (a launch of it is a stop).
+#[test]
+fn a_deactivated_clip_draws_grey_with_a_stop_square_that_fires_when_launched() {
+    let mut project = crate::files::new_project();
+    for (slot, active) in [(0, false), (1, true)] {
+        let mut clip = Clip::new(
+            ClipId(slot as u64 + 1),
+            "",
+            BeatTime(3840),
+            qtable_engine::model::LIVE_CLIP_PALETTE[0],
+        )
+        .unwrap();
+        clip.active = active;
+        project.tracks[0].slots[slot].clip = Some(clip);
+    }
+    let mut grid = test_support::grid(&project);
+    let pixel = |image: &[u8], x: usize, y: usize| -> [u8; 4] {
+        image[(y * 120 + x) * 4..(y * 120 + x) * 4 + 4]
+            .try_into()
+            .unwrap()
+    };
+    let x = (GAP + CELL_H / 2.0) as usize;
+    let row = |slot: usize| HEADER_H + slot as f32 * (CELL_H + GAP);
+    let centre = |slot| (row(slot) + CELL_H / 2.0) as usize;
+    let image = pixels(grid.clone());
+    assert_eq!(pixel(&image, x, centre(0)), draw::DISABLED.into_rgba8());
+    assert_ne!(pixel(&image, x, centre(1)), draw::DISABLED.into_rgba8());
+    // The body: the theme's translucent grey over the slot.
+    let grey = crate::control::LIVE_DARK.deactivated_clip;
+    let over = |top: f32, bottom: f32| top * grey.a + bottom * (1.0 - grey.a);
+    let expected = Color::from_rgb(
+        over(grey.r, draw::SLOT_BODY.r),
+        over(grey.g, draw::SLOT_BODY.g),
+        over(grey.b, draw::SLOT_BODY.b),
+    )
+    .into_rgba8();
+    let body = pixel(
+        &image,
+        (GAP + CELL_H + 4.0) as usize,
+        (row(0) + 2.0) as usize,
+    );
+    for channel in 0..3 {
+        assert!(
+            body[channel].abs_diff(expected[channel]) <= 2,
+            "{body:?} against {expected:?}"
+        );
+    }
+    grid.pending_stop[0] = Some(0);
+    grid.blink_on = true;
+    assert_eq!(
+        pixel(&pixels(grid.clone()), x, centre(0)),
+        draw::GREEN.into_rgba8()
+    );
+    grid.blink_on = false;
+    assert_eq!(
+        pixel(&pixels(grid), x, centre(0)),
+        crate::control::theme::DARK_INK.into_rgba8()
+    );
+}

@@ -1,6 +1,50 @@
 # Changelog
 
-One entry per release, newest first. "Format" is the project file version the release writes. Releases up to format 16 read all older formats; format 24 reads only itself. See docs/releasing.md for how releases are made. Entries before v3.12.0 were written while qtable was developed privately: before each version shipped, the maintainer tried it by hand in "tour" rounds, and older entries mention them.
+One entry per release, newest first. "Format" is the project file version the release writes. Releases up to format 16 read all older formats; format 24 read only itself; format 25 reads formats 24 and 25. See docs/releasing.md for how releases are made. Entries before v3.12.0 were written while qtable was developed privately: before each version shipped, the maintainer tried it by hand in "tour" rounds, and older entries mention them.
+
+## v4.2.0 (2026-12-16) — format 25
+
+Clips can work out parts of their messages as they send, and a clip can be switched off as in Live.
+
+![qtable's Session View with the Intro scene playing and a clip's events open in the Detail View](https://raw.githubusercontent.com/zealtv/qtable/v4.2.0/docs/images/session-view.png)
+
+### What's new
+
+- **Expressions in messages.** Braces in a clip's message hold a function worked out at each send: `/{pick(0..48)}/debug/id` sends each hit to one of 49 addresses.
+- **Deactivate a clip.** The Clip View's switch, the `0` key or the clip's context menu turns a clip off; launching it stops its track and plays nothing.
+- **Capture to Clip.** Capture a device, or one control, into a clip, so launching it brings the receiver back to that state.
+
+### Fixed
+
+- The Detail View keeps enough height to show a clip's message lanes.
+- Clicks and envelope edits land where the pointer is in a scrolled Detail View.
+- A clip launched with Quantization None sends its envelopes' first values.
+
+### Before you upgrade
+
+Saving writes format 25, which v4.1.0 can't open. This build opens format 24 and 25 sets; keep a copy of any set you may want to open in v4.1.0.
+
+### Details
+
+#### Added
+
+- **Deactivate a clip, as Live's Clip Activator does.** The switch at the left of the Clip View's title turns a clip off and on, `0` does it for the selected clips in the grid, and a clip's context menu offers Deactivate Clip (Activate Clip on one that is off), as Live's does. A deactivated clip draws dark grey with a dim name and a stop square in place of its launch triangle, and its Clip View title turns grey. Launching it, or a scene holding it, stops its track at the launch point and plays nothing; turning off a clip that plays stops it at once; follow actions pass over it. It saves with the set (format 25).
+- **Capture to Clip, from a device or from one control.** A capture writes each value as its control shows it (the value an envelope is playing, a held one, a hand's, else the stored one) into a clip as one flat envelope. Launching the clip sends each value on its launch beat, changed or not, so it brings the device back to that state.
+  - **A device.** Right-click its title bar and choose Capture to New Clip: a one-bar clip, Loop off, named after the device, holds every parameter, Device On and path variables included. It goes in the selected slot on the device's track if empty, else the next free slot below it, else a new scene at the bottom; the selection moves to it while the Detail View stays on the devices, so a second capture lands below the first. With several devices selected, one clip named after the track holds them all. The row is unavailable for a device with nothing beyond Device On (a Monitor) and on a track without clips.
+  - **One control.** A parameter control's right-click menu (any Target control, a path variable's cell, a Particles control) gains a capture row above Show Envelope. With a clip selected on the control's track it reads Capture to Selected Clip and writes that argument's value into the clip, replacing the envelope it had for that argument and leaving the rest of the clip as it was. With an empty slot selected, or none on that track, it reads Capture to New Clip and makes a clip by the same slot rule, then selects it, so the next control's capture adds to it: three right-clicks build a clip that sets three values. A path variable's cell captures the variable alone. If the control was turned by hand over the envelope of the clip playing on its track and the capture goes into that clip, the control follows the clip again (the value doesn't change). The row is left out on tracks without clips.
+  - The status bar says what went in ("Captured Particles to a new clip: 28 values", "Captured Size 1.20 into \"Verse\", replacing its envelope"), and each capture is one undo step. Both Particles example sets end with a capture scene: 3 points (16 in the larger set) in Orbit with Clear off.
+- **Expressions in messages.** Braces in a clip's message hold a function, worked out at each send: type `/{pick(0..48)}/debug/id` into the Message field, or into an empty slot after `/`, and each hit goes to one of 49 boxes. `pick(set)` sends one value of a set (`0..48`, `intro, verse`, `0..7, all, g1`), `shuffle(set)` each value of a set once in a random order, then a new order, never the same value twice in a row (up to 1024 values, counted along the lane's hits), `rand(a, b)` a number between two bounds (an Int from whole numbers, else a Float), and `truepick`, `trueshuffle` and `truerand` do the same differently every session, where the others play the same values each time the set is loaded and launched the same way. An expression may be part of an address, every value it could give checked when you press Return, or a whole argument, its OSC type fixed by what it holds. The same expression, spelled the same, in the same clip on the same beat gives the same value, so `/{pick(0..48)}/opacity 0.5` and `/{pick(0..48)}/feedback 100` on one beat reach one box; another spelling (`pick(0, 1..48)`), beat or clip draws on its own. The lane header shows the message as typed, an expression in the dimmer ink its values take; Info View keeps the address's braces and adds a line per expression ("pick(0..48): one of 49 values, chosen at each send", "shuffle(0..48): each of 49 values once, then reshuffled"; a `true` function's line ends "different every session"), and its Sends line lists each expression with its type tag (`Sends i f: 1, rand(0.2, 0.8)`). The Monitor shows the values sent. A refused expression stays in the field, outlined, with the reason in the status bar; braces holding a set alone, as `/{0..49}/debug/id`, are refused with "braces in a message hold a function: {pick(0..49)}". Sets store expressions as typed (format 25). The new example `examples/random-debug-id.ron` lights a random box on every beat.
+
+#### Changed
+
+- **Format 25.** Saving writes format 25, which older builds cannot open. This build still opens format 24 sets, as written by v4.1.0, and saves them as format 25. A set from format 23 or earlier is refused as before. The example sets carry format 25 and send the same messages as before.
+
+#### Fixed
+
+- **The Detail View keeps enough height to show a clip's message lanes.** Opening a clip in a short window, or after dragging the divider down, could leave the Detail View too short to show any of the clip's lanes (at the default split, a 640 pt window showed little more than the Clip section). The Detail View now keeps at least the height the devices take (238 pt), which shows the editor's first three lanes and its Message row beside the clip's Clip fields; the Launch section's rows are a scroll away. The default split and a dragged divider both respect it, and the window's minimum height rose from 420 to 538 pt to match. A screen shorter than that keeps the grid's minimum and scrolls the Detail View's left column instead of hiding it.
+- **A click no longer changes a time or number field in a scrolled Detail View.** With the Detail View's left column scrolled down (a clip with an Unlinked follow action makes it tall enough), clicking a field such as Follow Action Time or Length added to its value, by as many steps as the column was scrolled (15 bars for 90 points), as if it had been dragged. Dragging a field still changes it, by the distance the pointer moves.
+- **Envelope edits land where the pointer is in a scrolled clip editor.** With the Events or Overview lane list scrolled down, dragging an envelope point, painting an envelope or moving a selected region used to jump by the distance the list was scrolled. They now follow the pointer.
+- **A clip launched with Quantization None sends its envelopes' first values.** A clip launched unquantised didn't send an enveloped value on its launch beat when it equalled the last value sent for that argument, so a clip meant to restore a state could leave a receiver that had changed meanwhile where it was. It now sends every enveloped value on its launch beat, as a quantised launch does.
 
 ## v4.1.0 (2026-12-15) — format 24
 

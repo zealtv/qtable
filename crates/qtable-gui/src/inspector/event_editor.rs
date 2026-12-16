@@ -619,7 +619,8 @@ fn select_event_lane(app: &mut App, key: ClipKey, index: usize) {
     }
 }
 
-/// Test support: add and select a fresh event lane through the engine edit path.
+/// Test support: add and select a fresh event lane through the engine edit path: an event at a
+/// fresh path (`/event`, `/event2`, ...) in the track's first Target (`test_event`), then its lane.
 #[cfg(test)]
 pub(crate) fn add_lane(app: &mut App, track: TrackId, slot: usize) {
     let Some(clip) = clip(app.project(), track, slot) else {
@@ -648,14 +649,66 @@ pub(crate) fn add_lane(app: &mut App, track: TrackId, slot: usize) {
             })
         })
         .unwrap_or_else(|| "/event".into());
+    let Some(reference) = test_event(app, track, &path) else {
+        return;
+    };
     let edit = ProjectEdit::EditLane {
         track,
         slot,
-        edit: LaneEdit::AddPath(path),
+        edit: LaneEdit::AddEvent(reference),
     };
     if run_edit(app, Command::Edit(edit)) && active(app, key) {
         select_event_lane(app, key, index);
     }
+}
+
+/// Test support: the track's event at this relative path, added (with no arguments) to the
+/// definition of the track's first Target when no Target has it, and that Target added first
+/// when the track has none. A clip adds no event of its own, so tests make one as the device
+/// would: by editing the definition.
+#[cfg(test)]
+pub(crate) fn test_event(
+    app: &mut App,
+    track: TrackId,
+    path: &str,
+) -> Option<qtable_engine::model::EventRef> {
+    let path = OscAddress::Relative(path.into()).normalised().ok()?;
+    let find = |app: &App| {
+        app.project()
+            .track(track)?
+            .find_event(&app.project().definitions, &path)
+    };
+    if let Some(found) = find(app) {
+        return Some(found);
+    }
+    let target = |app: &App| {
+        app.project()
+            .track(track)?
+            .devices
+            .iter()
+            .find(|d| d.is_target())
+            .map(|d| d.id)
+    };
+    if target(app).is_none() {
+        run_edit(
+            app,
+            Command::Edit(ProjectEdit::AddDevice {
+                track,
+                kind: qtable_engine::model::NewDevice::Target,
+                before: None,
+            }),
+        );
+    }
+    let edit = ProjectEdit::edit_definition_of(
+        app.project(),
+        target(app)?,
+        qtable_engine::edit::DefinitionEdit::AddEvent {
+            path: path.clone(),
+            name: String::new(),
+        },
+    )?;
+    run_edit(app, Command::Edit(edit));
+    find(app)
 }
 
 /// A new hit copies the arguments of the lane's nearest earlier hit, as Live reuses the last
@@ -804,5 +857,7 @@ pub(crate) fn sign_lane(
     assert!(run_edit(app, Command::LoadProject(project)));
 }
 
+#[cfg(test)]
+mod event_seam_tests;
 #[cfg(test)]
 mod tests;

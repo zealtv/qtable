@@ -2,7 +2,7 @@
 use super::*;
 use crate::inspector::draw::Replacement;
 use qtable_engine::edit::{LaneContent, LaneKey, PointReplacement};
-use qtable_engine::model::{OscArgument, Project};
+use qtable_engine::model::{HitValues, OscArgument, Project};
 use std::ops::Range;
 
 /// A finished stroke, at the clip and revision it was started against.
@@ -132,8 +132,8 @@ pub(super) fn lane_key(lane: HitRef) -> LaneKey {
 }
 
 /// The arguments of a new hit at `position`: those of the lane's nearest earlier hit, as Live
-/// reuses the last velocity, or else its event's field defaults. A message hit holds none: its
-/// lane holds the message.
+/// reuses the last velocity, or else its event's field defaults. A hit holds none where its
+/// owner holds the message (a message lane, or an event that keeps its own values).
 pub(super) fn new_arguments(
     project: &Project,
     track: TrackId,
@@ -152,8 +152,13 @@ pub(super) fn new_arguments(
             || {
                 project
                     .track(track)
-                    .and_then(|t| t.event_def(&project.definitions, event))
-                    .map(|(_, d)| d.fields.iter().map(|field| field.default.clone()).collect())
+                    .and_then(|t| t.event(&project.definitions, event))
+                    .map(|(_, info)| match info.values {
+                        HitValues::OnHit(fields) => {
+                            fields.iter().map(|field| field.default.clone()).collect()
+                        }
+                        HitValues::OnEvent(_) | HitValues::OnLane(_) => Vec::new(),
+                    })
                     .unwrap_or_default()
             },
             |e| e.arguments.clone(),

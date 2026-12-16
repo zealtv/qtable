@@ -6,7 +6,8 @@ use std::borrow::Cow;
 mod probe;
 #[cfg(feature = "test-kinds")]
 pub use probe::{
-    LEVEL as PROBE_LEVEL, ProbeDevice, UNIT_LEVEL as PROBE_UNIT_LEVEL, mode_options, probe_id,
+    LEVEL as PROBE_LEVEL, PING as PROBE_PING, ProbeDevice, UNIT_LEVEL as PROBE_UNIT_LEVEL,
+    mode_options, probe_id,
 };
 
 #[cfg(feature = "test-kinds")]
@@ -198,20 +199,6 @@ impl DeviceKind {
         }
     }
 
-    /// The events this kind defines, in definition order; none for a kind without
-    /// `has_events`. Like `parameters`, an exhaustive match a new kind must answer; a Target's
-    /// come from its definition.
-    pub fn events<'a>(&'a self, definitions: &'a Definitions) -> &'a [EventDef] {
-        match self {
-            Self::Target(target) => definitions
-                .get(target.definition)
-                .map_or(&[], |d| d.events.as_slice()),
-            Self::Monitor(_) | Self::Particles(_) => &[],
-            #[cfg(feature = "test-kinds")]
-            Self::Probe(_) | Self::Pulse(_) => &[],
-        }
-    }
-
     /// Whether `other` differs from this in nothing but its parameter values. A generator is
     /// rebuilt only when this is false: the values reach it through the value snapshot, so a
     /// parameter edit never rebuilds it. A kind that doesn't keep its values apart compares whole.
@@ -239,40 +226,23 @@ impl DeviceKind {
         }
     }
 
+    /// What the kind is and answers for. `has_events` is derived from the kind's answer to
+    /// `event_host`, so the two can't disagree.
     pub fn capabilities(&self) -> DeviceCapabilities {
-        match self {
-            Self::Target(_) => DeviceCapabilities {
-                category: DeviceCategory::Target,
-                has_events: true,
-                has_parameters: true,
-                user_defined: true,
-            },
-            Self::Monitor(_) => DeviceCapabilities {
-                category: DeviceCategory::Processor,
-                has_events: false,
-                has_parameters: false,
-                user_defined: false,
-            },
-            Self::Particles(_) => DeviceCapabilities {
-                category: DeviceCategory::Generator,
-                has_events: false,
-                has_parameters: true,
-                user_defined: false,
-            },
+        let (category, has_parameters, user_defined) = match self {
+            Self::Target(_) => (DeviceCategory::Target, true, true),
+            Self::Monitor(_) => (DeviceCategory::Processor, false, false),
+            Self::Particles(_) => (DeviceCategory::Generator, true, false),
             #[cfg(feature = "test-kinds")]
-            Self::Probe(_) => DeviceCapabilities {
-                category: DeviceCategory::Processor,
-                has_events: false,
-                has_parameters: true,
-                user_defined: false,
-            },
+            Self::Probe(_) => (DeviceCategory::Processor, true, false),
             #[cfg(feature = "test-kinds")]
-            Self::Pulse(_) => DeviceCapabilities {
-                category: DeviceCategory::Generator,
-                has_events: false,
-                has_parameters: true,
-                user_defined: false,
-            },
+            Self::Pulse(_) => (DeviceCategory::Generator, true, false),
+        };
+        DeviceCapabilities {
+            category,
+            has_events: self.has_events(),
+            has_parameters,
+            user_defined,
         }
     }
 
@@ -479,23 +449,6 @@ impl Track {
             .and_then(|id| self.device_index(id))
             .unwrap_or(end)
             .clamp(start, end)
-    }
-
-    /// Every event the chain's devices define, in chain order.
-    pub fn event_refs<'a>(
-        &'a self,
-        definitions: &'a Definitions,
-    ) -> impl Iterator<Item = EventRef> + 'a {
-        self.devices.iter().flat_map(move |device| {
-            device
-                .kind
-                .events(definitions)
-                .iter()
-                .map(|event| EventRef {
-                    device: device.id,
-                    key: event.key.clone(),
-                })
-        })
     }
 
     /// The chain's order and placement, and each device's own settings. A Target's instance is

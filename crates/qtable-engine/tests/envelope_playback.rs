@@ -649,3 +649,54 @@ fn worker_sends_unlinked_wraps_then_holds_own_end_while_clip_keeps_playing() {
             .is_err()
     );
 }
+
+/// A launch sends each enveloped parameter on its launch beat even when the value equals the
+/// last one sent. With launch quantisation off the launch beat is the tick at or just before the
+/// command, so the automation state holding the new clip's drivers must start on that tick, also
+/// when another command changed the set within it (found 2026-12-15: the jump found no driver,
+/// and only a changed value went, by the next frame).
+#[test]
+fn an_unquantised_launch_sends_a_value_equal_to_the_last_one_sent() {
+    let receiver = TestReceiver::bind().unwrap();
+    let mut p = project(&receiver);
+    p.global_quantisation = GlobalQuantisation::None;
+    let clip = p.tracks[0].slots[0].clip.as_mut().unwrap();
+    let Lane::Envelope(envelope) = &mut clip.lanes[0] else {
+        unreachable!()
+    };
+    envelope.points.truncate(1);
+    let mut engine = Engine::new(seeded(p)).unwrap();
+    engine.execute(Command::Play).unwrap();
+    let quiet = |receiver: &TestReceiver| {
+        let mut got = Vec::new();
+        while let Ok(mut more) = receiver.wait_for_messages(1, Duration::from_millis(300)) {
+            got.append(&mut more);
+        }
+        got.into_iter()
+            .map(|(_, message)| (message.addr, message.args))
+            .collect::<Vec<_>>()
+    };
+    let sent = vec![("/xy".to_owned(), vec![OscType::Float(0.0), OscType::Int(7)])];
+    assert_eq!(quiet(&receiver), sent, "starting sends the stored value");
+    let launch = |engine: &mut Engine| {
+        engine
+            .execute(Command::LaunchClip {
+                track: TrackId(1),
+                slot: 0,
+            })
+            .unwrap()
+    };
+    launch(&mut engine);
+    assert_eq!(quiet(&receiver), sent, "the launch sends it again");
+    engine
+        .execute(Command::Edit(
+            qtable_engine::edit::ProjectEdit::RenameClip {
+                track: TrackId(1),
+                slot: 0,
+                name: "Renamed".into(),
+            },
+        ))
+        .unwrap();
+    launch(&mut engine);
+    assert_eq!(quiet(&receiver), sent, "and after an edit just before it");
+}

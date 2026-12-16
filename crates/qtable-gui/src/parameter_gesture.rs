@@ -108,6 +108,16 @@ impl Effective {
         }
     }
 
+    /// The engine's state for this reading: a value no envelope drives is one it holds.
+    fn engine_state(&self) -> qtable_engine::scheduler::AutomationState {
+        use qtable_engine::scheduler::AutomationState as Engine;
+        match self.state {
+            AutomationState::Following => Engine::Following,
+            AutomationState::Overridden => Engine::Overridden,
+            AutomationState::None => Engine::Held,
+        }
+    }
+
     /// A manual change has overridden the envelope.
     pub(crate) fn overridden(&self) -> bool {
         self.state == AutomationState::Overridden
@@ -171,9 +181,10 @@ pub(crate) fn submitted(app: &mut App, field: &FieldRef) {
 }
 
 /// What the control shows: the drag preview (while the argument sends On Release), else the
-/// stored value while the argument is overridden or the GUI just submitted it (the engine's
-/// published value lags a manual edit), else the engine's effective value, else the model's
-/// stored value. `None` when the field no longer exists.
+/// stored value while the GUI just submitted it (the engine's published value lags a manual
+/// edit), else the engine's value in force (`qtable_engine::scheduler::in_force`: the stored
+/// value while overridden, else the effective value, else the stored value). `None` when the
+/// field no longer exists.
 pub(crate) fn shown_value(app: &App, field: &FieldRef) -> Option<f64> {
     shown_from(app, field, Instant::now(), effective)
 }
@@ -192,15 +203,14 @@ fn shown_from(
     {
         return Some(held);
     }
-    let stored = || app.project().field(field).map(|stored| stored.value);
-    match source(app, field) {
-        // An override equals the stored base by construction, and so does a fresh edit.
-        Some(driven) if driven.overridden() || app.parameter_gesture.just_submitted(field, now) => {
-            stored()
-        }
-        Some(driven) => Some(driven.value),
-        None => stored(),
+    let stored = app.project().field(field)?.value;
+    // A fresh edit shows its stored value: the engine's published one lags it.
+    if app.parameter_gesture.just_submitted(field, now) {
+        return Some(stored);
     }
+    // Else the engine's one rule for the value in force, which Capture to Clip records too.
+    let published = source(app, field).map(|driven| (driven.value, driven.engine_state()));
+    Some(qtable_engine::scheduler::in_force(stored, published))
 }
 
 /// For the control's automation LED and its Re-Enable Automation entry.

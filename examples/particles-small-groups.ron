@@ -10,9 +10,12 @@
 // cohesion rising and falling), then Drift with Count stepping 1, 2, 3, 4, 3, 2, 1 a bar.
 // A clip's envelopes hold their last values when it stops, so stopping a clip (its track's Stop
 // button, Stop All) leaves the points moving: end them with a stop clip, or turn Clear on.
+// The last scene is a capture: a clip made with Capture to New Clip on the Particles device, set to
+// 3 points in Orbit with Clear off. Launch it and the points expand in and stay, until a stop clip
+// or Clear ends them.
 #![enable(implicit_some)]
 (
-    version: 24,
+    version: 25,
     project: (
         tempo: (120.0),
         time_signature: (
@@ -1419,6 +1422,406 @@
                         ),
                         has_stop_button: true,
                     ),
+                    (
+                        clip: (
+                            id: (16),
+                            name: "Capture 3 points",
+                            colour: (
+                                red: 235,
+                                green: 197,
+                                blue: 206,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: false,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            lanes: [
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "device_on",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 1.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "count",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 3.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "size",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 1.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "size-spread",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "expand-in",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 1.5,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "shrink-out",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 1.5,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "motion",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 2.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "drift-speed",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.5,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "drift-wander",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.5,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "bounce-speed",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 1.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "bounce-heading-spread",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 1.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "orbit-centre-x",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 5.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "orbit-centre-y",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 4.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "orbit-radius",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 3.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "orbit-period",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 8.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "orbit-phase-spread",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 1.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "flock-speed-limit",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 1.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "flock-separation",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 1.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "flock-alignment",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.5,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "flock-cohesion",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.5,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "flock-heading",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "centre-x",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 5.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "centre-y",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 4.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "spread",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 2.5,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "edges",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 1.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "rate",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 25.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "keep-alive",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 1.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "clear",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.0,
+                                        ),
+                                    ],
+                                )),
+                            ],
+                            events: [],
+                        ),
+                        has_stop_button: true,
+                    ),
                 ],
             ),
         ],
@@ -1622,6 +2025,20 @@
             (
                 id: (15),
                 name: "Stop Drift 1 to 4 and back",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+            (
+                id: (16),
+                name: "Capture 3 points",
                 follow_actions: (
                     actions: (
                         enabled: false,

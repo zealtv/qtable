@@ -76,6 +76,7 @@ pub(super) fn update(app: &mut App, message: EditMessage) -> Task<Message> {
                 create_clip(app, sel.track, sel.slot);
             }
         }
+        EditMessage::ToggleSelectedActive => crate::clip_actions::toggle_selected_active(app),
         EditMessage::ToggleSelectedStop => {
             if let Some(sel) = app.selection.clip {
                 let enabled = app

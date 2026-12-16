@@ -9,10 +9,16 @@ use iced::{Event, Point, Rectangle, Size, mouse};
 use qtable_engine::model::{HitRef, Lane};
 
 fn app() -> (App, ClipKey) {
-    let project = qtable_engine::file::load(
+    app_with(|_| {})
+}
+
+/// The messages fixture, changed by `edit` before the engine starts.
+fn app_with(edit: impl FnOnce(&mut qtable_engine::model::Project)) -> (App, ClipKey) {
+    let mut project = qtable_engine::file::load(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/messages.ron"),
     )
     .unwrap();
+    edit(&mut project);
     let engine = qtable_engine::engine::Engine::new(project).unwrap();
     let mut app = App::new(engine, "120".into(), None);
     app.chrome.detail_open = true;
@@ -33,6 +39,8 @@ fn app() -> (App, ClipKey) {
 }
 
 fn key(key: Key, text: Option<&str>) -> Event {
+    // Shift for the characters a US Mac keyboard types with it, braces and quotes among them.
+    let shifted = text.is_some_and(|t| t.chars().all(|c| "{}()\"_:<>?|~!@#$%^&*+".contains(c)));
     Event::Keyboard(keyboard::Event::KeyPressed {
         key: key.clone(),
         modified_key: key,
@@ -40,7 +48,11 @@ fn key(key: Key, text: Option<&str>) -> Event {
             keyboard::key::NativeCode::Unidentified,
         ),
         location: keyboard::Location::Standard,
-        modifiers: Modifiers::NONE,
+        modifiers: if shifted {
+            Modifiers::SHIFT
+        } else {
+            Modifiers::NONE
+        },
         text: text.map(Into::into),
         repeat: false,
     })
@@ -492,5 +504,133 @@ fn the_row_is_the_field_a_readout_or_nothing_at_one_height() {
     );
     for (_, _, size) in &states {
         assert_eq!(size.height, height, "{states:?}");
+    }
+}
+
+/// The messages fixture with its output sending to `port`.
+fn app_sending_to(port: u16) -> (App, ClipKey) {
+    app_with(|project| {
+        project.outputs[0]
+            .output
+            .as_mut()
+            .expect("the fixture's output has a destination")
+            .destination
+            .port = port;
+    })
+}
+
+/// The addresses `receiver` gets until `count` of them end in `suffix`, or `seconds` pass.
+fn sent_to(
+    receiver: &qtable_test_support::TestReceiver,
+    suffix: &str,
+    count: usize,
+    seconds: u64,
+) -> Vec<(String, Vec<qtable_engine::sent::OscType>)> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+    let mut found = Vec::new();
+    while found.len() < count {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        let Ok(batch) = receiver.wait_for_messages(1, left) else {
+            break;
+        };
+        found.extend(
+            batch
+                .into_iter()
+                .map(|(_, m)| (m.addr, m.args))
+                .filter(|(addr, _)| addr.ends_with(suffix)),
+        );
+    }
+    found
+}
+
+/// An expression typed through the real field, braces and brackets with Shift as a Mac keyboard
+/// sends them, retypes a lane; its hits follow and each sends to a box picked from the set.
+#[test]
+fn an_expression_typed_into_the_real_message_field_sends_each_hit_to_a_picked_box() {
+    let receiver = qtable_test_support::TestReceiver::bind().unwrap();
+    let (mut app, key) = app_sending_to(receiver.addr().port());
+    let mut field = Field::default();
+    lanes::select(&mut app, key, 3, false);
+    event_editor::reconcile(&mut app);
+    let before = shown(&app);
+    assert_eq!(before, "/trig/gain lfo sine 0.2 1.0 4s");
+    field.click(&mut app);
+    field.named(&mut app, Named::End, 1);
+    field.named(&mut app, Named::Backspace, before.chars().count());
+    field.type_text(&mut app, "/{pick(0..48)}/debug/id 1");
+    assert_eq!(
+        app.drafts
+            .values
+            .get(&super::key(TrackId(1), 0))
+            .map(String::as_str),
+        Some("/{pick(0..48)}/debug/id 1"),
+        "every key reached the field"
+    );
+    field.named(&mut app, Named::Enter, 1);
+    assert!(app.drafts.errors.is_empty(), "{:?}", app.status.message());
+    assert_eq!(
+        messages(&app)[1],
+        ("/{pick(0..48)}/debug/id 1".to_owned(), 2),
+        "the lane's two hits follow"
+    );
+    assert_eq!(shown(&app), "/{pick(0..48)}/debug/id 1", "shown as typed");
+
+    app.engine
+        .execute(qtable_engine::engine::Command::LaunchClip {
+            track: TrackId(1),
+            slot: 0,
+        })
+        .unwrap();
+    let sent = sent_to(&receiver, "/debug/id", 2, 5);
+    assert_eq!(sent.len(), 2, "both hits sent: {sent:?}");
+    for (address, arguments) in sent {
+        let picked = address
+            .strip_prefix("/all/")
+            .and_then(|rest| rest.strip_suffix("/debug/id"))
+            .and_then(|picked| picked.parse::<u32>().ok())
+            .unwrap_or_else(|| panic!("{address} names no box"));
+        assert!(picked <= 48, "{address}");
+        assert_eq!(arguments, [qtable_engine::sent::OscType::Int(1)]);
+    }
+}
+
+/// A refused expression keeps its draft, outlined, and the status bar alone says why, in the
+/// parser's words.
+#[test]
+fn a_refused_expression_says_why_in_the_status_bar() {
+    let (mut app, _) = app();
+    let draft = super::key(TrackId(1), 0);
+    for (typed, error) in [
+        (
+            "/{box}/cue",
+            "Message: braces in a message hold a function: {pick(0..48)}",
+        ),
+        (
+            "/{0..49}/debug/id",
+            "Message: braces in a message hold a function: {pick(0..49)}",
+        ),
+        (
+            "/cue {pik(1, 2)}",
+            "Message: no function 'pik': pick, shuffle, rand, truepick, trueshuffle, truerand",
+        ),
+        ("/{pick(0.5, 1)}/id", "Message: an address can't take 0.5"),
+    ] {
+        let mut field = Field::default();
+        let before = messages(&app);
+        app.drafts.values.remove(&draft);
+        app.drafts.errors.remove(&draft);
+        field.click(&mut app);
+        field.type_text(&mut app, typed);
+        field.named(&mut app, Named::Enter, 1);
+        assert_eq!(messages(&app), before, "{typed}: nothing changed");
+        assert_eq!(
+            app.drafts.values.get(&draft).map(String::as_str),
+            Some(typed)
+        );
+        assert_eq!(
+            app.drafts.errors.get(&draft).map(String::as_str),
+            Some(error)
+        );
+        assert_eq!(app.status.message(), Some(error));
     }
 }

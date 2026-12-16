@@ -616,8 +616,8 @@ fn a_message_lane_shows_control_characters_as_their_pictures() {
         panic!("the fixture's first lane is a message");
     };
     lane.arguments = vec![
-        qtable_engine::model::OscArgument::String("two\nlines".into()),
-        qtable_engine::model::OscArgument::Bool(true),
+        qtable_engine::model::OscArgument::String("two\nlines".into()).into(),
+        qtable_engine::model::OscArgument::Bool(true).into(),
     ];
     let subject = message_subject("m1");
     assert_eq!(
@@ -628,4 +628,67 @@ fn a_message_lane_shows_control_characters_as_their_pictures() {
         address_details(&project, &subject).unwrap()[0].address,
         "bopOS: /all/trig/gain \"two␊lines\" true"
     );
+}
+
+#[test]
+fn a_message_lanes_expressions_each_get_a_line_saying_what_they_draw_from() {
+    let mut project = messages_fixture();
+    let clip = project.clip_mut(TrackId(1), 0).unwrap();
+    let mut set = |key: &str, text: &str| {
+        let lane = clip
+            .lanes
+            .iter_mut()
+            .find_map(|l| match l {
+                qtable_engine::model::Lane::Message(m) if m.key.0 == key => Some(m),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the fixture holds message lane {key}"));
+        *lane = MessageLane::parse(lane.key.clone(), text).unwrap();
+    };
+    set(
+        "m1",
+        "/{pick(0..48)}/debug/id 1 {rand(0.2, 0.8)} {truepick(intro, verse)}",
+    );
+    set(
+        "m2",
+        "/box{rand(1, 4)}/in {rand(0, 127)} {pick(7)} {shuffle(0..48)} {trueshuffle(a, b)}",
+    );
+    let first = message_subject("m1");
+    let lines = address_details(&project, &first).unwrap();
+    assert_eq!(
+        lines[0].address,
+        "bopOS: /all/{pick(0..48)}/debug/id 1 {rand(0.2, 0.8)} {truepick(intro, verse)}",
+        "the address keeps its expressions in their braces"
+    );
+    assert_eq!(
+        lines[0].breakdown,
+        "Track /all · Message /{pick(0..48)}/debug/id"
+    );
+    assert_eq!(
+        expression_lines(&project, &first),
+        [
+            "pick(0..48): one of 49 values, chosen at each send",
+            "rand(0.2, 0.8): a Float from 0.2 to 0.8, chosen at each send",
+            "truepick(intro, verse): one of 2 values, chosen at each send, different every session",
+        ]
+    );
+    assert_eq!(
+        message_sends(&project, &first).as_deref(),
+        Some("Sends i f s: 1, rand(0.2, 0.8), truepick(intro, verse)")
+    );
+    // A whole-number rand in an address makes text; as an argument it sends an Int.
+    assert_eq!(
+        expression_lines(&project, &message_subject("m2")),
+        [
+            "rand(1, 4): a whole number from 1 to 4, chosen at each send",
+            "rand(0, 127): an Int from 0 to 127, chosen at each send",
+            "pick(7): one of 1 value, chosen at each send",
+            "shuffle(0..48): each of 49 values once, then reshuffled",
+            "trueshuffle(a, b): each of 2 values once, then reshuffled, different every session",
+        ]
+    );
+    // A constant lane, a gone lane and another subject have none.
+    assert!(expression_lines(&project, &message_subject("m3")).is_empty());
+    assert!(expression_lines(&project, &message_subject("m9")).is_empty());
+    assert!(expression_lines(&project, &Subject::Path(TrackId(1))).is_empty());
 }

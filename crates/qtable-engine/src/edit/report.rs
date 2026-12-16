@@ -40,6 +40,11 @@ pub struct EditReport {
     /// Set by `Command::Undo` and `Command::Redo`: the label of the step they applied, like
     /// "Rename Clip". None for every other command, and when there was nothing to undo or redo.
     pub history_step: Option<&'static str>,
+    /// Set by a capture (`ProjectEdit::CaptureToClip`): the slot of the clip it made or wrote
+    /// into on its track, so a client can select it. None for every other edit.
+    pub captured_slot: Option<usize>,
+    /// Envelopes a capture replaced in an existing clip; 0 when every argument got a new lane.
+    pub replaced_envelopes: usize,
 }
 
 impl EditReport {

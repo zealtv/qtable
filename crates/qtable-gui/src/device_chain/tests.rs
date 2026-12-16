@@ -289,6 +289,7 @@ fn menu_uses_one_overlay_and_closes_when_device_disappears() {
             "Paste",
             "Duplicate",
             "Delete",
+            "Capture to New Clip",
             "Make Unique",
             "Use Definition…"
         ]
@@ -315,12 +316,13 @@ fn delete_notice_uses_the_engine_report_for_dependent_lanes_and_hits() {
             length: BeatTime(3840),
         }),
     );
+    let cue = crate::inspector::event_editor::test_event(&mut app, track, "/cue").unwrap();
     crate::edit_actions::run_edit(
         &mut app,
         Command::Edit(ProjectEdit::EditLane {
             track,
             slot: 0,
-            edit: qtable_engine::edit::LaneEdit::AddPath("/cue".into()),
+            edit: qtable_engine::edit::LaneEdit::AddEvent(cue),
         }),
     );
     let id = ids(&app)[0];

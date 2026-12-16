@@ -6,8 +6,8 @@
 //! `ProjectEdit`, so a new edit fails to compile here until it has a case.
 use qtable_engine::{
     edit::{
-        Carried, DefinitionEdit, EnvelopeEdit, ImportOutput, ImportReceiver, ImportTarget,
-        LaneEdit, MappingEdit, NewTarget, PlacedDefinition, ProjectEdit, TargetEdit,
+        CaptureDestination, Carried, DefinitionEdit, EnvelopeEdit, ImportOutput, ImportReceiver,
+        ImportTarget, LaneEdit, MappingEdit, NewTarget, PlacedDefinition, ProjectEdit, TargetEdit,
     },
     engine::{Command, Engine, EngineError},
     model::*,
@@ -99,6 +99,7 @@ kinds!(
     MoveScene,
     CreateClip,
     CreateMessageClip,
+    CaptureToClip,
     DeleteClip,
     DuplicateClip,
     PasteClip,
@@ -111,6 +112,7 @@ kinds!(
     SetClipLength,
     SetClipLooping,
     SetClipLegato,
+    SetClipsActive,
     SetClipQuantisation,
     SetClipFollowActions,
     AddEvent,
@@ -178,6 +180,7 @@ fn kind_of(edit: &ProjectEdit) -> Kind {
         ProjectEdit::MoveScene { .. } => Kind::MoveScene,
         ProjectEdit::CreateClip { .. } => Kind::CreateClip,
         ProjectEdit::CreateMessageClip { .. } => Kind::CreateMessageClip,
+        ProjectEdit::CaptureToClip { .. } => Kind::CaptureToClip,
         ProjectEdit::DeleteClip { .. } => Kind::DeleteClip,
         ProjectEdit::DuplicateClip { .. } => Kind::DuplicateClip,
         ProjectEdit::PasteClip { .. } => Kind::PasteClip,
@@ -190,6 +193,7 @@ fn kind_of(edit: &ProjectEdit) -> Kind {
         ProjectEdit::SetClipLength { .. } => Kind::SetClipLength,
         ProjectEdit::SetClipLooping { .. } => Kind::SetClipLooping,
         ProjectEdit::SetClipLegato { .. } => Kind::SetClipLegato,
+        ProjectEdit::SetClipsActive { .. } => Kind::SetClipsActive,
         ProjectEdit::SetClipQuantisation { .. } => Kind::SetClipQuantisation,
         ProjectEdit::SetClipFollowActions { .. } => Kind::SetClipFollowActions,
         ProjectEdit::AddEvent { .. } => Kind::AddEvent,
@@ -857,6 +861,29 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                 text: format!("/{} {}", rng.word(), rng.below(100)),
             }
         }
+        Kind::CaptureToClip => {
+            let track = *rng.pick(&probed)?;
+            let slots = p.track(track)?.slots.len();
+            let destination = if rng.flip() {
+                CaptureDestination::NewClip {
+                    from: rng.flip().then(|| rng.below(slots)),
+                }
+            } else {
+                let (_, slot) = *rng.pick(
+                    &clips
+                        .iter()
+                        .filter(|c| c.0 == track)
+                        .copied()
+                        .collect::<Vec<_>>(),
+                )?;
+                CaptureDestination::Clip { slot }
+            };
+            ProjectEdit::CaptureToClip {
+                track,
+                values: vec![(level(track), rng.unit())],
+                destination,
+            }
+        }
         Kind::DeleteClip => {
             let (track, slot) = *rng.pick(&clips)?;
             ProjectEdit::DeleteClip { track, slot }
@@ -958,6 +985,19 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                 track,
                 slot,
                 legato: rng.flip(),
+            }
+        }
+        Kind::SetClipsActive => {
+            let mut picked = Vec::new();
+            for _ in 0..=rng.below(3) {
+                let at = *rng.pick(&clips)?;
+                if !picked.contains(&at) {
+                    picked.push(at);
+                }
+            }
+            ProjectEdit::SetClipsActive {
+                clips: picked,
+                active: rng.flip(),
             }
         }
         Kind::SetClipQuantisation => {
@@ -1082,7 +1122,12 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                     from: 0..1,
                     to: lanes - 1,
                 },
-                _ => LaneEdit::AddPath(format!("/{}", rng.word())),
+                // A lane for an event the track's devices answer for, which may already have
+                // one (then the edit is refused, and that is exercised too).
+                _ => {
+                    let events: Vec<_> = p.track(track)?.event_refs(&p.definitions).collect();
+                    LaneEdit::AddEvent(rng.pick(&events)?.clone())
+                }
             };
             ProjectEdit::EditLane { track, slot, edit }
         }

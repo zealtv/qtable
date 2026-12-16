@@ -139,6 +139,12 @@ pub struct Clip {
     /// that was playing in the track instead of starting from the beginning.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub legato: bool,
+    /// Live's Clip Activator, the inverse of LOM `Clip.muted`. A deactivated clip plays nothing:
+    /// launching it stops its track at the launch point, follow actions pass over it, and turning
+    /// it off while it plays stops it at once (Live 12.1, observed 2026-12-15). Format 25; a clip
+    /// that leaves it out is active, and the writer leaves it out while it is.
+    #[serde(default = "default_active", skip_serializing_if = "is_active")]
+    pub active: bool,
     #[serde(default)]
     pub follow_actions: ClipFollowActions,
     /// Declared lane order, including lanes with no events yet. Events played
@@ -167,6 +173,14 @@ fn default_looping() -> bool {
     true
 }
 
+fn default_active() -> bool {
+    true
+}
+
+fn is_active(active: &bool) -> bool {
+    *active
+}
+
 impl Clip {
     pub fn new(
         id: ClipId,
@@ -187,6 +201,7 @@ impl Clip {
             quantisation: LaunchQuantisation::Global,
             launch_mode: LaunchMode::Trigger,
             legato: false,
+            active: true,
             follow_actions: ClipFollowActions::default(),
             lanes: Vec::new(),
             events: Vec::new(),

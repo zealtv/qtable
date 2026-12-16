@@ -133,6 +133,8 @@ fn plain_and_shifted_keys_still_type() {
         ("s", Modifiers::NONE),
         ("S", Modifiers::SHIFT),
         (",", Modifiers::NONE),
+        // `0` toggles the selected clips' Activator in the grid only when no field takes it.
+        ("0", Modifiers::NONE),
     ] {
         let outcome = press_in(
             raw_field(),

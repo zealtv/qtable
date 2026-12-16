@@ -1,6 +1,5 @@
 //! Track and project access to Target events.
 use super::*;
-use std::borrow::Cow;
 
 impl Track {
     pub fn event_def<'a>(
@@ -28,44 +27,6 @@ impl Track {
             .events
             .iter_mut()
             .find(|event| event.key == reference.key)
-    }
-
-    /// The event's label in lane labels, Info lines and the Target face: its display name,
-    /// with `abs ` before an unnamed absolute path that another event also shows, then its
-    /// signature (` (i f)`) when another event on the track still reads the same. Computed,
-    /// never stored, so it follows every name and path edit. Empty for a ref that doesn't resolve.
-    pub fn event_label<'a>(
-        &'a self,
-        definitions: &'a Definitions,
-        reference: &EventRef,
-    ) -> Cow<'a, str> {
-        let Some((_, event)) = self.event_def(definitions, reference) else {
-            return Cow::Borrowed("");
-        };
-        let events: Vec<&EventDef> = self.targets(definitions).flat_map(|t| t.events()).collect();
-        let shows_absolute =
-            |e: &EventDef| e.name.is_empty() && matches!(e.path, OscAddress::Absolute(_));
-        let marked = |e: &'a EventDef| -> Cow<'a, str> {
-            let shown = e.display_name();
-            if shows_absolute(e)
-                && events
-                    .iter()
-                    .any(|o| !shows_absolute(o) && o.display_name() == shown)
-            {
-                Cow::Owned(format!("abs {shown}"))
-            } else {
-                Cow::Borrowed(shown)
-            }
-        };
-        let label = marked(event);
-        if events
-            .iter()
-            .any(|o| !std::ptr::eq(*o, event) && marked(o) == label)
-        {
-            Cow::Owned(format!("{label} ({})", event.signature_text()))
-        } else {
-            label
-        }
     }
 
     /// How many lanes, declared or derived, play this event, and in how many clips.
@@ -239,29 +200,6 @@ impl Project {
         track.event_def_mut(definitions, reference)
     }
 
-    /// How many lanes play the entry `reference` names through the other Targets that share its
-    /// definition, on any track. Renaming that entry changes it for all of them, so a lane edit
-    /// that would rename it in place counts these too.
-    pub fn event_uses_elsewhere(&self, track: TrackId, reference: &EventRef) -> usize {
-        let Some(id) = self
-            .device(reference.device)
-            .and_then(|(_, device)| device.definition_id())
-        else {
-            return 0;
-        };
-        self.users_of(id)
-            .into_iter()
-            .filter(|&(t, d)| (t, d) != (track, reference.device))
-            .filter_map(|(t, device)| {
-                let shared = EventRef {
-                    device,
-                    key: reference.key.clone(),
-                };
-                Some(self.track(t)?.event_uses(&shared).0)
-            })
-            .sum()
-    }
-
     /// Device-relative path; packet routing adds the destination and track paths.
     pub fn event_path(&self, track: TrackId, reference: &EventRef) -> Option<OscAddress> {
         self.event_send(track, reference).map(|(path, _)| path)
@@ -281,32 +219,18 @@ impl Project {
         self.event_send_pinned(track, hit.definition.event()?, &hit.variables)
     }
 
-    /// `event_send` with each path variable at the value `pins` holds, else the Target's.
+    /// `event_send` with each path variable at the value `pins` holds, else the Target's: the
+    /// piece and trigger of `Track::event_message`, the one answer playback sends by.
     pub fn event_send_pinned(
         &self,
         track: TrackId,
         reference: &EventRef,
         pins: &PathValues,
     ) -> Option<(OscAddress, TriggerEncoding)> {
-        self.event_send_following(track, reference, pins)
-            .map(|(path, trigger, _)| (path, trigger))
-    }
-
-    /// `event_send_pinned`, and whether the send takes any path variable from the Target, so
-    /// playback samples it when the hit is sent (`TargetView::follows`).
-    pub(crate) fn event_send_following(
-        &self,
-        track: TrackId,
-        reference: &EventRef,
-        pins: &PathValues,
-    ) -> Option<(OscAddress, TriggerEncoding, bool)> {
-        // Device On is sampled when the hit is sent (`scheduler::switch`), not here: an envelope
-        // may switch the device between planning and sending.
-        let (device, definition) = self.event_def(track, reference)?;
-        let target = device.target_view(&self.definitions)?;
-        let path = target.piece_for(&definition.path, pins);
-        let follows = target.follows(&definition.path, pins);
-        Some((path, definition.trigger_encoding, follows))
+        let send = self
+            .track(track)?
+            .event_message(&self.definitions, reference, pins)?;
+        Some((send.piece.into_owned(), send.trigger))
     }
 
     /// `Track::hit` with a fresh project-wide device id; None for an unknown track.

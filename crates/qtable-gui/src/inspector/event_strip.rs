@@ -11,7 +11,8 @@ use crate::style::{self, detail};
 use iced::widget::{row, text};
 use iced::{Element, Length};
 use qtable_engine::model::{
-    ArgumentRef, Breakpoint, Clip, Event, FieldDef, HitRef, OscArgument, Project, TrackId,
+    ArgumentRef, Breakpoint, Clip, Event, FieldDef, HitRef, HitValues, OscArgument, Project,
+    TrackId,
 };
 use std::collections::HashMap;
 
@@ -111,16 +112,30 @@ pub(super) fn hit_panel(
     index: usize,
     event: &Event,
 ) -> Element<'static, Message> {
-    let definitions = project
-        .track(fields.track)
-        .and_then(|t| t.event_def(&project.definitions, event.definition.event()?))
-        .map(|(_, d)| d.fields.as_slice())
-        .unwrap_or_default();
+    let definitions = hit_fields(project, fields.track, event);
     let path = project
         .clip(fields.track, fields.slot)
         .and_then(|clip| super::hit_path::group(project, fields, clip, &[index]))
         .unwrap_or_default();
     detail::panel(hit_row(fields, index, event, definitions, path)).into()
+}
+
+/// The arguments a hit holds, as its event's owner declares them: a Target's fields, which
+/// name the hit row's arguments. None for a hit whose owner holds the message itself, or one
+/// that no longer resolves.
+pub(super) fn hit_fields<'a>(
+    project: &'a Project,
+    track: TrackId,
+    event: &Event,
+) -> &'a [FieldDef] {
+    project
+        .track(track)
+        .and_then(|t| t.event(&project.definitions, event.definition.event()?))
+        .and_then(|(_, info)| match info.values {
+            HitValues::OnHit(fields) => Some(fields),
+            HitValues::OnEvent(_) | HitValues::OnLane(_) => None,
+        })
+        .unwrap_or_default()
 }
 
 /// Several selected items: their summary, and the Path group of the selected hits whose path

@@ -9,7 +9,16 @@ pub(crate) const THICKNESS: f32 = 4.0;
 const MIN_BROWSER_WIDTH: f32 = 120.0;
 /// The Detail View's default share of the column below the Control Bar: grid 3, detail 2.
 const DEFAULT_DETAIL_SHARE: f32 = 0.4;
-const MIN_DETAIL_HEIGHT: f32 = 120.0;
+/// The least Detail View height: the device view's own height (238 pt), chosen 2026-12-16 so a
+/// clip shows its first message lanes. At that height the clip editor shows the ruler, three
+/// 24 pt lanes and the Message row, and the left column shows the Clip fields and the Launch
+/// header, its follow-action rows a scroll away. (On 2026-12-15 it was 360 pt, which also kept the
+/// follow-action rows in view; the lanes were what mattered.) Below the column's full height it
+/// scrolls.
+const MIN_DETAIL_HEIGHT: f32 = crate::style::detail::DEVICE_DETAIL_HEIGHT;
+/// The Detail View never gives up more than this, however short the window: it keeps showing
+/// and scrolls, rather than vanishing under the grid.
+const DETAIL_FLOOR_HEIGHT: f32 = 120.0;
 /// Room the grid keeps beside the Browser and above the Detail View.
 const MIN_GRID_WIDTH: f32 = 360.0;
 /// Header row, three slot rows, status row and Mixer (`grid::band::least_height`).
@@ -72,6 +81,13 @@ impl Sizes {
         self.browser_width = width;
     }
 
+    /// Startup-only capture layout: the Detail View dragged to `height` px (clamped like a drag),
+    /// so a short or minimum Detail View can be captured without desktop input.
+    #[cfg(any(test, feature = "dev-hooks"))]
+    pub(crate) fn capture_detail_height(&mut self, height: f32) {
+        self.detail_height = Some(height);
+    }
+
     /// Room for the clip editor's lanes: seven lanes and the strip beneath.
     #[cfg(any(test, feature = "dev-hooks"))]
     pub(crate) fn capture_lanes(&mut self) {
@@ -88,7 +104,14 @@ impl Sizes {
     /// current window size; `None` while it still takes its default share (2 of 5 parts).
     pub(crate) fn detail_height(&self) -> Option<f32> {
         self.detail_height
-            .map(|height| height.clamp(MIN_DETAIL_HEIGHT, self.max(Divider::Detail)))
+            .map(|height| height.clamp(self.min_detail_height(), self.max(Divider::Detail)))
+    }
+
+    /// The Detail View's minimum: `MIN_DETAIL_HEIGHT`, or less where the window is too short to
+    /// give that and still keep the grid's minimum. Then the grid keeps its minimum and the Detail
+    /// View's column scrolls (down to `DETAIL_FLOOR_HEIGHT`); the Detail View is never hidden.
+    fn min_detail_height(&self) -> f32 {
+        MIN_DETAIL_HEIGHT.min(self.max(Divider::Detail))
     }
 
     /// Device mode has one height; the remembered Clip/Scene size is left untouched.
@@ -99,11 +122,14 @@ impl Sizes {
                     .min((self.window.height - WINDOW_CHROME_HEIGHT - MIN_GRID_HEIGHT).max(0.0)),
             )
         } else {
-            // Short of room, even the default share must leave the grid its minimum height.
+            // Even the default share must reach the Detail View's minimum, so opening a clip shows
+            // its controls however the window is sized; the grid gives way down to its own minimum.
             self.detail_height().or_else(|| {
-                let grid_share =
-                    (self.window.height - WINDOW_CHROME_HEIGHT) * (1.0 - DEFAULT_DETAIL_SHARE);
-                (grid_share < MIN_GRID_HEIGHT).then(|| self.max(Divider::Detail))
+                let share = self.default_detail_height();
+                let shown = share
+                    .max(self.min_detail_height())
+                    .min(self.max(Divider::Detail));
+                (shown != share).then_some(shown)
             })
         }
     }
@@ -132,7 +158,7 @@ impl Sizes {
             Divider::Browser => self.browser_width(),
             Divider::Detail => self
                 .detail_height()
-                .unwrap_or_else(|| self.default_detail_height().max(MIN_DETAIL_HEIGHT)),
+                .unwrap_or_else(|| self.default_detail_height().max(self.min_detail_height())),
         };
         self.drag = Some(Drag {
             divider,
@@ -152,7 +178,7 @@ impl Sizes {
             Divider::Detail => {
                 let height = drag.start_size - (cursor.y - drag.start_cursor.y);
                 self.detail_height =
-                    Some(height.clamp(MIN_DETAIL_HEIGHT, self.max(Divider::Detail)));
+                    Some(height.clamp(self.min_detail_height(), self.max(Divider::Detail)));
             }
         }
     }
@@ -161,14 +187,13 @@ impl Sizes {
         self.drag = None;
     }
 
-    /// Largest size for the divider; never below its minimum, so a tiny window overflows
+    /// Largest size for the divider; never below its floor, so a tiny window overflows
     /// rather than inverting the clamp range.
     fn max(&self, divider: Divider) -> f32 {
         match divider {
             Divider::Browser => (self.window.width - MIN_GRID_WIDTH).max(MIN_BROWSER_WIDTH),
-            Divider::Detail => {
-                (self.window.height - WINDOW_CHROME_HEIGHT - MIN_GRID_HEIGHT).max(MIN_DETAIL_HEIGHT)
-            }
+            Divider::Detail => (self.window.height - WINDOW_CHROME_HEIGHT - MIN_GRID_HEIGHT)
+                .max(DETAIL_FLOOR_HEIGHT),
         }
     }
 }

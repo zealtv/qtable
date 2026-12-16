@@ -1176,10 +1176,49 @@ fn message_text_shows_an_underflowing_float_as_zero_and_control_characters_as_pi
     assert_eq!(message_text(&tiny), "/a 0.0");
     // A String holding control characters stays one line: each shows as its picture.
     let mut lane = MessageLane::parse(key(), "/b x").unwrap();
-    lane.arguments = vec![OscArgument::String("a\tb\nc\u{7f}".into())];
+    lane.arguments = vec![OscArgument::String("a\tb\nc\u{7f}".into()).into()];
     assert_eq!(message_text(&lane), "/b \"a␉b␊c␡\"");
     assert_eq!(
         message_parts(&lane),
         ("/b".to_owned(), "\"a␉b␊c␡\"".to_owned())
     );
+}
+
+#[test]
+fn an_expression_takes_the_parent_ink_wherever_it_sits_in_a_message_header() {
+    use HeaderInk::{Parent, Text};
+    use qtable_engine::model::{MessageKey, MessageLane};
+    let runs = |text: &str| {
+        let lane = MessageLane::parse(MessageKey("m".into()), text).unwrap();
+        let (address, arguments) = message_parts(&lane);
+        header_runs(&address, &arguments)
+    };
+    let run = |text: &str, ink| (text.to_owned(), ink);
+    // An expression in the address: dim between the bright literal parts, as the arguments are.
+    assert_eq!(
+        runs("/{pick(0..48)}/debug/id 1"),
+        [
+            run("/", Text),
+            run("{pick(0..48)}", Parent),
+            run("/debug/id", Text),
+            run(" 1", Parent),
+        ]
+    );
+    // In part of an address part, two in one address, and one as an argument.
+    assert_eq!(
+        runs("abs /box{rand(1, 4)}/{pick(a, b)} {rand(0.2, 0.8)} x"),
+        [
+            run("abs /box", Text),
+            run("{rand(1, 4)}", Parent),
+            run("/", Text),
+            run("{pick(a, b)}", Parent),
+            run(" {rand(0.2, 0.8)} x", Parent),
+        ]
+    );
+    // A constant message reads as before: the address bright, the arguments dim.
+    assert_eq!(
+        runs("/trig/gain 0 1"),
+        [run("/trig/gain", Text), run(" 0 1", Parent)]
+    );
+    assert_eq!(runs("/cue"), [run("/cue", Text)]);
 }

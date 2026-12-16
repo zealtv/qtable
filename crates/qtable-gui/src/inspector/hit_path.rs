@@ -53,9 +53,10 @@ pub(crate) fn hit_variables<'a>(
     track: TrackId,
     hit: &Event,
 ) -> Option<(TargetView<'a>, Vec<&'a PathVariable>)> {
-    let (device, definition) = project.event_def(track, hit.definition.event()?)?;
+    // Path variables are a Target's own: another owner's hit has none.
+    let (device, event) = project.event(track, hit.definition.event()?)?;
     let target = device.target_view(&project.definitions)?;
-    let variables = target.entry_variables(&definition.path);
+    let variables = target.entry_variables(event.path);
     Some((target, variables))
 }
 

@@ -140,6 +140,61 @@ and press Delete: the lane and its hits go, in one undo step. Message lanes copy
 to a new order by their headers, as envelope lanes do. [examples/messages.ron](examples/messages.ron)
 has a few to try.
 
+### Capture to a clip
+
+To keep how a device looks now, capture it into a clip. Right-click the device's title bar and choose
+**Capture to New Clip**: a one-bar clip, Loop off, named after the device, holds the current value of
+each of its parameters, Device On and path variables included, as one flat envelope each. What a
+capture takes is the value the control shows: while an envelope plays it is the envelope's value, after
+the clip stops the value it held, and a value you turned by hand is the hand's. Launching the clip sends
+every value on its launch beat, changed or not, and brings the device back to that state. The capture
+sends nothing itself.
+
+The clip goes in the selected slot on the device's track if it is empty, else the next free slot below
+it, else a new scene at the bottom. The new clip becomes the selection while the Detail View stays on
+the devices, so a second capture lands in the slot below the first. With several devices selected, one
+clip named after the track holds them all. The row is unavailable for a device with nothing beyond
+Device On (a Monitor) and on a track without clips (an Output or Group), where Info View says why.
+
+One control can be captured on its own: right-click a parameter's control (a Target's, a path
+variable's cell, a Particles control) for **Capture to Selected Clip**, shown when a clip is selected
+on that control's track, else **Capture to New Clip**. A capture into a selected clip replaces that
+argument's envelope and leaves the rest of the clip alone, so three right-clicks build a clip that
+sets three values: the first makes the clip and selects it, the next two add to it. If you had turned
+the control by hand over the clip playing on its track and capture into that clip, the control follows
+the clip again, at the same value. The status bar says what went in, and each capture is one undo
+step. [examples/particles-small-groups.ron](examples/particles-small-groups.ron) ends with a capture
+scene to launch and look at.
+
+### Expressions in messages
+
+Braces in a message hold a function, worked out again at each send: `/{pick(0..48)}/debug/id`
+lights one of 49 boxes per hit, and `/trig/gain {rand(0.2, 0.8)}` sends a different gain each
+time. Type them in the Message field or straight into an empty slot after `/`, as any message.
+
+- `pick(set)` sends one value of the set, chosen evenly: `pick(0..48)`, `pick(intro, verse)`,
+  `pick(0..7, all, g1)`. A set lists whole numbers, ranges, names and (as an argument) Floats,
+  each value once.
+- `shuffle(set)` sends each value of the set once in a random order, then a new order, never the
+  same value twice in a row: up to 1024 values, counted along the lane's hits.
+- `rand(a, b)` sends a number from `a` to `b`: an Int from two whole numbers, both ends included,
+  else a Float from `a` up to just under `b`.
+- `truepick`, `trueshuffle` and `truerand` do the same, but differently every session. The
+  others repeat: load the set and launch it the same way and the same values play, as follow
+  actions do.
+- An expression can be part of an address (`/box{pick(1..4)}/in`, every value it could give
+  checked as you press Return) or a whole argument, whose OSC type is fixed by what it holds.
+- The same expression, spelled the same, in the same clip on the same beat gives the same value,
+  so several messages can reach one random box: `/{pick(0..48)}/opacity 0.5` and
+  `/{pick(0..48)}/feedback 100` on one beat go to the same box. Another spelling draws on its
+  own, even over the same values (`pick(0, 1..48)`), as does another beat or another clip.
+
+The lane header shows the message as typed, an expression in the dimmer ink the values take, and
+pointing at the lane gives a line per expression in Info View ("pick(0..48): one of 49 values,
+chosen at each send"); the Monitor shows what was sent. Braces holding something else are refused
+in the status bar: `/{0..49}/debug/id` says "braces in a message hold a function: {pick(0..49)}".
+[examples/random-debug-id.ron](examples/random-debug-id.ron) holds a random debug-id lane.
+
 ### Import a receiver
 
 If the receiver publishes an OSCQuery namespace, qtable can build its Targets for you:

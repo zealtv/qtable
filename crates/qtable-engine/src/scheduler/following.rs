@@ -14,20 +14,8 @@ use rosc::OscMessage;
 
 use super::values::{InForce, Values};
 use super::*;
-use crate::model::{
-    DeviceRef, FieldDef, ParameterKey, ParameterRef, PathValues, TARGET_PATH, TargetView,
-};
+use crate::model::{DeviceRef, FieldDef, ParameterRef, PathValues, TargetView};
 use std::borrow::Cow;
-
-/// The parameter under `TARGET_PATH` that holds the path variables of the Target `device` on
-/// `track`. The planner builds it once per following hit, so dispatch builds no key.
-pub(super) fn variables_parameter(track: TrackId, device: crate::model::DeviceId) -> ParameterRef {
-    ParameterRef {
-        track,
-        device: DeviceRef::Chain(device),
-        key: ParameterKey(TARGET_PATH.into()),
-    }
-}
 
 /// `pins` with each variable of `target` they don't pin at its value at the musical instant
 /// `musical`: what automation or a hand gives then, read to the nearest step, else the value
@@ -114,12 +102,10 @@ impl Planner {
         let target = track.target_view(&self.project.definitions, reference.device)?;
         let musical = delay::shift(event.at, -self.project.send_delay_ms(voice.track, output))?;
         let pins = sampled_pins(values, parameter, &target, &hit.variables, musical);
-        let (piece, _) = self
-            .project
-            .event_send_pinned(voice.track, reference, &pins)?;
+        let send = track.event_message(&self.project.definitions, reference, &pins)?;
         let address = self
             .project
-            .resolve_event_address(voice.track, output, &piece)?;
+            .resolve_event_address(voice.track, output, &send.piece)?;
         (address != message.addr).then(|| {
             OscPacket::Message(OscMessage {
                 addr: address,

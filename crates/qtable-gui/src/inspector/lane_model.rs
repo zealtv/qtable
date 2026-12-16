@@ -145,7 +145,7 @@ impl LaneModel {
                 super::event_editor::lanes::Identity::Event(reference) => {
                     let (device, name) = owner.map_or_else(Default::default, |t| {
                         (
-                            t.event_def(&project.definitions, &reference)
+                            t.event(&project.definitions, &reference)
                                 .map(|(d, _)| d.name.clone())
                                 .unwrap_or_default(),
                             t.event_label(&project.definitions, &reference).into_owned(),
@@ -271,7 +271,7 @@ impl LaneModel {
 /// absolute) in text ink, and the arguments after it in parent ink. Both as `shown`.
 pub(crate) fn message_parts(message: &qtable_engine::model::MessageLane) -> (String, String) {
     let text = message.text();
-    let address = match &message.path {
+    let address = match message.path.address() {
         OscAddress::Relative(path) => path.len(),
         OscAddress::Absolute(path) => "abs ".len() + path.len(),
     };
@@ -280,6 +280,41 @@ pub(crate) fn message_parts(message: &qtable_engine::model::MessageLane) -> (Str
         shown(address).into_owned(),
         shown(arguments.trim_start()).into_owned(),
     )
+}
+
+/// How a message lane's header inks one run of its text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HeaderInk {
+    /// The address's literal text.
+    Text,
+    /// The arguments, and an expression wherever it sits.
+    Parent,
+}
+
+/// A message row's header as runs in their inks (design of 2026-12-15, "How it reads"): the
+/// address in text ink, except an expression in it, which takes the dimmer parent ink the
+/// arguments after it take. `address` and `arguments` are the row's `name` and `device`
+/// (`message_parts`); the arguments' run starts with the space that separates them.
+pub(crate) fn header_runs(address: &str, arguments: &str) -> Vec<(String, HeaderInk)> {
+    let mut runs = Vec::new();
+    let mut rest = address;
+    // An address holds a brace only around an expression, and an address expression holds no
+    // quoted text, so the first `}` closes it.
+    while let Some(open) = rest.find('{') {
+        let close = rest[open..].find('}').map_or(rest.len(), |i| open + i + 1);
+        if open > 0 {
+            runs.push((rest[..open].to_owned(), HeaderInk::Text));
+        }
+        runs.push((rest[open..close].to_owned(), HeaderInk::Parent));
+        rest = &rest[close..];
+    }
+    if !rest.is_empty() {
+        runs.push((rest.to_owned(), HeaderInk::Text));
+    }
+    if !arguments.is_empty() {
+        runs.push((format!(" {arguments}"), HeaderInk::Parent));
+    }
+    runs
 }
 
 /// A message lane's whole text as the Message field shows it (`shown`).

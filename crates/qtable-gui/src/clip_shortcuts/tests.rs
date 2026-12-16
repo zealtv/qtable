@@ -138,7 +138,8 @@ fn detail_delete_removes_the_selected_event_and_keeps_the_clip() {
             .unwrap()
             .find_event(&app.project().definitions, &path);
         let x = x.unwrap_or_else(|| {
-            let edit = qtable_engine::edit::LaneEdit::AddPath("/x".into());
+            let x = crate::inspector::event_editor::test_event(&mut app, key.track, "/x").unwrap();
+            let edit = qtable_engine::edit::LaneEdit::AddEvent(x.clone());
             crate::edit_actions::run_edit(
                 &mut app,
                 qtable_engine::engine::Command::Edit(qtable_engine::edit::ProjectEdit::EditLane {
@@ -147,11 +148,7 @@ fn detail_delete_removes_the_selected_event_and_keeps_the_clip() {
                     edit,
                 }),
             );
-            app.project()
-                .track(key.track)
-                .unwrap()
-                .find_event(&app.project().definitions, &path)
-                .unwrap()
+            x
         });
         let _ = crate::update::update(
             &mut app,
@@ -630,4 +627,115 @@ fn slash_is_read_as_typed_and_never_with_a_chord_a_repeat_or_a_field_holding_it(
         None,
         "? opens the Info View"
     );
+}
+
+fn actives(app: &App) -> Vec<Option<bool>> {
+    app.project().tracks[0]
+        .slots
+        .iter()
+        .map(|slot| slot.clip.as_ref().map(|clip| clip.active))
+        .collect()
+}
+
+#[test]
+fn zero_turns_the_selected_clip_off_and_on_through_the_update_router() {
+    let mut app = app();
+    let revision = app.project_revision();
+    press(&mut app, Key::Character("0".into()), Modifiers::NONE);
+    assert_eq!(actives(&app)[0], Some(false));
+    assert_eq!(app.project_revision(), revision + 1);
+    assert_eq!(app.focus, Focus::Grid);
+    press(&mut app, Key::Character("0".into()), Modifiers::NONE);
+    assert_eq!(actives(&app)[0], Some(true));
+    // The Clip View's switch makes the same edit, and Undo takes it back alone. A release ends
+    // the span the keys made, as the window's own key release would.
+    let _ = crate::update::update(&mut app, Message::ReleaseKeys);
+    let track = app.project().tracks[0].id;
+    let _ = crate::update::update(
+        &mut app,
+        Message::Inspector(crate::inspector::Message::ToggleActive(track, 0)),
+    );
+    assert_eq!(actives(&app)[0], Some(false));
+    let _ = crate::undo::update(&mut app, crate::undo::Step::Undo);
+    assert_eq!(actives(&app)[0], Some(true));
+}
+
+#[test]
+fn zero_takes_every_selected_clip_to_the_opposite_of_the_primary_in_one_edit() {
+    let mut app = app();
+    let track = app.project().tracks[0].id;
+    for slot in [1, 2] {
+        let _ = crate::update::update(&mut app, Message::Grid(grid::Action::Select(track, slot)));
+        let _ = crate::update::update(&mut app, Message::Edit(EditMessage::CreateSelectedClip));
+    }
+    // Slot 1 is already off; slot 0 is primary and on, so all three go off.
+    let _ = crate::update::update(
+        &mut app,
+        Message::Inspector(crate::inspector::Message::ToggleActive(track, 1)),
+    );
+    let _ = crate::update::update(&mut app, Message::Grid(grid::Action::Select(track, 0)));
+    app.selection.clips.members = [0, 1, 2]
+        .map(|slot| grid::Selection { track, slot })
+        .to_vec();
+    app.focus = Focus::Grid;
+    let revision = app.project_revision();
+    press(&mut app, Key::Character("0".into()), Modifiers::NONE);
+    assert_eq!(actives(&app)[..3], [Some(false); 3]);
+    assert_eq!(app.project_revision(), revision + 1);
+    press(&mut app, Key::Character("0".into()), Modifiers::NONE);
+    assert_eq!(actives(&app)[..3], [Some(true); 3]);
+}
+
+#[test]
+fn the_slot_menu_s_activate_entry_does_what_zero_does_to_the_whole_selection() {
+    let mut app = app();
+    let track = app.project().tracks[0].id;
+    let _ = crate::update::update(&mut app, Message::Grid(grid::Action::Select(track, 1)));
+    let _ = crate::update::update(&mut app, Message::Edit(EditMessage::CreateSelectedClip));
+    let _ = crate::update::update(&mut app, Message::Grid(grid::Action::Select(track, 0)));
+    app.selection.clips.members = [0, 1].map(|slot| grid::Selection { track, slot }).to_vec();
+    // A menu entry works wherever the menu opened, not only with the grid focused.
+    app.focus = Focus::Detail;
+    let _ = crate::update::update(&mut app, Message::ReleaseKeys);
+    let revision = app.project_revision();
+    let _ = crate::update::update(&mut app, Message::Edit(EditMessage::ToggleSelectedActive));
+    assert_eq!(actives(&app)[..2], [Some(false); 2]);
+    assert_eq!(app.project_revision(), revision + 1);
+    let _ = crate::undo::update(&mut app, crate::undo::Step::Undo);
+    assert_eq!(actives(&app)[..2], [Some(true); 2]);
+}
+
+#[test]
+fn zero_on_an_empty_slot_or_outside_the_grid_does_nothing() {
+    let mut app = app();
+    let track = app.project().tracks[0].id;
+    let _ = crate::update::update(&mut app, Message::Grid(grid::Action::Select(track, 1)));
+    app.focus = Focus::Grid;
+    let revision = app.project_revision();
+    press(&mut app, Key::Character("0".into()), Modifiers::NONE);
+    assert_eq!(app.project_revision(), revision);
+    let _ = crate::update::update(&mut app, Message::Grid(grid::Action::Select(track, 0)));
+    for focus in [Focus::Browser, Focus::Detail] {
+        app.focus = focus;
+        let _ = crate::update::update(&mut app, Message::ClipShortcut(Shortcut::ToggleActive));
+        assert_eq!(actives(&app)[0], Some(true), "{focus:?}");
+    }
+}
+
+#[test]
+fn zero_is_a_shortcut_only_unmodified_unrepeated_and_when_no_field_took_it() {
+    let zero = Key::Character("0".into());
+    assert_eq!(
+        key(&zero, Modifiers::NONE, false, true),
+        Some(Shortcut::ToggleActive)
+    );
+    assert_eq!(
+        key(&zero, Modifiers::NONE, false, false),
+        None,
+        "a field took it"
+    );
+    assert_eq!(key(&zero, Modifiers::NONE, true, true), None, "repeat");
+    for chord in [Modifiers::COMMAND, Modifiers::ALT, Modifiers::SHIFT] {
+        assert_eq!(key(&zero, chord, false, true), None, "{chord:?}");
+    }
 }

@@ -402,7 +402,9 @@ fn last_scene_clicks_reach_the_grid_through_the_application_layout() {
             // Like the Browser, the output columns would leave a 220 px window no grid.
             app.chrome.outputs_open = false;
             app.chrome.strip_open = false;
-            for size in [Size::new(800.0, 600.0), Size::new(220.0, 600.0)] {
+            for size in [Size::new(800.0, 900.0), Size::new(220.0, 900.0)] {
+                // The Detail View's height follows the window size the layout is given.
+                app.dividers.resize_window(size);
                 // A 220 px window fits the grid only with its Browser collapsed.
                 for browser_open in [false, true] {
                     if browser_open && size.width < 800.0 {
@@ -423,14 +425,15 @@ fn last_scene_clicks_reach_the_grid_through_the_application_layout() {
 fn horizontal_overflow_does_not_swallow_last_scene_launch_or_selection() {
     let renderer = renderer();
     for scene_count in [1, 8] {
-        for size in [Size::new(800.0, 600.0), Size::new(1440.0, 900.0)] {
+        for size in [Size::new(800.0, 900.0), Size::new(1440.0, 900.0)] {
             let mut app = App::new(
                 Engine::new(project(scene_count, false, 16)).unwrap(),
                 "120".into(),
                 None,
             );
-            // The I/O and mixer bands take 192 px of a 600 px window's grid, as the outputs would.
+            // The I/O and mixer bands take 192 px of the window's grid, as the outputs would.
             app.chrome.strip_open = false;
+            app.dividers.resize_window(size);
             for browser_open in [false, true] {
                 app.chrome.browser_open = browser_open;
                 for detail_open in [false, true] {
@@ -454,10 +457,11 @@ fn fresh_new_project_has_eight_clickable_slots_and_can_create_and_launch() {
     };
     send(&mut app, Message::Files(FileMessage::New));
     assert_eq!(app.project().tracks.len(), 1);
+    let size = Size::new(800.0, 900.0);
+    app.dividers.resize_window(size);
     for slot in 0..8 {
-        layout_clicks(&app, &renderer, Size::new(800.0, 600.0), false, slot);
+        layout_clicks(&app, &renderer, size, false, slot);
     }
-    let size = Size::new(800.0, 600.0);
     // The first row is a selectable model slot before any Add Scene action.
     let actions = layout_clicks(&app, &renderer, size, false, 0);
     apply_and_check_actions(

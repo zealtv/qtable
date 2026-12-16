@@ -27,6 +27,9 @@ impl Planner {
             .project
             .clip(track, slot)
             .ok_or_else(|| invalid("empty or unknown slot/track"))?;
+        if !clip.active {
+            return self.launch_deactivated(track, slot, clock, now);
+        }
         let stopped = !clock.is_playing();
         let beat = if stopped {
             BeatTime::ZERO
@@ -60,6 +63,25 @@ impl Planner {
             clock.play(now);
         }
         Ok(launch)
+    }
+
+    /// A deactivated clip launches as a stop does (Live 12.1, observed over AbletonOSC on
+    /// 2026-12-15): it shows as fired until the global launch point, where the track's playing
+    /// clip stops and nothing plays. A stopped transport stays stopped. Returns the stop's beat.
+    fn launch_deactivated(
+        &mut self,
+        track: TrackId,
+        slot: usize,
+        clock: &impl TempoClock,
+        now: Instant,
+    ) -> io::Result<BeatTime> {
+        self.request_slot_stop(track, slot, clock, now)?;
+        match self.stops.get(&track) {
+            Some(stop) => Ok(stop.beat),
+            None => clock
+                .beat_at(now)
+                .ok_or_else(|| invalid("clock position unavailable")),
+        }
     }
 
     /// Clicking an empty slot either requests a track stop or leaves it untouched.
@@ -169,7 +191,13 @@ impl Planner {
                 .project
                 .clip_slot(track, row)
                 .ok_or_else(|| invalid("unknown slot/track"))?;
-            if slot.clip.is_some() {
+            if slot.clip.as_ref().is_some_and(|clip| !clip.active) {
+                // A deactivated clip stops its track at the scene's launch point, whatever its
+                // stop button (Live 12.1, observed 2026-12-15).
+                if staged.request_slot_stop(track, row, clock, now)? {
+                    immediate.push(track);
+                }
+            } else if slot.clip.is_some() {
                 // Every stopped clip uses beat zero, even after the first starts playback.
                 if !clock.is_playing() {
                     staged_clock = clock.clone();
@@ -316,6 +344,7 @@ impl Planner {
         let follow_done = !clip.follow_actions.actions.enabled;
         let actions = clip.follow_actions.actions.clone();
         let order = rebase::event_order(clip);
+        let lane_orders = rebase::lane_orders(clip, &order);
         let (origin, cursor) = self.start_position(track, clip, &order, launch);
         // Live chooses the follow destination when the clip launches.
         let queued = (!follow_done).then(|| self.draw_follow(&actions));
@@ -354,6 +383,7 @@ impl Planner {
                 &HashMap::new(),
             )),
             jump_cursors: HashMap::new(),
+            lane_orders,
             order,
             follow_done,
             queued,

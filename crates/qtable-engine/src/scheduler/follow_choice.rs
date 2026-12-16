@@ -69,43 +69,50 @@ impl Planner {
         let last = (source + 1..slots.len())
             .find(|&i| slots[i].clip.is_none())
             .map_or(slots.len() - 1, |i| i - 1);
-        let count = last - first + 1;
+        // A deactivated clip keeps its place in the group but is never chosen: Next passes over
+        // it and Any doesn't pick it (Live 12.1, observed 2026-12-15). Previous, First, Last
+        // and Other skip it the same way. The playing source is active, since turning a clip
+        // off stops it.
+        let active = |i: &usize| slots[*i].clip.as_ref().is_some_and(|clip| clip.active);
+        let actives: Vec<usize> = (first..=last).filter(active).collect();
+        let first_active = actives.first().copied().unwrap_or(source);
+        let last_active = actives.last().copied().unwrap_or(source);
         let destination = match queued.action {
             FollowAction::NoAction => return FollowOutcome::Nothing,
             // Live 12 manual: Stop overrides loop/region settings.
             FollowAction::Stop => return FollowOutcome::Stop,
             FollowAction::PlayAgain => source,
-            FollowAction::Previous => {
-                if source == first {
-                    if PREVIOUS_WRAPS { last } else { first }
-                } else {
-                    source - 1
-                }
-            }
-            FollowAction::Next => {
-                if source == last {
-                    first
-                } else {
-                    source + 1
-                }
-            }
-            FollowAction::First => first,
-            FollowAction::Last => last,
+            FollowAction::Previous => match actives.iter().rev().find(|&&i| i < source) {
+                Some(&i) => i,
+                None if PREVIOUS_WRAPS => last_active,
+                None => first_active,
+            },
+            FollowAction::Next => actives
+                .iter()
+                .find(|&&i| i > source)
+                .copied()
+                .unwrap_or(first_active),
+            FollowAction::First => first_active,
+            FollowAction::Last => last_active,
             FollowAction::Any => {
-                if count == 1 && !SINGLETON_RESTARTS {
-                    return FollowOutcome::Nothing;
-                }
-                first + scale(queued.pick, count)
-            }
-            FollowAction::Other => {
-                if count == 1 {
+                if actives.len() <= 1 {
                     if !SINGLETON_RESTARTS {
                         return FollowOutcome::Nothing;
                     }
                     source
                 } else {
-                    let candidate = first + scale(queued.pick, count - 1);
-                    candidate + usize::from(candidate >= source)
+                    actives[scale(queued.pick, actives.len())]
+                }
+            }
+            FollowAction::Other => {
+                let others: Vec<usize> = actives.into_iter().filter(|&i| i != source).collect();
+                if others.is_empty() {
+                    if !SINGLETON_RESTARTS {
+                        return FollowOutcome::Nothing;
+                    }
+                    source
+                } else {
+                    others[scale(queued.pick, others.len())]
                 }
             }
             FollowAction::Jump(scene) => {
@@ -116,6 +123,11 @@ impl Planner {
             }
         };
         match slots.get(destination) {
+            // A Jump has no other clip to choose: onto a deactivated clip it launches it, which
+            // stops the track as a launch of one does (a choice; Live wasn't checked here).
+            Some(slot) if slot.clip.as_ref().is_some_and(|clip| !clip.active) => {
+                FollowOutcome::Stop
+            }
             Some(slot) if slot.clip.is_some() => FollowOutcome::Launch(destination),
             Some(slot) if EMPTY_JUMP_STOP_BUTTON && slot.has_stop_button => FollowOutcome::Stop,
             _ => FollowOutcome::Nothing,

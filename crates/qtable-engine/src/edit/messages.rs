@@ -1,6 +1,6 @@
 //! Message lanes typed as text. The engine parses, so every client types the same syntax and
 //! gets the same refusals (`parse_message`).
-use super::{EditReport, get_slot, get_track, lane_list};
+use super::{EditReport, get_slot, lane_list};
 use crate::model::*;
 
 fn err(message: &str) -> ModelError {
@@ -51,15 +51,12 @@ pub(super) fn create_clip(
     text: &str,
 ) -> Result<(), ModelError> {
     let lane = MessageLane::parse(MessageKey::fresh([]), text)?;
-    let id = project.next_clip_id();
     let length = project.time_signature.bar_length();
-    let colour = get_track(project, track)?.colour;
+    let mut clip = super::clips::new_clip(project, track, "", length)?;
     let target = get_slot(project, track, slot)?;
     if target.clip.is_some() {
         return Err(err("slot already contains a clip"));
     }
-    let mut clip = Clip::new(id, "", length, colour)?;
-    clip.looping = false;
     clip.events.push(Event {
         position: BeatTime::ZERO,
         definition: HitRef::Message(lane.key.clone()),

@@ -1,5 +1,7 @@
 //! Pure OSC composition shared by playback and previews.
-use super::{Ancestor, DefinitionId, DeviceId, EntryKey, OscAddress, Project, Track, TrackId};
+use super::{
+    Ancestor, DefinitionId, DeviceHost, DeviceId, EntryKey, OscAddress, Project, Track, TrackId,
+};
 
 /// Trim boundary slashes only; preserve interior slashes and root suffixes.
 /// Absolute addresses bypass the path verbatim.
@@ -42,8 +44,9 @@ impl Project {
     }
 
     /// The inherited part before the piece at `level`, for one destination: destination
-    /// path, outer-to-inner group paths, then (Under and Device) the source's own path. Device also adds its own path. The
-    /// source's own path is skipped when it sends to itself, and at Track level a
+    /// path, outer-to-inner group paths, then (Under and Device) the source's own path. Device
+    /// also adds the device's own Path, as its kind answers (None for a device without
+    /// events). The source's own path is skipped when it sends to itself, and at Track level a
     /// destination's own Path inherits nothing.
     pub fn inherited_path(
         &self,
@@ -66,8 +69,9 @@ impl Project {
             .chain(under)
             .fold(String::new(), |all, path| all + path.as_str());
         match level {
+            // The device answers for its own Path: a Target's Target Path, another kind's own.
             PathLevel::Device(id) => {
-                Some(namespace + own.target_view(&self.definitions, id)?.path().as_str())
+                Some(namespace + DeviceHost::new(own.device(id)?, &self.definitions).path()?)
             }
             _ => Some(namespace),
         }

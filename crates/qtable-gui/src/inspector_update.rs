@@ -62,6 +62,9 @@ pub(crate) fn handle_inspector(app: &mut App, message: inspector::Message) {
                 }),
             );
         }
+        M::ToggleActive(track, slot) => {
+            crate::clip_actions::toggle_active(app, crate::grid::Selection { track, slot })
+        }
         M::Quantisation(track, slot, q) => execute_edit(
             app,
             Command::Edit(ProjectEdit::SetClipQuantisation {

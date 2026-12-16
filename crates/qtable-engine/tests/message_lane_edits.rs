@@ -467,34 +467,6 @@ fn removing_every_device_keeps_message_lanes_and_hits() {
 }
 
 #[test]
-fn a_target_lanes_set_path_keeps_message_lanes_in_place() {
-    let mut p = project();
-    // Another clip's lane on `/other` makes SetPath re-point rather than rename in place, which
-    // rebuilds the clip's lane list.
-    on_lane(&mut p, ONE, 1, LaneEdit::AddPath("/other".into())).unwrap();
-    on_lane(
-        &mut p,
-        ONE,
-        0,
-        LaneEdit::SetPath {
-            lane: 0,
-            path: "/other".into(),
-        },
-    )
-    .unwrap();
-    let (before, c) = (project(), clip(&p, ONE, 0).clone());
-    let old = clip(&before, ONE, 0);
-    assert_ne!(
-        c.lane_refs(),
-        old.lane_refs(),
-        "the Target lane was re-pointed"
-    );
-    assert_eq!(c.lanes.len(), 3);
-    assert_eq!(c.lanes[1..], old.lanes[1..]);
-    assert_eq!(bangs(&c), bangs(old));
-}
-
-#[test]
 fn definition_and_target_edits_leave_message_hits_alone() {
     let mut p = project();
     let device = p.tracks[0].devices[0].id;

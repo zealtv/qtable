@@ -125,6 +125,11 @@ pub(crate) struct Theme {
     pub clip_text: Color,
     /// qtable's own: ink on a dark clip colour or a lit chooser.
     pub clip_text_light: Color,
+    /// DeactivatedClipHeader: a deactivated clip's body (Clip Activator off), a translucent grey
+    /// drawn over the slot.
+    pub deactivated_clip: Color,
+    /// DeactivatedClipHeaderForeground: a deactivated clip's name.
+    pub deactivated_clip_foreground: Color,
     /// qtable's own: the device chain behind the device bodies (sampled from Live, 2026-10-15).
     pub chain_background: Color,
     /// qtable's own: the rule that opens each strip row, darker than the panel.
@@ -190,6 +195,11 @@ pub(crate) const LIVE_DARK: Theme = Theme {
     selection_inactive: rgb(104, 125, 133),
     clip_text: Color::BLACK,
     clip_text_light: Color::WHITE,
+    deactivated_clip: Color {
+        a: 0xdf as f32 / 255.0,
+        ..rgb(0x69, 0x69, 0x69)
+    },
+    deactivated_clip_foreground: rgb(0x2a, 0x2a, 0x2a),
     chain_background: rgb(43, 43, 43),
     row_rule: Color::from_rgb(0.145, 0.145, 0.145),
     neutral: Color::from_rgb(0.7, 0.7, 0.7),
@@ -272,7 +282,7 @@ pub(crate) fn ink(background: Color) -> Color {
 mod tests {
     use super::*;
 
-    /// Compares four chrome colours with Live 12's `Default Dark Neutral Medium.ask`. The file
+    /// Compares chrome and clip colours with Live 12's `Default Dark Neutral Medium.ask`. The file
     /// is Ableton's and isn't distributed with qtable, so the test reads it only where
     /// `QTABLE_LIVE_THEME_ASK` names a copy. With the variable unset the test skips and says
     /// so on stderr; with it set, a missing or empty file fails the test, so a wrong path
@@ -303,9 +313,19 @@ mod tests {
             ),
             ("ControlSelectionFrame", LIVE_DARK.control_selection_frame),
             ("ChosenRecord", LIVE_DARK.chosen_record),
+            ("DeactivatedClipHeader", LIVE_DARK.deactivated_clip),
+            (
+                "DeactivatedClipHeaderForeground",
+                LIVE_DARK.deactivated_clip_foreground,
+            ),
         ] {
-            let [r, g, b, _] = color.into_rgba8();
-            let entry = format!("<{name} Value=\"#{r:02x}{g:02x}{b:02x}\"");
+            let [r, g, b, a] = color.into_rgba8();
+            let alpha = if a == 255 {
+                String::new()
+            } else {
+                format!("{a:02x}")
+            };
+            let entry = format!("<{name} Value=\"#{r:02x}{g:02x}{b:02x}{alpha}\"");
             assert!(
                 source.contains(&entry),
                 "{name} must use its retained Live theme value"

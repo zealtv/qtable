@@ -190,6 +190,8 @@ pub(crate) enum Action {
     Target(target_face::Action),
     Monitor(monitor_face::Action),
     Particles(particles_face::Action),
+    /// The title bar menu's Capture to New Clip, acting on the device selection.
+    CaptureToNewClip(DeviceId),
     /// A click on a source in the meter popup or the Monitor: reveal what sent.
     RevealSource(qtable_engine::source::Source),
 }
@@ -337,6 +339,7 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
         Action::RevealSource(source) => {
             reveal_source(app, source);
         }
+        Action::CaptureToNewClip(id) => crate::state_capture::capture_devices(app, id),
         Action::Begin(id, origin) => {
             if app.device_chain.renaming.is_some() {
                 commit_rename(app);
@@ -645,6 +648,8 @@ pub(crate) fn menu_entries(app: &App, device: DeviceId) -> Vec<crate::context_me
         )
     })
     .collect();
+    entries.push(Entry::Separator);
+    entries.push(crate::state_capture::device_entry(app, device));
     // A Target's own rows: the definition commands, after the rest.
     if let Some(definition) = target_face::shared::menu_entries(app, device) {
         entries.push(Entry::Separator);
@@ -670,15 +675,11 @@ fn select_event(
     reference: qtable_engine::model::EventRef,
     scroll: bool,
 ) {
-    if app
-        .project()
-        .track(track)
-        .and_then(|t| t.event_def(&app.project().definitions, &reference))
-        .is_none()
-        || !reveal(app, reference.device, scroll)
-    {
+    if app.project().event(track, &reference).is_none() || !reveal(app, reference.device, scroll) {
         return;
     }
+    // Only a Target's face has entries: on another device this selects nothing, and the device
+    // is revealed alone.
     target_face::select_entry(app, reference.device, reference.key);
 }
 
@@ -799,9 +800,12 @@ pub(crate) fn reveal_source(app: &mut App, source: qtable_engine::source::Source
             let Some(event) = app
                 .project()
                 .track(track)
-                .and_then(|t| t.devices.iter().find(|d| d.id == device))
-                .and_then(|d| d.target_view(&app.project().definitions))
-                .and_then(|t| t.events().iter().find(|e| KeyId::of(&e.key.0) == key))
+                .and_then(|t| t.host(&app.project().definitions, DeviceRef::Chain(device)))
+                .and_then(|host| {
+                    host.events()
+                        .into_iter()
+                        .find(|e| KeyId::of(&e.key.0) == key)
+                })
                 .map(|e| e.key.clone())
             else {
                 return false;

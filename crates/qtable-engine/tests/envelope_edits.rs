@@ -195,19 +195,28 @@ fn cross_track_copy_adopts_the_parameter_without_duplicate_definitions() {
     assert_eq!(lanes[0].envelope().unwrap().points, env(&p).points);
 }
 
+/// A lane on track 1's first clip for the event at `path` in the track's first Target, added to
+/// that Target's definition when it has none.
+fn add_lane(p: &mut Project, path: &str) {
+    let reference = p
+        .ensure_event(TrackId(1), OscAddress::Relative(path.into()), &[])
+        .unwrap();
+    edit::apply(
+        p,
+        ProjectEdit::EditLane {
+            track: TrackId(1),
+            slot: 0,
+            edit: LaneEdit::AddEvent(reference),
+        },
+    )
+    .unwrap();
+}
+
 #[test]
 fn removing_an_event_preserves_mixed_lane_order() {
     let (mut p, _) = setup();
     for path in ["/a", "/b"] {
-        edit::apply(
-            &mut p,
-            ProjectEdit::EditLane {
-                track: TrackId(1),
-                slot: 0,
-                edit: LaneEdit::AddPath(path.into()),
-            },
-        )
-        .unwrap();
+        add_lane(&mut p, path);
     }
     p.tracks[0].slots[0].clip.as_mut().unwrap().lanes.swap(0, 1);
     let before = p.tracks[0].slots[0].clip.as_ref().unwrap().lanes.clone();
@@ -216,7 +225,7 @@ fn removing_an_event_preserves_mixed_lane_order() {
         ProjectEdit::EditLane {
             track: TrackId(1),
             slot: 0,
-            edit: LaneEdit::Remove { lane: 0 },
+            edit: LaneEdit::RemoveMany { lanes: vec![0] },
         },
     )
     .unwrap();
@@ -229,15 +238,7 @@ fn removing_an_event_preserves_mixed_lane_order() {
 #[test]
 fn definition_removal_counts_a_mixed_clip_once() {
     let (mut p, target) = setup();
-    edit::apply(
-        &mut p,
-        ProjectEdit::EditLane {
-            track: TrackId(1),
-            slot: 0,
-            edit: LaneEdit::AddPath("/hit".into()),
-        },
-    )
-    .unwrap();
+    add_lane(&mut p, "/hit");
     assert_eq!(p.tracks[0].field_uses(&target), (1, 2));
     let report = edit::apply(
         &mut p,
@@ -377,15 +378,7 @@ fn cross_track_matching_conforms_and_move_renews_target() {
 #[test]
 fn moving_an_envelope_uses_mixed_lane_indices_and_rejects_invalid_indices() {
     let (mut p, target) = setup();
-    edit::apply(
-        &mut p,
-        ProjectEdit::EditLane {
-            track: TrackId(1),
-            slot: 0,
-            edit: LaneEdit::AddPath("/hit".into()),
-        },
-    )
-    .unwrap();
+    add_lane(&mut p, "/hit");
     envelope(
         &mut p,
         EnvelopeEdit::Move {

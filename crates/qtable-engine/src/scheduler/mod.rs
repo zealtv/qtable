@@ -16,7 +16,7 @@ use crate::model::{
     Tempo, TrackId,
 };
 use crate::resolver::{ReportGate, Resolver, unresolved_error};
-use crate::sender::{OscSender, event_packet};
+use crate::sender::OscSender;
 use crate::supervise::report_panic;
 
 pub(crate) use events::EventSink;
@@ -33,7 +33,7 @@ mod automation;
 mod jumps;
 mod values;
 mod variable_address;
-pub use automation::{AutomationState, AutomationValue, device_on_in};
+pub use automation::{AutomationState, AutomationValue, device_on_in, in_force, value_in_force};
 mod catch_up;
 #[cfg(test)]
 mod catch_up_tests;
@@ -103,6 +103,9 @@ mod group_tests;
 
 #[cfg(test)]
 mod stopping_tests;
+
+#[cfg(test)]
+mod deactivate_tests;
 
 #[cfg(test)]
 mod backlog_turn_tests;

@@ -282,7 +282,7 @@ fn upgraded_v8_fixture_keeps_hit_times_and_wire_arguments() {
         let clip = project.tracks[1].slots[0].clip.as_mut().unwrap();
         clip.looping = looping;
         let expected_arguments =
-            event_packet(&clip.events[0], crate::model::TriggerEncoding::Bare, "");
+            crate::sender::event_packet(&clip.events[0], crate::model::TriggerEncoding::Bare, "");
         let start = Instant::now();
         let clock = clock(start);
         let mut p = Planner::new(project, Duration::from_millis(2900)).unwrap();

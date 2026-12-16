@@ -107,6 +107,42 @@ pub(crate) fn recolour_clip(
     execute_edit(app, Command::Edit(edit));
 }
 
+/// The Clip Activator, from the Clip View's switch or `0` in the grid: turns the clip at `at`
+/// off or on, and with it every selected clip when `at` is one of them, as Recolour does. All
+/// of them take the opposite of `at`'s state, as one undo step.
+pub(crate) fn toggle_active(app: &mut App, at: grid::Selection) {
+    let Some(active) = app
+        .project()
+        .clip(at.track, at.slot)
+        .map(|clip| !clip.active)
+    else {
+        return;
+    };
+    let selected = app.selection.selected_clips();
+    let wanted = if selected.contains(&at) {
+        selected
+    } else {
+        vec![at]
+    };
+    let clips: Vec<_> = wanted
+        .into_iter()
+        .filter(|c| app.project().clip(c.track, c.slot).is_some())
+        .map(|c| (c.track, c.slot))
+        .collect();
+    execute_edit(
+        app,
+        Command::Edit(ProjectEdit::SetClipsActive { clips, active }),
+    );
+}
+
+/// `0` on the grid: the Clip Activator of the selected clip and the rest of the selection.
+/// With an empty slot selected it does nothing.
+pub(crate) fn toggle_selected_active(app: &mut App) {
+    if let Some(at) = app.selection.clip {
+        toggle_active(app, at);
+    }
+}
+
 /// True when the clipboard holds a clip a slot can take.
 pub(crate) fn has_clip_to_paste(app: &App) -> bool {
     matches!(app.clip_actions.clipboard, Some(GridClipboard::Clip { .. }))

@@ -6,6 +6,12 @@
 //! Before either, a ref whose source Target's definition a Target on the new track also uses
 //! re-points to that Target, adding nothing (decided 2026-12-06): a clip copied between two
 //! tracks that share a definition plays the same entry on the other track.
+//!
+//! An event a device answers for itself, with no Target definition (`EventHost`), carries no
+//! definition to adopt. Its lane stays wherever a device on the new track answers its ref with
+//! the carried path; elsewhere its kind says what becomes of the lane (`EventHost::carry`), and by
+//! default the lane and its hits go, counted in the report, as a Device On lane goes (decided
+//! 2026-12-15).
 use super::EditReport;
 use crate::model::*;
 use std::collections::BTreeMap;
@@ -36,6 +42,15 @@ pub enum Carried {
     /// under a fresh key: a key alone names a lane only in its own clip. A whole clip, or a
     /// pasted lane, carries its message lanes itself and needs none.
     Message(MessageLane),
+    /// An event a device answers for itself, with no Target definition (`EventHost`), keyed by
+    /// its ref there: its own path, which a device on the new track must answer the ref with for
+    /// the lane to stay, and what its kind says the lane and its hits become on a track
+    /// without that device (`EventHost::carry`).
+    Own {
+        from: EventRef,
+        path: OscAddress,
+        carry: EventCarry,
+    },
 }
 
 impl Carried {
@@ -52,11 +67,19 @@ impl Carried {
         clip.lane_refs()
             .into_iter()
             .filter_map(|from| {
-                let (device, definition) = track.event_def(definitions, &from)?;
-                Some(Carried::Event {
-                    definition: definition.clone(),
-                    values: held(device, &from.key),
-                    source: device.definition_id(),
+                if let Some((device, definition)) = track.event_def(definitions, &from) {
+                    return Some(Carried::Event {
+                        definition: definition.clone(),
+                        values: held(device, &from.key),
+                        source: device.definition_id(),
+                        from,
+                    });
+                }
+                let (device, event) = track.event(definitions, &from)?;
+                let carry = DeviceHost::new(device, definitions).event_carry(&from.key)?;
+                Some(Carried::Own {
+                    path: event.path.clone(),
+                    carry,
                     from,
                 })
             })
@@ -150,8 +173,9 @@ pub(crate) fn rehome_clip(
     let mut report = EditReport::default();
     let mut adopted: Vec<(EventRef, EventRef)> = Vec::new();
     let mut kept: Vec<(EventRef, Vec<FieldType>)> = Vec::new();
+    let mut dropped: Vec<EventRef> = Vec::new();
     for reference in clip.lane_refs() {
-        let carried = carried.iter().find_map(|c| match c {
+        let carried_event = carried.iter().find_map(|c| match c {
             Carried::Event {
                 from,
                 definition,
@@ -160,14 +184,38 @@ pub(crate) fn rehome_clip(
             } if *from == reference => Some((definition, values, *source)),
             _ => None,
         });
-        if let Some((_, current)) = track.event_def(definitions, &reference)
-            && carried.is_none_or(|(c, ..)| {
+        let own = carried.iter().find_map(|c| match c {
+            Carried::Own { from, path, carry } if *from == reference => Some((path, *carry)),
+            _ => None,
+        });
+        // A ref carried as another kind's event is that event, whatever a Target here holds
+        // under the same ids (they repeat across sets).
+        if own.is_none()
+            && let Some((_, current)) = track.event_def(definitions, &reference)
+            && carried_event.is_none_or(|(c, ..)| {
                 c.path == current.path && c.trigger_encoding == current.trigger_encoding
             })
         {
             kept.push((reference, current.signature().collect()));
             continue;
         }
+        // An event a device on this track answers for itself stays, if it is the one carried.
+        // Its hits hold nothing of their own (`HitValues`), so they have nothing to conform.
+        if carried_event.is_none()
+            && track.event_def(definitions, &reference).is_none()
+            && let Some((_, event)) = track.event(definitions, &reference)
+            && own.is_none_or(|(path, _)| path == event.path)
+        {
+            continue;
+        }
+        // Its device isn't here: its kind said what the lane becomes (decided 2026-12-15).
+        if let Some((_, carry)) = own {
+            match carry {
+                EventCarry::Drop => dropped.push(reference),
+            }
+            continue;
+        }
+        let carried = carried_event;
         let (definition, values, source) = carried
             .ok_or_else(|| ModelError("the clip plays an event this track doesn't have".into()))?;
         if let Some((new, signature)) = shared_event(track, definitions, source, definition) {
@@ -185,6 +233,16 @@ pub(crate) fn rehome_clip(
             }
         };
         adopted.push((reference, new));
+    }
+    if !dropped.is_empty() {
+        let hits = clip.events.len();
+        clip.lanes.retain(|lane| {
+            lane.event()
+                .is_none_or(|l| !dropped.contains(&l.definition))
+        });
+        clip.events
+            .retain(|hit| hit.definition.event().is_none_or(|r| !dropped.contains(r)));
+        report.removed(dropped.len(), hits - clip.events.len());
     }
     let renew = |reference: &mut EventRef| {
         if let Some((_, new)) = adopted.iter().find(|(old, _)| old == reference) {

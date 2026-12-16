@@ -931,6 +931,33 @@ mod point_gestures {
         assert_eq!(timeline.previewing(&state), None);
     }
 
+    /// With the lane list scrolled, iced shifts the cursor the canvas is handed by the scroll
+    /// offset but leaves `CursorMoved`'s own position in window coordinates. A point held
+    /// still must stay put, and a drag must move it by the pointer's own distance (2026-12-15).
+    #[test]
+    fn a_held_point_in_a_scrolled_lane_list_stays_put_and_drags_by_the_pointer() {
+        let timeline = mixed(false);
+        let mut state = State::default();
+        let scrolled = 200.0;
+        let in_window = |(x, y): (f32, f32)| {
+            canvas::Event::Mouse(mouse::Event::CursorMoved {
+                position: Point::new(x + 20.0, y + 30.0 - scrolled),
+            })
+        };
+        press_at(&timeline, &mut state, grab());
+        send(&timeline, &mut state, &in_window(grab()), Some(grab()));
+        assert_eq!(
+            timeline.previewing(&state),
+            None,
+            "a still pointer previews nothing"
+        );
+        let end = (grab().0 + 48.0, grab().1 + 12.0);
+        send(&timeline, &mut state, &in_window(end), Some(end));
+        let (points, _) = set_points(release_at(&timeline, &mut state, end));
+        assert_eq!(points[1].0, 1680);
+        assert!((points[1].1 - 0.567).abs() < 0.01, "{points:?}");
+    }
+
     #[test]
     fn a_dragged_point_that_passes_neighbours_commits_the_list_without_them() {
         let timeline = mixed(false);

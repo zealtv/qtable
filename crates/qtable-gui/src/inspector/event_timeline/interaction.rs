@@ -274,6 +274,7 @@ impl Timeline {
             canvas::Event::Mouse(mouse::Event::CursorMoved { position })
                 if state.paint.is_some() =>
             {
+                let position = moved_to(cursor, *position);
                 let at = Point::new(position.x - bounds.x, position.y - bounds.y);
                 self.follow_paint(state, at, &layout);
                 Some(canvas::Action::request_redraw().and_capture())
@@ -332,6 +333,7 @@ impl Timeline {
             canvas::Event::Mouse(mouse::Event::CursorMoved { position })
                 if state.point.is_some() =>
             {
+                let position = moved_to(cursor, *position);
                 let local = Point::new(position.x - bounds.x, position.y - bounds.y);
                 let keys = self.keys();
                 let drag = state.point.as_mut()?;
@@ -768,4 +770,13 @@ impl Timeline {
             drag.preview = layout.dragged(drag.initial, delta, grid);
         }
     }
+}
+
+/// Where a pointer move lands, in the same coordinates as the press. These rows sit in the
+/// lanes' scrollable, which hands the canvas a cursor shifted by the scroll offset while
+/// `CursorMoved`'s own position stays in window coordinates; mixing the two moved a held
+/// point or a paint stroke by the offset (2026-12-15). The event's position is the fallback
+/// when no cursor is given.
+pub(super) fn moved_to(cursor: mouse::Cursor, position: Point) -> Point {
+    cursor.land().position().unwrap_or(position)
 }

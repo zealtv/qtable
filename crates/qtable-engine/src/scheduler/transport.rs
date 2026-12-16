@@ -13,7 +13,7 @@ impl Planner {
             let slot = self.project.track(track).and_then(|t| {
                 t.slots
                     .iter()
-                    .position(|s| s.clip.as_ref().is_some_and(|c| c.id == clip))
+                    .position(|s| s.clip.as_ref().is_some_and(|c| c.id == clip && c.active))
             });
             if let Some(slot) = slot {
                 staged.launch_at(track, slot, BeatTime::ZERO)?;

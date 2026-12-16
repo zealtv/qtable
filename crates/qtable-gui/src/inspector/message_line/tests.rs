@@ -855,3 +855,41 @@ fn the_envelopes_tab_reads_out_its_chosen_argument_with_the_points_selected_on_i
     assert_eq!(tab(EditorTab::Envelopes, Some(target.clone())), Some(named));
     assert_eq!(tab(EditorTab::Envelopes, None), None);
 }
+
+#[test]
+fn a_message_lanes_expressions_read_as_typed_with_the_types_they_send() {
+    let mut project = project();
+    let clip = project.clip_mut(TRACK, 0).unwrap();
+    clip.lanes[0] = Lane::Message(
+        MessageLane::parse(
+            MessageKey("m1".into()),
+            "/{pick(0..48)}/debug/id 1 {rand(0.2, 0.8)} { truepick(intro, verse) }",
+        )
+        .unwrap(),
+    );
+    let lane = lanes::Identity::Message(MessageKey("m1".into()));
+    for state in [header(&project, lane), one_hit(&project, 2)] {
+        let line = line(&project, &state).unwrap();
+        assert!(line.editable, "a message lane is the field");
+        // The address keeps its braces: which box a send picks depends on the launch.
+        assert_eq!(
+            line.piece.as_ref().map(|p| p.path.as_str()),
+            Some("/{pick(0..48)}/debug/id")
+        );
+        assert_eq!(
+            line.text(),
+            "/all/point/{pick(0..48)}/debug/id 1 {rand(0.2, 0.8)} { truepick(intro, verse) }"
+        );
+        let tags: Vec<_> = line.arguments.iter().map(|a| a.tag.as_str()).collect();
+        assert_eq!(tags, ["i", "f", "s"], "each fixed when typed");
+        assert_eq!(
+            line.arguments[1].value,
+            Value::Drawn("rand(0.2, 0.8)".into())
+        );
+        assert!(line.arguments.iter().all(|a| a.ink == ArgumentInk::Text));
+        assert_eq!(
+            line.sends(),
+            "Sends i f s: 1, rand(0.2, 0.8), truepick(intro, verse)"
+        );
+    }
+}

@@ -4,7 +4,7 @@ A set (a project) saves as RON text, by convention with the `.ron` extension. Th
 
 ```ron
 (
-    version: 24,
+    version: 25,
     project: ( ... ),
 )
 ```
@@ -13,7 +13,7 @@ A set (a project) saves as RON text, by convention with the `.ron` extension. Th
 
 ## What a build reads and writes
 
-- A build reads the formats its release notes say it reads. Up to format 16 every release read every older format, through a frozen reader per format that walked a set forward one format at a time. Format 24 reads only itself (formats 17 to 23 existed only in development builds): it refuses a set from format 23 or earlier with "unsupported project format version N", and has no reader that converts one (decided 2026-12-06, while no sets in production use needed carrying forward). A later format that must open older sets brings a frozen reader for each format it reads.
+- A build reads the formats its release notes say it reads. Up to format 16 every release read every older format, through a frozen reader per format that walked a set forward one format at a time. Format 24 read only itself (formats 17 to 23 existed only in development builds, and no set in production use needed carrying forward, decided 2026-12-06). Format 25 opens the release after 4.1.0, which wrote format 24, so from 2026-12-15 a release carries a public format forward: this build reads format 24 through a frozen reader (`file/v24.rs`) as well as its own format 25. It refuses a set from format 23 or earlier with "unsupported project format version N", and reads a format-24 set as a set it then saves as format 25. A later format that must open older sets brings a frozen reader for each format it reads.
 - No build reads a newer format than its own `FORMAT_VERSION`.
 - No build writes an older format. Saving a set always writes the current one. Keep a copy first if you may want to open it with an older build.
 - Format 12 was the first public format.
@@ -132,9 +132,54 @@ A message hit uses `(position: 0.0, message: ("m1"))`, naming a lane in that cli
 variable pins. Target hits keep their `definition: (device: ..., key: ...)` spelling. Exactly one of
 `definition` and `message` must be present. See `examples/messages.ron` for a set with no device.
 
+## The Clip Activator (format 25)
+
+A clip may hold `active: false`, Live's Clip Activator turned off (the Live Object Model's `Clip.muted`). A clip without the field is active, and the writer leaves it out while it is, so a set with every clip active saves as it did in format 24 apart from its `version:` line. A deactivated clip keeps its slot, colour and contents but plays nothing: launching it, or a scene holding it, stops its track at the launch point; follow actions pass over it. The frozen format-24 reader refuses the field. See `crates/qtable-engine/tests/fixtures/v25-clip-activator.ron`.
+
+## Expressions in messages (format 25)
+
+From format 25 a message lane may hold expressions, worked out at each send (decided 2026-12-15). Each is a
+function call in braces, stored as the text typed between them:
+
+- In the path, inside the address text: `path: Relative("/{pick(0..48)}/debug/id")`. The address part it
+  fills must be a whole number of 0 or more or a name with no space or OSC-reserved character; every value
+  it could give is checked when the set loads, as when the message is typed.
+- As a whole argument, beside the four typed values: `arguments: [Expr("rand(0.2, 0.8)"), Int(1)]`. Its
+  OSC type is fixed by its text: whole numbers send an Int, a Float among them a Float, names a String.
+
+The functions are `pick(set)`, `shuffle(set)` and `rand(a, b)`, with `truepick`, `trueshuffle` and
+`truerand`. A `shuffle` takes up to 1024 values; a set over that is refused when it loads. A set lists whole numbers, ranges (`0..48`), Floats
+(arguments only) and names, comma-separated, each value once. A lane without an expression stores exactly
+as in format 24. A String argument is never read as an expression: `String("{pick(a, b)}")` sends that
+text. The frozen format-24 reader refuses both spellings: `Expr` is unknown to it, and a brace in a path is
+refused as it always was.
+
+What a send draws is a pure function of the set's `random_seed`, the playing voice, the beat the hit falls
+on, the expression's spelling (its text, spaces outside quotes aside: `pick(0..48)` and `pick( 0..48 )`
+draw alike, `pick(0..48)` and `pick(0, 1..48)` apart), and the hit's rank among its lane's
+hits on the same beat. Not the lane, and not where the expression sits in its message: the same expression
+in the same clip on the same beat draws the same value, so `/{pick(0..48)}/opacity 0.5` and
+`/{pick(0..48)}/feedback 100` on one beat reach one box, and `/{pick(0..3)}/x {pick(0..3)}` sends one value
+twice. A `shuffle` draws from the lane's own count of hits in the voice in place of the beat: its k-th hit
+takes the k-th value of a round's order, so each value comes once a round, and two lanes with the same
+`shuffle` that hit together stay in step. So the same launches after loading draw the same values, every output draws the same values for one
+hit, and editing other hits moves no pick (a shuffle's: none on other lanes). `truepick`, `trueshuffle`
+and `truerand` also mix in a seed the engine takes
+from the system each time it starts, so they differ between sessions. See
+`crates/qtable-engine/tests/fixtures/v25-message-expressions.ron`, and `examples/random-debug-id.ron` for a
+set that sends to a random box.
+
+## The frozen format-24 reader
+
+`file/v24.rs` reads exactly what format 24 holds. It keeps its own copy of each stored type a later format changes, and of every type above it up to the file's root, and reads the rest through the live model. Today the copies run from the file down to the message lane: the file, `Project`, `Track`, `Slot`, `Clip`, `Lane` and `MessageLane`.
+
+**The rule:** a field added to a live type later in format 25 must still be refused by the v24 reader. A set that says `version: 24` and holds a field only format 25 knows is refused with the field named, never loaded with it dropped or accepted. So before adding a field to a stored type, removing one or reshaping one, copy its present shape into `file/v24.rs`, with every type between it and the root that isn't copied yet, then change the live type. A copy keeps its fields and serde attributes for good; only its `upgrade` step changes, to carry the format-24 shape into the live model. A live type with no copy yet reads a version-24 file as the live type does, so it would take the new field without complaint.
+
+`crates/qtable-engine/tests/fixtures/format-24/` holds sets the format-24 writer saved (the `version: 24` line stays as it is), and tests load each through the frozen reader, compare it with the same text read as the current format, and plant an unknown field in each copied struct.
+
 ## Changing the format
 
 - **Any new stored field or enum variant bumps `FORMAT_VERSION`**, even one with a default that the writer omits. An older build can't tell a new field from a typo: it either rejects the file or, worse, drops the field on its next save.
-- Add the new format's frozen reader and its fixture in the same change. A fixture written by the previous format's writer, before the bump, shows that old sets still load and save as they did.
+- Add the previous format's frozen reader and a fixture its writer saved in the same change, before the bump. A fixture written by the previous format's writer shows that old sets still load and save as they did. A bump changes only the `version:` line of each current fixture and example, and leaves the frozen fixtures alone.
 - Add every new stored type to `STORED_TYPES` in `crates/qtable-engine/tests/strict_stored_fields.rs`. That test plants an unknown field in each struct of every fixture and example and expects the load to refuse it.
 - Note the bump in CHANGELOG.md. A release's heading records its format (see [releasing.md](releasing.md)).

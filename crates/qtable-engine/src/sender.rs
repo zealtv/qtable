@@ -9,7 +9,10 @@ use rosc::{OscMessage, OscPacket, OscType};
 
 use crate::meter::MeterTap;
 pub use crate::model::resolve_address;
-use crate::model::{Event, MessageLane, OscArgument, Track, TrackId, TriggerEncoding};
+use crate::model::{
+    Draw, Event, HitMessage, HitValues, MessageArgument, OscArgument, Track, TrackId,
+    TriggerEncoding,
+};
 use crate::sent::{MessageKind, SentTap};
 use crate::source::Source;
 
@@ -21,26 +24,63 @@ use crate::source::Source;
 /// arguments has none of these: a signature such as `fI` is a different message, and
 /// validation keeps the two apart.
 pub fn event_packet(event: &Event, trigger: TriggerEncoding, resolved_address: &str) -> OscPacket {
-    let args = if event.arguments.is_empty() {
+    packet(
+        event.arguments.iter().map(osc_type).collect(),
+        trigger,
+        resolved_address,
+    )
+}
+
+/// The packet one send of `message` makes at `resolved_address`, carrying `own` (the hit's
+/// arguments, or a fire's current values) where its values live on each hit, else its owner's.
+/// A clip's message lane has a Bare trigger, so an empty one sends a bare bang. A lane's
+/// expressions are drawn as their values go into the packet, with no list between; `draw`
+/// works out their key, and is called once at the first expression, never for a constant lane.
+pub(crate) fn hit_packet(
+    message: &HitMessage,
+    own: &[OscArgument],
+    resolved_address: &str,
+    draw: impl FnOnce() -> Draw,
+) -> OscPacket {
+    let args = match message.values {
+        HitValues::OnHit(_) => own.iter().map(osc_type).collect(),
+        HitValues::OnEvent(arguments) => arguments.iter().map(osc_type).collect(),
+        HitValues::OnLane(arguments) => {
+            let mut draw = Some(draw);
+            let mut drawn = None;
+            arguments
+                .iter()
+                .map(|argument| match argument {
+                    MessageArgument::Int(value) => OscType::Int(*value),
+                    MessageArgument::Float(value) => OscType::Float(*value),
+                    MessageArgument::String(value) => OscType::String(value.clone()),
+                    MessageArgument::Bool(value) => OscType::Bool(*value),
+                    MessageArgument::Expr(_) => {
+                        let key = drawn.get_or_insert_with(|| {
+                            draw.take().map_or_else(Draw::default, |draw| draw())
+                        });
+                        osc_type(&argument.evaluate(key))
+                    }
+                })
+                .collect()
+        }
+    };
+    packet(args, message.trigger, resolved_address)
+}
+
+fn packet(args: Vec<OscType>, trigger: TriggerEncoding, resolved_address: &str) -> OscPacket {
+    let args = if args.is_empty() {
         match trigger {
             TriggerEncoding::Bare => Vec::new(),
             TriggerEncoding::Nil => vec![OscType::Nil],
             TriggerEncoding::Impulse => vec![OscType::Inf],
         }
     } else {
-        event.arguments.iter().map(osc_type).collect()
+        args
     };
     OscPacket::Message(OscMessage {
         addr: resolved_address.to_owned(),
         args,
-    })
-}
-
-/// A clip-owned message takes all values from its lane; an empty lane sends a bare bang.
-pub(crate) fn message_packet(lane: &MessageLane, resolved_address: &str) -> OscPacket {
-    OscPacket::Message(OscMessage {
-        addr: resolved_address.to_owned(),
-        args: lane.arguments.iter().map(osc_type).collect(),
     })
 }
 

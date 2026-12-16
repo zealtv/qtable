@@ -369,7 +369,7 @@ fn track_controls(project: &Project, track: &Track, templates: &mut Templates) -
                 let variables = template.as_ref().map(|template| {
                     let (parameter, list) = variables.get_or_insert_with(|| {
                         (
-                            super::following::variables_parameter(track.id, device.id),
+                            ParameterRef::path_variables(track.id, device.id),
                             view.variables().into(),
                         )
                     });

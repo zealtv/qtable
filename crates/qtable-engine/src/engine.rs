@@ -21,6 +21,15 @@ use crate::supervise::lock_published;
 pub enum Command {
     LoadProject(Project),
     Edit(ProjectEdit),
+    /// Capture to Clip: write each argument of `track`'s devices, at its value in force
+    /// (`Engine::value_in_force`), into a clip as a one-point envelope
+    /// (`ProjectEdit::CaptureToClip`, whose report names the clip's slot). One undo step,
+    /// "Capture to Clip". The capture sends nothing; launching the clip sends the values.
+    CaptureToClip {
+        track: TrackId,
+        arguments: Vec<crate::model::ArgumentRef>,
+        destination: crate::edit::CaptureDestination,
+    },
     /// Restore one argument, or all overridden arguments when None. Runtime only.
     ReEnableAutomation {
         field: Option<crate::model::FieldRef>,
@@ -555,6 +564,14 @@ impl Engine {
         crate::scheduler::device_on_in(&published.automation, track.id, device)
     }
 
+    /// The value in force for `field` (`scheduler::in_force`): what an envelope drives or holds
+    /// it at in the published automation, else its stored value. What the argument's control
+    /// shows. None when the set doesn't hold the argument.
+    pub fn value_in_force(&self, field: &crate::model::FieldRef) -> Option<f64> {
+        let published = lock_published(&self.published);
+        crate::scheduler::value_in_force(&self.project, &published.automation, field)
+    }
+
     /// Ask the scheduler to copy every message it sends into the log, until the returned watch
     /// drops. Off by default: with no watch the scheduler's send path pays one atomic load.
     /// `poll_events` fills the log; `sent_table` and `sent_recent` read it.
@@ -716,6 +733,31 @@ impl Engine {
                     .send(scheduler::SchedulerCommand::ReEnableAutomation(field))
                     .map_err(EngineError::Scheduler)?;
             }
+            Command::CaptureToClip {
+                track,
+                arguments,
+                destination,
+            } => {
+                let values = arguments
+                    .into_iter()
+                    .map(|argument| {
+                        let value = self.value_in_force(&argument.on(track)).ok_or_else(|| {
+                            EngineError::Project(crate::model::ModelError(
+                                "argument not found".into(),
+                            ))
+                        })?;
+                        Ok((argument, value))
+                    })
+                    .collect::<Result<Vec<_>, EngineError>>()?;
+                return self.execute_with_context(
+                    Command::Edit(ProjectEdit::CaptureToClip {
+                        track,
+                        values,
+                        destination,
+                    }),
+                    context,
+                );
+            }
             Command::Edit(edit) => {
                 let fields = match &edit {
                     ProjectEdit::SetParameter { target, values } => values
@@ -812,7 +854,7 @@ impl Engine {
                 self.commit(project, Some("Set Global Quantisation"), context.gesture);
             }
             Command::FireEvent { track, event } => {
-                if self.project.event_def(track, &event).is_none() {
+                if self.project.event(track, &event).is_none() {
                     return Err(EngineError::UnknownEvent { track, event });
                 }
                 self.scheduler

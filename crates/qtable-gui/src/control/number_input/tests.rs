@@ -885,3 +885,20 @@ fn double_click_on_a_number_with_a_declared_default_types_it_and_commits() {
         vec![Message::Draft(0, "0.50".into()), Message::Submit(0)]
     );
 }
+
+/// The plain Number drag reads moves the same way as the time field: from the cursor the
+/// field is handed, which a scrolled panel shifts, not from the event's window position.
+#[test]
+fn a_click_in_a_scrolled_panel_does_not_drag_a_number() {
+    let mut h = Harness::new();
+    let point = Point::new(20.0, 10.0);
+    press(&mut h, point);
+    let (messages, _) = h.event(
+        Event::Mouse(mouse::Event::CursorMoved {
+            position: Point::new(point.x, point.y - 90.0),
+        }),
+        point,
+    );
+    assert!(edits(messages).is_empty());
+    release(&mut h, point);
+}

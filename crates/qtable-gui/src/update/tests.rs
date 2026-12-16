@@ -527,3 +527,102 @@ fn the_tempo_field_follows_a_scene_tempo_that_a_command_took_before_the_tick() {
     send(&mut app, Message::TempoSubmitted);
     assert_eq!(app.project().tempo.bpm(), 90.0);
 }
+
+/// Track 1 holds a test-only Probe answering its one event, Ping (a device's own event, with no
+/// Target definition), and a clip in slot 0 with two Ping hits; track 2 has an empty chain.
+fn app_with_a_probe_clip() -> App {
+    use qtable_engine::model::*;
+    let ping = EventRef::probe_ping(TrackId(1));
+    let mut one = Track::new(TrackId(1), "One", 2);
+    one.devices.push(Device::new(
+        probe_id(TrackId(1)),
+        DeviceKind::Probe(ProbeDevice {
+            ping: true,
+            ..ProbeDevice::default()
+        }),
+    ));
+    let mut clip = Clip::new(ClipId(1), "Pings", BeatTime(3840), LIVE_CLIP_PALETTE[0]).unwrap();
+    clip.events = (0..2)
+        .map(|beat| Event {
+            position: BeatTime::from_beats(beat).unwrap(),
+            definition: ping.clone().into(),
+            arguments: Vec::new(),
+            variables: Default::default(),
+        })
+        .collect();
+    one.slots[0].clip = Some(clip);
+    let project = Project {
+        tracks: vec![one, Track::new(TrackId(2), "Two", 2)],
+        scenes: (1..=2)
+            .map(|id| Scene {
+                id: SceneId(id),
+                name: format!("S{id}"),
+                follow_actions: Default::default(),
+                tempo: None,
+                time_signature: None,
+            })
+            .collect(),
+        ..Project::default()
+    };
+    project.validate().unwrap();
+    App::new(
+        Engine::new(project).expect("engine starts"),
+        String::new(),
+        None,
+    )
+}
+
+#[test]
+fn a_clip_dragged_to_a_track_without_its_device_drops_that_devices_lane_and_says_how_much() {
+    use qtable_engine::model::EventRef;
+    let ping = EventRef::probe_ping(TrackId(1));
+    let pings = |app: &App, track: u64, slot: usize| {
+        let clip = app.project().clip(TrackId(track), slot).unwrap();
+        (
+            clip.lane_refs().contains(&ping),
+            clip.events
+                .iter()
+                .filter(|e| e.definition.event() == Some(&ping))
+                .count(),
+        )
+    };
+    let at = |track: u64, slot: usize| grid::Selection {
+        track: TrackId(track),
+        slot,
+    };
+    let mut app = app_with_a_probe_clip();
+    // Alt-drag copies: the copy loses the lane, the original keeps it.
+    send(
+        &mut app,
+        Message::Grid(grid::Action::DropClip {
+            from: at(1, 0),
+            to: at(2, 1),
+            copy: true,
+        }),
+    );
+    assert_eq!(
+        app.status.message(),
+        Some("Removed 1 lane, 2 hits, 0 envelope points")
+    );
+    assert_eq!(pings(&app, 2, 1), (false, 0));
+    assert_eq!(pings(&app, 1, 0), (true, 2));
+    // A drag moves it, with the same count.
+    send(
+        &mut app,
+        Message::Grid(grid::Action::DropClip {
+            from: at(1, 0),
+            to: at(2, 0),
+            copy: false,
+        }),
+    );
+    assert_eq!(
+        app.status.message(),
+        Some("Removed 1 lane, 2 hits, 0 envelope points")
+    );
+    assert!(app.project().clip(TrackId(1), 0).is_none());
+    assert_eq!(pings(&app, 2, 0), (false, 0));
+    // One undo step brings the clip back to its track with its lane and hits.
+    let _ = crate::undo::update(&mut app, crate::undo::Step::Undo);
+    assert_eq!(pings(&app, 1, 0), (true, 2));
+    assert!(app.project().clip(TrackId(2), 0).is_none());
+}

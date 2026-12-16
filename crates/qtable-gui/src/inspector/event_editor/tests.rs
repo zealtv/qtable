@@ -32,26 +32,25 @@ fn timeline(app: &mut App, action: Action) {
 }
 /// The track's event at this relative path, added with a lane when it has none.
 fn lane(app: &mut App, key: ClipKey, path: &str) -> EventRef {
-    let edit = LaneEdit::AddPath(path.into());
     let path = OscAddress::Relative(path.into());
-    let find = |app: &App| {
-        app.project()
-            .track(key.track)
-            .unwrap()
-            .find_event(&app.project().definitions, &path)
-    };
-    if let Some(found) = find(app) {
+    let found = app
+        .project()
+        .track(key.track)
+        .unwrap()
+        .find_event(&app.project().definitions, &path);
+    if let Some(found) = found {
         return found;
     }
+    let reference = super::test_event(app, key.track, path.text()).unwrap();
     run_edit(
         app,
         Command::Edit(ProjectEdit::EditLane {
             track: key.track,
             slot: 0,
-            edit,
+            edit: LaneEdit::AddEvent(reference.clone()),
         }),
     );
-    find(app).unwrap()
+    reference
 }
 fn add(app: &mut App, key: ClipKey, ticks: u64) {
     let x = lane(app, key, "/x");
@@ -296,23 +295,24 @@ fn hits_select_their_lane_and_copy_the_nearest_earlier_hit_arguments() {
 }
 
 #[test]
-fn readdressing_a_lane_moves_its_hits_and_removing_it_drops_them() {
+fn a_lane_follows_its_events_path_and_removing_it_drops_its_hits() {
     let (mut app, key) = setup();
     add(&mut app, key, 0);
     add(&mut app, key, 960);
     let y = lane(&mut app, key, "/y");
     timeline(&mut app, Action::Add(key, BeatTime(0), y.into()));
-    run_edit(
-        &mut app,
-        Command::Edit(ProjectEdit::EditLane {
-            track: key.track,
-            slot: 0,
-            edit: LaneEdit::SetPath {
-                lane: 0,
-                path: "/z".into(),
-            },
-        }),
-    );
+    // The path changes in the definition, and the lane and its hits follow it.
+    let x = clip(app.project(), key.track, 0).unwrap().lane_refs()[0].clone();
+    let edit = ProjectEdit::edit_definition_of(
+        app.project(),
+        x.device,
+        qtable_engine::edit::DefinitionEdit::SetEntryPath {
+            key: x.key,
+            path: OscAddress::Relative("/z".into()),
+        },
+    )
+    .unwrap();
+    run_edit(&mut app, Command::Edit(edit));
     assert_eq!(paths(&app, key)[0], OscAddress::Relative("/z".into()));
     let z = app.project().track(key.track).unwrap().find_event(
         &app.project().definitions,
@@ -332,7 +332,7 @@ fn readdressing_a_lane_moves_its_hits_and_removing_it_drops_them() {
         Command::Edit(ProjectEdit::EditLane {
             track: key.track,
             slot: 0,
-            edit: LaneEdit::Remove { lane: 0 },
+            edit: LaneEdit::RemoveMany { lanes: vec![0] },
         }),
     );
     reconcile(&mut app);

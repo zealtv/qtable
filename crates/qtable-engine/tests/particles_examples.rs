@@ -585,3 +585,143 @@ fn large_groups_orbit_64() {
 fn large_groups_flock_64() {
     walk(large(22, ParticleMotion::Flock, 64));
 }
+
+// ---- The capture clip: each set ends with a scene holding a Capture to Clip of the device. ----
+
+/// The set's last scene, which holds the capture clip, and the clip.
+fn capture_of(set: &str) -> (Project, SceneId, Clip) {
+    let project = file::load(example(set)).unwrap();
+    let scene = project.scenes.last().unwrap().id;
+    let clip = project.tracks[0]
+        .slots
+        .last()
+        .unwrap()
+        .clip
+        .clone()
+        .unwrap();
+    (project, scene, clip)
+}
+
+/// What the capture clip holds is what Capture to New Clip writes: one flat envelope for every
+/// argument of the device, Loop off, one bar, the device's name or a rename of it. It sets Clear
+/// off and Orbit with the group's count, and it follows nothing, so it plays once and its
+/// points stay until a stop clip or Clear ends them.
+fn the_capture_clip_holds_the_device_as_a_flat_envelope_per_argument(
+    set: &str,
+    count: f64,
+    size: f64,
+) {
+    let (project, scene, clip) = capture_of(set);
+    project.validate().unwrap();
+    let track = &project.tracks[0];
+    assert_eq!(
+        project.scenes.last().unwrap().name,
+        clip.name,
+        "{set}: the scene is named for its clip"
+    );
+    assert!(
+        !clip.looping
+            && clip.end == BeatTime(4 * TICKS_PER_BEAT)
+            && !clip.follow_actions.actions.enabled
+    );
+    let device = track.devices[0].id;
+    let arguments = qtable_engine::edit::device_arguments(&project, track.id, device);
+    assert_eq!(
+        clip.lanes.len(),
+        arguments.len(),
+        "{set}: a lane per argument"
+    );
+    let value_of = |parameter: &str| {
+        let lane = clip
+            .lanes
+            .iter()
+            .filter_map(Lane::envelope)
+            .find(|lane| lane.target.parameter.0 == parameter)
+            .unwrap_or_else(|| panic!("{set}: no envelope for {parameter}"));
+        assert_eq!(lane.points.len(), 1, "{set}: {parameter} is flat");
+        lane.points[0].value
+    };
+    assert_eq!(value_of("device_on"), 1.0);
+    assert_eq!(value_of("count"), count);
+    assert_eq!(value_of("size"), size);
+    assert_eq!(value_of("motion"), 2.0, "Orbit");
+    assert_eq!(value_of("clear"), 0.0, "points expand in and stay");
+    // The set's other scenes are untouched: the capture's scene is the one after the walk.
+    assert_eq!(scene, project.scenes.last().unwrap().id);
+    assert!(
+        project.tracks[0].slots[..project.scenes.len() - 1]
+            .iter()
+            .all(|slot| slot.clip.as_ref().is_some_and(|c| c.name != clip.name))
+    );
+}
+
+/// Launching the capture scene brings the group in: `points` ids arrive, expanding to `size`,
+/// and nothing ends while it plays.
+fn the_capture_clip_brings_the_group_in(set: &'static str, points: i32, size: f32) {
+    let (project, scene, _) = capture_of(set);
+    let leg = Leg {
+        set,
+        scene: scene.0,
+        motion: ParticleMotion::Orbit,
+        points,
+        mode_bars: 1.0,
+        size,
+    };
+    drop(project);
+    let (_, got) = play(&leg, 4.0);
+    let ids: std::collections::BTreeSet<i32> = got
+        .iter()
+        .filter_map(|m| match m {
+            Got::Update { id, .. } => Some(*id),
+            Got::End { .. } => None,
+        })
+        .collect();
+    assert_eq!(
+        ids.len() as i32,
+        points,
+        "{set}: the points the capture brings in"
+    );
+    assert!(
+        got.iter().all(|m| matches!(m, Got::Update { .. })),
+        "{set}: nothing ends while the capture clip plays"
+    );
+    let biggest = got
+        .iter()
+        .filter_map(|m| match m {
+            Got::Update { size, .. } => Some(*size),
+            Got::End { .. } => None,
+        })
+        .fold(0.0_f32, f32::max);
+    assert!(
+        (biggest - size).abs() < 0.01,
+        "{set}: the points expand to the captured size, not {biggest}"
+    );
+}
+
+#[test]
+fn small_groups_capture_clip_holds_the_device() {
+    the_capture_clip_holds_the_device_as_a_flat_envelope_per_argument(
+        "particles-small-groups",
+        3.0,
+        1.0,
+    );
+}
+
+#[test]
+fn large_groups_capture_clip_holds_the_device() {
+    the_capture_clip_holds_the_device_as_a_flat_envelope_per_argument(
+        "particles-large-groups",
+        16.0,
+        0.6,
+    );
+}
+
+#[test]
+fn small_groups_capture_clip_brings_the_group_in() {
+    the_capture_clip_brings_the_group_in("particles-small-groups", 3, 1.0);
+}
+
+#[test]
+fn large_groups_capture_clip_brings_the_group_in() {
+    the_capture_clip_brings_the_group_in("particles-large-groups", 16, 0.6);
+}

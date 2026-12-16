@@ -185,7 +185,7 @@ impl Worker {
                 && self
                     .planner
                     .project
-                    .event_path(shot.track, &shot.event)
+                    .event(shot.track, &shot.event)
                     .is_some()
                 && self.stages.values().device_on(
                     shot.track,

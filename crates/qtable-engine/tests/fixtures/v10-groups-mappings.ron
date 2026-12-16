@@ -1,6 +1,6 @@
 #![enable(implicit_some)]
 (
-    version: 24,
+    version: 25,
     project: (
         tempo: (96.0),
         time_signature: (

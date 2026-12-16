@@ -774,3 +774,43 @@ fn touch_drag_matches_mouse_segments_and_ignores_other_fingers() {
         }
     }
 }
+
+/// Inside a scrolled panel iced hands the field a cursor shifted by the scroll offset, while a
+/// `CursorMoved` event keeps window coordinates. Reported 2026-12-15: with the Detail View's
+/// left column scrolled, each click on a time field (an Unlinked Follow Action Time) added
+/// 15 bars, the offset read as a drag. A press with no hand movement must change nothing.
+#[test]
+fn a_click_in_a_scrolled_panel_is_not_read_as_a_drag() {
+    let mut h = Harness::new(TimeKind::Duration);
+    let before = h.value.clone();
+    let point = h.point(0);
+    let offset = 90.0;
+    h.event(
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+        point,
+    );
+    let window = Point::new(point.x, point.y - offset);
+    let (messages, _) = h.event(
+        Event::Mouse(mouse::Event::CursorMoved { position: window }),
+        point,
+    );
+    assert!(
+        !messages
+            .iter()
+            .any(|m| matches!(m, Message::Draft(_) | Message::Submit)),
+        "{messages:?}"
+    );
+    assert_eq!(h.value, before);
+    // A real drag in the same panel still steps: the cursor moves two steps up.
+    let moved = Point::new(
+        point.x,
+        point.y - 2.0 * crate::style::detail::TIME_DRAG_STEP,
+    );
+    h.event(
+        Event::Mouse(mouse::Event::CursorMoved {
+            position: Point::new(moved.x, moved.y - offset),
+        }),
+        moved,
+    );
+    assert_ne!(h.value, before);
+}

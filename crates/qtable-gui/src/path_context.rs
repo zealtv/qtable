@@ -1,6 +1,6 @@
 //! Model-to-presentation adapter for path fields and their Info View breakdowns.
 use crate::control::path_field::{Ownership, Prefix, Segment};
-use qtable_engine::model::{Ancestor, PathLevel, Project, Track, TrackId};
+use qtable_engine::model::{Ancestor, DeviceHost, PathLevel, Project, Track, TrackId};
 
 pub(crate) fn inherited(
     project: &Project,
@@ -38,11 +38,12 @@ pub(crate) fn inherited(
     }
     if let PathLevel::Device(id) = level {
         let device = own.device(id)?;
-        // Only a Target holds a path of its own.
-        if let Some(target) = device.target_view(&project.definitions) {
+        // A device that answers for events may hold a Path of its own (a Target's Target Path),
+        // named for its kind; one without events adds nothing.
+        if let Some(path) = DeviceHost::new(device, &project.definitions).path() {
             segments.push(Segment::new(
-                "Target",
-                target.path().as_str(),
+                device.kind.default_name(),
+                path,
                 Ownership::Inherited,
             ));
         }

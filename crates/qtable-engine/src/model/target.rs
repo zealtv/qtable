@@ -219,8 +219,9 @@ pub struct EventRef {
 }
 
 impl Track {
-    /// The clip rules that need its track: every lane and hit plays an event defined on
-    /// this track, each lane its own, and every hit matches its event's signature.
+    /// The clip rules that need its track: every lane and hit plays an event its track's
+    /// devices answer for, each lane its own, and every hit holds what its event's owner says a
+    /// hit holds (`EventInfo::hit_fits`).
     pub(super) fn validate_clip(&self, definitions: &Definitions, clip: &Clip) -> ModelResult {
         let mut events = HashSet::new();
         let mut arguments = HashSet::new();
@@ -228,7 +229,7 @@ impl Track {
             match lane {
                 Lane::Events(lane) => {
                     require(
-                        self.event_def(definitions, &lane.definition).is_some(),
+                        self.event(definitions, &lane.definition).is_some(),
                         "a lane plays an event that isn't on its track",
                     )?;
                     require(
@@ -250,20 +251,16 @@ impl Track {
             let Some(reference) = event.definition.event() else {
                 continue;
             };
-            let (device, definition) = self
-                .event_def(definitions, reference)
+            let (device, info) = self
+                .event(definitions, reference)
                 .ok_or_else(|| ModelError("a hit plays an event that isn't on its track".into()))?;
-            require(
-                definition
-                    .signature()
-                    .eq(event.arguments.iter().map(FieldType::of)),
-                "a hit's arguments must match its event's signature",
-            )?;
+            info.hit_fits(&event.arguments)?;
             if !event.variables.is_empty() {
+                // Path variables are a Target's alone.
                 require(
                     device
-                        .target()
-                        .is_some_and(|t| t.pins_fit(&event.variables)),
+                        .target_view(definitions)
+                        .is_some_and(|t| t.instance.pins_fit(&event.variables)),
                     "a hit pins a path variable its Target doesn't declare, or a value outside its set",
                 )?;
             }

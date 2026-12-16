@@ -12,9 +12,10 @@ use crate::style::detail::{HEADER_SIZE, INFO_VIEW_WIDTH, TEXT_SIZE};
 use iced::widget::{column, container, scrollable, text};
 use iced::{Element, Length};
 use qtable_engine::model::{
-    DeviceId, DeviceRef, EntryKey, EventRef, FieldKey, FieldRef, MessageKey, MessageLane,
-    OscAddress, ParameterKey, ParameterRef, PathLevel, PathVariable, Project, SceneId, TARGET_PATH,
-    TargetView, TrackId, ValuePart, VariableKey,
+    DeviceId, DeviceRef, EntryKey, EventRef, Expression, FieldKey, FieldRef, Gives,
+    MessageArgument, MessageKey, MessageLane, OscAddress, ParameterKey, ParameterRef, PathLevel,
+    PathVariable, Project, SceneId, Summary, TARGET_PATH, TargetView, TrackId, ValuePart,
+    VariableKey,
 };
 pub(crate) use registry::Id;
 
@@ -273,7 +274,7 @@ fn path_subject(
         } => {
             let owner = project.track(*track)?;
             let reference = lane_event(project, *track, *scene, event)?;
-            let path = &owner.event_def(&project.definitions, &reference)?.1.path;
+            let path = owner.event(&project.definitions, &reference)?.1.path;
             let (OscAddress::Absolute(text) | OscAddress::Relative(text)) = path;
             Some((
                 *track,
@@ -287,10 +288,12 @@ fn path_subject(
         } => {
             let clip = project.clip(*track, *slot)?;
             let hit = clip.events.get(*hits.first()?)?;
-            let (device, definition) = project.event_def(*track, hit.definition.event()?)?;
+            let reference = hit.definition.event()?;
+            let owner = project.track(*track)?;
+            let (device, event) = owner.event(&project.definitions, reference)?;
             if hits.len() > 1 {
                 // Several hits: the entry's path with its braces, as a lane shows it.
-                let path = &definition.path;
+                let path = event.path;
                 let (OscAddress::Absolute(text) | OscAddress::Relative(text)) = path;
                 return Some((
                     *track,
@@ -299,21 +302,25 @@ fn path_subject(
                     matches!(path, OscAddress::Absolute(_)),
                 ));
             }
-            let target = device.target_view(&project.definitions)?;
+            // One hit: the piece it sends, as its owner answers (a Target's with its variables
+            // at the values this hit sends), after the track's Paths.
             let pins = crate::inspector::hit_path::sounding_pins(project, *track, clip, hit);
-            let piece_path = target.piece_for(&definition.path, &pins);
+            let piece_path = owner
+                .event_message(&project.definitions, reference, &pins)?
+                .piece
+                .into_owned();
             let absolute = matches!(piece_path, OscAddress::Absolute(_));
             let (OscAddress::Absolute(text) | OscAddress::Relative(text)) = &piece_path;
             Some((*track, PathLevel::Under, piece("Hit", text), absolute))
         }
         Subject::Message { track, slot, key } => {
             let lane = message_lane(project, *track, *slot, key)?;
-            let (OscAddress::Absolute(text) | OscAddress::Relative(text)) = &lane.path;
+            let (OscAddress::Absolute(text) | OscAddress::Relative(text)) = lane.path.address();
             Some((
                 *track,
                 PathLevel::Under,
                 piece("Message", text),
-                matches!(lane.path, OscAddress::Absolute(_)),
+                matches!(lane.path.address(), OscAddress::Absolute(_)),
             ))
         }
         Subject::Receiver(_)
@@ -354,6 +361,62 @@ pub(crate) fn message_sends(project: &Project, subject: &Subject) -> Option<Stri
         _ => return None,
     };
     Some(crate::inspector::message_line::of_source(project, &source)?.sends())
+}
+
+/// A message lane's expressions, one line each in the order they sit (the address's, then the
+/// arguments'), saying what each draws from (design of 2026-12-15, "How it reads"): `pick(0..48):
+/// one of 49 values, chosen at each send`. Which value a coming send takes depends on the launch,
+/// so no line says; the Monitor shows what was sent.
+pub(crate) fn expression_lines(project: &Project, subject: &Subject) -> Vec<String> {
+    let Subject::Message { track, slot, key } = subject else {
+        return Vec::new();
+    };
+    let Some(lane) = message_lane(project, *track, *slot, key) else {
+        return Vec::new();
+    };
+    let arguments = lane.arguments.iter().filter_map(|argument| match argument {
+        MessageArgument::Expr(expression) => Some(expression),
+        _ => None,
+    });
+    lane.path
+        .expressions()
+        .chain(arguments)
+        .map(expression_line)
+        .collect()
+}
+
+/// One expression as the Info View tells it: its text, then what it draws from. A `true`
+/// function adds that it differs every session.
+fn expression_line(expression: &Expression) -> String {
+    let what = match expression.summary() {
+        Summary::Pick { count } => {
+            format!("one of {count} {}, chosen at each send", values(count))
+        }
+        Summary::Shuffle { count } => {
+            format!("each of {count} {} once, then reshuffled", values(count))
+        }
+        Summary::Whole { low, high } => {
+            let kind = match expression.gives() {
+                Gives::Text => "a whole number",
+                _ => "an Int",
+            };
+            format!("{kind} from {low} to {high}, chosen at each send")
+        }
+        Summary::Float { low, high } => {
+            format!("a Float from {low:?} to {high:?}, chosen at each send")
+        }
+    };
+    let session = if expression.is_fresh() {
+        ", different every session"
+    } else {
+        ""
+    };
+    let text = crate::inspector::lane_model::shown(expression.text().trim()).into_owned();
+    format!("{text}: {what}{session}")
+}
+
+fn values(count: u64) -> &'static str {
+    if count == 1 { "value" } else { "values" }
 }
 
 /// How many of a variable's parts the Info View lists before counting the rest.
@@ -523,11 +586,12 @@ pub(crate) fn variable_spans(project: &Project, subject: &Subject) -> Vec<String
             let Some(reference) = lane_event(project, *track, *scene, event) else {
                 return Vec::new();
             };
+            // Path variables are a Target's own; another owner's lane spans none.
             project
-                .event_def(*track, &reference)
-                .and_then(|(device, definition)| {
+                .event(*track, &reference)
+                .and_then(|(device, event)| {
                     let target = device.target_view(&project.definitions)?;
-                    Some(spans(target, Some(&definition.path)))
+                    Some(spans(target, Some(event.path)))
                 })
                 .unwrap_or_default()
         }
@@ -655,7 +719,7 @@ pub(crate) fn label(project: &Project, subject: &Subject) -> Option<String> {
     };
     let owner = project.track(*track)?;
     let reference = lane_event(project, *track, *scene, event)?;
-    owner.event_def(&project.definitions, &reference)?;
+    owner.event(&project.definitions, &reference)?;
     Some(
         owner
             .event_label(&project.definitions, &reference)
@@ -801,8 +865,9 @@ pub(crate) fn view(
     frame(body)
 }
 
-/// A message lane reads as what it sends: its whole address with its values per destination,
-/// where that address comes from, its type tags and values, then what the entry says, dim.
+/// A message lane reads as what it sends: its whole address with its values per destination
+/// (an expression in its braces), where that address comes from, a line per expression, its
+/// type tags and values, then what the entry says, dim.
 fn message_body(
     project: &Project,
     entry: registry::Entry,
@@ -815,6 +880,9 @@ fn message_body(
         if !line.breakdown.is_empty() {
             body = body.push(text(line.breakdown).size(TEXT_SIZE).color(dim));
         }
+    }
+    for line in expression_lines(project, subject) {
+        body = body.push(text(line).size(TEXT_SIZE));
     }
     if let Some(sends) = message_sends(project, subject) {
         body = body.push(text(sends).size(TEXT_SIZE));

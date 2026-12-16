@@ -399,7 +399,21 @@ pub(super) fn grid_overlay(g: &Grid<'_>, frame: &mut Frame) {
 fn clip_slot(frame: &mut Frame, cell: &Cell<'_>, at: Point, width: f32, names: &cache::Names) {
     let area = Rectangle::new(at, Size::new(width, CELL_H));
     let launch = Rectangle::new(at, Size::new(CELL_H, CELL_H));
-    if let Some(clip) = &cell.clip {
+    if let Some(clip) = cell.clip.filter(|clip| !clip.active) {
+        // Clip Activator off: dark grey with a dim name, and an empty slot's stop button in
+        // place of the launch triangle (Live 12.1, observed 2026-12-15).
+        rect(frame, area, SLOT_BODY);
+        rect(frame, area, LIVE_DARK.deactivated_clip);
+        stop_button(frame, launch, BUTTON, DISABLED);
+        label(
+            frame,
+            names.fit(&clip.label(), width - CELL_H - 2.0 * CLIP_NAME_INSET),
+            at.x + CELL_H + CLIP_NAME_INSET,
+            at.y + CELL_H / 2.0,
+            LIVE_DARK.deactivated_clip_foreground,
+            false,
+        );
+    } else if let Some(clip) = &cell.clip {
         let base = colour(clip.colour);
         rect(frame, area, base);
         rect(frame, launch, scaled(base, LAUNCH_SHADE));
@@ -458,6 +472,11 @@ fn clip_overlay(
                 triangle(frame, launch, pulse.unwrap_or(GREEN));
                 progress_bar(frame, area, progress, LIVE_DARK.clip_text_light);
             }
+            CellStatus::Stopped if !clip.active => {
+                if cell.selected {
+                    stop_button(frame, launch, LIVE_DARK.selection_background, DARK_INK);
+                }
+            }
             CellStatus::Stopped => {
                 if let Some(icon) = pulse {
                     rect(frame, launch, LAUNCH_ACTIVE);
@@ -499,10 +518,14 @@ fn clip_overlay(
             SELECTION_OUTLINE,
         );
     }
-    // Paint after selection so the fired square remains visible in a selected scene.
+    // Paint after selection so the fired square remains visible in a selected scene. A
+    // deactivated clip's square fires as an empty slot's does: launching it is a stop.
+    let stop_square = match cell.clip {
+        None => cell.stop_button,
+        Some(clip) => !clip.active,
+    };
     if let Some(on) = stopping
-        && cell.clip.is_none()
-        && cell.stop_button
+        && stop_square
     {
         stop_button(
             frame,

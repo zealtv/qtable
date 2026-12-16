@@ -80,6 +80,8 @@ pub enum Message {
     RemoveEvent(TrackId, usize, usize),
     ToggleLoop(TrackId, usize),
     ToggleLegato(TrackId, usize),
+    /// The Clip Activator: turns this clip, or the selected clips it is one of, on or off.
+    ToggleActive(TrackId, usize),
     Quantisation(TrackId, usize, LaunchQuantChoice),
     /// Follow-action edits, one message per field, for a clip or a scene (`follow_edit`).
     FollowEnabled(follow_edit::Owner, bool),

@@ -1,12 +1,32 @@
 //! Keep playing voices coherent when the project is edited under them.
 use super::*;
-use crate::model::Clip;
+use crate::model::{Clip, HitRef, Lane, MessageKey};
 
 /// Event indices in playback order; equal positions keep insertion order.
 pub(super) fn event_order(clip: &Clip) -> Vec<usize> {
     let mut order: Vec<_> = (0..clip.events.len()).collect();
     order.sort_by_key(|&i| clip.events[i].position);
     order
+}
+
+/// Each lane of `clip` that shuffles, with its own hits in `order`: a shuffle counts only its
+/// lane's hits, so other lanes' hits leave its rounds whole.
+pub(super) fn lane_orders(clip: &Clip, order: &[usize]) -> Vec<(MessageKey, Vec<usize>)> {
+    clip.lanes
+        .iter()
+        .filter_map(Lane::message)
+        .filter(|lane| lane.shuffles())
+        .map(|lane| {
+            let hits = order
+                .iter()
+                .copied()
+                .filter(
+                    |&i| matches!(&clip.events[i].definition, HitRef::Message(k) if *k == lane.key),
+                )
+                .collect();
+            (lane.key.clone(), hits)
+        })
+        .collect()
 }
 
 fn find_clip(project: &Project, track: TrackId, clip: ClipId) -> Option<(usize, &Clip)> {
@@ -88,9 +108,19 @@ impl Planner {
         let lookahead = delay::lookahead(&project, self.base_lookahead)?;
         let before = self.sounding_tracks();
         let mut rebuilt = Vec::new();
+        // A clip kept at Stop for the next Play is forgotten once it is turned off, and turning it
+        // on again doesn't bring it back (Live 12.1, observed 2026-12-16).
+        self.resume_clips.retain(|&(track, clip)| {
+            find_clip(&project, track, clip).is_none_or(|(_, clip)| clip.active)
+        });
         let old = std::mem::take(&mut self.voices);
         for mut voice in old {
-            let Some((slot, clip)) = find_clip(&project, voice.track, voice.clip) else {
+            // A clip turned off while it plays stops at once, and one turned off while it waits
+            // to launch never starts: the clip it would replace still stops at that launch point,
+            // as launching a deactivated clip does (Live 12.1, observed 2026-12-15).
+            let Some((slot, clip)) =
+                find_clip(&project, voice.track, voice.clip).filter(|(_, clip)| clip.active)
+            else {
                 continue;
             };
             let previous = find_clip(&self.project, voice.track, voice.clip).map(|(_, clip)| clip);
@@ -205,6 +235,11 @@ impl Planner {
             if !unchanged || moved {
                 self.rebase_voice(&mut voice, clip, &project, clock, now, old_timeline);
                 rebuilt.push(voice.id);
+            } else {
+                // A retyped lane (the Message field, or its undo) keeps the timeline and the
+                // order, but may start or stop shuffling. A clip with no shuffle allocates
+                // nothing here.
+                voice.lane_orders = lane_orders(clip, &voice.order);
             }
             self.voices.push(voice);
         }
@@ -263,6 +298,7 @@ impl Planner {
         let previous = find_clip(&self.project, voice.track, voice.clip).map(|(_, c)| c);
         let keep_sent = previous.is_some_and(|old| same_timeline(old, clip));
         let old_order = std::mem::replace(&mut voice.order, event_order(clip));
+        voice.lane_orders = lane_orders(clip, &voice.order);
         let mut cursors = HashMap::new();
         for output in project.sending_outputs(voice.track) {
             if keep_sent

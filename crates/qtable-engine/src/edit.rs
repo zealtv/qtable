@@ -5,6 +5,8 @@ use crate::model::{
     Route, SceneId, Slot, Track, TrackId,
 };
 
+mod capture;
+pub use capture::{CaptureDestination, device_arguments, new_clip_slot};
 mod clips;
 mod definition;
 mod envelopes;
@@ -298,6 +300,15 @@ pub enum ProjectEdit {
         slot: usize,
         text: String,
     },
+    /// Capture to Clip: each argument of `track`'s devices, at the value given (a client
+    /// passes the value in force: `Command::CaptureToClip` resolves it), becomes a one-point
+    /// envelope in a new clip or an existing one (`CaptureDestination`). The report names the
+    /// clip's slot and how many envelopes were replaced. One undo step; it sends nothing.
+    CaptureToClip {
+        track: TrackId,
+        values: Vec<(crate::model::ArgumentRef, f64)>,
+        destination: CaptureDestination,
+    },
     DeleteClip {
         track: TrackId,
         slot: usize,
@@ -366,6 +377,12 @@ pub enum ProjectEdit {
         track: TrackId,
         slot: usize,
         legato: bool,
+    },
+    /// Turn the Clip Activator of one or more clips (track, slot) on or off as one edit; the
+    /// whole edit is rejected if the list is empty or any slot is empty.
+    SetClipsActive {
+        clips: Vec<(TrackId, usize)>,
+        active: bool,
     },
     SetClipQuantisation {
         track: TrackId,
@@ -721,6 +738,11 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
         ProjectEdit::CreateMessageClip { track, slot, text } => {
             messages::create_clip(project, track, slot, &text)?
         }
+        ProjectEdit::CaptureToClip {
+            track,
+            values,
+            destination,
+        } => report = capture::apply(project, track, values, destination)?,
         ProjectEdit::DeleteClip { track, slot } => clips::delete(project, track, slot)?,
         ProjectEdit::DuplicateClip { track, slot } => duplicate::apply(project, track, slot)?,
         ProjectEdit::PasteClip {
@@ -773,6 +795,17 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
             slot,
             legato,
         } => clips::set_legato(project, track, slot, legato)?,
+        ProjectEdit::SetClipsActive {
+            clips: targets,
+            active,
+        } => {
+            if targets.is_empty() {
+                return Err(ModelError("no clips to activate or deactivate".into()));
+            }
+            for (track, slot) in targets {
+                clips::set_active(project, track, slot, active)?;
+            }
+        }
         ProjectEdit::SetClipQuantisation {
             track,
             slot,

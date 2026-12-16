@@ -130,6 +130,9 @@ impl FieldInfo<'_> {
 pub struct DeviceHost<'a> {
     device: &'a Device,
     kind: HostKind<'a>,
+    /// The events of a kind that keeps its own (`KindEvents::Own`); a Target's answer through
+    /// its view (`model/event.rs`).
+    events: Option<&'a dyn EventHost>,
 }
 
 #[derive(Clone, Copy)]
@@ -148,7 +151,28 @@ impl<'a> DeviceHost<'a> {
                 .map_or(HostKind::Missing, HostKind::Target),
             KindParameters::Own(host) => HostKind::Own(host),
         };
-        Self { device, kind }
+        let events = match device.kind.event_host() {
+            KindEvents::Own(host) => Some(host),
+            KindEvents::Target(_) | KindEvents::None => None,
+        };
+        Self {
+            device,
+            kind,
+            events,
+        }
+    }
+
+    /// The Target the device is, resolved; None for any other kind or a missing definition.
+    pub(in crate::model) fn target_view(self) -> Option<TargetView<'a>> {
+        match self.kind {
+            HostKind::Target(target) => Some(target),
+            HostKind::Own(_) | HostKind::Missing => None,
+        }
+    }
+
+    /// The events of a kind that keeps its own.
+    pub(in crate::model) fn own_events(self) -> Option<&'a dyn EventHost> {
+        self.events
     }
 
     /// What the host calls itself where a client names its parameters: the device's name.

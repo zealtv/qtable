@@ -85,17 +85,24 @@ fn labels(p: &Project, slot: usize) -> Vec<String> {
 
 #[test]
 fn a_renamed_lane_label_follows_its_path() {
-    // Repro: `kick-3` is clip A's third lane and only clip A plays it, so typing
-    // over it renames in place. A name baked at migration would still read `/kick (f)`.
+    // Repro: `kick-3` is clip A's third lane. Its path changes in the definition; a name baked
+    // at migration would still read `/kick (f)`.
     let mut p = fixture();
-    let edit = ProjectEdit::EditLane {
-        track: TrackId(1),
-        slot: 0,
-        edit: edit::LaneEdit::SetPath {
-            lane: 2,
-            path: "/tom".into(),
+    let reference = p.track(TrackId(1)).unwrap().slots[0]
+        .clip
+        .as_ref()
+        .unwrap()
+        .lane_refs()[2]
+        .clone();
+    let edit = ProjectEdit::edit_definition_of(
+        &p,
+        reference.device,
+        DefinitionEdit::SetEntryPath {
+            key: reference.key,
+            path: OscAddress::Relative("/tom".into()),
         },
-    };
+    )
+    .unwrap();
     edit::apply(&mut p, edit).unwrap();
     assert_eq!(
         labels(&p, 0),

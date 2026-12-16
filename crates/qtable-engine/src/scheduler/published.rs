@@ -222,7 +222,12 @@ impl PublishedState {
                 let scene = stop.scene?;
                 let slot = planner.project.scenes.iter().position(|s| s.id == scene)?;
                 let model = planner.project.clip_slot(track, slot)?;
-                (model.clip.is_none() && model.has_stop_button).then_some((track, slot))
+                // An empty slot's stop button, or a deactivated clip launched as a stop.
+                let fired = match &model.clip {
+                    None => model.has_stop_button,
+                    Some(clip) => !clip.active,
+                };
+                fired.then_some((track, slot))
             })
             .collect();
         self.pending_stop_slots.sort_by_key(|(track, _)| track.0);

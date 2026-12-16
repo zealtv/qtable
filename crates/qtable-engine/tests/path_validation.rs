@@ -1,4 +1,4 @@
-use qtable_engine::edit::{self, LaneEdit, ProjectEdit};
+use qtable_engine::edit::{self, DefinitionEdit, ProjectEdit};
 use qtable_engine::engine::{Command, Engine};
 use qtable_engine::{file, model::*};
 use std::fs;
@@ -39,6 +39,19 @@ fn project() -> Project {
     p
 }
 
+/// The event the first lane of track 1's first clip plays.
+fn first_lane(p: &Project) -> EventRef {
+    p[TrackId(1)].slots[0].clip.as_ref().unwrap().lane_refs()[0].clone()
+}
+
+/// Retype that event's path in its definition, keeping it relative.
+fn entry_path(p: &Project, path: String) -> DefinitionEdit {
+    DefinitionEdit::SetEntryPath {
+        key: first_lane(p).key,
+        path: OscAddress::Relative(path),
+    }
+}
+
 #[test]
 fn every_forbidden_character_is_rejected_in_a_part_and_all_address_fields() {
     for character in FORBIDDEN.into_iter().chain(['/']) {
@@ -77,31 +90,17 @@ fn every_forbidden_character_is_rejected_in_a_part_and_all_address_fields() {
             );
             assert_eq!(p, original);
         }
-        assert!(
-            edit::apply(
-                &mut p,
-                ProjectEdit::EditLane {
-                    track: TrackId(1),
-                    slot: 0,
-                    edit: LaneEdit::AddPath(invalid.clone()),
-                }
-            )
-            .is_err()
-        );
-        assert!(
-            edit::apply(
-                &mut p,
-                ProjectEdit::EditLane {
-                    track: TrackId(1),
-                    slot: 0,
-                    edit: LaneEdit::SetPath {
-                        lane: 0,
-                        path: invalid.clone()
-                    },
-                }
-            )
-            .is_err()
-        );
+        for edit in [
+            DefinitionEdit::AddEvent {
+                path: OscAddress::Relative(invalid.clone()),
+                name: String::new(),
+            },
+            entry_path(&p, invalid.clone()),
+        ] {
+            let device = first_lane(&p).device;
+            let edit = ProjectEdit::edit_definition_of(&p, device, edit).unwrap();
+            assert!(edit::apply(&mut p, edit).is_err());
+        }
         // A hit can only play an event its track defines.
         let mut stray = p[TrackId(1)].slots[0].clip.as_ref().unwrap().events[0].clone();
         stray.definition.event_mut().unwrap().key = EntryKey("stray".into());
@@ -179,15 +178,12 @@ fn a_set_holding_forbidden_characters_loads_round_trips_and_can_be_repaired_inde
                 name: "Still editable".into(),
             }))
             .unwrap();
+        let device = first_lane(engine.project()).device;
+        let fixed = entry_path(engine.project(), "/fixed".into());
         engine
-            .execute(Command::Edit(ProjectEdit::EditLane {
-                track: TrackId(1),
-                slot: 0,
-                edit: LaneEdit::SetPath {
-                    lane: 0,
-                    path: "/fixed".into(),
-                },
-            }))
+            .execute(Command::Edit(
+                ProjectEdit::edit_definition_of(engine.project(), device, fixed).unwrap(),
+            ))
             .unwrap();
         assert_eq!(engine.project()[TrackId(201)].path.as_str(), "/fixed");
     }

@@ -208,46 +208,6 @@ fn hidden_editor_or_another_detail_tab_closes_the_hit_menu() {
     assert!(!valid_target(&app, hit));
 }
 #[test]
-fn lane_repoint_shows_the_engine_conversion_notice() {
-    let (mut app, owner) = setup();
-    let device = clip(app.project(), owner.track, 0).unwrap().events[0]
-        .definition
-        .event()
-        .unwrap()
-        .device;
-    let edit = ProjectEdit::edit_definition_of(
-        app.project(),
-        device,
-        qtable_engine::edit::DefinitionEdit::AddEvent {
-            path: OscAddress::Absolute("/bang".into()),
-            name: String::new(),
-        },
-    )
-    .unwrap();
-    run_edit(&mut app, Command::Edit(edit));
-    run_edit(
-        &mut app,
-        Command::Edit(ProjectEdit::EditLane {
-            track: owner.track,
-            slot: 0,
-            edit: LaneEdit::SetPath {
-                lane: 0,
-                path: "/bang".into(),
-            },
-        }),
-    );
-    assert_eq!(
-        app.status.message(),
-        Some("Converted 1 hit to no arguments")
-    );
-    assert!(
-        clip(app.project(), owner.track, 0).unwrap().events[0]
-            .arguments
-            .is_empty()
-    );
-}
-
-#[test]
 fn hit_clipboard_pastes_at_content_start_and_overwrites_on_repeat() {
     let (mut app, owner) = setup();
     let source = clip_owned(&app, owner).unwrap().events[0].clone();

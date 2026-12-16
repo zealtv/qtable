@@ -1,8 +1,8 @@
 //! Independently ordered OSC sends for every enabled output in a route, while
 //! the track is sending (`model::mixer`).
 use super::*;
-use crate::model::{HitRef, Lane};
-use crate::sender::message_packet;
+use crate::model::{HitRef, SendAt};
+use crate::sender::hit_packet;
 
 impl Planner {
     pub(super) fn next_packet(&self, voice: &Voice, clock: &impl TempoClock) -> Option<DueEvent> {
@@ -56,39 +56,52 @@ impl Planner {
             })
             .min_by_key(|(at, position, ..)| (*at, *position))
             .map(|(at, _, output, cursor)| {
-                let (index, _) = timeline
+                let (index, beat) = timeline
                     .event_at(clip, &voice.order, cursor)
                     .expect("selected event");
                 let event = &clip.events[index];
-                // The definition gives the piece (Target path, its variables at the values the
-                // hit pins or the Target's, + entry path); the route adds the rest. A hit that
-                // takes a variable from its Target is resolved again when it is sent, and every
-                // hit asks its device's Device On then. A message lane supplies its whole
-                // message and belongs to no device, so it needs neither following nor a switch.
-                let reference = event.definition.event();
-                let mut follows = None;
-                let packet = match &event.definition {
-                    HitRef::Event(reference) => self
-                        .project
-                        .event_send_following(track.id, reference, &event.variables)
-                        .and_then(|(piece, trigger, following)| {
-                            follows = following.then(|| {
-                                super::following::variables_parameter(track.id, reference.device)
-                            });
-                            self.project
-                                .resolve_event_address(track.id, output.id, &piece)
-                                .map(|address| event_packet(event, trigger, &address))
-                        }),
-                    HitRef::Message(key) => clip
-                        .lanes
-                        .iter()
-                        .filter_map(Lane::message)
-                        .find(|lane| lane.key == *key)
-                        .and_then(|lane| {
-                            self.project
-                                .resolve_event_address(track.id, output.id, &lane.path)
-                                .map(|address| message_packet(lane, &address))
-                        }),
+                // The hit's owner gives the piece (a Target: its Path, its variables at the
+                // values the hit pins or the Target's, + entry path; a message lane: its path)
+                // and the arguments; the route adds the rest. A hit that takes a variable from
+                // its Target is resolved again when it is sent, and a device's hit asks its
+                // Device On then. A message lane belongs to no device, so it needs neither.
+                // A lane's expressions draw from where this send falls, worked out only
+                // when the message holds one; the key holds no output, so every output gets
+                // the same values. A lane that shuffles also counts its own hits before this
+                // beat, from the timeline, so a rebuilt look-ahead counts the same.
+                let draw = || {
+                    let lane_before = match &event.definition {
+                        HitRef::Message(key) => voice
+                            .lane_order(key)
+                            .map_or(0, |hits| timeline.dispatched_events(clip, hits, beat)),
+                        HitRef::Event(_) => 0,
+                    };
+                    SendAt {
+                        seed: self.project.random_seed,
+                        session: self.session,
+                        voice: voice.id,
+                        beat,
+                        hit: index,
+                        by_position: &voice.order,
+                        lane_before,
+                    }
+                    .draw_for(clip, &event.definition)
+                };
+                let (packet, follows, switch) = match track.hit_message(
+                    &self.project.definitions,
+                    clip,
+                    &event.definition,
+                    &event.variables,
+                    draw,
+                ) {
+                    Some(message) => (
+                        self.project
+                            .resolve_event_address(track.id, output.id, &message.piece)
+                            .map(|address| hit_packet(&message, &event.arguments, &address, draw)),
+                        message.follows,
+                        message.switch.map(|device| (track.id, device)),
+                    ),
+                    None => (None, None, None),
                 };
                 DueEvent {
                     at,
@@ -98,7 +111,7 @@ impl Planner {
                         output: output.id,
                         packet,
                         follows,
-                        switch: reference.map(|r| (track.id, r.device)),
+                        switch,
                     },
                 }
             });

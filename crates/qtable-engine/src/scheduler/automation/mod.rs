@@ -92,6 +92,34 @@ pub fn device_on_in(automation: &[AutomationValue], track: TrackId, device: &Dev
         .map_or(device.active, |value| value.value >= 0.5)
 }
 
+/// The value in force for `field`, as a client reads it from the published automation: what
+/// a parameter's control shows, and what Capture to Clip records. None when the set doesn't
+/// hold the argument. See `in_force` for the rule.
+pub fn value_in_force(
+    project: &Project,
+    automation: &[AutomationValue],
+    field: &FieldRef,
+) -> Option<f64> {
+    let stored = project.field(field)?.value;
+    let published = automation
+        .iter()
+        .find(|value| value.field == *field)
+        .map(|value| (value.value, value.state));
+    Some(in_force(stored, published))
+}
+
+/// The one rule for the value in force, given an argument's stored value and what the published
+/// automation reports for it: the value an envelope drives it to while its clip plays, or holds
+/// after the clip stopped; else the stored value. An argument a hand has overridden reads as
+/// its stored value: the override sets it, and the stored value is current at once, while the
+/// published one waits for the next publication.
+pub fn in_force(stored: f64, published: Option<(f64, AutomationState)>) -> f64 {
+    match published {
+        Some((value, AutomationState::Following | AutomationState::Held)) => value,
+        Some((_, AutomationState::Overridden)) | None => stored,
+    }
+}
+
 #[derive(Clone)]
 struct Override {
     value: f64,
@@ -392,6 +420,18 @@ impl Automation {
                     changes: wake::changing_segments(&envelope.points),
                 });
         }
+        // A launch with no quantisation starts on the tick at or just before the command's
+        // instant, so the state that holds its drivers starts on that tick: else the launch's
+        // exact jump, due on its launch beat, reads a state from before the launch, finds no
+        // driver, and a value equal to the last one sent never goes (found 2026-12-15). Only a
+        // voice this sync adds can move it, by less than a tick; a state an earlier command
+        // left inside that tick gives way to this one, which holds its project too.
+        let at = sources
+            .iter()
+            .filter(|source| !self.sources.iter().any(|old| old.voice == source.voice))
+            .filter_map(|source| clock.instant_at(source.launch))
+            .filter(|&start| start < at)
+            .fold(at, Instant::min);
         self.sources = sources;
         for field in fields.values_mut() {
             Arc::make_mut(field).drivers.sort_by_key(|d| d.launch);

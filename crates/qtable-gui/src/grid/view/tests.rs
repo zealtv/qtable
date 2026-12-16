@@ -62,9 +62,11 @@ fn scroll_updates_keep_region_offsets_independent_and_ignore_main() {
 
 #[test]
 fn output_header_slots_and_footer_controls_align_after_mirrored_scroll() {
-    let app = app();
+    let mut app = app();
     let renderer = crate::grid::last_row_tests::renderer();
-    let size = Size::new(1280.0, 800.0);
+    let size = Size::new(1280.0, 1000.0);
+    // The Detail View's height follows the window size laid out.
+    app.dividers.resize_window(size);
     for offset in [0.0, COLUMN_STRIDE, 2.0 * COLUMN_STRIDE] {
         let mut widget = crate::view::view(&app);
         let mut tree = Tree::new(widget.as_widget());

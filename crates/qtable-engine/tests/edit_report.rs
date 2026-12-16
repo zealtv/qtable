@@ -1,7 +1,6 @@
 //! Edits that remove or convert more than they name say so, through the command layer, so every
 //! client can report it.
-use qtable_engine::edit::{self, Carried, DefinitionEdit, EditReport, LaneEdit, ProjectEdit};
-use qtable_engine::engine::{Command, Engine};
+use qtable_engine::edit::{self, Carried, DefinitionEdit, EditReport, ProjectEdit};
 use qtable_engine::file;
 use qtable_engine::model::*;
 
@@ -35,16 +34,6 @@ fn definition(p: &Project) -> DefinitionId {
 fn target(definition: DefinitionId, edit: DefinitionEdit) -> ProjectEdit {
     ProjectEdit::EditDefinition { definition, edit }
 }
-fn set_path(slot: usize, lane: usize, path: &str) -> ProjectEdit {
-    ProjectEdit::EditLane {
-        track: TRACK,
-        slot,
-        edit: LaneEdit::SetPath {
-            lane,
-            path: path.into(),
-        },
-    }
-}
 fn hits(p: &Project, slot: usize, reference: &EventRef) -> Vec<Vec<OscArgument>> {
     p[TRACK].slots[slot]
         .clip
@@ -62,50 +51,6 @@ fn converted(hits: usize, signature: &[FieldType]) -> EditReport {
         signature: Some(signature.to_vec()),
         ..EditReport::default()
     }
-}
-
-#[test]
-fn a_lane_repointed_onto_another_signature_reports_the_hits_it_converted() {
-    // Repro: a re-point converts every hit on the lane, and before this nothing
-    // told the user. Clip A's `kick-3` lane holds `Float(0.5)`; `/tom` takes one Int.
-    let mut engine = Engine::new(fixture()).unwrap();
-    let d = definition(engine.project());
-    let mut run = |edit| engine.execute(Command::Edit(edit)).unwrap();
-    let added = run(target(
-        d,
-        DefinitionEdit::AddEvent {
-            path: OscAddress::Relative("/tom".into()),
-            name: String::new(),
-        },
-    ));
-    assert!(added.is_empty(), "{added:?}");
-    run(target(
-        d,
-        DefinitionEdit::AddField {
-            entry: key("tom"),
-            value_type: FieldType::Int,
-        },
-    ));
-    let report = run(set_path(0, 2, "/tom"));
-    assert_eq!(report, converted(1, &[FieldType::Int]));
-    assert_eq!(
-        hits(engine.project(), 0, &event("tom")),
-        [vec![OscArgument::Int(1)]]
-    );
-    let tempo = engine.execute(Command::SetTempo(120.0)).unwrap();
-    assert!(tempo.is_empty());
-}
-
-#[test]
-fn a_rename_or_a_repoint_to_the_same_signature_reports_nothing() {
-    let mut p = fixture();
-    // `kick-3` has no other user and `/hat` is free: rename in place.
-    let report = edit::apply(&mut p, set_path(0, 2, "/hat")).unwrap();
-    assert!(report.is_empty(), "{report:?}");
-    // Clip B shares `kick`: re-point to a new event with the same signature.
-    let report = edit::apply(&mut p, set_path(1, 0, "/new")).unwrap();
-    assert!(report.is_empty(), "{report:?}");
-    assert_eq!(hits(&p, 1, &event("new")), [vec![OscArgument::Int(2)]]);
 }
 
 #[test]

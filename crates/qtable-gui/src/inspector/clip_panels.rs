@@ -5,7 +5,7 @@ use super::musical_time::{format_duration, format_multiplier};
 use super::{Message, choices::LaunchQuantChoice, field_key};
 use crate::control::rule::{Axis, Level};
 use crate::control::{
-    Dropdown, Number, Readout, SizeRole, State as ControlState, TimeField, Toggle,
+    Activator, Dropdown, Number, Readout, SizeRole, State as ControlState, TimeField, Toggle,
 };
 use crate::control_focus::{ControlOwner, View};
 use crate::detail_layout::{self, Header, Layout, Section};
@@ -162,9 +162,23 @@ pub(super) fn sections(
     } else {
         label.as_ref()
     };
+    // Live's Clip Activator sits at the left of the clip's title, as a device's does on its
+    // title bar.
+    let activator = controls.activator(
+        Control::new(fields.id("clip-activator"), Id::ClipActivator, Activator).lit(clip.active),
+        Message::ToggleActive(track, slot),
+    );
+    // A deactivated clip's title wears Live's DeactivatedClipHeader grey; its swatch keeps the
+    // clip's own colour.
+    let header = if clip.active {
+        colour
+    } else {
+        crate::control::LIVE_DARK.deactivated_clip
+    };
     let title = Header {
-        colour,
+        colour: header,
         content: row![
+            activator,
             button(
                 container(iced::widget::Space::new().width(9).height(9))
                     .style(move |_| title_swatch_style(colour))
@@ -176,7 +190,7 @@ pub(super) fn sections(
                 ..Default::default()
             })
             .info(Id::ColourChooser, Message::Info),
-            // The name sits on the clip colour, so it keeps its own style and only takes focus.
+            // The name sits on the title's colour, so it keeps its own style and only takes focus.
             controls.wrap(
                 ControlId::field(View::Clip, name_key),
                 name_invalid,
@@ -190,7 +204,7 @@ pub(super) fn sections(
                         weight: iced::font::Weight::Semibold,
                         ..Default::default()
                     })
-                    .style(move |_, status| title_name_style(colour, name_invalid, status))
+                    .style(move |_, status| title_name_style(header, name_invalid, status))
                     .info(Id::ClipName, Message::Info),
             ),
         ]

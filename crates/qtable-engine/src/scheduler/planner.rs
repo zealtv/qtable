@@ -89,6 +89,9 @@ pub(super) struct Voice {
     pub(super) jump_cursors: HashMap<TrackId, BeatTime>,
     pub(super) output_cursors: HashMap<TrackId, u64>,
     pub(super) order: Vec<usize>,
+    /// Each lane that shuffles, with its own hits in `order`'s order: its count of hits before
+    /// a beat is a shuffle's k. Empty for a clip that shuffles nothing.
+    pub(super) lane_orders: Vec<(crate::model::MessageKey, Vec<usize>)>,
     pub(super) follow_done: bool,
     /// Follow choice drawn at launch; `None` only for voices armed after the fact.
     pub(super) queued: Option<follow_choice::QueuedFollow>,
@@ -127,6 +130,14 @@ impl Voice {
         } else {
             self.origin
         }
+    }
+
+    /// The hits of the lane `key` in playback order, if it shuffles.
+    pub(super) fn lane_order(&self, key: &crate::model::MessageKey) -> Option<&[usize]> {
+        self.lane_orders
+            .iter()
+            .find(|(lane, _)| lane == key)
+            .map(|(_, order)| order.as_slice())
     }
 
     pub(super) fn event_limit(&self, clip: &crate::model::Clip) -> u64 {
@@ -205,6 +216,9 @@ pub struct Planner {
     pub(super) voices: Vec<Voice>,
     pub(super) resume_clips: Vec<(TrackId, ClipId)>,
     pub(super) rng: u64,
+    /// Taken from the system once when the planner is built, as the engine starts: what the
+    /// `true` expression functions mix into the set's seed. Clones (look-ahead) share it.
+    pub(super) session: u64,
     pub(super) serial: u64,
     pub(super) base_lookahead: Duration,
     pub(super) lookahead: Duration,
@@ -270,6 +284,7 @@ impl Planner {
         let lookahead = delay::lookahead(&project, base_lookahead)?;
         Ok(Self {
             rng: project.random_seed,
+            session: crate::model::session_seed(),
             project: Arc::new(project),
             voices: Vec::new(),
             resume_clips: Vec::new(),

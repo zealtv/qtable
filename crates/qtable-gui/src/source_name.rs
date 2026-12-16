@@ -7,7 +7,7 @@
 //! project, when a table is built, never on the send path. A source whose track, control or
 //! clip has gone since the send reads "gone", never an id.
 use qtable_engine::model::Track;
-use qtable_engine::model::{Control, Device, Project, TrackId, TrackKind};
+use qtable_engine::model::{Control, Device, DeviceHost, Project, TrackId, TrackKind};
 use qtable_engine::source::{KeyId, Source};
 
 /// What a source reads as when what it names is no longer in the project.
@@ -117,10 +117,10 @@ impl<'a> Namer<'a> {
                 })
             }
             Source::Control { key, .. } => {
-                let event = Self::device_of(track, source)
-                    .and_then(|device| device.target_view(&self.project.definitions))?
+                let device = Self::device_of(track, source)?;
+                let event = DeviceHost::new(device, &self.project.definitions)
                     .events()
-                    .iter()
+                    .into_iter()
                     .find(|event| KeyId::of(&event.key.0) == key)?;
                 Some(format!("Bang {}", event.display_name()))
             }

@@ -51,9 +51,9 @@ fn is_message(lane: &crate::inspector::lane_model::LaneRow) -> bool {
     )
 }
 
-/// A message lane reads as its message: the address in text ink, then its arguments in parent
-/// ink, the run cut with an ellipsis at the column's edge (the Message field and the Info View
-/// show it whole).
+/// A message lane reads as its message: the address in text ink, an expression in it and the
+/// arguments after it in parent ink (`lane_model::header_runs`), the run cut with an ellipsis at
+/// the column's edge (the Message field and the Info View show it whole).
 fn message_label(
     frame: &mut Frame,
     lane: &crate::inspector::lane_model::LaneRow,
@@ -61,28 +61,24 @@ fn message_label(
     y: f32,
     ink: iced::Color,
 ) {
-    let room = width - EVENT_LABEL_X;
-    let address = measure::fit_ellipsis(&lane.name, room, face());
-    text(
-        frame,
-        address.clone(),
-        Point::new(EVENT_LABEL_X, y + 5.0),
-        ink,
-    );
-    if lane.device.is_empty() || address != lane.name {
-        return;
+    use crate::inspector::lane_model::{HeaderInk, header_runs};
+    let mut x = EVENT_LABEL_X;
+    for (run, run_ink) in header_runs(&lane.name, &lane.device) {
+        if x >= width {
+            return;
+        }
+        let shown = measure::fit_ellipsis(&run, width - x, face());
+        let cut = shown != run;
+        let colour = match run_ink {
+            HeaderInk::Text => ink,
+            HeaderInk::Parent => LIVE_DARK.path_parent,
+        };
+        text(frame, shown, Point::new(x, y + 5.0), colour);
+        if cut {
+            return;
+        }
+        x += measure::width(&run, face());
     }
-    let gap = measure::width(&format!("{address} "), face());
-    let arguments = measure::fit_ellipsis(&lane.device, room - gap, face());
-    if arguments.is_empty() {
-        return;
-    }
-    text(
-        frame,
-        arguments,
-        Point::new(EVENT_LABEL_X + gap, y + 5.0),
-        LIVE_DARK.path_parent,
-    );
 }
 
 /// The header column of one row. Event lanes keep their label; envelope lanes add the

@@ -165,8 +165,14 @@ impl<'a, M: Clone + 'a> NumberInput<'a, M> {
             });
             return false; // Let the backend acquire its ordinary single focus target.
         }
+        // A move is read from the cursor this field is handed, as the press is: inside a
+        // scrolled panel that cursor is shifted by the scroll offset while the event's own
+        // `position` stays in window coordinates, so mixing the two read the offset as a
+        // drag (each click on a scrolled Follow Action Time added bars, 2026-12-15).
         let moved = match event {
-            Event::Mouse(mouse::Event::CursorMoved { position }) => Some((*position, None)),
+            Event::Mouse(mouse::Event::CursorMoved { position }) => {
+                Some((cursor.land().position().unwrap_or(*position), None))
+            }
             Event::Touch(iced::touch::Event::FingerMoved { id, position }) => {
                 Some((*position, Some(*id)))
             }

@@ -138,7 +138,7 @@ pub(super) fn go_to_device_entry(
 
 /// The menu for a filled slot (`clip_colour` is the clip's) or an empty one (`None`).
 pub(crate) fn slot_entries(
-    clip_colour: Option<Colour>,
+    clip: Option<(Colour, bool)>,
     clipboard: bool,
     tracks: bool,
 ) -> Vec<Entry> {
@@ -164,8 +164,8 @@ pub(crate) fn slot_entries(
             true,
         )
     };
-    match clip_colour {
-        Some(current) => vec![
+    match clip {
+        Some((current, active)) => vec![
             edit("Cut", "⌘X", EditMessage::CutSelectedClip, Id::CutClip, true),
             edit(
                 "Copy",
@@ -202,6 +202,19 @@ pub(crate) fn slot_entries(
                 "",
                 EditMessage::ToggleMoveClipMode,
                 Id::MoveClip,
+                true,
+            ),
+            // Live's manual (Clip View, Clip Activator Toggle, read 2026-12-16): a clip "can also be
+            // deactivated ... through the clip's context menu". The label follows the clip's state.
+            edit(
+                if active {
+                    "Deactivate Clip"
+                } else {
+                    "Activate Clip"
+                },
+                "0",
+                EditMessage::ToggleSelectedActive,
+                Id::ClipActivator,
                 true,
             ),
             toggle_stop(),
@@ -426,6 +439,14 @@ pub(crate) fn current_entries(app: &App, target: MenuTarget) -> Vec<Entry> {
                 Id::ReEnableAutomation,
                 enabled,
             )];
+            // The clip rows: Capture, then Show Envelope last (navigation after the edits).
+            // Both are left out on a track that holds no clips.
+            let capture = crate::parameter_gesture::subject_track(&subject)
+                .and_then(|track| crate::state_capture::control_entry(app, track, field.as_ref()));
+            if let Some(capture) = capture {
+                entries.push(Entry::Separator);
+                entries.push(capture);
+            }
             entries.extend(show_envelope_entry(app, &subject, field));
             entries
         }
@@ -436,12 +457,12 @@ pub(crate) fn current_entries(app: &App, target: MenuTarget) -> Vec<Entry> {
         MenuTarget::Lane(target) => lane_entries(app, target),
         MenuTarget::Content(target) => content::content_entries(app, &target),
         MenuTarget::Slot => {
-            let colour = app
-                .selection
-                .clip
-                .and_then(|sel| Some(app.project().clip(sel.track, sel.slot)?.colour));
+            let clip = app.selection.clip.and_then(|sel| {
+                let clip = app.project().clip(sel.track, sel.slot)?;
+                Some((clip.colour, clip.active))
+            });
             slot_entries(
-                colour,
+                clip,
                 crate::clip_actions::can_paste(app),
                 crate::track_clipboard::holds_tracks(app),
             )
@@ -720,12 +741,9 @@ fn lane_entries(app: &App, target: crate::inspector::event_editor::lanes::Target
             true,
         ));
     }
-    // An event row's header: the Target device that defines it.
+    // An event row's header: the device that answers for its event.
     if let Some(definition) = crate::inspector::event_editor::lanes::event_definition(app, target) {
-        let defined = app.project().track(target.key.track).is_some_and(|t| {
-            t.event_def(&app.project().definitions, &definition)
-                .is_some()
-        });
+        let defined = app.project().event(target.key.track, &definition).is_some();
         entries.extend(go_to_device_entry(
             target.key.track,
             Some(definition),

@@ -44,6 +44,7 @@
 # QTABLE_CAPTURE_WAIT_SECONDS=<seconds> waits after activation before capture (default 2).
 # QTABLE_CAPTURE_CHAIN_SCROLL=<points> starts the device chain scrolled right (clamped to its end).
 # QTABLE_CAPTURE_BROWSER_WIDTH=<points> opens the Browser (the mapping list too) at that width.
+# QTABLE_CAPTURE_DETAIL_HEIGHT=<points> drags the Detail View to that height (clamped like a drag), for short or minimum Detail View checks.
 # QTABLE_CAPTURE_WINDOW=<width>x<height> opens the window at that size in points (short-window checks).
 # QTABLE_CAPTURE_CHAIN=monitor-table or monitor-log adds an expanded Monitor to the shown track's chain, plays and
 # launches the first scene (with --select-first-track, --select-first-group or --select-first-output and
@@ -107,6 +108,7 @@ elif case "${1:-}" in --show-typed-slot-open | --show-typed-slot-made | --show-t
     # Typing a message into an empty slot on crates/qtable-gui/tests/fixtures/typed-slot.ron: open
     # presses / on the third slot and types; made then presses Return (the new clip shows its
     # message); refused types an unclosed quote and presses Return (outline and status bar).
+    # QTABLE_CAPTURE_TYPED_TEXT=<message> types that instead (try '/{0..49}/debug/id' with refused).
     export QTABLE_CAPTURE_TYPED_SLOT="${1#--show-typed-slot-}"
     shift
     [ $# -gt 0 ] || set -- crates/qtable-gui/tests/fixtures/typed-slot.ron

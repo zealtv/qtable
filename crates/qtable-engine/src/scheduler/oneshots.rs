@@ -1,6 +1,7 @@
 //! Manual event hits, timed independently of transport and clip voices.
 use super::*;
-use crate::model::{Event, EventRef, NO_PINS, Track};
+use crate::model::{Draw, EventRef, HitValues, NO_PINS, OscArgument, Track};
+use crate::sender::hit_packet;
 
 pub(super) struct Shot {
     pub at: Instant,
@@ -28,29 +29,40 @@ impl Queue {
         if !project.track_sends(track) {
             return;
         }
-        let Some((device, definition)) = project.event_def(track, event) else {
+        let definitions = &project.definitions;
+        let Some(owner) = project.track(track) else {
             return;
         };
-        let Some(target) = device.target_view(&project.definitions) else {
+        let Some(mut message) = owner.event_message(definitions, event, &NO_PINS) else {
             return;
         };
-        let parameter = super::following::variables_parameter(track, event.device);
-        let pins = super::following::sampled_pins(values, &parameter, &target, &NO_PINS, now);
-        let Some((piece, _)) = project.event_send_pinned(track, event, &pins) else {
-            return;
-        };
-        let hit = Event {
-            position: BeatTime::ZERO,
-            definition: event.clone().into(),
-            arguments: definition
-                .fields
-                .iter()
-                .map(|field| target.current_argument(&event.key, field))
-                .collect(),
-            variables: Default::default(),
+        // A Target's path variables, and the current values a Bang sends, are the Target's own.
+        let target = || owner.target_view(definitions, event.device);
+        if let Some(parameter) = &message.follows {
+            let Some(target) = target() else {
+                return;
+            };
+            let pins = super::following::sampled_pins(values, parameter, &target, &NO_PINS, now);
+            let Some(pinned) = owner.event_message(definitions, event, &pins) else {
+                return;
+            };
+            message = pinned;
+        }
+        let arguments: Vec<OscArgument> = match message.values {
+            HitValues::OnHit(fields) => {
+                let Some(target) = target() else {
+                    return;
+                };
+                fields
+                    .iter()
+                    .map(|field| target.current_argument(&event.key, field))
+                    .collect()
+            }
+            HitValues::OnEvent(_) | HitValues::OnLane(..) => Vec::new(),
         };
         for output in project.routed_outputs(track).filter(|o| o.mixer.active) {
-            let Some(address) = project.resolve_event_address(track, output.id, &piece) else {
+            let Some(address) = project.resolve_event_address(track, output.id, &message.piece)
+            else {
                 continue;
             };
             let offset = project.send_delay_ms(track, output.id);
@@ -65,7 +77,7 @@ impl Queue {
                     track,
                     output: output.id,
                     event: event.clone(),
-                    packet: event_packet(&hit, definition.trigger_encoding, &address),
+                    packet: hit_packet(&message, &arguments, &address, Draw::default),
                 },
             );
         }
@@ -84,7 +96,7 @@ impl Queue {
     /// whose valve closed: a quick mute and unmute must not resurrect an old press.
     pub fn prune(&mut self, project: &Project) {
         self.0.retain(|shot| {
-            project.event_def(shot.track, &shot.event).is_some()
+            project.event(shot.track, &shot.event).is_some()
                 && project.track_sends(shot.track)
                 && project
                     .destination(shot.output)

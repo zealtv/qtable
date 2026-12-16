@@ -303,6 +303,73 @@ fn fanout_plan_cost_scales_with_outputs() {
     }
 }
 
+/// `fanout_project` with the clip's 32 hits on four of its own message lanes, lane `k` typed as
+/// `text(k)`.
+fn message_project(outputs: u64, text: impl Fn(usize) -> String) -> Project {
+    let mut project = fanout_project(outputs);
+    let track = project.track_mut(TrackId(1)).unwrap();
+    for slot in &mut track.slots {
+        let clip = slot.clip.as_mut().unwrap();
+        clip.lanes = (0..4)
+            .map(|k| {
+                Lane::Message(MessageLane::parse(MessageKey(format!("m{k}")), &text(k)).unwrap())
+            })
+            .collect();
+        clip.events = (0..32)
+            .map(|i| Event {
+                position: BeatTime(i * 100),
+                definition: HitRef::Message(MessageKey(format!("m{}", i % 4))),
+                arguments: vec![],
+                variables: Default::default(),
+            })
+            .collect();
+    }
+    project.validate().unwrap();
+    project
+}
+
+/// `fanout_plan_cost_scales_with_outputs` over message lanes: median microseconds per send.
+fn message_plan_cost(kind: &str, text: impl Fn(usize) -> String) {
+    for outputs in [1, 8] {
+        let mut planner =
+            Planner::new(message_project(outputs, &text), Duration::from_millis(1000)).unwrap();
+        planner.launch_at(TrackId(1), 0, BeatTime(0)).unwrap();
+        let start = Instant::now();
+        let mut clock = InternalClock::default();
+        clock.play(start);
+        let mut planned_len = 0;
+        let mut samples: Vec<f64> = (0..200)
+            .map(|_| {
+                let t = Instant::now();
+                let planned = planner.plan(&clock, start);
+                let us = t.elapsed().as_secs_f64() * 1e6;
+                planned_len = planned.len();
+                us / planned.len().max(1) as f64
+            })
+            .collect();
+        let (median, max) = median_max(&mut samples);
+        println!(
+            "plan_cost messages {kind} {outputs} outputs ({planned_len} sends): median {median:.2} us/send, max {max:.2} us/send"
+        );
+        assert!(planned_len >= outputs as usize, "planned {planned_len}");
+    }
+}
+
+/// Constant message lanes, as format 24 had them: their sends cost what they did before
+/// expressions (measured in a paired run). Printed for reference.
+#[test]
+fn constant_message_plan_cost() {
+    message_plan_cost("constant", |k| format!("/event/{k} {k} 0.5 \"name\""));
+}
+
+/// Lanes that draw an address part and two arguments at each send. Printed for reference.
+#[test]
+fn expression_message_plan_cost() {
+    message_plan_cost("expressions", |k| {
+        format!("/event/{{pick(0..48)}}/{k} {{rand(0, 127)}} {{rand(0.2, 0.8)}} \"name\"")
+    });
+}
+
 /// Deterministic frame-wake planning cost: 256 drivers, one output, dense Draw Mode data.
 /// No wall-clock measurement (the worker shares the machine with another build).
 #[test]

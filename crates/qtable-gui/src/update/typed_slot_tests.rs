@@ -46,10 +46,21 @@ fn key(key: Key, text: Option<&str>) -> Event {
         ),
         key,
         location: Location::Standard,
-        modifiers: Modifiers::NONE,
+        modifiers: shift_for(text),
         text: text.map(Into::into),
         repeat: false,
     })
+}
+
+/// Shift, for the characters a US Mac keyboard types with it (braces, brackets and quotes
+/// among them), as the window reports them.
+fn shift_for(text: Option<&str>) -> Modifiers {
+    match text {
+        Some(text) if text.chars().all(|c| "{}()\"_:<>?|~!@#$%^&*+".contains(c)) => {
+            Modifiers::SHIFT
+        }
+        _ => Modifiers::NONE,
+    }
 }
 
 /// Types `text` into the open cell field and presses Return, as the window would: the field
@@ -111,10 +122,21 @@ fn type_keys(app: &mut App, text: &str, press_return: bool) {
             &mut shell,
             &viewport,
         );
+        let captured = shell.is_event_captured();
         drop(shell);
         drop(element);
         drop(editor);
         for message in messages {
+            let _ = update(app, message);
+        }
+        // Then the window hears the key, as `crate::window_event` hands it on: the app's own key
+        // handling sees every press, told whether the field took it.
+        let status = if captured {
+            iced::event::Status::Captured
+        } else {
+            iced::event::Status::Ignored
+        };
+        if let Some(message) = crate::window_event(event.clone(), status) {
             let _ = update(app, message);
         }
     }
@@ -415,4 +437,105 @@ fn delete_from_the_context_menu_closes_a_refused_message_left_open() {
         "the next field opens as a name"
     );
     assert!(!app.clip_actions.refused);
+}
+
+/// One clip track routed to an output at `port`, three empty slots, the grid focused.
+fn app_sending_to(port: u16) -> (App, TrackId) {
+    use qtable_engine::model::{Route, Scene, SceneId, Track};
+    let (track, output) = (TrackId(1), TrackId(100));
+    let mut cues = Track::new(track, "Cues", 3);
+    cues.route = Route::Outputs(vec![output]);
+    let project = Project {
+        tracks: vec![cues],
+        outputs: vec![Track::new_output(output, "A", "127.0.0.1", port)],
+        scenes: (1..=3)
+            .map(|id| Scene {
+                id: SceneId(id),
+                name: String::new(),
+                follow_actions: Default::default(),
+                tempo: None,
+                time_signature: None,
+            })
+            .collect(),
+        ..Project::default()
+    };
+    let engine = Engine::new(project).expect("engine starts");
+    let mut app = App::new(engine, String::new(), None);
+    app.focus = crate::focus::Focus::Grid;
+    (app, track)
+}
+
+/// The box a sent `/<box>/debug/id` names.
+fn picked_box(address: &str) -> u32 {
+    let picked = address
+        .strip_prefix('/')
+        .and_then(|rest| rest.strip_suffix("/debug/id"))
+        .unwrap_or_else(|| panic!("{address} is not /<box>/debug/id"));
+    picked
+        .parse()
+        .unwrap_or_else(|_| panic!("{address} names no box"))
+}
+
+/// The message typed straight into a slot (decided 2026-12-15) takes an expression as the Message
+/// field does: `{`, `}`, `(` and `)` reach the real field with Shift, past every key the app
+/// handles, and the clip it makes sends to a box picked from the set.
+#[test]
+fn an_expression_typed_into_an_empty_slot_makes_a_clip_that_sends_to_a_picked_box() {
+    let receiver = qtable_test_support::TestReceiver::bind().unwrap();
+    let (mut app, track) = app_sending_to(receiver.addr().port());
+    select(&mut app, track, 1);
+    slash(&mut app);
+    type_and_return(&mut app, "{pick(0..48)}/debug/id 1");
+    assert_eq!(
+        app.status.errors_reported(),
+        0,
+        "{:?}",
+        app.status.message()
+    );
+    assert_eq!(app.clip_actions.renaming, None, "Return closes the field");
+    let clip = app.project().clip(track, 1).expect("Return made a clip");
+    assert_eq!(
+        clip.label(),
+        "/{pick(0..48)}/debug/id 1",
+        "it reads as typed"
+    );
+    let [Lane::Message(lane)] = clip.lanes.as_slice() else {
+        panic!("one message lane, got {:?}", clip.lanes);
+    };
+    assert_eq!(
+        lane.path
+            .expressions()
+            .map(|e| e.text())
+            .collect::<Vec<_>>(),
+        ["pick(0..48)"],
+        "the braces hold an expression, not text"
+    );
+    assert_eq!(lane.arguments, [OscArgument::Int(1)]);
+
+    app.engine
+        .execute(Command::LaunchClip { track, slot: 1 })
+        .unwrap();
+    let packets = receiver
+        .wait_for_messages(1, std::time::Duration::from_secs(3))
+        .unwrap();
+    let (_, message) = &packets[0];
+    assert!(picked_box(&message.addr) <= 48, "{}", message.addr);
+    assert_eq!(message.args, [qtable_engine::sent::OscType::Int(1)]);
+}
+
+/// The first expression tried in a slot, on 2026-12-15: a bare set in braces is Fill's spelling, so the slot refuses
+/// it and the status bar offers the same set inside `pick`.
+#[test]
+fn a_bare_set_typed_into_a_slot_is_refused_with_a_hint_to_pick_from_it() {
+    let (mut app, track) = app();
+    select(&mut app, track, 1);
+    slash(&mut app);
+    type_and_return(&mut app, "{0..49}/debug/id");
+    assert!(app.project().clip(track, 1).is_none());
+    assert!(app.clip_actions.refused, "outlined, with its text kept");
+    assert_eq!(app.clip_actions.draft, "/{0..49}/debug/id");
+    assert_eq!(
+        app.status.message(),
+        Some("Message: braces in a message hold a function: {pick(0..49)}")
+    );
 }

@@ -643,6 +643,7 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             execute(app, Command::ReEnableAutomation { field });
         }
         Message::ShowEnvelope(field) => crate::inspector::lane_view::show_envelope(app, &field),
+        Message::CaptureToClip(field) => crate::state_capture::capture_control(app, &field),
         Message::AutomationMenu(subject) => {
             app.open_overlay(crate::overlay::Overlay::Context(
                 crate::context_menu::OpenMenu {

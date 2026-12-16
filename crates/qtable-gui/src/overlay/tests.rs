@@ -201,11 +201,13 @@ fn the_events_ruler_stays_in_place_and_zooms_while_the_lanes_are_scrolled() {
 }
 
 fn ruler_stays_while_scrolled(
-    app: App,
+    mut app: App,
     size: Size,
     pick: fn(&mut Frames, &App) -> (Rectangle, f32),
 ) {
     let mut frames = Frames::sized(size);
+    // The Detail View's height follows the window size laid out.
+    app.dividers.resize_window(size);
     let (view, _) = pick(&mut frames, &app);
     // At the top, the ruler's bar-number row starts a zoom drag.
     assert!(

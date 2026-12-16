@@ -4,6 +4,11 @@
 //! show that its parameters get chooser entries, lanes, Map Mode, descriptors and sends from
 //! `ParameterHost` alone.
 //!
+//! With `ping` set it also answers for one event, Ping, a fixed message (`/probe/ping 1`) that its
+//! hits carry no values for: the tests show that validation, lane labels, the mapping
+//! descriptor, clip playback and a fire by hand work from `EventHost` alone, with no Target in
+//! reach.
+//!
 //! Level also keeps a stored output (enabled, send mode, rate, address, mapping, threshold), so
 //! it stands in for a parameter that holds its own, on any kind of track: a Processor sits on
 //! Groups, Outputs and Main, where a Target cannot. [`Track::with_probe`] adds one that lists
@@ -64,6 +69,9 @@ pub struct ProbeDevice {
     /// List only Level, over [`UNIT_LEVEL`]'s range: the one stored-output parameter
     /// `Track::with_probe` stands in with.
     pub level_only: bool,
+    /// Answer for the one event, Ping ([`PING`]). Off by default, so a Probe placed for its
+    /// parameters lists no event and keeps no Path.
+    pub ping: bool,
 }
 impl Default for ProbeDevice {
     fn default() -> Self {
@@ -76,6 +84,7 @@ impl Default for ProbeDevice {
             },
             mode: MODE.default,
             level_only: false,
+            ping: false,
         }
     }
 }
@@ -241,6 +250,60 @@ impl ProbeDevice {
             mapping: (level && self.level_only).then_some(self.level_output.mapping),
             enabled: true,
         })
+    }
+}
+
+/// The key of the Probe's one event, Ping.
+pub const PING: &str = "ping";
+
+/// Ping's stored shape: its key, its path and the fixed message it sends.
+struct Ping {
+    key: EntryKey,
+    path: OscAddress,
+    arguments: [OscArgument; 1],
+}
+
+fn ping() -> &'static Ping {
+    static PING_EVENT: OnceLock<Ping> = OnceLock::new();
+    PING_EVENT.get_or_init(|| Ping {
+        key: EntryKey(PING.into()),
+        path: OscAddress::Relative("/probe/ping".into()),
+        arguments: [OscArgument::Int(1)],
+    })
+}
+
+impl ProbeDevice {
+    /// How the Probe answers for events: as their host when `ping` is set, else not at all.
+    pub(in crate::model) fn events_host(&self) -> KindEvents<'_> {
+        if self.ping {
+            KindEvents::Own(self)
+        } else {
+            KindEvents::None
+        }
+    }
+}
+
+impl EventRef {
+    /// The Ping of the Probe `Track::with_probe` adds to `track`.
+    pub fn probe_ping(track: TrackId) -> Self {
+        Self {
+            device: probe_id(track),
+            key: EntryKey(PING.into()),
+        }
+    }
+}
+
+impl EventHost for ProbeDevice {
+    fn events(&self) -> Vec<EventInfo<'_>> {
+        let ping = ping();
+        vec![EventInfo {
+            key: &ping.key,
+            name: Cow::Borrowed("Ping"),
+            description: "A fixed message for tests.",
+            path: &ping.path,
+            values: HitValues::OnEvent(&ping.arguments),
+            trigger: TriggerEncoding::Bare,
+        }]
     }
 }
 

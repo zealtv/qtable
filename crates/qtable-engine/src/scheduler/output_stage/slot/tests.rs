@@ -645,7 +645,7 @@ impl Seam {
             })
             .to_vec();
         let variables: Arc<[crate::model::PathVariable]> = instance.variables.clone().into();
-        let parameter = crate::scheduler::following::variables_parameter(TrackId(1), DeviceId(1));
+        let parameter = crate::model::ParameterRef::path_variables(TrackId(1), DeviceId(1));
         let variables =
             Arc::new(VariableAddress::new("/{box}/gain", parameter, &variables).unwrap());
         let planner = crate::scheduler::Planner::new(project.clone(), Duration::ZERO).unwrap();
@@ -672,7 +672,7 @@ impl Seam {
             .unwrap();
         variable.set_current(PathValue::Int(value));
         let field = FieldRef {
-            parameter: crate::scheduler::following::variables_parameter(TrackId(1), DeviceId(1)),
+            parameter: crate::model::ParameterRef::path_variables(TrackId(1), DeviceId(1)),
             field: FieldKey(name.into()),
         };
         self.values
