@@ -155,7 +155,7 @@ pub(super) fn edit(
                 })
                 .collect();
             let target = project.definitions.get_mut(id).expect("checked above");
-            conform = apply_field(target, &mut held, entry.clone(), field_edit)?;
+            conform = apply_field(target, &mut held, entry.clone(), field_edit, &mut report)?;
             touched.push(entry);
             None
         }
@@ -361,9 +361,9 @@ impl DefinitionEdit {
     }
 }
 
-/// What conforming an event's hits needs after a field edit: the entry, the argument keys
-/// before the edit and the fields after it.
-type Conform = (EntryKey, Vec<FieldKey>, Vec<FieldDef>);
+/// What conforming an event's hits needs after a field edit: the entry, the fields before the
+/// edit and the fields after it.
+type Conform = (EntryKey, Vec<FieldDef>, Vec<FieldDef>);
 
 /// What a field edit does, once the entry's argument list is resolved.
 enum FieldEdit {
@@ -387,17 +387,17 @@ enum FieldSet {
 
 /// A field edit on one entry's arguments, found through `DefinitionData::entry_fields_mut`, and
 /// on the current values each user holds for the entry (`held`, one per user). An event's edit
-/// returns what conforming its hits needs: the entry, the keys before and the fields after.
+/// returns what conforming its hits needs: the entry, the fields before and the fields after.
 fn apply_field(
     target: &mut DefinitionData,
     held: &mut [TargetValues],
     entry: EntryKey,
     edit: FieldEdit,
+    report: &mut EditReport,
 ) -> Result<Option<Conform>, ModelError> {
     let (fields, is_parameter) = target
         .entry_fields_mut(&entry)
         .ok_or_else(|| err("parameter not found"))?;
-    let before: Vec<_> = fields.iter().map(|f| f.key.clone()).collect();
     let was = fields.clone();
     match edit {
         FieldEdit::Add(value_type) => {
@@ -433,6 +433,15 @@ fn apply_field(
             // Each user's current value for the argument changes beside its definition. What
             // the definition becomes doesn't depend on any value, so each user works on a copy
             // of the argument as it was, and the definition's own copy is changed once.
+            // A range edit, or a Slider or Dial that switches a range on, reports the Default
+            // and the held values it pulls inside.
+            let ranging = match &set {
+                FieldSet::Range(_) => true,
+                FieldSet::Control(control) => {
+                    matches!(control, Control::Slider | Control::Dial) && was[index].range.is_none()
+                }
+                _ => false,
+            };
             for values in held.iter_mut() {
                 let current = values.get(&entry, &key);
                 let value = current.and_then(CurrentValue::number);
@@ -440,18 +449,31 @@ fn apply_field(
                 let mut f = was[index].clone();
                 match set_field(&mut f, value, text, &set, is_parameter)? {
                     (_, Some(text)) => values.set(&entry, &key, CurrentValue::Text(text)),
-                    (Some(value), None) => values.set_number(&entry, &key, value),
+                    (Some(value), None) => {
+                        // A range edit that pulls a held value inside the range says so.
+                        if ranging && Some(value) != current.and_then(CurrentValue::number) {
+                            report.moved_values += 1;
+                        }
+                        values.set_number(&entry, &key, value)
+                    }
                     (None, None) => {
                         values.remove(&entry, &key);
                     }
                 }
             }
             set_field(&mut fields[index], None, None, &set, is_parameter)?;
+            report.kept.extend(kept_notes(&was[index], &fields[index]));
+            if ranging && fields[index].default != was[index].default {
+                report.default_moved_to = Some(match &fields[index].default {
+                    OscArgument::Float(v) => format_float(*v, None),
+                    other => argument_number(other).to_string(),
+                });
+            }
         }
     }
     FieldDef::validate_fields(fields, is_parameter)?;
     // An event's hits conform only when its argument keys or types changed.
-    Ok((!is_parameter && reshaped(&was, fields)).then(|| (entry, before, fields.clone())))
+    Ok((!is_parameter && reshaped(&was, fields)).then(|| (entry, was, fields.clone())))
 }
 
 /// Change one argument's definition, and the current value a Target holds for it (`value`, or
@@ -475,16 +497,24 @@ fn set_field(
             if control == Control::Enum && f.value_type == FieldType::Bool {
                 return Err(err("control is not allowed for this field type and range"));
             }
+            // A Control chosen by hand ends any wait to bring a forced one back.
+            f.set_aside.control = None;
+            let was_continuous =
+                !matches!(f.control, Control::Toggle | Control::Enum | Control::Text);
+            let leaves_enum = f.control == Control::Enum && control != Control::Enum;
+            if leaves_enum {
+                f.set_aside.options = f.options.clone();
+            }
+            if was_continuous && matches!(control, Control::Toggle | Control::Enum) {
+                f.set_aside.default = Some(f.default.clone());
+            }
             f.control = control;
             if matches!(control, Control::Slider | Control::Dial) && f.range.is_none() {
                 // A Slider or Dial needs a range: switch one on.
-                f.range = f.value_type.default_range();
+                f.range = Some(f.first_range());
             }
             if control == Control::Enum && f.options.is_empty() {
-                f.options = (1..=2)
-                    .filter_map(|n| EnumOption::numbered(f.value_type, n))
-                    .collect();
-                f.default = f.options[0].value.clone();
+                seed_options(f);
                 value = value.map(|_| 0.0);
             }
             if control != Control::Enum {
@@ -493,6 +523,13 @@ fn set_field(
                     f.default = toggle_default(f.value_type, argument_number(&f.default) >= 0.5);
                     value = current.map(|v| f64::from(v >= 0.5));
                 } else if f.value_type != FieldType::String {
+                    // A continuous control takes back the Default it had before a Toggle or Enum.
+                    if let Some(kept) = f.set_aside.default.take()
+                        && FieldType::of(&kept) == f.value_type
+                        && !was_continuous
+                    {
+                        f.default = kept;
+                    }
                     let spec = f.spec();
                     f.default = numeric_default(
                         f.value_type,
@@ -506,6 +543,13 @@ fn set_field(
             }
         }
         FieldSet::Range(range) => {
+            if range.is_none()
+                && let Some(old) = f.range
+            {
+                // Range off keeps the pair, so the switch brings it back.
+                f.set_aside.range = Some(old);
+            }
+            f.set_aside.range_was_on = false;
             f.range = range;
             if range.is_none() && matches!(f.control, Control::Slider | Control::Dial) {
                 // Without a range there is nothing for the bar or knob to span.
@@ -539,7 +583,20 @@ fn set_field(
                     .unwrap_or_else(|| f.default_value())
             });
         }
-        FieldSet::Default(default) => f.default = default,
+        FieldSet::Default(default) => {
+            f.default = default;
+            // A Default typed outside the range moves the nearer bound out to include it, so
+            // the Default lands and the range stays legal. Toggles and Enums show no range.
+            if let Some([min, max]) = f.range
+                && !matches!(f.control, Control::Enum | Control::Toggle | Control::Text)
+                && matches!(f.value_type, FieldType::Int | FieldType::Float)
+            {
+                let typed = argument_number(&f.default);
+                if typed.is_finite() && (typed < min || typed > max) {
+                    f.range = Some([min.min(typed), max.max(typed)]);
+                }
+            }
+        }
         FieldSet::Threshold(threshold) => f.threshold = threshold,
     }
     Ok((value, text))
@@ -550,6 +607,50 @@ fn field_index(fields: &[FieldDef], key: &FieldKey) -> Result<usize, ModelError>
         .iter()
         .position(|f| &f.key == key)
         .ok_or_else(|| err("argument not found"))
+}
+
+/// What an edit set aside or brought back, as lines for the status bar: the range an argument
+/// lost or got back from the session's memory, and its options likewise.
+fn kept_notes(was: &FieldDef, now: &FieldDef) -> Vec<String> {
+    let pair = |[min, max]: [f64; 2]| format!("Range {min} to {max}");
+    let mut notes = Vec::new();
+    match (was.range, now.range) {
+        (Some(old), None) if now.set_aside.range == Some(old) => {
+            notes.push(format!("{} set aside", pair(old)));
+        }
+        (None, Some(new))
+            if was.set_aside.range.is_some()
+                && !now.set_aside.range_was_on
+                && was.first_range() == new =>
+        {
+            notes.push(format!("{} brought back", pair(new)));
+        }
+        _ => {}
+    }
+    if !was.options.is_empty() && now.options.is_empty() && now.set_aside.options == was.options {
+        notes.push("Options set aside".into());
+    } else if was.options.is_empty()
+        && !now.options.is_empty()
+        && now.options == was.set_aside.options
+    {
+        notes.push("Options brought back".into());
+    }
+    notes
+}
+
+/// Options for an Enum that has none: the ones set aside when it last stopped being one, if they
+/// fit its type, else two numbered ones. The Default becomes the first.
+fn seed_options(f: &mut FieldDef) {
+    let kept = std::mem::take(&mut f.set_aside.options);
+    f.options = if !kept.is_empty() && kept.iter().all(|o| FieldType::of(&o.value) == f.value_type)
+    {
+        kept
+    } else {
+        (1..=2)
+            .filter_map(|n| EnumOption::numbered(f.value_type, n))
+            .collect()
+    };
+    f.default = f.options[0].value.clone();
 }
 
 fn numeric_default(kind: FieldType, value: f64) -> OscArgument {
@@ -572,6 +673,57 @@ fn current_argument(f: &FieldDef, value: Option<f64>) -> Option<OscArgument> {
         }
     })
 }
+/// Retype an Enum's options to `kind`, keeping every label. Each value is its label's number when
+/// all labels read as distinct numbers; otherwise, or where converting would make two values
+/// equal, the values are 1, 2, 3… in order (a String's labels are One, Two, Three…). A type
+/// change is never refused for want of unique option values. (Bool takes no options; the caller
+/// leaves them to be cleared.)
+fn retype_options(options: &mut [EnumOption], kind: FieldType) {
+    let converted: Option<Vec<OscArgument>> = options
+        .iter()
+        .map(|o| match (&o.value, kind) {
+            (OscArgument::String(text), FieldType::Int | FieldType::Float) => {
+                let n = text.trim().parse::<f64>().ok().filter(|n| n.is_finite())?;
+                match kind {
+                    FieldType::Int => {
+                        let n = n.round();
+                        (n >= f64::from(i32::MIN) && n <= f64::from(i32::MAX))
+                            .then_some(OscArgument::Int(n as i32))
+                    }
+                    _ => Some(OscArgument::Float(n as f32)),
+                }
+            }
+            (value, kind) => Some(value.clone().convert(kind)),
+        })
+        .collect();
+    let distinct = |values: &[OscArgument]| {
+        values
+            .iter()
+            .enumerate()
+            .all(|(i, v)| !values[..i].contains(v))
+    };
+    match converted.filter(|values| distinct(values)) {
+        Some(values) => {
+            for (option, value) in options.iter_mut().zip(values) {
+                if let OscArgument::String(text) = &value {
+                    option.label = text.clone();
+                }
+                option.value = value;
+            }
+        }
+        None => {
+            for (option, n) in options.iter_mut().zip(1..) {
+                let numbered = EnumOption::numbered(kind, n)
+                    .expect("a numbered option exists for a number or String type");
+                if kind == FieldType::String {
+                    option.label = numbered.label;
+                }
+                option.value = numbered.value;
+            }
+        }
+    }
+}
+
 fn retype(
     f: &mut FieldDef,
     value: &mut Option<f64>,
@@ -595,33 +747,71 @@ fn retype(
     };
     let current = current_argument(f, *value).map(|v| v.convert(kind));
     let was_enum = f.control == Control::Enum;
+    let (old_type, old_control) = (f.value_type, f.control);
+    if matches!(kind, FieldType::Bool | FieldType::String)
+        && let Some(old) = f.range
+    {
+        // A type with no range sets it aside; a number type brings it back.
+        f.set_aside.range = Some(old);
+        f.set_aside.range_was_on = true;
+    }
+    let default_index = f.options.iter().position(|o| o.value == f.default);
     f.default = f.default.clone().convert(kind);
-    for option in &mut f.options {
-        option.value = option.value.clone().convert(kind);
-        if let OscArgument::String(v) = &option.value {
-            option.label = v.clone();
+    if was_enum && kind != FieldType::Bool {
+        retype_options(&mut f.options, kind);
+        // The default stays the option it was, whatever number or text that option now holds.
+        if let Some(option) = default_index.and_then(|i| f.options.get(i)) {
+            f.default = option.value.clone();
         }
     }
     f.value_type = kind;
     f.range = range;
-    if parameter && matches!(kind, FieldType::Float | FieldType::Int) && f.range.is_none() {
+    let numeric = matches!(kind, FieldType::Float | FieldType::Int);
+    if numeric && f.range.is_none() && f.set_aside.range_was_on {
+        // The range a Bool or String type took comes back with the number type, as the Range
+        // switch would bring it back (for an Int, clamped to what an Int holds).
+        f.set_aside.range_was_on = false;
+        f.range = f
+            .set_aside
+            .range
+            .filter(|[a, b]| a.is_finite() && b.is_finite() && a < b)
+            .map(|_| f.first_range());
+    }
+    if parameter && numeric && f.range.is_none() {
         f.range = Some([0.0, 1.0]);
     }
     if !kind
         .controls(parameter, f.range.is_some())
         .contains(&f.control)
     {
+        // The type forces another Control: keep the one it replaces for the way back.
+        f.set_aside.control = Some((old_type, old_control));
         f.control = kind.default_control(parameter, f.range.is_some());
+    }
+    // Only Bool forces a Control (Toggle) over a choice the user made: from String an Enum stays
+    // (its labels carry over), so the set-aside Control comes back only from Bool.
+    if let Some((was, control)) = f.set_aside.control
+        && old_type == FieldType::Bool
+        && was == kind
+        && f.control != control
+        && kind
+            .controls(parameter, f.range.is_some())
+            .contains(&control)
+        && !(control == Control::Enum && kind == FieldType::Bool)
+    {
+        f.set_aside.control = None;
+        f.control = control;
     }
     if f.control == Control::Enum {
         if !was_enum {
-            f.options = (1..=2)
-                .filter_map(|n| EnumOption::numbered(kind, n))
-                .collect();
-            f.default = f.options[0].value.clone();
+            seed_options(f);
             *value = Some(0.0);
         }
     } else {
+        if was_enum {
+            // Options that no longer apply are set aside, not thrown away.
+            f.set_aside.options = std::mem::take(&mut f.options);
+        }
         f.options.clear();
         // Non-enum numeric controls retain f64 precision for same-type edits.
         if kind == FieldType::Bool || was_enum {
@@ -797,8 +987,14 @@ pub(super) fn conform_user(
             continue;
         };
         if reshaped(&event.fields, &now.fields) {
-            let before: Vec<_> = event.fields.iter().map(|f| f.key.clone()).collect();
-            conform_hits(track, device, &event.key, &before, &now.fields, report);
+            conform_hits(
+                track,
+                device,
+                &event.key,
+                &event.fields,
+                &now.fields,
+                report,
+            );
         }
     }
     Ok(())
@@ -814,14 +1010,15 @@ pub(super) fn reshaped(before: &[FieldDef], after: &[FieldDef]) -> bool {
 }
 
 /// Conform every hit of event `key` on Target `device` to `fields`: each argument carries across
-/// by key from `before` (the keys in the hits' order), converted to its new type, and a new one
-/// takes its default. The track is taken for writing only when it holds such a hit. The report
-/// counts the hits that had a value retyped or dropped.
+/// by key from `before` (the fields in the hits' order), converted to its new type, and a new one
+/// takes its default. An Enum that stays an Enum through a type change keeps the option a hit
+/// chose (`carry_hit_value`). The track is taken for writing only when it holds such a hit. The
+/// report counts the hits that had a value retyped or dropped.
 pub(super) fn conform_hits(
     track: &mut Track,
     device: DeviceId,
     key: &EntryKey,
-    before: &[FieldKey],
+    before: &[FieldDef],
     fields: &[FieldDef],
     report: &mut EditReport,
 ) {
@@ -846,27 +1043,47 @@ pub(super) fn conform_hits(
             let held = |f: &FieldDef| {
                 before
                     .iter()
-                    .position(|k| *k == f.key)
-                    .and_then(|i| old.get(i))
+                    .position(|b| b.key == f.key)
+                    .and_then(|i| Some((&before[i], old.get(i)?)))
             };
             converted += usize::from(
-                before.iter().any(|k| !fields.iter().any(|f| f.key == *k))
+                before
+                    .iter()
+                    .any(|b| !fields.iter().any(|f| f.key == b.key))
                     || fields
                         .iter()
-                        .any(|f| held(f).is_some_and(|v| FieldType::of(v) != f.value_type)),
+                        .any(|f| held(f).is_some_and(|(_, v)| FieldType::of(v) != f.value_type)),
             );
             hit.arguments = fields
                 .iter()
                 .map(|f| {
                     held(f)
-                        .cloned()
-                        .map(|v| v.convert(f.value_type))
+                        .map(|(was, v)| carry_hit_value(was, f, v))
                         .unwrap_or_else(|| f.default.clone())
                 })
                 .collect();
         }
     }
     report.converted(converted, &signature);
+}
+
+/// A hit's value for argument `was`, carried to the same argument as `now` defines it. An Enum
+/// that stays an Enum through a type change keeps its options' order and count while their
+/// values are renumbered or retexted (decided 2026-12-19), so a value one of the old options held
+/// becomes the new value of that option; any other value converts on its own.
+fn carry_hit_value(was: &FieldDef, now: &FieldDef, value: &OscArgument) -> OscArgument {
+    if was.control == Control::Enum
+        && now.control == Control::Enum
+        && was.value_type != now.value_type
+        && let Some(option) = was
+            .options
+            .iter()
+            .position(|o| o.value == *value)
+            .and_then(|i| now.options.get(i))
+    {
+        return option.value.clone();
+    }
+    value.clone().convert(now.value_type)
 }
 
 /// The values a Target holds for `old`, carried to `new` by entry and argument key: a value

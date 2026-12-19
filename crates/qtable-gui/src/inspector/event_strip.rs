@@ -221,7 +221,7 @@ fn point_fields(
                         help,
                         TimeField::position(signature),
                     )
-                    .role(SizeRole::Fill)
+                    .role(SizeRole::Time)
                     .enabled(on)
                     .invalid(fields.errors.contains_key(&key)),
                     &text,
@@ -234,7 +234,7 @@ fn point_fields(
                 {
                     let control = Control::new(ControlId::field(View::Clip, key), help, kind)
                         .nudge(nudge)
-                        .role(SizeRole::Fill)
+                        .role(SizeRole::Float)
                         .enabled(on)
                         .invalid(fields.errors.contains_key(&key));
                     match default {
@@ -261,6 +261,17 @@ fn point_fields(
         None,
         enabled,
     );
+    // An Enum's Value shows its longest level whole; every other form keeps the Float role.
+    let value_role = match field.map(|f| f.control) {
+        Some(qtable_engine::model::Control::Enum) => SizeRole::options(
+            field
+                .map(|f| f.value_labels())
+                .unwrap_or_default()
+                .iter()
+                .map(String::as_str),
+        ),
+        _ => SizeRole::Float,
+    };
     let value_key = field_key(track, slot, ClipField::PointValue);
     let value_id = ControlId::field(View::Clip, value_key);
     let value: Element<'static, Message> = match (field.map(|f| f.control), &spec) {
@@ -277,7 +288,7 @@ fn point_fields(
                             .unwrap_or_default(),
                     },
                 )
-                .role(SizeRole::Fill)
+                .role(SizeRole::Float)
                 .lit(on)
                 .enabled(enabled),
                 Message::PointValue(track, slot, if on { 0.0 } else { 1.0 }),
@@ -297,7 +308,7 @@ fn point_fields(
                 .and_then(|(_, p, _)| levels.get(p.value.round().max(0.0) as usize).cloned());
             fields.controls.dropdown(
                 Control::new(value_id, Id::PointValue, Dropdown)
-                    .role(SizeRole::Fill)
+                    .role(value_role)
                     .enabled(enabled),
                 levels,
                 chosen,
@@ -334,22 +345,30 @@ fn point_fields(
         Some(0.0),
         bends,
     );
+    // Each field takes its role's width, left-aligned, and the spare room stays empty at the
+    // row's right (decided 2026-12-17): a wide Detail View never stretches them.
     row![
         fields
             .controls
-            .labelled("Position", State::default(), position),
-        fields.controls.labelled("Value", State::default(), value),
-        fields.controls.labelled(
-            "Curve",
-            State {
-                enabled: bends,
-                ..State::default()
-            },
-            curve
-        ),
+            .labelled("Position", State::default(), position)
+            .width(SizeRole::Time.width()),
+        fields
+            .controls
+            .labelled("Value", State::default(), value)
+            .width(value_role.width()),
+        fields
+            .controls
+            .labelled(
+                "Curve",
+                State {
+                    enabled: bends,
+                    ..State::default()
+                },
+                curve
+            )
+            .width(SizeRole::Float.width()),
     ]
     .spacing(detail::CONTROL_GAP)
-    .width(Length::Fill)
     .into()
 }
 

@@ -1,4 +1,5 @@
 use qtable_engine::edit::{self, DefinitionEdit, ProjectEdit, TargetEdit};
+use qtable_engine::engine::{Command, Engine};
 use qtable_engine::model::*;
 
 fn entry() -> EntryKey {
@@ -436,7 +437,8 @@ fn definition_edits_cover_controls_defaults_options_ranges_and_thresholds() {
             range: None,
         },
     );
-    rejected(
+    // A Default past the range lands, and Max moves out to it (the range was -2 to 3).
+    change(
         &mut p,
         device,
         DefinitionEdit::SetFieldDefault {
@@ -445,6 +447,22 @@ fn definition_edits_cover_controls_defaults_options_ranges_and_thresholds() {
             default: OscArgument::Float(4.0),
         },
     );
+    let spec = p.parameter(&target).unwrap().fields[0].spec.clone();
+    assert_eq!((spec.min, spec.max), (-2.0, 4.0));
+    for edit in [
+        DefinitionEdit::SetFieldDefault {
+            entry: entry(),
+            field: key.clone(),
+            default: OscArgument::Float(2.0),
+        },
+        DefinitionEdit::SetFieldRange {
+            entry: entry(),
+            field: key.clone(),
+            range: Some([-2.0, 3.0]),
+        },
+    ] {
+        change(&mut p, device, edit);
+    }
     change(
         &mut p,
         device,
@@ -1139,17 +1157,18 @@ fn slider_and_dial_on_an_unranged_event_number_switch_on_a_range_and_clamp() {
     for (kind, range, default, current, clamped) in [
         (
             FieldType::Float,
-            [0.0, 1.0],
+            // The first range stretches to hold the Default: 0 to 1 became 0 to 2.5.
+            [0.0, 2.5],
             OscArgument::Float(2.5),
             OscArgument::Float(-3.0),
-            (OscArgument::Float(1.0), OscArgument::Float(0.0)),
+            (OscArgument::Float(2.5), OscArgument::Float(0.0)),
         ),
         (
             FieldType::Int,
-            [0.0, 127.0],
+            [0.0, 500.0],
             OscArgument::Int(500),
             OscArgument::Int(60),
-            (OscArgument::Int(127), OscArgument::Int(60)),
+            (OscArgument::Int(500), OscArgument::Int(60)),
         ),
     ] {
         for control in [Control::Slider, Control::Dial] {
@@ -1176,7 +1195,13 @@ fn slider_and_dial_on_an_unranged_event_number_switch_on_a_range_and_clamp() {
             assert_eq!((f.control, f.range), (Control::NumberBox, None));
             assert_eq!(
                 kind.controls(false, false),
-                [Control::Slider, Control::Dial, Control::NumberBox]
+                [
+                    Control::Slider,
+                    Control::Dial,
+                    Control::NumberBox,
+                    Control::Toggle,
+                    Control::Enum
+                ]
             );
             change(
                 &mut p,
@@ -1355,4 +1380,727 @@ fn parameter_edits_preserve_reports_snapshots_and_revision_on_rejection() {
         .unwrap();
     assert_eq!(engine.project(), &before);
     assert_eq!(engine.project_revision(), 4);
+}
+
+/// A String parameter on the Enum control, holding `labels` as its options.
+fn string_enum(labels: &[&str]) -> (Project, DeviceId, ParameterRef) {
+    let (mut p, device, target) = fixture();
+    let options = labels
+        .iter()
+        .map(|label| EnumOption {
+            label: (*label).into(),
+            value: OscArgument::String((*label).into()),
+        })
+        .collect();
+    for edit in [
+        DefinitionEdit::SetFieldType {
+            entry: entry(),
+            field: field("f1"),
+            value_type: FieldType::String,
+        },
+        DefinitionEdit::SetFieldOptions {
+            entry: entry(),
+            field: field("f1"),
+            options,
+        },
+    ] {
+        change(&mut p, device, edit);
+    }
+    (p, device, target)
+}
+
+/// Retype the String Enum's argument to `kind` through the engine, so one undo step covers it:
+/// the project after, and whether one undo restored the project before.
+fn retype_through_engine(p: Project, device: DeviceId, kind: FieldType) -> (Project, bool) {
+    let mut engine = Engine::new(p.clone()).unwrap();
+    let edit = DefinitionEdit::SetFieldType {
+        entry: entry(),
+        field: field("f1"),
+        value_type: kind,
+    };
+    let edit = ProjectEdit::edit_definition_of(&p, device, edit).unwrap();
+    engine
+        .execute(Command::Edit(edit))
+        .expect("a type change is never refused");
+    let after = engine.project().clone();
+    after.validate().unwrap();
+    engine.execute(Command::Undo).unwrap();
+    (after, engine.project() == &p && !engine.can_undo())
+}
+
+fn default_of(p: &Project, device: DeviceId) -> OscArgument {
+    p.definition_of(device).unwrap().parameters[0].fields[0]
+        .default
+        .clone()
+}
+
+fn options_of(p: &Project, target: &ParameterRef) -> Vec<(String, OscArgument)> {
+    p.parameter(target).unwrap().fields[0]
+        .options
+        .iter()
+        .map(|o| (o.label.clone(), o.value.clone()))
+        .collect()
+}
+
+#[test]
+fn a_string_enum_retyped_to_a_number_keeps_its_labels_and_numbers_them() {
+    for (kind, one, two) in [
+        (FieldType::Int, OscArgument::Int(1), OscArgument::Int(2)),
+        (
+            FieldType::Float,
+            OscArgument::Float(1.0),
+            OscArgument::Float(2.0),
+        ),
+    ] {
+        // The seeded options, One and Two, parse as no number: they take 1 and 2.
+        let (p, device, target) = string_enum(&["One", "Two"]);
+        let (after, undone) = retype_through_engine(p, device, kind);
+        assert_eq!(
+            options_of(&after, &target),
+            [("One".to_string(), one.clone()), ("Two".to_string(), two)]
+        );
+        assert_eq!(
+            after.parameter(&target).unwrap().fields[0].control,
+            Control::Enum
+        );
+        assert_eq!(default_of(&after, device), one);
+        assert!(undone, "one undo restores the String Enum");
+    }
+}
+
+#[test]
+fn a_string_enum_whose_labels_are_numbers_keeps_those_numbers() {
+    for kind in [FieldType::Int, FieldType::Float] {
+        let (p, device, target) = string_enum(&["10", "20"]);
+        let (after, undone) = retype_through_engine(p, device, kind);
+        let number = |n: i32| match kind {
+            FieldType::Int => OscArgument::Int(n),
+            _ => OscArgument::Float(n as f32),
+        };
+        assert_eq!(
+            options_of(&after, &target),
+            [
+                ("10".to_string(), number(10)),
+                ("20".to_string(), number(20))
+            ]
+        );
+        assert!(undone);
+    }
+}
+
+#[test]
+fn a_string_enum_with_labels_that_are_not_all_distinct_numbers_is_numbered_from_one() {
+    for labels in [
+        // One label that is no number.
+        vec!["1", "x"],
+        // Two labels that parse to one number.
+        vec!["1", "1.0"],
+        // Fractions cannot stay Int values, and 2 appears twice once rounded.
+        vec!["1.6", "2"],
+    ] {
+        let (p, device, target) = string_enum(&labels);
+        let (after, undone) = retype_through_engine(p, device, FieldType::Int);
+        let expected = labels
+            .iter()
+            .zip(1..)
+            .map(|(label, n)| ((*label).to_string(), OscArgument::Int(n)))
+            .collect::<Vec<_>>();
+        assert_eq!(options_of(&after, &target), expected, "{labels:?}");
+        assert!(undone);
+    }
+}
+
+#[test]
+fn a_float_enum_retyped_to_int_never_collapses_two_options_into_one() {
+    let (mut p, device, target) = fixture();
+    change(
+        &mut p,
+        device,
+        DefinitionEdit::SetFieldControl {
+            entry: entry(),
+            field: field("f1"),
+            control: Control::Enum,
+        },
+    );
+    change(
+        &mut p,
+        device,
+        DefinitionEdit::SetFieldOptions {
+            entry: entry(),
+            field: field("f1"),
+            options: [("low", 1.2), ("high", 1.4)]
+                .map(|(label, v)| EnumOption {
+                    label: label.into(),
+                    value: OscArgument::Float(v),
+                })
+                .to_vec(),
+        },
+    );
+    let (after, undone) = retype_through_engine(p, device, FieldType::Int);
+    assert_eq!(
+        options_of(&after, &target),
+        [
+            ("low".to_string(), OscArgument::Int(1)),
+            ("high".to_string(), OscArgument::Int(2))
+        ]
+    );
+    assert!(undone);
+}
+
+#[test]
+fn the_chosen_option_and_the_default_follow_their_label_through_a_retype() {
+    let (mut p, device, target) = string_enum(&["10", "20", "30"]);
+    change(
+        &mut p,
+        device,
+        DefinitionEdit::SetFieldDefault {
+            entry: entry(),
+            field: field("f1"),
+            default: OscArgument::String("20".into()),
+        },
+    );
+    edit::apply(&mut p, ProjectEdit::set_value(target.clone(), 1.0)).unwrap();
+    let (after, _) = retype_through_engine(p, device, FieldType::Float);
+    assert_eq!(default_of(&after, device), OscArgument::Float(20.0));
+    assert_eq!(after.parameter(&target).unwrap().fields[0].value, 1.0);
+}
+
+/// The envelopes fixture: Target `DeviceId(1)` on track 1, whose event `cue` and parameter
+/// `values` each have a String Enum argument `choice` with options One and Two. Clip 0 holds a
+/// `cue` hit choosing One and an envelope on `values`' `choice`.
+fn enum_content_fixture() -> Project {
+    qtable_engine::file::load(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/v8-envelopes.ron"
+    ))
+    .unwrap()
+}
+
+fn retype_choice(p: &mut Project, entry: &str, kind: FieldType) {
+    change(
+        p,
+        DeviceId(1),
+        DefinitionEdit::SetFieldType {
+            entry: EntryKey(entry.into()),
+            field: field("choice"),
+            value_type: kind,
+        },
+    );
+    p.validate().unwrap();
+}
+
+#[test]
+fn an_enum_retype_keeps_the_option_each_clip_hit_chose() {
+    let number = |kind: FieldType, n: i32| match kind {
+        FieldType::Int => OscArgument::Int(n),
+        _ => OscArgument::Float(n as f32),
+    };
+    // Word labels number from 1; labels that are not all distinct numbers number by position,
+    // so the option labelled "1" takes 2.
+    for (labels, kind, expected) in [
+        (vec!["One", "Two"], FieldType::Int, vec![1, 2]),
+        (vec!["One", "Two"], FieldType::Float, vec![1, 2]),
+        (vec!["loud", "1", "2"], FieldType::Int, vec![1, 2, 3]),
+    ] {
+        let mut p = enum_content_fixture();
+        change(
+            &mut p,
+            DeviceId(1),
+            DefinitionEdit::SetFieldOptions {
+                entry: EntryKey("cue".into()),
+                field: field("choice"),
+                options: labels
+                    .iter()
+                    .map(|label| EnumOption {
+                        label: (*label).into(),
+                        value: OscArgument::String((*label).into()),
+                    })
+                    .collect(),
+            },
+        );
+        // One hit on each option, in order.
+        let clip = p.tracks[1].slots[0].clip.as_mut().unwrap();
+        let hit = clip.events[0].clone();
+        clip.events.retain(|e| e.definition != hit.definition);
+        for (i, label) in labels.iter().enumerate() {
+            let mut hit = hit.clone();
+            hit.position = BeatTime::from_beats(i as u64).unwrap();
+            hit.arguments[3] = OscArgument::String((*label).into());
+            clip.events.push(hit);
+        }
+        retype_choice(&mut p, "cue", kind);
+        let chosen: Vec<_> = p.tracks[1].slots[0]
+            .clip
+            .as_ref()
+            .unwrap()
+            .events
+            .iter()
+            .filter(|e| e.definition == hit.definition)
+            .map(|e| e.arguments[3].clone())
+            .collect();
+        let expected: Vec<_> = expected.into_iter().map(|n| number(kind, n)).collect();
+        assert_eq!(chosen, expected, "{labels:?} to {kind:?}");
+    }
+}
+
+#[test]
+fn an_enum_retype_keeps_the_option_each_envelope_point_chose() {
+    for kind in [FieldType::Int, FieldType::Float] {
+        let mut p = enum_content_fixture();
+        let choice = |p: &Project| -> Vec<f64> {
+            p.tracks[1].slots[0]
+                .clip
+                .as_ref()
+                .unwrap()
+                .lanes
+                .iter()
+                .filter_map(Lane::envelope)
+                .find(|e| e.target.field == field("choice"))
+                .unwrap()
+                .points
+                .iter()
+                .map(|point| point.value)
+                .collect()
+        };
+        let before = choice(&p);
+        assert!(before.contains(&1.0), "the fixture's envelope reaches Two");
+        retype_choice(&mut p, "values", kind);
+        assert_eq!(choice(&p), before, "to {kind:?}");
+    }
+}
+
+#[test]
+fn a_typed_bound_slides_the_other_and_arrows_stop_a_step_short() {
+    // From 0 to 1: Min 10 gives 10 to 11, then Max 20 gives 10 to 20.
+    assert_eq!(slide_range([0.0, 1.0], RangeEnd::Min, 10.0), [10.0, 11.0]);
+    assert_eq!(slide_range([10.0, 11.0], RangeEnd::Max, 20.0), [10.0, 20.0]);
+    // The other order: Max -5 slides Min down, and Min -10 then fits.
+    assert_eq!(slide_range([0.0, 1.0], RangeEnd::Max, -5.0), [-6.0, -5.0]);
+    assert_eq!(
+        slide_range([-6.0, -5.0], RangeEnd::Min, -10.0),
+        [-10.0, -5.0]
+    );
+    // Meeting the other bound counts as passing it; a bound that fits moves nothing else.
+    assert_eq!(slide_range([0.0, 4.0], RangeEnd::Min, 4.0), [4.0, 8.0]);
+    assert_eq!(slide_range([0.0, 4.0], RangeEnd::Min, -2.0), [-2.0, 4.0]);
+    // A pair with no usable width slides by 1, and a non-finite number stays non-finite.
+    assert_eq!(slide_range([3.0, 3.0], RangeEnd::Max, 1.0), [0.0, 1.0]);
+    assert!(!slide_range([0.0, 1.0], RangeEnd::Min, f64::NAN)[0].is_finite());
+    // Arrows: a hundredth of the span, or 1 for whole numbers, stopping one step short.
+    assert_eq!(
+        bound_arrow_limits([0.0, 1.0], RangeEnd::Min, false),
+        (-f64::MAX, 0.99, 0.01)
+    );
+    assert_eq!(
+        bound_arrow_limits([0.0, 200.0], RangeEnd::Max, false),
+        (2.0, f64::MAX, 2.0)
+    );
+    assert_eq!(
+        bound_arrow_limits([0.0, 127.0], RangeEnd::Max, true),
+        (1.0, f64::from(i32::MAX), 1.0)
+    );
+}
+
+#[test]
+fn a_range_pair_with_min_above_max_is_still_refused() {
+    let (mut p, device) = float_range_fixture([0.0, 1.0], true);
+    for range in [[5.0, 2.0], [3.0, 3.0]] {
+        rejected(
+            &mut p,
+            device,
+            DefinitionEdit::SetFieldRange {
+                entry: entry(),
+                field: field("f1"),
+                range: Some(range),
+            },
+        );
+    }
+}
+
+#[test]
+fn a_default_outside_the_range_moves_the_nearer_bound_in_one_edit() {
+    for (default, expected) in [(64.0, [0.0, 64.0]), (-5.0, [-5.0, 1.0]), (0.5, [0.0, 1.0])] {
+        let (mut p, device) = float_range_fixture([0.0, 1.0], true);
+        let edit = DefinitionEdit::SetFieldDefault {
+            entry: entry(),
+            field: field("f1"),
+            default: OscArgument::Float(default as f32),
+        };
+        let edit = ProjectEdit::edit_definition_of(&p, device, edit).unwrap();
+        let report = edit::apply(&mut p, edit).unwrap();
+        let f = &p.definition_of(device).unwrap().parameters[0].fields[0];
+        assert_eq!(f.range, Some(expected), "{default}");
+        assert_eq!(f.default, OscArgument::Float(default as f32));
+        assert_eq!(
+            report.default_moved_to, None,
+            "typing a Default moves nothing else"
+        );
+        p.validate().unwrap();
+    }
+}
+
+#[test]
+fn narrowing_a_range_reports_the_default_and_the_values_it_moved() {
+    let (mut p, device) = float_range_fixture([0.0, 1.0], true);
+    let target = ParameterRef {
+        track: p.tracks[0].id,
+        device: DeviceRef::Chain(device),
+        key: ParameterKey("point".into()),
+    };
+    edit::apply(&mut p, ProjectEdit::set_value(target, 0.2)).unwrap();
+    let range = |p: &Project, range| {
+        ProjectEdit::edit_definition_of(
+            p,
+            device,
+            DefinitionEdit::SetFieldRange {
+                entry: entry(),
+                field: field("f1"),
+                range: Some(range),
+            },
+        )
+        .unwrap()
+    };
+    let report = edit::apply(&mut p.clone(), range(&p, [0.5, 1.0])).unwrap();
+    assert_eq!(report.default_moved_to.as_deref(), Some("0.50"));
+    assert_eq!(report.moved_values, 1);
+    // A range that still holds both moves, and reports, nothing.
+    let widened = range(&p, [0.0, 2.0]);
+    let report = edit::apply(&mut p, widened).unwrap();
+    assert_eq!(report.default_moved_to, None);
+    assert_eq!(report.moved_values, 0);
+}
+
+#[test]
+fn a_kept_range_brought_back_by_slider_dial_or_the_switch_reports_the_default_it_moved() {
+    for on in [Some(Control::Slider), Some(Control::Dial), None] {
+        // Range 0 to 127, Range off, then a Default of 500 outside the kept pair.
+        let (mut p, device, entry, key) = event_with_field(FieldType::Float);
+        let range = |range| DefinitionEdit::SetFieldRange {
+            entry: entry.clone(),
+            field: key.clone(),
+            range,
+        };
+        change(&mut p, device, range(Some([0.0, 127.0])));
+        change(&mut p, device, range(None));
+        change(
+            &mut p,
+            device,
+            DefinitionEdit::SetFieldDefault {
+                entry: entry.clone(),
+                field: key.clone(),
+                default: OscArgument::Float(500.0),
+            },
+        );
+        let edit = match on {
+            Some(control) => DefinitionEdit::SetFieldControl {
+                entry: entry.clone(),
+                field: key.clone(),
+                control,
+            },
+            None => range(Some(event_field(&p, device).first_range())),
+        };
+        let report = run(&mut p, device, edit);
+        assert_eq!(report.kept, ["Range 0 to 127 brought back"], "{on:?}");
+        assert_eq!(report.default_moved_to.as_deref(), Some("127.00"), "{on:?}");
+        assert_eq!(event_field(&p, device).default, OscArgument::Float(127.0));
+    }
+}
+
+#[test]
+fn an_unranged_event_number_takes_toggle_or_enum_in_one_step_and_stays_unranged() {
+    for kind in [FieldType::Float, FieldType::Int] {
+        for control in [Control::Toggle, Control::Enum] {
+            let (mut p, device, _) = fixture();
+            change(
+                &mut p,
+                device,
+                DefinitionEdit::AddEvent {
+                    path: OscAddress::Relative("/cue".into()),
+                    name: String::new(),
+                },
+            );
+            let cue = p.definition_of(device).unwrap().events[0].key.clone();
+            change(
+                &mut p,
+                device,
+                DefinitionEdit::AddField {
+                    entry: cue.clone(),
+                    value_type: kind,
+                },
+            );
+            let key = p.definition_of(device).unwrap().events[0].fields[0]
+                .key
+                .clone();
+            assert!(kind.controls(false, false).contains(&control));
+            change(
+                &mut p,
+                device,
+                DefinitionEdit::SetFieldControl {
+                    entry: cue,
+                    field: key,
+                    control,
+                },
+            );
+            let f = &p.definition_of(device).unwrap().events[0].fields[0];
+            assert_eq!(
+                (f.control, f.range),
+                (control, None),
+                "{kind:?} {control:?}"
+            );
+            assert_eq!(
+                f.options.len(),
+                if control == Control::Enum { 2 } else { 0 }
+            );
+            p.validate().unwrap();
+        }
+    }
+}
+
+/// An event with one unranged argument of `kind`: the project, its device, and the entry and
+/// argument keys.
+fn event_with_field(kind: FieldType) -> (Project, DeviceId, EntryKey, FieldKey) {
+    let (mut p, device, _) = fixture();
+    change(
+        &mut p,
+        device,
+        DefinitionEdit::AddEvent {
+            path: OscAddress::Relative("/cue".into()),
+            name: String::new(),
+        },
+    );
+    let cue = p.definition_of(device).unwrap().events[0].key.clone();
+    change(
+        &mut p,
+        device,
+        DefinitionEdit::AddField {
+            entry: cue.clone(),
+            value_type: kind,
+        },
+    );
+    let key = p.definition_of(device).unwrap().events[0].fields[0]
+        .key
+        .clone();
+    (p, device, cue, key)
+}
+
+/// Apply `edit` to the event's argument, and return the report.
+fn run(p: &mut Project, device: DeviceId, edit: DefinitionEdit) -> edit::EditReport {
+    let edit = ProjectEdit::edit_definition_of(p, device, edit).unwrap();
+    edit::apply(p, edit).unwrap()
+}
+
+fn event_field(p: &Project, device: DeviceId) -> &FieldDef {
+    &p.definition_of(device).unwrap().events[0].fields[0]
+}
+
+#[test]
+fn a_range_and_slider_survive_a_trip_through_bool_and_say_so_once_each_way() {
+    let (mut p, device, entry, key) = event_with_field(FieldType::Float);
+    for edit in [
+        DefinitionEdit::SetFieldRange {
+            entry: entry.clone(),
+            field: key.clone(),
+            range: Some([0.0, 127.0]),
+        },
+        DefinitionEdit::SetFieldControl {
+            entry: entry.clone(),
+            field: key.clone(),
+            control: Control::Slider,
+        },
+    ] {
+        change(&mut p, device, edit);
+    }
+    let retype = |kind| DefinitionEdit::SetFieldType {
+        entry: entry.clone(),
+        field: key.clone(),
+        value_type: kind,
+    };
+    let away = run(&mut p, device, retype(FieldType::Bool));
+    assert_eq!(away.kept, ["Range 0 to 127 set aside"]);
+    let f = event_field(&p, device);
+    assert_eq!((f.control, f.range), (Control::Toggle, None));
+    let back = run(&mut p, device, retype(FieldType::Float));
+    assert_eq!(back.kept, ["Range 0 to 127 brought back"]);
+    let f = event_field(&p, device);
+    assert_eq!((f.control, f.range), (Control::Slider, Some([0.0, 127.0])));
+    p.validate().unwrap();
+}
+
+#[test]
+fn range_off_keeps_the_pair_and_range_on_brings_it_back() {
+    let (mut p, device, entry, key) = event_with_field(FieldType::Int);
+    // A first range reads 0 to 127 on an Int, from the switch and from Slider alike.
+    assert_eq!(event_field(&p, device).first_range(), [0.0, 127.0]);
+    change(
+        &mut p,
+        device,
+        DefinitionEdit::SetFieldControl {
+            entry: entry.clone(),
+            field: key.clone(),
+            control: Control::Slider,
+        },
+    );
+    assert_eq!(event_field(&p, device).range, Some([0.0, 127.0]));
+    let set = |range| DefinitionEdit::SetFieldRange {
+        entry: entry.clone(),
+        field: key.clone(),
+        range,
+    };
+    change(&mut p, device, set(Some([10.0, 20.0])));
+    let off = run(&mut p, device, set(None));
+    assert_eq!(off.kept, ["Range 10 to 20 set aside"]);
+    // Dimmed Min and Max show the kept pair, and the switch proposes it.
+    assert_eq!(event_field(&p, device).first_range(), [10.0, 20.0]);
+    let proposed = event_field(&p, device).first_range();
+    let on = run(&mut p, device, set(Some(proposed)));
+    assert_eq!(on.kept, ["Range 10 to 20 brought back"]);
+    assert_eq!(event_field(&p, device).range, Some([10.0, 20.0]));
+    // With nothing kept, a first range stretches to hold the Default.
+    let (mut p, device, entry, key) = event_with_field(FieldType::Float);
+    change(
+        &mut p,
+        device,
+        DefinitionEdit::SetFieldDefault {
+            entry,
+            field: key,
+            default: OscArgument::Float(5.0),
+        },
+    );
+    assert_eq!(event_field(&p, device).first_range(), [0.0, 5.0]);
+}
+
+#[test]
+fn a_kept_range_wider_than_an_int_holds_comes_back_clamped_to_an_int() {
+    let whole = [0.0, f64::from(i32::MAX)];
+    let wide = |p: &mut Project, device, entry: &EntryKey, key: &FieldKey| {
+        change(
+            p,
+            device,
+            DefinitionEdit::SetFieldRange {
+                entry: entry.clone(),
+                field: key.clone(),
+                range: Some([0.0, 3e9]),
+            },
+        );
+    };
+    let retype = |entry: &EntryKey, key: &FieldKey, kind| DefinitionEdit::SetFieldType {
+        entry: entry.clone(),
+        field: key.clone(),
+        value_type: kind,
+    };
+    // Through Bool: the range set aside comes back with Int, clamped.
+    let (mut p, device, entry, key) = event_with_field(FieldType::Float);
+    wide(&mut p, device, &entry, &key);
+    run(&mut p, device, retype(&entry, &key, FieldType::Bool));
+    run(&mut p, device, retype(&entry, &key, FieldType::Int));
+    assert_eq!(event_field(&p, device).range, Some(whole));
+    p.validate().unwrap();
+    // Range off, then Int: the switch proposes the clamped pair, and it and Slider both land.
+    for on in ["switch", "slider"] {
+        let (mut p, device, entry, key) = event_with_field(FieldType::Float);
+        wide(&mut p, device, &entry, &key);
+        let off = DefinitionEdit::SetFieldRange {
+            entry: entry.clone(),
+            field: key.clone(),
+            range: None,
+        };
+        run(&mut p, device, off);
+        run(&mut p, device, retype(&entry, &key, FieldType::Int));
+        assert_eq!(event_field(&p, device).first_range(), whole);
+        let edit = match on {
+            "switch" => DefinitionEdit::SetFieldRange {
+                entry,
+                field: key,
+                range: Some(event_field(&p, device).first_range()),
+            },
+            _ => DefinitionEdit::SetFieldControl {
+                entry,
+                field: key,
+                control: Control::Slider,
+            },
+        };
+        run(&mut p, device, edit);
+        assert_eq!(event_field(&p, device).range, Some(whole), "{on}");
+        p.validate().unwrap();
+    }
+}
+
+#[test]
+fn typed_options_survive_enum_number_enum() {
+    let (mut p, device, entry, key) = event_with_field(FieldType::Float);
+    let control = |control| DefinitionEdit::SetFieldControl {
+        entry: entry.clone(),
+        field: key.clone(),
+        control,
+    };
+    change(&mut p, device, control(Control::Enum));
+    let typed: Vec<_> = [("Low", -2.0), ("High", 5.0), ("Mid", 1.5)]
+        .into_iter()
+        .map(|(label, v)| EnumOption {
+            label: label.into(),
+            value: OscArgument::Float(v),
+        })
+        .collect();
+    change(
+        &mut p,
+        device,
+        DefinitionEdit::SetFieldOptions {
+            entry: entry.clone(),
+            field: key.clone(),
+            options: typed.clone(),
+        },
+    );
+    let away = run(&mut p, device, control(Control::NumberBox));
+    assert_eq!(away.kept, ["Options set aside"]);
+    assert!(event_field(&p, device).options.is_empty());
+    let back = run(&mut p, device, control(Control::Enum));
+    assert_eq!(back.kept, ["Options brought back"]);
+    assert_eq!(event_field(&p, device).options, typed);
+    p.validate().unwrap();
+    // Through a type with no Enum: Float Enum, Bool, Float.
+    let retype = |kind| DefinitionEdit::SetFieldType {
+        entry: entry.clone(),
+        field: key.clone(),
+        value_type: kind,
+    };
+    run(&mut p, device, retype(FieldType::Bool));
+    assert!(event_field(&p, device).options.is_empty());
+    run(&mut p, device, retype(FieldType::Float));
+    let f = event_field(&p, device);
+    assert_eq!((f.control, &f.options), (Control::Enum, &typed));
+    p.validate().unwrap();
+}
+
+#[test]
+fn what_is_set_aside_is_never_stored_nor_part_of_equality() {
+    let (mut p, device, entry, key) = event_with_field(FieldType::Float);
+    change(
+        &mut p,
+        device,
+        DefinitionEdit::SetFieldRange {
+            entry: entry.clone(),
+            field: key.clone(),
+            range: Some([0.0, 127.0]),
+        },
+    );
+    let before = event_field(&p, device).clone();
+    change(
+        &mut p,
+        device,
+        DefinitionEdit::SetFieldRange {
+            entry,
+            field: key,
+            range: None,
+        },
+    );
+    let f = event_field(&p, device).clone();
+    assert_eq!(f.set_aside.range, Some([0.0, 127.0]));
+    let text = ron::to_string(&f).unwrap();
+    assert!(
+        !text.contains("set_aside") && !text.contains("127"),
+        "{text}"
+    );
+    let loaded: FieldDef = ron::from_str(&text).unwrap();
+    assert_eq!(loaded, f, "a reloaded argument equals the one with memory");
+    assert_ne!(before, f);
 }

@@ -81,10 +81,11 @@ impl FieldType {
             _ => self.controls(parameter, ranged)[0],
         }
     }
-    pub fn controls(self, parameter: bool, ranged: bool) -> &'static [Control] {
+    pub fn controls(self, parameter: bool, _ranged: bool) -> &'static [Control] {
         use Control::*;
         match self {
-            Self::Float | Self::Int if !ranged => &[Slider, Dial, NumberBox],
+            // Toggle and Enum show and use no range, so any number offers all five; Slider and
+            // Dial switch a range on when chosen without one.
             Self::Float | Self::Int => &[Slider, Dial, NumberBox, Toggle, Enum],
             Self::Bool => &[Toggle],
             Self::String if parameter => &[Enum],
@@ -167,9 +168,82 @@ pub struct FieldDef {
     /// What an imported argument records about its source; None for one typed by hand.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<FieldSource>,
+    /// What definition edits set aside for this session, to bring back when the kind that uses
+    /// it returns. Never stored, and never part of what makes two definitions equal.
+    #[serde(skip)]
+    pub set_aside: SetAside,
 }
+
+/// What an argument's edits put aside rather than throw away, for the session only: the set file
+/// stores none of it, so a saved set reloads without it. It never takes part in comparing two
+/// definitions, so a round trip through a file reads as equal.
+#[derive(Clone, Debug, Default)]
+pub struct SetAside {
+    /// The last range the argument had when it lost it (Range off, or a Bool or String type).
+    pub range: Option<[f64; 2]>,
+    /// Whether the range was on when a Bool or String type took it, so a number type brings it
+    /// back only then.
+    pub range_was_on: bool,
+    /// The options an Enum had when it stopped being one.
+    pub options: Vec<EnumOption>,
+    /// The Default a continuous control had when a Toggle or Enum took over.
+    pub default: Option<OscArgument>,
+    /// The Control a type change forced away, with the type it belonged to.
+    pub control: Option<(FieldType, Control)>,
+}
+
+impl PartialEq for SetAside {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 fn is_zero(v: &f64) -> bool {
     *v == 0.0
+}
+
+/// `pair` (a valid `[min, max]`) with the `end` just typed set to `typed`. A typed end that would
+/// meet or pass the other one slides the other one with it, keeping the pair's width, so a range
+/// reached one end at a time lands wherever the user types, in either order: from 0 to 1, Min 10
+/// gives 10 to 11, and Max 20 after that gives 10 to 20. A pair without a positive finite width
+/// slides by 1. The result is not validated: a non-finite number still comes back non-finite, for
+/// the caller's validation to refuse.
+pub fn slide_range(pair: [f64; 2], end: RangeEnd, typed: f64) -> [f64; 2] {
+    let width = pair[1] - pair[0];
+    let width = if width.is_finite() && width > 0.0 {
+        width
+    } else {
+        1.0
+    };
+    match end {
+        RangeEnd::Min if typed < pair[1] => [typed, pair[1]],
+        RangeEnd::Min => [typed, typed + width],
+        RangeEnd::Max if typed > pair[0] => [pair[0], typed],
+        RangeEnd::Max => [typed - width, typed],
+    }
+}
+
+/// What an arrow or drag may do to one bound of `pair`: the `(lowest, highest, step)` the bound
+/// takes. The step is a hundredth of the span (1 for whole numbers), and the bound stops one step
+/// short of the other one, so an arrow never makes a pair the model refuses.
+pub fn bound_arrow_limits(pair: [f64; 2], end: RangeEnd, whole: bool) -> (f64, f64, f64) {
+    let span = pair[1] - pair[0];
+    let step = if whole {
+        1.0
+    } else if span.is_finite() && span > 0.0 {
+        span / 100.0
+    } else {
+        0.01
+    };
+    let (floor, ceiling) = if whole {
+        (f64::from(i32::MIN), f64::from(i32::MAX))
+    } else {
+        (-f64::MAX, f64::MAX)
+    };
+    match end {
+        RangeEnd::Min => (floor, pair[1] - step, step),
+        RangeEnd::Max => (pair[0] + step, ceiling, step),
+    }
 }
 
 impl FieldDef {
@@ -204,7 +278,35 @@ impl FieldDef {
             default,
             threshold: 0.0,
             source: None,
+            set_aside: SetAside::default(),
         }
+    }
+
+    /// The range a first switch-on gets, from one rule: the range set aside when there is one
+    /// (for an Int, rounded outward and clamped to what an Int holds), else 0 to 1 for a Float or
+    /// 0 to 127 for an Int, stretched to hold the Default. A set-aside pair an Int can't hold with
+    /// any width takes the second.
+    pub fn first_range(&self) -> [f64; 2] {
+        let whole = self.value_type == FieldType::Int;
+        if let Some([min, max]) = self.set_aside.range
+            && min.is_finite()
+            && max.is_finite()
+            && min < max
+        {
+            if !whole {
+                return [min, max];
+            }
+            let [min, max] = [
+                min.floor().max(f64::from(i32::MIN)),
+                max.ceil().min(f64::from(i32::MAX)),
+            ];
+            if min < max {
+                return [min, max];
+            }
+        }
+        let [min, max] = self.value_type.default_range().unwrap_or([0.0, 1.0]);
+        let held = self.default_value();
+        [min.min(held), max.max(held)]
     }
     /// How an unnamed argument at the 0-based `position` reads: `Arg 1`, `Arg 2`, ... The word marks a
     /// position, so it does not read as a value ("1 0.50").

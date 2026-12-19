@@ -316,10 +316,14 @@ fn route_cell(app: &App, owner: TrackId) -> Element<'_, Message> {
         .into()
 }
 
+/// The strip label, in the 10 pt line box Path and Track Delay take, so the cell stands at
+/// their 40 pt.
 fn label<'a>(name: &'a str) -> Element<'a, Message> {
     text(name)
         .size(detail::COMPACT_TEXT_SIZE)
+        .line_height(1.0)
         .color(DISABLED)
+        .wrapping(text::Wrapping::None)
         .into()
 }
 
@@ -439,6 +443,36 @@ mod tests {
                 Row::Item(item) => Some(item.mark),
             })
             .collect()
+    }
+
+    /// Every state of the Output cell is a label over one 20 pt control, so the row stands at
+    /// Path's 40 pt (decided 2026-12-17; no state fills a second line). Each cell's natural
+    /// height fits the row: a route face (alone, a group, a follower of its group) and a
+    /// receiver (an output, Main).
+    #[test]
+    fn every_output_cell_fits_the_row() {
+        use iced::Size;
+        use iced::advanced::{layout, widget::Tree};
+        let app = App::new(Engine::new(project()).unwrap(), "120".into(), None);
+        let renderer = crate::grid::test_renderer();
+        let row = crate::grid::Row::Output.content_height();
+        assert_eq!(row, crate::grid::Row::Path.content_height());
+        let main = app.project().main.id;
+        for owner in [TrackId(1), TrackId(4), TrackId(2), LIGHTS, main] {
+            let mut cell = output(&app, owner);
+            let mut tree = Tree::new(&cell);
+            let node = cell.as_widget_mut().layout(
+                &mut tree,
+                &renderer,
+                &layout::Limits::new(Size::ZERO, Size::new(104.0, 400.0)),
+            );
+            let height = node.size().height;
+            assert!(
+                height > detail::CONTROL_HEIGHT,
+                "{owner:?} draws its control"
+            );
+            assert!(height <= row, "{owner:?}: {height} in a {row} pt row");
+        }
     }
 
     #[test]

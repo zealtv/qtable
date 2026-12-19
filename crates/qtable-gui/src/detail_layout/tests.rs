@@ -563,3 +563,114 @@ fn scene_view_counts_down_beside_the_follow_time_and_empties_when_nothing_is_pen
     };
     assert_eq!(readout(&texts(Some(other))), "");
 }
+
+/// The left column's controls under the title strip, as (left, right) edges, in a Detail View
+/// `size` points big.
+fn column_edges(app: &App, size: Size) -> Vec<(f32, f32)> {
+    let mut widget = crate::view::detail_view(app);
+    crate::control_focus::test_registry::rectangles_in::<_, DraftKey>(&mut widget, size)
+        .into_iter()
+        .map(|(_, rect)| rect)
+        .filter(|rect| rect.x < LEFT_WIDTH && rect.y >= detail::HEADER_HEIGHT)
+        .map(|rect| (rect.x, rect.x + rect.width))
+        .collect()
+}
+
+#[test]
+fn clip_scene_output_and_main_rows_run_from_8_in_to_8_short_of_the_title_strip_scrolled_or_not() {
+    let mut app = app();
+    let track = app.project().tracks[0].id;
+    let scene = app.project().scenes[0].id;
+    let output = app.project().outputs[0].id;
+    let main = app.project().main.id;
+    let inset = f32::from(detail::PANEL_INSET);
+    for (name, message) in [
+        ("clip", Message::Grid(grid::Action::Select(track, 0))),
+        ("scene", Message::Grid(grid::Action::SelectScene(scene))),
+        (
+            "output",
+            Message::Grid(grid::Action::SelectColumn(
+                crate::selection::ColumnOwner::Track(output),
+                None,
+            )),
+        ),
+        (
+            "main",
+            Message::Grid(grid::Action::SelectColumn(
+                crate::selection::ColumnOwner::Track(main),
+                None,
+            )),
+        ),
+    ] {
+        send(&mut app, message);
+        // Tall enough to hold every row, and short enough that the column scrolls.
+        for size in [Size::new(1000.0, 1400.0), Size::new(1000.0, 260.0)] {
+            let edges = column_edges(&app, size);
+            assert!(edges.len() >= 3, "{name}: the panel's controls were found");
+            let left = edges.iter().map(|e| e.0).fold(f32::MAX, f32::min);
+            let right = edges.iter().map(|e| e.1).fold(f32::MIN, f32::max);
+            assert_eq!(left, inset, "{name} at {size:?}: every row starts 8 pt in");
+            assert_eq!(
+                right,
+                LEFT_WIDTH - inset,
+                "{name} at {size:?}: every row ends 8 pt short of the strip"
+            );
+        }
+    }
+}
+
+#[test]
+fn only_loop_follow_action_and_the_chance_row_span_both_columns_of_the_clip_panel() {
+    let mut app = app();
+    let track = app.project().tracks[0].id;
+    send(&mut app, Message::Grid(grid::Action::Select(track, 0)));
+    let mut widget = crate::view::detail_view(&app);
+    let wide: Vec<_> = crate::control_focus::test_registry::rectangles_in::<_, DraftKey>(
+        &mut widget,
+        Size::new(1000.0, 1400.0),
+    )
+    .into_iter()
+    .filter(|(_, rect)| rect.x < LEFT_WIDTH && rect.y >= detail::HEADER_HEIGHT)
+    // Wider than one column of a pair (about 112 pt at the column's 232 pt content width).
+    .filter(|(_, rect)| rect.width > 120.0)
+    .map(|(id, _)| format!("{id:?}"))
+    .collect();
+    // The chance row's number boxes and slider sit side by side, each narrower than a column.
+    assert_eq!(wide.len(), 2, "{wide:?}");
+    for name in ["\"loop\"", "\"follow-action\""] {
+        assert!(
+            wide.iter().any(|id| id.contains(name)),
+            "{name} spans: {wide:?}"
+        );
+    }
+}
+
+#[test]
+fn the_output_host_and_port_row_fills_the_column_to_its_right_edge() {
+    let mut app = app();
+    let output = app.project().outputs[0].id;
+    send(
+        &mut app,
+        Message::Grid(grid::Action::SelectColumn(
+            crate::selection::ColumnOwner::Track(output),
+            None,
+        )),
+    );
+    let mut widget = crate::view::detail_view(&app);
+    let rects = crate::control_focus::test_registry::rectangles_in::<_, DraftKey>(
+        &mut widget,
+        Size::new(1000.0, 1400.0),
+    );
+    let rect = |field| {
+        let id = crate::drafts::ControlId::field(
+            crate::control_focus::View::Output,
+            DraftKey::Output(output, field),
+        );
+        rects.iter().find(|(c, _)| *c == id).unwrap().1
+    };
+    let (host, port) = (rect(OutputField::Host), rect(OutputField::Port));
+    let inset = f32::from(detail::PANEL_INSET);
+    assert_eq!(host.x, inset);
+    assert_eq!(port.x + port.width, LEFT_WIDTH - inset);
+    assert_eq!(port.x - (host.x + host.width), detail::CONTROL_GAP);
+}

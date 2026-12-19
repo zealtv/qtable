@@ -7,6 +7,7 @@
 mod activity_dot;
 pub(crate) use activity_dot::ActivityDot;
 pub(crate) mod adjustment;
+pub(crate) mod arrow;
 pub(crate) mod automation_mark;
 mod bang;
 pub(crate) mod cached;
@@ -34,6 +35,7 @@ pub(crate) mod path_field;
 pub(crate) mod path_readout;
 pub(crate) mod pointer;
 pub(crate) mod points_display;
+pub(crate) mod reach;
 pub(crate) mod rule;
 pub(crate) mod slider;
 pub(crate) mod text_field;
@@ -205,6 +207,8 @@ pub(crate) enum Interaction {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum SizeRole {
     Float,
+    /// A bars.beats.sixteenths time: a position or a duration.
+    Time,
     /// Two digits in the Chrome number font, with the standard field padding.
     TwoDigits,
     /// Half-cell numeric values in device bodies.
@@ -215,7 +219,6 @@ pub(crate) enum SizeRole {
     HitNumber,
     HitString,
     HitBool,
-    Port,
     Tag,
     /// Names, hosts and OSC paths: fill the column, at most 220 px.
     Name,
@@ -225,6 +228,9 @@ pub(crate) enum SizeRole {
     Strip,
     /// Shrink to content: pickers and text buttons.
     Content,
+    /// A chooser as wide as its longest option, no narrower than `Float` and no wider than
+    /// `NAME_MAX_WIDTH`: build it with `SizeRole::options`.
+    Options(f32),
     Fixed {
         width: f32,
         height: f32,
@@ -232,11 +238,15 @@ pub(crate) enum SizeRole {
 }
 
 pub(crate) const NAME_MAX_WIDTH: f32 = 220.0;
+const FLOAT_WIDTH: f32 = 72.0;
+/// The gap a chooser's face leaves between its frame and its text (`widgets::face_padding`).
+const FACE_TEXT_INSET: f32 = 4.0;
 
 impl SizeRole {
     pub(crate) fn width(self) -> Length {
         match self {
-            Self::Float => Length::Fixed(72.0),
+            Self::Float => Length::Fixed(FLOAT_WIDTH),
+            Self::Time => Length::Fixed(100.0),
             Self::TwoDigits => Length::Fixed(
                 path_field::measure("00", crate::style::detail::TEXT_SIZE.into()) + 8.0,
             ),
@@ -245,12 +255,23 @@ impl SizeRole {
             Self::HitNumber => Length::Fixed(64.0),
             Self::HitString => Length::Fixed(140.0),
             Self::HitBool => Length::Fixed(36.0),
-            Self::Port => Length::Fixed(60.0),
             Self::Tag => Length::Fixed(44.0),
             Self::Name | Self::Fill | Self::Strip => Length::Fill,
             Self::Content => Length::Shrink,
+            Self::Options(width) => Length::Fixed(width),
             Self::Fixed { width, .. } => Length::Fixed(width),
         }
+    }
+
+    /// The role of a chooser that shows `labels` whole: the text of the longest, the face's left
+    /// padding and its arrow's clearance, at least `Float`'s 72 and at most `NAME_MAX_WIDTH`.
+    pub(crate) fn options<'a>(labels: impl IntoIterator<Item = &'a str>) -> Self {
+        let text = labels
+            .into_iter()
+            .map(|label| path_field::measure(label, crate::style::detail::TEXT_SIZE.into()))
+            .fold(0.0_f32, f32::max);
+        let width = (text + FACE_TEXT_INSET + arrow::TEXT_CLEARANCE).ceil();
+        Self::Options(width.clamp(FLOAT_WIDTH, NAME_MAX_WIDTH))
     }
 
     pub(crate) fn height(self) -> Option<f32> {

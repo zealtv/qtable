@@ -1,4 +1,4 @@
-//! The expanded Target: entry editor, generated face and argument inspector.
+//! The expanded Target: entry editor, argument inspector, then the generated face.
 use super::{Action, Entry, entry, selected, target};
 use crate::app::App;
 use crate::control::path_field::Prefix;
@@ -16,8 +16,8 @@ use qtable_engine::model::{
     TargetView, Track,
 };
 
-/// The combined entry editor and argument inspector width, including one divider.
-/// The face sits between them, with a second divider accounted for by the device frame.
+/// The combined entry editor and argument inspector width, including the divider between them.
+/// The face sits right of both, after a second divider that the device's width adds.
 pub(in crate::device_chain) const EDITOR_WIDTH: f32 = ENTRY_WIDTH + 1.0 + INSPECTOR_WIDTH;
 /// The entry editor column, padding included.
 pub(super) const ENTRY_WIDTH: f32 = 270.0;
@@ -25,6 +25,10 @@ pub(super) const ENTRY_WIDTH: f32 = 270.0;
 pub(super) const INSPECTOR_WIDTH: f32 = 284.0;
 /// Label column of the entry editor; wide enough for "Target Path" and "Param Path".
 const ENTRY_LABEL_WIDTH: f32 = 64.0;
+/// The label column inside the dependants bracket, shorter by the bracket's indent so the
+/// entry's fields start where Target Path's does.
+const BRACKETED_LABEL_WIDTH: f32 =
+    ENTRY_LABEL_WIDTH - crate::control::device_layout::DEPENDANTS_INDENT;
 
 pub(super) fn msg(action: Action) -> Message {
     Message::Device(crate::device_chain::Action::Target(action))
@@ -67,18 +71,21 @@ pub(in crate::device_chain) fn view<'a>(
         Some((key, found)) => inspector(app, device.id, key, found, location),
         None => Space::new().into(),
     };
+    // Both editors hold still at the device's left; only the face, the thing they generate,
+    // grows or shrinks at the right as arguments come and go (decided 2026-12-19: with the
+    // inspector after the face it jumped a column sideways when an argument repacked the face).
     row![
         container(entries)
             .width(ENTRY_WIDTH)
             .height(Length::Fill)
             .padding(detail::PANEL_INSET),
         divider(app),
-        container(face).width(super::collapsed::width(target)),
-        divider(app),
         container(inspector)
-            .width(Length::Fill)
+            .width(INSPECTOR_WIDTH)
             .height(Length::Fill)
             .padding(detail::PANEL_INSET),
+        divider(app),
+        container(face).width(super::collapsed::width(target)),
     ]
     .into()
 }
@@ -284,7 +291,7 @@ fn properties<'a>(
     body = body.push(
         controls.inline(
             "Name",
-            ENTRY_LABEL_WIDTH,
+            BRACKETED_LABEL_WIDTH,
             state,
             controls.text(
                 Control::new(
@@ -314,7 +321,7 @@ fn properties<'a>(
             } else {
                 "Event Path"
             },
-            ENTRY_LABEL_WIDTH,
+            BRACKETED_LABEL_WIDTH,
             state,
             controls.path(
                 Control::new(
@@ -346,7 +353,7 @@ fn properties<'a>(
         body = body.push(
             controls.inline(
                 "Send",
-                ENTRY_LABEL_WIDTH,
+                BRACKETED_LABEL_WIDTH,
                 state,
                 controls.dropdown(
                     Control::new(
@@ -392,7 +399,7 @@ fn variable_properties<'a>(
         let value = app.drafts.values.get(&key).cloned().unwrap_or(stored);
         controls.inline(
             label,
-            ENTRY_LABEL_WIDTH,
+            BRACKETED_LABEL_WIDTH,
             state,
             controls.about(&subject).text(
                 Control::new(

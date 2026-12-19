@@ -14,7 +14,7 @@
 use super::{Action as ChainAction, shown_track};
 use crate::app::App;
 use crate::control::device_layout;
-use crate::control::{SizeRole, Text as TextKind, Toggle, theme};
+use crate::control::{Button, Face, SizeRole, Text as TextKind, Toggle, ViewTab, theme};
 use crate::control_focus::{ControlOwner, View};
 use crate::drafts::{Control, ControlId, DraftKey};
 use crate::info::Id;
@@ -612,7 +612,7 @@ pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Elem
     if !device.expanded {
         return container(theme_text(
             app,
-            format!("{rate:.0} msg/s"),
+            rate_text(rate),
             super::shown_on(app, device),
         ))
         .center(Length::Fill)
@@ -643,14 +643,25 @@ pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Elem
             log_body(app, device, lines, output)
         }
     };
-    device_layout::cell_with(
+    // The cell sits inside the body inset every device face keeps, so the device's width
+    // stays `MONITOR_WIDTH`.
+    container(device_layout::cell_with(
         app.theme,
         strip,
-        detail::MONITOR_WIDTH,
+        detail::MONITOR_WIDTH - 2.0 * detail::DEVICE_BODY_INSET,
         Length::Fill,
         Some(body),
         false,
-    )
+    ))
+    .padding(detail::DEVICE_BODY_INSET)
+    .height(Length::Fill)
+    .into()
+}
+
+/// The collapsed face's readout. A rate that rounds to zero prints as "0", never "-0".
+fn rate_text(rate: f32) -> String {
+    let rounded = rate.round();
+    format!("{} msg/s", if rounded == 0.0 { 0.0 } else { rounded })
 }
 
 fn theme_text<'a>(app: &App, label: String, enabled: bool) -> iced::widget::Text<'a> {
@@ -709,23 +720,64 @@ fn strip<'a>(
         move |text| msg(Action::Filter(id, text)),
         msg(Action::Submit(id)),
     );
-    let mut strip = row![
-        toggle(
+    let tab = |name: &'static str,
+               help: Id,
+               label: &'static str,
+               width: f32,
+               lit: bool,
+               action: Action| {
+        (
+            Control::new(
+                ControlId::action(location, name, ControlOwner::Device(id)),
+                help,
+                ViewTab {
+                    label: label.into(),
+                },
+            )
+            .role(SizeRole::Fixed {
+                width,
+                height: detail::MONITOR_CONTROL_HEIGHT,
+            })
+            .lit(lit),
+            msg(action),
+        )
+    };
+    let tabs = controls.view_tabs([
+        tab(
             "monitor-table",
             Id::MonitorView,
             "Table",
             detail::MONITOR_TABLE_WIDTH,
             table,
-            Action::View(id, MonitorView::Table)
+            Action::View(id, MonitorView::Table),
         ),
-        toggle(
+        tab(
             "monitor-log",
             Id::MonitorView,
             "Log",
             detail::MONITOR_LOG_WIDTH,
             !table,
-            Action::View(id, MonitorView::Log)
+            Action::View(id, MonitorView::Log),
         ),
+    ]);
+    // Clear acts once and never stays lit: a button.
+    let clear = controls.button(
+        Control::new(
+            ControlId::action(location, "monitor-clear", ControlOwner::Device(id)),
+            Id::MonitorClear,
+            Button {
+                face: Face::Text("Clear".into()),
+                latched: false,
+            },
+        )
+        .role(SizeRole::Fixed {
+            width: detail::MONITOR_CLEAR_WIDTH,
+            height: detail::MONITOR_CONTROL_HEIGHT,
+        }),
+        msg(Action::Clear(id)),
+    );
+    let mut strip = row![
+        tabs,
         container(filter).width(Length::Fill),
         toggle(
             "monitor-pause",
@@ -735,14 +787,7 @@ fn strip<'a>(
             paused,
             Action::Pause(id)
         ),
-        toggle(
-            "monitor-clear",
-            Id::MonitorClear,
-            "Clear",
-            detail::MONITOR_CLEAR_WIDTH,
-            false,
-            Action::Clear(id)
-        ),
+        clear,
     ]
     .spacing(detail::CONTROL_GAP)
     .align_y(iced::Alignment::Center)
@@ -754,7 +799,15 @@ fn strip<'a>(
             super::shown_on(app, device),
         ));
     }
-    strip.into()
+    // Clear ends 3 pt inside the cell's edge, as the strip's start does.
+    container(strip)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding(iced::Padding {
+            right: detail::DEVICE_CELL_PADDING,
+            ..Default::default()
+        })
+        .into()
 }
 
 /// A column's text, clipped to its width, in the row's ink.
@@ -773,9 +826,10 @@ fn column_text<'a>(label: String, ink: Color, width: Length, right: bool) -> Ele
     container(label).width(width).clip(true).into()
 }
 
+/// The column heads: dim text with the section heading's 1 px rule under the row.
 fn heading<'a>(app: &App, columns: Vec<(&'static str, Length, bool)>) -> Element<'a, Message> {
     let ink = app.theme.text_disabled;
-    row(columns.into_iter().map(|(label, width, right)| {
+    let heads = row(columns.into_iter().map(|(label, width, right)| {
         let label = text(label)
             .size(detail::HEADING_TEXT_SIZE)
             .color(ink)
@@ -790,7 +844,16 @@ fn heading<'a>(app: &App, columns: Vec<(&'static str, Length, bool)>) -> Element
         container(label).width(width).clip(true).into()
     }))
     .spacing(detail::CONTROL_GAP)
-    .height(detail::DEVICE_HEADING_ROW)
+    .height(detail::DEVICE_HEADING_ROW);
+    column![
+        heads,
+        crate::control::rule::rule_sized(
+            &app.theme,
+            crate::control::rule::Axis::Horizontal,
+            crate::control::rule::Level::Group,
+            detail::DEVICE_CELL_EDGE,
+        ),
+    ]
     .into()
 }
 

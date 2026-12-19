@@ -299,7 +299,7 @@ fn message_style(
     iced::widget::container::Style {
         text_color: Some(ink),
         background: Some(background.into()),
-        border: iced::Border::default().rounded(crate::control::LIVE_DARK.corner_cell),
+        border: iced::Border::default().rounded(theme.corner_device),
         ..Default::default()
     }
 }
@@ -406,6 +406,7 @@ mod tests {
         let custom = crate::control::Theme {
             alert: Color::from_rgb8(200, 50, 30),
             search_indication: Color::from_rgb8(240, 210, 80),
+            corner_device: 5.0,
             ..theme
         };
         for t in [theme, custom] {
@@ -421,9 +422,10 @@ mod tests {
                 let style = message_style(t, severity);
                 assert_eq!(style.background, Some(Background::Color(background)));
                 assert_eq!(style.text_color, Some(ink));
+                // The message box floats on the bar, so it rounds as a strip: `corner_device`.
                 assert_eq!(
                     style.border.radius,
-                    iced::border::Radius::from(crate::control::LIVE_DARK.corner_cell)
+                    iced::border::Radius::from(t.corner_device)
                 );
                 let strip = crate::style::status_strip(t);
                 assert_eq!(

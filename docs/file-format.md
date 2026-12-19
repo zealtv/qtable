@@ -4,7 +4,7 @@ A set (a project) saves as RON text, by convention with the `.ron` extension. Th
 
 ```ron
 (
-    version: 26,
+    version: 27,
     project: ( ... ),
 )
 ```
@@ -13,7 +13,7 @@ A set (a project) saves as RON text, by convention with the `.ron` extension. Th
 
 ## What a build reads and writes
 
-- A build reads the formats its release notes say it reads. Up to format 16 every release read every older format, through a frozen reader per format that walked a set forward one format at a time. Format 24 read only itself (formats 17 to 23 existed only in development builds, and no set in production use needed carrying forward, decided 2026-12-06). From 2026-12-15 a release carries a public format forward: format 25 read format 24 through a frozen reader, and format 26, which opens the release after 4.2.0 (it wrote format 25), reads formats 24 and 25 through frozen readers (`file/v24.rs`, `file/v25.rs`) as well as its own format 26. It refuses a set from format 23 or earlier with "unsupported project format version N", and reads a set from format 24 or 25 as a set it then saves as format 26. A later format that must open older sets brings a frozen reader for each format it reads.
+- A build reads the formats its release notes say it reads. Up to format 16 every release read every older format, through a frozen reader per format that walked a set forward one format at a time. Format 24 read only itself (formats 17 to 23 existed only in development builds, and no set in production use needed carrying forward, decided 2026-12-06). From 2026-12-15 a release carries a public format forward: format 25 read format 24 through a frozen reader, format 26 (release 4.3.0) read formats 24 and 25, and format 27 reads formats 24, 25 and 26 through frozen readers (`file/v24.rs`, `file/v25.rs`, `file/v26.rs`) as well as its own format 27. It refuses a set from format 23 or earlier with "unsupported project format version N", and reads a set from format 24, 25 or 26 as a set it then saves as format 27. A later format that must open older sets brings a frozen reader for each format it reads.
 - No build reads a newer format than its own `FORMAT_VERSION`.
 - No build writes an older format. Saving a set always writes the current one. Keep a copy first if you may want to open it with an older build.
 - Format 12 was the first public format.
@@ -93,6 +93,8 @@ A Target's variables also answer as one parameter, `target_path`, with one argum
 Every device's Device On (a Target's, a Monitor's or a generator's such as Particles) answers the same way, as the parameter `device_on` with one argument `value` (1 on, 0 off), so a lane or a mapping can switch the device: `target: (device: Chain((3)), parameter: "device_on", field: ("value"))`. The device's `active` holds its stored value. No entry may take the key `device_on`.
 
 An Enum argument holds 1 to 64 options, for an event and for a parameter alike.
+
+From format 27 an event's Float or Int argument with no `range` may take the Toggle or Enum control (decided 2026-12-19): neither shows nor uses a range. Formats up to 26 refused it, and so does each frozen reader: a set that says `version: 24`, `25` or `26` and holds one is refused with "control is not allowed for this argument type and range". Format 27 adds no stored field for it; the bump only makes a build that reads format 26 report the set as newer, by its header, rather than as invalid. A parameter's number argument still needs a range.
 
 Every definition must be used by at least one Target in the set: a set holding a definition no Target uses fails to load. A new Target, and each copy of a Target, gets a definition of its own.
 
@@ -206,9 +208,17 @@ From format 26 the project may hold `lane_label_width: 300`, the width in points
 
 `crates/qtable-engine/tests/fixtures/format-25/` holds sets the format-25 writer saved (the `version: 25` line stays as it is), and tests load each through the frozen reader, compare it with the same text read as the current format, and plant an unknown field in each copied struct. A `width` planted in a track or in Main, or a `lane_label_width` planted in the project, which the current reader takes, shows that the reader reads the track and the project through its own copies.
 
+## The frozen format-26 reader
+
+`file/v26.rs` reads exactly what format 26 holds, on the same terms as the format-25 reader. Its copies run from the file down to the track, with format 26's own fields: the file, `Project` (with `lane_label_width`) and `Track` (with `width`). Everything below a track it reads through the live model.
+
+**The rule:** a field added to a live type later must still be refused by the v26 reader, and by the v25 and v24 readers. So before adding a field to a stored type, removing one or reshaping one, copy its present shape into `file/v26.rs` (and into `file/v25.rs` and `file/v24.rs` where those readers read the type through the live model), with every type between it and the root that isn't copied yet, then change the live type. A rule that lets a set hold what an older format refused (format 27's controls) is kept for the older formats too: `file.rs` applies the old rule to what each frozen reader reads.
+
+`crates/qtable-engine/tests/fixtures/format-26/` holds sets the format-26 writer saved (the `version: 26` line stays as it is), among them `widths.ron`, which holds a track's, Main's and the lane-name width. Tests load each through the frozen reader, compare it with the same text read as the current format, plant an unknown field in each copied struct, and read an unranged Toggle and Enum on a number under each older header.
+
 ## Changing the format
 
-- **Any new stored field or enum variant bumps `FORMAT_VERSION`**, even one with a default that the writer omits. An older build can't tell a new field from a typo: it either rejects the file or, worse, drops the field on its next save.
+- **Any new stored field or enum variant bumps `FORMAT_VERSION`**, even one with a default that the writer omits. An older build can't tell a new field from a typo: it either rejects the file or, worse, drops the field on its next save. So does a rule that lets a set hold what an older build refuses, as format 27's controls did: without the bump, the older build calls the set invalid instead of newer.
 - Add the previous format's frozen reader and a fixture its writer saved in the same change, before the bump. A fixture written by the previous format's writer shows that old sets still load and save as they did. A bump changes only the `version:` line of each current fixture and example, and leaves the frozen fixtures alone.
 - Add every new stored type to `STORED_TYPES` in `crates/qtable-engine/tests/strict_stored_fields.rs`. That test plants an unknown field in each struct of every fixture and example and expects the load to refuse it.
 - Note the bump in CHANGELOG.md. A release's heading records its format (see [releasing.md](releasing.md)).

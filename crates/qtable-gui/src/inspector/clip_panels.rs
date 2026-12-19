@@ -313,14 +313,18 @@ pub(super) fn sections(
                 Id::ClipLength
             )
         ),
-        fields.controls.labelled(
-            "Signature",
-            ControlState::default(),
-            fields.readout(
-                ("signature", Id::Meter),
-                format!("{} / {}", signature.numerator(), signature.denominator()),
-                true
-            )
+        // A lone control takes the left column of a pair, the right column free.
+        detail::pair(
+            fields.controls.labelled(
+                "Signature",
+                ControlState::default(),
+                fields.readout(
+                    ("signature", Id::Meter),
+                    format!("{} / {}", signature.numerator(), signature.denominator()),
+                    true
+                )
+            ),
+            iced::widget::Space::new().width(Length::Fill)
         ),
     ]
     .spacing(detail::CONTROL_GAP)
@@ -352,7 +356,7 @@ pub(super) fn sections(
     }
 }
 
-fn title_name_style(
+pub(super) fn title_name_style(
     colour: Color,
     invalid: bool,
     status: iced::widget::text_input::Status,
@@ -436,14 +440,6 @@ fn launch(project: &Project, clip: &Clip, fields: &Fields<'_>) -> Element<'stati
         .push(fields.controls.rule(Axis::Horizontal, Level::Group))
         .push(detail::pair(
             fields.controls.labelled(
-                "Launch",
-                ControlState {
-                    enabled: false,
-                    ..ControlState::default()
-                },
-                fields.readout(("launch-mode", Id::LaunchMode), "Trigger", false),
-            ),
-            fields.controls.labelled(
                 "",
                 ControlState::default(),
                 fields.controls.wrap(
@@ -455,8 +451,6 @@ fn launch(project: &Project, clip: &Clip, fields: &Fields<'_>) -> Element<'stati
                         .info(Id::Legato, Message::Info),
                 ),
             ),
-        ))
-        .push(
             fields.controls.labelled(
                 "Quantize",
                 ControlState::default(),
@@ -468,7 +462,7 @@ fn launch(project: &Project, clip: &Clip, fields: &Fields<'_>) -> Element<'stati
                     move |q| Message::Quantisation(track, slot, q),
                 ),
             ),
-        );
+        ));
     controls.into()
 }
 
@@ -513,7 +507,7 @@ fn follow_timing(
     detail::pair(toggle, value).into()
 }
 
-fn section_icon(launch: bool) -> Element<'static, Message> {
+pub(super) fn section_icon(launch: bool) -> Element<'static, Message> {
     use iced::widget::canvas::{self, Frame, Geometry, Path, Stroke};
     use iced::{Point, Rectangle, Size, mouse};
     struct Icon(bool);

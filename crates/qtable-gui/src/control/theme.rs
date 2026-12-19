@@ -70,8 +70,10 @@ pub(crate) struct Theme {
     /// The focus stroke's ink: Live's slider corner brackets, grey 183 in the 2026-10-16
     /// capture.
     pub focus_stroke: Color,
-    /// Corner radii in logical px, measured on Live 12: a device
-    /// frame, a cell or panel inside a device, and a control (field, button, toggle, readout).
+    /// Corner radii in logical px, measured on Live 12: a view's frame (Session, Browser, Clip,
+    /// Device, Info, Settings), a device frame, a cell or panel inside a device, and a control
+    /// (field, button, toggle, readout).
+    pub corner_view: f32,
     pub corner_device: f32,
     pub corner_cell: f32,
     pub corner_control: f32,
@@ -244,6 +246,7 @@ pub(crate) const LIVE_DARK: Theme = Theme {
     learn_midi: rgb(64, 52, 239),
     learn_key: rgb(255, 100, 0),
     focus_stroke: rgb(183, 183, 183),
+    corner_view: 4.0,
     corner_device: 3.0,
     corner_cell: 2.0,
     corner_control: 1.0,

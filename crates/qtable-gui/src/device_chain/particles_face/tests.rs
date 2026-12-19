@@ -140,11 +140,10 @@ fn every_box_the_expanded_device_lays_out_stays_inside_the_body() {
         }),
     );
     app.snapshot.generators = vec![status(device)];
-    // Output holds three labelled rows (Form, Rate | Keep-alive, Seed | Id Offset), no more, and
-    // Messages is two columns wide and the body's height.
+    // Output holds three labelled rows (Form, Rate | Keep-alive, Seed | Id Offset) in a cell as
+    // tall as the body, as Bounds and Messages are.
     let rects = face_boxes(&app, device);
-    let output =
-        layout::cell_around(3.0 * detail::DEVICE_LABELLED_ROW + 2.0 * detail::DEVICE_ROW_GAP);
+    let output = layout::BODY;
     // The editor's second column, after the face, the divider and the first column.
     let output_left = layout::face_width()
         + 1.0
@@ -155,7 +154,7 @@ fn every_box_the_expanded_device_lays_out_stays_inside_the_body() {
         rects.iter().any(|r| r.width == detail::DEVICE_CELL_WIDTH
             && (r.x - output_left).abs() < 0.5
             && (r.height - output).abs() < 0.5),
-        "the Output cell at {output_left} is not {output} tall"
+        "the Output cell at {output_left} is not {output} tall (the body)"
     );
     assert!(
         rects
@@ -543,7 +542,7 @@ fn ranges_follow_the_bounds_when_they_change() {
 fn bounds_the_model_refuses_leave_the_device_and_report_in_the_status_bar() {
     let (mut app, device) = app_with_particles();
     let before = settings(&app, device);
-    type_into(&mut app, device, ParticlesField::XMin, "50");
+    type_into(&mut app, device, ParticlesField::XMin, "1e100");
     assert_eq!(settings(&app, device), before);
     assert!(
         app.drafts
@@ -552,6 +551,85 @@ fn bounds_the_model_refuses_leave_the_device_and_report_in_the_status_bar() {
     );
     assert_eq!(app.status.severity(), crate::status::Severity::Error);
     assert!(app.status.message().is_some());
+}
+
+#[test]
+fn a_bound_typed_past_the_other_slides_it_and_says_so() {
+    let (mut app, device) = app_with_particles();
+    let before = settings(&app, device).bounds;
+    assert_eq!((before.x_min, before.x_max), (0.0, 10.0));
+    for (field, text, expected, notice) in [
+        // X Min past X Max: X Max keeps the 10-wide span.
+        (
+            ParticlesField::XMin,
+            "50",
+            (50.0, 60.0),
+            "X Max moved to 60.00",
+        ),
+        (
+            ParticlesField::XMax,
+            "20",
+            (10.0, 20.0),
+            "X Min moved to 10.00",
+        ),
+    ] {
+        type_into(&mut app, device, field, text);
+        let bounds = settings(&app, device).bounds;
+        assert_eq!((bounds.x_min, bounds.x_max), expected);
+        assert_eq!(app.status.message(), Some(notice));
+        assert_eq!(app.status.severity(), crate::status::Severity::Notice);
+    }
+    // The Y axis follows the same rule, and a bound that fits moves nothing.
+    type_into(&mut app, device, ParticlesField::YMax, "-3");
+    let bounds = settings(&app, device).bounds;
+    assert_eq!((bounds.y_min, bounds.y_max), (-11.0, -3.0));
+    type_into(&mut app, device, ParticlesField::YMin, "-20");
+    assert_eq!(settings(&app, device).bounds.y_max, -3.0);
+    assert_eq!(app.status.message(), None);
+}
+
+fn through_update(app: &mut App, action: Action) {
+    let _ = crate::update::update(
+        app,
+        crate::messages::Message::Device(crate::device_chain::Action::Particles(action)),
+    );
+}
+
+#[test]
+fn an_empty_number_box_restores_and_a_click_away_refusal_names_the_box() {
+    let (mut app, device) = app_with_particles();
+    let before = settings(&app, device);
+    let key = DraftKey::Particles(device, ParticlesField::XMin);
+    // Empty: the stored value comes back, with no error.
+    through_update(&mut app, Action::Draft(key, "".into()));
+    through_update(&mut app, Action::Submit(key));
+    assert!(!app.drafts.values.contains_key(&key));
+    assert!(!app.drafts.errors.contains_key(&key));
+    assert_ne!(app.status.severity(), crate::status::Severity::Error);
+    // A refusal on Enter keeps the text and the field pending.
+    through_update(&mut app, Action::Draft(key, "1e100".into()));
+    through_update(&mut app, Action::Submit(key));
+    assert!(app.drafts.errors.contains_key(&key));
+    assert_eq!(app.pending_field, Some(key));
+    // Clicking away puts the stored value back and says which box.
+    let message = crate::messages::Message::FieldFocusChecked(
+        key,
+        "1e100".into(),
+        app.project_generation,
+        false,
+    );
+    let _ = crate::update::update(&mut app, message);
+    assert!(!app.drafts.values.contains_key(&key));
+    assert!(!app.drafts.errors.contains_key(&key));
+    assert_eq!(settings(&app, device), before);
+    assert_eq!(app.status.severity(), crate::status::Severity::Error);
+    assert!(
+        app.status
+            .message()
+            .is_some_and(|m| m.starts_with("X Min: ")),
+        "{:?}",
+        app.status.message()
+    );
 }
 
 #[test]
@@ -566,10 +644,13 @@ fn seed_and_id_offset_are_whole_numbers() {
         ),
         (42, 100)
     );
-    type_into(&mut app, device, ParticlesField::IdOffset, "1.5");
-    assert_eq!(settings(&app, device).id_offset, 100);
+    // A fraction rounds; text that is no number stays refused.
+    type_into(&mut app, device, ParticlesField::IdOffset, "1.6");
+    assert_eq!(settings(&app, device).id_offset, 2);
+    type_into(&mut app, device, ParticlesField::IdOffset, "ten");
+    assert_eq!(settings(&app, device).id_offset, 2);
     type_into(&mut app, device, ParticlesField::IdOffset, "-1");
-    assert_eq!(settings(&app, device).id_offset, 100);
+    assert_eq!(settings(&app, device).id_offset, 2);
 }
 
 // --- the templates -----------------------------------------------------------------------------
@@ -672,7 +753,12 @@ fn a_constant_reads_its_text_as_a_targets_argument_does() {
         TemplateArgument::Constant(OscArgument::Int(7))
     );
     assert!(apply_text(&mut s, field, "seven").is_err());
-    assert!(apply_text(&mut s, field, "1.5").is_err());
+    // A fraction rounds, as in any whole-number box.
+    apply_text(&mut s, field, "1.5").unwrap();
+    assert_eq!(
+        s.update.arguments[4],
+        TemplateArgument::Constant(OscArgument::Int(2))
+    );
     // A point's field has no constant to type into.
     let point = ParticlesField::Constant(ParticleOutput::Update, 0);
     assert!(apply_text(&mut s, point, "1").is_err());
@@ -1357,6 +1443,30 @@ fn selecting_a_track_reads_its_points_at_once_not_at_the_next_tick() {
         dots.iter().all(|dot| (dot.x, dot.y) != (9.0, 9.0)),
         "{dots:?}"
     );
+}
+
+#[test]
+fn the_bounds_and_output_cells_are_as_tall_as_the_cells_beside_them() {
+    let (app, device) = app_with_particles();
+    let boxes = face_boxes(&app, device);
+    let cell_width =
+        |w: f32| w == detail::DEVICE_CELL_WIDTH || w == detail::PARTICLES_MESSAGES_WIDTH;
+    // A cell and the container around it lay out the same box: one per distinct left edge.
+    let mut cells: Vec<&Rectangle> = boxes
+        .iter()
+        .filter(|r| cell_width(r.width) && r.height > 100.0)
+        .collect();
+    cells.dedup_by(|a, b| a.x == b.x);
+    // Points, Space, Motion, View, Bounds, Output and Messages: seven cells.
+    assert_eq!(cells.len(), 7, "{cells:?}");
+    let first = cells[0];
+    for cell in &cells {
+        assert_eq!(
+            (cell.y, cell.height),
+            (first.y, first.height),
+            "every cell shares its top and bottom edge: {cells:?}"
+        );
+    }
 }
 
 /// The face drawn on the software renderer: its pixels (RGBA) and size, with where the display

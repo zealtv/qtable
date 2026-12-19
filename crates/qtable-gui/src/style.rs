@@ -54,16 +54,25 @@ pub fn flat<'a, M: Clone + 'a>(label: impl text::IntoFragment<'a>) -> Button<'a,
         )))
 }
 
-/// The Info View's panel: a recessed display with an outline, as behind Live's Arrangement
+/// A recessed display with an outline, as behind Live's Arrangement
 /// Position fields. (A value readout is `Controls::readout_box`, not this.)
 pub fn panel(_: &Theme) -> iced::widget::container::Style {
+    framed_panel(crate::control::LIVE_DARK.corner_control)
+}
+
+/// The Info View's frame: a view, so it rounds at `corner_view` (a tooltip keeps `panel`'s radius).
+pub fn view_panel(_: &Theme) -> iced::widget::container::Style {
+    framed_panel(crate::control::LIVE_DARK.corner_view)
+}
+
+fn framed_panel(radius: f32) -> iced::widget::container::Style {
     iced::widget::container::Style {
         text_color: Some(TEXT),
         background: Some(DISPLAY.into()),
         border: Border {
             color: HIGHLIGHT,
             width: 1.0,
-            radius: crate::control::LIVE_DARK.corner_control.into(),
+            radius: radius.into(),
         },
         ..Default::default()
     }

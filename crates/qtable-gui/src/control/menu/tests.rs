@@ -167,3 +167,18 @@ fn a_table_row_and_a_readout_build_at_a_rows_height_with_the_panel_room_left_by_
     );
     assert_eq!(row_room(5.0), 0.0, "never negative");
 }
+
+#[test]
+fn popup_panels_are_square_whatever_the_theme_rounds() {
+    let rounder = Theme {
+        corner_cell: 5.0,
+        corner_control: 4.0,
+        corner_device: 6.0,
+        ..LIVE_DARK
+    };
+    for theme in [LIVE_DARK, rounder] {
+        let style = panel_style(&theme);
+        assert_eq!(style.border.radius, iced::border::Radius::from(0.0));
+        assert_eq!(style.border.width, MENU_FRAME);
+    }
+}

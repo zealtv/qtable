@@ -40,7 +40,9 @@ pub(crate) mod lookup_counts {
 pub use definition::{
     CurrentValue, Definition, DefinitionData, DefinitionId, Definitions, TargetValues,
 };
-pub use field::{Control, EnumOption, FieldDef, FieldKey, FieldType};
+pub use field::{
+    Control, EnumOption, FieldDef, FieldKey, FieldType, SetAside, bound_arrow_limits, slide_range,
+};
 pub use source::{
     CategorySource, DefinitionSource, EntrySource, FieldSource, RangeEnd, SeedSource, SourceOrigin,
     SourceSnapshot, TriggerEncoding,

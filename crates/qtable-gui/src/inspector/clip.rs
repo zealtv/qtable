@@ -69,9 +69,9 @@ pub fn view(
             detail::dropdown(
                 super::event_timeline_math::Grid::ALL,
                 Some(state.editor.grid),
+                76,
                 |grid| Message::Timeline(super::event_editor::Action::Grid(grid)),
             )
-            .width(76)
             .info(Id::EventGrid, Message::Info),
         )
         .spacing(detail::CONTROL_GAP)

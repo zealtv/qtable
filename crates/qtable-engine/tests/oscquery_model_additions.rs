@@ -119,7 +119,7 @@ fn every_addition_round_trips_through_a_set_file() {
     file::save(&path, &project).unwrap();
     let text = fs::read_to_string(&path).unwrap();
     for written in [
-        "version: 26,",
+        "version: 27,",
         "description: \"Receiver geometry\"",
         "trigger_encoding: Nil",
         "trigger_encoding: Impulse",

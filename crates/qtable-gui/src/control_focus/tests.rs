@@ -341,9 +341,26 @@ fn corner_brackets_are_one_px_arms_in_each_corner_and_never_cross() {
 fn corner_tokens_follow_the_measured_live_radii() {
     let theme = crate::control::LIVE_DARK;
     assert_eq!(
-        (theme.corner_device, theme.corner_cell, theme.corner_control),
-        (3.0, 2.0, 1.0)
+        (
+            theme.corner_view,
+            theme.corner_device,
+            theme.corner_cell,
+            theme.corner_control
+        ),
+        (4.0, 3.0, 2.0, 1.0)
     );
     let strip = crate::control::device_layout::strip_border(theme.corner_device);
     assert_eq!(strip.radius, iced::border::top(2.0));
+}
+
+#[test]
+fn every_view_frame_rounds_at_the_view_radius_focused_or_not() {
+    let radius = iced::border::Radius::from(crate::control::LIVE_DARK.corner_view);
+    // The Session View, Browser, mapping list, Clip View and Device View take `focus::border`.
+    assert_eq!(crate::focus::border(false).radius, radius);
+    assert_eq!(crate::focus::border(true).radius, radius);
+    // The Info View has its own frame; a tooltip keeps the smaller one.
+    let theme = iced::Theme::Dark;
+    assert_eq!(crate::style::view_panel(&theme).border.radius, radius);
+    assert_ne!(crate::style::panel(&theme).border.radius, radius);
 }

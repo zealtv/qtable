@@ -158,6 +158,9 @@ pub(crate) fn apply(
     let mut capture_task = iced::Task::none();
     // `QTABLE_CAPTURE_SETTINGS=display` opens the Display tab; any other value, the MIDI tab.
     if let Some(tab) = std::env::var_os("QTABLE_CAPTURE_SETTINGS") {
+        if tab == "midi-ports" {
+            app.remote.hold_midi_ports();
+        }
         let tab = if tab == "display" {
             settings_pane::Tab::Display
         } else {
@@ -641,6 +644,8 @@ pub(crate) fn apply(
             app.selection.clip = lanes_clip;
         }
         inspector::lane_view::capture(&mut app, &scenario);
+        capture_task =
+            capture_task.chain(inspector::lane_view::capture_chooser(&mut app, &scenario));
     }
     if let Ok(scenario) = std::env::var("QTABLE_CAPTURE_LINE") {
         inspector::message_field::capture(&mut app, &scenario);

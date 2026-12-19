@@ -6,7 +6,8 @@ use iced::{Color, Point, Rectangle, Size};
 use std::borrow::Cow;
 
 /// Live's latched rectangular toggle: dark when off, orange with dark ink when on.
-/// Disabled stays subdued even if its saved value is on.
+/// Disabled keeps its box and takes no pointer: its ink dims, and a lit fill turns the inactive
+/// grey and keeps its dark ink, which shows on that grey (`text_disabled` is the same grey).
 pub(crate) struct Toggle {
     pub label: String,
 }
@@ -14,7 +15,9 @@ pub(crate) struct Toggle {
 impl ControlKind for Toggle {
     fn look(&self, theme: &Theme, state: State, interaction: Interaction) -> Look {
         let on = state.lit != Lit::Off;
-        let (fill, ink) = if !state.enabled {
+        let (fill, ink) = if !state.enabled && on {
+            (theme.control_on_inactive, theme.control_on_foreground)
+        } else if !state.enabled {
             (theme.control_background, theme.text_disabled)
         } else if on && state.inactive {
             (theme.control_on_inactive, theme.control_on_foreground)
@@ -362,7 +365,8 @@ impl ControlKind for Button {
             theme.chosen_play
         };
         let (fill, ink) = match (state.enabled, lit, interaction) {
-            (false, ..) => (theme.control_background, theme.text_disabled),
+            (false, true, _) => (theme.control_on_inactive, theme.control_on_foreground),
+            (false, false, _) => (theme.control_background, theme.text_disabled),
             (true, true, Interaction::Hovered) => (
                 Color {
                     a: 0.85,
@@ -409,9 +413,20 @@ impl ControlKind for Button {
     }
 }
 
+/// What the pointer does to a control: nothing while it is disabled.
+fn pointer(state: State, interaction: Interaction) -> Interaction {
+    if state.enabled {
+        interaction
+    } else {
+        Interaction::Idle
+    }
+}
+
 /// Field colours shared by numbers and text: a recessed display box whose border turns
 /// orange while editing and alert-red while its draft is rejected.
 pub(super) fn field_look(theme: &Theme, state: State, interaction: Interaction) -> Look {
+    // A disabled field takes no pointer: it keeps its idle frame under a press.
+    let interaction = pointer(state, interaction);
     let frame = if state.invalid {
         theme.chosen_alert
     } else if interaction == Interaction::Pressed {
@@ -478,6 +493,7 @@ impl ControlKind for Number {
         if self.surface == NumberSurface::Device {
             return field_look(theme, state, interaction);
         }
+        let interaction = pointer(state, interaction);
         let fill = match interaction {
             Interaction::Idle => theme.transport_off_background,
             Interaction::Hovered => theme.transport_selection_background,
@@ -586,6 +602,7 @@ pub(crate) struct Dropdown;
 
 impl ControlKind for Dropdown {
     fn look(&self, theme: &Theme, state: State, interaction: Interaction) -> Look {
+        let interaction = pointer(state, interaction);
         Look {
             fill: theme.display_background,
             ink: if state.enabled {

@@ -172,6 +172,7 @@ pub(super) fn arguments(
             options: shape.options,
             default,
             threshold: 0.0,
+            set_aside: Default::default(),
             source: Some(FieldSource {
                 unit: units[index].clone(),
                 extended_type: extended[index].clone(),

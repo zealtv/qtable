@@ -267,7 +267,14 @@ pub(crate) fn conversions_text(report: &EditReport, say_shared: bool) -> Option<
         && report.removed_hits == 0
         && report.removed_points == 0
     {
-        return (shared_users > 1).then(|| shared_notice(shared_users));
+        let mut parts = Vec::new();
+        if let Some(moved) = moved_text(report) {
+            parts.push(moved);
+        }
+        if shared_users > 1 {
+            parts.push(shared_notice(shared_users));
+        }
+        return (!parts.is_empty()).then(|| parts.join("; "));
     }
     let hits = format!(
         "{} {}",
@@ -341,10 +348,42 @@ pub(crate) fn conversions_text(report: &EditReport, say_shared: bool) -> Option<
             }
         ));
     }
+    if let Some(moved) = moved_text(report) {
+        parts.push(moved);
+    }
     if shared_users > 1 {
         parts.push(shared_notice(shared_users));
     }
     Some(parts.join("; "))
+}
+
+/// What a range edit moved to keep the Default and the held values legal: "Default moved to
+/// 0.70; 2 Targets' values moved".
+fn moved_text(report: &EditReport) -> Option<String> {
+    let default = report
+        .default_moved_to
+        .as_ref()
+        .map(|to| format!("Default moved to {to}"));
+    let values = (report.moved_values > 0).then(|| {
+        format!(
+            "{} {} moved",
+            report.moved_values,
+            if report.moved_values == 1 {
+                "Target's value"
+            } else {
+                "Targets' values"
+            }
+        )
+    });
+    let kept = (!report.kept.is_empty()).then(|| report.kept.join("; "));
+    let moved = match (default, values) {
+        (Some(default), Some(values)) => Some(format!("{default}; {values}")),
+        (default, values) => default.or(values),
+    };
+    match (kept, moved) {
+        (Some(kept), Some(moved)) => Some(format!("{kept}; {moved}")),
+        (kept, moved) => kept.or(moved),
+    }
 }
 
 /// What an edit to a shared definition says it reached.

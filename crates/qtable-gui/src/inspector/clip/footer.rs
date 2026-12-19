@@ -30,9 +30,9 @@ pub(super) fn view(
     if choice.tab != EditorTab::Envelopes {
         // Events and Overview: the message line (the Message field, or the selected lane's
         // message read out) holds the tools row Envelopes gives its choosers and its read-out.
-        bottom = bottom.push(crate::inspector::message_field::bar(
+        bottom = bottom.push(inset(crate::inspector::message_field::bar(
             project, key, fields, line, message,
-        ));
+        )));
     }
     if choice.tab == EditorTab::Envelopes {
         let [device, control] = chooser::faces(
@@ -80,11 +80,11 @@ pub(super) fn view(
                 ),
             );
         }
-        bottom = bottom.push(
+        bottom = bottom.push(inset(
             container(bar)
                 .height(detail::CONTROL_HEIGHT)
                 .align_y(iced::alignment::Vertical::Center),
-        );
+        ));
     }
     // Measure one hit per event definition, at the real available width. Wrapping can add
     // rows, but changing selection cannot move the timeline. Point fields set the minimum.
@@ -113,6 +113,15 @@ pub(super) fn view(
             inspector
         ])
         .spacing(detail::CONTROL_GAP)
+        .width(Length::Fill)
+        .into()
+}
+
+/// The message line and the chooser bar take the panel's inset on both sides, so they start
+/// at the x the hit and point rows below take inside `detail::panel` (decided 2026-12-17).
+fn inset(bar: impl Into<Element<'static, Message>>) -> Element<'static, Message> {
+    container(bar)
+        .padding([0, detail::PANEL_INSET])
         .width(Length::Fill)
         .into()
 }

@@ -825,7 +825,7 @@ fn frame(body: iced::widget::Column<'static, Message>) -> Element<'static, Messa
         .padding(8)
         .width(Length::Fixed(INFO_VIEW_WIDTH))
         .height(Length::Fill)
-        .style(crate::style::panel)
+        .style(crate::style::view_panel)
         .into()
 }
 

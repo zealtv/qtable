@@ -1,6 +1,52 @@
 # Changelog
 
-One entry per release, newest first. "Format" is the project file version the release writes. Releases up to format 16 read all older formats; format 24 read only itself; format 25 read formats 24 and 25; format 26 reads formats 24, 25 and 26. See docs/releasing.md for how releases are made. Entries before v3.12.0 were written while qtable was developed privately: before each version shipped, the maintainer tried it by hand in "tour" rounds, and older entries mention them.
+One entry per release, newest first. "Format" is the project file version the release writes. Releases up to format 16 read all older formats; format 24 read only itself; format 25 read formats 24 and 25; format 26 read formats 24, 25 and 26; format 27 reads formats 24 to 27. See docs/releasing.md for how releases are made. Entries before v3.12.0 were written while qtable was developed privately: before each version shipped, the maintainer tried it by hand in "tour" rounds, and older entries mention them.
+
+## v4.4.0 (2026-12-19) — format 27
+
+A polish release: the interface reads more like Live, and the Target device's number and type editing no longer refuses or forgets.
+
+![qtable's Session View with the Intro scene playing and a clip's events open in the Detail View](https://raw.githubusercontent.com/zealtv/qtable/v4.4.0/docs/images/session-view.png)
+
+### What's new
+
+- **A tidier interface.** Views round their outer corners, every control is 20 points tall, popup lists are square, and panels line their rows up on one grid.
+- **Type numbers your way.** Min and Max can be typed in either order, a Default outside the range moves the range, and a number that can't be read goes back to the stored value when you click away.
+- **Change a type without losing work.** No type or control change is refused, and what a change sets aside (a range, a control, Enum options, a Default) comes back when you change back.
+- **Toggle and Enum on any number,** with no range needed.
+- **Tidier device faces.** The Target's inspector stays put as its face grows; Monitor and Particles follow the device guideline.
+
+### Fixed
+
+- A trackpad tap on a device's title or a Target's parameter or event no longer leaves it following the pointer.
+
+### Before you upgrade
+
+Saving writes format 27, which v4.3.0 and older can't open. This release opens format 24, 25 and 26 sets and saves them as format 27.
+
+### Details
+
+### Changed
+
+- **Format 27.** Saving writes format 27, which v4.3.0 and older can't open: they report the set as from a newer qtable. Format 27 lets an event's Float or Int argument without a range use the Toggle or Enum control, which older formats refused. This build still opens format 24, 25 and 26 sets, as written by v4.1.0 to v4.3.0, and saves them as format 27. A format 24 to 26 set holding an unranged Toggle or Enum on a number is refused, as those releases refused it. The example sets carry format 27 and send the same messages as before.
+
+- **Corners.** Each view (the grid, the Detail View, the Browser, Settings) rounds its outer corners at 4 points, as Live 12 does; the grid, headers and controls stay square. Popup lists, menus, the meter popup and colour swatches are square; the status message rounds at 3 points.
+- **Control height.** Every field, chooser, toggle and button is 20 points tall. A chooser draws its arrow over its face, and a click on the arrow opens the list as a click on the text does. Buttons centre their labels.
+- **One disabled look.** A disabled control shows a grey fill; a lit one keeps its dark text.
+- **Panels.** The left column's rows end at the strip's edge, scrolled or not; Legato and Quantize share a row, and the Scene panel's title shows its name on its colour, as the Clip panel's does. The clip footer has one left edge, and its Value takes the Float width, or, for an Enum, the width of its longest level (up to 220 points). The strip's Output row is 40 points, its label above its chooser.
+- **Settings.** The pane takes the Detail View's ground in a frame rounded like a view, under a title strip. Each MIDI port's Remote switch is a boxed toggle; a port saved on but not connected shows it grey.
+- **Min and Max in any order.** A Target argument's Min and Max (and the Particles device's X and Y bounds) can be typed either way round; the pair is stored low to high.
+- **A Default outside the range moves the range.** Typing a Default past Min or Max moves that bound to it, and narrowing a range past the Default moves the Default; the status bar says what moved.
+- **Forgiving number boxes.** A number box that can't read what was typed shows the stored value again when you click away, Tab or save, and the status bar says why; the save goes ahead. Seed and Id offset round a fraction instead of refusing it.
+- **Changing a type never refuses.** Changing a Target argument's type or control always succeeds. An Enum whose labels don't read as distinct numbers in the new type is numbered 1, 2, 3, and clip hits and envelope points keep the option they chose. A Toggle or Enum can sit on a Float or Int with no range.
+- **Set aside, not thrown away.** What a type or control change would drop (the range, the control a Bool replaces, Enum options, a Toggle's or Enum's Default) is kept for the session and comes back when the change is undone by hand, with a notice each way. Turning Range off dims the kept pair, and turning it on brings it back. A first range on an Int is 0 to 127. Nothing set aside is saved.
+- **Target faces.** An expanded Target reads entry editor, inspector, face, so the inspector holds still as the face grows. The entry editor's fields share one edge, Type and Control reach the row's end, and Enum options sit under one heading row.
+- **Monitor and Particles faces** are laid out to the device guideline; the Monitor's Table and Log tabs are sized to their labels and centred.
+- **OSCQuery.** Importing from a server accepts a reply of up to 8 MiB (2 MiB before), as a large set with an equaliser needs.
+
+### Fixed
+
+- A tap on a trackpad, whose press and release can arrive together, could leave a device or a Target entry following the pointer with the button up; any release now ends the drag. v4.3.0 had this too.
 
 ## v4.3.0 (2026-12-17) — format 26
 

@@ -58,6 +58,13 @@ pub(crate) enum Message {
     KeyReleased(iced::keyboard::Key),
     ReleaseKeys,
     RouteAnchored(TrackId, u64, Option<iced::Rectangle>),
+    /// A clip editor chooser's closed face was measured: its list can open beside it.
+    ChooserAnchored(
+        TrackId,
+        usize,
+        crate::inspector::lane_view::chooser::Which,
+        Option<iced::Rectangle>,
+    ),
     ClipShortcut(crate::clip_shortcuts::Shortcut),
     Info(crate::info::Hover),
     ControlFocused(crate::drafts::ControlId),

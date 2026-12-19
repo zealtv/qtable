@@ -29,7 +29,7 @@ pub(crate) fn width(device: &Device, definitions: &Definitions) -> f32 {
         return particles_face::width(device);
     }
     match device.target_view(definitions) {
-        // Expanding adds the entry editor left of the face and argument inspector right.
+        // Expanding adds the entry editor and the argument inspector left of the face.
         Some(target) if device.expanded => {
             target_face::width(target) + 1.0 + target_face::EDITOR_WIDTH
         }

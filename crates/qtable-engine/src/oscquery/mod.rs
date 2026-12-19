@@ -52,10 +52,11 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Limits {
-            // The biggest tree a person would import from a receiver is well under a megabyte;
-            // two keeps a runaway server from filling memory (a body of small numbers takes
-            // some forty times its size once parsed).
-            max_body: 2 * 1024 * 1024,
+            // A real receiver's tree can run to a few megabytes: a bopOS set with an EQ
+            // answered 2,457,231 bytes on 2026-12-17, over the old 2 MiB limit. The limit
+            // stays so that a runaway server cannot fill memory: a body of small numbers takes
+            // some forty times its size once parsed, so 8 MiB costs about 320 MB at worst.
+            max_body: 8 * 1024 * 1024,
             max_head: 16 * 1024,
             max_depth: 64,
             timeout: Duration::from_secs(10),

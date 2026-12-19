@@ -125,7 +125,7 @@ pub(crate) fn view<'a>(app: &'a App, window: Element<'a, Message>) -> Element<'a
         Some(Overlay::Context(menu)) => Some(crate::context_menu::view(app, menu.clone())),
         Some(Overlay::Settings(tab)) => Some(crate::settings_pane::view(app, *tab)),
         Some(Overlay::SectionsMenu) => Some(crate::sections_menu::view(app)),
-        Some(Overlay::Chooser(open)) => {
+        Some(Overlay::Chooser(open)) if !open.pending => {
             Some(crate::inspector::lane_view::chooser::view(app, *open))
         }
         Some(Overlay::MeterPopup(open)) => Some(crate::meter_popup::view(app, open.clone())),
@@ -135,7 +135,7 @@ pub(crate) fn view<'a>(app: &'a App, window: Element<'a, Message>) -> Element<'a
         Some(Overlay::Dropdown(dropdown)) if !dropdown.anchor_pending => {
             Some(dropdown_layer(app, *dropdown))
         }
-        Some(Overlay::Dropdown(_)) | None => None,
+        Some(Overlay::Dropdown(_) | Overlay::Chooser(_)) | None => None,
     };
     match layer {
         Some(layer) => stack![window, layer].into(),

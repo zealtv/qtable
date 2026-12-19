@@ -436,7 +436,7 @@ pub(crate) fn panel_style(theme: &Theme) -> container::Style {
         border: Border {
             color: theme.surface_highlight,
             width: MENU_FRAME,
-            radius: theme.corner_cell.into(),
+            radius: 0.0.into(),
         },
         ..Default::default()
     }

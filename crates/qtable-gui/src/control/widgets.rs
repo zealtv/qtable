@@ -82,6 +82,21 @@ impl Looks {
         }
     }
 
+    /// The control's idle plate (fill, ink, frame and lit accent), for a caller that checks it.
+    #[cfg(test)]
+    pub(crate) fn idle_look(&self) -> Look {
+        self.idle
+    }
+
+    /// The ink of a chooser face's arrow: the face's text ink, dimmed while disabled.
+    pub(crate) fn arrow_ink(&self, enabled: bool) -> Color {
+        if enabled {
+            self.idle.ink
+        } else {
+            self.disabled.ink
+        }
+    }
+
     fn for_button(&self, status: button::Status) -> Look {
         match status {
             button::Status::Active => self.idle,
@@ -205,20 +220,18 @@ pub(crate) fn field_style(
     }
 }
 
-/// The ▼ glyph in a boxed picker, smaller than its text as Live draws it.
-const DROPDOWN_ARROW_SIZE: f32 = 8.0;
-
-/// The boxed ▼ picker and its menu.
-fn dropdown_arrow() -> pick_list::Icon<iced::Font> {
-    pick_list::Icon {
-        font: <Renderer as iced::advanced::text::Renderer>::ICON_FONT,
-        code_point: <Renderer as iced::advanced::text::Renderer>::ARROW_DOWN_ICON,
-        size: Some(iced::Pixels(DROPDOWN_ARROW_SIZE)),
-        line_height: Default::default(),
-        shaping: iced::advanced::text::Shaping::Basic,
+/// The padding of a chooser's closed face: the text clears the arrow at the right
+/// (`arrow::TEXT_CLEARANCE`), which `arrow::over` draws.
+fn face_padding(vertical: f32) -> iced::Padding {
+    iced::Padding {
+        top: vertical,
+        bottom: vertical,
+        left: 4.0,
+        right: super::arrow::TEXT_CLEARANCE,
     }
 }
 
+/// The boxed picker and its menu. Its face has no arrow of its own: wrap it in `arrow::over`.
 pub(crate) fn picker<'a, T, L, M>(
     looks: Looks,
     options: L,
@@ -238,8 +251,11 @@ where
     pick_list(options, selected, on_select)
         .font(VALUE_FONT)
         .text_size(TEXT_SIZE)
-        .padding([2, 4])
-        .handle(pick_list::Handle::Static(dropdown_arrow()))
+        .text_line_height(iced::widget::text::LineHeight::Absolute(iced::Pixels(
+            CONTROL_HEIGHT - 4.0,
+        )))
+        .padding(face_padding(2.0))
+        .handle(pick_list::Handle::None)
         .style(move |_, status| {
             let look = match status {
                 pick_list::Status::Opened { .. } => looks.pressed,
@@ -269,16 +285,6 @@ where
         })
 }
 
-/// The ▼ at the right of a dropdown's closed face.
-fn arrow_glyph<'a>() -> text::Text<'a> {
-    let arrow = dropdown_arrow();
-    text(arrow.code_point.to_string())
-        .font(arrow.font)
-        .size(arrow.size.expect("dropdown arrow has a size"))
-        .line_height(arrow.line_height)
-        .shaping(arrow.shaping)
-}
-
 /// A text or number field with the shared value typography.
 pub(crate) fn field<'a, M: Clone + 'a>(
     looks: Looks,
@@ -300,15 +306,21 @@ pub(crate) fn toggle_label<'a>(
     // Fill the button so the label centres in a wide toggle.
     let label = text(label)
         .align_x(alignment::Horizontal::Center)
-        .width(Length::Fill);
+        .wrapping(text::Wrapping::None)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_y(alignment::Vertical::Center);
     if compact {
-        label
-            .size(COMPACT_TEXT_SIZE)
-            .height(Length::Fill)
-            .align_y(alignment::Vertical::Center)
+        label.size(COMPACT_TEXT_SIZE)
     } else {
         label.font(VALUE_FONT).size(TEXT_SIZE)
     }
+}
+
+/// A button or view tab in a strip shorter than a control takes a compact Toggle's label, so it
+/// reads beside the toggles it shares the strip with.
+pub(super) fn compact_label(role: super::SizeRole) -> bool {
+    matches!(role, super::SizeRole::Fixed { height, .. } if height < CONTROL_HEIGHT)
 }
 
 /// The transport glyph inside a flat button.
@@ -557,21 +569,34 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
     ) -> Element<'e, M> {
         let looks = Looks::of(&control.kind, &self.theme, control.state);
         let (content, padding): (Element<'e, M>, [u16; 2]) = match &control.kind.face {
-            // A compact (fixed-size) role keeps its label on one line, centred in the box, with
-            // tight padding, as a compact Toggle does. Other roles are as they were.
+            // The label sits in the middle of the box, as Live's buttons set it, whatever the
+            // role's width; only a button that shrinks to its label has nothing to centre in. A
+            // compact (fixed-size) role also has tight padding, as a compact Toggle does.
             Face::Text(label) => {
-                let label = text(label.clone()).size(TEXT_SIZE).font(VALUE_FONT);
-                if control.role.is_compact() {
+                let label = text(label.clone())
+                    .wrapping(text::Wrapping::None)
+                    .height(Length::Fill)
+                    .align_y(alignment::Vertical::Center);
+                let label = if compact_label(control.role) {
+                    label.size(COMPACT_TEXT_SIZE)
+                } else {
+                    label.size(TEXT_SIZE).font(VALUE_FONT)
+                };
+                let padding = if control.role.is_compact() {
+                    [2, 4]
+                } else {
+                    [2, 8]
+                };
+                if control.role.width() == Length::Shrink {
+                    (label.into(), padding)
+                } else {
                     (
                         label
-                            .wrapping(iced::widget::text::Wrapping::None)
                             .width(Length::Fill)
                             .align_x(alignment::Horizontal::Center)
                             .into(),
-                        [2, 4],
+                        padding,
                     )
-                } else {
-                    (label.into(), [2, 8])
                 }
             }
             Face::Link(linked) => (
@@ -606,7 +631,9 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         };
         let mut widget = button(content)
             .width(control.role.width())
+            .height(control.role.height().unwrap_or(CONTROL_HEIGHT))
             .padding(padding)
+            .clip(true)
             .style(flat_style(looks));
         if control.state.enabled {
             widget = widget.on_press(on_press);
@@ -658,7 +685,9 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         let changed = on_input.clone();
         let drafted = on_input.clone();
         let reset_input = move |text: String| drafted(text);
-        let mut widget = field(looks, &control.kind.placeholder, value).width(control.role.width());
+        let mut widget = field(looks, &control.kind.placeholder, value)
+            .width(control.role.width())
+            .height(control.role.height().unwrap_or(CONTROL_HEIGHT));
         if control.state.enabled {
             widget = widget
                 .on_input(move |s| changed(s))
@@ -754,6 +783,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         let looks = Looks::of(&control.kind, &self.theme, control.state);
         let input = field(looks, &control.kind.placeholder, value)
             .width(control.role.width())
+            .height(control.role.height().unwrap_or(CONTROL_HEIGHT))
             .size(size)
             .align_x(alignment::Horizontal::Right);
         let widget = super::number_input::NumberInput::new(
@@ -792,9 +822,11 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
             .width(Length::Fill)
             .align_x(control.kind.align)
             .wrapping(text::Wrapping::None);
-        let mut face = container(value)
+        let face = container(value)
             .padding(padding)
             .width(control.role.width())
+            .height(control.role.height().unwrap_or(CONTROL_HEIGHT))
+            .align_y(alignment::Vertical::Center)
             .style(move |_| container::Style {
                 background: Some(look.fill.into()),
                 border: Border {
@@ -804,11 +836,6 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
                 },
                 ..Default::default()
             });
-        if !compact {
-            face = face
-                .height(CONTROL_HEIGHT)
-                .align_y(alignment::Vertical::Center);
-        }
         self.help(face, control.identity.clone())
     }
 
@@ -820,7 +847,9 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         on_submit: M,
     ) -> Element<'e, M> {
         let looks = Looks::of(&control.kind, &self.theme, control.state);
-        let mut widget = field(looks, &control.kind.placeholder, value).width(control.role.width());
+        let mut widget = field(looks, &control.kind.placeholder, value)
+            .width(control.role.width())
+            .height(control.role.height().unwrap_or(CONTROL_HEIGHT));
         if control.role.is_compact() {
             // A field in a title strip: the compact text size and the compact numeric padding.
             widget = widget.size(COMPACT_TEXT_SIZE).padding([2, 3]);
@@ -862,6 +891,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         on_focus: M,
         on_absolute: Option<M>,
     ) -> Element<'e, M> {
+        let height = control.role.height().unwrap_or(CONTROL_HEIGHT);
         let compact = control.role.is_compact();
         let size = if compact {
             COMPACT_TEXT_SIZE
@@ -881,6 +911,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
                 left: 0.0,
             })
             .width(Length::Fill)
+            .height(height - 2.0)
             .style(move |theme, status| text_input::Style {
                 background: Color::TRANSPARENT.into(),
                 border: Border::default(),
@@ -944,7 +975,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
             let looks = Looks::of(&toggle, &self.theme, state);
             let mut button = button(toggle_label(toggle.label, true))
                 .width(Length::Fixed(54.0))
-                .height(CONTROL_HEIGHT - 2.0)
+                .height(height - 2.0)
                 .padding([0, 0])
                 .style(toggle_style(looks));
             if let (true, Some(message)) = (control.state.enabled, on_absolute) {
@@ -952,13 +983,14 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
             }
             let divider =
                 container(self.rule(super::rule::Axis::Vertical, super::rule::Level::Light))
-                    .height(CONTROL_HEIGHT - 2.0);
+                    .height(height - 2.0);
             row = row.push(divider).push(button);
         }
         let frame = PathFrame::new(
             row,
             looks,
             control.role.width(),
+            height,
             control.state.enabled.then_some(on_focus),
             control.kind.absolute.is_some(),
         );
@@ -1014,11 +1046,18 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         for (control, on_press) in tabs {
             let looks = Looks::of(&control.kind, &self.theme, control.state);
             rule.get_or_insert(looks.idle.frame);
+            // A tab in a strip shorter than a control reads at the strip's other controls' size.
             let label = text(control.kind.label.clone())
-                .size(TEXT_SIZE)
+                .size(if compact_label(control.role) {
+                    COMPACT_TEXT_SIZE
+                } else {
+                    TEXT_SIZE
+                })
                 .wrapping(text::Wrapping::None)
                 .align_x(alignment::Horizontal::Center)
-                .width(Length::Fill);
+                .align_y(alignment::Vertical::Center)
+                .width(Length::Fill)
+                .height(Length::Fill);
             let mut widget = button(label)
                 .width(control.role.width())
                 .height(control.role.height().unwrap_or(CONTROL_HEIGHT))
@@ -1082,7 +1121,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
             content
                 .push(label)
                 .push(iced::widget::Space::new().width(Length::Fill))
-                .push(arrow_glyph()),
+                .push(super::arrow::alone(looks.arrow_ink(control.state.enabled))),
         )
         .width(control.role.width())
         .height(CONTROL_HEIGHT)
@@ -1147,7 +1186,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
                 iced::widget::row![
                     text(face).size(TEXT_SIZE).font(VALUE_FONT),
                     iced::widget::Space::new().width(Length::Fill),
-                    arrow_glyph(),
+                    super::arrow::alone(looks.arrow_ink(false)),
                 ]
                 .align_y(iced::Alignment::Center),
             )
@@ -1158,27 +1197,25 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
                 [2, 4]
             })
             .style(toggle_style(looks));
-            let widget = match control.role.height() {
-                Some(height) => widget.height(height),
-                None => widget,
-            };
+            let widget = widget.height(control.role.height().unwrap_or(CONTROL_HEIGHT));
             return self.finish(&control, widget);
         }
-        let mut widget = picker(looks, options, selected, on_select).width(control.role.width());
+        let width = control.role.width();
+        let mut widget = picker(looks, options, selected, on_select).width(width);
         if let Some(placeholder) = placeholder {
             widget = widget.placeholder(placeholder);
         }
         if let Some(height) = control.role.height() {
             // A fixed role (a title strip's 16 px) sets the closed face's height: a pixel of
             // padding above and below, and a line as tall as what remains.
-            widget =
-                widget
-                    .padding([1, 4])
-                    .text_line_height(iced::widget::text::LineHeight::Absolute(iced::Pixels(
-                        height - 2.0,
-                    )));
+            widget = widget.padding(face_padding(1.0)).text_line_height(
+                iced::widget::text::LineHeight::Absolute(iced::Pixels(height - 2.0)),
+            );
         }
-        self.finish(&control, widget)
+        self.finish(
+            &control,
+            super::arrow::over(widget, width, looks.arrow_ink(true)),
+        )
     }
 
     /// A horizontal slider with its value over it. Dragging publishes `on_change` relative to

@@ -77,10 +77,11 @@ pub(crate) fn unsaved(app: &App) -> bool {
 }
 
 /// How a `commit` went.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Outcome {
     rejected: bool,
     rejected_field: Option<DraftKey>,
+    rejected_message: Option<String>,
 }
 
 impl Outcome {
@@ -94,6 +95,12 @@ impl Outcome {
     /// is no longer pending, so a caller that wants the field to keep refusing puts it back.
     pub(crate) fn rejected_field(&self) -> Option<DraftKey> {
         self.rejected_field
+    }
+
+    /// What the status bar says about that field: its error, with the field's name in front when
+    /// a number box gave up the typed text (the box shows the stored value again).
+    pub(crate) fn rejected_message(&self) -> Option<&str> {
+        self.rejected_message.as_deref()
     }
 }
 
@@ -109,11 +116,23 @@ pub(crate) fn commit(app: &mut App, kinds: &[Draft]) -> Outcome {
     }
     let rejected = app.status.errors_reported() != reported;
     let mut rejected_field = None;
+    let mut rejected_message = None;
     if kinds.contains(&Draft::Field)
         && let Some(key) = field
     {
-        if rejected && app.drafts.errors.contains_key(&key) {
+        if rejected && let Some(error) = app.drafts.errors.get(&key).cloned() {
             rejected_field = Some(key);
+            rejected_message = Some(match crate::field_focus::number_box_name(app, key) {
+                Some(name) => {
+                    // A refused number does not stay on screen, red, while the set holds
+                    // something else: the box shows the stored value, and the bar says why.
+                    let said = format!("{name}: {error}");
+                    app.drafts.forget(key);
+                    app.status.show_error(said.clone());
+                    said
+                }
+                None => error,
+            });
         } else if !rejected {
             // `field_focus::commit` records whatever message the bar shows as the field's error
             // when nothing changed. With no error reported, that is some earlier message.
@@ -123,6 +142,7 @@ pub(crate) fn commit(app: &mut App, kinds: &[Draft]) -> Outcome {
     Outcome {
         rejected,
         rejected_field,
+        rejected_message,
     }
 }
 

@@ -7,8 +7,8 @@
 //! does.
 use crate::drafts::ParticlesField;
 use qtable_engine::model::{
-    FieldType, MessageTemplate, OscAddress, OscArgument, ParticleForm, ParticleOutput,
-    ParticlesSettings, PointField, TemplateArgument,
+    FieldType, MessageTemplate, OscAddress, OscArgument, ParticleBounds, ParticleForm,
+    ParticleOutput, ParticlesSettings, PointField, RangeEnd, TemplateArgument, slide_range,
 };
 
 /// What an argument takes its value from.
@@ -203,6 +203,60 @@ pub(crate) fn apply(settings: &mut ParticlesSettings, change: &Change) -> Result
     Ok(())
 }
 
+/// "X Max moved to 11" when typing a bound slid the other end of its axis, as the status bar says
+/// it; None for any other field, or when nothing moved.
+pub(crate) fn slid_notice(
+    field: ParticlesField,
+    before: &ParticleBounds,
+    after: &ParticleBounds,
+) -> Option<String> {
+    let (name, was, now) = match field {
+        ParticlesField::XMin => ("X Max", before.x_max, after.x_max),
+        ParticlesField::XMax => ("X Min", before.x_min, after.x_min),
+        ParticlesField::YMin => ("Y Max", before.y_max, after.y_max),
+        ParticlesField::YMax => ("Y Min", before.y_min, after.y_min),
+        _ => return None,
+    };
+    (was != now).then(|| {
+        format!(
+            "{name} moved to {}",
+            qtable_engine::model::format_float(now, None)
+        )
+    })
+}
+
+/// The name a number box of the Particles editor goes by in a refusal ("X Min", "Seed", or the
+/// parameter's name), or None for a field that takes text (the units, an address, a String or Bool
+/// constant).
+pub(crate) fn number_box_name(
+    settings: &ParticlesSettings,
+    field: ParticlesField,
+) -> Option<String> {
+    Some(match field {
+        ParticlesField::Parameter(parameter) => parameter.spec(&settings.bounds).name.into_owned(),
+        ParticlesField::Seed => "Seed".into(),
+        ParticlesField::IdOffset => "Id offset".into(),
+        ParticlesField::XMin => "X Min".into(),
+        ParticlesField::XMax => "X Max".into(),
+        ParticlesField::YMin => "Y Min".into(),
+        ParticlesField::YMax => "Y Max".into(),
+        ParticlesField::Constant(output, index) => {
+            let template = match output {
+                ParticleOutput::Update => Some(&settings.update),
+                ParticleOutput::Start => settings.start.as_ref(),
+                ParticleOutput::End => settings.end.as_ref(),
+            }?;
+            match template.arguments.get(index)? {
+                TemplateArgument::Constant(OscArgument::Int(_) | OscArgument::Float(_)) => {
+                    "Constant".into()
+                }
+                _ => return None,
+            }
+        }
+        ParticlesField::Units | ParticlesField::Address(_) => return None,
+    })
+}
+
 /// A text field's landed draft: the Target's number and argument parsing, then the field.
 pub(crate) fn apply_text(
     settings: &mut ParticlesSettings,
@@ -213,21 +267,45 @@ pub(crate) fn apply_text(
     match field {
         ParticlesField::Parameter(_) => {}
         ParticlesField::Seed => {
+            // A fraction rounds, as it does in any whole-number box.
             settings.seed = text
                 .trim()
                 .parse::<u64>()
-                .map_err(|_| "The seed is a whole number from 0".to_owned())?;
+                .ok()
+                .or_else(|| {
+                    number()
+                        .ok()
+                        .map(f64::round)
+                        .filter(|n| *n >= 0.0)
+                        .map(|n| n as u64)
+                })
+                .ok_or_else(|| "The seed is a whole number from 0".to_owned())?;
         }
         ParticlesField::IdOffset => {
-            settings.id_offset = text
-                .trim()
-                .parse::<i32>()
+            settings.id_offset = super::super::target_face::whole_number(text)
                 .map_err(|_| "The id offset is a whole number".to_owned())?;
         }
-        ParticlesField::XMin => settings.bounds.x_min = number()?,
-        ParticlesField::XMax => settings.bounds.x_max = number()?,
-        ParticlesField::YMin => settings.bounds.y_min = number()?,
-        ParticlesField::YMax => settings.bounds.y_max = number()?,
+        // A typed bound lands, and the other one on its axis slides out of its way.
+        ParticlesField::XMin | ParticlesField::XMax => {
+            let end = if field == ParticlesField::XMin {
+                RangeEnd::Min
+            } else {
+                RangeEnd::Max
+            };
+            let bounds = &mut settings.bounds;
+            [bounds.x_min, bounds.x_max] =
+                slide_range([bounds.x_min, bounds.x_max], end, number()?);
+        }
+        ParticlesField::YMin | ParticlesField::YMax => {
+            let end = if field == ParticlesField::YMin {
+                RangeEnd::Min
+            } else {
+                RangeEnd::Max
+            };
+            let bounds = &mut settings.bounds;
+            [bounds.y_min, bounds.y_max] =
+                slide_range([bounds.y_min, bounds.y_max], end, number()?);
+        }
         ParticlesField::Units => settings.units = text.trim().to_owned(),
         ParticlesField::Address(output) => {
             let template =

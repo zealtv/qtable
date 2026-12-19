@@ -221,6 +221,16 @@ fn edit_settings(
     .is_some()
 }
 
+/// The name of the number box `key` is, for a refusal that gives up its text, or None for a field
+/// that takes text.
+pub(crate) fn number_box_name(app: &App, key: DraftKey) -> Option<String> {
+    let DraftKey::Particles(device, field) = key else {
+        return None;
+    };
+    let (_, particles) = particles_of(app, device)?;
+    change::number_box_name(&particles.settings, field)
+}
+
 /// Lands a text field's draft as one edit; a rejected draft stays for correction.
 pub(crate) fn submit(app: &mut App, key: DraftKey) {
     let DraftKey::Particles(device, field) = key else {
@@ -229,14 +239,27 @@ pub(crate) fn submit(app: &mut App, key: DraftKey) {
     let Some(text) = app.drafts.values.get(&key).cloned() else {
         return;
     };
+    if text.trim().is_empty() && number_box_name(app, key).is_some() {
+        // An empty number box puts the stored value back, with no error.
+        app.drafts.forget(key);
+        return;
+    }
     match field {
         ParticlesField::Parameter(parameter) => {
             submit_parameter(app, key, device, parameter, &text)
         }
         _ => {
-            edit_settings(app, device, Some(key), |settings| {
+            let before = particles_of(app, device).map(|(_, p)| p.settings.bounds);
+            let landed = edit_settings(app, device, Some(key), |settings| {
                 change::apply_text(settings, field, &text)
             });
+            // After the edit, which clears the status bar's transient text on landing.
+            let after = particles_of(app, device).map(|(_, p)| p.settings.bounds);
+            if let (true, Some(before), Some(after)) = (landed, before, after)
+                && let Some(notice) = change::slid_notice(field, &before, &after)
+            {
+                app.status.show(notice, crate::status::Severity::Notice);
+            }
         }
     }
 }

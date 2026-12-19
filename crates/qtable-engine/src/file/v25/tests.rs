@@ -127,7 +127,8 @@ fn holds_a_format_26_field(project: &Project) -> bool {
             .any(|track| track.width.is_some())
 }
 
-/// `text` read under a version-26 header: what the live reader makes of the same body.
+/// `text` read under a version-26 header: what format 26, which added the widths, makes of the
+/// same body.
 fn load_as_26(text: &str, version: u32) -> Result<Project, FileError> {
     let header = format!("version: {version},");
     assert!(text.contains(&header), "no {header}");

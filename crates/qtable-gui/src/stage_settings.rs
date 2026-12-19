@@ -168,7 +168,7 @@ pub(crate) fn view(app: &App, id: TrackId, view: View) -> Element<'_, Message> {
         ),
     ]
     .spacing(detail::CONTROL_GAP)
-    .width(Length::Fixed(detail::OUTPUT_COLUMN_WIDTH))
+    .width(Length::Fill)
     .into()
 }
 
@@ -382,10 +382,8 @@ mod tests {
         let refresh = rect(DraftKey::Output(id, OutputField::Refresh));
         assert_eq!(budget.y, refresh.y);
         assert_eq!(budget.width, refresh.width);
-        assert_eq!(
-            refresh.x - budget.x,
-            (detail::OUTPUT_COLUMN_WIDTH + detail::CONTROL_GAP) / 2.0
-        );
+        // Two equal columns that fill the panel (the registry lays it out 600 pt wide).
+        assert_eq!(refresh.x - budget.x, (600.0 + detail::CONTROL_GAP) / 2.0);
         // The Track Delay row on the strip is the one delay editor: neither the Track tab nor a
         // destination's stage settings carries one.
         let id = TrackId(1);

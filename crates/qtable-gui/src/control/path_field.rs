@@ -268,6 +268,7 @@ pub(crate) struct PathFrame<'a, M> {
     content: Element<'a, M>,
     looks: Looks,
     width: Length,
+    height: f32,
     on_focus: Option<M>,
     absolute: bool,
 }
@@ -277,6 +278,7 @@ impl<'a, M> PathFrame<'a, M> {
         content: impl Into<Element<'a, M>>,
         looks: Looks,
         width: Length,
+        height: f32,
         on_focus: Option<M>,
         absolute: bool,
     ) -> Self {
@@ -284,6 +286,7 @@ impl<'a, M> PathFrame<'a, M> {
             content: content.into(),
             looks,
             width,
+            height,
             on_focus,
             absolute,
         }
@@ -307,7 +310,7 @@ impl<M: Clone> Widget<M, iced::Theme, Renderer> for PathFrame<'_, M> {
     }
 
     fn size(&self) -> Size<Length> {
-        Size::new(self.width, Length::Shrink)
+        Size::new(self.width, Length::Fixed(self.height))
     }
 
     fn layout(
@@ -319,7 +322,7 @@ impl<M: Clone> Widget<M, iced::Theme, Renderer> for PathFrame<'_, M> {
         layout::padded(
             limits,
             self.width,
-            Length::Shrink,
+            Length::Fixed(self.height),
             Padding::new(BORDER),
             |limits| {
                 self.content

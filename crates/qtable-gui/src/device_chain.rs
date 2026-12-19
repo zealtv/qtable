@@ -329,6 +329,21 @@ fn select(app: &mut App, id: DeviceId) {
     app.control_focus.clear();
 }
 
+/// The pointer's left button came up, anywhere in the window (the window subscription's
+/// report, which follows the widgets' messages for the same events). It ends any drag still
+/// armed: a device's by its title strip, an entry's on a Target's face.
+///
+/// The chain and the face drop a moving drag themselves, on the release they see. They miss a
+/// release that arrives in the same batch of events as its press, which a trackpad's tap often
+/// does: iced hands the whole batch to the widget tree built before the press armed the drag, so
+/// that tree knows no drag yet. Without this the armed drag outlived the click, and the pointer's
+/// next moves, the button up, dragged the device or entry (tour of v4.4.0, 2026-12-19). A drag
+/// ended here moves nothing: a click selects, as the press already did.
+pub(crate) fn released(app: &mut App) {
+    app.device_chain.drag = None;
+    target_face::reorder::cancel(app);
+}
+
 pub(crate) fn drag_cursor(app: &mut App, cursor: Point) {
     if let Some(drag) = &mut app.device_chain.drag {
         drag.moved |= cursor.distance(drag.origin) >= 4.0;

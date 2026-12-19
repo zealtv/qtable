@@ -123,7 +123,7 @@ pub(crate) fn border(active: bool) -> iced::Border {
             crate::style::HIGHLIGHT
         },
         width: crate::style::detail::REGION_FRAME,
-        radius: crate::control::LIVE_DARK.corner_control.into(),
+        radius: crate::control::LIVE_DARK.corner_view.into(),
     }
 }
 

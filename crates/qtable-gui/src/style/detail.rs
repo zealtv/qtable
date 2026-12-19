@@ -3,7 +3,7 @@
 use super::{HIGHLIGHT, TEXT};
 use crate::control::widgets::{self as control_widgets, Looks};
 use crate::control::{self, LIVE_DARK, State};
-use iced::widget::{Button, Container, PickList, Row, button, container, row, text};
+use iced::widget::{Button, Container, Row, button, container, row, text};
 use iced::{Border, Color, Element, Font, Length, alignment};
 
 // Not used yet: the clip view takes the interactive chance control later.
@@ -218,8 +218,6 @@ pub const DEFAULT_BROWSER_WIDTH: f32 = 220.0;
 /// The inspector's least content width: the default Browser inside its `REGION_FRAME` on both
 /// sides. A narrower Browser scrolls the inspector sideways instead of squeezing its columns.
 pub const MAPPING_INSPECTOR_MIN_WIDTH: f32 = DEFAULT_BROWSER_WIDTH - 2.0 * REGION_FRAME;
-/// One Output Detail settings column, so fields stay a readable size in a wide Detail View.
-pub const OUTPUT_COLUMN_WIDTH: f32 = 220.0;
 /// The Info View beside the Detail View. A separate measure from the Output column, the
 /// Browser's default width and `control::NAME_MAX_WIDTH`, which are also 220 today.
 pub const INFO_VIEW_WIDTH: f32 = 220.0;
@@ -297,6 +295,13 @@ pub fn scrollbar() -> iced::widget::scrollable::Scrollbar {
     overlay_scrollbar().spacing(SCROLLBAR_SPACING)
 }
 
+/// The left property column's scrollbar: a floating bar that draws inside the right inset,
+/// `SCROLLBAR_WIDTH` wide with an equal margin each side of it, so it takes no room from the
+/// content (a panel that scrolls and one that doesn't share a right edge).
+pub fn column_scrollbar() -> iced::widget::scrollable::Scrollbar {
+    overlay_scrollbar().margin((f32::from(PANEL_INSET) - SCROLLBAR_WIDTH) / 2.0)
+}
+
 /// Thin floating bar for the Session grid. Leaving spacing unset preserves its
 /// overlay layout; even spacing(0) would reserve room in iced.
 pub fn overlay_scrollbar() -> iced::widget::scrollable::Scrollbar {
@@ -369,19 +374,27 @@ pub fn numeric<'a, M: Clone + 'a>(
     super::input(placeholder, value).align_x(alignment::Horizontal::Right)
 }
 
-/// Boxed ▼ picker and menu, with matching field typography and padding.
+/// Boxed picker and menu, `width` wide, with matching field typography and padding and the one
+/// chooser arrow (`control::arrow`).
 pub fn dropdown<'a, T, L, M>(
     options: L,
     selected: Option<T>,
+    width: impl Into<iced::Length>,
     on_select: impl Fn(T) -> M + 'a,
-) -> PickList<'a, T, L, T, M>
+) -> iced::Element<'a, M>
 where
     T: ToString + PartialEq + Clone + 'a,
     L: std::borrow::Borrow<[T]> + 'a,
     M: Clone + 'a,
 {
+    let width = width.into();
     let looks = Looks::of(&control::Dropdown, &LIVE_DARK, State::default());
-    control_widgets::picker(looks, options, selected, on_select)
+    let ink = looks.arrow_ink(true);
+    control::arrow::over(
+        control_widgets::picker(looks, options, selected, on_select).width(width),
+        width,
+        ink,
+    )
 }
 
 /// Vertical logical pixels per musical segment step, matching the former duration handle.
@@ -397,6 +410,8 @@ pub(crate) const NUMBER_DRAG_DEAD_ZONE: f32 = 3.0;
 pub(crate) const ACTIVITY_DOT_SIZE: f32 = 8.0;
 pub(crate) const SETTINGS_PANE_WIDTH: f32 = 460.0;
 pub(crate) const SETTINGS_PANE_HEIGHT: f32 = 320.0;
+/// The Remote column of the MIDI tab: its toggles, on a `CONTROL_HEIGHT` row at the right inset.
+pub(crate) const SETTINGS_REMOTE_WIDTH: f32 = 44.0;
 
 /// Live nested Session headers step once per visible ancestor (logical units).
 pub const GROUP_HEADER_STEP: f32 = 6.0;
@@ -434,6 +449,6 @@ mod tests {
             (DEVICE_ACTIVATOR_SIZE, DEVICE_DISCLOSURE_SIZE),
             (12.0, 20.0)
         );
-        assert_eq!((OUTPUT_COLUMN_WIDTH, INFO_VIEW_WIDTH), (220.0, 220.0));
+        assert_eq!(INFO_VIEW_WIDTH, 220.0);
     }
 }

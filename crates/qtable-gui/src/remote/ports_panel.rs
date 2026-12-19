@@ -1,34 +1,56 @@
 //! The Settings pane's MIDI tab (Live's Link, Tempo & MIDI): the input ports table, with
 //! per-machine Remote only and no MIDI Track or Sync columns, and the top-right MIDI In indicator.
 use super::{Action, State};
-use crate::control::{self, Button, Face, State as ControlState};
+use crate::control::{self, State as ControlState};
 use crate::info::Id;
 use crate::{App, Message};
 use iced::widget::tooltip::Position;
-use iced::widget::{column, container, row, scrollable, text};
+use iced::widget::{button, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Length};
 
-fn switch<'a>(app: &App, label: &str, lit: bool, action: Message) -> Element<'a, Message> {
-    let kind = Button {
-        face: Face::Text(label.to_owned()),
-        latched: true,
+/// A port's Remote switch: a boxed toggle that keeps its plate on the pane's ground. A saved
+/// port that is not connected shows a lit switch in the inactive grey (on, but not live), and
+/// still takes a press, so its setting can be changed offline.
+fn switch<'a>(
+    app: &App,
+    label: &'static str,
+    lit: bool,
+    connected: bool,
+    action: Message,
+) -> Element<'a, Message> {
+    let looks = switch_looks(&app.theme, label, lit, connected);
+    button(control::widgets::toggle_label(label, false))
+        .width(Length::Fill)
+        .height(crate::style::detail::CONTROL_HEIGHT)
+        .padding([2, 4])
+        .style(control::widgets::toggle_style(looks))
+        .on_press(action)
+        .into()
+}
+
+/// The look of a port's Remote switch: lit when Remote is on, grey when the port is not connected.
+pub(crate) fn switch_looks(
+    theme: &control::Theme,
+    label: &str,
+    lit: bool,
+    connected: bool,
+) -> control::widgets::Looks {
+    let kind = control::Toggle {
+        label: label.to_owned(),
     };
-    let looks = control::widgets::Looks::of(
+    control::widgets::Looks::of(
         &kind,
-        &app.theme,
+        theme,
         ControlState {
             lit: if lit {
                 control::Lit::On
             } else {
                 control::Lit::Off
             },
+            inactive: !connected,
             ..Default::default()
         },
-    );
-    crate::style::flat(label.to_owned())
-        .style(control::widgets::flat_style(looks))
-        .on_press(action)
-        .into()
+    )
 }
 
 /// The MIDI In indicator: a bare flashing square, as in Live's top right. The Info View names it.
@@ -78,7 +100,7 @@ fn rows(state: &State) -> Vec<(String, bool, bool)> {
 /// The MIDI tab: every input port with its Remote switch, saved for this computer.
 pub(crate) fn tab(app: &App) -> Element<'_, Message> {
     let controls = app.controls();
-    let remote_width = crate::style::detail::DEVICE_NUMBER_WIDTH;
+    let remote_width = crate::style::detail::SETTINGS_REMOTE_WIDTH;
     let entries = rows(&app.remote);
     let mut ports = column![row![
         controls
@@ -116,6 +138,7 @@ pub(crate) fn tab(app: &App) -> Element<'_, Message> {
                         app,
                         if enabled { "On" } else { "Off" },
                         enabled,
+                        available,
                         Message::Remote(Action::SetRemote(name, !enabled))
                     ),
                     "Enable this input for remote control; saved on this computer",
@@ -126,7 +149,12 @@ pub(crate) fn tab(app: &App) -> Element<'_, Message> {
             .align_y(Alignment::Center),
         );
     }
-    scrollable(ports).height(Length::Fill).into()
+    scrollable(ports)
+        .height(Length::Fill)
+        .direction(scrollable::Direction::Vertical(
+            crate::style::detail::column_scrollbar(),
+        ))
+        .into()
 }
 
 #[cfg(test)]

@@ -11,6 +11,7 @@ use crate::model::Project;
 
 mod v24;
 mod v25;
+mod v26;
 
 /// Format 17 moved Target definitions into the project's registry (`Project.definitions`), and
 /// format 18 added to those definitions descriptions, an event's trigger encoding (Bare, Nil or
@@ -23,15 +24,18 @@ mod v25;
 /// parts, ranges and names mixed (`[Range(0, 49), Name("all")]`), where 21 and 22 had one `Range`
 /// or one `Names`. Format 24 adds clip-owned message lanes and message hits, and shipped in release
 /// 4.1.0. Format 25 added the Clip Activator and expressions in messages, and shipped in release
-/// 4.2.0. Format 26 opens the release after it, and holds no shape of its own yet: later changes
-/// in the same release add to it. A release carries a public format forward (decided 2026-12-15),
-/// so this build reads formats 24 and 25 through the frozen readers in `file/v24.rs` and
-/// `file/v25.rs`, and its own format. It refuses every other by its header: formats 17 to 23 never
+/// 4.2.0. Format 26 added the track and lane-name widths saved with the set, and shipped in release
+/// 4.3.0. Format 27 adds no stored field: it lets an event's unranged Float or Int argument use the
+/// Toggle or Enum control, which every earlier format refuses (decided 2026-12-19, so that a build
+/// that reads format 26 says the set is newer rather than calling it invalid). A release carries a
+/// public format forward (decided 2026-12-15), so this build reads formats 24, 25 and 26 through
+/// the frozen readers in `file/v24.rs`, `file/v25.rs` and `file/v26.rs`, each with the controls its
+/// format allowed, and its own format. It refuses every other by its header: formats 17 to 23 never
 /// shipped, and the frozen readers for formats 1 to 15 went with format 16 (no migration, decided
 /// 2026-12-06: there were no production sets to carry). A reader for format 19, which format 20
 /// only adds one optional field to, was cut on 2026-12-08: no release wrote it, and only sets saved
 /// by that week's development builds hold it.
-pub const FORMAT_VERSION: u32 = 26;
+pub const FORMAT_VERSION: u32 = 27;
 
 #[derive(Debug)]
 pub enum FileError {
@@ -67,10 +71,12 @@ struct ProjectFile {
 /// Bump checklist, in order:
 /// 1. Before reshaping or adding to a stored type, copy its present shape (and the types above it
 ///    that aren't copied yet) into the frozen reader `file/vN.rs` that still reads the format
-///    (today `file/v24.rs` and `file/v25.rs`, which state the rule), and extend that reader's upgrade step to the new
-///    model. Only a format that shipped needs a reader; a development-only format may be refused
+///    (today `file/v24.rs`, `file/v25.rs` and `file/v26.rs`, which state the rule), and extend
+///    that reader's upgrade step to the new model. Only a format that shipped needs a reader; a development-only format may be refused
 ///    instead, as formats 17 and 18 are.
-/// 2. Bump `FORMAT_VERSION` for any new stored field or enum variant, defaulted or not.
+/// 2. Bump `FORMAT_VERSION` for any new stored field or enum variant, defaulted or not, and for a
+///    rule that lets a set hold what an older build refuses (format 27: the frozen readers then
+///    keep the older rule, as `v26::refuse_unranged_choices` does).
 /// 3. Rewrite or add the fixtures and goldens the new format needs.
 /// 4. Give each new stored type `#[serde(deny_unknown_fields)]` and list it in `STORED_TYPES`
 ///    in `tests/strict_stored_fields.rs`.
@@ -83,8 +89,15 @@ fn read(version: u32, source: &str, options: &ron::Options) -> Result<Project, F
             .from_str::<ProjectFile>(source)
             .map_err(FileError::Ron)?
             .project),
-        24 => v24::read(source, options),
-        25 => v25::read(source, options),
+        24..=26 => {
+            let project = match version {
+                24 => v24::read(source, options),
+                25 => v25::read(source, options),
+                _ => v26::read(source, options),
+            }?;
+            v26::refuse_unranged_choices(&project)?;
+            Ok(project)
+        }
         _ => Err(FileError::UnsupportedVersion(version)),
     }
 }
@@ -533,7 +546,7 @@ mod tests {
         );
         assert_eq!(
             error.to_string(),
-            "unsupported project format version 16; this build supports version 26"
+            "unsupported project format version 16; this build supports version 27"
         );
         // Formats 17 and 18 never shipped and have no reader either: each only adds to the shapes
         // before it, but a reader would have to say so in the version error, and no set in use

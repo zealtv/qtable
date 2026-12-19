@@ -3,9 +3,9 @@ use crate::drafts::{ControlFocus, Controls};
 use crate::inspector::event_editor::{State, content::Selection, lanes::Identity};
 use crate::inspector::event_strip;
 use crate::inspector::message_line::{self, Line};
-use iced::Size;
 use iced::advanced::{layout, widget::Tree};
 use iced::widget::{Space, column, container, text};
+use iced::{Point, Size};
 use qtable_engine::model::BeatTime;
 use std::collections::HashMap;
 
@@ -366,9 +366,13 @@ fn envelope_bar(
         &renderer,
         &layout::Limits::new(Size::ZERO, Size::new(width, 600.0)),
     );
-    // The footer's first row is the bar in its container.
-    let bar = &node.children()[0].children()[0];
-    let origin = bar.bounds().position();
+    // The footer's first row is the bar in its container, in the inset both bars take.
+    let inset = &node.children()[0];
+    let held = &inset.children()[0];
+    let bar = &held.children()[0];
+    let origin = inset.bounds().position()
+        + (held.bounds().position() - Point::ORIGIN)
+        + (bar.bounds().position() - Point::ORIGIN);
     bar.children()
         .iter()
         .map(|item| {
@@ -401,7 +405,8 @@ fn a_narrow_envelopes_bar_drops_whole_groups_in_order_and_never_scrolls() {
     };
     let gap = detail::CONTROL_GAP;
     let width = |i: usize| full[i].unwrap().width;
-    let natural = right(&full);
+    // The bar's right inset is room it needs too.
+    let natural = right(&full) + f32::from(detail::PANEL_INSET);
     let shown = |items: &[Option<iced::Rectangle>]| -> Vec<bool> {
         items.iter().map(Option::is_some).collect()
     };
@@ -473,7 +478,9 @@ fn the_envelopes_readout_follows_the_choosers_and_gives_way_whole() {
             .map(|r| r.x + r.width)
             .fold(0.0_f32, f32::max)
     };
-    let natural = |project| right(&envelope_bar(project, (key, &choice), None, 4000.0));
+    // With the bar's right inset, the room it needs.
+    let inset = f32::from(detail::PANEL_INSET);
+    let natural = |project| right(&envelope_bar(project, (key, &choice), None, 4000.0)) + inset;
     let (narrow, wide) = (natural(&linked), natural(&unlinked));
     assert!(wide > narrow + 100.0, "Unlinked adds the region fields");
     for width in [
@@ -496,7 +503,7 @@ fn the_envelopes_readout_follows_the_choosers_and_gives_way_whole() {
                     (readout.x - right(groups) - detail::CONTROL_GAP).abs() < 0.01,
                     "it follows the last group"
                 );
-                assert!(readout.x + readout.width <= width + 0.01);
+                assert!(readout.x + readout.width <= width - inset + 0.01);
             } else {
                 // It draws nothing: what is left of it is at most its text inset.
                 assert!(
@@ -506,4 +513,221 @@ fn the_envelopes_readout_follows_the_choosers_and_gives_way_whole() {
             }
         }
     }
+}
+
+/// The bounds of the node `path` names (child indices from `node`), in `node`'s frame: a layout
+/// node holds its bounds relative to its parent.
+fn at_path(node: &layout::Node, path: &[usize]) -> iced::Rectangle {
+    let mut offset = iced::Vector::new(0.0, 0.0);
+    let mut node = node;
+    for &child in path {
+        offset += node.bounds().position() - Point::ORIGIN;
+        node = &node.children()[child];
+    }
+    node.bounds() + offset
+}
+
+/// The footer's rows start at one x, the panel's inset: the message line's label, the Envelopes
+/// choosers, the selected point's Position and the hit row's first item (here Remove hit, the
+/// hit holding no arguments). Position takes the time role's width and Value and Curve the
+/// Float role's, 4 pt apart, however wide the Detail View (decided 2026-12-17).
+#[test]
+fn footer_rows_share_the_panel_inset_and_point_fields_keep_their_widths() {
+    let project =
+        qtable_engine::file::load(std::path::Path::new("tests/fixtures/lanes.ron")).unwrap();
+    let track = &project.tracks[0];
+    let clip = track.slots[0].clip.as_ref().unwrap();
+    let target = clip
+        .lanes
+        .iter()
+        .find_map(|l| l.envelope())
+        .unwrap()
+        .target
+        .clone();
+    let key = ClipKey {
+        track: track.id,
+        slot: 0,
+        id: clip.id,
+        epoch: 0,
+    };
+    let (drafts, errors) = (HashMap::new(), HashMap::new());
+    let focus = ControlFocus::default();
+    let fields = Fields {
+        track: track.id,
+        slot: 0,
+        drafts: &drafts,
+        errors: &errors,
+        controls: Controls::new(crate::control::LIVE_DARK, &focus),
+    };
+    let renderer = crate::grid::test_renderer();
+    let lay_out = |tab, line: Option<Line>, inspector, width| {
+        let choice = Choice {
+            tab,
+            device: Some(target.device),
+            argument: Some(target.clone()),
+            only_adjusted: false,
+        };
+        let mut footer = view(
+            &project,
+            key,
+            0,
+            (&choice, None, None, line.as_ref()),
+            &fields,
+            inspector,
+        );
+        let mut tree = Tree::new(&footer);
+        footer.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(width, 600.0)),
+        )
+    };
+    let inset = f32::from(detail::PANEL_INSET);
+    let float = 72.0;
+    let time = 100.0;
+    for width in [1100.0, 1400.0] {
+        // Events, with the hit selected: the message line, then the hit's row in its panel.
+        let line = message_line::of_source(
+            &project,
+            &message_line::Source {
+                track: key.track,
+                slot: key.slot,
+                lane: Identity::of_hit(&clip.events[0].definition),
+                items: vec![0],
+            },
+        );
+        let hit = event_strip::view(&project, clip, &fields, (Some(0), Some(0), None, None));
+        let events = lay_out(EditorTab::Events, line, hit, width);
+        let message = at_path(&events, &[0, 0, 0]);
+        // The footer's last row stacks the reserved height under the inspector: its panel, then
+        // the hit's row, then the row's first item.
+        let remove = at_path(&events, &[1, 1, 0, 0]);
+        assert_eq!(message.x, inset, "the message line at {width}");
+        assert_eq!(remove.x, inset, "Remove hit at {width}");
+
+        // Envelopes, with the first point selected: the chooser bar, then the point's fields.
+        let point = event_strip::view(
+            &project,
+            clip,
+            &fields,
+            (None, None, Some(target.clone()), Some(0)),
+        );
+        let envelopes = lay_out(EditorTab::Envelopes, None, point, width);
+        let chooser = at_path(&envelopes, &[0, 0, 0, 0]);
+        assert_eq!(chooser.x, inset, "the device chooser at {width}");
+        let field = |i| at_path(&envelopes, &[1, 1, 0, i]);
+        let (position, value, curve) = (field(0), field(1), field(2));
+        assert_eq!(position.x, inset, "Position at {width}");
+        assert_eq!(
+            [position.width, value.width, curve.width],
+            [time, float, float],
+            "the fields keep their roles' widths at {width}"
+        );
+        assert_eq!(value.x, position.x + time + detail::CONTROL_GAP);
+        assert_eq!(curve.x, value.x + float + detail::CONTROL_GAP);
+    }
+}
+
+/// An Enum Value takes the width of its longest level, so a long level name shows whole; a
+/// Float Value keeps 72 and a short Enum never goes narrower than that (decided 2026-12-19).
+#[test]
+fn an_enum_value_is_wide_enough_for_its_longest_level_and_a_float_value_stays_72() {
+    let mut project =
+        qtable_engine::file::load(std::path::Path::new("tests/fixtures/lanes.ron")).unwrap();
+    let track = project.tracks[0].clone();
+    let clip = track.slots[0].clip.as_ref().unwrap().clone();
+    let target = clip
+        .lanes
+        .iter()
+        .filter_map(|l| l.envelope())
+        .map(|e| e.target.clone())
+        .find(|t| t.parameter.0 == "mode")
+        .unwrap();
+    let key = ClipKey {
+        track: track.id,
+        slot: 0,
+        id: clip.id,
+        epoch: 0,
+    };
+    let (drafts, errors) = (HashMap::new(), HashMap::new());
+    let focus = ControlFocus::default();
+    let renderer = crate::grid::test_renderer();
+    let value_width = |project: &qtable_engine::model::Project,
+                       target: &qtable_engine::model::ArgumentRef| {
+        let fields = Fields {
+            track: track.id,
+            slot: 0,
+            drafts: &drafts,
+            errors: &errors,
+            controls: Controls::new(crate::control::LIVE_DARK, &focus),
+        };
+        let choice = Choice {
+            tab: EditorTab::Envelopes,
+            device: Some(target.device),
+            argument: Some(target.clone()),
+            only_adjusted: false,
+        };
+        let point = event_strip::view(
+            project,
+            &clip,
+            &fields,
+            (None, None, Some(target.clone()), Some(0)),
+        );
+        let mut footer = view(project, key, 0, (&choice, None, None, None), &fields, point);
+        let mut tree = Tree::new(&footer);
+        let node = footer.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(1400.0, 600.0)),
+        );
+        at_path(&node, &[1, 1, 0, 1]).width
+    };
+    let face = |label: &str| {
+        crate::control::path_field::measure(label, iced::Pixels(detail::TEXT_SIZE as f32))
+            + 4.0
+            + crate::control::arrow::TEXT_CLEARANCE
+    };
+    let relabel = |project: &mut qtable_engine::model::Project, label: &str| {
+        let definition = project
+            .definitions
+            .get_mut(qtable_engine::model::DefinitionId(1))
+            .unwrap();
+        let options = definition
+            .parameters
+            .iter_mut()
+            .find(|p| p.key.0 == "mode")
+            .map(|p| &mut p.fields[0].options)
+            .unwrap();
+        options[1].label = label.to_owned();
+    };
+
+    // The fixture's levels (Off, Strobe, Chase, Wash) fit the Float role's width.
+    assert_eq!(value_width(&project, &target), 72.0);
+
+    let long = "Strobe sweep, long tail";
+    relabel(&mut project, long);
+    let wide = value_width(&project, &target);
+    assert!(wide > 72.0, "a long level widens the Value: {wide}");
+    assert!(
+        wide >= face(long),
+        "the face shows {long:?} whole: {wide} against {}",
+        face(long)
+    );
+
+    // The column's limit caps it.
+    relabel(&mut project, &"w".repeat(80));
+    assert_eq!(
+        value_width(&project, &target),
+        crate::control::NAME_MAX_WIDTH
+    );
+
+    // A Float Value (the Level envelope) keeps 72.
+    let level = clip
+        .lanes
+        .iter()
+        .filter_map(|l| l.envelope())
+        .map(|e| e.target.clone())
+        .find(|t| t.parameter.0 == "level")
+        .unwrap();
+    assert_eq!(value_width(&project, &level), 72.0);
 }

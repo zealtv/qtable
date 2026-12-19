@@ -9,7 +9,7 @@ use crate::control::{Number, Readout, SizeRole, State, Text, TimeField, Toggle};
 use crate::control_focus::{ControlOwner, View};
 use crate::detail_layout::{self, Header, Layout, Section};
 use crate::drafts::{Control, ControlId, Controls, DraftKey, SceneField};
-use crate::info::Id;
+use crate::info::{Help, Id};
 use crate::inspector_panel::Tab;
 use iced::widget::{column, row};
 use qtable_engine::engine::SceneFollowProgress;
@@ -177,28 +177,37 @@ pub fn scene_view(
         .into(),
     }
     .view(Message::Info);
+    // The name sits on the title's colour, as the Clip title's does: plain text that edits on
+    // rename, with the validation border only while its draft is rejected.
+    let title_colour = crate::control::LIVE_DARK.selection_background;
+    let name_invalid = errors.contains_key(&name_key);
     Layout {
         header: Header {
-            colour: crate::control::LIVE_DARK.selection_background,
-            content: controls.text(
-                Control::new(
-                    ControlId::field(View::Scene, name_key),
-                    Id::SceneName,
-                    Text {
-                        placeholder: "Scene name".into(),
-                    },
-                )
-                .invalid(errors.contains_key(&name_key)),
-                &name,
-                move |text| Message::SceneDraft(name_key, text),
-                Message::SceneName(id, name.clone()),
+            colour: title_colour,
+            content: controls.wrap(
+                ControlId::field(View::Scene, name_key),
+                name_invalid,
+                crate::style::input("Scene name", &name)
+                    .id(name_key.input_id())
+                    .on_input(move |text| Message::SceneDraft(name_key, text))
+                    .on_submit(Message::SceneName(id, name.clone()))
+                    .on_enter(Message::FieldEntered)
+                    .size(crate::style::detail::HEADER_SIZE)
+                    .font(iced::Font {
+                        weight: iced::font::Weight::Semibold,
+                        ..Default::default()
+                    })
+                    .style(move |_, status| {
+                        super::clip_panels::title_name_style(title_colour, name_invalid, status)
+                    })
+                    .info(Id::SceneName, Message::Info),
             ),
         },
         leading: None,
         sections: vec![Section {
             id: detail_layout::LAUNCH,
             title: "Launch",
-            icon: None,
+            icon: Some(super::clip_panels::section_icon(true)),
             expanded: state.expanded(Tab::Scene, detail_layout::LAUNCH),
             on_toggle: Message::ToggleSection(Tab::Scene, detail_layout::LAUNCH),
             help: Id::SceneLaunchSection,

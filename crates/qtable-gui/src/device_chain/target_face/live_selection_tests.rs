@@ -57,6 +57,14 @@ impl Interaction {
                 point,
             );
         }
+        self.batch(app, id, &[(event, point)])
+    }
+
+    /// Several input events delivered to one widget tree, as iced delivers every event that
+    /// arrived since its last update: the widgets see them all before any of their messages is
+    /// applied and the view is rebuilt. A trackpad's tap often brings its press and release
+    /// together this way. `captured` is left as the last event's.
+    fn batch(&mut self, app: &mut App, id: DeviceId, events: &[(Event, Point)]) -> Vec<Message> {
         self.clock.advance(Duration::from_millis(10));
         let mut widget = super::super::super::frame::device(
             app,
@@ -97,41 +105,44 @@ impl Interaction {
             );
         }
         let mut messages = vec![];
-        let mut shell = Shell::new(&mut messages);
-        // Dropdown choices live in iced's overlay, whose state must also survive selection.
-        let viewport = Rectangle::with_size(SIZE);
-        let mut overlay = widget.as_widget_mut().overlay(
-            &mut self.tree,
-            Layout::new(&node),
-            &self.renderer,
-            &viewport,
-            iced::Vector::ZERO,
-        );
-        if let Some(overlay) = overlay.as_mut() {
-            let node = overlay.as_overlay_mut().layout(&self.renderer, SIZE);
-            overlay.as_overlay_mut().update(
-                &event,
-                Layout::new(&node),
-                mouse::Cursor::Available(point),
-                &self.renderer,
-                &mut iced::advanced::clipboard::Null,
-                &mut shell,
-            );
-        }
-        drop(overlay);
-        if !shell.is_event_captured() {
-            widget.as_widget_mut().update(
+        for (event, point) in events {
+            let point = *point;
+            let mut shell = Shell::new(&mut messages);
+            // Dropdown choices live in iced's overlay, whose state must also survive selection.
+            let viewport = Rectangle::with_size(SIZE);
+            let mut overlay = widget.as_widget_mut().overlay(
                 &mut self.tree,
-                &event,
                 Layout::new(&node),
-                mouse::Cursor::Available(point),
                 &self.renderer,
-                &mut iced::advanced::clipboard::Null,
-                &mut shell,
-                &Rectangle::with_size(SIZE),
+                &viewport,
+                iced::Vector::ZERO,
             );
+            if let Some(overlay) = overlay.as_mut() {
+                let node = overlay.as_overlay_mut().layout(&self.renderer, SIZE);
+                overlay.as_overlay_mut().update(
+                    event,
+                    Layout::new(&node),
+                    mouse::Cursor::Available(point),
+                    &self.renderer,
+                    &mut iced::advanced::clipboard::Null,
+                    &mut shell,
+                );
+            }
+            drop(overlay);
+            if !shell.is_event_captured() {
+                widget.as_widget_mut().update(
+                    &mut self.tree,
+                    event,
+                    Layout::new(&node),
+                    mouse::Cursor::Available(point),
+                    &self.renderer,
+                    &mut iced::advanced::clipboard::Null,
+                    &mut shell,
+                    &Rectangle::with_size(SIZE),
+                );
+            }
+            self.captured = shell.is_event_captured();
         }
-        self.captured = shell.is_event_captured();
         drop(widget);
         let tasks: Vec<_> = messages
             .iter()

@@ -88,13 +88,13 @@ fn toggle_reads_the_documented_tokens_for_each_state() {
     );
     let hovered = toggle().look(&t, state(Lit::On, true), Interaction::Hovered);
     assert_eq!(hovered.frame, t.control_foreground);
-    // Disabled stays subdued even when its saved value is on.
+    // Disabled keeps its box and shows a lit fill as the inactive grey, its ink unchanged.
     let disabled = toggle().look(&t, state(Lit::On, false), Interaction::Hovered);
     assert_eq!(
         (disabled.fill, disabled.ink, disabled.frame),
         (
-            t.control_background,
-            t.text_disabled,
+            t.control_on_inactive,
+            t.control_on_foreground,
             t.control_contrast_frame
         )
     );
@@ -166,9 +166,15 @@ fn flat_toggle_preserves_region_switch_colours_across_pointer_states() {
             );
             assert_eq!(drawn.border, iced::Border::default().rounded(1));
         }
+        // Disabled keeps the box: a lit switch turns the inactive grey and keeps its ink.
         let drawn = style(&iced::Theme::Dark, Status::Disabled);
-        assert_eq!(drawn.background, Some(theme.control_background.into()));
-        assert_eq!(drawn.text_color, theme.text_disabled);
+        let (fill, ink) = if lit == Lit::On {
+            (theme.control_on_inactive, theme.control_on_foreground)
+        } else {
+            (theme.control_background, theme.text_disabled)
+        };
+        assert_eq!(drawn.background, Some(fill.into()));
+        assert_eq!(drawn.text_color, ink);
     }
 }
 
@@ -229,7 +235,15 @@ fn bang_reads_shared_foregrounds_and_stays_dim_on_an_inactive_target() {
             let inactive = Bang { active: false }.look(&theme, enabled, interaction);
             let disabled = bang.look(&theme, state(lit, false), interaction);
             assert_eq!(inactive.ink, theme.text_disabled);
-            assert_eq!(disabled.ink, theme.text_disabled);
+            // Disabled dims the ink; a lit fill goes grey and keeps its ink to show on it.
+            assert_eq!(
+                disabled.ink,
+                if lit == Lit::Off {
+                    theme.text_disabled
+                } else {
+                    theme.control_on_foreground
+                }
+            );
         }
     }
     // Inactive Targets retain press-time commands; the engine gates their sends.
@@ -345,7 +359,7 @@ fn value_formats_show_two_decimals_and_keep_untouched_text_a_no_op() {
 fn size_roles_hold_the_ui_language_widths() {
     use iced::Length;
     assert_eq!(SizeRole::Float.width(), Length::Fixed(72.0));
-    assert_eq!(SizeRole::Port.width(), Length::Fixed(60.0));
+    assert_eq!(SizeRole::Time.width(), Length::Fixed(100.0));
     assert_eq!(SizeRole::Tag.width(), Length::Fixed(44.0));
     assert!(SizeRole::Strip.is_compact() && !SizeRole::Fill.is_compact());
 }
@@ -598,15 +612,12 @@ fn a_fixed_text_button_keeps_one_line_and_pads_4_px() {
     );
 }
 
-#[test]
-fn a_fixed_text_buttons_label_sits_in_the_middle_of_its_box() {
+/// The pixels clear on the left and on the right of the label of a text button of `role`
+/// laid out in a `width` by `height` box.
+fn label_margins(role: SizeRole, width: usize, height: usize) -> (i32, i32) {
     use iced::advanced::renderer::Headless;
     use iced::advanced::{Layout, layout, widget::Tree};
-    let (width, height) = (40usize, 20usize);
-    let mut element = text_button(SizeRole::Fixed {
-        width: width as f32,
-        height: height as f32,
-    });
+    let mut element = text_button(role);
     let mut renderer = crate::grid::test_renderer();
     let mut tree = Tree::new(&element);
     let size = Size::new(width as f32, height as f32);
@@ -642,6 +653,16 @@ fn a_fixed_text_buttons_label_sits_in_the_middle_of_its_box() {
     assert!(!inked.is_empty(), "no glyph drawn");
     let left = inked[0] as i32;
     let right = (width - 1 - inked[inked.len() - 1]) as i32;
+    (left, right)
+}
+
+#[test]
+fn a_fixed_text_buttons_label_sits_in_the_middle_of_its_box() {
+    let role = SizeRole::Fixed {
+        width: 40.0,
+        height: 20.0,
+    };
+    let (left, right) = label_margins(role, 40, 20);
     assert!(
         (left - right).abs() <= 2,
         "{left} px clear on the left, {right} on the right"
@@ -649,9 +670,31 @@ fn a_fixed_text_buttons_label_sits_in_the_middle_of_its_box() {
 }
 
 #[test]
-fn a_text_button_in_another_role_still_wraps_when_squeezed() {
-    // Only a compact role keeps one line: a Content button squeezed to 30 px wraps its label
-    // onto a second line, as it did before compact roles had their own look.
+fn a_button_that_fills_its_row_sets_its_label_in_the_middle() {
+    // Fill and the fixed wide roles (the entry editor's + Event, + Param, + Option, Delete).
+    for role in [
+        SizeRole::Fill,
+        SizeRole::Fixed {
+            width: 120.0,
+            height: 20.0,
+        },
+        SizeRole::DeviceChoice,
+    ] {
+        let width = match role.width() {
+            iced::Length::Fixed(width) => width as usize,
+            _ => 160,
+        };
+        let (left, right) = label_margins(role, width, 20);
+        assert!(
+            (left - right).abs() <= 2,
+            "{role:?}: {left} px clear on the left, {right} on the right"
+        );
+    }
+}
+
+#[test]
+fn a_text_button_keeps_its_row_height_when_squeezed() {
+    // Narrowing a boxed control never grows its row; text keeps one line inside the face.
     let mut element = text_button(SizeRole::Content);
     let squeezed = crate::control_focus::test_registry::rectangles_in::<_, TestKey>(
         &mut element,
@@ -660,12 +703,8 @@ fn a_text_button_in_another_role_still_wraps_when_squeezed() {
     .1;
     let mut element = text_button(SizeRole::Content);
     let roomy = crate::control_focus::test_registry::rectangles::<_, TestKey>(&mut element)[0].1;
-    assert!(
-        squeezed.height > roomy.height + 8.0,
-        "squeezed {} tall, roomy {}",
-        squeezed.height,
-        roomy.height
-    );
+    assert_eq!(squeezed.height, crate::style::detail::CONTROL_HEIGHT);
+    assert_eq!(squeezed.height, roomy.height);
 }
 
 #[test]
@@ -699,11 +738,11 @@ fn an_inactive_toggle_greys_its_lit_fill_and_keeps_its_place() {
     );
     let off = toggle().look(&t, inactive(Lit::Off, true), Interaction::Idle);
     assert_eq!((off.fill, off.ink), (t.control_background, t.text_disabled));
-    // Disabled wins over inactive.
+    // Disabled and inactive look alike: both draw a lit fill grey.
     let disabled = toggle().look(&t, inactive(Lit::On, false), Interaction::Idle);
     assert_eq!(
         (disabled.fill, disabled.ink),
-        (t.control_background, t.text_disabled)
+        (t.control_on_inactive, t.control_on_foreground)
     );
     // Hover and frame do not move.
     assert_eq!(
@@ -1176,4 +1215,327 @@ fn a_control_declares_what_it_drives_to_widget_operations() {
     let plain = Control::new(id, TestHelp::TrackSolo, Solo);
     let mut element = controls.canvas(plain, Some(TestMessage::Tick));
     assert!(crate::control_focus::test_registry::declared(&mut element, size).is_empty());
+}
+
+#[test]
+fn boxed_controls_share_the_row_height_in_every_state_and_typography() {
+    use crate::control_focus::ControlId;
+    use crate::style::detail::CONTROL_HEIGHT;
+    let focus = crate::control_focus::ControlFocus::<TestKey>::default();
+    let controls = Controls::new(LIVE_DARK, &focus);
+    let id = ControlId::action(View::Track, "height", ControlOwner::Song);
+    let mut failures = Vec::new();
+    for enabled in [true, false] {
+        for role in [
+            SizeRole::Content,
+            SizeRole::Strip,
+            SizeRole::Fixed {
+                width: 72.0,
+                height: 16.0,
+            },
+        ] {
+            let number = || {
+                Control::new(id, TestHelp::OutputHost, Number::new("0"))
+                    .role(role)
+                    .enabled(enabled)
+            };
+            let message = TestMessage::Focused(id);
+            let elements = vec![
+                (
+                    "number",
+                    controls.number(number(), "1", |_| message.clone(), message.clone(), None),
+                ),
+                (
+                    "numeric readout",
+                    controls.number_readout(number(), "1", crate::style::VALUE_FONT, 10),
+                ),
+                (
+                    "time",
+                    controls.time_field(
+                        Control::new(
+                            id,
+                            TestHelp::OutputHost,
+                            TimeField::duration(Default::default()),
+                        )
+                        .role(role)
+                        .enabled(enabled),
+                        "1.0.0",
+                        |_| message.clone(),
+                        message.clone(),
+                    ),
+                ),
+                (
+                    "text",
+                    controls.text(
+                        Control::new(
+                            id,
+                            TestHelp::OutputHost,
+                            Text {
+                                placeholder: "".into(),
+                            },
+                        )
+                        .role(role)
+                        .enabled(enabled),
+                        "Name",
+                        |_| message.clone(),
+                        message.clone(),
+                    ),
+                ),
+                (
+                    "path",
+                    controls.path(
+                        Control::new(
+                            id,
+                            TestHelp::OutputHost,
+                            PathField {
+                                placeholder: "/path",
+                                prefix: Default::default(),
+                                absolute: None,
+                                subject: None,
+                            },
+                        )
+                        .role(role)
+                        .enabled(enabled),
+                        "/path",
+                        |_| message.clone(),
+                        message.clone(),
+                        message.clone(),
+                        None,
+                    ),
+                ),
+                (
+                    "chooser",
+                    controls.dropdown(
+                        Control::new(id, TestHelp::OutputHost, Dropdown)
+                            .role(role)
+                            .enabled(enabled),
+                        vec!["1x"],
+                        Some("1x"),
+                        |_| message.clone(),
+                    ),
+                ),
+                (
+                    "toggle",
+                    controls.toggle(
+                        Control::new(id, TestHelp::OutputHost, toggle())
+                            .role(role)
+                            .enabled(enabled),
+                        message.clone(),
+                    ),
+                ),
+                (
+                    "button",
+                    controls.button(
+                        Control::new(
+                            id,
+                            TestHelp::OutputHost,
+                            Button {
+                                face: Face::Text("Apply".into()),
+                                latched: false,
+                            },
+                        )
+                        .role(role)
+                        .enabled(enabled),
+                        message.clone(),
+                    ),
+                ),
+                (
+                    "linked",
+                    controls.button(
+                        Control::new(
+                            id,
+                            TestHelp::OutputHost,
+                            Button {
+                                face: Face::Link(true),
+                                latched: false,
+                            },
+                        )
+                        .role(role)
+                        .enabled(enabled),
+                        message.clone(),
+                    ),
+                ),
+                (
+                    "readout",
+                    controls.readout_box::<TestMessage>(
+                        Control::new(id, TestHelp::OutputHost, Readout::right())
+                            .role(role)
+                            .enabled(enabled),
+                        "1",
+                    ),
+                ),
+            ];
+            for (kind, mut element) in elements {
+                let renderer = crate::grid::test_renderer();
+                let mut tree = iced::advanced::widget::Tree::new(element.as_widget());
+                let node = element.as_widget_mut().layout(
+                    &mut tree,
+                    &renderer,
+                    &iced::advanced::layout::Limits::new(Size::ZERO, Size::new(600.0, 900.0)),
+                );
+                let expected = role.height().unwrap_or(CONTROL_HEIGHT);
+                if node.size().height != expected {
+                    failures.push(format!(
+                        "{kind}, {role:?}, enabled {enabled}: {} != {expected}",
+                        node.size().height
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Every kind the control layer draws from a `look`, in a representative form of each.
+fn every_kind() -> Vec<(&'static str, Box<dyn ControlKind>)> {
+    use super::canvas_kinds::{Fold, FollowToggle, Launch, Solo, Stop, StripIcon, ViewToggle};
+    vec![
+        ("Toggle", Box::new(toggle())),
+        ("Activator", Box::new(Activator)),
+        (
+            "ViewTab",
+            Box::new(ViewTab {
+                label: "Clip".into(),
+            }),
+        ),
+        (
+            "Button (text)",
+            Box::new(Button {
+                face: Face::Text("Set".into()),
+                latched: false,
+            }),
+        ),
+        (
+            "Button (latched)",
+            Box::new(Button {
+                face: Face::Text("Loop".into()),
+                latched: true,
+            }),
+        ),
+        (
+            "Button (unlinked)",
+            Box::new(Button {
+                face: Face::Link(false),
+                latched: true,
+            }),
+        ),
+        ("Number (device)", Box::new(Number::new("0"))),
+        ("Number (chrome)", Box::new(Number::new("0").chrome())),
+        (
+            "Text",
+            Box::new(Text {
+                placeholder: "".into(),
+            }),
+        ),
+        ("Readout", Box::new(Readout::right())),
+        ("Unit", Box::new(Unit { label: "ms" })),
+        ("Dropdown", Box::new(Dropdown)),
+        (
+            "MultiFace",
+            Box::new(super::multi_select::MultiFace {
+                led: super::multi_select::FaceLed::Unlit,
+                pips: vec![],
+                text: String::new(),
+                text_colour: None,
+            }),
+        ),
+        (
+            "Slider",
+            Box::new(Slider {
+                fraction: 0.5,
+                label: "Level".into(),
+            }),
+        ),
+        (
+            "Dial",
+            Box::new(Dial {
+                fraction: 0.5,
+                label: "Mix".into(),
+                value: "50".into(),
+            }),
+        ),
+        ("Bang", Box::new(Bang { active: true })),
+        ("Solo", Box::new(Solo)),
+        ("Stop", Box::new(Stop)),
+        ("Launch", Box::new(Launch { follow: false })),
+        ("FollowToggle", Box::new(FollowToggle)),
+        ("StripIcon", Box::new(StripIcon)),
+        ("ViewToggle", Box::new(ViewToggle { open: false })),
+        ("Fold", Box::new(Fold { folded: false })),
+    ]
+}
+
+#[test]
+fn a_disabled_control_differs_from_its_enabled_twin_only_in_ink_and_a_lit_fill() {
+    let t = LIVE_DARK;
+    for (name, kind) in every_kind() {
+        for lit in [Lit::Off, Lit::On, Lit::Partial] {
+            let enabled = kind.look(&t, state(lit, true), Interaction::Idle);
+            let disabled = kind.look(&t, state(lit, false), Interaction::Idle);
+            let what = format!("{name}, {lit:?}");
+            // A borderless button's frame is its fill, so it follows a lit fill.
+            if lit != Lit::Off && enabled.frame == enabled.fill {
+                assert!(
+                    disabled.frame == enabled.frame || disabled.frame == t.control_on_inactive,
+                    "{what}: frame"
+                );
+            } else {
+                assert_eq!(disabled.frame, enabled.frame, "{what}: frame");
+            }
+            if lit == Lit::Off {
+                assert_eq!(disabled.fill, enabled.fill, "{what}: fill");
+            } else {
+                // A lit fill turns the inactive grey, and the text stays readable on it.
+                assert!(
+                    disabled.fill == enabled.fill || disabled.fill == t.control_on_inactive,
+                    "{what}: a lit fill is kept or goes grey"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_disabled_control_takes_no_hover_or_press() {
+    let t = LIVE_DARK;
+    for (name, kind) in every_kind() {
+        for lit in [Lit::Off, Lit::On, Lit::Partial] {
+            let idle = kind.look(&t, state(lit, false), Interaction::Idle);
+            for interaction in [Interaction::Hovered, Interaction::Pressed] {
+                assert_eq!(
+                    kind.look(&t, state(lit, false), interaction),
+                    idle,
+                    "{name}, {lit:?}, {interaction:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_disabled_lit_toggle_or_button_goes_grey_and_keeps_its_ink_readable() {
+    let t = LIVE_DARK;
+    for (name, kind) in every_kind() {
+        if !matches!(
+            name,
+            "Toggle" | "Activator" | "Button (text)" | "Button (latched)" | "Button (unlinked)"
+        ) {
+            continue;
+        }
+        let disabled = kind.look(&t, state(Lit::On, false), Interaction::Idle);
+        assert_eq!(disabled.fill, t.control_on_inactive, "{name}");
+        assert_ne!(disabled.ink, disabled.fill, "{name}: ink shows on the grey");
+    }
+}
+
+#[test]
+fn a_button_in_a_strip_shorter_than_a_control_takes_the_compact_label() {
+    use crate::style::detail::{CONTROL_HEIGHT, DEVICE_STRIP_CONTROL_HEIGHT};
+    let fixed = |height| SizeRole::Fixed {
+        width: 36.0,
+        height,
+    };
+    assert!(widgets::compact_label(fixed(DEVICE_STRIP_CONTROL_HEIGHT)));
+    assert!(!widgets::compact_label(fixed(CONTROL_HEIGHT)));
+    assert!(!widgets::compact_label(SizeRole::Fill));
 }

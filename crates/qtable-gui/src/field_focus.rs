@@ -43,6 +43,18 @@ pub(crate) fn changed_field(message: &Message) -> Option<DraftKey> {
     }
 }
 
+/// The name of the number box `key` is, if it is one whose refused text is given up for the
+/// stored value (the Target editor's Min, Max, Default and Threshold; the Particles settings).
+pub(crate) fn number_box_name(app: &App, key: DraftKey) -> Option<String> {
+    match key {
+        DraftKey::Target(..) => {
+            crate::device_chain::target_face::number_box_name(app, key).map(str::to_owned)
+        }
+        DraftKey::Particles(..) => crate::device_chain::particles_face::number_box_name(app, key),
+        _ => None,
+    }
+}
+
 pub(crate) fn value(app: &App, key: DraftKey) -> Option<String> {
     if key == DraftKey::Tempo {
         Some(app.tempo_input.clone())

@@ -663,7 +663,23 @@ fn scene_hold_clamps_both_ends_and_cancellation_or_viewport_exit_drops_nothing()
             let _ =
                 crate::update::update(&mut h.app, Message::Grid(Action::ToggleGroup(TrackId(3))));
         } else if cancel == 5 {
-            h.size.height -= 120.;
+            // The viewport exit: the window shrinks until the held point lies below the scene
+            // rows. A fixed shrink can't say that, because the short-window ladder hides strip
+            // rows on the way and hiding one can grow the scene rows (at 768 pt every row fits;
+            // 120 pt less hides some and gives the scenes more room). So shrink in steps and
+            // check where the point ends up.
+            let held = rows.y + rows.height - 8.;
+            loop {
+                let (now, _, _) = h.bounds();
+                if now.y + now.height <= held {
+                    break;
+                }
+                h.size.height -= 20.;
+                assert!(
+                    h.size.height > 200.,
+                    "the scene rows never left the held point"
+                );
+            }
         } else {
             h.send(Event::Keyboard(iced::keyboard::Event::KeyPressed {
                 key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),

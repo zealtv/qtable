@@ -34,7 +34,9 @@ impl Row {
     /// Content heights are qtable choices tuned against screenshots of Live 12.
     pub(crate) const fn content_height(self) -> f32 {
         match self {
-            Self::Output => 56.0,
+            // A label over one control, as Path: no state fills a second line (checked
+            // 2026-12-19), so the 16 pt the row once held empty go to the slots.
+            Self::Output => 40.0,
             Self::Path => 40.0,
             Self::Mixer => 104.0,
             Self::TrackDelay => 40.0,
@@ -162,9 +164,9 @@ mod tests {
             all.iter().map(|r| r.height()).sum::<f32>()
         );
         assert_eq!(rows_height(&[]), 0.0);
-        assert_eq!(Row::Output.height(), 58.0);
+        assert_eq!(Row::Output.height(), 42.0);
         assert_eq!(Row::TrackDelay.height(), 42.0);
-        assert_eq!(rows_height(&all), 272.0);
+        assert_eq!(rows_height(&all), 256.0);
     }
 
     const ALL: [Row; 5] = [

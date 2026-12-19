@@ -417,14 +417,45 @@ pub(crate) fn toggle_other_envelopes(app: &mut App) {
     }
 }
 
-/// Opens one of the two choosers at the cursor.
-pub(crate) fn open_chooser(app: &mut App, track: TrackId, slot: usize, which: chooser::Which) {
-    app.open_overlay(crate::overlay::Overlay::Chooser(chooser::OpenChooser {
-        at: app.cursor,
-        track,
-        slot,
-        which,
-    }));
+/// Opens one of the two choosers: the list waits for its face's bounds, and the task returned
+/// asks for them (`anchor_chooser` takes the answer).
+pub(crate) fn open_chooser(
+    app: &mut App,
+    track: TrackId,
+    slot: usize,
+    which: chooser::Which,
+) -> iced::Task<crate::messages::Message> {
+    app.open_overlay(crate::overlay::Overlay::Chooser(
+        chooser::OpenChooser::at_click(track, slot, which, app.cursor),
+    ));
+    let id = crate::drafts::ControlId::action(
+        crate::control_focus::View::Clip,
+        which.face_name(),
+        crate::control_focus::ControlOwner::ClipSlot(track, slot),
+    );
+    crate::control_focus::bounds(id)
+        .map(move |bounds| crate::messages::Message::ChooserAnchored(track, slot, which, bounds))
+}
+
+/// Places the open list below its face, or above when the room below runs short. A face that
+/// cannot be found (it scrolled away, or the view changed) closes the list.
+pub(crate) fn anchor_chooser(
+    app: &mut App,
+    track: TrackId,
+    slot: usize,
+    which: chooser::Which,
+    bounds: Option<iced::Rectangle>,
+) {
+    let Some(crate::overlay::Overlay::Chooser(open)) = app.overlay else {
+        return;
+    };
+    if !open.pending || (open.track, open.slot, open.which) != (track, slot, which) {
+        return;
+    }
+    match bounds {
+        Some(bounds) => app.overlay = Some(crate::overlay::Overlay::Chooser(open.anchored(bounds))),
+        None => app.close_overlay(),
+    }
 }
 
 /// The row for the chosen argument: the clip's lane when it has one, else an empty row of the
@@ -490,20 +521,23 @@ pub(crate) fn capture(app: &mut App, scenario: &str) {
         parameter: ParameterKey(parameter.into()),
         field: FieldKey(field.into()),
     };
-    // At the bottom-left chooser faces in the 1100 pt capture window. The overlay clamps
-    // the list above the lower window edge, as it does for a pointer-opened chooser.
-    let at = iced::Point::new(264.0, 790.0);
     match scenario {
         "level" => choose_control(app, track, slot, argument("level", "value")),
         "no-lane" => choose_control(app, track, slot, argument("position", "x")),
         _ => {
-            choose_control(app, track, slot, argument("opacity", "value"));
+            // `mode` is the Enum lane, its Value a dropdown; the rest read as Opacity.
+            let chosen = if scenario == "mode" {
+                argument("mode", "value")
+            } else {
+                argument("opacity", "value")
+            };
+            choose_control(app, track, slot, chosen.clone());
             // The point at 1.2 beats' 0.9, ringed as a gesture would leave it.
             if let Some(key) = key_for(app, track, slot) {
                 let lane = super::event_editor::PointTarget {
                     key,
                     revision: app.project_revision(),
-                    target: argument("opacity", "value"),
+                    target: chosen.clone(),
                 };
                 if scenario == "opacity-unlinked" {
                     let region = app.project().clip(track, slot).unwrap().region();
@@ -518,16 +552,8 @@ pub(crate) fn capture(app: &mut App, scenario: &str) {
                 app.clip_view.editor.focused = true;
             }
             match scenario {
-                "device-chooser" => open_chooser_at(app, track, slot, chooser::Which::Device, at),
-                "control-chooser" => open_chooser_at(
-                    app,
-                    track,
-                    slot,
-                    chooser::Which::Control,
-                    iced::Point::new(at.x + 114.0, at.y),
-                ),
                 "menu-point" | "menu-space" | "menu-selection" => {
-                    capture_content_menu(app, track, slot, scenario, argument("opacity", "value"))
+                    capture_content_menu(app, track, slot, scenario, chosen)
                 }
                 _ => {}
             }
@@ -617,20 +643,22 @@ fn capture_show_envelope(
     ));
 }
 
+/// The task that opens the chooser a `device-chooser` or `control-chooser` scenario names, as a
+/// click on its face would: the list measures the face, then opens below it or above it.
 #[cfg(any(test, feature = "dev-hooks"))]
-fn open_chooser_at(
+pub(crate) fn capture_chooser(
     app: &mut App,
-    track: TrackId,
-    slot: usize,
-    which: chooser::Which,
-    at: iced::Point,
-) {
-    app.open_overlay(crate::overlay::Overlay::Chooser(chooser::OpenChooser {
-        at,
-        track,
-        slot,
-        which,
-    }));
+    scenario: &str,
+) -> iced::Task<crate::messages::Message> {
+    let which = match scenario {
+        "device-chooser" => chooser::Which::Device,
+        "control-chooser" => chooser::Which::Control,
+        _ => return iced::Task::none(),
+    };
+    let Some(selected) = app.selection.clip else {
+        return iced::Task::none();
+    };
+    open_chooser(app, selected.track, selected.slot, which)
 }
 
 #[cfg(test)]

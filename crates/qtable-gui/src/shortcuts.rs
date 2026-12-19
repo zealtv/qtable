@@ -4,7 +4,7 @@
 //! | Shortcut | Behaviour |
 //! | --- | --- |
 //! | Space | starts or stops the transport; a text field that has the keyboard types the space, and an open pop-up menu swallows it |
-//! | Cmd-S | commits unsaved typing, then Save, and the field releases the keyboard; a rejected value shows its error, nothing saves, the field keeps the keyboard, and the draft stays so the next save refuses too until Escape drops it |
+//! | Cmd-S | commits unsaved typing, then Save, and the field releases the keyboard; a rejected value shows its error, nothing saves, and the field keeps the keyboard; a text field's draft stays so the next save refuses too until Escape drops it, while a number box gives up the typed text and shows the stored value, so the next save goes ahead |
 //! | Cmd-Shift-S | the same, then Save As |
 //! | Cmd-N, Cmd-O | the same, then New or Open: the Control Bar's file buttons can leave a narrow window (2026-12-17), so each keeps a key, as in Live |
 //! | Cmd-, | commits unsaved typing as a click elsewhere does, then opens Settings and releases the field; a rejected value reverts to the set's value, as Escape does |
@@ -131,9 +131,11 @@ fn open_settings(app: &mut App) -> Task<Message> {
 
 /// Commits what a click elsewhere would commit (`typing::commit_all`): the pending field, a
 /// rename in the grid or the Detail View and a value typed on a Target face. Returns false if
-/// the engine rejected one. A rejected field is put back as the pending draft, as Enter does,
-/// so the field still shows what the next save would commit and the next save refuses again
-/// until Escape drops it. (Renames close their editor on rejection and keep no draft.)
+/// the engine rejected one. A rejected field is put back as the pending field, as Enter does. A
+/// text field keeps its draft, so it still shows what the next save would commit and the next
+/// save refuses again until Escape drops it; a number box has given up the typed text
+/// (`typing::commit`) and shows the stored value, so the next save goes ahead. (Renames close
+/// their editor on rejection and keep no draft.)
 fn commit_typing(app: &mut App) -> bool {
     let outcome = crate::typing::commit_all(app);
     if let Some(key) = outcome.rejected_field() {

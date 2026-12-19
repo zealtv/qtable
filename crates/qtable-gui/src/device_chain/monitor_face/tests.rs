@@ -921,6 +921,118 @@ fn widths_follow_the_fold() {
     );
 }
 
+/// Every laid-out box of the Monitor's expanded face, in absolute coordinates.
+fn face_boxes(app: &App, id: DeviceId, size: Size) -> Vec<Rectangle> {
+    fn walk(node: &layout::Node, at: Point, out: &mut Vec<Rectangle>) {
+        let bounds = node.bounds();
+        let origin = Point::new(at.x + bounds.x, at.y + bounds.y);
+        out.push(Rectangle::new(origin, bounds.size()));
+        for child in node.children() {
+            walk(child, origin, out);
+        }
+    }
+    let device = app.project().device(id).unwrap().1;
+    let mut element = view(app, device, View::Track);
+    let renderer = crate::grid::test_renderer();
+    let mut tree = Tree::new(&element);
+    let node = element.as_widget_mut().layout(
+        &mut tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, size),
+    );
+    let mut out = Vec::new();
+    walk(&node, Point::ORIGIN, &mut out);
+    out
+}
+
+#[test]
+fn a_rate_that_rounds_to_zero_never_prints_a_minus_sign() {
+    assert_eq!(rate_text(-0.0), "0 msg/s");
+    assert_eq!(rate_text(-0.3), "0 msg/s");
+    assert_eq!(rate_text(0.0), "0 msg/s");
+    assert_eq!(rate_text(12.4), "12 msg/s");
+    assert_eq!(rate_text(-3.0), "-3 msg/s");
+}
+
+#[test]
+fn the_cell_sits_in_a_4_pt_inset_and_clear_ends_3_pt_inside_its_edge() {
+    let (app, id) = app();
+    let size = Size::new(detail::MONITOR_WIDTH, detail::DEVICE_BODY_HEIGHT);
+    let boxes = face_boxes(&app, id, size);
+    let inset = detail::DEVICE_BODY_INSET;
+    let cell = boxes
+        .iter()
+        .find(|b| b.width == detail::MONITOR_WIDTH - 2.0 * inset)
+        .expect("the cell, 4 pt in from each side");
+    assert_eq!((cell.x, cell.y), (inset, inset));
+    assert_eq!(cell.y + cell.height, size.height - inset);
+    let clear = boxes
+        .iter()
+        .find(|b| {
+            b.width == detail::MONITOR_CLEAR_WIDTH && b.height == detail::MONITOR_CONTROL_HEIGHT
+        })
+        .expect("the Clear button");
+    assert_eq!(
+        clear.x + clear.width,
+        cell.x + cell.width - detail::DEVICE_CELL_EDGE - detail::DEVICE_CELL_PADDING,
+        "3 pt inside the cell's inner edge"
+    );
+}
+
+#[test]
+fn table_and_log_are_view_tabs_that_abut_and_the_heads_sit_over_a_group_rule() {
+    let (app, id) = app();
+    let size = Size::new(detail::MONITOR_WIDTH, detail::DEVICE_BODY_HEIGHT);
+    let boxes = face_boxes(&app, id, size);
+    let tab = |width: f32| {
+        boxes
+            .iter()
+            .find(|b| b.width == width && b.height == detail::MONITOR_CONTROL_HEIGHT)
+            .unwrap()
+    };
+    let (table, log) = (
+        tab(detail::MONITOR_TABLE_WIDTH),
+        tab(detail::MONITOR_LOG_WIDTH),
+    );
+    assert_eq!(table.x + table.width + 1.0, log.x, "tabs sit 1 pt apart");
+    // The head row is 12 pt tall under the strip; a 1 pt rule follows it across the body.
+    let inset = detail::DEVICE_BODY_INSET;
+    let heads_top =
+        inset + detail::DEVICE_CELL_EDGE + detail::DEVICE_CELL_STRIP + detail::DEVICE_ROW_GAP;
+    assert!(
+        boxes.iter().any(|b| b.height == detail::DEVICE_CELL_EDGE
+            && b.y == heads_top + detail::DEVICE_HEADING_ROW
+            && b.width > 400.0),
+        "a rule under the column heads: {boxes:?}"
+    );
+}
+
+#[test]
+fn the_tabs_pause_and_clear_share_their_top_and_bottom_edges() {
+    let (app, id) = app();
+    let size = Size::new(detail::MONITOR_WIDTH, detail::DEVICE_BODY_HEIGHT);
+    let boxes = face_boxes(&app, id, size);
+    let find = |width: f32| {
+        *boxes
+            .iter()
+            .find(|b| b.width == width && b.height == detail::MONITOR_CONTROL_HEIGHT)
+            .unwrap_or_else(|| panic!("a {width} pt strip control in {boxes:?}"))
+    };
+    let controls = [
+        find(detail::MONITOR_TABLE_WIDTH),
+        find(detail::MONITOR_LOG_WIDTH),
+        find(detail::MONITOR_PAUSE_WIDTH),
+        find(detail::MONITOR_CLEAR_WIDTH),
+    ];
+    for control in controls {
+        assert_eq!(
+            (control.y, control.height),
+            (controls[0].y, controls[0].height),
+            "{controls:?}"
+        );
+    }
+}
+
 /// Click into the filter field of the Monitor `id`, then send `events` to it: the real text
 /// input, since the capture hooks would skip the field. Returns what the field published.
 fn through_field(app: &App, id: DeviceId, events: Vec<Event>) -> Vec<Message> {
@@ -936,7 +1048,7 @@ fn through_field(app: &App, id: DeviceId, events: Vec<Event>) -> Vec<Message> {
     );
     let viewport = Rectangle::with_size(size);
     // The filter sits between the Table/Log switch and Pause, in the title strip.
-    let cursor = mouse::Cursor::Available(Point::new(180.0, 9.0));
+    let cursor = mouse::Cursor::Available(Point::new(180.0, 13.0));
     let mut published = Vec::new();
     for event in std::iter::once(Event::Mouse(mouse::Event::ButtonPressed(
         mouse::Button::Left,

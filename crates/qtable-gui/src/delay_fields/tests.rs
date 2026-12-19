@@ -224,6 +224,8 @@ fn every_strip_kind_has_a_track_delay_field_on_its_row_level_with_the_others() {
             field.x >= 0.0 && field.x + field.width <= 104.0,
             "{field:?}"
         );
+        assert_eq!(field.height, crate::style::detail::CONTROL_HEIGHT);
+        assert!(field.y + field.height <= 40.0 - crate::style::detail::STRIP_INSET);
         fields.push(field);
     }
     // Rows align across tracks, groups, outputs and Main.

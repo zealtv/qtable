@@ -15,7 +15,7 @@ use iced::{Element, Length};
 use qtable_engine::edit::DefinitionEdit;
 use qtable_engine::model::{
     Control as FieldControl, DeviceId, EntryKey, EnumOption, FieldDef, FieldType, OscArgument,
-    SendMode,
+    RangeEnd, SendMode, bound_arrow_limits,
 };
 use std::borrow::Cow;
 use std::fmt;
@@ -148,6 +148,50 @@ impl<'a> Editor<'a> {
             placeholder,
         )
     }
+    /// How arrows step a number field. Min and Max stop one step short of each other, so an arrow
+    /// never makes a pair the engine would refuse; the step is a hundredth of the span (1 for
+    /// whole numbers). The other fields take the plain steps.
+    fn nudge(&self, property: DefinitionField) -> crate::control::Nudge {
+        use crate::control::Nudge;
+        let field = super::target(self.app, self.device)
+            .and_then(|(_, t)| super::entry(t, &self.entry))
+            .and_then(|e| super::entry_fields(&e).get(self.index).cloned());
+        let whole = field
+            .as_ref()
+            .is_some_and(|f| f.value_type == FieldType::Int);
+        let end = match property {
+            DefinitionField::Min => Some(RangeEnd::Min),
+            DefinitionField::Max => Some(RangeEnd::Max),
+            _ => None,
+        };
+        let control = field.as_ref().map(|f| f.control);
+        match (end, field.and_then(|f| f.range)) {
+            (Some(end), Some(pair)) => {
+                let (low, high, step) = bound_arrow_limits(pair, end, whole);
+                if whole {
+                    Nudge::integer(low, high)
+                } else {
+                    Nudge::continuous(low, high, step)
+                }
+            }
+            // A Default's arrows stop at the range's ends, as the Default may not leave it by
+            // an arrow (a typed one moves the bound).
+            (None, Some(pair))
+                if property == DefinitionField::Default
+                    && !matches!(control, Some(FieldControl::Enum | FieldControl::Toggle)) =>
+            {
+                if whole {
+                    Nudge::integer(pair[0].ceil(), pair[1].floor())
+                } else {
+                    Nudge::continuous(pair[0], pair[1], 0.01)
+                }
+            }
+            _ if whole && property != DefinitionField::Threshold => {
+                Nudge::integer(f64::from(i32::MIN), f64::from(i32::MAX))
+            }
+            _ => Nudge::FLOAT,
+        }
+    }
     /// `input` with its label column set: Min and Max use a short one in a three-column row.
     #[allow(clippy::too_many_arguments)]
     fn input_at(
@@ -171,18 +215,7 @@ impl<'a> Editor<'a> {
         let input = if numeric {
             controls.number(
                 Control::new(id, help, Number::new("0"))
-                    .nudge(
-                        if super::target(self.app, self.device)
-                            .and_then(|(_, t)| super::entry(t, &self.entry))
-                            .and_then(|e| super::entry_fields(&e).get(self.index))
-                            .is_some_and(|f| f.value_type == FieldType::Int)
-                            && property != DefinitionField::Threshold
-                        {
-                            crate::control::Nudge::integer(f64::from(i32::MIN), f64::from(i32::MAX))
-                        } else {
-                            crate::control::Nudge::FLOAT
-                        },
-                    )
+                    .nudge(self.nudge(property))
                     .role(SizeRole::DeviceNumber)
                     .enabled(enabled)
                     .invalid(bad),
@@ -257,11 +290,9 @@ impl<'a> Editor<'a> {
                         help,
                         Dropdown,
                     )
-                    .role(if matches!(name, "type" | "control") {
-                        SizeRole::DeviceChoice
-                    } else {
-                        SizeRole::Fill
-                    }),
+                    // Every choice fills its column, so Type and Control end on the row's edge
+                    // with the rules and the tab strip's ×.
+                    .role(SizeRole::Fill),
                     choices,
                     selected,
                     move |p: Pick<T>| msg(Action::Definition(device, edit(p.0))),
@@ -359,7 +390,8 @@ impl<'a> Editor<'a> {
         let numeric = matches!(field.value_type, FieldType::Float | FieldType::Int);
         // Min and Max dim while the Range switch is off; the switch itself is for an event.
         let ranged = field.range.is_some();
-        let range = field.range.unwrap_or([0.0, 1.0]);
+        // With the range off, Min and Max show the pair the switch brings back.
+        let range = field.range.unwrap_or_else(|| field.first_range());
         // An Enum's options define its values, so it shows them where a range would go.
         let enum_control = field.control == FieldControl::Enum;
         let default = if default_input(field) == DefaultInput::Options {
@@ -480,11 +512,7 @@ impl<'a> Editor<'a> {
                 // The Range switch fills the first of three equal columns, heading the row it
                 // governs: Range | Min | Max. A full-width heading row above them costs the
                 // 12 pt this inspector doesn't have.
-                let value = field.default_value();
-                let proposed = field
-                    .range
-                    .is_none()
-                    .then_some([value.min(0.0), value.max(1.0)]);
+                let proposed = field.range.is_none().then(|| field.first_range());
                 let switch = self.app.controls().toggle(
                     Control::new(
                         ControlId::field_action(
@@ -549,14 +577,29 @@ impl<'a> Editor<'a> {
         }
         body.into()
     }
+    /// The options list's heading row: LABEL over the label fields, VALUE over the value fields
+    /// (a String option sends its label, so it has none), and + Option at the row's end. The
+    /// two columns are the rows' above, so the values start where Type and Control's labels do.
     fn add_option(&self, field: &'a FieldDef) -> Element<'a, Message> {
+        use iced::widget::{Space, text};
         let mut options = field.options.clone();
         let next = EnumOption::next_unused(field.value_type, &field.options);
         let can_add = options.len() < 64 && next.is_some();
         if let Some(option) = next {
             options.push(option);
         }
-        self.button(
+        let heading = |label: &'static str| {
+            text(label)
+                .size(detail::HEADING_TEXT_SIZE)
+                .color(self.app.theme.text_disabled)
+                .wrapping(text::Wrapping::None)
+        };
+        let value = if field.value_type == FieldType::String {
+            heading("")
+        } else {
+            heading("VALUE")
+        };
+        let add = self.button(
             "+ Option",
             "add-option",
             Id::TargetOptionAdd,
@@ -566,39 +609,82 @@ impl<'a> Editor<'a> {
                 field: field.key.clone(),
                 options,
             },
+        );
+        detail::pair(
+            heading("LABEL"),
+            row![value, Space::new().width(Length::Fill), add]
+                .spacing(detail::CONTROL_GAP)
+                .align_y(iced::Alignment::Center),
         )
+        .height(detail::CONTROL_HEIGHT)
+        .align_y(iced::Alignment::Center)
+        .into()
     }
+    /// The options, one row each under [`Self::add_option`]'s heading: the label field, the value
+    /// field and × on the row's edge, every control on one 20 pt line. The tall part of an
+    /// argument: the list scrolls inside the room the Range switch and Min/Max leave, its bar in
+    /// the inspector's right inset rather than in a gutter of its own.
     fn options(&self, field: &'a FieldDef, parameter: bool) -> Element<'a, Message> {
+        use iced::widget::Space;
+        let controls = self.app.controls();
+        let field_of = |property: DefinitionField, stored: String, help: Id, numeric: bool| {
+            let key = self.key(property);
+            let value = self.app.drafts.values.get(&key).cloned().unwrap_or(stored);
+            let bad = self.app.drafts.errors.contains_key(&key);
+            let id = ControlId::field(self.location, key);
+            let changed = move |v| msg(Action::Draft(key, v));
+            let submit = msg(Action::Submit(key));
+            if numeric {
+                controls.number(
+                    Control::new(id, help, Number::new("0"))
+                        .nudge(self.nudge(property))
+                        .role(SizeRole::DeviceNumber)
+                        .invalid(bad),
+                    &value,
+                    changed,
+                    submit,
+                    None,
+                )
+            } else {
+                controls.text(
+                    Control::new(
+                        id,
+                        help,
+                        Text {
+                            placeholder: "".into(),
+                        },
+                    )
+                    .role(SizeRole::Fill)
+                    .invalid(bad),
+                    &value,
+                    changed,
+                    submit,
+                )
+            }
+        };
         let mut body = column![].spacing(detail::LABEL_GAP);
         for (index, option) in field.options.iter().enumerate() {
-            let label = self.input(
-                "Label",
+            let label = field_of(
                 DefinitionField::OptionLabel(index),
                 option.label.clone(),
                 Id::TargetOptionLabel,
                 false,
-                true,
-                "".into(),
             );
-            // A String option sends its Label, so it has no Value of its own to show; the
-            // Label keeps the left column and the right stays empty, as under Threshold.
+            // A String option sends its Label, so it has no Value of its own to show.
             let value: Element<'a, Message> = if field.value_type == FieldType::String {
-                iced::widget::Space::new().into()
+                Space::new().into()
             } else {
-                self.input(
-                    "Value",
+                field_of(
                     DefinitionField::OptionValue(index),
                     argument_text(&option.value),
                     Id::TargetOptionValue,
                     true,
-                    true,
-                    "".into(),
                 )
             };
             let mut options = field.options.clone();
             options.remove(index);
             // Give every option button its own focus identity.
-            let remove = self.app.controls().button(
+            let remove = controls.button(
                 Control::new(
                     ControlId::field_action(
                         self.location,
@@ -619,18 +705,27 @@ impl<'a> Editor<'a> {
                 }),
             );
             body = body.push(
-                row![detail::pair(label, value), remove]
-                    .spacing(detail::CONTROL_GAP)
-                    .align_y(iced::Alignment::End),
+                detail::pair(
+                    label,
+                    row![value, Space::new().width(Length::Fill), remove]
+                        .spacing(detail::CONTROL_GAP)
+                        .align_y(iced::Alignment::Center),
+                )
+                .height(detail::CONTROL_HEIGHT)
+                .align_y(iced::Alignment::Center),
             );
         }
-        // The tall part of an argument: it scrolls inside its own list, and takes the room
-        // the Range switch and Min/Max leave.
-        scrollable(body)
-            .direction(scrollable::Direction::Vertical(detail::scrollbar()))
+        let inset = f32::from(detail::PANEL_INSET);
+        crate::control::reach::right(
+            scrollable(container(body).padding(iced::Padding {
+                right: inset,
+                ..iced::Padding::ZERO
+            }))
+            .direction(scrollable::Direction::Vertical(detail::column_scrollbar()))
             .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
+            .height(Length::Fill),
+            inset,
+        )
     }
 }
 
@@ -765,7 +860,7 @@ mod tests {
     }
 
     #[test]
-    fn the_control_dropdown_offers_slider_and_dial_on_an_unranged_number() {
+    fn the_control_dropdown_offers_all_five_on_an_unranged_number() {
         for value_type in [FieldType::Float, FieldType::Int] {
             let unranged = field(value_type, FieldControl::NumberBox);
             assert_eq!(unranged.range, None);
@@ -773,7 +868,7 @@ mod tests {
                 .into_iter()
                 .map(|Pick(_, label)| label)
                 .collect();
-            assert_eq!(labels, ["Slider", "Dial", "Number"]);
+            assert_eq!(labels, ["Slider", "Dial", "Number", "Toggle", "Enum"]);
         }
     }
 

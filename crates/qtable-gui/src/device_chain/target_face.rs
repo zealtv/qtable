@@ -7,8 +7,8 @@ use iced::Task;
 use qtable_engine::edit::{DefinitionEdit, EditReport, ProjectEdit, TargetEdit};
 use qtable_engine::engine::Command;
 use qtable_engine::model::{
-    DeviceId, EntryKey, FieldDef, FieldType, OscAddress, OscArgument, ParameterDef, TargetView,
-    Track, VariableKey, VariableValues,
+    Control as FieldControl, DeviceId, EntryKey, FieldDef, FieldType, OscAddress, OscArgument,
+    ParameterDef, RangeEnd, TargetView, Track, VariableKey, VariableValues, slide_range,
 };
 
 pub(super) mod collapsed;
@@ -501,6 +501,21 @@ pub(super) fn move_selection(app: &mut App, delta: isize) -> bool {
     true
 }
 
+/// A whole number in the OSC Int range: a fraction rounds to the nearest (0.5 gives 1), so an
+/// Int box takes what a Float box would, without a refusal.
+pub(super) fn whole_number(text: &str) -> Result<i32, String> {
+    let text = text.trim();
+    if let Ok(exact) = text.parse::<i32>() {
+        return Ok(exact);
+    }
+    number(text)
+        .ok()
+        .map(f64::round)
+        .filter(|n| (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(n))
+        .map(|n| n as i32)
+        .ok_or_else(|| "Expected a whole number in the OSC Int range".into())
+}
+
 pub(super) fn number(text: &str) -> Result<f64, String> {
     text.trim()
         .parse::<f64>()
@@ -666,6 +681,7 @@ pub(crate) fn submit(app: &mut App, key: DraftKey) {
     let DraftKey::Target(id, field) = key else {
         return;
     };
+    let draft = key;
     let Some(text) = app.drafts.values.get(&key).cloned() else {
         return;
     };
@@ -684,6 +700,7 @@ pub(crate) fn submit(app: &mut App, key: DraftKey) {
         Some(Entry::Parameter(p)) => Some(p.path.clone()),
         None => None,
     };
+    let mut notice = None;
     let built: Result<Option<ProjectEdit>, String> = match (field, &entry_key) {
         (TargetField::Path, _) => Ok(Some(edit(id, TargetEdit::SetPath(text)))),
         (TargetField::DefinitionName, _) => Ok(Some(define(DefinitionEdit::Rename(text)))),
@@ -710,13 +727,36 @@ pub(crate) fn submit(app: &mut App, key: DraftKey) {
             let Some(field) = fields.get(index) else {
                 return;
             };
-            definition_edit(key, field, property, &text).map(|e| Some(define(e)))
+            if text.trim().is_empty() && number_property(field, property) {
+                // An empty number box puts the stored value back, with no error.
+                app.drafts.forget(draft);
+                return;
+            }
+            definition_edit(key, field, property, &text).map(|(edit, said)| {
+                notice = said;
+                Some(define(edit))
+            })
         }
         _ => Ok(None),
     };
     match built {
         Ok(Some(edit)) => {
-            crate::edit_actions::run_edit_beside_definition(app, Command::Edit(edit), Some(key));
+            let landed = crate::edit_actions::run_edit_beside_definition(
+                app,
+                Command::Edit(edit),
+                Some(key),
+            );
+            // After the edit, which clears the status bar's transient text on landing.
+            if let (Some(_), Some(notice)) = (landed, notice) {
+                // What the edit itself reported (a Default or a held value that moved) stays.
+                let said = match app.status.message() {
+                    Some(earlier) if app.status.severity() == crate::status::Severity::Notice => {
+                        format!("{notice}; {earlier}")
+                    }
+                    _ => notice,
+                };
+                app.status.show(said, crate::status::Severity::Notice);
+            }
         }
         Ok(None) => app.drafts.forget(key),
         Err(error) => {
@@ -784,11 +824,7 @@ pub(super) fn argument(kind: FieldType, text: &str) -> Result<OscArgument, Strin
             "false" | "0" => Ok(OscArgument::Bool(false)),
             _ => Err("Expected true or false".into()),
         },
-        FieldType::Int => text
-            .trim()
-            .parse::<i32>()
-            .map(OscArgument::Int)
-            .map_err(|_| "Expected a whole number in the OSC Int range".into()),
+        FieldType::Int => whole_number(text).map(OscArgument::Int),
         FieldType::Float => number(text).and_then(|v| {
             if (v as f32).is_finite() {
                 Ok(OscArgument::Float(v as f32))
@@ -799,34 +835,112 @@ pub(super) fn argument(kind: FieldType, text: &str) -> Result<OscArgument, Strin
     }
 }
 
+/// Whether `property` of `field` is typed into a number box (Min, Max, Threshold, and a Default or
+/// option value of a number type), so an empty box means "no change".
+fn number_property(field: &FieldDef, property: DefinitionField) -> bool {
+    let numeric = matches!(field.value_type, FieldType::Int | FieldType::Float);
+    match property {
+        DefinitionField::Min | DefinitionField::Max | DefinitionField::Threshold => true,
+        DefinitionField::Default | DefinitionField::OptionValue(_) => numeric,
+        DefinitionField::Name | DefinitionField::OptionLabel(_) => false,
+    }
+}
+
+/// The name a refusal of the Target definition field `key` carries when the box gives up the
+/// typed text, if `key` is a number box: "Min", "Default"…
+pub(crate) fn number_box_name(app: &App, key: DraftKey) -> Option<&'static str> {
+    let DraftKey::Target(id, TargetField::Definition(index, property)) = key else {
+        return None;
+    };
+    let field = target(app, id)
+        .and_then(|(_, t)| entry(t, &selected(app, id)?))
+        .and_then(|e| entry_fields(&e).get(index).cloned())?;
+    number_property(&field, property).then_some(match property {
+        DefinitionField::Min => "Min",
+        DefinitionField::Max => "Max",
+        DefinitionField::Threshold => "Threshold",
+        DefinitionField::Default => "Default",
+        _ => "Option value",
+    })
+}
+
 fn definition_edit(
     entry: &EntryKey,
     field: &FieldDef,
     property: DefinitionField,
     text: &str,
-) -> Result<DefinitionEdit, String> {
+) -> Result<(DefinitionEdit, Option<String>), String> {
     let entry = entry.clone();
     let key = field.key.clone();
-    Ok(match property {
+    let mut notice = None;
+    let edit = match property {
         DefinitionField::Name => DefinitionEdit::SetFieldName {
             entry,
             field: key,
             name: text.into(),
         },
         DefinitionField::Min | DefinitionField::Max => {
-            let mut range = field.range.unwrap_or([0.0, 1.0]);
-            range[usize::from(property == DefinitionField::Max)] = number(text)?;
+            // The typed bound lands; the other slides out of its way, keeping the width.
+            let (end, other, other_end) = if property == DefinitionField::Min {
+                (RangeEnd::Min, 1, "Max")
+            } else {
+                (RangeEnd::Max, 0, "Min")
+            };
+            let was = field.range.unwrap_or([0.0, 1.0]);
+            let typed = number(text)?;
+            // An Int's bounds are whole numbers: a fraction rounds, as an Int Default does.
+            let typed = if field.value_type == FieldType::Int {
+                typed.round()
+            } else {
+                typed
+            };
+            let range = slide_range(was, end, typed);
+            if range[other] != was[other] {
+                notice = Some(format!(
+                    "{other_end} moved to {}",
+                    crate::control::ValueFormat::field_bound(field).display(range[other])
+                ));
+            }
             DefinitionEdit::SetFieldRange {
                 entry,
                 field: key,
                 range: Some(range),
             }
         }
-        DefinitionField::Default => DefinitionEdit::SetFieldDefault {
-            entry,
-            field: key,
-            default: argument(field.value_type, text)?,
-        },
+        DefinitionField::Default => {
+            let default = argument(field.value_type, text)?;
+            // A Default outside the range lands, and the nearer bound moves out to include it.
+            if let Some([min, max]) = field.range
+                && !matches!(
+                    field.control,
+                    FieldControl::Enum | FieldControl::Toggle | FieldControl::Text
+                )
+            {
+                let typed = match default {
+                    OscArgument::Int(v) => f64::from(v),
+                    OscArgument::Float(v) => f64::from(v),
+                    _ => f64::NAN,
+                };
+                let (end, bound) = if typed < min {
+                    ("Min", Some(typed))
+                } else if typed > max {
+                    ("Max", Some(typed))
+                } else {
+                    ("", None)
+                };
+                if let Some(bound) = bound {
+                    notice = Some(format!(
+                        "{end} moved to {}",
+                        crate::control::ValueFormat::field_bound(field).display(bound)
+                    ));
+                }
+            }
+            DefinitionEdit::SetFieldDefault {
+                entry,
+                field: key,
+                default,
+            }
+        }
         DefinitionField::Threshold => DefinitionEdit::SetFieldThreshold {
             entry,
             field: key,
@@ -849,5 +963,6 @@ fn definition_edit(
                 options,
             }
         }
-    })
+    };
+    Ok((edit, notice))
 }

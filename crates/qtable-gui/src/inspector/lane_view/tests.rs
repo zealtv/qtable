@@ -968,6 +968,7 @@ fn the_chooser_capture_hooks_open_each_chooser_on_the_envelopes_tab() {
         let mut app = app_with(mixed_project());
         capture(&mut app, scenario);
         assert_eq!(choice(&app).one_lane(), Some(&argument("opacity", "value")));
+        let _ = capture_chooser(&mut app, scenario);
         assert!(matches!(app.overlay, Some(Overlay::Chooser(open)) if open.which == which));
     }
 }
@@ -985,5 +986,93 @@ fn each_tab_has_its_own_help() {
     );
     for tab in EditorTab::ALL {
         assert!(tab.help().entry().title.starts_with(tab.label()));
+    }
+}
+
+fn open_chooser_state(app: &App) -> chooser::OpenChooser {
+    let Some(Overlay::Chooser(open)) = app.overlay else {
+        panic!("a chooser is open");
+    };
+    open
+}
+
+#[test]
+fn a_chooser_opens_pending_and_takes_its_place_when_its_face_is_measured() {
+    let mut app = app_with(mixed_project());
+    send(
+        &mut app,
+        Inspect::OpenChooser(TrackId(1), 0, chooser::Which::Control),
+    );
+    assert!(open_chooser_state(&app).pending, "no list is drawn yet");
+    let face = iced::Rectangle::new(iced::Point::new(120.0, 300.0), iced::Size::new(110.0, 20.0));
+    // An answer for the other chooser, or for none, changes nothing.
+    let other = Root::ChooserAnchored(TrackId(1), 0, chooser::Which::Device, Some(face));
+    let _ = crate::update::update(&mut app, other);
+    assert!(open_chooser_state(&app).pending);
+    let answer = Root::ChooserAnchored(TrackId(1), 0, chooser::Which::Control, Some(face));
+    let _ = crate::update::update(&mut app, answer);
+    let open = open_chooser_state(&app);
+    assert!(!open.pending);
+    assert_eq!(
+        open.at,
+        crate::control::menu::Anchor::below(face, chooser::FACE_GAP)
+    );
+}
+
+#[test]
+fn a_chooser_whose_face_cannot_be_found_closes() {
+    let mut app = app_with(mixed_project());
+    send(
+        &mut app,
+        Inspect::OpenChooser(TrackId(1), 0, chooser::Which::Device),
+    );
+    let lost = Root::ChooserAnchored(TrackId(1), 0, chooser::Which::Device, None);
+    let _ = crate::update::update(&mut app, lost);
+    assert!(app.overlay.is_none());
+}
+
+/// Where the list of `rows` rows opens for a face at `face` in a window of `window`.
+fn list_corner(
+    face: iced::Rectangle,
+    window: iced::Size,
+    rows: usize,
+) -> (iced::Point, iced::Size) {
+    let open =
+        chooser::OpenChooser::at_click(TrackId(1), 0, chooser::Which::Control, face.position())
+            .anchored(face);
+    let content = crate::control::menu::capped_height(std::iter::repeat_n(true, rows), 14);
+    let size = iced::Size::new(190.0, crate::control::menu::panel_height(content));
+    (open.at.place(size, window), size)
+}
+
+#[test]
+fn a_chooser_list_hangs_below_its_face_with_the_left_edges_aligned() {
+    let window = iced::Size::new(1400.0, 760.0);
+    let face = iced::Rectangle::new(iced::Point::new(264.0, 300.0), iced::Size::new(110.0, 20.0));
+    let (at, size) = list_corner(face, window, 8);
+    assert_eq!(at.x, face.x);
+    assert!(at.y >= face.y + face.height, "below the face, not over it");
+    assert!(at.y + size.height <= window.height);
+}
+
+#[test]
+fn a_chooser_list_near_the_bottom_edge_opens_above_its_face_and_inside_the_window() {
+    let window = iced::Size::new(1400.0, 760.0);
+    // The bottom bar's faces at 1400 x 760: the Control chooser's list is 14 rows tall.
+    for y in [700.0, 718.0, 735.0] {
+        let face = iced::Rectangle::new(iced::Point::new(378.0, y), iced::Size::new(110.0, 20.0));
+        let (at, size) = list_corner(face, window, 20);
+        assert!(
+            at.y >= 0.0 && at.y + size.height <= window.height,
+            "inside the window at y={y}"
+        );
+        assert!(
+            at.y + size.height <= face.y - chooser::FACE_GAP,
+            "clear of the face by its gap, above it, at y={y}: list {}..{} face {}",
+            at.y,
+            at.y + size.height,
+            face.y
+        );
+        assert!(at.x + size.width <= window.width);
     }
 }

@@ -136,6 +136,10 @@ pub(crate) fn section_heading<'a, M: 'a>(
     .into()
 }
 
+/// How far [`dependants`] moves its content right: the rule and the tick off it. A label column
+/// inside the bracket is this much narrower than one outside, so the fields share one left edge.
+pub(crate) const DEPENDANTS_INDENT: f32 = detail::DEPENDENCY_RULE_WIDTH + detail::CONTROL_GAP;
+
 /// Enclose dependants below a parent field. Detached dependants keep the bracket dimmed.
 pub(crate) fn dependants<'a, M: 'a>(
     theme: Theme,

@@ -5,7 +5,7 @@
 // from 0 to 3: they reach the same four addresses.
 #![enable(implicit_some)]
 (
-    version: 26,
+    version: 27,
     project: (
         tempo: (120.0),
         time_signature: (

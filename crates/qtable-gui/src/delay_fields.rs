@@ -36,6 +36,7 @@ pub(crate) fn strip(app: &App, track: TrackId, fit: Fit) -> Element<'_, Message>
         column![
             text("Track Delay")
                 .size(detail::COMPACT_TEXT_SIZE)
+                .line_height(1.0)
                 .color(style::DISABLED)
                 .wrapping(text::Wrapping::None),
             // The chip fills the row's height, so it matches the field beside it.

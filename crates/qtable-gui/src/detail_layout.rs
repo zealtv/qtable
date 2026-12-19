@@ -148,7 +148,7 @@ impl<'a, M: Clone + 'a> Layout<'a, M> {
             detail::title_bar(self.header.colour, self.header.content),
             scrollable(sections)
                 .height(Length::Fill)
-                .direction(scrollable::Direction::Vertical(detail::scrollbar()))
+                .direction(scrollable::Direction::Vertical(detail::column_scrollbar()))
         ]
         .width(Length::Fixed(LEFT_WIDTH))
         .height(Length::Fill);

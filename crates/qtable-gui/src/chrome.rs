@@ -434,7 +434,7 @@ fn surface(_: &Theme) -> container::Style {
         border: Border {
             color: crate::control::LIVE_DARK.surface_highlight,
             width: 1.0,
-            radius: crate::control::LIVE_DARK.corner_control.into(),
+            radius: crate::control::LIVE_DARK.corner_view.into(),
         },
         ..Default::default()
     }

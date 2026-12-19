@@ -150,36 +150,72 @@ pub(crate) fn view(app: &App, shown: Tab) -> Element<'_, Message> {
         Tab::Midi => crate::remote::tab(app),
         Tab::Display => display_tab(app),
     };
-    let content = column![
+    let theme = app.theme;
+    // The title strip: "Settings" and Close on one 22 pt strip. Its top corners follow the
+    // frame's curve, so the strip never crosses it.
+    let strip = container(
         row![
-            controls
-                .readout("Settings", crate::control::State::default())
-                .width(Length::Fill),
+            crate::style::detail::heading("Settings").width(Length::Fill),
             close
         ]
         .align_y(Alignment::Center),
-        crate::control::rule::rule(
-            &app.theme,
-            crate::control::rule::Axis::Horizontal,
-            crate::control::rule::Level::Light
-        ),
-        tabs,
-        body,
-    ]
-    .spacing(crate::style::detail::DETAIL_INSET)
-    .padding(crate::style::detail::DETAIL_INSET);
-    let theme = app.theme;
+    )
+    .width(Length::Fill)
+    .height(crate::style::detail::HEADER_HEIGHT)
+    .padding([1.0, f32::from(crate::style::detail::PANEL_INSET)])
+    .align_y(iced::alignment::Vertical::Center)
+    .style(move |_| title_strip_style(&theme));
+    // Tabs under the strip, then the shown tab's body, all inside the 8 pt inset.
+    let content = column![
+        strip,
+        container(
+            column![tabs, body]
+                .spacing(crate::style::detail::CONTROL_GAP)
+                .height(Length::Fill)
+        )
+        .padding(crate::style::detail::PANEL_INSET)
+        .height(Length::Fill),
+    ];
     let pane = container(content)
         .width(Length::Fill)
         .max_width(crate::style::detail::SETTINGS_PANE_WIDTH)
         .height(crate::style::detail::SETTINGS_PANE_HEIGHT)
-        .style(move |_| crate::control::menu::panel_style(&theme));
+        .style(move |_| pane_style(&theme));
     stack![
         mouse_area(Space::new().width(Length::Fill).height(Length::Fill))
             .on_press(Message::CloseOverlay),
         container(opaque(pane)).center(Length::Fill),
     ]
     .into()
+}
+
+/// The pane's frame: a panel on the Detail View's ground, framed and rounded at `corner_view`
+/// as a view is, in place of the popup menu's look.
+fn pane_style(theme: &crate::control::Theme) -> container::Style {
+    container::Style {
+        background: Some(theme.detail_view_background.into()),
+        text_color: Some(theme.control_foreground),
+        border: iced::Border {
+            color: theme.surface_highlight,
+            width: 1.0,
+            radius: theme.corner_view.into(),
+        },
+        ..Default::default()
+    }
+}
+
+/// The title strip: the title ink on `surface_highlight`, its top corners the frame's curve
+/// less the frame's own width.
+fn title_strip_style(theme: &crate::control::Theme) -> container::Style {
+    container::Style {
+        background: Some(theme.surface_highlight.into()),
+        text_color: Some(crate::control::theme::ink(theme.surface_highlight)),
+        border: iced::Border {
+            radius: iced::border::top((theme.corner_view - 1.0).max(0.0)),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
 }
 
 #[cfg(test)]
@@ -194,6 +230,93 @@ mod tests {
             "120".into(),
             None,
         )
+    }
+
+    #[test]
+    fn the_pane_frame_rounds_at_the_view_radius_on_the_detail_ground_and_its_strip_follows_it() {
+        let theme = crate::control::LIVE_DARK;
+        let pane = pane_style(&theme);
+        assert_eq!(pane.border.radius, 4.0.into());
+        assert_eq!(pane.background, Some(theme.detail_view_background.into()));
+        // The strip rounds its top corners only, one frame width inside the curve.
+        let strip = title_strip_style(&theme).border.radius;
+        assert_eq!(strip, iced::border::top(3.0));
+    }
+
+    /// Every node in a laid-out tree, with its absolute bounds.
+    fn nodes(node: &iced::advanced::layout::Node, at: iced::Point, out: &mut Vec<iced::Rectangle>) {
+        let bounds = node.bounds();
+        let origin = iced::Point::new(at.x + bounds.x, at.y + bounds.y);
+        out.push(iced::Rectangle::new(origin, bounds.size()));
+        for child in node.children() {
+            nodes(child, origin, out);
+        }
+    }
+
+    fn laid_out(element: &mut Element<'_, Message>, size: iced::Size) -> Vec<iced::Rectangle> {
+        let renderer = crate::grid::test_renderer();
+        let mut tree = iced::advanced::widget::Tree::new(&*element);
+        let node = element.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &iced::advanced::layout::Limits::new(iced::Size::ZERO, size),
+        );
+        let mut out = Vec::new();
+        nodes(&node, iced::Point::ORIGIN, &mut out);
+        out
+    }
+
+    #[test]
+    fn the_pane_has_a_22_pt_title_strip_and_a_port_row_ends_at_the_8_pt_inset() {
+        let mut app = app();
+        // A saved port that is not connected still gets its row and its Remote switch.
+        let _ = app.remote.set_remote("Keys".into(), true);
+        let mut pane = view(&app, Tab::Midi);
+        let boxes = laid_out(&mut pane, iced::Size::new(1000.0, 700.0));
+        let width = crate::style::detail::SETTINGS_PANE_WIDTH;
+        let inset = f32::from(crate::style::detail::PANEL_INSET);
+        let strip = boxes
+            .iter()
+            .find(|b| b.width == width && b.height == crate::style::detail::HEADER_HEIGHT)
+            .expect("a 22 pt strip as wide as the pane");
+        let pane_box = boxes
+            .iter()
+            .find(|b| b.width == width && b.height == crate::style::detail::SETTINGS_PANE_HEIGHT)
+            .expect("the pane");
+        assert_eq!((strip.x, strip.y), (pane_box.x, pane_box.y));
+        // The Remote switch: 44 wide, 20 tall, its right edge 8 pt in from the pane's.
+        let switch = boxes
+            .iter()
+            .find(|b| {
+                b.width == crate::style::detail::SETTINGS_REMOTE_WIDTH
+                    && b.height == crate::style::detail::CONTROL_HEIGHT
+            })
+            .expect("the Remote switch");
+        assert_eq!(switch.x + switch.width, pane_box.x + pane_box.width - inset);
+        // Tabs and body start 8 pt in from the pane's left edge, below the strip.
+        assert!(
+            boxes
+                .iter()
+                .any(|b| b.x == pane_box.x + inset && b.y >= strip.y + strip.height)
+        );
+    }
+
+    #[test]
+    fn an_off_remote_switch_shows_its_plate_on_the_pane_and_a_disconnected_lit_one_goes_grey() {
+        let theme = crate::control::LIVE_DARK;
+        let look =
+            |lit, connected| crate::remote::switch_looks(&theme, "On", lit, connected).idle_look();
+        let ground = pane_style(&theme).background;
+        assert_ne!(
+            Some(look(false, true).fill.into()),
+            ground,
+            "the off plate differs from the pane's ground"
+        );
+        let live = look(true, true);
+        let gone = look(true, false);
+        assert_eq!(live.accent, theme.chosen_default, "on and live: orange");
+        assert_ne!(gone.fill, live.fill, "on, but not live: another fill");
+        assert_eq!(gone.fill, theme.control_on_inactive, "grey");
     }
 
     #[test]

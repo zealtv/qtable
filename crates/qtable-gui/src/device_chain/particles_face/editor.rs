@@ -78,12 +78,35 @@ pub(super) fn view<'a>(
             output_cell(app, device, particles, track, location),
             templates_cell(app, device, particles, track, location),
         ]
-        .spacing(detail::CONTROL_GAP),
+        .spacing(detail::CONTROL_GAP)
+        .height(Length::Fill),
     )
     .padding(detail::DEVICE_BODY_INSET)
     .width(WIDTH)
     .height(Length::Fill)
     .into()
+}
+
+/// Arrows on a bound stop one step short of the other end of its axis (a hundredth of the
+/// span), so they never make a pair the model refuses.
+fn bound_nudge(app: &App, device: DeviceId, field: ParticlesField) -> control::Nudge {
+    let Some((_, particles)) = super::particles_of(app, device) else {
+        return control::Nudge::FLOAT;
+    };
+    let b = &particles.settings.bounds;
+    let (pair, min) = match field {
+        ParticlesField::XMin => ([b.x_min, b.x_max], true),
+        ParticlesField::XMax => ([b.x_min, b.x_max], false),
+        ParticlesField::YMin => ([b.y_min, b.y_max], true),
+        _ => ([b.y_min, b.y_max], false),
+    };
+    let end = if min {
+        qtable_engine::model::RangeEnd::Min
+    } else {
+        qtable_engine::model::RangeEnd::Max
+    };
+    let (low, high, step) = qtable_engine::model::bound_arrow_limits(pair, end, false);
+    control::Nudge::continuous(low, high, step)
 }
 
 /// A numeric or text setting's field: its label above, 53 px wide for a number and the cell's
@@ -110,6 +133,10 @@ fn setting<'a>(
                 ParticlesField::Seed | ParticlesField::IdOffset => {
                     control::Nudge::integer(0.0, i32::MAX as f64)
                 }
+                ParticlesField::XMin
+                | ParticlesField::XMax
+                | ParticlesField::YMin
+                | ParticlesField::YMax => bound_nudge(app, device, field),
                 _ => control::Nudge::FLOAT,
             })
             .role(SizeRole::Fill)
@@ -297,7 +324,8 @@ fn cell<'a>(
             .wrapping(text::Wrapping::None)
             .into(),
         width,
-        Length::Shrink,
+        // As tall as the band, like the Messages cell beside it.
+        Length::Fill,
         Some(body),
         false,
     )

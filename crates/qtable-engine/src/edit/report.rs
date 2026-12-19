@@ -26,6 +26,14 @@ pub struct EditReport {
     pub unpinned_hits: usize,
     /// Envelope points clamped, snapped or remapped by a definition edit.
     pub converted_points: usize,
+    /// The Default a range edit moved inside the new range (it must stay legal), as it now
+    /// stands, as text the way a Default reads; None when the Default stayed where it was.
+    pub default_moved_to: Option<String>,
+    /// Targets whose current value a range edit moved inside the new range.
+    pub moved_values: usize,
+    /// What an edit set aside or brought back for an argument ("Range 0 to 127 set aside"), one
+    /// line per thing, for the session's memory of its range and options.
+    pub kept: Vec<String>,
     /// The signature every converted hit now matches; None when nothing converted, or when
     /// hits converted to more than one signature (a paste that conforms several events).
     pub signature: Option<Vec<FieldType>>,
@@ -84,6 +92,9 @@ impl EditReport {
         self.shared_definition_users = self
             .shared_definition_users
             .max(other.shared_definition_users);
+        self.default_moved_to = other.default_moved_to.or(self.default_moved_to.take());
+        self.moved_values += other.moved_values;
+        self.kept.extend(other.kept);
         self.made_relative += other.made_relative;
         self.replaced_envelopes += other.replaced_envelopes;
         self.history_step = self.history_step.or(other.history_step);

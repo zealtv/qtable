@@ -199,10 +199,11 @@ elif case "${1:-}" in --show-tab-events | --show-tab-envelopes | --show-tab-over
     export QTABLE_CAPTURE_VIEW="tab-${1#--show-tab-}"
     shift
     [ $# -gt 0 ] || set -- crates/qtable-gui/tests/fixtures/lanes.ron
-elif case "${1:-}" in --show-one-lane | --show-one-lane-unlinked | --show-one-lane-level | --show-no-lane | --show-device-chooser | --show-control-chooser | --show-menu-point | --show-menu-space | --show-menu-selection) true ;; *) false ;; esac; then
+elif case "${1:-}" in --show-one-lane | --show-one-lane-unlinked | --show-one-lane-level | --show-one-lane-enum | --show-no-lane | --show-device-chooser | --show-control-chooser | --show-menu-point | --show-menu-space | --show-menu-selection) true ;; *) false ;; esac; then
     # The clip editor's Envelopes tab on the lanes fixture (lane chooser and one-lane view), playing as
     # --show-lanes does: --show-one-lane chooses BopOS Opacity with its second point selected and the
     # clip's other envelopes as ghosts; --show-one-lane-level chooses Level (overridden, grey);
+    # --show-one-lane-enum chooses Mode (an Enum) with its second point selected, the Value a dropdown;
     # --show-no-lane chooses Position x, which has no lane ("Click to start an envelope");
     # --show-one-lane-unlinked shows Opacity with its own region;
     # --show-device-chooser and --show-control-chooser open each chooser's list (one overlay slot, so
@@ -214,6 +215,7 @@ elif case "${1:-}" in --show-one-lane | --show-one-lane-unlinked | --show-one-la
         --show-one-lane) export QTABLE_CAPTURE_VIEW=opacity ;;
         --show-one-lane-unlinked) export QTABLE_CAPTURE_VIEW=opacity-unlinked ;;
         --show-one-lane-level) export QTABLE_CAPTURE_VIEW=level ;;
+        --show-one-lane-enum) export QTABLE_CAPTURE_VIEW=mode ;;
         --show-no-lane) export QTABLE_CAPTURE_VIEW=no-lane ;;
         --show-device-chooser) export QTABLE_CAPTURE_VIEW=device-chooser ;;
         --show-control-chooser) export QTABLE_CAPTURE_VIEW=control-chooser ;;

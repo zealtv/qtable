@@ -473,3 +473,68 @@ fn the_clip_editor_lists_the_events_in_their_new_order() {
         .collect();
     assert_eq!(shown, rows(&app));
 }
+
+/// A tap whose press and release reach the widgets in one batch, as a trackpad's tap often
+/// does: both events go to the tree built before the press armed the drag. The subscription's
+/// message for each follows.
+fn tap(interaction: &mut Interaction, app: &mut App, id: DeviceId, at: Point) {
+    interaction.batch(app, id, &[(button(true), at), (button(false), at)]);
+    for event in [button(true), button(false)] {
+        if let Some(message) = crate::window_event(event, iced::event::Status::Ignored) {
+            let task = crate::update::update(app, message);
+            interaction.task(app, id, task);
+        }
+    }
+}
+
+#[test]
+fn a_tap_on_a_title_then_moves_with_the_button_up_drag_nothing() {
+    // Tour of v4.4.0 (2026-12-19): after a tap on a parameter's or an event's title, moving the
+    // pointer with the button up dragged the entry, and the next click dropped it there.
+    let (mut app, id, keys) = grouped();
+    let before = (events(&app, id), parameters(&app, id));
+    let setup = steps(&mut app);
+    for (tapped, over, elsewhere) in [
+        ("/all/tilt/angle", "/all/tilt/gain", "/all/tilt/slope"),
+        ("/all/tilt/stop", "/all/tilt/start", "/all/tilt/start"),
+    ] {
+        let key = &keys[tapped];
+        let at = title(&app, id, key);
+        let over = title(&app, id, &keys[over]);
+        let mut interaction = Interaction::new();
+        input(&mut interaction, &mut app, id, moved(at), at);
+        tap(&mut interaction, &mut app, id, at);
+        // The tap selects, as a click on the title always has, and leaves no drag armed.
+        assert_eq!(selected(&app, id).as_ref(), Some(key), "{tapped}");
+        assert!(app.device_chain.entry_drag.is_none(), "{tapped}");
+        // The button up, the pointer wanders over another title of its kind.
+        let near = Point::new(at.x, at.y + 6.0);
+        for point in [near, over, over] {
+            input(&mut interaction, &mut app, id, moved(point), point);
+        }
+        assert!(app.device_chain.entry_drag.is_none(), "{tapped}");
+        // A later click elsewhere is a click there, not the drop of the tapped entry.
+        let elsewhere = title(&app, id, &keys[elsewhere]);
+        drag(&mut interaction, &mut app, id, elsewhere, &[]);
+        assert_eq!((events(&app, id), parameters(&app, id)), before, "{tapped}");
+    }
+    assert_eq!(steps(&mut app), setup);
+    // After a tap, a press, move and release still reorders.
+    let (angle, gain) = (&keys["/all/tilt/angle"], &keys["/all/tilt/gain"]);
+    let from = title(&app, id, angle);
+    let onto = title(&app, id, gain);
+    let mut interaction = Interaction::new();
+    tap(&mut interaction, &mut app, id, from);
+    let near = Point::new(from.x, from.y + 6.0);
+    drag(&mut interaction, &mut app, id, from, &[near, onto, onto]);
+    assert_eq!(
+        parameters(&app, id),
+        [
+            "/all/tilt/angle",
+            "/all/tilt/gain",
+            "/all/tilt/slope",
+            "/all/bg/gain"
+        ]
+    );
+    assert_eq!(steps(&mut app), setup + 1);
+}

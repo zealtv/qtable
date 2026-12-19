@@ -379,6 +379,35 @@ fn bounds_the_size_of_the_reply() {
     ));
 }
 
+// A bopOS set with an EQ answered 2,457,231 bytes on 2026-12-17, which the old 2 MiB default
+// refused. The default takes a reply that size and still refuses one past 8 MiB.
+#[test]
+fn the_default_limit_takes_a_receiver_tree_of_a_few_megabytes_and_refuses_one_past_8_mib() {
+    assert_eq!(Limits::default().max_body, 8 * 1024 * 1024);
+    let sized = |bytes: usize| {
+        let frame = r#"{"DESCRIPTION":""}"#.len();
+        format!(r#"{{"DESCRIPTION":"{}"}}"#, "x".repeat(bytes - frame))
+    };
+    let tree = sized(2_457_231);
+    assert_eq!(tree.len(), 2_457_231);
+    let stub = Stub::start();
+    stub.serve_server(&tree, "{}");
+    assert!(
+        fetch(&stub.url(), &limits()).is_ok(),
+        "the tree that was 17% over the old limit imports"
+    );
+
+    let stub = Stub::start();
+    stub.serve_server(&sized(8 * 1024 * 1024 + 1), "{}");
+    assert!(matches!(
+        expect_err(&stub.url(), &limits()),
+        FetchError::Http {
+            request: "the tree",
+            error: HttpError::TooLarge(n)
+        } if n == 8 * 1024 * 1024
+    ));
+}
+
 #[test]
 fn refuses_a_status_that_is_not_200() {
     for (code, reason) in [

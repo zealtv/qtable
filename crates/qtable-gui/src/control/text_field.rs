@@ -21,6 +21,8 @@ use iced::{Element, Event, Length, Pixels, Rectangle, Renderer, Size, Theme, Vec
 pub(crate) struct TextField<'a, M> {
     input: TextInput<'a, M>,
     on_enter: Option<M>,
+    height: f32,
+    padding: iced::Padding,
 }
 
 impl<'a, M: Clone + 'a> TextField<'a, M> {
@@ -28,7 +30,10 @@ impl<'a, M: Clone + 'a> TextField<'a, M> {
         Self {
             input: text_input(placeholder, value),
             on_enter: None,
+            height: crate::style::detail::CONTROL_HEIGHT,
+            padding: [2, 4].into(),
         }
+        .padding([2, 4])
     }
     pub(crate) fn id(mut self, id: impl Into<iced::widget::Id>) -> Self {
         self.input = self.input.id(id);
@@ -58,7 +63,19 @@ impl<'a, M: Clone + 'a> TextField<'a, M> {
         self
     }
     pub(crate) fn padding(mut self, padding: impl Into<iced::Padding>) -> Self {
-        self.input = self.input.padding(padding);
+        self.padding = padding.into();
+        self.input = self.input.padding(self.padding);
+        let height = self.height;
+        self.height(height)
+    }
+    /// Fix the full field height, including padding, independently of the font size.
+    pub(crate) fn height(mut self, height: f32) -> Self {
+        self.height = height;
+        self.input = self
+            .input
+            .line_height(iced::widget::text::LineHeight::Absolute(Pixels(
+                (height - self.padding.y()).max(0.0),
+            )));
         self
     }
     pub(crate) fn size(mut self, size: impl Into<Pixels>) -> Self {

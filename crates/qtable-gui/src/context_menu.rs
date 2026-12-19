@@ -609,20 +609,26 @@ fn swatch<'a>(
         .height(Length::Fixed(SWATCH_H))
         .padding(0)
         .on_press(Message::Edit(recolour))
-        .style(move |_, status| button::Style {
-            background: Some(to_colour(colour).into()),
-            border: Border {
-                color: match (current, status) {
-                    (true, _) => crate::control::LIVE_DARK.clip_text_light,
-                    (false, button::Status::Hovered) => TEXT,
-                    _ => Color::TRANSPARENT,
-                },
-                width: if current { 2.0 } else { 1.0 },
-                radius: crate::control::LIVE_DARK.corner_control.into(),
-            },
-            ..button::Style::default()
-        })
+        .style(move |_, status| swatch_style(colour, current, status))
         .info(info, Message::Info)
+}
+
+/// A colour swatch is a plain square, as Live's are (decided 2026-12-17): the current colour takes
+/// a 2 px light ring and a hovered one a 1 px ring, with no rounding.
+fn swatch_style(colour: Colour, current: bool, status: button::Status) -> button::Style {
+    button::Style {
+        background: Some(to_colour(colour).into()),
+        border: Border {
+            color: match (current, status) {
+                (true, _) => crate::control::LIVE_DARK.clip_text_light,
+                (false, button::Status::Hovered) => TEXT,
+                _ => Color::TRANSPARENT,
+            },
+            width: if current { 2.0 } else { 1.0 },
+            radius: 0.0.into(),
+        },
+        ..button::Style::default()
+    }
 }
 
 /// Unattended screenshots: `QTABLE_CAPTURE_CLIP=menu` opens the menu on the first clip,

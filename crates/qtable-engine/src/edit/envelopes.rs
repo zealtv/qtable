@@ -245,10 +245,17 @@ pub(super) fn conform_points(
         let value = if let Some(old) =
             old.filter(|o| o.control == Control::Enum && new.control == Control::Enum)
         {
-            old.options
-                .get(point.value as usize)
-                .and_then(|o| new.options.iter().position(|n| n.value == o.value))
-                .map_or_else(|| new.default_value(), |i| i as f64)
+            if old.value_type != new.value_type {
+                // A type change keeps the options' order and count, and only renumbers or
+                // retexts their values (decided 2026-12-19): a point keeps the option it
+                // chose, which value equality across two types can't find.
+                (point.value.max(0.0) as usize).min(new.options.len().saturating_sub(1)) as f64
+            } else {
+                old.options
+                    .get(point.value as usize)
+                    .and_then(|o| new.options.iter().position(|n| n.value == o.value))
+                    .map_or_else(|| new.default_value(), |i| i as f64)
+            }
         } else if new.control == Control::Toggle
             && old.is_some_and(|o| o.control != Control::Toggle)
         {

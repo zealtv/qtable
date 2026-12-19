@@ -741,3 +741,88 @@ fn devices_sit_chain_gap_apart_on_the_chain_background() {
         assert_eq!(b.x - (a.x + a.width), detail::CHAIN_GAP);
     }
 }
+
+/// Hands `events` to one freshly built chain, as iced hands every event since its last update
+/// to the tree it built before them, then applies the chain's messages and the window
+/// subscription's message for each event, in that order.
+fn chain_batch(app: &mut App, events: &[(Event, Point)]) {
+    let track = app.project().tracks[0].clone();
+    let renderer = crate::grid::test_renderer();
+    let size = Size::new(1800.0, 200.0);
+    let mut messages = vec![];
+    {
+        let mut widget = host::region(
+            row(track
+                .devices
+                .iter()
+                .map(|d| frame::device(app, d, crate::control_focus::View::Track)))
+            .spacing(4)
+            .height(Length::Fill),
+            &track,
+            &app.project().definitions,
+            &app.device_chain,
+            Point::ORIGIN,
+        );
+        let mut tree = Tree::new(&widget);
+        let node = widget.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, size),
+        );
+        for (event, point) in events {
+            widget.as_widget_mut().update(
+                &mut tree,
+                event,
+                Layout::new(&node),
+                mouse::Cursor::Available(*point),
+                &renderer,
+                &mut iced::advanced::clipboard::Null,
+                &mut Shell::new(&mut messages),
+                &Rectangle::with_size(size),
+            );
+        }
+    }
+    for message in messages {
+        send(app, message);
+    }
+    for (event, _) in events {
+        if let Some(message) = crate::window_event(event.clone(), iced::event::Status::Ignored) {
+            send(app, message);
+        }
+    }
+}
+
+#[test]
+fn a_tap_on_a_device_title_then_moves_with_the_button_up_drag_nothing() {
+    // A trackpad's tap often brings its press and release in one batch, to a chain built before
+    // the press armed the drag (tour of v4.4.0, 2026-12-19).
+    let mut app = app();
+    let ids = ids(&app);
+    let revision = app.project_revision();
+    let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+    let release = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+    let title = Point::new(30.0, 10.0);
+    chain_batch(
+        &mut app,
+        &[(press.clone(), title), (release.clone(), title)],
+    );
+    assert_eq!(app.selection.devices, [ids[0]]);
+    assert!(app.device_chain.drag.is_none());
+    // The button up, the pointer wanders to the chain's end; a later click there drops nothing.
+    let end = Point::new(1700.0, 100.0);
+    let moved = Event::Mouse(mouse::Event::CursorMoved { position: end });
+    send(&mut app, Message::CursorMoved(end));
+    chain_batch(&mut app, &[(moved.clone(), end)]);
+    assert!(app.device_chain.drag.is_none());
+    chain_batch(&mut app, &[(press.clone(), end)]);
+    chain_batch(&mut app, &[(release.clone(), end)]);
+    assert_eq!(self::ids(&app), ids);
+    assert_eq!(app.project_revision(), revision);
+    // A press, move and release still moves the device: 1700 points in lies in the third
+    // device's left half, so the first lands before it.
+    chain_batch(&mut app, &[(press, title)]);
+    send(&mut app, Message::CursorMoved(end));
+    chain_batch(&mut app, &[(moved, end)]);
+    chain_batch(&mut app, &[(release, end)]);
+    assert_eq!(self::ids(&app), [ids[1], ids[0], ids[2]]);
+}

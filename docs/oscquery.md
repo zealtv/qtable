@@ -17,7 +17,7 @@ the receiver afterwards: no WebSocket, `LISTEN` or `PATH_*` messages. To pick up
   addresses is the computer's own; a service with only IPv6, or port 0, shows nothing). A person can also type `host:port`, or a URL with a path to read only that part of the tree.
   `qtable import <set> <url>` does the same from the command line.
 - **Asking.** `GET <path>` for the tree, and `GET /?HOST_INFO`. Plain `http://` only: no TLS, redirects,
-  compression or keep-alive. The tree must answer `200` within 10 seconds, with at most 2 MiB and JSON nested no deeper than
+  compression or keep-alive. The tree must answer `200` within 10 seconds, with at most 8 MiB and JSON nested no deeper than
   about 30 levels of nodes (`HOST_INFO` has the same limits). A failed `HOST_INFO` still imports the tree, but
   with no Output.
 - **Keeping.** The set stores the tree and `HOST_INFO` exactly as received, with the time, as a record. Unknown
@@ -192,7 +192,7 @@ siblings yet, so number the siblings consecutively (or name them in a list) to m
 6. Alternate argument lists are `OVERLOADS`, each with its own `TYPE`, `RANGE` and `ARGUMENT_NAMES`.
 7. `HOST_INFO` has `NAME`, `OSC_IP`, `OSC_PORT` and `"OSC_TRANSPORT": "UDP"`, and `EXTENSIONS` lists what
    the tree uses.
-8. The tree stays under 2 MiB and answers in well under 10 seconds, over plain HTTP, and advertises
+8. The tree stays under 8 MiB and answers in well under 10 seconds, over plain HTTP, and advertises
    `_oscjson._tcp` so it shows up unasked.
 
 ## An example

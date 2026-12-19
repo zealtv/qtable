@@ -315,3 +315,22 @@ fn slot_and_header_menus_offer_tracks_only_where_they_can_paste() {
         Some(false)
     );
 }
+
+#[test]
+fn colour_swatches_are_square_in_every_state() {
+    let colour = Colour {
+        red: 10,
+        green: 20,
+        blue: 30,
+    };
+    for current in [false, true] {
+        for status in [
+            button::Status::Active,
+            button::Status::Hovered,
+            button::Status::Pressed,
+        ] {
+            let style = swatch_style(colour, current, status);
+            assert_eq!(style.border.radius, iced::border::Radius::from(0.0));
+        }
+    }
+}

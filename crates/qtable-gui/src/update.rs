@@ -150,6 +150,7 @@ fn update_received(app: &mut App, message: Message) -> Task<Message> {
                 | Message::CursorMoved(_)
                 | Message::WindowResized(_)
                 | Message::RouteAnchored(..)
+                | Message::ChooserAnchored(..)
                 | Message::KeyPressed { .. }
                 | Message::MappedKey(_)
                 | Message::KeyReleased(_)
@@ -208,8 +209,8 @@ fn update_received(app: &mut App, message: Message) -> Task<Message> {
         }
     }
     let rejected = crate::typing::commit(app, &commits)
-        .rejected_field()
-        .and_then(|key| app.drafts.errors.get(&key).cloned());
+        .rejected_message()
+        .map(str::to_owned);
     if let Some(key) = changed {
         app.pending_field = Some(key);
         app.drafts.errors.remove(&key);
@@ -250,8 +251,10 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
     match message {
         Message::Browser(action) => {
             if matches!(action, crate::browser::Action::Release) {
+                // The window-wide left release.
                 app.dividers.end();
                 let dropped = crate::browser::update(app, action);
+                crate::device_chain::released(app);
                 return Task::batch([
                     dropped,
                     crate::field_focus::check(app),
@@ -488,6 +491,13 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
         }
         Message::RouteAnchored(owner, generation, bounds) => {
             app.anchor_route_dropdown(owner, generation, bounds)
+        }
+        Message::ChooserAnchored(track, slot, which, bounds) => {
+            crate::inspector::lane_view::anchor_chooser(app, track, slot, which, bounds)
+        }
+        Message::Inspector(crate::inspector::Message::OpenChooser(track, slot, which)) => {
+            crate::detail_switch::focus(app, crate::detail_switch::View::Clip);
+            return crate::inspector::lane_view::open_chooser(app, track, slot, which);
         }
         Message::ClipShortcut(shortcut) => return crate::clip_shortcuts::update(app, shortcut),
         Message::Inspector(crate::inspector::Message::ControlFocused(id)) => {

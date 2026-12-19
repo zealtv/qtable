@@ -9,6 +9,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
+pub(crate) use ports_panel::switch_looks;
 pub(crate) use ports_panel::{indicator, tab};
 pub(crate) use wake::subscription;
 
@@ -35,6 +37,9 @@ pub(crate) struct State {
     pub last_activity: Option<Instant>,
     pub debug_log: VecDeque<Envelope>,
     debug_print: bool,
+    /// A capture's stand-in ports: the hardware snapshot does not replace them.
+    #[cfg(any(test, feature = "dev-hooks"))]
+    held_ports: bool,
 }
 
 impl Default for State {
@@ -53,6 +58,8 @@ impl Default for State {
             last_activity: None,
             debug_log: VecDeque::new(),
             debug_print: false,
+            #[cfg(any(test, feature = "dev-hooks"))]
+            held_ports: false,
         }
     }
 }
@@ -144,7 +151,35 @@ impl State {
         Ok(())
     }
 
+    /// A capture draws the MIDI tab with three ports, whatever hardware is attached: Launchpad
+    /// (connected, Remote off), Keys (connected, on) and Old Controller (saved on, not
+    /// connected). Nothing is saved.
+    #[cfg(any(test, feature = "dev-hooks"))]
+    pub(crate) fn hold_midi_ports(&mut self) {
+        let port = |name: &str| qtable_remote::Port {
+            id: name.into(),
+            name: name.into(),
+            remote: false,
+            connected: true,
+            error: None,
+        };
+        self.ports = PortSnapshot {
+            ports: vec![port("Launchpad"), port("Keys")],
+            error: None,
+        };
+        self.settings.midi.remote.insert("Keys".into(), true);
+        self.settings
+            .midi
+            .remote
+            .insert("Old Controller".into(), true);
+        self.held_ports = true;
+    }
+
     pub fn refresh_ports(&mut self) -> Option<String> {
+        #[cfg(any(test, feature = "dev-hooks"))]
+        if self.held_ports {
+            return None;
+        }
         let ports = self.runtime.as_ref()?.snapshot();
         let error = if ports != self.ports {
             ports

@@ -131,7 +131,7 @@ fn endpoint<'a>(app: &'a App, output: &'a Track, view: View) -> Element<'a, Mess
                             Number::new("port")
                         )
                         .nudge(crate::control::Nudge::integer(1.0, f64::from(u16::MAX)))
-                        .role(SizeRole::Port),
+                        .role(SizeRole::Fill),
                         &port,
                         move |value| Message::Outputs(OutputMessage::OutputPortChanged(id, value)),
                         Message::Outputs(OutputMessage::OutputPortSubmitted(id, port.clone())),
@@ -144,7 +144,7 @@ fn endpoint<'a>(app: &'a App, output: &'a Track, view: View) -> Element<'a, Mess
         crate::outputs::mode_toggles(app, output, view),
     ]
     .spacing(CONTROL_GAP)
-    .width(Length::Fixed(detail::OUTPUT_COLUMN_WIDTH));
+    .width(Length::Fill);
     if let Some(note) = crate::outputs::unresolved_note(app, output) {
         body = body.push(note);
     }

@@ -45,7 +45,7 @@ fn scene_tempo_and_signature_round_trip_and_are_left_out_when_unset() {
     let loaded = file::load(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
     assert_eq!(loaded.scenes, project.scenes);
-    assert!(text.contains("version: 26,"), "{text}");
+    assert!(text.contains("version: 27,"), "{text}");
     assert!(text.contains("tempo: (90.0),"), "{text}");
     assert!(
         text.contains("time_signature: (\n                    numerator: 7,"),

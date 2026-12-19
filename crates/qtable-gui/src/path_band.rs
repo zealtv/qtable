@@ -45,6 +45,7 @@ pub(crate) fn path(app: &App, track: TrackId) -> Element<'_, Message> {
         column![
             text("Path")
                 .size(detail::COMPACT_TEXT_SIZE)
+                .line_height(1.0)
                 .color(style::DISABLED)
                 .wrapping(text::Wrapping::None),
             field
@@ -112,7 +113,20 @@ mod tests {
             let node = row.as_widget_mut().layout(
                 &mut tree,
                 &renderer,
-                &layout::Limits::new(Size::ZERO, Size::new(104.0, 200.0)),
+                &layout::Limits::new(
+                    Size::ZERO,
+                    Size::new(104.0, crate::grid::Row::Path.content_height()),
+                ),
+            );
+            let found = crate::control_focus::test_registry::rectangles_in::<_, DraftKey>(
+                &mut row,
+                Size::new(104.0, crate::grid::Row::Path.content_height()),
+            );
+            let bounds = found[0].1;
+            assert_eq!(bounds.height, detail::CONTROL_HEIGHT);
+            assert!(
+                bounds.y + bounds.height
+                    <= crate::grid::Row::Path.content_height() - detail::STRIP_INSET
             );
             assert!(
                 node.size().width.is_finite() && node.size().height > 0.0,

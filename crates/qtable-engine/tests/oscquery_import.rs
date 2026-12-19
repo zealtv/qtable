@@ -730,13 +730,13 @@ fn formats_before_24_are_refused_by_their_header() {
     // the format 24 tests in `file/v24/tests.rs` cover that.
     let kept = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v19-template.ron");
     let text = fs::read_to_string(&kept).unwrap();
-    assert!(text.contains("version: 26,"));
+    assert!(text.contains("version: 27,"));
     assert!(file::load(&kept).is_ok());
     for version in [23, 22, 21, 20, 19, 18] {
         let path = temp(&format!("v{version}"));
         fs::write(
             &path,
-            text.replace("version: 26,", &format!("version: {version},")),
+            text.replace("version: 27,", &format!("version: {version},")),
         )
         .unwrap();
         let loaded = file::load(&path);
@@ -792,7 +792,7 @@ fn the_format_20_fixture_of_an_import_keeps_what_the_receiver_sent() {
     assert!(
         fs::read_to_string(&file_path)
             .unwrap()
-            .contains("version: 26,")
+            .contains("version: 27,")
     );
     let project = file::load(&file_path).unwrap();
     let definition = project.definitions.iter().next().unwrap();

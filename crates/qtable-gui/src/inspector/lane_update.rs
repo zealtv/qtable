@@ -22,9 +22,6 @@ pub(crate) fn handle(app: &mut App, message: Message) -> Option<Message> {
         Message::GoToParameter(track, argument) => {
             crate::device_chain::go_to_argument(app, track, &argument)
         }
-        Message::OpenChooser(track, slot, which) => {
-            super::lane_view::open_chooser(app, track, slot, which)
-        }
         Message::ChooseDevice(track, slot, device) => {
             super::lane_view::choose_device(app, track, slot, device)
         }

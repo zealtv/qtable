@@ -36,13 +36,52 @@ pub(crate) enum Which {
     Control,
 }
 
+impl Which {
+    /// The name its closed face carries as a control (`faces`), and so the key the open list
+    /// finds the face's bounds by.
+    pub(crate) fn face_name(self) -> &'static str {
+        match self {
+            Which::Device => "device-chooser",
+            Which::Control => "control-chooser",
+        }
+    }
+}
+
 /// Where the open list sits, and which chooser it belongs to.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct OpenChooser {
-    pub at: Point,
+    /// Below the closed face, left edges aligned, or above it when the room below runs short
+    /// (`Anchor::below`): never over the face, never past the window's edge. Until the face is
+    /// measured (`pending`) it holds the click.
+    pub at: Anchor,
+    /// The face's bounds have been asked for and not yet answered: no list is drawn.
+    pub pending: bool,
     pub track: TrackId,
     pub slot: usize,
     pub which: Which,
+}
+
+/// The gap between a closed face and its open list.
+pub(crate) const FACE_GAP: f32 = 2.0;
+
+impl OpenChooser {
+    /// The list opens at a click, waiting for its face's bounds (`anchored`).
+    pub(crate) fn at_click(track: TrackId, slot: usize, which: Which, click: Point) -> Self {
+        Self {
+            at: Anchor::point(click),
+            pending: true,
+            track,
+            slot,
+            which,
+        }
+    }
+
+    /// The list opens below the face `bounds` (or above it, when the room below runs short).
+    pub(crate) fn anchored(mut self, bounds: iced::Rectangle) -> Self {
+        self.at = Anchor::below(bounds, FACE_GAP);
+        self.pending = false;
+        self
+    }
 }
 
 impl OpenChooser {
@@ -265,7 +304,7 @@ pub(crate) fn view<'a>(app: &App, open: OpenChooser) -> Element<'a, Message> {
     let content = menu::capped_height(rows.iter().map(|_| true), VISIBLE_ROWS);
     let size = Size::new(PANEL_W, menu::panel_height(content));
     let theme = app.theme;
-    menu::layer(Anchor::point(open.at), Message::CloseOverlay, move || {
+    menu::layer(open.at, Message::CloseOverlay, move || {
         let list = menu::scrolling(
             rows.iter()
                 .cloned()

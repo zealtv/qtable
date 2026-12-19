@@ -586,7 +586,7 @@ fn a_set_round_trips_its_variables_pins_and_control_value() {
     let outside = file::load(&path);
     std::fs::remove_dir_all(&dir).unwrap();
     for written in [
-        "version: 26,",
+        "version: 27,",
         "path: \"/{box}/{group}\"",
         "values: [Range(0, 3),]",
         "values: [Name(\"strings\"), Name(\"brass\")",

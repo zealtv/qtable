@@ -1,4 +1,11 @@
-use super::view::{EDITOR_WIDTH, ENTRY_WIDTH};
+use super::view::{EDITOR_WIDTH, ENTRY_WIDTH, INSPECTOR_WIDTH};
+
+/// Room to lay a device out in: an expanded Target holds its two editors (555 px) left of a face
+/// that grows with its definitions, so a narrower test layout would squeeze the face off its end.
+const ROOM: iced::Size = iced::Size {
+    width: 1600.0,
+    height: 900.0,
+};
 use super::*;
 use crate::messages::Message;
 use qtable_engine::engine::Engine;
@@ -215,7 +222,7 @@ fn rejected_defaults_and_ranges_keep_their_draft_and_status_error() {
     let (mut app, id) = app();
     act(&mut app, Action::Add(id, true));
     for (property_kind, text) in [
-        (DefinitionField::Min, "2"),
+        (DefinitionField::Min, "nope"),
         (DefinitionField::Default, "NaN"),
         (DefinitionField::Max, "1e100"),
         (DefinitionField::Threshold, "-1"),
@@ -229,6 +236,268 @@ fn rejected_defaults_and_ranges_keep_their_draft_and_status_error() {
     property(&mut app, id, 0, DefinitionField::Default, "0.125");
     assert_eq!(fields(&app, id)[0].default, OscArgument::Float(0.125));
     assert_eq!(selected_values(&app, id)[0], Some(0.0));
+}
+
+fn range_of(app: &App, id: DeviceId) -> Option<[f64; 2]> {
+    fields(app, id)[0].range
+}
+
+#[test]
+fn a_bound_typed_past_the_other_lands_and_the_other_slides_with_a_notice() {
+    for (steps, expected, notices) in [
+        // A new parameter starts at 0 to 1: Min first, then Max.
+        (
+            [(DefinitionField::Min, "10"), (DefinitionField::Max, "20")],
+            [10.0, 20.0],
+            ["Max moved to 11.00", ""],
+        ),
+        // Max first, then Min: the other order lands too.
+        (
+            [(DefinitionField::Max, "-5"), (DefinitionField::Min, "-10")],
+            [-10.0, -5.0],
+            ["Min moved to -6.00", ""],
+        ),
+    ] {
+        let (mut app, id) = app();
+        act(&mut app, Action::Add(id, true));
+        crate::gesture_steps::boundary(&mut app);
+        let mut first = [0.0, 1.0];
+        for (n, ((which, text), notice)) in steps.into_iter().zip(notices).enumerate() {
+            property(&mut app, id, 0, which, text);
+            crate::gesture_steps::boundary(&mut app);
+            if n == 0 {
+                first = range_of(&app, id).unwrap();
+            }
+            let key = DraftKey::Target(id, TargetField::Definition(0, which));
+            assert!(!app.drafts.errors.contains_key(&key), "{text}");
+            if notice.is_empty() {
+                // Landing inside the pair moves nothing, so there is nothing to say.
+                assert_eq!(app.status.message(), None);
+            } else {
+                // The notice leads; what the edit itself reported (the Default and the held value
+                // that moved with the range) follows it.
+                assert!(
+                    app.status.message().is_some_and(|m| m.starts_with(notice)),
+                    "{:?}",
+                    app.status.message()
+                );
+                assert_eq!(app.status.severity(), crate::status::Severity::Notice);
+            }
+        }
+        assert_eq!(range_of(&app, id), Some(expected));
+        // Each landing is one edit: undo steps back through them one at a time.
+        app.engine.execute(Command::Undo).unwrap();
+        app.snapshot = app.engine.snapshot();
+        assert_eq!(
+            range_of(&app, id),
+            Some(first),
+            "one undo takes back one landing"
+        );
+        let _ = crate::undo::update(&mut app, crate::undo::Step::Undo);
+        assert_eq!(range_of(&app, id), Some([0.0, 1.0]));
+    }
+}
+
+/// The key of the selected parameter's first argument's `property` box.
+fn box_key(id: DeviceId, property: DefinitionField) -> DraftKey {
+    DraftKey::Target(id, TargetField::Definition(0, property))
+}
+
+/// What clicking away from the pending field sends once the widget reports the focus gone.
+fn click_away(app: &mut App) {
+    let key = app.pending_field.expect("a field is pending");
+    let value = crate::field_focus::value(app, key).unwrap();
+    let message = Message::FieldFocusChecked(key, value, app.project_generation, false);
+    let _ = crate::update::update(app, message);
+}
+
+#[test]
+fn an_empty_number_box_puts_the_stored_value_back_with_no_error() {
+    let (mut app, id) = app();
+    act(&mut app, Action::Add(id, true));
+    for property in [
+        DefinitionField::Min,
+        DefinitionField::Max,
+        DefinitionField::Default,
+        DefinitionField::Threshold,
+    ] {
+        let before = fields(&app, id)[0].clone();
+        property_text(&mut app, id, property, "  ");
+        let key = box_key(id, property);
+        assert!(!app.drafts.values.contains_key(&key), "{property:?}");
+        assert!(!app.drafts.errors.contains_key(&key), "{property:?}");
+        assert_ne!(app.status.severity(), crate::status::Severity::Error);
+        assert_eq!(fields(&app, id)[0], before);
+    }
+}
+
+fn property_text(app: &mut App, id: DeviceId, property: DefinitionField, text: &str) {
+    let key = box_key(id, property);
+    act(app, Action::Draft(key, text.into()));
+    act(app, Action::Submit(key));
+}
+
+#[test]
+fn a_fraction_typed_into_an_int_box_rounds() {
+    let (mut app, id) = app();
+    act(&mut app, Action::Add(id, true));
+    let entry = selected(&app, id).unwrap();
+    let field = fields(&app, id)[0].key.clone();
+    definition(
+        &mut app,
+        id,
+        DefinitionEdit::SetFieldType {
+            entry,
+            field,
+            value_type: FieldType::Int,
+        },
+    );
+    assert_eq!(range_of(&app, id), Some([0.0, 1.0]));
+    // "0.5" on a bound rounds to 1; Max 2.5 to 3; a default 1.4 to 1.
+    property_text(&mut app, id, DefinitionField::Max, "2.5");
+    assert_eq!(range_of(&app, id), Some([0.0, 3.0]));
+    property_text(&mut app, id, DefinitionField::Min, "0.5");
+    assert_eq!(range_of(&app, id), Some([1.0, 3.0]));
+    property_text(&mut app, id, DefinitionField::Default, "1.4");
+    assert_eq!(fields(&app, id)[0].default, OscArgument::Int(1));
+    assert!(app.drafts.errors.is_empty());
+}
+
+#[test]
+fn a_refusal_on_enter_keeps_the_text_the_red_frame_and_the_keyboard() {
+    let (mut app, id) = app();
+    act(&mut app, Action::Add(id, true));
+    property(&mut app, id, 0, DefinitionField::Min, "-");
+    let key = box_key(id, DefinitionField::Min);
+    assert_eq!(app.drafts.values.get(&key).map(String::as_str), Some("-"));
+    assert!(app.drafts.errors.contains_key(&key));
+    assert_eq!(app.pending_field, Some(key));
+    assert!(
+        app.last_message_rejected,
+        "Enter does not let go of the field"
+    );
+    assert_eq!(range_of(&app, id), Some([0.0, 1.0]));
+}
+
+#[test]
+fn a_refusal_on_click_away_restores_the_value_and_names_the_field() {
+    let (mut app, id) = app();
+    act(&mut app, Action::Add(id, true));
+    let key = box_key(id, DefinitionField::Min);
+    act(&mut app, Action::Draft(key, "-".into()));
+    app.pending_field = Some(key);
+    click_away(&mut app);
+    assert!(
+        !app.drafts.values.contains_key(&key),
+        "the box shows the stored value"
+    );
+    assert!(!app.drafts.errors.contains_key(&key));
+    assert_eq!(range_of(&app, id), Some([0.0, 1.0]));
+    assert_eq!(app.status.severity(), crate::status::Severity::Error);
+    assert_eq!(app.status.message(), Some("Min: \"-\" is not a number"));
+    // Enter's refusal, then a click away, ends the same way.
+    property(&mut app, id, 0, DefinitionField::Max, "x");
+    click_away(&mut app);
+    assert!(
+        !app.drafts
+            .values
+            .contains_key(&box_key(id, DefinitionField::Max))
+    );
+    assert_eq!(app.status.message(), Some("Max: \"x\" is not a number"));
+}
+
+#[test]
+fn a_default_typed_outside_the_range_lands_and_moves_the_nearer_bound() {
+    let (mut app, id) = app();
+    act(&mut app, Action::Add(id, true));
+    let entry = selected(&app, id).unwrap();
+    let field = fields(&app, id)[0].key.clone();
+    definition(
+        &mut app,
+        id,
+        DefinitionEdit::SetFieldType {
+            entry,
+            field,
+            value_type: FieldType::Int,
+        },
+    );
+    crate::gesture_steps::boundary(&mut app);
+    // 64 on a 0 to 1 Int: the Default lands and Max goes to 64, with a notice.
+    property_text(&mut app, id, DefinitionField::Default, "64");
+    assert!(app.drafts.errors.is_empty(), "{:?}", app.drafts.errors);
+    assert_eq!(fields(&app, id)[0].default, OscArgument::Int(64));
+    assert_eq!(range_of(&app, id), Some([0.0, 64.0]));
+    assert_eq!(app.status.message(), Some("Max moved to 64"));
+    // Below the range, Min follows.
+    property_text(&mut app, id, DefinitionField::Default, "-3");
+    assert_eq!(range_of(&app, id), Some([-3.0, 64.0]));
+    assert_eq!(app.status.message(), Some("Min moved to -3"));
+    // Inside the range moves nothing and says nothing.
+    property_text(&mut app, id, DefinitionField::Default, "10");
+    assert_eq!(range_of(&app, id), Some([-3.0, 64.0]));
+    assert_eq!(app.status.message(), None);
+    // One undo takes the Default and its bound back together.
+    crate::gesture_steps::boundary(&mut app);
+    property_text(&mut app, id, DefinitionField::Default, "100");
+    crate::gesture_steps::boundary(&mut app);
+    let _ = crate::undo::update(&mut app, crate::undo::Step::Undo);
+    assert_eq!(fields(&app, id)[0].default, OscArgument::Int(10));
+    assert_eq!(range_of(&app, id), Some([-3.0, 64.0]));
+}
+
+#[test]
+fn narrowing_a_range_past_the_default_says_what_moved() {
+    let (mut app, id) = app();
+    act(&mut app, Action::Add(id, true));
+    property_text(&mut app, id, DefinitionField::Min, "0.7");
+    assert_eq!(range_of(&app, id), Some([0.7, 1.0]));
+    assert_eq!(fields(&app, id)[0].default, OscArgument::Float(0.7));
+    assert_eq!(
+        app.status.message(),
+        Some("Default moved to 0.70; 1 Target's value moved")
+    );
+    assert_eq!(app.status.severity(), crate::status::Severity::Notice);
+}
+
+#[test]
+fn a_type_trip_through_bool_says_what_it_set_aside_and_brought_back() {
+    let (mut app, id) = app();
+    act(&mut app, Action::Add(id, true));
+    property_text(&mut app, id, DefinitionField::Max, "127");
+    let entry = selected(&app, id).unwrap();
+    let field = fields(&app, id)[0].key.clone();
+    let retype = |value_type| DefinitionEdit::SetFieldType {
+        entry: entry.clone(),
+        field: field.clone(),
+        value_type,
+    };
+    definition(&mut app, id, retype(FieldType::Bool));
+    assert_eq!(app.status.message(), Some("Range 0 to 127 set aside"));
+    assert_eq!(app.status.severity(), crate::status::Severity::Notice);
+    assert_eq!(range_of(&app, id), None);
+    definition(&mut app, id, retype(FieldType::Float));
+    assert_eq!(app.status.message(), Some("Range 0 to 127 brought back"));
+    assert_eq!(range_of(&app, id), Some([0.0, 127.0]));
+}
+
+#[test]
+fn a_range_the_model_refuses_is_still_refused_from_any_client() {
+    let (mut app, id) = app();
+    act(&mut app, Action::Add(id, true));
+    let field = fields(&app, id)[0].key.clone();
+    let before = range_of(&app, id);
+    let entry = selected(&app, id).unwrap();
+    definition(
+        &mut app,
+        id,
+        DefinitionEdit::SetFieldRange {
+            entry,
+            field,
+            range: Some([5.0, 2.0]),
+        },
+    );
+    assert_eq!(range_of(&app, id), before);
+    assert_eq!(app.status.severity(), crate::status::Severity::Error);
 }
 
 #[test]
@@ -713,14 +982,14 @@ fn face_gesture(
         app.project().device(id).unwrap().1,
         crate::control_focus::View::Track,
     );
-    let bounds = crate::control_focus::test_registry::rectangles(&mut widget)
+    let bounds = crate::control_focus::test_registry::rectangles_in(&mut widget, ROOM)
         .into_iter()
         .find(|(id, _)| *id == control)
         .unwrap()
         .1;
     let renderer = crate::grid::test_renderer();
     let mut tree = Tree::new(&widget);
-    let size = Size::new(600.0, 900.0);
+    let size = ROOM;
     let node =
         widget
             .as_widget_mut()
@@ -1035,7 +1304,7 @@ fn rendered_dial_drag_previews_on_release_and_blur_commits_then_exact_entry_work
     let key = face_field(&app, id, true, 0, 0);
     let mut widget =
         super::super::frame::device(&app, app.project().device(id).unwrap().1, View::Track);
-    let bounds = crate::control_focus::test_registry::rectangles(&mut widget)
+    let bounds = crate::control_focus::test_registry::rectangles_in(&mut widget, ROOM)
         .into_iter()
         .find(|(id, _)| *id == control)
         .unwrap()
@@ -1354,7 +1623,7 @@ fn cells_are_118_wide_with_the_bang_at_the_top_right_and_110_px_controls() {
     }
     let mut widget =
         super::super::frame::device(&app, app.project().device(id).unwrap().1, View::Track);
-    let rectangles = crate::control_focus::test_registry::rectangles(&mut widget);
+    let rectangles = crate::control_focus::test_registry::rectangles_in(&mut widget, ROOM);
     let bounds = |control: ControlId| rectangles.iter().find(|(id, _)| *id == control).unwrap().1;
     let fire = bounds(ControlId::field_action(
         View::Track,
@@ -1412,7 +1681,7 @@ fn headings_sit_over_each_section_and_enum_labels_over_their_dropdowns() {
     }
     let mut widget =
         super::super::frame::device(&app, app.project().device(id).unwrap().1, View::Track);
-    let rectangles = crate::control_focus::test_registry::rectangles(&mut widget);
+    let rectangles = crate::control_focus::test_registry::rectangles_in(&mut widget, ROOM);
     let bounds = |control: ControlId| rectangles.iter().find(|(id, _)| *id == control).unwrap().1;
     let fire = bounds(ControlId::field_action(
         View::Track,
@@ -1473,7 +1742,7 @@ fn number_text_and_enum_share_one_labelled_row_with_the_label_above() {
     }
     let mut widget =
         super::super::frame::device(&app, app.project().device(id).unwrap().1, View::Track);
-    let rectangles = crate::control_focus::test_registry::rectangles(&mut widget);
+    let rectangles = crate::control_focus::test_registry::rectangles_in(&mut widget, ROOM);
     let field = |position| {
         rectangles
             .iter()
@@ -1521,7 +1790,7 @@ fn click_point(app: &App, id: DeviceId, point: iced::Point) -> Vec<Message> {
     );
     let renderer = crate::grid::test_renderer();
     let mut tree = Tree::new(&widget);
-    let size = Size::new(1200.0, 900.0);
+    let size = ROOM;
     let node =
         widget
             .as_widget_mut()
@@ -1551,7 +1820,7 @@ fn first_title(app: &App, id: DeviceId) -> (iced::Rectangle, iced::Point) {
     use crate::drafts::ControlId;
     let mut widget =
         super::super::frame::device(app, app.project().device(id).unwrap().1, View::Track);
-    let fire = crate::control_focus::test_registry::rectangles(&mut widget)
+    let fire = crate::control_focus::test_registry::rectangles_in(&mut widget, ROOM)
         .into_iter()
         .find(|(control, _)| {
             *control
@@ -1608,14 +1877,14 @@ fn expanding_puts_the_entry_editor_left_of_the_face_and_folding_removes_both_edi
         super::super::face::width(&device(&app), &app.project().definitions),
         face
     );
-    // Folding shifts the same face left by the entry editor and its divider.
+    // Folding shifts the same face left by both editors and their two dividers.
     let collapsed_bang = first_title(&app, id).0;
-    assert_eq!(collapsed_bang.x, expanded_bang.x - ENTRY_WIDTH - 1.0);
+    assert_eq!(collapsed_bang.x, expanded_bang.x - EDITOR_WIDTH - 1.0);
     assert_eq!(collapsed_bang.y, expanded_bang.y);
     assert_eq!(collapsed_bang.size(), expanded_bang.size());
     let mut widget =
         super::super::frame::device(&app, app.project().device(id).unwrap().1, View::Track);
-    let controls = crate::control_focus::test_registry::rectangles(&mut widget);
+    let controls = crate::control_focus::test_registry::rectangles_in(&mut widget, ROOM);
     drop(widget);
     for field in [
         TargetField::Path,
@@ -1752,7 +2021,7 @@ fn the_editor_renders_one_field_block_and_one_tab_per_field() {
         mode,
         crate::control_focus::View::Track,
     );
-    let ids: Vec<_> = crate::control_focus::test_registry::rectangles(&mut widget)
+    let ids: Vec<_> = crate::control_focus::test_registry::rectangles_in(&mut widget, ROOM)
         .into_iter()
         .map(|(control, _)| control)
         .collect();
@@ -1786,7 +2055,7 @@ fn the_face_outlines_the_control_of_the_edited_field_only() {
         act(&mut app, Action::SelectField(id, keys[shown].clone()));
         let mut widget =
             super::super::frame::device(&app, app.project().device(id).unwrap().1, View::Track);
-        let rectangles = crate::control_focus::test_registry::rectangles(&mut widget);
+        let rectangles = crate::control_focus::test_registry::rectangles_in(&mut widget, ROOM);
         let bounds = |position: usize| {
             let wanted = ControlId::field(
                 View::Track,
@@ -1868,13 +2137,18 @@ fn number_boxes_and_editor_numbers_use_compact_device_widths() {
             "{property:?}"
         );
     }
+    // Type and Control are short choices, at least the 72 px one, but fill their column so
+    // they end on the row's edge (2026-12-19).
+    let content_end = EDITOR_WIDTH - f32::from(detail::PANEL_INSET);
     for name in ["type", "control"] {
         let control = ControlId::field_action(
             View::Track,
             DraftKey::Target(id, TargetField::Definition(0, DefinitionField::Name)),
             name,
         );
-        assert_eq!(bounds(control).width, detail::DEVICE_CHOICE_WIDTH);
+        let r = bounds(control);
+        assert!(r.width >= detail::DEVICE_CHOICE_WIDTH, "{name}: {r:?}");
+        assert_eq!(r.x + r.width, content_end, "{name}");
     }
     let min = bounds(field_id(TargetField::Definition(0, DefinitionField::Min)));
     let max = bounds(field_id(TargetField::Definition(0, DefinitionField::Max)));
@@ -1887,7 +2161,7 @@ fn number_boxes_and_editor_numbers_use_compact_device_widths() {
 }
 
 #[test]
-fn the_expanded_target_lays_out_entry_editor_face_and_argument_inspector_without_scrolling() {
+fn the_expanded_target_lays_out_entry_editor_argument_inspector_and_face_without_scrolling() {
     use crate::control_focus::View;
     use crate::drafts::ControlId;
     use crate::style::detail;
@@ -1910,21 +2184,23 @@ fn the_expanded_target_lays_out_entry_editor_face_and_argument_inspector_without
     let argument_name = bounds(field(TargetField::Definition(0, DefinitionField::Name)));
     let face_control = bounds(field(TargetField::Face(true, 0, 0)));
     let entry_area = 0.0..ENTRY_WIDTH;
-    let face_area = entry_area.end + 1.0..entry_area.end + 1.0 + face;
+    let inspector_area = entry_area.end + 1.0..entry_area.end + 1.0 + INSPECTOR_WIDTH;
+    let face_area = EDITOR_WIDTH + 1.0..EDITOR_WIDTH + 1.0 + face;
     // Target Path, the entry's fields and Delete sit in the entry column; the argument's
-    // fields in the inspector to its right.
+    // fields in the inspector to its right; the face after both.
     for control in [target_path, entry_path] {
         assert!(entry_area.contains(&control.x));
         assert!(control.x + control.width <= entry_area.end);
     }
+    assert!(inspector_area.contains(&argument_name.x));
+    assert!(argument_name.x + argument_name.width <= inspector_area.end);
     assert!(face_area.contains(&face_control.x));
     assert!(face_control.x + face_control.width <= face_area.end);
-    assert!(argument_name.x >= face_area.end + 1.0);
     // A typical argument needs no vertical scroll: every control ends above the body inset.
     let limit =
         detail::DEVICE_TITLE_HEIGHT + detail::DEVICE_BODY_HEIGHT - f32::from(detail::PANEL_INSET);
     for (control, rectangle) in &rectangles {
-        let editor = rectangle.x < entry_area.end || rectangle.x > face_area.end;
+        let editor = rectangle.x < face_area.start;
         assert!(
             !editor || rectangle.y + rectangle.height <= limit,
             "{control:?} ends at {}",
@@ -2508,4 +2784,328 @@ fn a_text_argument_with_no_held_value_shows_its_default() {
         parameter: false,
     };
     assert_eq!(super::collapsed::stored_text(&app, &key, &field), "intro");
+}
+
+/// The argument inspector sits between the entry editor and the face, so an argument that adds
+/// a face column grows the device at its right and leaves both editors where they were (decided
+/// 2026-12-19: with the inspector after the face, it jumped a column sideways).
+#[test]
+fn an_argument_that_adds_a_face_column_leaves_the_inspector_in_place() {
+    use crate::control_focus::View;
+    let (mut app, id) = app();
+    // Two parameters share a face column until the second grows past the room left beside the
+    // first, which moves it to a column of its own: the case the old order jumped on.
+    act(&mut app, Action::Add(id, true));
+    act(&mut app, Action::Add(id, true));
+    let parameter = selected(&app, id).unwrap();
+    // The inspector's Name field, wherever the selected argument's tab is, and the face's width.
+    let measure = |app: &App| {
+        let mut widget =
+            super::super::frame::device(app, app.project().device(id).unwrap().1, View::Track);
+        let rectangles = crate::control_focus::test_registry::rectangles_in(&mut widget, ROOM);
+        let name = rectangles
+            .iter()
+            .find(|(control, _)| {
+                matches!(
+                    control.field_key(),
+                    Some(DraftKey::Target(device, TargetField::Definition(_, DefinitionField::Name)))
+                        if device == id
+                )
+            })
+            .expect("the inspector shows the argument's Name")
+            .1;
+        let face = target(app, id).map(|(_, t)| collapsed::width(t)).unwrap();
+        (name, face)
+    };
+    let (start, mut face) = measure(&app);
+    let inspector = ENTRY_WIDTH + 1.0..EDITOR_WIDTH;
+    assert!(inspector.contains(&start.x), "{start:?}");
+    let mut grew = 0;
+    for _ in 0..8 {
+        definition(
+            &mut app,
+            id,
+            DefinitionEdit::AddField {
+                entry: parameter.clone(),
+                value_type: FieldType::Float,
+            },
+        );
+        let (name, now) = measure(&app);
+        grew += usize::from(now > face);
+        face = now;
+        assert_eq!(
+            name.x, start.x,
+            "the inspector holds still as the face grows to {now}"
+        );
+    }
+    assert!(grew > 0, "an added argument adds a face column");
+}
+
+/// The expanded Target's edges, for the three kinds the editor's captures show: a Float Slider
+/// parameter, a String Enum parameter and a Float Number event. The entry editor's fields start at
+/// one x inside and outside the dependants bracket; Type, Control, + Option and every × end on
+/// the inspector's content edge; and the controls of each inspector row share top and bottom.
+#[test]
+fn the_target_editors_share_their_field_edges_and_row_lines() {
+    use crate::control_focus::View;
+    use crate::drafts::ControlId;
+    use qtable_engine::model::Control as Kind;
+    let enum_parameter = |app: &mut App, id| {
+        let entry = selected(app, id).unwrap();
+        let key = fields(app, id)[0].key.clone();
+        definition(
+            app,
+            id,
+            DefinitionEdit::SetFieldType {
+                entry: entry.clone(),
+                field: key.clone(),
+                value_type: FieldType::String,
+            },
+        );
+        definition(
+            app,
+            id,
+            DefinitionEdit::SetFieldControl {
+                entry,
+                field: key,
+                control: Kind::Enum,
+            },
+        );
+    };
+    let number_event = |app: &mut App, id| {
+        let entry = selected(app, id).unwrap();
+        definition(
+            app,
+            id,
+            DefinitionEdit::AddField {
+                entry: entry.clone(),
+                value_type: FieldType::Float,
+            },
+        );
+        let key = fields(app, id)[0].key.clone();
+        definition(
+            app,
+            id,
+            DefinitionEdit::SetFieldControl {
+                entry,
+                field: key,
+                control: Kind::NumberBox,
+            },
+        );
+    };
+    type Shape = fn(&mut App, DeviceId);
+    let cases: [(&str, bool, Option<Shape>, Kind); 3] = [
+        ("Float Slider parameter", true, None, Kind::Slider),
+        (
+            "String Enum parameter",
+            true,
+            Some(enum_parameter),
+            Kind::Enum,
+        ),
+        (
+            "Float Number event",
+            false,
+            Some(number_event),
+            Kind::NumberBox,
+        ),
+    ];
+    for (name, parameter, shape, kind) in cases {
+        let (mut app, id) = app();
+        act(&mut app, Action::Add(id, parameter));
+        if let Some(shape) = shape {
+            shape(&mut app, id);
+        }
+        assert_eq!(fields(&app, id)[0].control, kind, "{name}");
+        let mut widget =
+            super::super::frame::device(&app, app.project().device(id).unwrap().1, View::Track);
+        let rectangles = crate::control_focus::test_registry::rectangles_in(&mut widget, ROOM);
+        drop(widget);
+        let target = |field| DraftKey::Target(id, field);
+        let find = |control: ControlId| {
+            rectangles
+                .iter()
+                .find(|(id, _)| *id == control)
+                .unwrap_or_else(|| panic!("{name}: no {control:?}"))
+                .1
+        };
+        let field = |field| find(ControlId::field(View::Track, target(field)));
+        let action = |property, action| {
+            find(ControlId::field_action(
+                View::Track,
+                target(TargetField::Definition(0, property)),
+                action,
+            ))
+        };
+        // One field edge in the entry editor.
+        let edge = field(TargetField::Path).x;
+        for inner in [TargetField::Name, TargetField::EntryPath] {
+            assert_eq!(
+                field(inner).x,
+                edge,
+                "{name}: {inner:?} starts off Target Path's x"
+            );
+        }
+        // The inspector's right column ends on its content edge, with the tab strip's ×.
+        let content_end = EDITOR_WIDTH - f32::from(crate::style::detail::PANEL_INSET);
+        let end = |r: iced::Rectangle| r.x + r.width;
+        assert_eq!(
+            end(action(DefinitionField::Name, "remove")),
+            content_end,
+            "{name}: ×"
+        );
+        for picker in ["type", "control"] {
+            assert_eq!(
+                end(action(DefinitionField::Name, picker)),
+                content_end,
+                "{name}: {picker} ends short of the row"
+            );
+        }
+        if kind == Kind::Enum {
+            assert_eq!(
+                end(action(DefinitionField::Name, "add-option")),
+                content_end
+            );
+            let options = fields(&app, id)[0].options.len();
+            assert!(options >= 2, "{name}: {options} options");
+            for index in 0..options {
+                let remove = action(DefinitionField::OptionLabel(index), "remove");
+                let label = field(TargetField::Definition(
+                    0,
+                    DefinitionField::OptionLabel(index),
+                ));
+                assert_eq!(end(remove), content_end, "{name}: option {index}'s ×");
+                // The label field starts at the rows' left edge, under the LABEL heading.
+                let name_field = field(TargetField::Definition(0, DefinitionField::Name));
+                assert!(
+                    label.x < name_field.x,
+                    "{name}: option {index} keeps an inline label"
+                );
+                assert_eq!((label.y, label.height), (remove.y, remove.height));
+            }
+        }
+        // Every inspector row's controls share top and bottom edges.
+        let inspector = ENTRY_WIDTH + 1.0..EDITOR_WIDTH;
+        let mut rows: Vec<Vec<(String, iced::Rectangle)>> = Vec::new();
+        for (control, r) in &rectangles {
+            if !inspector.contains(&r.x) {
+                continue;
+            }
+            let overlaps = |row: &Vec<(String, iced::Rectangle)>| {
+                row.iter()
+                    .any(|(_, o)| r.y < o.y + o.height && o.y < r.y + r.height)
+            };
+            match rows.iter_mut().find(|row| overlaps(row)) {
+                Some(row) => row.push((format!("{control:?}"), *r)),
+                None => rows.push(vec![(format!("{control:?}"), *r)]),
+            }
+        }
+        for row in &rows {
+            let (first, line) = &row[0];
+            for (control, r) in &row[1..] {
+                assert_eq!(
+                    (r.y, r.y + r.height),
+                    (line.y, line.y + line.height),
+                    "{name}: {control} and {first} share a row but not its lines"
+                );
+            }
+        }
+    }
+}
+
+/// Enough options to scroll keep their × on the inspector's content edge, and the list runs on
+/// into the right inset, where its floating bar draws, rather than keep a gutter of its own.
+#[test]
+fn a_long_options_list_scrolls_with_its_bar_in_the_inspectors_right_inset() {
+    use crate::control_focus::View;
+    use crate::drafts::ControlId;
+    use iced::advanced::widget::{Id as WidgetId, Operation, Tree, operation::Scrollable};
+    use iced::advanced::{Layout, layout};
+    use iced::{Rectangle, Vector};
+    use qtable_engine::model::{Control as Kind, EnumOption};
+    let (mut app, id) = app();
+    act(&mut app, Action::Add(id, true));
+    let entry = selected(&app, id).unwrap();
+    let key = fields(&app, id)[0].key.clone();
+    definition(
+        &mut app,
+        id,
+        DefinitionEdit::SetFieldControl {
+            entry: entry.clone(),
+            field: key.clone(),
+            control: Kind::Enum,
+        },
+    );
+    let mut options = fields(&app, id)[0].options.clone();
+    while options.len() < 8 {
+        let value_type = fields(&app, id)[0].value_type;
+        options.push(EnumOption::next_unused(value_type, &options).unwrap());
+    }
+    definition(
+        &mut app,
+        id,
+        DefinitionEdit::SetFieldOptions {
+            entry,
+            field: key,
+            options: options.clone(),
+        },
+    );
+    assert_eq!(fields(&app, id)[0].options.len(), 8);
+    struct Lists(Vec<(Rectangle, Rectangle)>);
+    impl Operation for Lists {
+        fn scrollable(
+            &mut self,
+            _: Option<&WidgetId>,
+            bounds: Rectangle,
+            content: Rectangle,
+            _: Vector,
+            _: &mut dyn Scrollable,
+        ) {
+            self.0.push((bounds, content));
+        }
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+    }
+    let mut widget =
+        super::super::frame::device(&app, app.project().device(id).unwrap().1, View::Track);
+    let renderer = crate::grid::test_renderer();
+    let mut tree = Tree::new(&widget);
+    let node = widget.as_widget_mut().layout(
+        &mut tree,
+        &renderer,
+        &layout::Limits::new(iced::Size::ZERO, ROOM),
+    );
+    let mut lists = Lists(Vec::new());
+    widget
+        .as_widget_mut()
+        .operate(&mut tree, Layout::new(&node), &renderer, &mut lists);
+    let rectangles = crate::control_focus::test_registry::rectangles_in(&mut widget, ROOM);
+    drop(widget);
+    let inset = f32::from(crate::style::detail::PANEL_INSET);
+    let content_start = ENTRY_WIDTH + 1.0 + inset;
+    let content_end = EDITOR_WIDTH - inset;
+    let (list, rows) = lists
+        .0
+        .iter()
+        .find(|(bounds, _)| bounds.x == content_start && bounds.y > 100.0)
+        .copied()
+        .unwrap_or_else(|| panic!("no options list among {:?}", lists.0));
+    assert!(rows.height > list.height, "8 options overflow {list:?}");
+    assert_eq!(
+        list.x + list.width,
+        EDITOR_WIDTH,
+        "the list reaches into the inset"
+    );
+    for index in 0..8 {
+        let remove = ControlId::field_action(
+            View::Track,
+            DraftKey::Target(
+                id,
+                TargetField::Definition(0, DefinitionField::OptionLabel(index)),
+            ),
+            "remove",
+        );
+        let r = rectangles.iter().find(|(c, _)| *c == remove).unwrap().1;
+        assert_eq!(r.x + r.width, content_end, "option {index}'s ×");
+    }
 }
