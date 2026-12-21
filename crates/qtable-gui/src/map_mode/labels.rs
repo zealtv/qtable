@@ -19,6 +19,41 @@ pub(crate) fn note_name(note: u8) -> String {
     )
 }
 
+/// A range of notes: `Notes C1–D#6`, `Note C1` when it holds one, or `Notes from C1` when it
+/// reaches no row yet (`RemoteMapping::list_notes`).
+pub(crate) fn note_range(first: u8, last: Option<u8>) -> String {
+    match last {
+        Some(last) if last == first => format!("Note {}", note_name(first)),
+        Some(last) => format!("Notes {}–{}", note_name(first), note_name(last)),
+        None => format!("Notes from {}", note_name(first)),
+    }
+}
+
+/// The Note/Control column of a mapping: a range mapping writes the notes it covers now, short
+/// enough for the column (`C1–D#6`, `C1–` while the list is empty), any other its source
+/// (`control_cell`).
+pub(crate) fn mapping_cell(project: &model::Project, mapping: &model::RemoteMapping) -> String {
+    match mapping.list_notes(project) {
+        Some((first, Some(last))) if last == first => format!("Note {}", note_name(first)),
+        Some((first, last)) => format!(
+            "{}–{}",
+            note_name(first),
+            last.map(note_name).unwrap_or_default()
+        ),
+        None => control_cell(&mapping.source),
+    }
+}
+
+/// `source_line` for a mapping: `MIDI Ch 1 · Notes C1–D#6` for a range.
+pub(crate) fn mapping_line(project: &model::Project, mapping: &model::RemoteMapping) -> String {
+    match (&mapping.source, mapping.list_notes(project)) {
+        (Source::Midi(midi), Some((first, last))) => {
+            format!("MIDI Ch {} · {}", midi.channel, note_range(first, last))
+        }
+        _ => source_line(&mapping.source),
+    }
+}
+
 /// The Ch column: a MIDI source's channel (1–16); keys have none.
 pub(crate) fn channel(source: &Source) -> String {
     match source {

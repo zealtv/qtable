@@ -31,6 +31,9 @@ pub(crate) fn capture(app: &mut App) {
         let _ = crate::update::update(app, Message::Play);
         return;
     }
+    if let Some(view) = mode.strip_prefix("triggers") {
+        return capture_triggers(app, track, view);
+    }
     if let Some(view) = mode.strip_prefix("monitor-") {
         return capture_monitor(app, track, view);
     }
@@ -1290,4 +1293,126 @@ fn hold_reorder(app: &mut App) {
         });
         app.device_chain.entry_drag = Some(drag);
     }
+}
+
+/// A Triggers device on the shown track (`QTABLE_CAPTURE_CHAIN=triggers…`), added as the Browser
+/// adds one, holding four named cues and twelve rows of a fill under the device Path `/lx`, with a
+/// key mapped to Blackout and a note to the third row, collapsed. `-expanded` expands it,
+/// `-selected` also selects Blackout to type in place, and `-map` turns MIDI Map Mode on over the
+/// collapsed face. `-range` adds a note range from C2 over the list, and `-range-map` shows it in
+/// MIDI Map Mode, where the strip lights for it.
+fn capture_triggers(app: &mut App, track: TrackId, view: &str) {
+    use qtable_engine::edit::{MappingEdit, NewTriggerRow, TriggersEdit};
+    use qtable_engine::model::{
+        ControlRef, EventRef, KeyName, KeySource, MidiMessage, MidiSource, Source,
+    };
+    crate::edit_actions::run_edit(
+        app,
+        Command::Edit(ProjectEdit::AddDevice {
+            track,
+            kind: NewDevice::Triggers,
+            before: None,
+        }),
+    );
+    let Some(device) = app
+        .project()
+        .track(track)
+        .and_then(|t| t.devices.iter().rev().find(|d| d.triggers().is_some()))
+        .map(|d| d.id)
+    else {
+        return;
+    };
+    let mut rows = vec![
+        NewTriggerRow {
+            name: "House to half".into(),
+            text: "/house 0.5".into(),
+        },
+        NewTriggerRow {
+            name: "Blackout".into(),
+            text: "abs /lx/blackout 1".into(),
+        },
+        NewTriggerRow::message("/cue/go 14"),
+        NewTriggerRow {
+            name: "Reset all".into(),
+            text: "abs /all/reset".into(),
+        },
+    ];
+    rows.extend((0..12).map(|n| NewTriggerRow::message(format!("/{n}/debug/id"))));
+    for edit in [
+        TriggersEdit::SetPath("/lx".into()),
+        TriggersEdit::Add { before: None, rows },
+    ] {
+        crate::edit_actions::run_edit(
+            app,
+            Command::Edit(ProjectEdit::EditTriggers { device, edit }),
+        );
+    }
+    let keys: Vec<_> = app
+        .project()
+        .device(device)
+        .and_then(|(_, d)| d.triggers())
+        .map(|list| list.entries.iter().map(|r| r.key.clone()).collect())
+        .unwrap_or_default();
+    let control = |at: usize| ControlRef::Event {
+        track,
+        event: EventRef {
+            device,
+            key: keys[at].clone(),
+        },
+    };
+    for (source, at) in [
+        (
+            Source::Key(KeySource {
+                key: KeyName("b".into()),
+            }),
+            1,
+        ),
+        (
+            Source::Midi(MidiSource {
+                channel: 1,
+                message: MidiMessage::Note(36),
+            }),
+            2,
+        ),
+    ] {
+        crate::edit_actions::run_edit(
+            app,
+            Command::Edit(ProjectEdit::EditMapping(MappingEdit::Add {
+                source,
+                control: control(at),
+                min: 0.0,
+                max: 1.0,
+            })),
+        );
+    }
+    if view.starts_with("-range") {
+        crate::edit_actions::run_edit(
+            app,
+            Command::Edit(ProjectEdit::EditMapping(MappingEdit::Add {
+                source: Source::Midi(MidiSource {
+                    channel: 1,
+                    message: MidiMessage::Note(48),
+                }),
+                control: ControlRef::EventList { track, device },
+                min: 0.0,
+                max: 1.0,
+            })),
+        );
+    }
+    // The Browser adds a device expanded.
+    crate::edit_actions::run_edit(
+        app,
+        Command::Edit(ProjectEdit::SetDeviceExpanded {
+            device,
+            expanded: view.starts_with("-expanded") || view == "-selected",
+        }),
+    );
+    if view == "-selected" {
+        let _ = triggers_face::update(app, triggers_face::Action::Grab(device, keys[1].clone()));
+        app.device_chain.entry_drag = None;
+    }
+    if view == "-map" || view == "-range-map" {
+        crate::map_mode::update(app, crate::map_mode::Action::Toggle);
+    }
+    reconcile(app);
 }

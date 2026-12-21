@@ -115,6 +115,10 @@ pub(crate) enum Subject {
     /// header, a hit on it, or the Message field showing it), a Target event or an envelope lane,
     /// by its header or by some of its hits or points.
     Line(crate::inspector::message_line::Source),
+    /// A row of a Triggers device: its number, its text or a field typed in place.
+    Trigger(TrackId, EventRef),
+    /// The own Path of a device that is not a Target (a Triggers device's), named for its kind.
+    DevicePath(TrackId, DeviceId),
 }
 
 impl Subject {
@@ -274,18 +278,79 @@ fn path_subject(
             // at the values this hit sends), after the track's Paths.
             let pins = crate::inspector::hit_path::sounding_pins(project, *track, clip, hit);
             let piece_path = owner
-                .event_message(&project.definitions, reference, &pins)?
+                .event_message(
+                    &project.definitions,
+                    reference,
+                    &pins,
+                    qtable_engine::model::Draw::default,
+                )?
                 .piece
                 .into_owned();
             let absolute = matches!(piece_path, OscAddress::Absolute(_));
             let (OscAddress::Absolute(text) | OscAddress::Relative(text)) = &piece_path;
             Some((*track, PathLevel::Under, piece("Hit", text), absolute))
         }
+        Subject::Trigger(track, event) => {
+            // The row's own piece, after the Paths down to the device's.
+            let row = project
+                .track(*track)?
+                .device(event.device)?
+                .triggers()?
+                .row(&event.key)?;
+            let address = row.path.address();
+            let absolute = matches!(address, OscAddress::Absolute(_));
+            let (OscAddress::Absolute(text) | OscAddress::Relative(text)) = address;
+            Some((
+                *track,
+                PathLevel::Device(event.device),
+                piece("Trigger", text),
+                absolute,
+            ))
+        }
+        Subject::DevicePath(track, device) => {
+            let found = project.track(*track)?.device(*device)?;
+            let path = qtable_engine::model::DeviceHost::new(found, &project.definitions).path()?;
+            Some((
+                *track,
+                PathLevel::Under,
+                piece(found.kind.default_name(), path.as_str()),
+                false,
+            ))
+        }
         Subject::Receiver(_)
         | Subject::ReceiverNode(_)
         | Subject::ReceiverForm(..)
         | Subject::Line(_) => None,
     }
+}
+
+/// What the Info View says first about a Triggers row: its name, the message it sends, and what
+/// fires it besides its button and the clip. The addresses follow.
+pub(crate) fn trigger_lines(project: &Project, subject: &Subject) -> Vec<String> {
+    let Subject::Trigger(track, event) = subject else {
+        return Vec::new();
+    };
+    let Some(row) = trigger_row(project, *track, event) else {
+        return Vec::new();
+    };
+    let mut lines = Vec::new();
+    if !row.name.is_empty() {
+        lines.push(row.name.clone());
+    }
+    lines.push(format!("Sends {}", row.text()));
+    // Its expressions, as a message lane's Info View tells them.
+    lines.extend(message_expression_lines(&row.path, &row.arguments, None));
+    let sources: Vec<_> =
+        crate::device_chain::triggers_face::sources(project, *track, &event.key, event.device)
+            .iter()
+            .map(crate::map_mode::labels::source_line)
+            .collect();
+    lines.push(if sources.is_empty() {
+        "Fired by its number and by clip hits; map a note or key in Map Mode".to_owned()
+    } else {
+        format!("Also fired by {}", sources.join(", "))
+    });
+    lines
 }
 
 /// A message lane's expressions, one line each in the order they sit (the address's, then the
@@ -296,26 +361,110 @@ pub(crate) fn expression_lines(
     project: &Project,
     source: &crate::inspector::message_line::Source,
 ) -> Vec<String> {
-    let crate::inspector::event_editor::lanes::Identity::Message(key) = &source.lane else {
-        return Vec::new();
-    };
-    let Some(lane) = project.clip(source.track, source.slot).and_then(|clip| {
-        clip.lanes
-            .iter()
-            .filter_map(|l| l.message())
-            .find(|m| m.key == *key)
-    }) else {
-        return Vec::new();
-    };
-    let arguments = lane.arguments.iter().filter_map(|argument| match argument {
+    use crate::inspector::event_editor::lanes::Identity;
+    match &source.lane {
+        Identity::Message(key) => project
+            .clip(source.track, source.slot)
+            .and_then(|clip| {
+                clip.lanes
+                    .iter()
+                    .filter_map(|l| l.message())
+                    .find(|m| m.key == *key)
+            })
+            .map_or_else(Vec::new, |lane| {
+                message_expression_lines(
+                    &lane.path,
+                    &lane.arguments,
+                    project
+                        .track(source.track)
+                        .map(|track| (track, &project.definitions)),
+                )
+            }),
+        // A Triggers row's lane reads as a message lane does.
+        Identity::Event(event) => trigger_row(project, source.track, event)
+            .map_or_else(Vec::new, |row| {
+                message_expression_lines(&row.path, &row.arguments, None)
+            }),
+        Identity::Envelope(_) => Vec::new(),
+    }
+}
+
+/// The Triggers row `event` names on `track`, if it names one.
+fn trigger_row<'a>(
+    project: &'a Project,
+    track: TrackId,
+    event: &EventRef,
+) -> Option<&'a qtable_engine::model::TriggerRow> {
+    project
+        .track(track)?
+        .device(event.device)?
+        .triggers()?
+        .row(&event.key)
+}
+
+/// A message's expressions, one line each in the order they sit: the address's, then the
+/// arguments'. A reference reads against `track`, the lane's track (a Triggers row has none and
+/// holds no reference).
+fn message_expression_lines(
+    path: &qtable_engine::model::MessagePath,
+    arguments: &[MessageArgument],
+    track: Option<(
+        &qtable_engine::model::Track,
+        &qtable_engine::model::Definitions,
+    )>,
+) -> Vec<String> {
+    let arguments = arguments.iter().filter_map(|argument| match argument {
         MessageArgument::Expr(expression) => Some(expression),
         _ => None,
     });
-    lane.path
-        .expressions()
+    path.expressions()
         .chain(arguments)
-        .map(expression_line)
+        .map(|expression| match (expression.reference(), track) {
+            (Some(reference), Some((track, definitions))) => {
+                reference_line(track, definitions, reference)
+            }
+            _ => expression_line(expression),
+        })
         .collect()
+}
+
+/// A reference as the Info View tells it (design of 2026-12-20, "How it reads"): what it reads
+/// on its track, its type and the value the Target holds now: `target.opacity: Opacity on Layer,
+/// a Float, read at each send; now 0.80`. One that names nothing there says why, and that it
+/// sends nothing: no such parameter, or the resolver's reason when the parameter is there
+/// (two Targets have it, or it has several arguments and the reference names none of them).
+fn reference_line(
+    track: &qtable_engine::model::Track,
+    definitions: &qtable_engine::model::Definitions,
+    reference: &qtable_engine::model::Reference,
+) -> String {
+    use qtable_engine::model::{FieldType, ReferenceError};
+    let text = reference.text();
+    let resolved = match track.resolve_reference(definitions, reference) {
+        Ok(resolved) => resolved,
+        Err(ReferenceError::NoParameter { .. }) => {
+            return format!("{text}: no such parameter on this track's Target; sends nothing");
+        }
+        Err(why) => return format!("{text}: {why}; sends nothing"),
+    };
+    let mut name = resolved.parameter.display_name().to_owned();
+    if resolved.parameter.fields.len() > 1 {
+        name = format!("{name} {}", resolved.field.display_name(resolved.position));
+    }
+    let kind = match resolved.field_type() {
+        FieldType::Float => "a Float",
+        FieldType::Int => "an Int",
+        FieldType::Bool => "a Bool",
+        FieldType::String => "text",
+    };
+    let now = resolved
+        .sent(resolved.stored())
+        .map(|value| format!("; now {}", crate::control::argument_text(&value)))
+        .unwrap_or_default();
+    format!(
+        "{text}: {name} on {}, {kind}, read at each send{now}",
+        track.name
+    )
 }
 
 /// One expression as the Info View tells it: its text, then what it draws from. A `true`
@@ -341,6 +490,7 @@ fn expression_line(expression: &Expression) -> String {
         Summary::Float { low, high } => {
             format!("a Float from {low:?} to {high:?}, chosen at each send")
         }
+        Summary::Reference => "the track's Target value, read at each send".to_owned(),
     };
     let session = if expression.is_fresh() {
         ", different every session"
@@ -591,7 +741,9 @@ fn target_of(
 /// How many lanes in how many clips play an event of the Target; `None` for other subjects
 /// and for parameters. This count has its one home here (the device chain's design, Info View).
 pub(crate) fn uses(project: &Project, subject: &Subject) -> Option<String> {
-    let Subject::TargetEntry(EntryRef::Event { track, event }) = subject else {
+    let (Subject::TargetEntry(EntryRef::Event { track, event }) | Subject::Trigger(track, event)) =
+        subject
+    else {
         return None;
     };
     let (lanes, clips) = project.track(*track)?.event_uses(event);
@@ -673,6 +825,29 @@ pub(crate) fn descriptions(project: &Project, subject: &Subject) -> Vec<String> 
         .collect()
 }
 
+/// What a message reads a Target parameter, or one of its arguments, by: "In a message:
+/// {target.opacity}" (design of 2026-12-20).
+pub(crate) fn reference_line_of(project: &Project, subject: &Subject) -> Option<String> {
+    let references = match subject {
+        Subject::TargetField(..) => {
+            vec![crate::target_reference::of(
+                project,
+                &subject.parameter_field()?,
+            )?]
+        }
+        Subject::TargetEntry(entry) if entry.is_parameter() => {
+            crate::target_reference::of_parameter(
+                project,
+                entry.track(),
+                entry.device()?,
+                entry.key(),
+            )
+        }
+        _ => return None,
+    };
+    crate::target_reference::info_line(&references)
+}
+
 /// One-line registration for controls in the application's message domain.
 pub(crate) fn help<'a>(content: impl Into<Element<'a, Message>>, id: Id) -> Element<'a, Message> {
     widget(content, id, Message::Info)
@@ -696,6 +871,9 @@ pub(crate) fn view(
         body = body.push(text(name).size(TEXT_SIZE));
     }
     if let Some(subject) = state.subject() {
+        for line in trigger_lines(project, subject) {
+            body = body.push(text(line).size(TEXT_SIZE));
+        }
         for line in variable_lines(project, subject) {
             body = body.push(text(line).size(TEXT_SIZE));
         }
@@ -731,6 +909,9 @@ pub(crate) fn view(
     }
     if let Some(used) = state.subject().and_then(|s| uses(project, s)) {
         body = body.push(text(used).size(TEXT_SIZE));
+    }
+    if let Some(line) = state.subject().and_then(|s| reference_line_of(project, s)) {
+        body = body.push(text(line).size(TEXT_SIZE));
     }
     frame(body)
 }

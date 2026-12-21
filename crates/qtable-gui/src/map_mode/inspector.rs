@@ -117,7 +117,7 @@ fn body(app: &App) -> Element<'_, Message> {
             .size(TEXT_SIZE)
             .color(ink)
             .wrapping(text::Wrapping::WordOrGlyph),
-        text(labels::source_line(&mapping.source))
+        text(labels::mapping_line(app.project(), mapping))
             .size(TEXT_SIZE)
             .color(ink)
             .wrapping(text::Wrapping::WordOrGlyph),

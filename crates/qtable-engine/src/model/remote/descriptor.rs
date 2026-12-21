@@ -97,6 +97,13 @@ pub fn describe_value(project: &Project, control: &ControlRef) -> Option<Control
                 ..ControlValue::trigger()
             }
         }
+        ControlRef::EventList { track, device } => {
+            project.track(*track)?.device(*device)?.triggers()?;
+            ControlValue {
+                kind: ControlKind::Bang,
+                ..ControlValue::trigger()
+            }
+        }
         ControlRef::EventArgument {
             track,
             event,
@@ -169,10 +176,18 @@ pub fn describe_control(project: &Project, control: &ControlRef) -> Option<Contr
         ControlRef::Event { track, event } => {
             let owner = project.track(*track)?;
             let (device, info) = owner.event(&project.definitions, event)?;
-            (
-                format!("{} / {}", owner.name, device.name),
-                info.display_name().into_owned(),
-            )
+            // A Triggers row reads by its name, else its whole message, as the face shows it:
+            // rows made by one fill share a path and differ only after it.
+            let label = match device.triggers().and_then(|list| list.row(&event.key)) {
+                Some(row) => row.display_name().into_owned(),
+                None => info.display_name().into_owned(),
+            };
+            (format!("{} / {}", owner.name, device.name), label)
+        }
+        ControlRef::EventList { track, device } => {
+            let owner = project.track(*track)?;
+            let device = owner.device(*device)?;
+            (format!("{} / {}", owner.name, device.name), "Rows".into())
         }
         ControlRef::EventArgument {
             track,

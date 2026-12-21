@@ -73,6 +73,8 @@ const STORED_TYPES: &[&str] = &[
     "TargetDevice",
     "TimeSignature",
     "Track",
+    "TriggerRow",
+    "TriggersDevice",
 ];
 
 fn manifest_dir() -> PathBuf {

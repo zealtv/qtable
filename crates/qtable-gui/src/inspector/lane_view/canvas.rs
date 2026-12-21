@@ -41,6 +41,16 @@ const MIN_LEVEL_GAP: f32 = 14.0;
 /// The floor ticks of the clip's hits.
 const TICK: Size = Size::new(3.0, 8.0);
 
+/// A scale label as it shows in the room left of the lane: whole, or a long level name with its
+/// middle cut (decided 2026-12-20), since the label is right-aligned and would lose its start.
+fn scale_label(content: &str) -> String {
+    crate::control::measure::fit_middle(
+        content,
+        detail::VALUE_SCALE_WIDTH - detail::VALUE_SCALE_INSET,
+        crate::control::measure::Face::canvas(detail::TEXT_SIZE as f32),
+    )
+}
+
 pub(in crate::inspector) struct Input<'a> {
     pub clip: std::rc::Rc<Clip>,
     /// Every lane of the clip, for the ghosts; `live` has one entry per row.
@@ -343,6 +353,7 @@ impl OneLane {
     fn paint_labels(&self, frame: &mut Frame, plot: &Plot) {
         for (content, at) in self.scale(plot) {
             let y = at.y;
+            let content = scale_label(&content);
             frame.stroke(
                 &Path::line(
                     Point::new(plot.left, y),
@@ -1078,7 +1089,7 @@ impl OneLane {
                 self.key,
                 at,
                 lane.time_at(at.x, keys),
-                lanes::Identity::Envelope(self.chosen.target.clone()),
+                vec![lanes::Identity::Envelope(self.chosen.target.clone())],
             );
             let selection = drag.selection.clone();
             state.range = Some(drag);

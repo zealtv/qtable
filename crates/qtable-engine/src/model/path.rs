@@ -9,6 +9,9 @@ use super::*;
 pub struct Path(String);
 
 impl Path {
+    /// The empty path, which adds nothing.
+    pub const EMPTY: &Path = &Path(String::new());
+
     pub fn new(path: impl Into<String>) -> ModelResult<Self> {
         let path = Self(path.into());
         path.validate()?;

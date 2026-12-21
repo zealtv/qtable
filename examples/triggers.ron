@@ -1,0 +1,461 @@
+// A Triggers device: a list of whole OSC messages, sent to 127.0.0.1:9000 (the Main output). The one
+// Triggers device on the track holds 49 rows, `/0/debug/id` to `/48/debug/id`, each lighting one of 49
+// boxes, and a last row, "Any box", whose message `/{pick(0..48)}/debug/id` picks a box at each send.
+// The first clip, Walk, hits rows 1 to 4 on the four beats of its bar; the second, Any box, hits the last
+// row on every beat. In the app, click a row's number to fire it. In MIDI Map Mode, the device's title strip
+// holds a range already learned: note C1 (36) fires the first row, C#1 the second, and so on up the list.
+// Typing `/{0..48}/debug/id` in the list's last row and pressing Return made the rows.
+#![enable(implicit_some)]
+(
+    version: 28,
+    project: (
+        tempo: (120.0),
+        time_signature: (
+            numerator: 4,
+            denominator: 4,
+        ),
+        global_quantisation: Value(Bars(1)),
+        follow_actions_enabled: true,
+        random_seed: 0,
+        next_colour_index: 1,
+        outputs: [],
+        tracks: [
+            (
+                id: (1),
+                name: "Boxes",
+                route: Outputs([
+                    (0),
+                ]),
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (1),
+                        name: "Triggers",
+                        expanded: true,
+                        kind: Triggers((
+                            entries: [
+                                (
+                                    key: ("t1"),
+                                    path: Relative("/0/debug/id"),
+                                ),
+                                (
+                                    key: ("t2"),
+                                    path: Relative("/1/debug/id"),
+                                ),
+                                (
+                                    key: ("t3"),
+                                    path: Relative("/2/debug/id"),
+                                ),
+                                (
+                                    key: ("t4"),
+                                    path: Relative("/3/debug/id"),
+                                ),
+                                (
+                                    key: ("t5"),
+                                    path: Relative("/4/debug/id"),
+                                ),
+                                (
+                                    key: ("t6"),
+                                    path: Relative("/5/debug/id"),
+                                ),
+                                (
+                                    key: ("t7"),
+                                    path: Relative("/6/debug/id"),
+                                ),
+                                (
+                                    key: ("t8"),
+                                    path: Relative("/7/debug/id"),
+                                ),
+                                (
+                                    key: ("t9"),
+                                    path: Relative("/8/debug/id"),
+                                ),
+                                (
+                                    key: ("t10"),
+                                    path: Relative("/9/debug/id"),
+                                ),
+                                (
+                                    key: ("t11"),
+                                    path: Relative("/10/debug/id"),
+                                ),
+                                (
+                                    key: ("t12"),
+                                    path: Relative("/11/debug/id"),
+                                ),
+                                (
+                                    key: ("t13"),
+                                    path: Relative("/12/debug/id"),
+                                ),
+                                (
+                                    key: ("t14"),
+                                    path: Relative("/13/debug/id"),
+                                ),
+                                (
+                                    key: ("t15"),
+                                    path: Relative("/14/debug/id"),
+                                ),
+                                (
+                                    key: ("t16"),
+                                    path: Relative("/15/debug/id"),
+                                ),
+                                (
+                                    key: ("t17"),
+                                    path: Relative("/16/debug/id"),
+                                ),
+                                (
+                                    key: ("t18"),
+                                    path: Relative("/17/debug/id"),
+                                ),
+                                (
+                                    key: ("t19"),
+                                    path: Relative("/18/debug/id"),
+                                ),
+                                (
+                                    key: ("t20"),
+                                    path: Relative("/19/debug/id"),
+                                ),
+                                (
+                                    key: ("t21"),
+                                    path: Relative("/20/debug/id"),
+                                ),
+                                (
+                                    key: ("t22"),
+                                    path: Relative("/21/debug/id"),
+                                ),
+                                (
+                                    key: ("t23"),
+                                    path: Relative("/22/debug/id"),
+                                ),
+                                (
+                                    key: ("t24"),
+                                    path: Relative("/23/debug/id"),
+                                ),
+                                (
+                                    key: ("t25"),
+                                    path: Relative("/24/debug/id"),
+                                ),
+                                (
+                                    key: ("t26"),
+                                    path: Relative("/25/debug/id"),
+                                ),
+                                (
+                                    key: ("t27"),
+                                    path: Relative("/26/debug/id"),
+                                ),
+                                (
+                                    key: ("t28"),
+                                    path: Relative("/27/debug/id"),
+                                ),
+                                (
+                                    key: ("t29"),
+                                    path: Relative("/28/debug/id"),
+                                ),
+                                (
+                                    key: ("t30"),
+                                    path: Relative("/29/debug/id"),
+                                ),
+                                (
+                                    key: ("t31"),
+                                    path: Relative("/30/debug/id"),
+                                ),
+                                (
+                                    key: ("t32"),
+                                    path: Relative("/31/debug/id"),
+                                ),
+                                (
+                                    key: ("t33"),
+                                    path: Relative("/32/debug/id"),
+                                ),
+                                (
+                                    key: ("t34"),
+                                    path: Relative("/33/debug/id"),
+                                ),
+                                (
+                                    key: ("t35"),
+                                    path: Relative("/34/debug/id"),
+                                ),
+                                (
+                                    key: ("t36"),
+                                    path: Relative("/35/debug/id"),
+                                ),
+                                (
+                                    key: ("t37"),
+                                    path: Relative("/36/debug/id"),
+                                ),
+                                (
+                                    key: ("t38"),
+                                    path: Relative("/37/debug/id"),
+                                ),
+                                (
+                                    key: ("t39"),
+                                    path: Relative("/38/debug/id"),
+                                ),
+                                (
+                                    key: ("t40"),
+                                    path: Relative("/39/debug/id"),
+                                ),
+                                (
+                                    key: ("t41"),
+                                    path: Relative("/40/debug/id"),
+                                ),
+                                (
+                                    key: ("t42"),
+                                    path: Relative("/41/debug/id"),
+                                ),
+                                (
+                                    key: ("t43"),
+                                    path: Relative("/42/debug/id"),
+                                ),
+                                (
+                                    key: ("t44"),
+                                    path: Relative("/43/debug/id"),
+                                ),
+                                (
+                                    key: ("t45"),
+                                    path: Relative("/44/debug/id"),
+                                ),
+                                (
+                                    key: ("t46"),
+                                    path: Relative("/45/debug/id"),
+                                ),
+                                (
+                                    key: ("t47"),
+                                    path: Relative("/46/debug/id"),
+                                ),
+                                (
+                                    key: ("t48"),
+                                    path: Relative("/47/debug/id"),
+                                ),
+                                (
+                                    key: ("t49"),
+                                    path: Relative("/48/debug/id"),
+                                ),
+                                (
+                                    key: ("t50"),
+                                    name: "Any box",
+                                    path: Relative("/{pick(0..48)}/debug/id"),
+                                ),
+                            ],
+                        )),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: (
+                            id: (1),
+                            name: "Walk",
+                            colour: (
+                                red: 235,
+                                green: 197,
+                                blue: 206,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            events: [
+                                (
+                                    position: 0.0,
+                                    definition: (
+                                        device: (1),
+                                        key: ("t1"),
+                                    ),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 1.0,
+                                    definition: (
+                                        device: (1),
+                                        key: ("t2"),
+                                    ),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 2.0,
+                                    definition: (
+                                        device: (1),
+                                        key: ("t3"),
+                                    ),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 3.0,
+                                    definition: (
+                                        device: (1),
+                                        key: ("t4"),
+                                    ),
+                                    arguments: [],
+                                ),
+                            ],
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (2),
+                            name: "Any box",
+                            colour: (
+                                red: 235,
+                                green: 197,
+                                blue: 206,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            events: [
+                                (
+                                    position: 0.0,
+                                    definition: (
+                                        device: (1),
+                                        key: ("t50"),
+                                    ),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 1.0,
+                                    definition: (
+                                        device: (1),
+                                        key: ("t50"),
+                                    ),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 2.0,
+                                    definition: (
+                                        device: (1),
+                                        key: ("t50"),
+                                    ),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 3.0,
+                                    definition: (
+                                        device: (1),
+                                        key: ("t50"),
+                                    ),
+                                    arguments: [],
+                                ),
+                            ],
+                        ),
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+        ],
+        scenes: [
+            (
+                id: (1),
+                name: "Walk",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+            (
+                id: (2),
+                name: "Random",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+        ],
+        main: (
+            id: (0),
+            kind: Main,
+            name: "Main",
+            route: Outputs([]),
+            colour: (
+                red: 70,
+                green: 70,
+                blue: 70,
+            ),
+            delay_ms: 0.0,
+            mixer: (
+                active: true,
+                solo: false,
+            ),
+            slots: [],
+            output: (
+                destination: (
+                    host: "127.0.0.1",
+                    port: 9000,
+                    mode: Unicast,
+                ),
+            ),
+        ),
+        mappings: [
+            (
+                id: (1),
+                source: Midi((
+                    channel: 1,
+                    message: Note(36),
+                )),
+                control: EventList(
+                    track: (1),
+                    device: (1),
+                ),
+                min: 0.0,
+                max: 1.0,
+                mode: Absolute,
+                takeover: r#None,
+            ),
+        ],
+    ),
+)

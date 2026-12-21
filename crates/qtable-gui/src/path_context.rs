@@ -43,7 +43,7 @@ pub(crate) fn inherited(
         if let Some(path) = DeviceHost::new(device, &project.definitions).path() {
             segments.push(Segment::new(
                 device.kind.default_name(),
-                path,
+                path.as_str(),
                 Ownership::Inherited,
             ));
         }

@@ -77,16 +77,7 @@ pub fn view(
         .spacing(detail::CONTROL_GAP)
         .align_y(iced::alignment::Vertical::Center)
         .height(detail::HEADER_HEIGHT);
-    let (cached_clip, model) =
-        state
-            .editor
-            .model_cache
-            .get(project, key, state.editor.revision, clip);
-    let model = if choice.tab == EditorTab::Events {
-        state.editor.model_cache.events()
-    } else {
-        model
-    };
+    let (cached_clip, model) = shown_lanes(&state.editor, project, key, clip, choice.tab);
     let live = model.live(project, &state.editor.automation);
     let context_message = state.editor.message_for(key, clip);
     // The Message row's line; Envelopes reads out its chosen argument after the choosers.
@@ -163,17 +154,23 @@ pub fn view(
         .into(),
         (EditorTab::Events | EditorTab::Overview, _) => {
             let empty = model.rows.is_empty().then(|| empty_hint(choice.tab));
+            let timing = (
+                state.editor.grid,
+                project.time_signature,
+                state.editor.playhead,
+                state.editor.lane_playheads.clone(),
+            );
+            let hover = state.editor.hover.clone();
+            let shown_clip = cached_clip.clone();
+            let window = context.window;
+            let selection = selection.clone();
+            let lanes_of = move |model: std::rc::Rc<super::lane_model::LaneModel>| -> Element<'static, Message> {
             let parts = super::event_timeline::view(
-                (cached_clip, model, live),
+                (shown_clip.clone(), model, live.clone()),
                 key,
                 selection.clone(),
-                (
-                    state.editor.grid,
-                    project.time_signature,
-                    state.editor.playhead,
-                    state.editor.lane_playheads.clone(),
-                ),
-                (context, state.editor.hover.clone()),
+                timing.clone(),
+                (context.clone(), hover.clone()),
             );
             let lanes = scrollable(parts.lanes)
                 .id(iced::widget::Id::new(LANE_SCROLL))
@@ -205,6 +202,29 @@ pub fn view(
                 ]
                 .into(),
                 None => stack![lanes, header].into(),
+            }
+            };
+            if model.rows.iter().all(|r| r.kind.group().is_none()) {
+                lanes_of(model)
+            } else {
+                // A group's height follows its stacks, which follow the canvas's width: lay them
+                // out for the width the editor is given, as the canvas will draw them.
+                let extent = super::clip_markers::extent(&cached_clip, project.time_signature);
+                iced::widget::responsive(move |size| {
+                    let width = (size.width - detail::SCROLLBAR_GUTTER).max(1.0);
+                    let geometry = super::event_timeline_math::Geometry::new(
+                        extent,
+                        width,
+                        window,
+                        super::label_width::shown(label_width, width),
+                    );
+                    lanes_of(std::rc::Rc::new(model.stacked(
+                        &cached_clip,
+                        |time| geometry.x(time),
+                        super::lane_model::group::chip_width,
+                    )))
+                })
+                .into()
             }
         }
     };
@@ -271,4 +291,36 @@ pub(super) fn empty_hint(tab: EditorTab) -> &'static str {
             "No events or envelopes yet. Type a message below, add events to a Target device, or draw an envelope on the Envelopes tab."
         }
     }
+}
+
+/// The clip and the lanes the Events or Overview tab shows for it: the cached model (its events
+/// only for Events), with each Triggers group the view holds open opened under it. The cache
+/// stays closed; a group's chips are stacked later, for the width the editor is given.
+pub(super) fn shown_lanes(
+    editor: &super::event_editor::State,
+    project: &Project,
+    key: super::event_editor::ClipKey,
+    clip: &qtable_engine::model::Clip,
+    tab: EditorTab,
+) -> (
+    std::rc::Rc<qtable_engine::model::Clip>,
+    std::rc::Rc<super::lane_model::LaneModel>,
+) {
+    let (cached_clip, model) = editor.model_cache.get(project, key, editor.revision, clip);
+    let model = if tab == EditorTab::Events {
+        editor.model_cache.events()
+    } else {
+        model
+    };
+    let open = |device| editor.opened.is_open(key.track, clip.id, device);
+    let model = if model
+        .rows
+        .iter()
+        .any(|r| r.kind.group().is_some_and(|g| open(g.device)))
+    {
+        std::rc::Rc::new(model.opened(&cached_clip, open))
+    } else {
+        model
+    };
+    (cached_clip, model)
 }

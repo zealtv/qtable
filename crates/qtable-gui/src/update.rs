@@ -154,6 +154,8 @@ fn update_received(app: &mut App, message: Message) -> Task<Message> {
                 | Message::KeyPressed { .. }
                 | Message::MappedKey(_)
                 | Message::KeyReleased(_)
+                // B's release, which ends a held Draw Mode; typed into a field, it commits nothing.
+                | Message::DrawKeyReleased
                 | Message::ReleaseKeys
                 | Message::Grid(grid::Action::Info(_))
                 | Message::ModifiersChanged(_)
@@ -244,7 +246,11 @@ fn update_received(app: &mut App, message: Message) -> Task<Message> {
     if let Some(error) = rejected {
         app.status.show_error(error);
     }
-    Task::batch([task, crate::browser::reveal(app)])
+    Task::batch([
+        task,
+        crate::browser::reveal(app),
+        crate::device_chain::triggers_face::reveal(app),
+    ])
 }
 
 fn update_inner(app: &mut App, message: Message) -> Task<Message> {
@@ -278,7 +284,9 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
         Message::FieldEntered => {
             // Enter in a field commits it, then lets go of the keyboard so Space plays (tour,
             // 2026-11-15). A rejected value keeps the keyboard in the field to be put right.
-            if !app.last_message_rejected {
+            // Return that added a Triggers row keeps the keyboard, so a list types in line by line.
+            if !app.last_message_rejected && !crate::device_chain::triggers_face::keeps_typing(app)
+            {
                 return crate::shortcuts::release_field();
             }
         }
@@ -396,6 +404,13 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             if let Some(task) = crate::menu_keys::keyboard(app, &key, modifiers, ignored) {
                 return task;
             }
+            // A Triggers message field fills from the lines of a paste (`triggers_face.rs`).
+            if !repeat
+                && let Some(task) =
+                    crate::device_chain::triggers_face::paste_key(app, &key, modifiers, ignored)
+            {
+                return task;
+            }
             if ignored && !repeat && modifiers == iced::keyboard::Modifiers::COMMAND {
                 let action = match key.as_ref() {
                     iced::keyboard::Key::Character("k" | "K") => {
@@ -487,6 +502,8 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
         }
         Message::ReleaseKeys => {
             crate::map_mode::keys::release_all(app);
+            // A press and this blur in one batch leave a device drag armed that no widget saw
+            // begin, and the cursor leaving doesn't end it either.
             return update(app, Message::CommitField);
         }
         Message::RouteAnchored(owner, generation, bounds) => {
@@ -671,6 +688,10 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
         Message::ReEnableAutomation(field) => {
             app.close_overlay();
             execute(app, Command::ReEnableAutomation { field });
+        }
+        Message::CopyReference(text) => {
+            app.close_overlay();
+            return iced::clipboard::write(text);
         }
         Message::ShowEnvelope(field) => crate::inspector::lane_view::show_envelope(app, &field),
         Message::CaptureToClip(field) => crate::state_capture::capture_control(app, &field),

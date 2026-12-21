@@ -56,6 +56,8 @@ mod measurements;
 #[cfg(feature = "dev-hooks")]
 pub use measurements::{spawn_with_grid_lead, spawn_with_marks};
 mod following;
+mod references;
+pub use references::{ReferenceRead, Refers, SkippedSend};
 mod generators;
 mod oneshots;
 mod output_stage;
@@ -147,6 +149,10 @@ mod follow_grid_tests;
 
 #[cfg(test)]
 pub(crate) mod plan_cost_tests;
+#[cfg(test)]
+mod reference_cost_tests;
+#[cfg(test)]
+mod reference_skip_tests;
 
 #[cfg(test)]
 mod dirty_controls_tests;

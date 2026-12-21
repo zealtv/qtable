@@ -439,6 +439,28 @@ pub(crate) fn current_entries(app: &App, target: MenuTarget) -> Vec<Entry> {
                 Id::ReEnableAutomation,
                 enabled,
             )];
+            // A Target parameter's argument: the text a message reads it by.
+            if let Some(reference) = field
+                .as_ref()
+                .and_then(|field| crate::target_reference::of(app.project(), field))
+            {
+                let reads = reference.reads.is_ok();
+                entries.push(command(
+                    "Copy Reference",
+                    "",
+                    if reads {
+                        Message::CopyReference(reference.text)
+                    } else {
+                        Message::CloseOverlay
+                    },
+                    if reads {
+                        Id::CopyReference
+                    } else {
+                        Id::CopyReferenceUnavailable
+                    },
+                    reads,
+                ));
+            }
             // The clip rows: Capture, then Show Envelope last (navigation after the edits).
             // Both are left out on a track that holds no clips.
             let capture = crate::parameter_gesture::subject_track(&subject)
@@ -658,6 +680,7 @@ pub(crate) fn capture(app: &mut App) {
             .next()
             .map(|g| MenuTarget::Header(g.id)),
         Ok("menu-main") => Some(MenuTarget::Header(app.project().main.id)),
+        Ok("menu-argument") => capture_argument(app),
         Ok("menu-output") => app
             .project()
             .outputs
@@ -674,6 +697,37 @@ pub(crate) fn capture(app: &mut App) {
     if let Some(target) = target {
         app.open_overlay(crate::overlay::Overlay::Context(OpenMenu { at, target }));
     }
+}
+
+/// The Argument menu of the first Target parameter's first argument, as a right-click on its
+/// control opens it.
+#[cfg(any(test, feature = "dev-hooks"))]
+fn capture_argument(app: &App) -> Option<MenuTarget> {
+    let project = app.project();
+    let field = project.tracks.iter().find_map(|track| {
+        track.devices.iter().find_map(|device| {
+            let target = device.target_view(&project.definitions)?;
+            let parameter = target
+                .parameters()
+                .iter()
+                .find(|p| p.key.0 != qtable_engine::model::TARGET_PATH)?;
+            Some((
+                qtable_engine::model::ParameterRef {
+                    track: track.id,
+                    device: qtable_engine::model::DeviceRef::Chain(device.id),
+                    key: qtable_engine::model::ParameterKey(parameter.key.0.clone()),
+                },
+                parameter.fields.first()?.key.clone(),
+            ))
+        })
+    })?;
+    Some(MenuTarget::Argument {
+        subject: crate::info::Subject::TargetField(
+            crate::info::EntryRef::Parameter(field.0),
+            field.1,
+        ),
+        revision: app.engine.project_revision(),
+    })
 }
 
 /// Selects the first empty (or filled) slot and returns the slot menu target.

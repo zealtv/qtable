@@ -102,7 +102,12 @@ impl Planner {
         let target = track.target_view(&self.project.definitions, reference.device)?;
         let musical = delay::shift(event.at, -self.project.send_delay_ms(voice.track, output))?;
         let pins = sampled_pins(values, parameter, &target, &hit.variables, musical);
-        let send = track.event_message(&self.project.definitions, reference, &pins)?;
+        let send = track.event_message(
+            &self.project.definitions,
+            reference,
+            &pins,
+            crate::model::Draw::default,
+        )?;
         let address = self
             .project
             .resolve_event_address(voice.track, output, &send.piece)?;

@@ -2786,6 +2786,78 @@ fn a_text_argument_with_no_held_value_shows_its_default() {
     assert_eq!(super::collapsed::stored_text(&app, &key, &field), "intro");
 }
 
+/// Firing an event whose imported Text argument would send empty text says so in the status bar
+/// first (the receiver gave it no default); an argument the receiver gave a value, one typed by
+/// hand, and one that now holds text raise nothing. The event still fires.
+#[test]
+fn firing_an_event_with_an_empty_imported_text_argument_says_so_in_the_status_bar() {
+    use qtable_engine::model::{
+        Control, DefinitionData, DefinitionId, Definitions, Device, DeviceKind, EventDef, FieldKey,
+        FieldSource, FieldType, Project, SeedSource, TargetDevice, Track, TrackId,
+    };
+    let text = |key: &str, name: &str, seed: Option<SeedSource>| {
+        let mut field = FieldDef::new(FieldKey(key.into()), FieldType::String, false);
+        field.control = Control::Text;
+        field.name = name.into();
+        field.source = seed.map(|seed_source| FieldSource {
+            unit: None,
+            extended_type: None,
+            clipmode: None,
+            synthetic_bounds: Vec::new(),
+            seed_source,
+        });
+        field
+    };
+    let fire = |fields: Vec<FieldDef>| {
+        let mut definition = DefinitionData::new(DefinitionId(0), "Target");
+        definition.events.push(EventDef {
+            key: EntryKey("cue".into()),
+            name: "Cue".into(),
+            path: OscAddress::Relative("/cue".into()),
+            fields,
+            description: String::new(),
+            source: None,
+            trigger_encoding: Default::default(),
+        });
+        let mut definitions = Definitions::default();
+        let instance = TargetDevice::new(definitions.add(definition));
+        let mut track = Track::new(TrackId(1), "Track", 0);
+        track
+            .devices
+            .push(Device::new(DeviceId(1), DeviceKind::Target(instance)));
+        let project = Project {
+            tracks: vec![track],
+            definitions,
+            ..Project::default()
+        };
+        let mut app = App::new(Engine::new(project).unwrap(), "120".into(), None);
+        act(&mut app, Action::Fire(DeviceId(1), EntryKey("cue".into())));
+        app
+    };
+    let imported = Some(SeedSource::Synthesized);
+    let app = fire(vec![
+        text("f1", "text", imported),
+        text("f2", "reported", Some(SeedSource::Observed)),
+        text("f3", "typed", None),
+    ]);
+    let message = app.status.message().expect("a notice").to_owned();
+    assert!(
+        message.contains("text") && !message.contains("reported") && !message.contains("typed"),
+        "{message}"
+    );
+    assert_eq!(app.status.severity(), crate::status::Severity::Notice);
+    // Nothing to say when no argument is an imported empty text.
+    let app = fire(vec![
+        text("f2", "reported", Some(SeedSource::Observed)),
+        text("f3", "typed", None),
+    ]);
+    assert_eq!(app.status.message(), None);
+    // An imported argument that holds text sends it, silently.
+    let mut with_text = text("f1", "text", imported);
+    with_text.default = OscArgument::String("play".into());
+    assert_eq!(fire(vec![with_text]).status.message(), None);
+}
+
 /// The argument inspector sits between the entry editor and the face, so an argument that adds
 /// a face column grows the device at its right and leaves both editors where they were (decided
 /// 2026-12-19: with the inspector after the face, it jumped a column sideways).

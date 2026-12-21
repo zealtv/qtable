@@ -180,6 +180,13 @@ pub enum Action {
         offset: isize,
         copy: bool,
     },
+    /// Selected clips dragged together across tracks or scenes: each clip's slot and where it
+    /// lands; `from` is the clip the pointer held.
+    DropBlock {
+        from: Selection,
+        moves: Vec<(Selection, Selection)>,
+        copy: bool,
+    },
     /// Horizontal scroll of the clips (`footer: false`) or of the pinned stop row and band.
     ScrollColumns {
         region: qtable_engine::model::Region,
@@ -781,6 +788,15 @@ mod block_paste_tests;
 
 #[cfg(test)]
 mod block_duplicate_tests;
+
+#[cfg(test)]
+mod slot_set_tests;
+
+#[cfg(test)]
+mod group_slot_selection_tests;
+
+#[cfg(test)]
+mod block_drag_tests;
 
 #[cfg(test)]
 mod shift_arrow_tests;

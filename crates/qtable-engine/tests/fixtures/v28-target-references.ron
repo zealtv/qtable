@@ -1,0 +1,478 @@
+#![enable(implicit_some)]
+(
+    version: 28,
+    project: (
+        tempo: (120.0),
+        time_signature: (
+            numerator: 4,
+            denominator: 4,
+        ),
+        global_quantisation: Value(Bars(1)),
+        follow_actions_enabled: true,
+        random_seed: 0,
+        next_colour_index: 0,
+        outputs: [
+            (
+                id: (201),
+                kind: Output,
+                name: "Out",
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                slots: [],
+                output: (
+                    destination: (
+                        host: "127.0.0.1",
+                        port: 9000,
+                        mode: Unicast,
+                    ),
+                ),
+            ),
+        ],
+        tracks: [
+            (
+                id: (1),
+                name: "Layer 1",
+                route: Outputs([
+                    (201),
+                ]),
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (11),
+                        name: "Layer",
+                        expanded: true,
+                        kind: Target((
+                            definition: (1),
+                            values: {
+                                ("blend"): {
+                                    ("f1"): 1.0,
+                                },
+                                ("lit"): {
+                                    ("f1"): 1.0,
+                                },
+                                ("opacity"): {
+                                    ("f1"): 0.8,
+                                },
+                                ("pos"): {
+                                    ("r"): 0.0,
+                                    ("x"): 0.0,
+                                    ("y"): 2.5,
+                                },
+                                ("solo"): {
+                                    ("f1"): 1.0,
+                                },
+                            },
+                        )),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: (
+                            id: (7),
+                            name: "Fade",
+                            colour: (
+                                red: 235,
+                                green: 197,
+                                blue: 206,
+                            ),
+                            start: 0.0,
+                            end: 8.0,
+                            loop_start: 0.0,
+                            loop_end: 8.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            lanes: [
+                                Message((
+                                    key: ("m1"),
+                                    path: Relative("/event"),
+                                    arguments: [
+                                        Float(0.0),
+                                        Expr("target.opacity"),
+                                        Int(3000),
+                                    ],
+                                )),
+                                Message((
+                                    key: ("m2"),
+                                    path: Relative("/spot"),
+                                    arguments: [
+                                        Expr("target.pos.x"),
+                                        Expr("target.pos.y"),
+                                    ],
+                                )),
+                            ],
+                            events: [
+                                (
+                                    position: 0.0,
+                                    message: ("m1"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 4.0,
+                                    message: ("m1"),
+                                    arguments: [],
+                                ),
+                            ],
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (2),
+                name: "Layer 2",
+                route: Outputs([
+                    (201),
+                ]),
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (12),
+                        name: "Layer",
+                        expanded: true,
+                        kind: Target((
+                            definition: (1),
+                            values: {
+                                ("blend"): {
+                                    ("f1"): 1.0,
+                                },
+                                ("lit"): {
+                                    ("f1"): 1.0,
+                                },
+                                ("opacity"): {
+                                    ("f1"): 0.3,
+                                },
+                                ("pos"): {
+                                    ("r"): 0.0,
+                                    ("x"): 0.0,
+                                    ("y"): 2.5,
+                                },
+                                ("solo"): {
+                                    ("f1"): 1.0,
+                                },
+                            },
+                        )),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (3),
+                name: "Bare",
+                route: Outputs([
+                    (201),
+                ]),
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (4),
+                name: "Twice",
+                route: Outputs([
+                    (201),
+                ]),
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (13),
+                        name: "Layer",
+                        expanded: true,
+                        kind: Target((
+                            definition: (1),
+                            values: {
+                                ("blend"): {
+                                    ("f1"): 1.0,
+                                },
+                                ("lit"): {
+                                    ("f1"): 1.0,
+                                },
+                                ("opacity"): {
+                                    ("f1"): 0.1,
+                                },
+                                ("pos"): {
+                                    ("r"): 0.0,
+                                    ("x"): 0.0,
+                                    ("y"): 2.5,
+                                },
+                                ("solo"): {
+                                    ("f1"): 1.0,
+                                },
+                            },
+                        )),
+                    ),
+                    (
+                        id: (14),
+                        name: "Layer",
+                        expanded: true,
+                        kind: Target((
+                            definition: (1),
+                            values: {
+                                ("blend"): {
+                                    ("f1"): 1.0,
+                                },
+                                ("lit"): {
+                                    ("f1"): 1.0,
+                                },
+                                ("opacity"): {
+                                    ("f1"): 0.2,
+                                },
+                                ("pos"): {
+                                    ("r"): 0.0,
+                                    ("x"): 0.0,
+                                    ("y"): 2.5,
+                                },
+                                ("solo"): {
+                                    ("f1"): 1.0,
+                                },
+                            },
+                        )),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+        ],
+        scenes: [
+            (
+                id: (1),
+                name: "Scene",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+            (
+                id: (2),
+                name: "Scene 2",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+        ],
+        main: (
+            id: (0),
+            kind: Main,
+            name: "Main",
+            route: Outputs([]),
+            colour: (
+                red: 70,
+                green: 70,
+                blue: 70,
+            ),
+            delay_ms: 0.0,
+            mixer: (
+                active: true,
+                solo: false,
+            ),
+            slots: [],
+            output: (
+                destination: (
+                    host: "127.0.0.1",
+                    port: 9000,
+                    mode: Unicast,
+                ),
+            ),
+        ),
+        definitions: [
+            (
+                id: (1),
+                name: "Layer",
+                parameters: [
+                    (
+                        key: ("opacity"),
+                        path: Relative("/opacity"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("pos"),
+                        path: Relative("/pos"),
+                        fields: [
+                            (
+                                key: ("x"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (-10.0, 10.0),
+                                default: Float(0.0),
+                            ),
+                            (
+                                key: ("y"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (-10.0, 10.0),
+                                default: Float(0.0),
+                            ),
+                            (
+                                key: ("r"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (-10.0, 10.0),
+                                default: Float(0.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("blend"),
+                        path: Relative("/blend"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                value_type: String,
+                                control: Enum,
+                                options: [
+                                    (
+                                        label: "add",
+                                        value: String("add"),
+                                    ),
+                                    (
+                                        label: "screen",
+                                        value: String("screen"),
+                                    ),
+                                ],
+                                default: String("add"),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("solo"),
+                        path: Relative("/solo"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                value_type: Int,
+                                control: Toggle,
+                                range: (0.0, 1.0),
+                                default: Int(0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("lit"),
+                        path: Relative("/lit"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                value_type: Bool,
+                                control: Toggle,
+                                default: Bool(false),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
+            ),
+        ],
+    ),
+)

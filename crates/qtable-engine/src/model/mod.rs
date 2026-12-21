@@ -88,8 +88,12 @@ mod envelope;
 pub use envelope::*;
 mod event;
 mod expression;
-pub use event::{EventCarry, EventHost, EventInfo, HitMessage, HitValues, KindEvents};
-pub use expression::{Draw, Expression, Gives, Place, SHUFFLE_MAX, SendAt, Summary, session_seed};
+pub use event::{
+    EventCarry, EventHost, EventInfo, EventMessage, EventValues, HitMessage, HitValues, KindEvents,
+};
+pub use expression::{
+    Draw, Expression, Gives, Place, Reference, SHUFFLE_MAX, SendAt, Summary, fire_key, session_seed,
+};
 mod grouping;
 mod main_track;
 mod message;

@@ -548,10 +548,18 @@ fn hits(project: &Project, source: &Source, clip: &Clip, lane: &HitRef) -> Optio
             .iter()
             .map(|argument| match argument {
                 // An expression's value is drawn at each send: the line shows it as typed, with
-                // the type it was fixed to when typed.
+                // the type it was fixed to when typed. A reference's type is its parameter's,
+                // resolved against the track; one that names nothing there shows none.
                 MessageArgument::Expr(expression) => Argument {
                     name: String::new(),
-                    tag: expression.field_type().type_tag().into(),
+                    tag: match expression.reference() {
+                        Some(reference) => project
+                            .track(track)
+                            .and_then(|t| t.resolve_reference(&project.definitions, reference).ok())
+                            .map_or("", |resolved| resolved.field_type().type_tag()),
+                        None => expression.field_type().map_or("", |field| field.type_tag()),
+                    }
+                    .into(),
                     value: Value::Drawn(expression.text().to_owned()),
                     ink: ArgumentInk::Text,
                 },

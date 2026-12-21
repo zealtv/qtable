@@ -101,7 +101,9 @@ fn the_probe_answers_what_its_hit_sends_and_a_message_lane_answers_with_no_devic
         .unwrap();
     assert_eq!(*send.piece, OscAddress::Relative("/probe/ping".into()));
     assert_eq!(
-        *send.arguments(&[], &Draw::default()),
+        *send
+            .arguments(&[], &Draw::default(), &no_references)
+            .unwrap(),
         [OscArgument::Int(1)]
     );
     assert_eq!(send.switch, Some(PROBE));
@@ -143,7 +145,9 @@ fn the_probe_answers_what_its_hit_sends_and_a_message_lane_answers_with_no_devic
         .unwrap();
     assert_eq!(*send.piece, OscAddress::Relative("/cue".into()));
     assert_eq!(
-        *send.arguments(&[], &Draw::default()),
+        *send
+            .arguments(&[], &Draw::default(), &no_references)
+            .unwrap(),
         [OscArgument::Int(2)]
     );
     assert_eq!(send.switch, None);
@@ -191,6 +195,7 @@ fn a_probe_hit_plans_through_the_routes_paths_track_delay_and_each_outputs_laten
                 let PlannedAction::Send {
                     packet: Some(OscPacket::Message(message)),
                     follows: None,
+                    refers: None,
                     switch: Some((TRACK, PROBE)),
                     ..
                 } = &hit.action

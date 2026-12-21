@@ -28,6 +28,15 @@
 //! 2026-12-16, before v4.2 shipped expressions): `/{pick(0..48)}/opacity 0.5` and
 //! `/{pick(0..48)}/feedback 100` reach one box. The planner may build a packet again in
 //! look-ahead, or once per output, and gets the same value each time.
+//!
+//! A **reference** (decided 2026-12-20) reads a value instead of drawing one: `{target.opacity}`
+//! sends what the clip's track's Target would send for its parameter keyed `opacity`, and
+//! `{target.pos.y}` the argument keyed `y` of a parameter with several. It names the parameter by
+//! its key, which renames and reorders leave alone, and its type is the parameter's own, which only
+//! the track can say, so it is checked against the track where it is typed
+//! (`Track::resolve_reference`) and read when its send is built. It stands alone as a whole
+//! argument: never in an address, in a set or with anything after it. Inside a reference a hyphen
+//! belongs to the key (`target.gain-2`), so a later minus needs a space before it.
 use super::*;
 use std::fmt::Write as _;
 
@@ -52,6 +61,8 @@ enum Function {
     Shuffle,
     Step,
     Rand,
+    /// `target.` and a key: reads, draws nothing.
+    Reference,
 }
 
 /// What an expression sends. In an address everything is text, so numbers and names mix.
@@ -62,6 +73,9 @@ pub enum Gives {
     String,
     /// Address text: whole numbers and names.
     Text,
+    /// A reference's: the type of the Target argument it reads, which its track decides
+    /// (`ResolvedReference::field_type`).
+    Target,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -91,6 +105,97 @@ enum Body {
     WholeRange(i32, i32),
     /// `rand` with either end a Float: low ≤ x < high.
     FloatRange(f32, f32),
+    /// `target.` and a key: the value its track's Target sends.
+    Reference(Reference),
+}
+
+/// What a reference names (`target.pos.y`): a parameter of its track's Target by key, and, for a
+/// parameter with several arguments, one of them by key. Which Target is the track's business
+/// (`Track::resolve_reference`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Reference {
+    pub parameter: EntryKey,
+    /// The argument; None names a parameter's only one.
+    pub field: Option<FieldKey>,
+}
+
+impl Reference {
+    /// The first word of every reference: the scope, the track's Target.
+    pub const SCOPE: &str = "target";
+
+    /// The reference as it is spelled: `target.opacity`, `target.pos.y`.
+    pub fn text(&self) -> String {
+        match &self.field {
+            Some(field) => format!("{}.{}.{}", Self::SCOPE, self.parameter.0, field.0),
+            None => format!("{}.{}", Self::SCOPE, self.parameter.0),
+        }
+    }
+
+    /// Whether the text between a pair of braces is spelled as a reference: `target` then a dot,
+    /// as [`Expression::parse`] reads it, so a group that a fill would otherwise take as a name
+    /// (`{target.opacity}`) is left for the message parser to read or refuse.
+    pub fn spelled(inner: &str) -> bool {
+        inner
+            .trim_start()
+            .strip_prefix(Self::SCOPE)
+            .is_some_and(|rest| rest.starts_with('.'))
+    }
+
+    /// Read a reference from `rest`, the text after `target.`.
+    fn parse(rest: &str) -> ModelResult<Self> {
+        let usage = "a reference names a parameter by its key: {target.opacity}, or one of its \
+                     arguments: {target.pos.y}";
+        let keys: Vec<&str> = rest.split('.').collect();
+        if let Some(stray) =
+            rest.find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')))
+        {
+            let c = rest[stray..].chars().next().unwrap_or(' ');
+            return Err(ModelError(match c {
+                ';' => "a reference draws nothing, so it takes no name".to_owned(),
+                ',' => "a Target value can't sit in a set yet".to_owned(),
+                '(' | ')' => format!(
+                    "a reference takes no brackets: {{target.{}}}",
+                    &rest[..stray]
+                ),
+                c if c.is_whitespace() => format!(
+                    "nothing may follow target.{} inside its braces",
+                    rest[..stray].trim_end()
+                ),
+                c => format!("a key can't hold '{c}': target.{rest}"),
+            }));
+        }
+        require(
+            keys.len() <= 2 && keys.iter().all(|key| !key.is_empty()),
+            usage,
+        )?;
+        let parameter = EntryKey(keys[0].to_owned());
+        parameter.validate().map_err(|_| key_error(keys[0]))?;
+        let field = match keys.get(1) {
+            Some(key) => {
+                let field = FieldKey((*key).to_owned());
+                field.validate().map_err(|_| key_error(key))?;
+                Some(field)
+            }
+            None => None,
+        };
+        Ok(Self { parameter, field })
+    }
+}
+
+fn key_error(key: &str) -> ModelError {
+    ModelError(if key.bytes().any(|c| c.is_ascii_uppercase()) {
+        format!("a key is lowercase: {}", key.to_ascii_lowercase())
+    } else {
+        format!("'{key}' isn't a key a parameter can have")
+    })
+}
+
+/// Whether a bare name in a set is spelled as a reference (`target.opacity`), which a set refuses
+/// rather than send as text.
+fn spelled_as_reference(name: &str) -> bool {
+    name.strip_prefix(Reference::SCOPE)
+        .and_then(|rest| rest.strip_prefix('.'))
+        .is_some_and(|rest| Reference::parse(rest).is_ok())
 }
 
 /// One expression, as typed between its braces and as parsed. Only [`Expression::parse`]
@@ -119,6 +224,16 @@ impl Expression {
             .unwrap_or(inner.len());
         let name = &inner[..name_end];
         let after = inner[name_end..].trim_start();
+        if name == Reference::SCOPE
+            && let Some(rest) = inner[name_end..].strip_prefix('.')
+        {
+            return Self::parse_reference(text, rest.trim_end(), place);
+        }
+        if name == Reference::SCOPE && after.is_empty() {
+            return Err(ModelError(
+                "target needs a parameter's key: {target.opacity}".into(),
+            ));
+        }
         let Some(call) = after.strip_prefix('(') else {
             return Err(bare(inner));
         };
@@ -158,6 +273,7 @@ impl Expression {
             Function::Rand => rand_body(name, &items, place, &usage)?,
             Function::Pick | Function::Shuffle => set_body(inner, &items, place, false)?,
             Function::Step => set_body(inner, &items, place, true)?,
+            Function::Reference => unreachable!("no function name is a reference"),
         };
         if function == Function::Shuffle
             && let Body::Set { count, .. } = body
@@ -176,6 +292,31 @@ impl Expression {
             gives,
             key,
         })
+    }
+
+    /// A reference, from the text after `target.` (`rest`), for `place`.
+    fn parse_reference(text: &str, rest: &str, place: Place) -> ModelResult<Self> {
+        let reference = Reference::parse(rest)?;
+        require(
+            place == Place::Argument,
+            "a Target value can't sit in an address",
+        )?;
+        Ok(Self {
+            text: text.to_owned(),
+            function: Function::Reference,
+            fresh: false,
+            key: expression_key(text.trim()),
+            body: Body::Reference(reference),
+            gives: Gives::Target,
+        })
+    }
+
+    /// What it reads, when it is a reference (`{target.opacity}`).
+    pub fn reference(&self) -> Option<&Reference> {
+        match &self.body {
+            Body::Reference(reference) => Some(reference),
+            _ => None,
+        }
     }
 
     /// The text between the braces, as typed.
@@ -210,13 +351,15 @@ impl Expression {
         matches!(self.function, Function::Shuffle | Function::Step)
     }
 
-    /// The type an argument expression sends: Text (an address's) reads as a String.
-    pub fn field_type(&self) -> FieldType {
-        match self.gives {
+    /// The type an argument expression sends: Text (an address's) reads as a String. None for a
+    /// reference, whose type its track decides (`ResolvedReference::field_type`).
+    pub fn field_type(&self) -> Option<FieldType> {
+        Some(match self.gives {
             Gives::Int => FieldType::Int,
             Gives::Float => FieldType::Float,
             Gives::String | Gives::Text => FieldType::String,
-        }
+            Gives::Target => return None,
+        })
     }
 
     /// How many values a set holds; None for `rand`.
@@ -227,9 +370,10 @@ impl Expression {
         }
     }
 
-    /// The value one send takes, as an argument.
-    pub fn evaluate(&self, draw: &Draw) -> OscArgument {
-        match &self.body {
+    /// The value one send draws, as an argument. None for a reference, which reads its track's
+    /// Target instead (`MessageArgument::evaluate`).
+    pub fn evaluate(&self, draw: &Draw) -> Option<OscArgument> {
+        Some(match &self.body {
             Body::WholeRange(low, high) => {
                 OscArgument::Int(whole_in(draw.raw(self.key, self.fresh), *low, *high))
             }
@@ -244,7 +388,8 @@ impl Expression {
                 Value::Float(value) => OscArgument::Float(value),
                 Value::Name(name) => OscArgument::String(name.to_owned()),
             },
-        }
+            Body::Reference(_) => return None,
+        })
     }
 
     /// Append the value one send takes to `address`, as address text.
@@ -262,6 +407,8 @@ impl Expression {
                     Ok(())
                 }
             },
+            // Refused in an address when parsed.
+            Body::Reference(_) => Ok(()),
         };
     }
 }
@@ -274,7 +421,9 @@ impl Expression {
         match self.function {
             Function::Shuffle => draw.shuffled(self.key, self.fresh, count),
             Function::Step => draw.count % count.max(1),
-            Function::Pick | Function::Rand => scale(draw.raw(self.key, self.fresh), count),
+            Function::Pick | Function::Rand | Function::Reference => {
+                scale(draw.raw(self.key, self.fresh), count)
+            }
         }
     }
 }
@@ -550,6 +699,9 @@ fn set_body(call: &str, items: &[&str], place: Place, repeats: bool) -> ModelRes
     for text in items {
         let typed = item(text)?;
         let item = match (place, typed) {
+            (_, Typed::Name(name)) if spelled_as_reference(&name) => {
+                return Err(ModelError("a Target value can't sit in a set yet".into()));
+            }
             (Place::Address, Typed::Whole(first, last)) if first.min(last) < 0 => {
                 // The end that is negative: the first typed when both are.
                 let mut ends = text.split("..").map(str::trim);
@@ -692,6 +844,23 @@ pub struct Draw {
 }
 
 impl Draw {
+    /// The draw of a Triggers row fired by hand, by a note or by a key (decided 2026-12-20): no
+    /// voice plays it and it falls on no beat, so the row's own fire count stands in for both.
+    /// `row` keys the row (its track, device and key, [`fire_key`]) in the voice's place, so
+    /// each row draws its own run of values; `count` is how many times the row was fired before
+    /// since the engine took the set (its k for `shuffle` and `step`), in the beat's place, so
+    /// every fire draws afresh. The engine keeps the count, so a load starts it again.
+    pub fn fired(seed: u64, session: u64, row: u64, count: u64) -> Self {
+        Self {
+            seed,
+            session,
+            voice: mix(row ^ FIRE_TAG),
+            beat: BeatTime(count),
+            tie: 0,
+            count,
+        }
+    }
+
     /// The raw draw of the expression keyed `expression` ([`Expression::key`]); `fresh` mixes
     /// in the session's seed.
     pub fn raw(&self, expression: u64, fresh: bool) -> u64 {
@@ -772,6 +941,25 @@ fn expression_key(text: &str) -> u64 {
     hash
 }
 
+/// Keeps a fired row's draws apart from a clip voice's.
+const FIRE_TAG: u64 = 0x6669_7265_6420_726f;
+
+/// What a fired row's draws are keyed on in a voice's place ([`Draw::fired`]): FNV-1a over its
+/// track, its device and its key.
+pub fn fire_key(track: TrackId, event: &EventRef) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    let bytes = track
+        .0
+        .to_le_bytes()
+        .into_iter()
+        .chain(event.device.0.to_le_bytes())
+        .chain(event.key.0.bytes());
+    for byte in bytes {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
 /// Keeps a shuffle's round keys apart from every other draw's.
 const SHUFFLE_TAG: u64 = 0x7368_7566_666c_6521;
 
@@ -822,17 +1010,11 @@ pub struct SendAt<'a> {
 }
 
 impl SendAt<'_> {
-    /// The draw of the hit `hit` names: a lane's (`draw`), or none for a device's event.
-    pub fn draw_for(&self, clip: &Clip, hit: &HitRef) -> Draw {
-        match hit {
-            HitRef::Message(key) => self.draw(clip, key),
-            HitRef::Event(_) => Draw::default(),
-        }
-    }
-
-    /// The draw of a hit of the lane `key` in `clip`. Its tie rank counts the hits of the same
-    /// lane on the same position before it, so two hits stacked on one beat draw apart.
-    pub fn draw(&self, clip: &Clip, key: &MessageKey) -> Draw {
+    /// The draw of a hit of the lane `hit` names in `clip`: a message lane's, or a device
+    /// event's, which only a Triggers row's expressions read (a row's hits draw as a message
+    /// lane's do, decided 2026-12-20). Its tie rank counts the hits of the same lane on the same
+    /// position before it, so two hits stacked on one beat draw apart.
+    pub fn draw_for(&self, clip: &Clip, lane: &HitRef) -> Draw {
         let events = &clip.events;
         let tie = events.get(self.hit).map_or(0, |hit| {
             let start = self
@@ -843,7 +1025,7 @@ impl SendAt<'_> {
                 .take_while(|&&i| {
                     i != self.hit && events.get(i).is_some_and(|e| e.position == hit.position)
                 })
-                .filter(|&&i| matches!(&events[i].definition, HitRef::Message(k) if k == key))
+                .filter(|&&i| events[i].definition == *lane)
                 .count() as u64
         });
         Draw {

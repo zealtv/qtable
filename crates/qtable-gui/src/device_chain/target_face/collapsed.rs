@@ -306,6 +306,33 @@ pub(super) fn commit(app: &mut App, submitted: &FaceField) {
     // the selection established by the outside click.
 }
 
+/// The names of an event's Text arguments that would send empty text although the receiver
+/// gave them no default: an imported string field with no `VALUE` and no `VALS` starts as `""`
+/// (`SeedSource::Synthesized`), which a receiver such as bopOS refuses (observed 2026-12-08).
+/// A field the receiver did give a value, one typed by hand, and one holding text are left out.
+pub(super) fn empty_imported_texts(app: &App, device: DeviceId, key: &EntryKey) -> Vec<String> {
+    let Some((_, t)) = target(app, device) else {
+        return Vec::new();
+    };
+    let Some(event) = t.event(key) else {
+        return Vec::new();
+    };
+    event
+        .fields
+        .iter()
+        .enumerate()
+        .filter(|(_, field)| {
+            field.value_type == FieldType::String
+                && field.control == Kind::Text
+                && field.source.as_ref().is_some_and(|source| {
+                    source.seed_source == qtable_engine::model::SeedSource::Synthesized
+                })
+                && t.text(key, field).is_empty()
+        })
+        .map(|(position, field)| field.display_name(position).into_owned())
+        .collect()
+}
+
 pub(super) fn fire(app: &mut App, device: DeviceId, key: EntryKey) {
     let Some((track, _)) = app.project().device(device) else {
         return;
@@ -319,6 +346,7 @@ pub(super) fn fire(app: &mut App, device: DeviceId, key: EntryKey) {
     {
         super::set_entry(app, device, key.clone());
     }
+    let empty = empty_imported_texts(app, device, &key);
     crate::edit_actions::execute(
         app,
         qtable_engine::engine::Command::FireEvent {
@@ -326,6 +354,17 @@ pub(super) fn fire(app: &mut App, device: DeviceId, key: EntryKey) {
             event: qtable_engine::model::EventRef { device, key },
         },
     );
+    // Say so as the empty text goes (the event still fires, since another receiver may take it),
+    // after the send has cleared the bar's transient messages and unless it reported an error.
+    if !empty.is_empty() && app.status.severity() != crate::status::Severity::Error {
+        app.status.show(
+            format!(
+                "Sent empty text for {}: the receiver gave no default. Type some before firing.",
+                empty.join(", ")
+            ),
+            crate::status::Severity::Notice,
+        );
+    }
 }
 
 pub(super) fn reconcile(app: &mut App) {
@@ -690,9 +729,7 @@ pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Elem
                                         "fire",
                                     ),
                                     Id::TargetFire,
-                                    control::Bang {
-                                        active: crate::device_chain::shown_on(app, device),
-                                    },
+                                    control::Bang::icon(crate::device_chain::shown_on(app, device)),
                                 )
                                 .drives(ControlRef::Event {
                                     track: track.id,
@@ -773,7 +810,13 @@ pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Elem
                             landing: drag.over.is_some(),
                         }
                     });
-                    super::reorder::slot(block, key.clone(), slot, app.theme)
+                    super::reorder::slot(
+                        block,
+                        key.clone(),
+                        slot,
+                        app.theme,
+                        super::reorder::Messages::target(),
+                    )
                 } else {
                     block
                 };
@@ -809,7 +852,7 @@ pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Elem
         return face.into();
     }
     let region = drag.map(|drag| (dragged_title.filter(|_| drag.moved), drag.over.is_some()));
-    super::reorder::region(face, region, app.theme)
+    super::reorder::region(face, region, app.theme, super::reorder::Messages::target())
 }
 
 /// A path variable's cell in the PATH section: its name on the title strip, and its control, a

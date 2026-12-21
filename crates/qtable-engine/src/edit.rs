@@ -38,6 +38,7 @@ mod report;
 mod routes;
 mod scenes;
 mod target;
+mod triggers;
 use groups::get_group;
 
 pub use definition::{DefinitionEdit, NewTarget, PlacedDefinition};
@@ -45,6 +46,11 @@ pub use lanes::{LaneContent, LaneEdit, LaneKey, PointReplacement};
 pub use rehome::Carried;
 pub use report::EditReport;
 pub use target::TargetEdit;
+pub use triggers::{NewTriggerRow, TriggersEdit};
+
+/// One clip of `ProjectEdit::MoveClipsAcross`: the (track, slot) it leaves and the one it
+/// lands on.
+pub type ClipMove = ((TrackId, usize), (TrackId, usize));
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ProjectEdit {
@@ -107,6 +113,12 @@ pub enum ProjectEdit {
     EditTarget {
         device: crate::model::DeviceId,
         edit: TargetEdit,
+    },
+    /// Add, change, rename, move or remove a Triggers device's rows, or set its Path
+    /// (`TriggersEdit`). Removing rows removes their lanes, hits and mappings too.
+    EditTriggers {
+        device: crate::model::DeviceId,
+        edit: TriggersEdit,
     },
     /// Change a definition's entries or arguments: every Target that uses it sees the change,
     /// and each one's values, hits, lanes, envelopes and mappings conform in the same edit.
@@ -384,6 +396,18 @@ pub enum ProjectEdit {
         offset: isize,
         copy: bool,
     },
+    /// Moves (or, with `copy`, copies) several clips, each from its slot to its own destination
+    /// in any clip track, as one step: a selection dragged across tracks and scenes (decided
+    /// 2026-12-16). Every source is read before any slot changes, so clips may land on one
+    /// another's old slots. Each lands replacing any clip there; slots passed over and every
+    /// stop flag stay. A clip landing on another track brings the definitions it plays, by
+    /// `MoveClip`'s rule, and the report sums them. Copies get fresh ids. The whole edit is
+    /// refused if the list is empty, names a source or a destination twice, a source is empty,
+    /// or a destination is not an existing slot of a clip track: the edit adds no scenes.
+    MoveClipsAcross {
+        moves: Vec<ClipMove>,
+        copy: bool,
+    },
     RecolourClip {
         track: TrackId,
         slot: usize,
@@ -398,6 +422,12 @@ pub enum ProjectEdit {
     RenameClip {
         track: TrackId,
         slot: usize,
+        name: String,
+    },
+    /// Give several clips (track, slot) one name as one edit, as Live's Rename does over a
+    /// selection; the whole edit is refused if any slot is empty.
+    RenameClips {
+        clips: Vec<(TrackId, usize)>,
         name: String,
     },
     SetClipMarkers {
@@ -478,6 +508,12 @@ pub enum ProjectEdit {
         slot: usize,
         enabled: bool,
     },
+    /// Turn the stop button of several slots (track, slot) on or off as one edit; the whole edit
+    /// is refused if any slot is missing.
+    SetSlotStopButtons {
+        slots: Vec<(TrackId, usize)>,
+        enabled: bool,
+    },
     /// Track Activator on or off for every listed strip with switches, including outputs.
     SetActive {
         strips: Vec<TrackId>,
@@ -518,6 +554,7 @@ pub fn apply(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, Mod
     let conform = matches!(
         edit,
         ProjectEdit::EditTarget { .. }
+            | ProjectEdit::EditTriggers { .. }
             | ProjectEdit::EditDefinition { .. }
             | ProjectEdit::ReplaceDefinition { .. }
             | ProjectEdit::RemoveDevices { .. }
@@ -554,6 +591,7 @@ pub fn apply(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, Mod
     }
     mappings::remove_deleted_controls(project, &mut candidate, &mut report);
     report.shared_definition_users = shared_users_changed(project, &candidate);
+    report.stranded_messages = stranded_messages(project, &candidate);
     // A definition goes with its last Target: the registry keeps only definitions in use
     // (decided 2026-12-06).
     candidate.remove_unused_definitions();
@@ -588,6 +626,42 @@ fn shared_users_changed(before: &Project, after: &Project) -> usize {
         .filter(|users| *users > 1)
         .max()
         .unwrap_or(0)
+}
+
+/// How many message lanes read a reference that names nothing on their track after the edit and
+/// didn't before (a lane new to its track counts if it dangles there). Only the tracks the edit
+/// changed are read: a track the edit left shared, whose Targets' definitions it left shared too,
+/// resolves as it did.
+pub(crate) fn stranded_messages(before: &Project, after: &Project) -> usize {
+    let definitions_same = |track: &crate::model::Track| {
+        track.devices.iter().all(|device| {
+            device.definition_id().is_none_or(|id| {
+                match (before.definitions.get(id), after.definitions.get(id)) {
+                    (Some(old), Some(new)) => old.ptr_eq(new),
+                    _ => false,
+                }
+            })
+        })
+    };
+    after
+        .tracks
+        .iter()
+        .map(|track| {
+            let old = before.track(track.id);
+            if old.is_some_and(|old| old.ptr_eq(track)) && definitions_same(track) {
+                return 0;
+            }
+            track
+                .dangling_lanes(&after.definitions)
+                .filter(|(clip, key)| {
+                    !old.is_some_and(|old| {
+                        old.dangling_lanes(&before.definitions)
+                            .any(|(c, k)| c == *clip && k == *key)
+                    })
+                })
+                .count()
+        })
+        .sum()
 }
 
 fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, ModelError> {
@@ -644,6 +718,9 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
             devices::set_active(project, devices, active)?;
         }
         ProjectEdit::EditTarget { device, edit } => report = target::apply(project, device, edit)?,
+        ProjectEdit::EditTriggers { device, edit } => {
+            report = triggers::apply(project, device, edit)?
+        }
         ProjectEdit::EditDefinition { definition, edit } => {
             report = definition::edit(project, definition, edit)?
         }
@@ -817,6 +894,9 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
             offset,
             copy,
         } => clips::move_clips(project, track, &slots, offset, copy)?,
+        ProjectEdit::MoveClipsAcross { moves, copy } => {
+            report = clips::move_clips_across(project, &moves, copy)?
+        }
         ProjectEdit::RecolourClip {
             track,
             slot,
@@ -834,6 +914,10 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
             }
         }
         ProjectEdit::RenameClip { track, slot, name } => clips::rename(project, track, slot, name)?,
+        ProjectEdit::RenameClips {
+            clips: targets,
+            name,
+        } => clips::rename_many(project, &targets, &name)?,
         ProjectEdit::SetClipMarkers {
             track,
             slot,
@@ -905,6 +989,9 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
             slot,
             enabled,
         } => clips::set_slot_stop_button(project, track, slot, enabled)?,
+        ProjectEdit::SetSlotStopButtons { slots, enabled } => {
+            clips::set_slot_stop_buttons(project, &slots, enabled)?
+        }
         ProjectEdit::SetActive { strips, active } => mixer::set_active(project, &strips, active)?,
         ProjectEdit::SetOutputSolo {
             output,

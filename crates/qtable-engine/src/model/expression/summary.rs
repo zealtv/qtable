@@ -1,4 +1,4 @@
-//! What an expression draws from, for a reader to put into words (the GUI's Info View), without
+//! What an expression draws from (or that it reads, for a reference), for a reader to put into words (the GUI's Info View), without
 //! opening its parsed form.
 use super::{Body, Expression, Function};
 
@@ -15,6 +15,8 @@ pub enum Summary {
     Whole { low: i32, high: i32 },
     /// `rand` with a Float bound: a Float with `low` ≤ x < `high`.
     Float { low: f32, high: f32 },
+    /// A reference: no draw; it reads the Target argument it names, which its track resolves.
+    Reference,
 }
 
 impl Expression {
@@ -32,6 +34,7 @@ impl Expression {
                 low: *low,
                 high: *high,
             },
+            (Body::Reference(_), _) => Summary::Reference,
         }
     }
 }

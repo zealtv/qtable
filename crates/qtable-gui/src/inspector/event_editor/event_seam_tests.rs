@@ -185,3 +185,61 @@ fn go_to_device_and_the_monitor_name_find_the_probes_event() {
     // A Probe has no entries to select.
     assert!(!app.device_chain.entry.contains_key(&probe_id(TRACK)));
 }
+
+#[test]
+fn an_own_device_path_reads_out_in_info_view_as_the_send_resolves_it() {
+    // The Probe given the Path `/dev` and two events of its own: `cue`, relative `/cue 2`, and
+    // `abs`, absolute `/abs/cue`. Info View's address is the one the planner sends to.
+    let mut project = with_probe();
+    let DeviceKind::Probe(probe) = &mut project.tracks[0].devices[1].kind else {
+        unreachable!()
+    };
+    probe.path = Path::new("/dev").unwrap();
+    probe.events = vec![
+        ProbeEvent::new(
+            "cue",
+            OscAddress::Relative("/cue".into()),
+            vec![OscArgument::Int(2)],
+        ),
+        ProbeEvent::new("abs", OscAddress::Absolute("/abs/cue".into()), vec![]),
+    ];
+    project.validate().unwrap();
+    let output = project.path_destinations(TRACK)[0].id;
+    for (key, line, sends) in [
+        ("cue", "A: /all/point/dev/cue 2", "Sends i: 2"),
+        ("abs", "/abs/cue", "Sends no values"),
+        (PROBE_PING, "A: /all/point/dev/probe/ping 1", "Sends i: 1"),
+    ] {
+        let reference = EventRef {
+            device: probe_id(TRACK),
+            key: EntryKey(key.into()),
+        };
+        let piece = project.tracks[0]
+            .event_message(
+                &project.definitions,
+                &reference,
+                &PathValues::default(),
+                Draw::default,
+            )
+            .unwrap()
+            .piece;
+        let planned = project
+            .resolve_event_address(TRACK, output, &piece)
+            .unwrap();
+        let lines = crate::info::line_lines(
+            &project,
+            &crate::info::Subject::Line(Source {
+                lane: super::lanes::Identity::Event(reference),
+                ..header()
+            }),
+        )
+        .unwrap();
+        // An absolute address reads the same at every output, so its line names none.
+        assert_eq!(lines[0], line, "{key}: {lines:?}");
+        assert!(
+            lines[0].trim_start_matches("A: ").starts_with(&planned),
+            "{key}: {planned}"
+        );
+        assert_eq!(lines.last().unwrap(), sends, "{key}: {lines:?}");
+    }
+}

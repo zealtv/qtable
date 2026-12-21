@@ -225,3 +225,44 @@ pub(crate) fn reveal_horizontal<T>(
         width,
     }
 }
+
+/// Reveal a vertical content span with the least movement, as `reveal_horizontal` does across:
+/// a list keeps the row its keyboard selection moved to in view.
+pub(crate) fn reveal_vertical<T>(
+    target: widget::Id,
+    top: f32,
+    height: f32,
+) -> impl widget::Operation<T> {
+    struct Reveal {
+        target: widget::Id,
+        top: f32,
+        height: f32,
+    }
+    impl<T> widget::Operation<T> for Reveal {
+        fn traverse(&mut self, children: &mut dyn FnMut(&mut dyn widget::Operation<T>)) {
+            children(self);
+        }
+        fn scrollable(
+            &mut self,
+            id: Option<&widget::Id>,
+            bounds: Rectangle,
+            _: Rectangle,
+            translation: Vector,
+            state: &mut dyn widget::operation::Scrollable,
+        ) {
+            if id == Some(&self.target)
+                && let Some(y) = reveal(self.top, self.height, translation.y, bounds.height)
+            {
+                state.scroll_to(iced::widget::scrollable::AbsoluteOffset {
+                    x: None,
+                    y: Some(y),
+                });
+            }
+        }
+    }
+    Reveal {
+        target,
+        top,
+        height,
+    }
+}

@@ -13,11 +13,11 @@ A set (a project) saves as RON text, by convention with the `.ron` extension. Th
 
 ## What a build reads and writes
 
-- A build reads the formats its release notes say it reads. Up to format 16 every release read every older format, through a frozen reader per format that walked a set forward one format at a time. Format 24 read only itself (formats 17 to 23 existed only in development builds, and no set in production use needed carrying forward, decided 2026-12-06). From 2026-12-15 a release carries a public format forward: format 25 read format 24 through a frozen reader, format 26 (release 4.3.0) read formats 24 and 25, and format 27 reads formats 24, 25 and 26 through frozen readers (`file/v24.rs`, `file/v25.rs`, `file/v26.rs`) as well as its own format 27. It refuses a set from format 23 or earlier with "unsupported project format version N", and reads a set from format 24, 25 or 26 as a set it then saves as format 27. A later format that must open older sets brings a frozen reader for each format it reads.
+- A build reads the formats its release notes say it reads. Up to format 16 every release read every older format, through a frozen reader per format that walked a set forward one format at a time. Format 24 read only itself (formats 17 to 23 existed only in development builds, and no set in production use needed carrying forward, decided 2026-12-06). From 2026-12-15 a release carries a public format forward: format 25 read format 24 through a frozen reader, format 26 (release 4.3.0) read formats 24 and 25, format 27 (release 4.4.0) read formats 24, 25 and 26, and format 28 reads formats 24 to 27 through frozen readers (`file/v24.rs` to `file/v27.rs`) as well as its own format 28. It refuses a set from format 23 or earlier with "unsupported project format version N", and reads a set from format 24 to 27 as a set it then saves as format 28. A later format that must open older sets brings a frozen reader for each format it reads.
 - No build reads a newer format than its own `FORMAT_VERSION`.
 - No build writes an older format. Saving a set always writes the current one. Keep a copy first if you may want to open it with an older build.
 - Format 12 was the first public format.
-- A later format may add a device kind. Format 16 added the Particles device.
+- A later format may add a device kind. Format 16 added the Particles device, and format 28 the Triggers device.
 - A later format may remove something a track stored. Format 15 removed the Mixer device.
 
 ## Targets and their definitions
@@ -94,7 +94,7 @@ Every device's Device On (a Target's, a Monitor's or a generator's such as Parti
 
 An Enum argument holds 1 to 64 options, for an event and for a parameter alike.
 
-From format 27 an event's Float or Int argument with no `range` may take the Toggle or Enum control (decided 2026-12-19): neither shows nor uses a range. Formats up to 26 refused it, and so does each frozen reader: a set that says `version: 24`, `25` or `26` and holds one is refused with "control is not allowed for this argument type and range". Format 27 adds no stored field for it; the bump only makes a build that reads format 26 report the set as newer, by its header, rather than as invalid. A parameter's number argument still needs a range.
+From format 27 an event's Float or Int argument with no `range` may take the Toggle or Enum control (decided 2026-12-19): neither shows nor uses a range. Formats up to 26 refused it, and so does the frozen reader of each: a set that says `version: 24`, `25` or `26` and holds one is refused with "control is not allowed for this argument type and range". The frozen format-27 reader takes one. Format 27 adds no stored field for it; the bump only makes a build that reads format 26 report the set as newer, by its header, rather than as invalid. A parameter's number argument still needs a range.
 
 Every definition must be used by at least one Target in the set: a set holding a definition no Target uses fails to load. A new Target, and each copy of a Target, gets a definition of its own.
 
@@ -194,7 +194,7 @@ From format 26 the project may hold `lane_label_width: 300`, the width in points
 
 ## The frozen format-24 reader
 
-`file/v24.rs` reads exactly what format 24 holds. It keeps its own copy of each stored type a later format changes, and of every type above it up to the file's root, and reads the rest through the live model. Today the copies run from the file down to the message lane: the file, `Project`, `Track`, `Slot`, `Clip`, `Lane` and `MessageLane`.
+`file/v24.rs` reads exactly what format 24 holds. It keeps its own copy of each stored type a later format changes, and of every type above it up to the file's root, and reads the rest through the live model. Today the copies run from the file down to the message lane: the file, `Project`, `Track`, `Slot`, `Clip`, `Lane` and `MessageLane`, and a track's devices (the device and its kind).
 
 **The rule:** a field added to a live type later in format 25 must still be refused by the v24 reader. A set that says `version: 24` and holds a field only format 25 knows is refused with the field named, never loaded with it dropped or accepted. So before adding a field to a stored type, removing one or reshaping one, copy its present shape into `file/v24.rs`, with every type between it and the root that isn't copied yet, then change the live type. A copy keeps its fields and serde attributes for good; only its `upgrade` step changes, to carry the format-24 shape into the live model. A live type with no copy yet reads a version-24 file as the live type does, so it would take the new field without complaint.
 
@@ -202,7 +202,7 @@ From format 26 the project may hold `lane_label_width: 300`, the width in points
 
 ## The frozen format-25 reader
 
-`file/v25.rs` reads exactly what format 25 holds, on the same terms as the format-24 reader. Today its copies run from the file down to the track: the file, `Project` and `Track`, the types a stored width is likeliest to reshape. Everything below a track (`Slot`, `Clip`, `Lane` and the message lane's expressions) it reads through the live model, so it accepts the same expression text the current reader does.
+`file/v25.rs` reads exactly what format 25 holds, on the same terms as the format-24 reader. Today its copies run from the file down to the track: the file, `Project` and `Track`, the types a stored width is likeliest to reshape, and a track's devices (the device and its kind). Everything else below a track (`Slot`, `Clip`, `Lane` and the message lane's expressions) it reads through the live model, so it accepts the same expression text the current reader does.
 
 **The rule:** a field added to a live type later in format 26 must still be refused by the v25 reader, and by the v24 reader, which keeps its own copies. A set that says `version: 25` and holds a field only format 26 knows is refused with the field named. So before adding a field to a stored type, removing one or reshaping one, copy its present shape into `file/v25.rs` (and into `file/v24.rs` where that reader reads the type through the live model), with every type between it and the root that isn't copied yet, then change the live type.
 
@@ -210,11 +210,62 @@ From format 26 the project may hold `lane_label_width: 300`, the width in points
 
 ## The frozen format-26 reader
 
-`file/v26.rs` reads exactly what format 26 holds, on the same terms as the format-25 reader. Its copies run from the file down to the track, with format 26's own fields: the file, `Project` (with `lane_label_width`) and `Track` (with `width`). Everything below a track it reads through the live model.
+`file/v26.rs` reads exactly what format 26 holds, on the same terms as the format-25 reader. Its copies run from the file down to the track, with format 26's own fields: the file, `Project` (with `lane_label_width`), `Track` (with `width`) and a track's devices (the device and its kind). Everything else below a track it reads through the live model.
 
 **The rule:** a field added to a live type later must still be refused by the v26 reader, and by the v25 and v24 readers. So before adding a field to a stored type, removing one or reshaping one, copy its present shape into `file/v26.rs` (and into `file/v25.rs` and `file/v24.rs` where those readers read the type through the live model), with every type between it and the root that isn't copied yet, then change the live type. A rule that lets a set hold what an older format refused (format 27's controls) is kept for the older formats too: `file.rs` applies the old rule to what each frozen reader reads.
 
 `crates/qtable-engine/tests/fixtures/format-26/` holds sets the format-26 writer saved (the `version: 26` line stays as it is), among them `widths.ron`, which holds a track's, Main's and the lane-name width. Tests load each through the frozen reader, compare it with the same text read as the current format, plant an unknown field in each copied struct, and read an unranged Toggle and Enum on a number under each older header.
+
+## The frozen format-27 reader
+
+`file/v27.rs` reads exactly what format 27 holds, on the same terms as the format-26 reader. Format 27 stores the same shapes as format 26, so its copies are the same: the file, `Project` (with `lane_label_width`), `Track` (with `width`) and a track's devices (the device and its kind). Everything else below a track it reads through the live model. It keeps format 27's controls: an unranged Toggle or Enum on a number loads.
+
+**The rule:** a field added to a live type later must still be refused by the v27 reader, and by the v26, v25 and v24 readers. So before adding a field to a stored type, removing one or reshaping one, copy its present shape into `file/v27.rs` (and into each older reader that reads the type through the live model), with every type between it and the root that isn't copied yet, then change the live type.
+
+`crates/qtable-engine/tests/fixtures/format-27/` holds sets the format-27 writer saved (the `version: 27` line stays as it is), among them `widths.ron` and `unranged-choices.ron`, which holds an unranged Toggle and Enum on a number. Tests load each through the frozen reader, compare it with the same text read as the current format, plant an unknown field in each copied struct, and plant one in the project and a track of each older format's `messages.ron`, which every frozen reader refuses.
+
+Format 28 is the format that Triggers and target references store into (decided 2026-12-20, so that both ship on one format). Its Triggers device kind is a variant of the stored device kind, so each frozen reader (formats 24 to 27) reads a track's devices through its own copies of the device and its kind, and refuses a Triggers device in a set whose header names its format.
+
+## The Triggers device (format 28)
+
+A clip track's chain may hold a Triggers device, a list of whole OSC messages that clips play and a hand or a mapping fires:
+
+```ron
+kind: Triggers((
+    path: "/debug",
+    entries: [
+        (key: ("t1"), path: Relative("/id"), arguments: [Int(0)]),
+        (key: ("t2"), name: "Blackout", path: Absolute("/lx/blackout"), arguments: [Int(1)]),
+    ],
+)),
+```
+
+- `path` is the device's Path, which each relative row sits under after the track's: `/debug` and a row `/id 0` send `/debug/id 0` (under the output's and track's paths). It holds no brace: path variables belong to a Target Path. The writer leaves it out while empty.
+- `entries` holds the rows in list order, at most 128. Each has a `key`, lowercase letters, digits, `_` or `-`, fixed when the row is made and unique in the list; a hit names it as `definition: (device: ..., key: ...)`, as it names a Target's event, and so does a mapping's `Event` control. Reordering the rows re-points nothing.
+- A row's `path` and `arguments` store as a clip's message lane's do (see "Clip-owned messages" above): `Relative` or `Absolute`, and at most 16 finite, typed values. A row with no `arguments` sends a bare address. A row may hold expressions, as a message lane does (`/{pick(0..3)}/go {rand(0, 9)}`); they store as typed.
+- `name` is optional, shown instead of the message when set, and left out while empty.
+- A hit of a row holds no `arguments` and no path-variable pins: the row holds the message, so a change to it changes what every hit sends.
+- Two rows may hold the same message.
+
+See `crates/qtable-engine/tests/fixtures/v28-triggers.ron`, which the current writer saves byte for byte.
+
+A Triggers row holds no reference (below): a row also fires by hand, by a note or by a key, with no clip's track behind it. A set whose row holds one is refused on load.
+
+## Target references in messages (format 28)
+
+From format 28 a message lane's argument may read a value instead of drawing one (decided 2026-12-20): `{target.opacity}` sends what the clip's track's Target would send for its parameter keyed `opacity`, and `{target.pos.y}` the argument keyed `y` of a parameter with several. It stores as the text between the braces, beside the other expressions:
+
+```ron
+arguments: [Float(0.0), Expr("target.opacity"), Int(3000)],
+```
+
+- The text is `target.`, a parameter's key, and for a parameter with several arguments `.` and the argument's key: lowercase letters, digits, `_` and `-`. A hyphen belongs to the key (`target.gain-2`). A key is the one `key:` a parameter or argument stores (see "Targets and their definitions"), which renaming or reordering leaves alone, so a reference survives both.
+- It stands alone as a whole argument. A set refuses one that holds it in a path, in a function's set (`pick(0, target.opacity)`; quoted, `"target.opacity"` is a name like any other), with a name after it, or malformed (`target.`, `target.a.b.c`, an uppercase key), with the message the Message field gives.
+- Its type is the argument's own, converted as the Target converts it: a Float sends a Float, a Toggle on an Int an Int 0 or 1, a Bool `T` or `F`, an Enum the chosen option's value. A Text argument can't be read.
+- It names a parameter of the Target on the clip's own track, looked up by key across the track's Targets. It resolves to nothing when no Target there has the key, when two do, or when a parameter with several arguments is named without one. Typing such a reference is refused; one that comes to name nothing later (its parameter or argument removed, its Target deleted, its clip moved or pasted to a track without the key) stays as typed and its hits send nothing; the lane can be retyped keeping it, while a reference the retyping adds is checked as any typed one. A set holding one opens as any other.
+- No new field or variant comes with it; format 28's bump covers it, so a build before format 28 calls the set newer rather than invalid. The frozen readers for formats 25 to 27 read expressions through the live types, so they take a reference typed by hand into a file of their format, as the format-25 reader takes a `step`; the format-24 reader keeps its own copy of the message lane, which holds no expression, and refuses one. No older writer saved a reference, because every older parser refused `{target.opacity}` ("braces in a message hold a function").
+
+See `crates/qtable-engine/tests/fixtures/v28-target-references.ron`, which the current writer saves byte for byte.
 
 ## Changing the format
 

@@ -1,6 +1,56 @@
 # Changelog
 
-One entry per release, newest first. "Format" is the project file version the release writes. Releases up to format 16 read all older formats; format 24 read only itself; format 25 read formats 24 and 25; format 26 read formats 24, 25 and 26; format 27 reads formats 24 to 27. See docs/releasing.md for how releases are made. Entries before v3.12.0 were written while qtable was developed privately: before each version shipped, the maintainer tried it by hand in "tour" rounds, and older entries mention them.
+One entry per release, newest first. "Format" is the project file version the release writes. Releases up to format 16 read all older formats; format 24 read only itself; format 25 read formats 24 and 25; format 26 read formats 24, 25 and 26; format 27 read formats 24 to 27; format 28 reads formats 24 to 28. See docs/releasing.md for how releases are made. Entries before v3.12.0 were written while qtable was developed privately: before each version shipped, the maintainer tried it by hand in "tour" rounds, and older entries mention them.
+
+## v4.5.0 (2026-12-21) — format 28
+
+A Triggers release: a new device for lists of messages fired by clips, notes and keys, and messages that can send a Target's own values.
+
+### What's new
+
+- **Triggers device.** A list of whole OSC messages, one per row, that clips hit and a click, a note or a key fires. A brace group fills a row per value (`/{0..48}/debug/id` makes 49), and one note learned on the list's strip lays a range of pads across it.
+- **Triggers in a clip.** One grouped lane of labelled hits that opens into a lane per row; rows take expressions.
+- **Target values in messages.** `/event 0.0 {target.opacity} 3000` sends what the track's Target holds at that hit's beat. Copy Reference in a parameter's Argument menu writes the reference for you, and a message whose parameter has gone is flagged and warned about.
+- **Multi-selection.** Drag selected clips across tracks, rename them together, and set their stop buttons at once; a group's slot selects its members' clips.
+
+### Fixed
+
+- Stop All Clips withdraws a scene's waiting tempo change.
+- Releasing B while typing in a field no longer commits what has been typed so far.
+
+### Before you upgrade
+
+Saving writes format 28, which v4.4.0 and older can't open. This release opens format 24 to 27 sets and saves them as format 28.
+
+### Details
+
+### Added
+
+- **Triggers device.** The Browser lists Triggers under the Target: a device for clip tracks that holds a list of OSC messages, one per row (up to 128), which clips hit and a click, a note or a key fires. It is told in [docs/triggers.md](docs/triggers.md), and [examples/triggers.ron](examples/triggers.ron) holds 49 debug-id rows with a range of notes learned across them.
+    - **Rows.** A row's message goes out under the device's own Path and the track's; a message that starts with `abs` ignores every Path. Collapsed, the device shows how many rows it holds and a scrolling table of them: each row's number is its fire button and lights as the row fires, and the Note column reads out the note or key mapped to the row. Expanded, the device's Path sits in its title strip, and a click on a row types its name and message in place. Typing a message in the last row and pressing Return adds a row and leaves the field ready for the next. Dragging a row moves it, Delete removes the selected row with its mappings, and the arrows move the selection; each is one undo step. The fire buttons are 14 points tall, below the 20 points other devices' controls keep, so seven rows show at once in a device's height.
+    - **Fill.** A line holding a brace group of values fills a row per value, in the syntax path variables use: `/{0..48}/debug/id` makes 49 rows, `/debug/id {0..48}` makes 49 with a number each, and `/preset/load {intro, verse, chorus}` makes three. Pasting several lines into the field makes a row of each. Each fill is one undo step, and a fill that can't make its rows says why in the status bar.
+    - **Notes and keys.** In MIDI or Key Map Mode every row's number lights and learns a note, CC or key for its row. In MIDI Map Mode the list's title strip lights too: click it, then press the pad for the first row, and each note above it fires the row that far down the list, as the list stands when the note arrives, so a moved or added row takes the pads with it; notes past the last row do nothing. The strip reads out the notes the range covers, each row its note (its own mapping first), and the mapping list shows the range as one row. Keys learn no range. Info View tells a row's message, the addresses it reaches and what else fires it.
+    - **In a clip.** The list takes one lane: each hit reads its row's name or number, hits at the same moment stack, and the lane grows to its deepest stack; its header reads how many rows the clip uses and the selected hit's message. Its triangle opens it into a lane for each row of the list, under the list's lane, where hits are drawn, selected and moved as on any event lane. A double-click in the list's lane adds a hit of the row selected on the device, or else of the selected hit's row, and selecting a hit selects its row on the device.
+    - **Expressions.** A row takes expressions as a clip's message lane does (`/{pick(0..3)}/go {rand(0, 9)}`), and Info View tells each one: a hit in a clip draws from where it falls, and a press, note or key from the row's own count of fires, which starts again when a set is opened.
+
+- **Target values in messages.** A message in a clip can send what a parameter on its track's Target holds: `/event 0.0 {target.opacity} 3000`, or `{target.pos.y}` for one argument of several, named by key. Each hit sends what the Target would send at the hit's beat: the stored value, a hand's move made since, or the clip's envelope there, after the parameter's range and conversion and in its type. Right-click a parameter's control on the Target and choose Copy Reference to get the text. The Message field refuses one that names nothing on the track, listing the parameters there. One that later names nothing (its parameter deleted, its clip moved) stays as typed, its lane drawn in the status bar's yellow, and its hits send nothing; the message can still be retyped around it, and the status bar says it still names nothing. The status bar says so after the edit that caused it, when a set holding one opens, and once per launch when a clip skips a hit for it. Info View tells what each reads and the value it holds now, and a Target parameter's Info View gives the text that reads it. A reference stands alone as an argument: not in an address, not in a `pick` set, and not yet in a Triggers row.
+
+### Changed
+
+- **Format 28.** Saving writes format 28, which v4.4.0 and older can't open: they report the set as from a newer qtable. This build still opens format 24 to 27 sets, as written by v4.1.0 to v4.4.0, and saves them as format 28. The example sets carry format 28 and send the same messages as before.
+- **Rename and stop buttons over a selection.** With several slots selected, ⌘R (or Rename in a selected clip's menu) opens one name field, and Return gives every selected clip that name, as one undo step; empty slots stay empty. When the selected slot is empty, the field opens on the selection's last clip, reading scene by scene. ⌘E (or Toggle Stop Button in a selected slot's menu) changes every selected empty slot's stop button at once: off when any of them has one, otherwise on, as one undo step; clips are skipped. Both follow Live 12 as observed on 2026-12-20. From a slot outside the selection, the menu acts on that slot alone, as before.
+- **Drag a selection across tracks.** Selected clips in several tracks drag together: sideways by whole clip tracks (stepping over group columns, and over a folded group's hidden tracks) and up or down by whole scenes, clamped so every clip stays on the grid. Each lands replacing any clip there; the selection's empty slots clear nothing, and clips it passes over stay. Option-drag (Ctrl on Windows) copies. A clip that lands on another track brings the definitions it plays, as one moved clip does. It is one undo step, the clips are selected where they landed, and the status bar says how many moved and what they replaced or brought. A drag inside one track works as before. Live's own multi-clip drag couldn't be observed, so this follows Live's manual and qtable's drag in one track.
+- **A group's slot selects its tracks' clips.** A click on a group's slot selects every member track's slot in that scene, folded or not, as Live 12 did on 2026-12-20. Delete, ⌘C, ⌘X, ⌘D and 0 then act on those clips as one undo step: Copy keeps them side by side as a block, and Duplicate copies them one scene down and selects the group's slot there. Before, ⌘C and ⌘D on a group's slot copied or duplicated its member tracks; with the group's title selected they still copy and duplicate the group. A right-click on one of the selected clips keeps them all selected. The slot still launches its row, and the arrows still move from it. Pasting onto a group's slot isn't supported yet.
+
+### Fixed
+
+- Releasing B while typing in a field no longer commits what has been typed so far, as a click away would. Before, the field committed partway through the word.
+- Stop All Clips now also withdraws a scene's tempo or time signature change that was waiting for its bar, as Stop and Cancel Scene Launch already did. Before, the launches were withdrawn but the tempo still changed at the bar.
+- An Enum Value's width is measured the way its dropdown draws the names, so a level with Japanese or other non-Latin text is no longer too tight. A level name longer than the field ends in `…` on the closed face instead of wrapping, and the list keeps the whole name.
+- A Particles device's Device On lane no longer turns it off or on at a late pass ahead of a clip that launches on a follow action earlier than the lane's change, which could leave the device sending for a clip whose own lane is off from the launch. Only a pass delayed by tens of milliseconds saw it.
+- Firing an imported event whose text argument the receiver gave no default now says so in the status bar ("Sent empty text for …: the receiver gave no default. Type some before firing."). The event still fires; some receivers refuse empty text.
+- A long level name on the lane view's left axis loses its middle instead of its start.
+- In a narrow Detail View the clip editor's point row hides Curve whole instead of squeezing and clipping the Value field.
 
 ## v4.4.0 (2026-12-19) — format 27
 

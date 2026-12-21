@@ -130,9 +130,25 @@ pub(crate) fn update(app: &mut App, action: grid::Action) {
             // A right-click inside a multi-clip selection keeps it, as in Live 12.1 (checked
             // 2026-12-11), so a colour pick reaches every selected clip.
             let at = grid::Selection { track, slot };
+            // A selected group slot's members stay selected too, from then on as a clip selection
+            // on the clicked member.
             let kept = Some(app.selection.selected_clips(app.project()))
                 .filter(|clips| clips.len() > 1 && clips.contains(&at))
-                .map(|_| app.selection.clips.clone());
+                .map(|clips| match app.selection.clip {
+                    Some(_) => app.selection.clips.clone(),
+                    None => {
+                        let project = app.project();
+                        let mut kept = crate::selection::ClipSelection::default();
+                        kept.set(
+                            clips
+                                .iter()
+                                .filter_map(|slot| SlotKey::of(project, *slot))
+                                .collect(),
+                            SlotKey::of(project, at),
+                        );
+                        kept
+                    }
+                });
             update(app, grid::Action::Select(track, slot));
             if let Some(clips) = kept {
                 app.selection.clips = clips;
@@ -350,6 +366,7 @@ pub(crate) fn update(app: &mut App, action: grid::Action) {
             offset,
             copy,
         } => drop_clips(app, from, slots, offset, copy),
+        grid::Action::DropBlock { from, moves, copy } => drop_block(app, from, moves, copy),
         grid::Action::PlaceTracks {
             tracks,
             before,
@@ -375,6 +392,62 @@ pub(crate) fn update(app: &mut App, action: grid::Action) {
             }),
         ),
     }
+}
+
+/// Selected clips dragged across tracks or scenes, as one edit: each lands on its own slot,
+/// replacing what is there, and a clip that changes track brings what it plays (decided
+/// 2026-12-16). Afterwards the clips are selected where they landed, the Detail View stays on
+/// the clip it showed, and the status bar says what the move replaced and adopted.
+fn drop_block(
+    app: &mut App,
+    from: grid::Selection,
+    moves: Vec<(grid::Selection, grid::Selection)>,
+    copy: bool,
+) {
+    let project = app.project();
+    let landing = |at: grid::Selection| moves.iter().find(|(f, _)| *f == at).map(|(_, to)| *to);
+    let corner = app
+        .selection
+        .clip
+        .filter(|c| landing(*c).is_some())
+        .unwrap_or(from);
+    let anchor = app
+        .selection
+        .clips
+        .anchor
+        .and_then(|a| a.resolve(project))
+        .filter(|a| landing(*a).is_some())
+        .unwrap_or(corner);
+    // A moved clip's old slot empties first, so landing there replaces nothing.
+    let replaced = moves
+        .iter()
+        .filter(|(_, to)| project.clip(to.track, to.slot).is_some())
+        .filter(|(_, to)| copy || landing(*to).is_none())
+        .count();
+    let edit = ProjectEdit::MoveClipsAcross {
+        moves: moves
+            .iter()
+            .map(|(f, to)| ((f.track, f.slot), (to.track, to.slot)))
+            .collect(),
+        copy,
+    };
+    crate::clip_actions::cancel_rename(app);
+    let Some(report) = crate::edit_actions::run_edit_report(app, Command::Edit(edit), None) else {
+        return;
+    };
+    app.drafts.clear_inspector();
+    app.selection.move_clip = false;
+    let (Some(shown), Some(anchor)) = (landing(corner), landing(anchor)) else {
+        return;
+    };
+    update(app, grid::Action::Select(shown.track, shown.slot));
+    let key = |sel: grid::Selection| SlotKey::of(app.project(), sel);
+    let members = moves.iter().filter_map(|(_, to)| key(*to)).collect();
+    let anchor = key(anchor);
+    app.selection.clips.set(members, anchor);
+    let verb = if copy { "Copied" } else { "Moved" };
+    let line = crate::clip_actions::block_line(verb, moves.len(), replaced, 0, &report);
+    app.status.show(line, crate::status::Severity::Notice);
 }
 
 /// A Shift or Command press on a slot, clip or empty: a rectangle from the anchor or a toggle of

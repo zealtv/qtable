@@ -75,6 +75,7 @@ fn message(event: &DueEvent) -> &OscMessage {
     let PlannedAction::Send {
         packet: Some(OscPacket::Message(message)),
         follows: None,
+        refers: None,
         switch: None,
         ..
     } = &event.action

@@ -51,6 +51,7 @@ fn publish_holds_overdue_stream_housekeeping_back_from_a_clip_send_within_the_cl
                         output: TrackId(100),
                         packet: None,
                         follows: None,
+                        refers: None,
                         switch: None,
                     },
                     voice: 0,

@@ -232,11 +232,87 @@ impl RemoteMapping {
             self.mode != SourceMode::Gate || self.source.supports_mode(SourceMode::Gate),
             "gate mode requires a MIDI note or key source",
         )?;
+        require(
+            !matches!(self.control, ControlRef::EventList { .. })
+                || matches!(
+                    self.source,
+                    Source::Midi(MidiSource {
+                        message: MidiMessage::Note(_),
+                        ..
+                    })
+                ),
+            "a range of rows learns a MIDI note: the one for the first row",
+        )?;
         // A control that holds no value (a trigger, or an argument retyped to String) keeps
         // a stored Gate: the resolver acts on it as Latch, and the inspector offers no Gate.
         describe_value(project, &self.control)
             .map(|_| ())
             .ok_or_else(|| ModelError("mapping references missing control".into()))
+    }
+}
+
+impl RemoteMapping {
+    /// The row a played note fires through a range mapping (`ControlRef::EventList`): the
+    /// mapping's own note fires the first row, and each note above it on the same channel the
+    /// row that far down, in the list's order now, so the notes follow a reorder or an added row.
+    /// `None` for any other mapping, another channel, a note below the first, or one past the
+    /// last row.
+    pub fn list_row(&self, project: &Project, played: &MidiSource) -> Option<ControlRef> {
+        let ControlRef::EventList { track, device } = self.control else {
+            return None;
+        };
+        let Source::Midi(MidiSource {
+            channel,
+            message: MidiMessage::Note(first),
+        }) = self.source
+        else {
+            return None;
+        };
+        let MidiMessage::Note(note) = played.message else {
+            return None;
+        };
+        if played.channel != channel || note < first {
+            return None;
+        }
+        let list = project.track(track)?.device(device)?.triggers()?;
+        let row = list.entries.get(usize::from(note - first))?;
+        Some(ControlRef::Event {
+            track,
+            event: EventRef {
+                device,
+                key: row.key.clone(),
+            },
+        })
+    }
+}
+
+impl RemoteMapping {
+    /// The notes a range mapping covers now: its own note, which fires the first row, and the
+    /// note that fires the last row (`None` while the list is empty). Notes stop at 127, so a
+    /// long list's last rows may have none.
+    pub fn list_notes(&self, project: &Project) -> Option<(u8, Option<u8>)> {
+        let ControlRef::EventList { track, device } = self.control else {
+            return None;
+        };
+        let Source::Midi(MidiSource {
+            message: MidiMessage::Note(first),
+            ..
+        }) = self.source
+        else {
+            return None;
+        };
+        let rows = project
+            .track(track)?
+            .device(device)?
+            .triggers()?
+            .entries
+            .len();
+        let last = (rows > 0).then(|| {
+            u8::try_from(usize::from(first) + rows - 1)
+                .unwrap_or(127)
+                .min(127)
+        });
+        Some((first, last))
     }
 }
 

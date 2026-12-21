@@ -287,7 +287,21 @@ pub(crate) fn apply(
                 (Ok("message"), qtable_engine::model::HitRef::Message(_)) => {
                     Some(info::Id::MessageLane)
                 }
-                (Ok("lane"), qtable_engine::model::HitRef::Event(_)) => Some(info::Id::EventLane),
+                (Ok("lane"), qtable_engine::model::HitRef::Event(reference)) => {
+                    // A lane whose device holds the message (a Triggers row) reads as such.
+                    let held = app
+                        .project()
+                        .track(selected.track)
+                        .and_then(|t| t.event(&app.project().definitions, reference))
+                        .is_some_and(|(_, e)| {
+                            !matches!(e.values, qtable_engine::model::HitValues::OnHit(_))
+                        });
+                    Some(if held {
+                        info::Id::HeldEventLane
+                    } else {
+                        info::Id::EventLane
+                    })
+                }
                 _ => None,
             };
             if let Some(id) = shown {
@@ -652,6 +666,9 @@ pub(crate) fn apply(
     }
     if let Ok(ticks) = std::env::var("QTABLE_CAPTURE_GRID") {
         inspector::event_editor::capture_grid(&mut app, &ticks);
+    }
+    if std::env::var_os("QTABLE_CAPTURE_OPEN_GROUPS").is_some() {
+        inspector::event_editor::capture_open_groups(&mut app);
     }
     if let Ok(window) = std::env::var("QTABLE_CAPTURE_ZOOM") {
         inspector::event_editor::capture_zoom(&mut app, &window);

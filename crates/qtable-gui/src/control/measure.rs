@@ -34,6 +34,18 @@ impl Face {
     }
 }
 
+impl Face {
+    /// A chooser's closed face and list rows: the value font, shaped as the pick list shapes
+    /// its text, so a label with glyphs the font lacks measures as wide as it draws.
+    pub(crate) fn picker(size: Pixels) -> Self {
+        Self {
+            size,
+            font: crate::style::VALUE_FONT,
+            shaping: text::Shaping::default(),
+        }
+    }
+}
+
 /// The ellipsis a clipped label ends in.
 pub(crate) const ELLIPSIS: char = '…';
 
@@ -76,6 +88,40 @@ pub(crate) fn fit_ellipsis(content: &str, room: f32, face: Face) -> String {
         width(&shown, face) <= room
     });
     format!("{prefix}{ELLIPSIS}")
+}
+
+/// `content` whole if it fits `room`; otherwise as many of its first and last characters as fit
+/// either side of a `…` (the head takes the odd one), so a name keeps both how it begins and how
+/// it ends, as a lane name keeps its first and last segments. At least the `…` alone. The count
+/// kept is found by bisection, as `longest_prefix` finds its length (widths grow with it).
+pub(crate) fn fit_middle(content: &str, room: f32, face: Face) -> String {
+    middle_cut(content, |shown| width(shown, face) <= room)
+}
+
+fn middle_cut(content: &str, fits: impl Fn(&str) -> bool) -> String {
+    if fits(content) {
+        return content.to_owned();
+    }
+    let chars: Vec<char> = content.chars().collect();
+    let shown = |kept: usize| -> String {
+        let head = &chars[..kept.div_ceil(2)];
+        let tail = &chars[chars.len() - kept / 2..];
+        head.iter()
+            .chain(std::iter::once(&ELLIPSIS))
+            .chain(tail)
+            .collect()
+    };
+    // The most characters kept (fewer than all) whose cut fits; 0 is the `…` alone.
+    let (mut lo, mut hi) = (0, chars.len().saturating_sub(1));
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if fits(&shown(mid)) {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    shown(lo)
 }
 
 /// The longest prefix of `content` for which `fits` holds, found by bisection (widths grow

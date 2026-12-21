@@ -365,6 +365,23 @@ fn reorder_drag_commits_once_and_cancel_or_click_commits_nothing() {
     assert_eq!(app.project_revision(), revision + 1);
 }
 
+/// A press and the window losing focus can arrive in one batch, so the press arms a drag that
+/// no widget saw begin; the blur ends it: `ReleaseKeys` commits the field, and that clears the
+/// chain's drag and the face's. (The review's finding that it didn't was not reproduced.)
+#[test]
+fn losing_window_focus_ends_an_armed_device_drag() {
+    let mut app = app();
+    let ids = ids(&app);
+    let revision = app.project_revision();
+    action(&mut app, Action::Begin(ids[0], Point::ORIGIN));
+    assert!(app.device_chain.drag.is_some());
+    send(&mut app, Message::ReleaseKeys);
+    assert!(app.device_chain.drag.is_none());
+    send(&mut app, Message::CursorMoved(Point::new(1000.0, 0.0)));
+    action(&mut app, Action::Finish);
+    assert_eq!(app.project_revision(), revision, "no move follows the blur");
+}
+
 #[test]
 fn chain_pointer_host_hit_tests_titles_bodies_and_clipped_devices() {
     let app = app();

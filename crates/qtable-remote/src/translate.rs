@@ -163,6 +163,8 @@ fn effect(
         ),
         // A mapped argument sets the value the event's face holds and sends nothing: OSC
         // goes out only when the event's Bang fires.
+        // A range is resolved to the row a note fires before it gets here (`mapping.rs`).
+        ControlRef::EventList { .. } => return None,
         ControlRef::EventArgument {
             track,
             event,

@@ -7,6 +7,9 @@
 //! in a `Slot` and the face in a `Region`, drag or no drag, and both only draw the drag over their
 //! content: the landing line, the dragged cell dimmed, its name at the cursor. Rebuilding a
 //! cell's subtree mid-gesture loses the gesture, as the face's controls showed on 2026-10-16.
+//!
+//! `Slot` and `Region` publish the messages they are given, so the Triggers face's rows reorder
+//! with the same widgets and the same drag state.
 use super::{Action, groups, target};
 use crate::app::App;
 use crate::control::Theme;
@@ -36,6 +39,17 @@ pub(crate) struct Drag {
 }
 
 impl Drag {
+    /// A drag armed by a press at `origin`, not yet past the threshold.
+    pub(in crate::device_chain) fn armed(device: DeviceId, key: EntryKey, origin: Point) -> Self {
+        Self {
+            device,
+            key,
+            origin,
+            moved: false,
+            over: None,
+        }
+    }
+
     /// A drag already past the threshold, for a capture to hold.
     #[cfg(any(test, feature = "dev-hooks"))]
     pub(crate) fn held(device: DeviceId, key: EntryKey) -> Self {
@@ -59,13 +73,7 @@ pub(crate) struct Landing {
 /// A press on a title strip: selects the entry, as a click always has, and arms a drag.
 pub(super) fn grab(app: &mut App, id: DeviceId, key: EntryKey) {
     super::select_entry(app, id, key.clone());
-    app.device_chain.entry_drag = Some(Drag {
-        device: id,
-        key,
-        origin: app.cursor,
-        moved: false,
-        over: None,
-    });
+    app.device_chain.entry_drag = Some(Drag::armed(id, key, app.cursor));
 }
 
 /// The pointer moved, anywhere in the window.
@@ -75,7 +83,7 @@ pub(crate) fn cursor(app: &mut App, cursor: Point) {
     }
 }
 
-pub(super) fn over(app: &mut App, landing: Option<Landing>) {
+pub(in crate::device_chain) fn over(app: &mut App, landing: Option<Landing>) {
     if let Some(drag) = &mut app.device_chain.entry_drag {
         drag.over = landing;
     }
@@ -114,11 +122,19 @@ pub(crate) fn cancel(app: &mut App) {
     app.device_chain.entry_drag = None;
 }
 
-/// Drops a drag whose Target folded or whose entry went (an undo mid-gesture, say).
+/// Drops a drag whose Target folded or whose entry went (an undo mid-gesture, say). A Triggers
+/// device's drag is its face's to keep or drop.
 pub(super) fn reconcile(app: &mut App) {
     let Some(drag) = &app.device_chain.entry_drag else {
         return;
     };
+    if app
+        .project()
+        .device(drag.device)
+        .is_some_and(|(_, d)| d.triggers().is_some())
+    {
+        return;
+    }
     let live = app
         .project()
         .device(drag.device)
@@ -181,7 +197,7 @@ pub(super) fn destination(
 
 /// What a cell's `Slot` knows of a drag on its face.
 #[derive(Clone, Debug, Default)]
-pub(super) struct SlotDrag {
+pub(in crate::device_chain) struct SlotDrag {
     /// The drag may land beside this cell.
     pub accepts: bool,
     /// This is the dragged cell.
@@ -194,52 +210,78 @@ pub(super) struct SlotDrag {
     pub landing: bool,
 }
 
+/// What a face's `Slot`s and `Region` publish as a drag goes, and how far apart its items sit.
+#[derive(Clone)]
+pub(in crate::device_chain) struct Messages {
+    /// Where the drag would land now.
+    pub over: fn(Option<Landing>) -> Message,
+    /// The release.
+    pub drop: Message,
+    pub cancel: Message,
+    /// The gap between neighbouring items: the landing line sits in its middle.
+    pub gap: f32,
+}
+
+impl Messages {
+    /// The Target face's: its cells sit a control gap apart.
+    pub(super) fn target() -> Self {
+        Self {
+            over: |landing| super::view::msg(Action::ReorderOver(landing)),
+            drop: super::view::msg(Action::ReorderDrop),
+            cancel: super::view::msg(Action::ReorderCancel),
+            gap: detail::CONTROL_GAP,
+        }
+    }
+}
+
 /// Each cell of an expanded face. Pass-through: it adds no widget of its own.
-pub(super) struct Slot<'a> {
+pub(in crate::device_chain) struct Slot<'a> {
     content: Element<'a, Message>,
     key: EntryKey,
     /// Present while an entry of this face is dragged past the threshold.
     drag: Option<SlotDrag>,
     theme: Theme,
+    messages: Messages,
 }
 
-pub(super) fn slot<'a>(
+pub(in crate::device_chain) fn slot<'a>(
     content: impl Into<Element<'a, Message>>,
     key: EntryKey,
     drag: Option<SlotDrag>,
     theme: Theme,
+    messages: Messages,
 ) -> Element<'a, Message> {
     Element::new(Slot {
         content: content.into(),
         key,
         drag,
         theme,
+        messages,
     })
 }
 
 /// The face of an expanded Target. Pass-through: it ends the drag wherever the release is.
-pub(super) struct Region<'a> {
+pub(in crate::device_chain) struct Region<'a> {
     content: Element<'a, Message>,
     /// While an entry of this face is dragged: its title, once past the threshold, and whether
     /// it lands anywhere now.
     drag: Option<(Option<String>, bool)>,
     theme: Theme,
+    messages: Messages,
 }
 
-pub(super) fn region<'a>(
+pub(in crate::device_chain) fn region<'a>(
     content: impl Into<Element<'a, Message>>,
     drag: Option<(Option<String>, bool)>,
     theme: Theme,
+    messages: Messages,
 ) -> Element<'a, Message> {
     Element::new(Region {
         content: content.into(),
         drag,
         theme,
+        messages,
     })
-}
-
-fn publish(shell: &mut Shell<'_, Message>, action: Action) {
-    shell.publish(super::view::msg(action));
 }
 
 /// The pointer, when it is over `bounds` and inside the visible `viewport`.
@@ -348,16 +390,13 @@ impl Widget<Message, iced::Theme, Renderer> for Slot<'_> {
         let after = point.y >= bounds.center_y();
         if drag.accepts {
             if drag.line != Some(after) {
-                publish(
-                    shell,
-                    Action::ReorderOver(Some(Landing {
-                        beside: self.key.clone(),
-                        after,
-                    })),
-                );
+                shell.publish((self.messages.over)(Some(Landing {
+                    beside: self.key.clone(),
+                    after,
+                })));
             }
         } else if drag.landing {
-            publish(shell, Action::ReorderOver(None));
+            shell.publish((self.messages.over)(None));
         }
     }
 
@@ -435,9 +474,9 @@ impl Slot<'_> {
             // The line sits in the gap above or below the cell, as wide as the track drop line.
             let width = detail::TRACK_DROP_LINE;
             let edge = if after {
-                bounds.y + bounds.height + detail::CONTROL_GAP / 2.0
+                bounds.y + bounds.height + self.messages.gap / 2.0
             } else {
-                bounds.y - detail::CONTROL_GAP / 2.0
+                bounds.y - self.messages.gap / 2.0
             };
             let line = Rectangle {
                 x: bounds.x,
@@ -488,17 +527,17 @@ impl Widget<Message, iced::Theme, Renderer> for Region<'_> {
         };
         match event {
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-                publish(shell, Action::ReorderDrop);
+                shell.publish(self.messages.drop.clone());
             }
             Event::Window(iced::window::Event::Unfocused) => {
-                publish(shell, Action::ReorderCancel);
+                shell.publish(self.messages.cancel.clone());
             }
             // Off the face, a release lands nowhere. Only the pointer's own moves count: a redraw
             // while the chain edge-scrolls leaves the pointer where it was.
             Event::Mouse(mouse::Event::CursorMoved { .. })
                 if landing && inside(cursor, layout.bounds(), viewport).is_none() =>
             {
-                publish(shell, Action::ReorderOver(None));
+                shell.publish((self.messages.over)(None));
             }
             _ => {}
         }

@@ -78,6 +78,9 @@ pub enum SchedulerEvent {
         name: String,
         fault: crate::generator::Fault,
     },
+    /// A clip hit was skipped because its message reads a Target value its track doesn't have
+    /// (decided 2026-12-20): sent once per launch of the clip, the report built when planned.
+    SkippedSend(std::sync::Arc<super::SkippedSend>),
     /// Transport anchor, also useful for measuring intended deadlines in tests.
     Playing(Instant),
     Error(io::Error),
@@ -369,6 +372,8 @@ pub fn spawn_with_diagnostics(
 
 mod control;
 mod dispatch;
+#[cfg(test)]
+mod held_beat_turn_tests;
 #[cfg(test)]
 mod housekeeping_tests;
 mod playback;

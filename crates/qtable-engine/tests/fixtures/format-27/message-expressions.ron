@@ -1,0 +1,157 @@
+#![enable(implicit_some)]
+(
+    version: 27,
+    project: (
+        tempo: (120.0),
+        time_signature: (
+            numerator: 4,
+            denominator: 4,
+        ),
+        global_quantisation: Value(Bars(1)),
+        follow_actions_enabled: true,
+        random_seed: 42,
+        next_colour_index: 0,
+        outputs: [],
+        tracks: [
+            (
+                id: (1),
+                name: "Boxes",
+                route: Outputs([
+                    (0),
+                ]),
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                path: "/boxes",
+                slots: [
+                    (
+                        clip: (
+                            id: (1),
+                            name: "Random boxes",
+                            colour: (
+                                red: 235,
+                                green: 197,
+                                blue: 206,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            lanes: [
+                                Message((
+                                    key: ("m1"),
+                                    path: Relative("/{pick(0..48)}/debug/id"),
+                                    arguments: [
+                                        Int(1),
+                                    ],
+                                )),
+                                Message((
+                                    key: ("m2"),
+                                    path: Relative("/trig/gain"),
+                                    arguments: [
+                                        Expr("rand(0.2, 0.8)"),
+                                        Expr("pick(intro, \"two words\")"),
+                                    ],
+                                )),
+                                Message((
+                                    key: ("m3"),
+                                    path: Relative("/say"),
+                                    arguments: [
+                                        String("{not an expression}"),
+                                    ],
+                                )),
+                            ],
+                            events: [
+                                (
+                                    position: 0.0,
+                                    message: ("m1"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 1.0,
+                                    message: ("m1"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 2.0,
+                                    message: ("m2"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 3.0,
+                                    message: ("m3"),
+                                    arguments: [],
+                                ),
+                            ],
+                        ),
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+        ],
+        scenes: [
+            (
+                id: (1),
+                name: "Scene",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+        ],
+        main: (
+            id: (0),
+            kind: Main,
+            name: "Main",
+            route: Outputs([]),
+            colour: (
+                red: 70,
+                green: 70,
+                blue: 70,
+            ),
+            delay_ms: 0.0,
+            mixer: (
+                active: true,
+                solo: false,
+            ),
+            slots: [],
+            output: (
+                destination: (
+                    host: "127.0.0.1",
+                    port: 9000,
+                    mode: Unicast,
+                ),
+            ),
+        ),
+    ),
+)

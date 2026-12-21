@@ -13,7 +13,7 @@ use crate::app::App;
 use crate::info::Id;
 #[cfg(any(test, feature = "dev-hooks"))]
 use qtable_engine::model::BeatTime;
-use qtable_engine::model::{ArgumentRef, ClipId, DeviceRef, Project, TrackId};
+use qtable_engine::model::{ArgumentRef, ClipId, DeviceId, DeviceRef, Project, TrackId};
 use std::collections::HashMap;
 
 mod canvas;
@@ -202,6 +202,31 @@ impl Zooms {
     pub(crate) fn retain_existing(&mut self, project: &Project) {
         self.0
             .retain(|(track, clip), _| holds(project, *track, *clip));
+    }
+}
+
+/// Each clip's opened Triggers groups, by device, so a clip comes back as it was left. Session
+/// state only, like `Zooms`: the set never holds it, so opening a group changes no format and
+/// makes no undo step. A group with no entry is closed.
+#[derive(Default)]
+pub(crate) struct Opened(std::collections::HashSet<(TrackId, ClipId, DeviceId)>);
+
+impl Opened {
+    pub(crate) fn is_open(&self, track: TrackId, clip: ClipId, device: DeviceId) -> bool {
+        self.0.contains(&(track, clip, device))
+    }
+
+    /// Opens the group when closed, closes it when open.
+    pub(crate) fn toggle(&mut self, track: TrackId, clip: ClipId, device: DeviceId) {
+        if !self.0.remove(&(track, clip, device)) {
+            self.0.insert((track, clip, device));
+        }
+    }
+
+    /// Forget clips the project no longer holds (a load, a deleted clip).
+    pub(crate) fn retain_existing(&mut self, project: &Project) {
+        self.0
+            .retain(|(track, clip, _)| holds(project, *track, *clip));
     }
 }
 

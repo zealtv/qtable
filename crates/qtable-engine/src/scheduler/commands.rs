@@ -100,6 +100,16 @@ pub(super) fn policy(command: &SchedulerCommand) -> Policy {
     }
 }
 
+/// Drops the tempo and signature change a scene launch left waiting for its bar. A change
+/// already due belongs to the clock and stays.
+fn withdraw_waiting_transport_change(clock: &mut InternalClock) {
+    clock.schedule(crate::clock::TransportChange {
+        beat: BeatTime::ZERO,
+        tempo: None,
+        signature: None,
+    });
+}
+
 /// Last applied history/clock-changing command. Autonomous playback and resolver
 /// completion do not move this floor. Equal instants preserve channel FIFO.
 #[derive(Default)]
@@ -239,7 +249,13 @@ pub(super) fn apply(
         }
         SchedulerCommand::ReEnableAutomation(field) => reenable = Some(field),
         SchedulerCommand::FireEvent(track, event) => {
-            oneshots.fire(&planner.project, stages.values(), track, &event, effective);
+            oneshots.fire(
+                (&planner.project, planner.session),
+                stages.values(),
+                track,
+                &event,
+                effective,
+            );
         }
         SchedulerCommand::Play => {
             if !clock.is_playing() {
@@ -259,12 +275,17 @@ pub(super) fn apply(
                 clock.rewind();
             }
         }
-        SchedulerCommand::StopAll => match planner.request_stop_all(clock, effective) {
-            Ok(_) => {}
-            Err(e) => {
-                tx.send(SchedulerEvent::Error(e));
+        SchedulerCommand::StopAll => {
+            match planner.request_stop_all(clock, effective) {
+                Ok(_) => {}
+                Err(e) => {
+                    tx.send(SchedulerEvent::Error(e));
+                }
             }
-        },
+            // The launches are withdrawn, so a scene's tempo and signature change waiting for
+            // its bar goes with them (as Cancel Scene Launch does), unless it has come due.
+            withdraw_waiting_transport_change(clock);
+        }
         SchedulerCommand::StopGroup(group) => {
             match planner.request_stop_group(group, clock, effective) {
                 Ok(_) => {}
@@ -349,11 +370,7 @@ pub(super) fn apply(
             planner.cancel_scene_launch(clock, effective);
             // The scene's tempo and signature change goes with its launches, unless it has
             // already come due.
-            clock.schedule(crate::clock::TransportChange {
-                beat: BeatTime::ZERO,
-                tempo: None,
-                signature: None,
-            });
+            withdraw_waiting_transport_change(clock);
         }
         SchedulerCommand::LaunchScene(scene) => {
             let stopped = !clock.is_playing();

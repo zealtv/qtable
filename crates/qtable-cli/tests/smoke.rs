@@ -51,10 +51,17 @@ fn play_status_quit_prints_project_tracks_and_exits_successfully() {
 
 /// Run `qtable play` on the example project with `input` on stdin; returns the exit status.
 fn run_example(input: &[u8]) -> (std::process::ExitStatus, String) {
+    let (status, _, stderr) = run_set("generic-receiver", input);
+    (status, stderr)
+}
+
+/// Run `qtable play` on `examples/<name>.ron`, its outputs sent to a socket of ours, with `input`
+/// on stdin; returns the exit status, standard output and standard error.
+fn run_set(name: &str, input: &[u8]) -> (std::process::ExitStatus, String, String) {
     let receiver = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-    let mut project = qtable_engine::file::load(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../examples/generic-receiver.ron"
+    let mut project = qtable_engine::file::load(format!(
+        "{}/../../examples/{name}.ron",
+        env!("CARGO_MANIFEST_DIR")
     ))
     .unwrap();
     for destination in &mut project.outputs {
@@ -81,8 +88,19 @@ fn run_example(input: &[u8]) -> (std::process::ExitStatus, String) {
     std::fs::remove_file(path).unwrap();
     (
         output.status,
+        String::from_utf8_lossy(&output.stdout).into_owned(),
         String::from_utf8_lossy(&output.stderr).into_owned(),
     )
+}
+
+/// The Triggers example: a clip that hits the device's rows launches from the command line.
+#[test]
+fn the_triggers_example_loads_and_launches_a_clip_that_hits_its_rows() {
+    let (status, stdout, stderr) = run_set("triggers", b"launch boxes 1\nstatus\nquit\n");
+    assert_eq!(status.code(), Some(0), "stderr: {stderr}");
+    assert!(stdout.contains("Boxes:"), "stdout: {stdout}");
+    let (status, _, stderr) = run_set("triggers", b"launch boxes 2\nstop boxes\nquit\n");
+    assert_eq!(status.code(), Some(0), "stderr: {stderr}");
 }
 
 #[test]

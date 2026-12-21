@@ -488,14 +488,14 @@ impl Drag {
         key: ClipKey,
         at: iced::Point,
         time: BeatTime,
-        lane: lanes::Identity,
+        lanes: Vec<lanes::Identity>,
     ) -> Self {
         Self {
             origin: at,
             pointer: at,
             start: time,
             moved: false,
-            selection: Selection::time(key, time..time, vec![lane]),
+            selection: Selection::time(key, time..time, lanes),
         }
     }
     pub(crate) fn update(
@@ -547,7 +547,7 @@ pub(crate) fn capture(app: &mut App) {
     let Some(first) = lanes.first().cloned() else {
         return;
     };
-    let mut drag = Drag::new(key, iced::Point::ORIGIN, BeatTime(480), first);
+    let mut drag = Drag::new(key, iced::Point::ORIGIN, BeatTime(480), vec![first]);
     let selection = drag.update(iced::Point::new(100.0, 80.0), BeatTime(2880), lanes);
     handle(app, Action::Content(selection.clone()));
     crate::detail_switch::focus(app, crate::detail_switch::View::Clip);

@@ -70,9 +70,12 @@ impl Project {
             .fold(String::new(), |all, path| all + path.as_str());
         match level {
             // The device answers for its own Path: a Target's Target Path, another kind's own.
-            PathLevel::Device(id) => {
-                Some(namespace + DeviceHost::new(own.device(id)?, &self.definitions).path()?)
-            }
+            PathLevel::Device(id) => Some(
+                namespace
+                    + DeviceHost::new(own.device(id)?, &self.definitions)
+                        .path()?
+                        .as_str(),
+            ),
             _ => Some(namespace),
         }
     }

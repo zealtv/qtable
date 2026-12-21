@@ -77,22 +77,7 @@ pub(super) fn update(app: &mut App, message: EditMessage) -> Task<Message> {
             }
         }
         EditMessage::ToggleSelectedActive => crate::clip_actions::toggle_selected_active(app),
-        EditMessage::ToggleSelectedStop => {
-            if let Some(sel) = app.selection.clip {
-                let enabled = app
-                    .project()
-                    .clip_slot(sel.track, sel.slot)
-                    .is_some_and(|s| !s.has_stop_button);
-                execute_edit(
-                    app,
-                    Command::Edit(ProjectEdit::SetSlotStopButton {
-                        track: sel.track,
-                        slot: sel.slot,
-                        enabled,
-                    }),
-                );
-            }
-        }
+        EditMessage::ToggleSelectedStop => crate::clip_actions::toggle_selected_stop(app),
         EditMessage::ReorderTrack(delta) => {
             // A selected clip names its track; otherwise the selected track title does.
             let track = app

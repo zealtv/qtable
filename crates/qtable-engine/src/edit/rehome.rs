@@ -9,9 +9,13 @@
 //!
 //! An event a device answers for itself, with no Target definition (`EventHost`), carries no
 //! definition to adopt. Its lane stays wherever a device on the new track answers its ref with
-//! the carried path; elsewhere its kind says what becomes of the lane (`EventHost::carry`), and by
+//! the carried message (path, values and trigger: an owner that holds the whole message may
+//! answer the same ref and path with other values); elsewhere its kind says what becomes of the lane (`EventHost::carry`), and by
 //! default the lane and its hits go, counted in the report, as a Device On lane goes (decided
-//! 2026-12-15).
+//! 2026-12-15). A kind whose event is a whole message (Triggers) answers instead that the lane
+//! becomes one of the clip's own message lanes, holding the message the event sent from its old
+//! track (its piece under the device's Path, and its values), and its hits that lane's; the report
+//! counts each such lane as adopted.
 use super::EditReport;
 use crate::model::*;
 use std::collections::BTreeMap;
@@ -43,12 +47,15 @@ pub enum Carried {
     /// pasted lane, carries its message lanes itself and needs none.
     Message(MessageLane),
     /// An event a device answers for itself, with no Target definition (`EventHost`), keyed by
-    /// its ref there: its own path, which a device on the new track must answer the ref with for
-    /// the lane to stay, and what its kind says the lane and its hits become on a track
+    /// its ref there: what it sends, which a device on the new track must answer the ref with
+    /// for the lane to stay, and what its kind says the lane and its hits become on a track
     /// without that device (`EventHost::carry`).
     Own {
         from: EventRef,
-        path: OscAddress,
+        message: EventMessage,
+        /// The event's address piece under its device's own Path, before the track's: where a
+        /// message lane it becomes sends (`EventCarry::Message`).
+        piece: OscAddress,
         carry: EventCarry,
     },
 }
@@ -76,9 +83,11 @@ impl Carried {
                     });
                 }
                 let (device, event) = track.event(definitions, &from)?;
-                let carry = DeviceHost::new(device, definitions).event_carry(&from.key)?;
+                let host = DeviceHost::new(device, definitions);
+                let carry = host.event_carry(&from.key)?;
                 Some(Carried::Own {
-                    path: event.path.clone(),
+                    message: event.message(),
+                    piece: host.event_piece(&from.key)?,
                     carry,
                     from,
                 })
@@ -140,6 +149,26 @@ pub(super) fn adopt_message(clip: &mut Clip, lane: &MessageLane) -> MessageKey {
     key
 }
 
+/// The message lane an event carried as `message` becomes, sending to `piece` (its address under
+/// its old device's Path): a message lane holds its own values and sends bare when it has none,
+/// so an event whose hits hold the values, or that sends a Nil or Impulse trigger, has none. Its
+/// key is a stand-in: `adopt_message` gives it one of the clip's.
+fn message_lane(message: &EventMessage, piece: &OscAddress) -> Option<MessageLane> {
+    let arguments: Vec<MessageArgument> = match &message.values {
+        EventValues::OnHit(_) => return None,
+        EventValues::OnEvent(arguments) => arguments.iter().cloned().map(Into::into).collect(),
+        EventValues::OnLane(arguments) => arguments.clone(),
+    };
+    if arguments.is_empty() && message.trigger != TriggerEncoding::Bare {
+        return None;
+    }
+    Some(MessageLane {
+        key: MessageKey(String::new()),
+        path: MessagePath::parse(piece.clone()).ok()?,
+        arguments,
+    })
+}
+
 /// Hold `values` for the new entry `key` of Target `device`, over the defaults it was seeded
 /// with: an adopted copy keeps the values its source held.
 fn keep_values(
@@ -174,6 +203,8 @@ pub(crate) fn rehome_clip(
     let mut adopted: Vec<(EventRef, EventRef)> = Vec::new();
     let mut kept: Vec<(EventRef, Vec<FieldType>)> = Vec::new();
     let mut dropped: Vec<EventRef> = Vec::new();
+    // Refs whose lane becomes a message lane of the clip's own, with the message it holds.
+    let mut messaged: Vec<(EventRef, MessageLane)> = Vec::new();
     for reference in clip.lane_refs() {
         let carried_event = carried.iter().find_map(|c| match c {
             Carried::Event {
@@ -185,7 +216,12 @@ pub(crate) fn rehome_clip(
             _ => None,
         });
         let own = carried.iter().find_map(|c| match c {
-            Carried::Own { from, path, carry } if *from == reference => Some((path, *carry)),
+            Carried::Own {
+                from,
+                message,
+                piece,
+                carry,
+            } if *from == reference => Some((message, piece, *carry)),
             _ => None,
         });
         // A ref carried as another kind's event is that event, whatever a Target here holds
@@ -204,14 +240,18 @@ pub(crate) fn rehome_clip(
         if carried_event.is_none()
             && track.event_def(definitions, &reference).is_none()
             && let Some((_, event)) = track.event(definitions, &reference)
-            && own.is_none_or(|(path, _)| path == event.path)
+            && own.is_none_or(|(message, ..)| message.is_sent_by(&event))
         {
             continue;
         }
         // Its device isn't here: its kind said what the lane becomes (decided 2026-12-15).
-        if let Some((_, carry)) = own {
+        if let Some((message, piece, carry)) = own {
             match carry {
                 EventCarry::Drop => dropped.push(reference),
+                EventCarry::Message => match message_lane(message, piece) {
+                    Some(lane) => messaged.push((reference, lane)),
+                    None => dropped.push(reference),
+                },
             }
             continue;
         }
@@ -244,6 +284,19 @@ pub(crate) fn rehome_clip(
             .retain(|hit| hit.definition.event().is_none_or(|r| !dropped.contains(r)));
         report.removed(dropped.len(), hits - clip.events.len());
     }
+    for (reference, lane) in &messaged {
+        let key = adopt_message(clip, lane);
+        clip.lanes
+            .retain(|lane| lane.event().is_none_or(|l| l.definition != *reference));
+        for hit in clip
+            .events
+            .iter_mut()
+            .filter(|hit| hit.definition.event() == Some(reference))
+        {
+            hit.definition = HitRef::Message(key.clone());
+        }
+    }
+    report.adopted_lanes += messaged.len();
     let renew = |reference: &mut EventRef| {
         if let Some((_, new)) = adopted.iter().find(|(old, _)| old == reference) {
             *reference = new.clone();

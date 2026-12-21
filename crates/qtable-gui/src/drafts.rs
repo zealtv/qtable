@@ -73,6 +73,18 @@ pub(crate) enum ParticlesField {
     Constant(ParticleOutput, usize),
 }
 
+/// A text field of a Triggers device's expanded face: the device's Path in the title strip, or
+/// the selected row's Name and Message, typed in place. With no row selected, Message is the
+/// last row's field, where a new message is typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum TriggersField {
+    Path,
+    Name,
+    Message,
+    /// A row's fire button, by the row's place: the focus identity of a button, never a draft.
+    Fire(usize),
+}
+
 /// A property of one ordered field in the selected Target entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum DefinitionField {
@@ -135,6 +147,7 @@ pub(crate) enum DraftKey {
     },
     Target(DeviceId, TargetField),
     Particles(DeviceId, ParticlesField),
+    Triggers(DeviceId, TriggersField),
     /// A Monitor's address filter while it is typed. The face filters by the draft at once, and
     /// one `SetMonitor` edit lands on Enter, when focus leaves the field or after a short pause.
     Monitor(DeviceId),

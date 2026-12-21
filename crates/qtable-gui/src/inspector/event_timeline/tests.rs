@@ -2375,3 +2375,707 @@ mod message_rows {
         assert!(state.header_drag.is_none());
     }
 }
+
+mod triggers_rows {
+    use super::*;
+    use crate::inspector::event_editor::lanes::Identity;
+    use crate::inspector::lane_model::group;
+    use qtable_engine::model::{DeviceId, EntryKey, EventRef};
+
+    fn size() -> Size {
+        Size::new(558.0, 400.0)
+    }
+
+    fn row(key: &str) -> Identity {
+        Identity::Event(EventRef {
+            device: DeviceId(2),
+            key: EntryKey(key.into()),
+        })
+    }
+
+    /// The Triggers capture fixture's Events tab: trig play, trig stop, the list's group, then
+    /// three message lanes. Hits 0 (`t1` at beat 0.5), 1 (`t3` at 1.5) and 2 (`t2` at 3.5), and
+    /// 9 (`t2`) and 10 (`t1`) at 1.5 too, so three chips stack there. Its chips are stacked for
+    /// this canvas, as the view stacks them.
+    fn triggers() -> Timeline {
+        with_list(false)
+    }
+
+    /// `triggers` with the list's group opened: trig play, trig stop, the group, then the lanes
+    /// of `t1`, `t2` and `t3` (rows 3 to 5), then the message lanes.
+    fn opened() -> Timeline {
+        with_list(true)
+    }
+
+    fn with_list(open: bool) -> Timeline {
+        let project = qtable_engine::file::load(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/triggers-lanes.ron"),
+        )
+        .unwrap();
+        let clip = project.clip(TrackId(1), 0).unwrap().clone();
+        let mut timeline = setup();
+        let layout = timeline.layout(Rectangle::new(Point::ORIGIN, size()));
+        let model = LaneModel::build(&project, TrackId(1), &clip)
+            .events()
+            .opened(&clip, |_| open)
+            .stacked(&clip, |t| layout.x(t), group::chip_width);
+        timeline.live = vec![None; model.rows.len()];
+        timeline.model = model.into();
+        timeline.clip = clip.into();
+        timeline
+    }
+
+    /// Inside hit `index`'s chip, a pixel right of its left edge.
+    fn on_chip(timeline: &Timeline, index: usize) -> Point {
+        let layout = timeline.layout(Rectangle::new(Point::ORIGIN, size()));
+        let row = timeline
+            .model
+            .event_row(&timeline.clip.events[index].definition)
+            .unwrap();
+        let group = timeline.model.rows[row].kind.group().unwrap();
+        let chip = group.chips.iter().find(|c| c.index == index).unwrap();
+        Point::new(
+            layout.x(timeline.clip.events[index].position) + 2.0,
+            RULER_HEIGHT
+                + timeline.model.rows[row].top
+                + group::chip_top(chip.level)
+                + group::CHIP_HEIGHT / 2.0,
+        )
+    }
+
+    fn subject(lane: Identity, items: Vec<usize>) -> Option<crate::info::Subject> {
+        Some(crate::info::Subject::Line(
+            crate::inspector::message_line::Source {
+                track: TrackId(1),
+                slot: 0,
+                lane,
+                items,
+            },
+        ))
+    }
+
+    fn published(action: Option<canvas::Action<Message>>) -> Option<Message> {
+        action.and_then(|a| a.into_inner().0)
+    }
+
+    #[test]
+    fn the_list_is_one_lane_with_three_chips_stacked_where_three_rows_fire_together() {
+        let timeline = triggers();
+        let group = timeline.model.rows[2]
+            .kind
+            .group()
+            .expect("row 2 is the list");
+        let level = |index: usize| group.chips.iter().find(|c| c.index == index).unwrap().level;
+        // At 1.5 the rows stack in list order; the lone hits sit on the first level.
+        assert_eq!((level(10), level(9), level(1)), (0, 1, 2));
+        assert_eq!((level(0), level(2)), (0, 0));
+        assert_eq!(timeline.model.rows[2].height, group.height());
+        assert!(group.height() > group::GROUP_MIN_HEIGHT);
+        assert_eq!(
+            timeline.model.rows[3].top,
+            timeline.model.rows[2].top + group.height()
+        );
+    }
+
+    /// The group's header stands for the list; a chip reads as the row it plays, whose hits hold
+    /// no values. A Target's lane beside it reads as before.
+    #[test]
+    fn a_groups_header_reads_as_the_list_and_its_chips_as_their_rows() {
+        let timeline = triggers();
+        let header = Point::new(40.0, RULER_HEIGHT + timeline.model.rows[2].top + 10.0);
+        assert_eq!(
+            timeline.info_about(header, size()),
+            (Id::TriggersLane, None)
+        );
+        assert_eq!(
+            timeline.info_about(on_chip(&timeline, 0), size()),
+            (Id::HeldEventHit, subject(row("t1"), vec![0]))
+        );
+        // The third level's chip at 1.5 is `t3`'s.
+        assert_eq!(
+            timeline.info_about(on_chip(&timeline, 1), size()),
+            (Id::HeldEventHit, subject(row("t3"), vec![1]))
+        );
+        let target = Point::new(40.0, RULER_HEIGHT + timeline.model.rows[0].top + 12.0);
+        assert_eq!(timeline.info_about(target, size()).0, Id::EventLane);
+    }
+
+    #[test]
+    fn a_chip_press_selects_its_hit_and_a_drag_moves_it_in_time() {
+        let timeline = triggers();
+        let bounds = Rectangle::new(Point::ORIGIN, size());
+        let at = on_chip(&timeline, 9);
+        let mut state = State::default();
+        let action =
+            published(timeline.update(&mut state, &press(), bounds, mouse::Cursor::Available(at)));
+        assert!(
+            matches!(
+                action,
+                Some(Message::Timeline(Action::SelectAt(HitTarget {
+                    index: 9,
+                    ..
+                })))
+            ),
+            "{action:?}"
+        );
+        let layout = timeline.layout(bounds);
+        let to = Point::new(
+            at.x + layout.x(BeatTime(2400)) - layout.x(BeatTime(1440)),
+            at.y,
+        );
+        let moved = canvas::Event::Mouse(mouse::Event::CursorMoved { position: to });
+        timeline.update(&mut state, &moved, bounds, mouse::Cursor::Available(to));
+        let release = canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        let action =
+            published(timeline.update(&mut state, &release, bounds, mouse::Cursor::Available(to)));
+        assert!(
+            matches!(
+                action,
+                Some(Message::Timeline(Action::Move(
+                    HitTarget { index: 9, .. },
+                    BeatTime(2400)
+                )))
+            ),
+            "{action:?}"
+        );
+    }
+
+    #[test]
+    fn a_press_on_the_groups_header_selects_no_one_row() {
+        let timeline = triggers();
+        let at = Point::new(60.0, RULER_HEIGHT + timeline.model.rows[2].top + 10.0);
+        let action = timeline.update(
+            &mut State::default(),
+            &press(),
+            Rectangle::new(Point::ORIGIN, size()),
+            mouse::Cursor::Available(at),
+        );
+        assert!(action.is_some(), "the press is the canvas's");
+        assert!(published(action).is_none());
+    }
+
+    /// The group stands for three lanes of the complete list, so the message lanes after it sit
+    /// two places further down there than in the model: their header press and drag say so.
+    #[test]
+    fn stored_lanes_after_a_group_address_the_complete_list() {
+        let timeline = triggers();
+        assert_eq!(
+            timeline
+                .model
+                .rows
+                .iter()
+                .map(|r| r.source)
+                .collect::<Vec<_>>(),
+            [0, 1, 2, 5, 6, 7]
+        );
+        let bounds = Rectangle::new(Point::ORIGIN, size());
+        let header =
+            |row: usize| Point::new(60.0, RULER_HEIGHT + timeline.model.rows[row].top + 10.0);
+        let action = published(timeline.update(
+            &mut State::default(),
+            &press(),
+            bounds,
+            mouse::Cursor::Available(header(4)),
+        ));
+        assert!(
+            matches!(action, Some(Message::Timeline(Action::Header(_, 6)))),
+            "{action:?}"
+        );
+        // m1's header dragged below the last lane: from 5..6 to the end, 7 once it is lifted out.
+        let mut state = State::default();
+        timeline.update(
+            &mut state,
+            &press(),
+            bounds,
+            mouse::Cursor::Available(header(3)),
+        );
+        let end = Point::new(60.0, RULER_HEIGHT + timeline.model.height() + 4.0);
+        let moved = canvas::Event::Mouse(mouse::Event::CursorMoved { position: end });
+        timeline.update(&mut state, &moved, bounds, mouse::Cursor::Available(end));
+        let release = canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        let action =
+            published(timeline.update(&mut state, &release, bounds, mouse::Cursor::Available(end)));
+        assert!(
+            matches!(
+                &action,
+                Some(Message::Timeline(Action::MoveLanes(target, from, 7)))
+                    if target.row == 5 && *from == (5..6)
+            ),
+            "{action:?}"
+        );
+    }
+
+    /// A message lane's header dragged and released at `to`, as the canvas publishes it.
+    fn drag_header(timeline: &Timeline, row: usize, to: Point) -> Option<Message> {
+        let bounds = Rectangle::new(Point::ORIGIN, size());
+        let header = Point::new(60.0, RULER_HEIGHT + timeline.model.rows[row].top + 10.0);
+        let mut state = State::default();
+        timeline.update(
+            &mut state,
+            &press(),
+            bounds,
+            mouse::Cursor::Available(header),
+        );
+        let moved = canvas::Event::Mouse(mouse::Event::CursorMoved { position: to });
+        timeline.update(&mut state, &moved, bounds, mouse::Cursor::Available(to));
+        let release = canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        published(timeline.update(&mut state, &release, bounds, mouse::Cursor::Available(to)))
+    }
+
+    /// An open group adds its header row to the model, one more row than the complete list has
+    /// for it, so the lanes after it sit one place further up there. A message lane's header
+    /// dragged to the top, above the group, or to just under it, addresses the list's places.
+    #[test]
+    fn a_message_lane_dragged_across_an_open_group_addresses_the_complete_list() {
+        let timeline = opened();
+        assert_eq!(
+            timeline
+                .model
+                .rows
+                .iter()
+                .map(|r| r.source)
+                .collect::<Vec<_>>(),
+            [0, 1, 2, 2, 3, 4, 5, 6, 7]
+        );
+        let last = timeline.model.rows.len() - 1;
+        let above =
+            |row: usize| Point::new(60.0, RULER_HEIGHT + timeline.model.rows[row].top + 1.0);
+        let top = Point::new(60.0, RULER_HEIGHT + 1.0);
+        for (to, list) in [(top, 0), (above(2), 2), (above(6), 5)] {
+            let action = drag_header(&timeline, last, to);
+            assert!(
+                matches!(
+                    &action,
+                    Some(Message::Timeline(Action::MoveLanes(target, from, at)))
+                        if target.row == 7 && *from == (7..8) && *at == list
+                ),
+                "to {list}: {action:?}"
+            );
+        }
+    }
+
+    fn press_at(timeline: &Timeline, state: &mut State, at: Point) -> Option<Message> {
+        published(timeline.update(
+            state,
+            &press(),
+            Rectangle::new(Point::ORIGIN, size()),
+            mouse::Cursor::Available(at),
+        ))
+    }
+
+    /// The middle of row `row`'s lane at hit `index`'s time.
+    fn on_lane(timeline: &Timeline, row: usize, index: usize) -> Point {
+        let layout = timeline.layout(Rectangle::new(Point::ORIGIN, size()));
+        Point::new(
+            layout.x(timeline.clip.events[index].position),
+            RULER_HEIGHT + timeline.model.rows[row].top + timeline.model.rows[row].height / 2.0,
+        )
+    }
+
+    /// The triangle, and only the triangle, opens the group and closes it again; the view
+    /// holds that state, so the press only asks for it.
+    #[test]
+    fn the_groups_triangle_opens_and_closes_it_and_the_rest_of_its_header_selects_nothing() {
+        for timeline in [triggers(), opened()] {
+            let top = RULER_HEIGHT + timeline.model.rows[2].top;
+            let action = press_at(
+                &timeline,
+                &mut State::default(),
+                Point::new(10.0, top + 10.0),
+            );
+            assert!(
+                matches!(
+                    action,
+                    Some(Message::Timeline(Action::OpenGroup(_, DeviceId(2))))
+                ),
+                "{action:?}"
+            );
+            for elsewhere in [Point::new(60.0, top + 10.0), Point::new(10.0, top + 30.0)] {
+                let action = press_at(&timeline, &mut State::default(), elsewhere);
+                assert!(action.is_none(), "{elsewhere:?}: {action:?}");
+            }
+        }
+        assert!(opened().model.is_open(2) && !triggers().model.is_open(2));
+    }
+
+    /// Each row in use gets its own lane under the open group, read as that row: its number,
+    /// then its name or its message, and the Info View's row text.
+    #[test]
+    fn an_opened_groups_lanes_read_as_their_rows() {
+        let timeline = opened();
+        let label = timeline.layout(Rectangle::new(Point::ORIGIN, size())).label;
+        let headers: Vec<String> = (3..6)
+            .map(|row| {
+                headers::nested_text(timeline.model.rows[row].nested.as_ref().unwrap(), label)
+            })
+            .collect();
+        assert_eq!(
+            headers,
+            ["1 /par/1/flash", "2 Blackout", "3 /preset/load intro"]
+        );
+        let header = Point::new(60.0, RULER_HEIGHT + timeline.model.rows[3].top + 10.0);
+        assert_eq!(
+            timeline.info_about(header, size()),
+            (Id::HeldEventLane, subject(row("t1"), vec![]))
+        );
+        assert_eq!(
+            timeline.model.rows[6].top,
+            timeline.model.rows[5].top + timeline.model.rows[5].height
+        );
+    }
+
+    /// A row's hit sits on its lane as an ordinary hit as well as on the group: a press there
+    /// selects it, and the lane's header selects that row's lane in the complete list.
+    #[test]
+    fn a_rows_lane_under_the_open_group_selects_its_hits_and_its_lane() {
+        let timeline = opened();
+        // `t3`'s hit at 1.5, on `t3`'s lane.
+        let action = press_at(&timeline, &mut State::default(), on_lane(&timeline, 5, 1));
+        assert!(
+            matches!(
+                action,
+                Some(Message::Timeline(Action::SelectAt(HitTarget {
+                    index: 1,
+                    ..
+                })))
+            ),
+            "{action:?}"
+        );
+        let header = Point::new(60.0, RULER_HEIGHT + timeline.model.rows[4].top + 10.0);
+        let action = press_at(&timeline, &mut State::default(), header);
+        assert!(
+            matches!(action, Some(Message::Timeline(Action::Header(_, 3)))),
+            "{action:?}"
+        );
+    }
+
+    /// The group stands for every row of its list: with only its first row's lane chosen, that
+    /// lane is shaded and the group, which shares its place in the list, is not.
+    #[test]
+    fn a_rows_lane_chosen_alone_leaves_its_group_unchosen() {
+        let mut timeline = opened();
+        timeline.context.lane_range = Some((2, 3));
+        assert_eq!((timeline.chosen(2), timeline.chosen(3)), (false, true));
+        timeline.context.lane_range = Some((2, 5));
+        assert!((2..6).all(|row| timeline.chosen(row)));
+    }
+
+    /// In Draw Mode a press on a row's hit, on its own lane, starts a stroke there: the lane is
+    /// an ordinary row's, unlike the group, which names no one row to draw.
+    #[test]
+    fn draw_mode_on_a_rows_hit_under_the_open_group_strokes_that_lane() {
+        let mut timeline = opened();
+        timeline.context.draw = true;
+        let mut state = State::default();
+        press_at(&timeline, &mut state, on_lane(&timeline, 3, 0));
+        assert_eq!(state.paint.as_ref().map(|p| p.row), Some(3));
+    }
+
+    /// A double-click on the group's space asks for a hit of the row its device has selected,
+    /// which only the app knows; the first click still selects time across the list.
+    #[test]
+    fn a_double_click_in_the_groups_space_asks_for_a_hit_of_the_devices_row() {
+        let timeline = triggers();
+        let layout = timeline.layout(Rectangle::new(Point::ORIGIN, size()));
+        let at = Point::new(
+            layout.x(BeatTime(2400)),
+            RULER_HEIGHT + timeline.model.rows[2].top + timeline.model.rows[2].height - 2.0,
+        );
+        let mut state = State::default();
+        let first = press_at(&timeline, &mut state, at);
+        assert!(
+            matches!(&first, Some(Message::Timeline(Action::Content(_)))),
+            "{first:?}"
+        );
+        let second = press_at(&timeline, &mut state, at);
+        assert!(
+            matches!(
+                second,
+                Some(Message::Timeline(Action::AddInGroup(
+                    _,
+                    BeatTime(2400),
+                    DeviceId(2)
+                )))
+            ),
+            "{second:?}"
+        );
+        // A first click in a row's lane and a second in the group make no double-click.
+        let opened = opened();
+        let mut state = State::default();
+        press_at(&opened, &mut state, on_lane(&opened, 3, 2));
+        let group = Point::new(
+            on_lane(&opened, 3, 2).x,
+            RULER_HEIGHT + opened.model.rows[2].top + opened.model.rows[2].height - 2.0,
+        );
+        let action = press_at(&opened, &mut state, group);
+        assert!(
+            matches!(&action, Some(Message::Timeline(Action::Content(_)))),
+            "{action:?}"
+        );
+    }
+
+    #[test]
+    fn a_time_range_drawn_in_the_group_takes_every_row_of_the_list() {
+        let timeline = triggers();
+        let bounds = Rectangle::new(Point::ORIGIN, size());
+        let layout = timeline.layout(bounds);
+        // Under the chips' levels, clear of them.
+        let y = RULER_HEIGHT + timeline.model.rows[2].top + timeline.model.rows[2].height - 2.0;
+        let start = Point::new(layout.x(BeatTime(2400)), y);
+        let mut state = State::default();
+        let pressed = published(timeline.update(
+            &mut state,
+            &press(),
+            bounds,
+            mouse::Cursor::Available(start),
+        ));
+        assert!(
+            matches!(&pressed, Some(Message::Timeline(Action::Content(s))) if s.lanes.len() == 3),
+            "{pressed:?}"
+        );
+        let end = Point::new(layout.x(BeatTime(3000)), y);
+        let moved = canvas::Event::Mouse(mouse::Event::CursorMoved { position: end });
+        let action =
+            published(timeline.update(&mut state, &moved, bounds, mouse::Cursor::Available(end)));
+        let Some(Message::Timeline(Action::Content(selection))) = action else {
+            panic!("{action:?}");
+        };
+        assert_eq!(selection.lanes, [row("t1"), row("t2"), row("t3")]);
+    }
+}
+
+/// The grouped lane's triangle, pressed on the canvas the view builds and carried through the
+/// app's own update, on a clip that hits none of the list's rows yet or only some of them.
+mod triggers_open_through_the_app {
+    use super::*;
+    use crate::app::App;
+    use crate::inspector::event_editor;
+    use crate::inspector::lane_model::group;
+    use crate::inspector::lane_view::EditorTab;
+    use qtable_engine::model::HitRef;
+
+    const LIST: DeviceId = DeviceId(2);
+
+    fn bounds() -> Rectangle {
+        Rectangle::new(Point::ORIGIN, Size::new(558.0, 400.0))
+    }
+
+    /// The Triggers capture fixture, its clip keeping only the list's hits of the rows in `kept`
+    /// (and every message lane's), shown in the Clip View's Events tab.
+    fn app(kept: &[&str]) -> (App, ClipKey) {
+        let mut project = qtable_engine::file::load(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/triggers-lanes.ron"),
+        )
+        .unwrap();
+        project
+            .clip_mut(TrackId(1), 0)
+            .unwrap()
+            .events
+            .retain(|e| match &e.definition {
+                HitRef::Event(r) if r.device == LIST => kept.contains(&r.key.0.as_str()),
+                _ => true,
+            });
+        let mut app = App::new(
+            qtable_engine::engine::Engine::new(project).unwrap(),
+            "120".into(),
+            None,
+        );
+        app.chrome.detail_open = true;
+        app.selection.inspector_tab = crate::inspector_panel::Tab::Clip;
+        app.selection.clip = Some(crate::grid::Selection {
+            track: TrackId(1),
+            slot: 0,
+        });
+        crate::detail_switch::focus(&mut app, crate::detail_switch::View::Clip);
+        event_editor::reconcile(&mut app);
+        crate::inspector::lane_view::choose_tab(&mut app, TrackId(1), 0, EditorTab::Events);
+        let clip = app.project().clip(TrackId(1), 0).unwrap();
+        let key = ClipKey {
+            track: TrackId(1),
+            slot: 0,
+            id: clip.id,
+            epoch: app.clip_view.editor.epoch,
+        };
+        (app, key)
+    }
+
+    /// The Events canvas as the view builds it now: the view's own lanes, chips stacked for it.
+    fn shown(app: &App) -> Timeline {
+        let editor = &app.clip_view.editor;
+        let key = ClipKey {
+            track: TrackId(1),
+            slot: 0,
+            id: app.project().clip(TrackId(1), 0).unwrap().id,
+            epoch: editor.epoch,
+        };
+        let clip = app.project().clip(key.track, key.slot).unwrap();
+        let (clip, model) = crate::inspector::clip::shown_lanes(
+            editor,
+            app.project(),
+            key,
+            clip,
+            EditorTab::Events,
+        );
+        let mut timeline = setup();
+        let layout = timeline.layout(bounds());
+        let model = model.stacked(&clip, |t| layout.x(t), group::chip_width);
+        timeline.key = key;
+        timeline.live = vec![None; model.rows.len()];
+        timeline.model = model.into();
+        timeline.clip = clip;
+        timeline.context = Context {
+            events_only: true,
+            revision: app.project_revision(),
+            ..Context::default()
+        };
+        timeline
+    }
+
+    /// Hands what a press on `timeline` published to the app's update, as the runtime does.
+    fn press(app: &mut App, timeline: &Timeline, state: &mut State, at: Point) -> bool {
+        send(app, timeline, state, &super::press(), at)
+    }
+
+    /// Hands what `event` at `at` on `timeline` published to the app's update.
+    fn send(
+        app: &mut App,
+        timeline: &Timeline,
+        state: &mut State,
+        event: &canvas::Event,
+        at: Point,
+    ) -> bool {
+        let action = timeline.update(state, event, bounds(), mouse::Cursor::Available(at));
+        let Some(message) = action.and_then(|a| a.into_inner().0) else {
+            return false;
+        };
+        let _ = crate::update::update(app, crate::messages::Message::Inspector(message));
+        true
+    }
+
+    fn group_row(timeline: &Timeline) -> usize {
+        timeline
+            .model
+            .rows
+            .iter()
+            .position(|r| r.kind.group().is_some_and(|g| g.device == LIST))
+            .expect("the list's group")
+    }
+
+    fn opened_rows(timeline: &Timeline) -> Vec<usize> {
+        timeline
+            .model
+            .rows
+            .iter()
+            .filter_map(|r| r.nested.as_ref().map(|e| e.number))
+            .collect()
+    }
+
+    /// With no hits of the list yet, or with only row 2's, the triangle opens the group into a
+    /// lane for each of the list's three rows; a double-click on row 1's lane adds its hit.
+    #[test]
+    fn the_triangle_opens_a_clips_list_into_a_lane_per_row_and_an_empty_rows_lane_takes_a_hit() {
+        for kept in [&[][..], &["t2"][..]] {
+            let (mut app, _) = app(kept);
+            let timeline = shown(&app);
+            let row = group_row(&timeline);
+            assert_eq!(
+                timeline.model.rows[row].kind.group().unwrap().used,
+                kept.len()
+            );
+            let triangle = Point::new(10.0, RULER_HEIGHT + timeline.model.rows[row].top + 10.0);
+            assert!(
+                press(&mut app, &timeline, &mut State::default(), triangle),
+                "{kept:?}: the triangle asks to open"
+            );
+            let timeline = shown(&app);
+            assert!(
+                timeline.model.is_open(row),
+                "{kept:?}: the group shows open"
+            );
+            assert_eq!(opened_rows(&timeline), [1, 2, 3], "{kept:?}");
+            // Row 1's lane, the clip's first of that row: a double-click at beat 1 draws it.
+            let lane = row + 1;
+            let at = Point::new(
+                timeline.layout(bounds()).x(BeatTime(960)),
+                RULER_HEIGHT
+                    + timeline.model.rows[lane].top
+                    + timeline.model.rows[lane].height / 2.0,
+            );
+            let clock = crate::gesture_clock::test::Clock::new();
+            let mut state = State::default();
+            press(&mut app, &timeline, &mut state, at);
+            clock.advance(std::time::Duration::from_millis(100));
+            assert!(press(&mut app, &timeline, &mut state, at), "{kept:?}");
+            let hits: Vec<(BeatTime, &str)> = app
+                .project()
+                .clip(TrackId(1), 0)
+                .unwrap()
+                .events
+                .iter()
+                .filter_map(|e| match &e.definition {
+                    HitRef::Event(r) if r.device == LIST => Some((e.position, r.key.0.as_str())),
+                    _ => None,
+                })
+                .filter(|(_, key)| *key == "t1")
+                .collect();
+            assert_eq!(hits, [(BeatTime(960), "t1")], "{kept:?}");
+            // Pressed again, the triangle closes the group.
+            let timeline = shown(&app);
+            let triangle = Point::new(10.0, RULER_HEIGHT + timeline.model.rows[row].top + 10.0);
+            assert!(press(&mut app, &timeline, &mut State::default(), triangle));
+            assert!(opened_rows(&shown(&app)).is_empty(), "{kept:?}");
+        }
+    }
+
+    /// A right-click on the group's header opens its menu, Go to Device, and selects no row's
+    /// lane, as a left press there selects none; on an opened row's lane it selects that lane.
+    #[test]
+    fn a_right_click_on_the_groups_header_selects_no_rows_lane() {
+        let (mut app, _) = app(&["t1", "t2", "t3"]);
+        let right = canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right));
+        let timeline = shown(&app);
+        let row = group_row(&timeline);
+        let header = Point::new(60.0, RULER_HEIGHT + timeline.model.rows[row].top + 10.0);
+        assert!(send(
+            &mut app,
+            &timeline,
+            &mut State::default(),
+            &right,
+            header
+        ));
+        let Some(crate::overlay::Overlay::Context(menu)) = app.overlay.clone() else {
+            panic!("a menu opens: {:?}", app.overlay.is_some());
+        };
+        let labels: Vec<&str> = crate::context_menu::current_entries(&app, menu.target)
+            .iter()
+            .filter_map(|entry| match entry {
+                crate::context_menu::Entry::Command { label, .. } => Some(*label),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(labels, ["Go to Device"]);
+        assert!(
+            app.clip_view.editor.lanes.is_none(),
+            "no row's lane is selected"
+        );
+        // Opened, row 1's own lane still selects itself.
+        app.close_overlay();
+        let triangle = Point::new(10.0, header.y);
+        assert!(press(&mut app, &timeline, &mut State::default(), triangle));
+        let timeline = shown(&app);
+        let lane = Point::new(60.0, RULER_HEIGHT + timeline.model.rows[row + 1].top + 10.0);
+        assert!(send(
+            &mut app,
+            &timeline,
+            &mut State::default(),
+            &right,
+            lane
+        ));
+        assert!(
+            app.clip_view.editor.lanes.is_some(),
+            "row 1's lane is selected"
+        );
+    }
+}

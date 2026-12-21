@@ -39,12 +39,23 @@ impl StatusLine {
     /// A project just opened: its first validation error, else its load notice.
     pub(crate) fn for_project(project: &qtable_engine::model::Project) -> Self {
         let mut status = Self::default();
+        // Messages that read a Target value their track doesn't have open as typed, and send
+        // nothing until it is there: said beside the set's other notice (decided 2026-12-20).
+        let dangling = crate::edit_actions::stranded_text(project.dangling_messages(), false);
         if let Err(error) = project.validate() {
             status.show_error(error.to_string());
-        } else if let Some(notice) = project.every_frame_rate_notice() {
+        } else if let Some(notice) = project
+            .every_frame_rate_notice()
+            .map(str::to_owned)
+            .or_else(|| project.particles_notice())
+        {
+            let notice = match dangling {
+                Some(dangling) => format!("{notice}; {dangling}"),
+                None => notice,
+            };
             status.show(notice, Severity::Notice);
-        } else if let Some(notice) = project.particles_notice() {
-            status.show(notice, Severity::Notice);
+        } else if let Some(dangling) = dangling {
+            status.show(dangling, Severity::Notice);
         }
         status
     }

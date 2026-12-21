@@ -144,6 +144,9 @@ impl Geometry {
             return None;
         }
         let row = model.row_at(point.y - RULER_HEIGHT)?;
+        if let RowKind::Group(group) = &model.rows[row].kind {
+            return self.chip(point, events, group, model.rows[row].top);
+        }
         let RowKind::Event { reference, .. } = &model.rows[row].kind else {
             return None;
         };
@@ -162,6 +165,42 @@ impl Geometry {
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| i)
+    }
+}
+
+impl Geometry {
+    /// The chip under `point` in a group whose lane starts `top` below the first lane: the
+    /// last-drawn of those whose box holds it. A chip's left edge is its hit's time.
+    fn chip(
+        &self,
+        point: Point,
+        events: &[Event],
+        group: &super::lane_model::GroupRow,
+        top: f32,
+    ) -> Option<usize> {
+        use super::lane_model::group;
+        let y = point.y - RULER_HEIGHT - top;
+        group
+            .chips
+            .iter()
+            .rev()
+            .filter(|chip| {
+                (group::chip_top(chip.level)..group::chip_top(chip.level) + group::CHIP_HEIGHT)
+                    .contains(&y)
+            })
+            .filter_map(|chip| {
+                let event = events.get(chip.index)?;
+                let entry = group.entry(&event.definition)?;
+                let left = self.x(event.position);
+                let right = left + group::chip_width(&entry.label());
+                // A zoomed window clips marks to the time area.
+                let visible = self.label..self.label + self.span();
+                (visible.contains(&point.x) || !self.axis.is_windowed())
+                    .then_some(())
+                    .filter(|()| (left..=right).contains(&point.x))
+                    .map(|()| chip.index)
+            })
+            .next()
     }
 }
 

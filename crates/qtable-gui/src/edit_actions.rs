@@ -274,6 +274,8 @@ pub(crate) fn conversions_text(report: &EditReport, say_shared: bool) -> Option<
         if shared_users > 1 {
             parts.push(shared_notice(shared_users));
         }
+        parts.extend(stranded_text(report.stranded_messages, true));
+        parts.extend(stranded_text(report.still_dangling, false));
         return (!parts.is_empty()).then(|| parts.join("; "));
     }
     let hits = format!(
@@ -354,7 +356,26 @@ pub(crate) fn conversions_text(report: &EditReport, say_shared: bool) -> Option<
     if shared_users > 1 {
         parts.push(shared_notice(shared_users));
     }
+    parts.extend(stranded_text(report.stranded_messages, true));
+    parts.extend(stranded_text(report.still_dangling, false));
     Some(parts.join("; "))
+}
+
+/// How the status bar says that `count` message lanes read a Target value their track doesn't
+/// have, so their hits send nothing (decided 2026-12-20): after an edit that left them so
+/// (`now`), or when a set opens holding them, or after retyping a lane that still reads one
+/// (decided 2026-12-21). None for none.
+pub(crate) fn stranded_text(count: usize, now: bool) -> Option<String> {
+    let now = if now { "now " } else { "" };
+    match count {
+        0 => None,
+        1 => Some(format!(
+            "1 message {now}refers to a parameter its track doesn't have"
+        )),
+        n => Some(format!(
+            "{n} messages {now}refer to parameters their tracks don't have"
+        )),
+    }
 }
 
 /// What a range edit moved to keep the Default and the held values legal: "Default moved to
@@ -412,8 +433,11 @@ pub(crate) fn notify_removal(app: &mut App, report: &EditReport, name: &str) {
     } else {
         String::new()
     };
+    let stranded = stranded_text(report.stranded_messages, true)
+        .map(|text| format!("; {text}"))
+        .unwrap_or_default();
     app.status.show(
-        format!("Removed {name}{suffix}"),
+        format!("Removed {name}{suffix}{stranded}"),
         crate::status::Severity::Notice,
     );
 }

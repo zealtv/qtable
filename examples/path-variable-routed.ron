@@ -6,7 +6,7 @@
 // then /1, /2 and /3, ending at /3/gain 1.0. Moving box sends no gain by itself.
 #![enable(implicit_some)]
 (
-    version: 27,
+    version: 28,
     project: (
         tempo: (120.0),
         time_signature: (

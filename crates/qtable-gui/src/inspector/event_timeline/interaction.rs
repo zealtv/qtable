@@ -87,7 +87,7 @@ impl Timeline {
                         .filter(|r| {
                             RULER_HEIGHT + r.top <= hi && RULER_HEIGHT + r.top + r.height >= lo
                         })
-                        .map(|r| r.kind.identity())
+                        .flat_map(|r| r.kind.identities())
                         .collect();
                     let selection = drag.update(at, self.range_time(&layout, at.x), lanes);
                     if matches!(event, canvas::Event::Mouse(mouse::Event::ButtonReleased(_))) {
@@ -139,13 +139,17 @@ impl Timeline {
                 state.header_drag = None;
                 state.last_click = None;
                 if let Some(row) = layout.header_at(point, &self.model) {
-                    return Some(publish(Action::LaneMenu(
-                        super::super::event_editor::lanes::Target {
-                            key: self.key,
-                            revision: self.context.revision,
-                            row: self.source_row(row),
-                        },
-                    )));
+                    let target = super::super::event_editor::lanes::Target {
+                        key: self.key,
+                        revision: self.context.revision,
+                        row: self.source_row(row),
+                    };
+                    // A group's header stands for no one row, so its menu selects none.
+                    return Some(publish(if self.model.rows[row].kind.group().is_some() {
+                        Action::GroupMenu(target)
+                    } else {
+                        Action::LaneMenu(target)
+                    }));
                 }
                 self.right_press(state, point, &layout)
             }
@@ -203,6 +207,17 @@ impl Timeline {
                     {
                         return Some(publish(Action::ReEnable(envelope.field.clone())));
                     }
+                    // A group's triangle opens it into its rows' lanes or closes it; the rest
+                    // of its header selects nothing yet: it stands for no one row.
+                    if let Some(group) = self.model.rows[row].kind.group() {
+                        let top = RULER_HEIGHT + self.model.rows[row].top;
+                        if point.x < headers::TRIANGLE_HIT.width
+                            && point.y < top + headers::TRIANGLE_HIT.height
+                        {
+                            return Some(publish(Action::OpenGroup(self.key, group.device)));
+                        }
+                        return Some(canvas::Action::request_redraw().and_capture());
+                    }
                     // Generated event rows keep device definition order in both tabs; message
                     // lanes, like envelopes, are stored and move by their headers.
                     if !self.model.rows[row].kind.identity().stored() {
@@ -211,19 +226,20 @@ impl Timeline {
                     let selected = self
                         .context
                         .lane_range
-                        .filter(|(a, b)| (*a..*b).contains(&row));
+                        .filter(|(a, b)| (*a..*b).contains(&self.source_row(row)))
+                        .map(|range| self.rows_of(range));
                     let (start, end) = selected.unwrap_or((row, row + 1));
                     if self.model.rows[start..end]
                         .iter()
                         .any(|r| !r.kind.identity().stored())
                     {
-                        return Some(publish(Action::Header(self.key, row)));
+                        return Some(publish(Action::Header(self.key, self.source_row(row))));
                     }
                     state.header_drag = Some(HeaderDrag {
                         target: super::super::event_editor::lanes::Target {
                             key: self.key,
                             revision: self.context.revision,
-                            row,
+                            row: self.source_row(row),
                         },
                         from: start..end,
                         origin: point,
@@ -234,7 +250,7 @@ impl Timeline {
                     return Some(if selected.is_some() && !self.context.shift_down {
                         canvas::Action::request_redraw().and_capture()
                     } else {
-                        publish(Action::Header(self.key, row))
+                        publish(Action::Header(self.key, self.source_row(row)))
                     });
                 }
 
@@ -252,28 +268,31 @@ impl Timeline {
                     state.last_click = None;
                     return Some(publish(Action::Cursor(self.key, position, None)));
                 };
-                let RowKind::Event {
-                    index: _,
-                    reference,
-                } = &self.model.rows[row].kind
-                else {
-                    return self.press_point(state, row, point, &layout);
+                // A press selects time across the lane (a group's: across its rows); a double-click
+                // adds a hit: of the lane's event, or in a group of the row its device has
+                // selected, which the app looks up.
+                let clicked = match &self.model.rows[row].kind {
+                    RowKind::Event { reference, .. } => Clicked::Lane(reference.clone()),
+                    RowKind::Group(group) => Clicked::Group(group.device),
+                    RowKind::Envelope(_) => return self.press_point(state, row, point, &layout),
                 };
                 let now = crate::gesture_clock::now();
-                let address = reference.clone();
                 let double = state
                     .last_click
                     .as_ref()
                     .is_some_and(|(time, previous, lane)| {
                         now.duration_since(*time) <= Duration::from_millis(500)
                             && point.distance(*previous) <= 5.0
-                            && *lane == address
+                            && *lane == clicked
                     });
                 if double {
                     state.last_click = None;
-                    Some(publish(Action::Add(self.key, position, address)))
+                    Some(publish(match clicked {
+                        Clicked::Lane(address) => Action::Add(self.key, position, address),
+                        Clicked::Group(device) => Action::AddInGroup(self.key, position, device),
+                    }))
                 } else {
-                    state.last_click = Some((now, point, address));
+                    state.last_click = Some((now, point, clicked));
                     Some(self.begin_range(state, point, row, &layout))
                 }
             }
@@ -302,7 +321,8 @@ impl Timeline {
             {
                 let point = cursor.land().position()?;
                 let drag = state.header_drag.as_mut()?;
-                if let Some((a, b)) = self.context.lane_range {
+                if let Some(range) = self.context.lane_range {
+                    let (a, b) = self.rows_of(range);
                     drag.from = a..b;
                 }
                 drag.cursor = Point::new(
@@ -330,8 +350,13 @@ impl Timeline {
             {
                 let drag = state.header_drag.take()?;
                 if drag.dragging() {
-                    let to = drag.destination();
-                    Some(publish(Action::MoveLanes(drag.target, drag.from, to)))
+                    // The move addresses the complete lane list, where a group stands for its
+                    // lanes: an open one adds a header row the list doesn't have, a closed one
+                    // one row for several. So each boundary maps through its row's own place.
+                    let at = |row: usize| self.list_boundary(row, drag.from.start);
+                    let from = at(drag.from.start)..at(drag.from.end);
+                    let to = super::lifted(at(drag.boundary), &from);
+                    Some(publish(Action::MoveLanes(drag.target, from, to)))
                 } else {
                     Some(publish(Action::Header(self.key, drag.target.row)))
                 }
@@ -566,6 +591,9 @@ impl Timeline {
             RowKind::Event { reference, .. } => {
                 Some(click(lanes::Identity::of_hit(reference), space))
             }
+            // A group's empty space names no one row; drawing there waits for the device's
+            // selected row.
+            RowKind::Group(_) => None,
             // An unlinked lane has its own timeline: only its One lane view edits it.
             RowKind::Envelope(envelope) if envelope.region.is_some() => None,
             RowKind::Envelope(envelope) => {
@@ -673,10 +701,15 @@ impl Timeline {
         grid: Grid,
     ) -> Option<canvas::Action<Message>> {
         let over = layout.hit(at, &self.clip.events, &self.model);
+        // The hit's own row: an opened group draws a row's hits on its lane as well.
         let row = match over {
-            Some(index) => self.model.event_row(&self.clip.events[index].definition)?,
+            Some(_) => self.model.row_at(at.y - RULER_HEIGHT)?,
             None => layout.lane_at(at, &self.model)?,
         };
+        // A stroke draws one lane's hits; a group holds many rows' and names none to draw.
+        if self.model.rows[row].kind.group().is_some() {
+            return None;
+        }
         state.last_click = None;
         state.last_alt = None;
         let keys = self.keys();
@@ -701,6 +734,7 @@ impl Timeline {
                 );
                 super::super::draw::Painting::hits(stroke, layout.ticks_at(at.x), over, at)
             }
+            RowKind::Group(_) => return None,
         };
         state.paint = Some(Paint { row, painting });
         Some(canvas::Action::request_redraw().and_capture())
@@ -763,8 +797,8 @@ impl Timeline {
         row: usize,
         layout: &Layout,
     ) -> canvas::Action<Message> {
-        let identity = self.model.rows[row].kind.identity();
-        let drag = content::Drag::new(self.key, at, self.range_time(layout, at.x), identity);
+        let lanes = self.model.rows[row].kind.identities();
+        let drag = content::Drag::new(self.key, at, self.range_time(layout, at.x), lanes);
         let selection = drag.selection.clone();
         state.range = Some(drag);
         canvas::Action::publish(Message::Timeline(Action::Content(selection))).and_capture()

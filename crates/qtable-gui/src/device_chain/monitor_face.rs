@@ -810,8 +810,13 @@ fn strip<'a>(
         .into()
 }
 
-/// A column's text, clipped to its width, in the row's ink.
-fn column_text<'a>(label: String, ink: Color, width: Length, right: bool) -> Element<'a, Message> {
+/// A column's text, clipped to its width, in the row's ink. The Triggers table shares it.
+pub(super) fn column_text<'a>(
+    label: String,
+    ink: Color,
+    width: Length,
+    right: bool,
+) -> Element<'a, Message> {
     let label = text(label)
         .size(detail::TEXT_SIZE)
         .color(ink)
@@ -827,7 +832,10 @@ fn column_text<'a>(label: String, ink: Color, width: Length, right: bool) -> Ele
 }
 
 /// The column heads: dim text with the section heading's 1 px rule under the row.
-fn heading<'a>(app: &App, columns: Vec<(&'static str, Length, bool)>) -> Element<'a, Message> {
+pub(super) fn heading<'a>(
+    app: &App,
+    columns: Vec<(&'static str, Length, bool)>,
+) -> Element<'a, Message> {
     let ink = app.theme.text_disabled;
     let heads = row(columns.into_iter().map(|(label, width, right)| {
         let label = text(label)
@@ -858,23 +866,32 @@ fn heading<'a>(app: &App, columns: Vec<(&'static str, Length, bool)>) -> Element
 }
 
 fn rows<'a>(lines: Vec<Element<'a, Message>>, head: Element<'a, Message>) -> Element<'a, Message> {
-    column![
-        head,
-        scrollable(
-            column(lines)
-                .spacing(detail::DEVICE_ROW_GAP)
-                .padding(iced::Padding {
-                    right: detail::DEVICE_SCROLL_GUTTER,
-                    ..Default::default()
-                })
-        )
-        .direction(scrollable::Direction::Vertical(detail::scrollbar()))
-        .width(Length::Fill)
-        .height(Length::Fill),
-    ]
-    .spacing(detail::DEVICE_ROW_GAP)
-    .height(Length::Fill)
-    .into()
+    scrolled_rows(lines, head, None)
+}
+
+/// The heading over the rows, which scroll under it; `id` names the scrollable, so a face can
+/// scroll it to a row.
+pub(super) fn scrolled_rows<'a>(
+    lines: Vec<Element<'a, Message>>,
+    head: Element<'a, Message>,
+    id: Option<iced::widget::Id>,
+) -> Element<'a, Message> {
+    let mut list = scrollable(column(lines).spacing(detail::DEVICE_ROW_GAP).padding(
+        iced::Padding {
+            right: detail::DEVICE_SCROLL_GUTTER,
+            ..Default::default()
+        },
+    ))
+    .direction(scrollable::Direction::Vertical(detail::scrollbar()))
+    .width(Length::Fill)
+    .height(Length::Fill);
+    if let Some(id) = id {
+        list = list.id(id);
+    }
+    column![head, list,]
+        .spacing(detail::DEVICE_ROW_GAP)
+        .height(Length::Fill)
+        .into()
 }
 
 /// The namer for the Monitor `device`: its track's strip decides whether names lead with the

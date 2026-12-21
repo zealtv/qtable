@@ -65,6 +65,8 @@ fn message_label(
     use crate::inspector::lane_model::HeaderInk;
     for (x, shown, run_ink) in message_runs(lane, width) {
         let colour = match run_ink {
+            // A lane whose reference names nothing on its track reads in the notice ink.
+            _ if lane.dangling => LIVE_DARK.search_indication,
             HeaderInk::Text => ink,
             HeaderInk::Parent => LIVE_DARK.path_parent,
         };
@@ -78,15 +80,19 @@ pub(super) fn message_runs(
     lane: &crate::inspector::lane_model::LaneRow,
     width: f32,
 ) -> Vec<(f32, String, crate::inspector::lane_model::HeaderInk)> {
-    let mut x = EVENT_LABEL_X;
+    runs_from(&lane.name, &lane.device, EVENT_LABEL_X, width)
+}
+
+/// `message_runs` for a message `address` and its `arguments`, starting at `x`.
+fn runs_from(
+    address: &str,
+    arguments: &str,
+    mut x: f32,
+    width: f32,
+) -> Vec<(f32, String, crate::inspector::lane_model::HeaderInk)> {
     // The runs are measured one by one below, which can come out a fraction wider than the
     // line measured whole; a point of slack keeps the run-by-run cut from adding a second `…`.
-    let (address, arguments) = measure::fit_message(
-        &lane.name,
-        &lane.device,
-        width - EVENT_LABEL_X - 1.0,
-        face(),
-    );
+    let (address, arguments) = measure::fit_message(address, arguments, width - x - 1.0, face());
     let mut runs = Vec::new();
     for (run, run_ink) in crate::inspector::lane_model::header_runs(&address, &arguments) {
         if x >= width {
@@ -117,6 +123,20 @@ pub(super) fn message_header(lane: &crate::inspector::lane_model::LaneRow, label
 /// its text: where its text starts, the text, and an unlinked envelope's glyph.
 pub(super) fn needed(timeline: &Timeline, row: usize) -> f32 {
     let lane = &timeline.model.rows[row];
+    if let Some(group) = lane.kind.group() {
+        return GROUP_NAME_X
+            + measure::width(&group.name, face())
+            + 8.0
+            + measure::width(&group_count(group), face());
+    }
+    if let Some(entry) = &lane.nested {
+        let shown = if entry.name.is_empty() {
+            header_runs_text(&entry.address, &entry.arguments)
+        } else {
+            entry.name.clone()
+        };
+        return NESTED_LABEL_X + measure::width(&shown, face());
+    }
     match timeline.envelope(row) {
         None if is_message(lane) => {
             let line = header_runs_text(&lane.name, &lane.device);
@@ -166,6 +186,36 @@ pub(super) fn header(frame: &mut Frame, timeline: &Timeline, row: usize, chosen:
             lane.height,
         ),
     );
+    if let Some(group) = lane.kind.group() {
+        // Shapes outside the clip: inside it a path is drawn from the clip's corner, text isn't.
+        // Closed it points right, at the name; open it points down, at the rows' lanes.
+        let open = timeline.model.is_open(row);
+        frame.fill(
+            &Path::new(|p| {
+                if open {
+                    p.move_to(Point::new(EVENT_LABEL_X - 1.0, y + 7.0));
+                    p.line_to(Point::new(EVENT_LABEL_X + 7.0, y + 7.0));
+                    p.line_to(Point::new(EVENT_LABEL_X + 3.0, y + 13.0));
+                } else {
+                    p.move_to(Point::new(EVENT_LABEL_X, y + 6.0));
+                    p.line_to(Point::new(EVENT_LABEL_X, y + 14.0));
+                    p.line_to(Point::new(EVENT_LABEL_X + 6.0, y + 10.0));
+                }
+                p.close();
+            }),
+            ink_text,
+        );
+        frame.with_clip(clip, |frame| {
+            group_header(frame, timeline, group, (y, clip.width), ink_text);
+        });
+        return;
+    }
+    if let Some(entry) = &lane.nested {
+        frame.with_clip(clip, |frame| {
+            nested_header(frame, entry, (y, clip.width), ink_text);
+        });
+        return;
+    }
     let Some(envelope) = timeline.envelope(row) else {
         frame.with_clip(clip, |frame| {
             if is_message(lane) {
@@ -240,6 +290,149 @@ pub(super) fn header(frame: &mut Frame, timeline: &Timeline, row: usize, chosen:
             });
         });
     }
+}
+
+/// Where a group header's name starts, right of its triangle.
+const GROUP_NAME_X: f32 = 20.0;
+/// How far a group header's triangle takes a press, from the column's left and the lane's top:
+/// the triangle, with room either side (the mockup's 22 by 24 px).
+pub(super) const TRIANGLE_HIT: Size = Size::new(22.0, 24.0);
+/// An opened group's row lanes: where the row's number ends (it is right-aligned), and where
+/// its name or message starts, indented under the group's name.
+const NESTED_NUMBER_X: f32 = 38.0;
+const NESTED_LABEL_X: f32 = 44.0;
+
+/// How a run of an opened group's row header is inked.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum NestedInk {
+    /// The row's number: dim, right-aligned at its x.
+    Number,
+    Text,
+    Parent,
+}
+
+/// What the header of a row's lane inside an opened group draws in a column `width` px wide:
+/// the row's number dim and right-aligned, then its name, else its message inked as a message
+/// lane's is (the address in text ink, the arguments in parent ink). Each run's x and text.
+fn nested_runs(
+    entry: &crate::inspector::lane_model::GroupEntry,
+    width: f32,
+) -> Vec<(f32, String, NestedInk)> {
+    use crate::inspector::lane_model::HeaderInk;
+    let mut runs = vec![(NESTED_NUMBER_X, entry.number.to_string(), NestedInk::Number)];
+    if entry.name.is_empty() {
+        runs.extend(
+            runs_from(&entry.address, &entry.arguments, NESTED_LABEL_X, width)
+                .into_iter()
+                .map(|(x, shown, ink)| {
+                    let ink = match ink {
+                        HeaderInk::Text => NestedInk::Text,
+                        HeaderInk::Parent => NestedInk::Parent,
+                    };
+                    (x, shown, ink)
+                }),
+        );
+    } else {
+        runs.push((
+            NESTED_LABEL_X,
+            measure::fit_ellipsis(&entry.name, width - NESTED_LABEL_X, face()),
+            NestedInk::Text,
+        ));
+    }
+    runs
+}
+
+fn nested_header(
+    frame: &mut Frame,
+    entry: &crate::inspector::lane_model::GroupEntry,
+    (y, width): (f32, f32),
+    ink: iced::Color,
+) {
+    for (x, content, run_ink) in nested_runs(entry, width) {
+        let (color, align_x) = match run_ink {
+            NestedInk::Number => (style::DISABLED, iced::alignment::Horizontal::Right),
+            NestedInk::Text => (ink, iced::alignment::Horizontal::Left),
+            NestedInk::Parent => (LIVE_DARK.path_parent, iced::alignment::Horizontal::Left),
+        };
+        frame.fill_text(Text {
+            content,
+            position: Point::new(x, y + 5.0),
+            color,
+            size: iced::Pixels(crate::style::detail::TEXT_SIZE as f32),
+            align_x: align_x.into(),
+            ..Default::default()
+        });
+    }
+}
+
+/// What an opened group's row lane header reads in a column `label` px wide, its runs joined
+/// by spaces.
+#[cfg(test)]
+pub(super) fn nested_text(entry: &crate::inspector::lane_model::GroupEntry, label: f32) -> String {
+    // The header's clip leaves 6 px of the column (`header`).
+    let runs: Vec<String> = nested_runs(entry, label - 6.0)
+        .into_iter()
+        .map(|(_, shown, _)| shown)
+        .collect();
+    let (number, rest) = runs.split_first().expect("a number first");
+    format!("{number} {}", rest.concat())
+}
+
+/// A Triggers group's header text, in a column `width` px wide from `y` (its closed triangle is
+/// drawn outside the clip): the device's name and how many of its rows the clip uses ("3 of 55", cut first when room runs
+/// out), and under them the selected hit's row: its number and name, then its message dimmer.
+fn group_header(
+    frame: &mut Frame,
+    timeline: &Timeline,
+    group: &crate::inspector::lane_model::GroupRow,
+    (y, width): (f32, f32),
+    ink: iced::Color,
+) {
+    let room = width - GROUP_NAME_X;
+    let name = measure::fit_ellipsis(&group.name, room, face());
+    let cut = name != group.name;
+    let after = GROUP_NAME_X + measure::width(&name, face()) + 8.0;
+    text(frame, name, Point::new(GROUP_NAME_X, y + 4.0), ink);
+    let count = group_count(group);
+    if !cut && after + measure::width(&count, face()) <= width {
+        text(
+            frame,
+            count,
+            Point::new(after, y + 4.0),
+            LIVE_DARK.path_parent,
+        );
+    }
+    let Some(entry) = timeline
+        .selected
+        .and_then(|index| timeline.clip.events.get(index))
+        .and_then(|event| group.entry(&event.definition))
+    else {
+        return;
+    };
+    let mut x = GROUP_NAME_X;
+    let mut runs = vec![(format!("{}  ", entry.number), ink)];
+    if !entry.name.is_empty() {
+        runs.push((format!("{}  ", entry.name), ink));
+    }
+    runs.push((entry.text.clone(), LIVE_DARK.path_parent));
+    for (run, colour) in runs {
+        if x >= width {
+            break;
+        }
+        let shown = measure::fit_ellipsis(&run, width - x, face());
+        let cut = shown != run;
+        let advance = measure::width(&run, face());
+        text(frame, shown, Point::new(x, y + 19.0), colour);
+        if cut {
+            break;
+        }
+        x += advance;
+    }
+}
+
+/// How many of a group's rows its clip uses, as its header reads it.
+pub(super) fn group_count(group: &crate::inspector::lane_model::GroupRow) -> String {
+    format!("{} of {}", group.used, group.entries.len())
 }
 
 /// The dot's click target in header coordinates, for row `row`.

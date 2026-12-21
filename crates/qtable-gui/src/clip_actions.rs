@@ -8,7 +8,7 @@ use crate::edit_actions::{execute_edit, execute_structural_edit, run_edit, run_e
 use crate::grid;
 use crate::messages::{EditMessage, Message};
 use iced::{Element, Length};
-use qtable_engine::edit::{PastedClip, ProjectEdit};
+use qtable_engine::edit::{EditReport, PastedClip, ProjectEdit};
 use qtable_engine::engine::Command;
 use qtable_engine::model::{Clip, Track};
 use std::rc::Rc;
@@ -81,6 +81,9 @@ pub(crate) struct ClipActions {
     /// The engine refused the typed message: the field keeps it and shows the invalid outline,
     /// and the status bar alone says why.
     pub refused: bool,
+    /// The other selected clips a name typed in the field also goes to, named by track and
+    /// scene when ⌘R opened it over a selection of several slots.
+    pub together: Vec<crate::selection::SlotKey>,
 }
 
 fn selected_clip(app: &App) -> Option<(grid::Selection, GridClipboard)> {
@@ -105,11 +108,30 @@ enum Reach {
     /// track a folded group now hides is left out: what can't be seen isn't deleted or copied
     /// (decided 2026-12-16).
     Several(Vec<((usize, usize), grid::Selection)>),
+    /// A selected group slot's member slots in its scene, folded or not, each placed by its
+    /// order among the group's clip tracks, so a copy keeps their layout even when the grid
+    /// doesn't show them.
+    Group {
+        group: qtable_engine::model::TrackId,
+        row: usize,
+        placed: Vec<((usize, usize), grid::Selection)>,
+    },
 }
 
 fn reach(app: &App) -> Option<Reach> {
-    let corner = app.selection.clip?;
     let project = app.project();
+    let Some(corner) = app.selection.clip else {
+        let (group, row, slots) = app.selection.group_slots(project)?;
+        return Some(Reach::Group {
+            group,
+            row,
+            placed: slots
+                .into_iter()
+                .enumerate()
+                .map(|(column, at)| ((column, row), at))
+                .collect(),
+        });
+    };
     let slots = app.selection.selected_clips(project);
     if slots.len() < 2 {
         return Some(Reach::One(corner));
@@ -221,9 +243,57 @@ pub(crate) fn toggle_active(app: &mut App, at: grid::Selection) {
 /// `0` on the grid: the Clip Activator of the selected clip and the rest of the selection.
 /// With an empty slot selected it does nothing.
 pub(crate) fn toggle_selected_active(app: &mut App) {
-    if let Some(at) = app.selection.clip {
+    if let Some(at) = app.selection.clip.or_else(|| first_group_clip(app)) {
         toggle_active(app, at);
     }
+}
+
+/// The first clip a selected group slot reaches, which stands for the selected clip in the
+/// commands that take their direction from it.
+fn first_group_clip(app: &App) -> Option<grid::Selection> {
+    let project = app.project();
+    let (_, _, slots) = app.selection.group_slots(project)?;
+    slots
+        .into_iter()
+        .find(|at| project.clip(at.track, at.slot).is_some())
+}
+
+/// ⌘E, or the slot menu's Toggle Stop Button: the selected slot's stop button on or off. With
+/// several slots selected, every selected empty slot's, all one way, as one undo step: off when
+/// any of them has one, otherwise on, as Live 12 did over a mixed selection on 2026-12-20.
+/// Clips in the selection are skipped, as Live skipped them, and so is the edit when the
+/// selection holds no empty slot.
+pub(crate) fn toggle_selected_stop(app: &mut App) {
+    let Some(corner) = app.selection.clip else {
+        return;
+    };
+    let project = app.project();
+    let selected = app.selection.selected_clips(project);
+    let edit = if selected.len() < 2 {
+        let Some(slot) = project.clip_slot(corner.track, corner.slot) else {
+            return;
+        };
+        ProjectEdit::SetSlotStopButton {
+            track: corner.track,
+            slot: corner.slot,
+            enabled: !slot.has_stop_button,
+        }
+    } else {
+        let empty: Vec<_> = selected
+            .into_iter()
+            .filter_map(|at| Some((at, project.clip_slot(at.track, at.slot)?)))
+            .filter(|(_, slot)| slot.clip.is_none())
+            .collect();
+        if empty.is_empty() {
+            return;
+        }
+        let any = empty.iter().any(|(_, slot)| slot.has_stop_button);
+        ProjectEdit::SetSlotStopButtons {
+            slots: empty.iter().map(|(at, _)| (at.track, at.slot)).collect(),
+            enabled: !any,
+        }
+    };
+    execute_edit(app, Command::Edit(edit));
 }
 
 /// ⌘A on the grid with a slot selected: every slot of the visible clip tracks, empty ones
@@ -257,6 +327,9 @@ fn paste_origin(app: &App) -> Option<(usize, usize)> {
             placed.iter().map(|((column, _), _)| *column).min()?,
             placed.iter().map(|((_, row), _)| *row).min()?,
         )),
+        // Paste onto a group's slot is not built: Live 12 pasted into its members on
+        // 2026-12-20, which needs its own rule for a folded group.
+        Reach::Group { .. } => None,
     }
 }
 
@@ -276,7 +349,7 @@ pub(crate) fn copy(app: &mut App) {
             return;
         }
         Some(Reach::One(_)) => selected_clip(app).map(|(_, clip)| clip),
-        Some(Reach::Several(placed)) => block(app, &placed),
+        Some(Reach::Several(placed) | Reach::Group { placed, .. }) => block(app, &placed),
     };
     if let Some(copied) = copied {
         app.clip_actions.clipboard = Some(copied);
@@ -291,7 +364,7 @@ pub(crate) fn cut(app: &mut App) {
             Some((_, clip)) => (clip, delete_slot(app, sel)),
             None => return,
         },
-        Some(Reach::Several(placed)) => match block(app, &placed) {
+        Some(Reach::Several(placed) | Reach::Group { placed, .. }) => match block(app, &placed) {
             Some(copied) => (copied, delete_slots(app, &placed, true)),
             None => return,
         },
@@ -419,18 +492,35 @@ fn paste_block(app: &mut App, clips: Vec<BlockClip>) {
     app.drafts.clear_inspector();
     select_pasted(app, &landed, corner, (left, top));
     let added = app.project().scenes.len().saturating_sub(scenes);
-    let mut said = vec![format!("Pasted {}", counted(landed.len(), "clip", "clips"))];
+    let line = block_line("Pasted", landed.len(), replaced, added, &report);
+    app.status.show(line, crate::status::Severity::Notice);
+}
+
+/// The status line of an edit that lands a block of clips (paste, Duplicate, a block drag):
+/// "Pasted 3 clips, replaced 1, added 2 scenes", then what the edit converted or left reading
+/// nothing ("; 1 message now refers…"). Each caller counts what it replaced by its own rule.
+pub(crate) fn block_line(
+    verb: &str,
+    clips: usize,
+    replaced: usize,
+    added_scenes: usize,
+    report: &EditReport,
+) -> String {
+    let mut said = vec![format!("{verb} {}", counted(clips, "clip", "clips"))];
     if replaced > 0 {
         said.push(format!("replaced {replaced}"));
     }
-    if added > 0 {
-        said.push(format!("added {}", counted(added, "scene", "scenes")));
+    if added_scenes > 0 {
+        said.push(format!(
+            "added {}",
+            counted(added_scenes, "scene", "scenes")
+        ));
     }
-    let mut line = said.join(", ");
-    if let Some(conversions) = crate::edit_actions::conversions_text(&report, true) {
-        line = format!("{line}; {conversions}");
+    let line = said.join(", ");
+    match crate::edit_actions::conversions_text(report, true) {
+        Some(conversions) => format!("{line}; {conversions}"),
+        None => line,
     }
-    app.status.show(line, crate::status::Severity::Notice);
 }
 
 fn counted(n: usize, one: &str, many: &str) -> String {
@@ -472,7 +562,7 @@ fn select_pasted(
 /// replacing what is there (decided 2026-12-16), as one undo step. The copies
 /// are selected afterwards, so ⌘D again continues the chain (Live 12, 2026-12-16).
 pub(crate) fn duplicate(app: &mut App) {
-    if app.selection.clip.is_none() {
+    if app.selection.clip.is_none() && app.selection.group_slots(app.project()).is_none() {
         crate::track_clipboard::duplicate(app);
         return;
     }
@@ -483,7 +573,23 @@ pub(crate) fn duplicate(app: &mut App) {
                 duplicate_slot(app, sel);
             }
         }
-        Some(Reach::Several(placed)) => duplicate_slots(app, &placed),
+        Some(Reach::Several(placed)) => {
+            duplicate_slots(app, &placed);
+        }
+        // The members' clips land one scene down, and the group's slot there is selected,
+        // which reaches the copies, folded or not.
+        Some(Reach::Group { group, row, placed }) => {
+            if !duplicate_slots(app, &placed) {
+                return;
+            }
+            crate::update::grid_actions::update(
+                app,
+                grid::Action::SelectColumn(
+                    crate::selection::ColumnOwner::Group(group),
+                    Some(row + 1),
+                ),
+            );
+        }
     }
 }
 
@@ -506,14 +612,14 @@ fn duplicate_slot(app: &mut App, sel: grid::Selection) {
 /// The clips among the selected slots, each copied as many scenes down as the selection's
 /// bounding box is tall, empty selected slots counted: the block lands directly below itself and
 /// keeps its layout. Its empty slots land nothing, so what is under them stays (Live 12,
-/// 2026-12-16). Nothing happens when no selected slot holds a clip.
-fn duplicate_slots(app: &mut App, placed: &[((usize, usize), grid::Selection)]) {
+/// 2026-12-16). Nothing happens when no selected slot holds a clip. True once the copies landed.
+fn duplicate_slots(app: &mut App, placed: &[((usize, usize), grid::Selection)]) -> bool {
     let (Some(top), Some(bottom), Some(left)) = (
         placed.iter().map(|(_, at)| at.slot).min(),
         placed.iter().map(|(_, at)| at.slot).max(),
         placed.iter().map(|((column, _), _)| *column).min(),
     ) else {
-        return;
+        return false;
     };
     let rows = bottom - top + 1;
     let project = app.project();
@@ -523,7 +629,7 @@ fn duplicate_slots(app: &mut App, placed: &[((usize, usize), grid::Selection)]) 
         .filter(|at| project.clip(at.track, at.slot).is_some())
         .collect();
     if clips.is_empty() {
-        return;
+        return false;
     }
     let landed: Vec<_> = clips
         .iter()
@@ -549,22 +655,20 @@ fn duplicate_slots(app: &mut App, placed: &[((usize, usize), grid::Selection)]) 
             rows,
         }),
     ) {
-        return;
+        return false;
     }
     select_pasted(app, &landed, corner, (left, top + rows));
     let added = app.project().scenes.len().saturating_sub(scenes);
-    let mut said = vec![format!(
-        "Duplicated {}",
-        counted(landed.len(), "clip", "clips")
-    )];
-    if replaced > 0 {
-        said.push(format!("replaced {replaced}"));
-    }
-    if added > 0 {
-        said.push(format!("added {}", counted(added, "scene", "scenes")));
-    }
-    app.status
-        .show(said.join(", "), crate::status::Severity::Notice);
+    // Duplicate stays on each clip's track, so it converts nothing and strands nothing.
+    let line = block_line(
+        "Duplicated",
+        landed.len(),
+        replaced,
+        added,
+        &EditReport::default(),
+    );
+    app.status.show(line, crate::status::Severity::Notice);
+    true
 }
 
 /// Delete or Backspace: the selected clip, or every clip of the selection, in one undo step.
@@ -577,7 +681,7 @@ pub(crate) fn delete(app: &mut App) {
                 delete_slot(app, sel);
             }
         }
-        Some(Reach::Several(placed)) => {
+        Some(Reach::Several(placed) | Reach::Group { placed, .. }) => {
             delete_slots(app, &placed, false);
         }
     }
@@ -621,21 +725,47 @@ fn delete_slot(app: &mut App, sel: grid::Selection) -> bool {
 
 /// Starts in-place renaming of the selected clip, with its current name as the draft. Any cell
 /// field still open (a refused message left after a click elsewhere) closes first, so the name
-/// field opens as a name, with no outline.
+/// field opens as a name, with no outline. Over a selection of several slots the name typed
+/// goes to every selected clip (decided 2026-12-16; Live 12 did so on 2026-12-20). When the
+/// selected slot itself is empty, the field opens on the selection's last clip in reading
+/// order, scene by scene and left to right, where Live 12 opened it in the one case seen
+/// (2026-12-20).
 pub(crate) fn begin_rename(app: &mut App) {
     cancel_rename(app);
     crate::header_actions::cancel_rename(app);
-    let selected = selected_clip(app);
-    app.clip_actions.draft = selected
-        .as_ref()
-        .and_then(|(_, held)| match held {
-            GridClipboard::Clip { clip, .. } => Some(clip.name.clone()),
-            GridClipboard::Tracks { .. }
-            | GridClipboard::Devices { .. }
-            | GridClipboard::Block { .. } => None,
-        })
+    let Some(corner) = app.selection.clip else {
+        return;
+    };
+    let project = app.project();
+    let clips: Vec<_> = match reach(app) {
+        Some(Reach::Several(placed)) => placed
+            .into_iter()
+            .filter(|(_, at)| project.clip(at.track, at.slot).is_some())
+            .collect(),
+        _ => Vec::new(),
+    };
+    let field = if project.clip(corner.track, corner.slot).is_some() {
+        Some(corner)
+    } else {
+        clips
+            .iter()
+            .max_by_key(|((column, row), _)| (*row, *column))
+            .map(|(_, at)| *at)
+    };
+    let Some(field) = field else {
+        return;
+    };
+    let draft = project
+        .clip(field.track, field.slot)
+        .map(|clip| clip.name.clone())
         .unwrap_or_default();
-    app.clip_actions.renaming = selected.map(|(sel, _)| sel);
+    let together = clips
+        .iter()
+        .filter_map(|(_, at)| crate::selection::SlotKey::of(project, *at))
+        .collect();
+    app.clip_actions.draft = draft;
+    app.clip_actions.together = together;
+    app.clip_actions.renaming = Some(field);
 }
 
 /// `/` on a selected empty slot of a clip track opens the cell's field holding the slash, with
@@ -697,6 +827,7 @@ pub(crate) fn cancel_rename(app: &mut App) {
     app.clip_actions.renaming = None;
     app.clip_actions.field = CellField::Name;
     app.clip_actions.refused = false;
+    app.clip_actions.together.clear();
 }
 
 /// Commits the name, or the message; the edit mode ends only once the engine accepts it.
@@ -705,17 +836,29 @@ pub(crate) fn commit_rename(app: &mut App, name: String) {
         commit_message(app, name);
         return;
     }
-    if let Some(sel) = app.clip_actions.renaming
-        && run_edit(
-            app,
-            Command::Edit(ProjectEdit::RenameClip {
-                track: sel.track,
-                slot: sel.slot,
-                name,
-            }),
-        )
-    {
+    let Some(sel) = app.clip_actions.renaming else {
+        return;
+    };
+    // The field's own clip first, then the rest of the selection it opened over, wherever
+    // those slots stand now; one that no longer holds a clip drops out.
+    let project = app.project();
+    let mut clips = vec![(sel.track, sel.slot)];
+    clips.extend(
+        app.clip_actions
+            .together
+            .iter()
+            .filter_map(|key| key.resolve(project))
+            .filter(|at| project.clip(at.track, at.slot).is_some())
+            .map(|at| (at.track, at.slot))
+            .filter(|at| *at != (sel.track, sel.slot)),
+    );
+    let edit = match clips.as_slice() {
+        &[(track, slot)] => ProjectEdit::RenameClip { track, slot, name },
+        _ => ProjectEdit::RenameClips { clips, name },
+    };
+    if run_edit(app, Command::Edit(edit)) {
         app.clip_actions.renaming = None;
+        app.clip_actions.together.clear();
     }
 }
 

@@ -127,6 +127,19 @@ pub const DEVICE_HEADING: f32 = DEVICE_HEADING_ROW + DEVICE_CELL_EDGE + DEVICE_H
 /// A device body's edge to its outermost cell, after Live's CC Control. The Target face and
 /// the Mixer device share it.
 pub const DEVICE_BODY_INSET: f32 = CONTROL_GAP;
+/// The Triggers face (the accepted mockup of 2026-12-16, "the table"): one cell as wide as the
+/// Mixer's wide cell, its rows at the Monitor's 14 px row height under a heading; expanded, the
+/// cell widens for a Name column and the device Path in its strip.
+pub const TRIGGERS_WIDTH: f32 = 240.0;
+pub const TRIGGERS_EXPANDED_WIDTH: f32 = 412.0;
+/// A row's number, which is its fire button: 22 x 14, below the 20 px control height other
+/// devices keep (the mockup flagged it for review).
+pub const TRIGGERS_NUMBER_WIDTH: f32 = 22.0;
+pub const TRIGGERS_NAME_WIDTH: f32 = 96.0;
+/// The read-out of the note or key mapped to a row.
+pub const TRIGGERS_NOTE_WIDTH: f32 = 30.0;
+/// The device Path's field in the expanded strip.
+pub const TRIGGERS_PATH_WIDTH: f32 = 160.0;
 /// The Monitor's expanded face: one cell as wide as a Target's face plus its editor, and the
 /// source column.
 pub const MONITOR_WIDTH: f32 = 640.0;

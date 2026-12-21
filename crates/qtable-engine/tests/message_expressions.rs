@@ -2,7 +2,7 @@
 //! read back as typed, and drawn at each send from a pure key, so look-ahead, outputs and edits
 //! agree on every pick.
 use qtable_engine::clock::{InternalClock, TempoClock};
-use qtable_engine::edit::{self, LaneEdit, ProjectEdit};
+use qtable_engine::edit::{self, LaneEdit, ProjectEdit, TriggersEdit};
 use qtable_engine::file;
 use qtable_engine::model::*;
 use qtable_engine::scheduler::{DueEvent, PlannedAction, Planner};
@@ -778,6 +778,86 @@ fn a_lane_retyped_into_a_shuffle_while_it_plays_shuffles_at_once() {
 
     // Retyped back to pick, then undone: the undo restores the shuffled set mid-play, and it
     // shuffles whole rounds from there on.
+    planner
+        .update_project(retyped(&shuffled, PICK), &clock, now)
+        .unwrap();
+    round(&mut planner, &mut now);
+    planner.update_project(shuffled, &clock, now).unwrap();
+    let rest = values(&sends(&planner.plan(&clock, now)), "/id");
+    assert_shuffled("undone", &rest, 8);
+}
+
+/// `a_lane_retyped_into_a_shuffle_while_it_plays_shuffles_at_once` on a Triggers row: a row
+/// lives on its device, not the clip, and the voice's count of its hits follows the device's
+/// edits as it follows the clip's.
+#[test]
+fn a_row_retyped_into_a_shuffle_while_it_plays_shuffles_at_once() {
+    const PICK: &str = "/{pick(0..7)}/id";
+    const SHUFFLE: &str = "/{shuffle(0..7)}/id";
+    let list = DeviceId(50);
+    let row = EntryKey("t1".into());
+    let mut launched = beat_loop(&[], &[]);
+    launched[TRACK].devices.push(Device::new(
+        list,
+        DeviceKind::Triggers(TriggersDevice {
+            path: qtable_engine::model::Path::default(),
+            entries: vec![TriggerRow::parse(row.clone(), "", PICK).unwrap()],
+        }),
+    ));
+    clip_mut(&mut launched).events = vec![Event {
+        definition: HitRef::Event(EventRef {
+            device: list,
+            key: row.clone(),
+        }),
+        ..hit("unused", 0)
+    }];
+    launched.validate().unwrap();
+    let retyped = |project: &Project, text: &str| {
+        let mut project = project.clone();
+        edit::apply(
+            &mut project,
+            ProjectEdit::EditTriggers {
+                device: list,
+                edit: TriggersEdit::Change {
+                    row: row.clone(),
+                    text: text.into(),
+                },
+            },
+        )
+        .unwrap();
+        project
+    };
+    let start = Instant::now();
+    let mut clock = InternalClock::default();
+    clock.play(start);
+    let mut planner = Planner::new(launched.clone(), Duration::from_secs(60)).unwrap();
+    planner.launch_at(TRACK, 0, BeatTime::ZERO).unwrap();
+    let mut now = start;
+    let round = |planner: &mut Planner, now: &mut Instant| {
+        let plan = planner.plan(&clock, *now);
+        let mut sent = Vec::new();
+        for event in plan
+            .iter()
+            .filter(|e| matches!(e.action, PlannedAction::Send { .. }))
+            .take(8)
+        {
+            *now = event.at;
+            planner.consume(event);
+            sent.extend(values(&sends(std::slice::from_ref(event)), "/id"));
+        }
+        assert_eq!(sent.len(), 8);
+        sent
+    };
+    round(&mut planner, &mut now);
+
+    // The row is retyped mid-play: its next eight hits send the eight values.
+    let shuffled = retyped(&launched, SHUFFLE);
+    planner
+        .update_project(shuffled.clone(), &clock, now)
+        .unwrap();
+    let after = round(&mut planner, &mut now);
+    let distinct: std::collections::BTreeSet<&String> = after.iter().collect();
+    assert_eq!(distinct.len(), 8, "retyped: {after:?}");
     planner
         .update_project(retyped(&shuffled, PICK), &clock, now)
         .unwrap();

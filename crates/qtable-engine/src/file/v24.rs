@@ -17,11 +17,13 @@
 //!   attributes. It edits only [`Project24::upgrade`] and the `upgrade` of each type it reshaped,
 //!   to carry the old shape into the live model.
 //! - **Leaf types stay live until they change.** A type no later format touches (`BeatTime`,
-//!   `Colour`, `Device`, `Definitions`, `Event`...) is read through the live model, as formats 8 to
+//!   `Colour`, `Definitions`, `Event`...) is read through the live model, as formats 8 to
 //!   14 did. Its first change brings its copy here, under the rule above.
 //!
 //! The copied chain today runs from the file's root to the message lane, which format 25 reshapes:
 //! `ProjectFile24` > `Project24` > `Track24` > `Slot24` > `Clip24` > `Lane24` > `MessageLane24`.
+//! A track's devices are copied too (`Device24`, `DeviceKind24`), since format 28 adds a device
+//! kind format 24 doesn't hold.
 //! The format-24 fixtures in `tests/fixtures/format-24/` came out of the format-24 writer; the
 //! tests below read them through this module and plant unknown fields in each copied struct.
 //! The policy is also in `docs/file-format.md`.
@@ -113,7 +115,7 @@ struct Track24 {
     #[serde(default)]
     mixer: MixerState,
     #[serde(default)]
-    devices: Vec<Device>,
+    devices: Vec<Device24>,
     #[serde(default)]
     group: Option<TrackId>,
     #[serde(default)]
@@ -138,7 +140,8 @@ impl Track24 {
             colour: main.colour,
             delay_ms: main.delay_ms,
             mixer: main.mixer,
-            devices: main.devices.clone(),
+            // Main is made with an empty chain.
+            devices: Vec::new(),
             group: main.group,
             path: main.path.clone(),
             fold_state: main.fold_state,
@@ -156,7 +159,7 @@ impl Track24 {
             colour: self.colour,
             delay_ms: self.delay_ms,
             mixer: self.mixer,
-            devices: self.devices,
+            devices: self.devices.into_iter().map(Device24::upgrade).collect(),
             group: self.group,
             path: self.path,
             fold_state: self.fold_state,
@@ -290,6 +293,56 @@ impl MessageLane24 {
                 .into_iter()
                 .map(MessageArgument::from)
                 .collect(),
+        }
+    }
+}
+
+/// A device as format 24 stored it: copied when the Triggers device became a new kind, which
+/// format 24 doesn't hold.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Device24 {
+    id: DeviceId,
+    name: String,
+    #[serde(default = "yes_by_default")]
+    active: bool,
+    #[serde(default)]
+    expanded: bool,
+    kind: DeviceKind24,
+}
+
+fn yes_by_default() -> bool {
+    true
+}
+
+/// The device kinds format 24 holds.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+enum DeviceKind24 {
+    Target(TargetDevice),
+    Monitor(MonitorDevice),
+    Particles(Box<ParticlesDevice>),
+    #[cfg(feature = "test-kinds")]
+    Probe(ProbeDevice),
+    #[cfg(feature = "test-kinds")]
+    Pulse(PulseDevice),
+}
+
+impl Device24 {
+    fn upgrade(self) -> Device {
+        Device {
+            id: self.id,
+            name: self.name,
+            active: self.active,
+            expanded: self.expanded,
+            kind: match self.kind {
+                DeviceKind24::Target(target) => DeviceKind::Target(target),
+                DeviceKind24::Monitor(monitor) => DeviceKind::Monitor(monitor),
+                DeviceKind24::Particles(particles) => DeviceKind::Particles(particles),
+                #[cfg(feature = "test-kinds")]
+                DeviceKind24::Probe(probe) => DeviceKind::Probe(probe),
+                #[cfg(feature = "test-kinds")]
+                DeviceKind24::Pulse(pulse) => DeviceKind::Pulse(pulse),
+            },
         }
     }
 }

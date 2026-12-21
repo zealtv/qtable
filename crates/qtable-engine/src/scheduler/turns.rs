@@ -172,6 +172,7 @@ mod tests {
                 output,
                 packet: None,
                 follows: None,
+                refers: None,
                 switch: None,
             },
             voice,

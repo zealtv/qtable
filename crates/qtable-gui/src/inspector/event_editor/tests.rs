@@ -579,6 +579,38 @@ mod zoom {
         assert_eq!(steps(&mut app), before);
     }
 
+    /// A group's open state is the view's, as the zoom is: held per clip, no command, no undo
+    /// step, and a second press closes it.
+    #[test]
+    fn opening_a_group_is_held_per_clip_and_sends_no_command() {
+        let (mut app, key) = setup();
+        let list = qtable_engine::model::DeviceId(7);
+        let before = steps(&mut app);
+        let (revision, epoch) = (app.project_revision(), app.clip_view.editor.epoch);
+        let open = |app: &App| app.clip_view.editor.opened.is_open(key.track, key.id, list);
+        timeline(&mut app, Action::OpenGroup(key, list));
+        assert!(open(&app));
+        assert!(
+            !app.clip_view
+                .editor
+                .opened
+                .is_open(key.track, ClipId(key.id.0 + 1), list),
+            "another clip's stays closed"
+        );
+        assert_eq!(app.project_revision(), revision, "no engine command ran");
+        assert_eq!(app.clip_view.editor.epoch, epoch);
+        assert_eq!(steps(&mut app), before, "no undo step was made");
+        timeline(&mut app, Action::OpenGroup(key, list));
+        assert!(!open(&app));
+        // A press for a clip no longer shown changes nothing.
+        let stale = ClipKey {
+            epoch: key.epoch + 1,
+            ..key
+        };
+        timeline(&mut app, Action::OpenGroup(stale, list));
+        assert!(!open(&app));
+    }
+
     #[test]
     fn undo_and_redo_keep_the_zoom() {
         let (mut app, key) = setup();
@@ -782,4 +814,139 @@ fn message_rows_take_added_and_selected_hits_and_stay_in_the_events_tab() {
         app.clip_view.editor.lanes.as_ref().map(|s| s.items.clone()),
         Some(vec![lanes::Identity::Message(MessageKey("m2".into()))])
     );
+}
+
+/// A Triggers device's group draws the row the device has selected, and selecting a row's hit
+/// selects that row on the device (decided 2026-12-16).
+mod triggers_group {
+    use super::*;
+    use crate::device_chain::triggers_face;
+    use qtable_engine::edit::{NewTriggerRow, TriggersEdit};
+    use qtable_engine::model::{DeviceId, EntryKey};
+
+    /// `setup`'s clip, its track holding a Triggers device of three rows (`/a`, `/b`, `/c`),
+    /// expanded or not. Returns the device and its row keys.
+    fn with_list(expanded: bool) -> (App, ClipKey, DeviceId, Vec<EntryKey>) {
+        let (mut app, key) = setup();
+        assert!(run_edit(
+            &mut app,
+            Command::Edit(ProjectEdit::AddDevice {
+                track: key.track,
+                kind: qtable_engine::model::NewDevice::Triggers,
+                before: None,
+            }),
+        ));
+        let id = app.project().track(key.track).unwrap().devices[0].id;
+        for edit in [
+            ProjectEdit::EditTriggers {
+                device: id,
+                edit: TriggersEdit::Add {
+                    before: None,
+                    rows: ["/a", "/b", "/c"]
+                        .into_iter()
+                        .map(NewTriggerRow::message)
+                        .collect(),
+                },
+            },
+            ProjectEdit::SetDeviceExpanded {
+                device: id,
+                expanded,
+            },
+        ] {
+            assert!(run_edit(&mut app, Command::Edit(edit)));
+        }
+        let keys = app
+            .project()
+            .device(id)
+            .unwrap()
+            .1
+            .triggers()
+            .unwrap()
+            .entries
+            .iter()
+            .map(|r| r.key.clone())
+            .collect();
+        // Back to the clip, as the device edits moved the Detail View to the chain.
+        app.selection.clip = Some(crate::grid::Selection {
+            track: key.track,
+            slot: 0,
+        });
+        crate::detail_switch::focus(&mut app, crate::detail_switch::View::Clip);
+        reconcile(&mut app);
+        let key = ClipKey {
+            epoch: app.clip_view.editor.epoch,
+            ..key
+        };
+        (app, key, id, keys)
+    }
+
+    /// The clip's hits as (position, row key).
+    fn hits(app: &App, key: ClipKey) -> Vec<(u64, String)> {
+        clip(app.project(), key.track, 0)
+            .unwrap()
+            .events
+            .iter()
+            .map(|e| (e.position.0, e.definition.event().unwrap().key.0.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn a_double_click_in_the_group_draws_the_row_the_device_has_selected() {
+        let (mut app, key, id, keys) = with_list(true);
+        // No row selected anywhere: nothing is drawn, and the status bar says how.
+        timeline(&mut app, Action::AddInGroup(key, BeatTime(960), id));
+        assert!(hits(&app, key).is_empty());
+        assert!(
+            app.status
+                .message()
+                .is_some_and(|m| m.contains("Select a row")),
+            "{:?}",
+            app.status.message()
+        );
+        triggers_face::show_row(&mut app, id, keys[1].clone());
+        timeline(&mut app, Action::AddInGroup(key, BeatTime(960), id));
+        assert_eq!(hits(&app, key), [(960, keys[1].0.clone())]);
+    }
+
+    /// Collapsed, the device keeps no selected row, so the group draws the row of the clip's
+    /// selected hit.
+    #[test]
+    fn collapsed_the_group_draws_the_row_of_the_selected_hit() {
+        let (mut app, key, id, keys) = with_list(false);
+        let row = |at: usize| {
+            HitRef::Event(EventRef {
+                device: id,
+                key: keys[at].clone(),
+            })
+        };
+        timeline(&mut app, Action::Add(key, BeatTime(0), row(2)));
+        timeline(&mut app, Action::Select(key, Some(0)));
+        assert_eq!(triggers_face::selected(&app, id), None, "collapsed");
+        timeline(&mut app, Action::AddInGroup(key, BeatTime(1920), id));
+        assert_eq!(
+            hits(&app, key),
+            [(0, keys[2].0.clone()), (1920, keys[2].0.clone())]
+        );
+    }
+
+    /// Selecting a row's hit selects the row on the expanded device and leaves the clip in view.
+    #[test]
+    fn selecting_a_rows_hit_selects_its_row_on_the_device() {
+        let (mut app, key, id, keys) = with_list(true);
+        for (at, position) in [(0, 0), (2, 960)] {
+            let hit = HitRef::Event(EventRef {
+                device: id,
+                key: keys[at].clone(),
+            });
+            timeline(&mut app, Action::Add(key, BeatTime(position), hit));
+        }
+        timeline(&mut app, Action::Select(key, Some(1)));
+        assert_eq!(triggers_face::selected(&app, id), Some(keys[2].clone()));
+        assert!(
+            crate::detail_switch::shown_clip(&app).is_some(),
+            "the clip stays in view"
+        );
+        timeline(&mut app, Action::Select(key, Some(0)));
+        assert_eq!(triggers_face::selected(&app, id), Some(keys[0].clone()));
+    }
 }

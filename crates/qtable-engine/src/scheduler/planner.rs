@@ -23,6 +23,10 @@ pub enum PlannedAction {
         /// is sent, at the variable's value at the hit's own beat (`Planner::following_packet`).
         /// Holds the Target's `TARGET_PATH` parameter, built here so dispatch builds no key.
         follows: Option<ParameterRef>,
+        /// The hit's message reads Target values: each is read again at the hit's own beat when
+        /// it is sent (`Planner::referring_packet`), or, where one names nothing, the hit sends
+        /// nothing and reports it once per launch. None for a message that reads none.
+        refers: Option<super::references::Refers>,
     },
     TrackSilent(TrackId),
     /// Retire a cut-off voice after its positively delayed tail, including dummy clips.
@@ -89,13 +93,17 @@ pub(super) struct Voice {
     pub(super) jump_cursors: HashMap<TrackId, BeatTime>,
     pub(super) output_cursors: HashMap<TrackId, u64>,
     pub(super) order: Vec<usize>,
-    /// Each lane that shuffles or steps, with its own hits in `order`'s order: its count of
-    /// hits before a beat is a shuffle's or step's k. Empty for a clip that counts nothing.
-    pub(super) lane_orders: Vec<(crate::model::MessageKey, Vec<usize>)>,
+    /// Each lane, and each Triggers row the clip hits, that shuffles or steps, with its own hits
+    /// in `order`'s order: its count of hits before a beat is a shuffle's or step's k. Empty
+    /// for a clip that counts nothing.
+    pub(super) lane_orders: Vec<(crate::model::HitRef, Vec<usize>)>,
     pub(super) follow_done: bool,
     /// Follow choice drawn at launch; `None` only for voices armed after the fact.
     pub(super) queued: Option<follow_choice::QueuedFollow>,
     pub(super) silent: bool,
+    /// Whether a hit of this launch was skipped for a reference that names nothing, and said so:
+    /// the report goes once per launch (`SkippedSend`).
+    pub(super) reported_skip: bool,
     pub(super) silent_deadline: Option<Instant>,
 }
 
@@ -132,8 +140,8 @@ impl Voice {
         }
     }
 
-    /// The hits of the lane `key` in playback order, if it shuffles or steps.
-    pub(super) fn lane_order(&self, key: &crate::model::MessageKey) -> Option<&[usize]> {
+    /// The hits of the lane or row `key` in playback order, if it shuffles or steps.
+    pub(super) fn lane_order(&self, key: &crate::model::HitRef) -> Option<&[usize]> {
         self.lane_orders
             .iter()
             .find(|(lane, _)| lane == key)

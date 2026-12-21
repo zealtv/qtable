@@ -18,13 +18,15 @@
 //!   attributes. It edits only [`Project25::upgrade`] and the `upgrade` of each type it reshaped,
 //!   to carry the old shape into the live model.
 //! - **Leaf types stay live until they change.** A type no later format touches (`Slot`, `Clip`,
-//!   `Lane`, `BeatTime`, `Colour`, `Device`, `Definitions`...) is read through the live model, as
+//!   `Lane`, `BeatTime`, `Colour`, `Definitions`...) is read through the live model, as
 //!   formats 8 to 14 did. Its first change brings its copy here, under the rule above. That
 //!   includes the expression text a message lane holds: it is read as the live model reads it, so
 //!   this reader takes whatever expression text the live reader takes.
 //!
 //! The copied chain today runs from the file's root to the track, which the widths saved with
-//! the set reshape in format 26: `ProjectFile25` > `Project25` > `Track25`. The format-25
+//! the set reshape in format 26: `ProjectFile25` > `Project25` > `Track25`,
+//! and on to its devices (`Device25`, `DeviceKind25`), since format 28 adds a device kind format
+//! 25 doesn't hold. The format-25
 //! fixtures in `tests/fixtures/format-25/` came out of the format-25 writer; the tests below read
 //! them through this module and plant unknown fields in each copied struct. The policy is also in
 //! `docs/file-format.md`.
@@ -116,7 +118,7 @@ struct Track25 {
     #[serde(default)]
     mixer: MixerState,
     #[serde(default)]
-    devices: Vec<Device>,
+    devices: Vec<Device25>,
     #[serde(default)]
     group: Option<TrackId>,
     #[serde(default)]
@@ -141,7 +143,8 @@ impl Track25 {
             colour: main.colour,
             delay_ms: main.delay_ms,
             mixer: main.mixer,
-            devices: main.devices.clone(),
+            // Main is made with an empty chain.
+            devices: Vec::new(),
             group: main.group,
             path: main.path.clone(),
             fold_state: main.fold_state,
@@ -159,7 +162,7 @@ impl Track25 {
             colour: self.colour,
             delay_ms: self.delay_ms,
             mixer: self.mixer,
-            devices: self.devices,
+            devices: self.devices.into_iter().map(Device25::upgrade).collect(),
             group: self.group,
             path: self.path,
             fold_state: self.fold_state,
@@ -168,6 +171,56 @@ impl Track25 {
             width: None,
         }
         .into()
+    }
+}
+
+/// A device as format 25 stored it: copied when the Triggers device became a new kind, which
+/// format 25 doesn't hold.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Device25 {
+    id: DeviceId,
+    name: String,
+    #[serde(default = "yes_by_default")]
+    active: bool,
+    #[serde(default)]
+    expanded: bool,
+    kind: DeviceKind25,
+}
+
+fn yes_by_default() -> bool {
+    true
+}
+
+/// The device kinds format 25 holds.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+enum DeviceKind25 {
+    Target(TargetDevice),
+    Monitor(MonitorDevice),
+    Particles(Box<ParticlesDevice>),
+    #[cfg(feature = "test-kinds")]
+    Probe(ProbeDevice),
+    #[cfg(feature = "test-kinds")]
+    Pulse(PulseDevice),
+}
+
+impl Device25 {
+    fn upgrade(self) -> Device {
+        Device {
+            id: self.id,
+            name: self.name,
+            active: self.active,
+            expanded: self.expanded,
+            kind: match self.kind {
+                DeviceKind25::Target(target) => DeviceKind::Target(target),
+                DeviceKind25::Monitor(monitor) => DeviceKind::Monitor(monitor),
+                DeviceKind25::Particles(particles) => DeviceKind::Particles(particles),
+                #[cfg(feature = "test-kinds")]
+                DeviceKind25::Probe(probe) => DeviceKind::Probe(probe),
+                #[cfg(feature = "test-kinds")]
+                DeviceKind25::Pulse(pulse) => DeviceKind::Pulse(pulse),
+            },
+        }
     }
 }
 

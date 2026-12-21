@@ -269,7 +269,7 @@ fn undoing_a_multi_clip_move_collapses_the_set_to_the_primary_clip() {
 }
 
 #[test]
-fn a_multi_clip_drag_clamps_to_the_scenes_and_stays_in_its_track() {
+fn a_multi_clip_drag_clamps_to_the_scenes_and_moves_to_another_track_whole() {
     let mut app = app();
     select_three(&mut app);
     // Row 5 asks for four rows down; C can go only two, so the drop clamps to two.
@@ -277,8 +277,20 @@ fn a_multi_clip_drag_clamps_to_the_scenes_and_stays_in_its_track() {
     assert!(matches!(clamped, Some(Action::DropClips { offset: 2, .. })));
     // A is already on row 0: a drop above clamps to no move at all.
     assert_eq!(drag(&app, 1, at(0, 0), keyboard::Modifiers::NONE), None);
-    // Another track's slot takes no multi-clip drop (cross-track moves come later).
-    assert_eq!(drag(&app, 1, at(1, 3), keyboard::Modifiers::NONE), None);
+    // Over another track the three move there together (decided 2026-12-16).
+    let across = drag(&app, 1, at(1, 3), keyboard::Modifiers::NONE);
+    assert_eq!(
+        across,
+        Some(Action::DropBlock {
+            from: sel(T1, 1),
+            moves: vec![
+                (sel(T1, 0), sel(T2, 2)),
+                (sel(T1, 1), sel(T2, 3)),
+                (sel(T1, 3), sel(T2, 5)),
+            ],
+            copy: false,
+        })
+    );
 }
 
 #[test]
@@ -308,7 +320,7 @@ fn the_preview_outlines_every_destination() {
     let grid = grid(&app);
     let drag = grid.press_clip(0, 1, (at(0, 1), at(0, 1)), false).unwrap();
     assert_eq!(
-        Grid::drop_targets(&drag, sel(T1, 3)),
+        grid.drop_targets(&drag, sel(T1, 3)),
         [sel(T1, 2), sel(T1, 3), sel(T1, 5)]
     );
 }

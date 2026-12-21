@@ -227,9 +227,9 @@ impl Project {
         reference: &EventRef,
         pins: &PathValues,
     ) -> Option<(OscAddress, TriggerEncoding)> {
-        let send = self
-            .track(track)?
-            .event_message(&self.definitions, reference, pins)?;
+        let send =
+            self.track(track)?
+                .event_message(&self.definitions, reference, pins, Draw::default)?;
         Some((send.piece.into_owned(), send.trigger))
     }
 

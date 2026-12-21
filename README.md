@@ -21,7 +21,8 @@ control qtable itself.
 - **Outputs.** Each output names a receiver: host, port, unicast or broadcast UDP, and an address
   prefix. A track routes to one output or several.
 - **Devices.** A track's Target device defines the messages its clips send: events and parameters,
-  each with a path and typed arguments (Float, Int, Bool, String).
+  each with a path and typed arguments (Float, Int, Bool, String). A Triggers device holds a list
+  of whole messages to hit from clips or fire with a note or a key.
 - **Timing.** A dedicated scheduler thread sends the messages, and each track has a delay in
   milliseconds for lining up a slow receiver.
 - **Control.** MIDI Map Mode and Key Map Mode assign controller knobs, pads and computer keys to
@@ -140,6 +141,17 @@ and press Delete: the lane and its hits go, in one undo step. Message lanes copy
 to a new order by their headers, as envelope lanes do. [examples/messages.ron](examples/messages.ron)
 has a few to try.
 
+### Triggers
+
+For many fixed messages that you pick by position, a track can hold a **Triggers** device: a list
+of messages, one per row (up to 128), that clips hit and a click, a note or a key fires. Drag
+Triggers from the Browser (⌥⌘B), where it sits under the Target, onto a clip track. Type a message in
+the last row and press Return to add a row. A brace group of values makes a row for each:
+`/{0..48}/debug/id` makes 49 rows. In MIDI Map Mode, click the list's title strip and press the pad
+for the first row, and each note above it fires the row that far down the list.
+[docs/triggers.md](docs/triggers.md) tells the rest, and
+[examples/triggers.ron](examples/triggers.ron) holds a list of 49 debug ids to try.
+
 ### Capture to a clip
 
 To keep how a device looks now, capture it into a clip. Right-click the device's title bar and choose
@@ -204,6 +216,27 @@ pointing at the lane gives a line per expression in Info View ("pick(0..48): one
 chosen at each send"); the Monitor shows what was sent. Braces holding something else are refused
 in the status bar: `/{0..49}/debug/id` says "braces in a message hold a function: {pick(0..49)}".
 [examples/random-debug-id.ron](examples/random-debug-id.ron) holds a random debug-id lane.
+
+### Read a Target value in a message
+
+A message can send what a parameter on its track's Target holds: `/event 0.0 {target.opacity} 3000`
+sends the opacity the Target would send at the hit's beat. That's the stored value, or a hand's move
+made since, or the clip's envelope there. Name the parameter by its key, and add an argument's key
+for a parameter of several arguments: `{target.pos.y}`. Right-click a parameter's control on the
+Target and choose **Copy Reference** to get the text, then paste it into the Message field. The
+argument goes out as its parameter's own type, after its range and conversion, as the Target sends
+it. Info View tells what each reference reads on its track and the value it holds now ("target.opacity:
+Opacity on Layer, a Float, read at each send; now 0.80"). A reference stands alone as a whole
+argument: it can't be part of an address or a `pick` set yet.
+
+A message is checked as you type it, so it names a parameter the track has. One that later names
+nothing, because the parameter was deleted or the clip moved to a track without it, stays as typed.
+Its lane is drawn in the status bar's yellow, and its hits send nothing until undo or a parameter
+with that key brings it back. The status bar says so after the edit that caused it, when a set
+opens holding such a message, and when a launched clip first skips a hit for it ("Clip 'Fade'
+skipped /event: no target.opacity on this track"), once per launch. Such a message can still be
+retyped around the reference it holds (its address, its other values): the edit is taken, and the
+status bar says the message still refers to a parameter its track doesn't have.
 
 ### Import a receiver
 
@@ -291,7 +324,8 @@ described above). Every command, and how to script it, is in [docs/cli.md](docs/
 
 ## More
 
-- [examples/](examples/): four sets to open and take apart.
+- [examples/](examples/): sets to open and take apart.
+- [docs/triggers.md](docs/triggers.md): the Triggers device.
 - [docs/cli.md](docs/cli.md): the command line.
 - [docs/oscquery.md](docs/oscquery.md): writing a receiver whose OSCQuery namespace imports well.
 - [docs/file-format.md](docs/file-format.md): the set file.

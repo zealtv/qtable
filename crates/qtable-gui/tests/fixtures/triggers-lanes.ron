@@ -1,0 +1,302 @@
+#![enable(implicit_some)]
+(
+    version: 28,
+    project: (
+        tempo: (120.0),
+        time_signature: (
+            numerator: 4,
+            denominator: 4,
+        ),
+        global_quantisation: Value(Bars(1)),
+        follow_actions_enabled: true,
+        random_seed: 0,
+        next_colour_index: 0,
+        outputs: [
+            (
+                id: (20),
+                kind: Output,
+                name: "bopOS",
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                slots: [],
+                output: (
+                    destination: (
+                        host: "127.0.0.1",
+                        port: 9000,
+                        mode: Unicast,
+                    ),
+                ),
+            ),
+        ],
+        tracks: [
+            (
+                id: (1),
+                name: "All seats",
+                route: Outputs([
+                    (20),
+                ]),
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (1),
+                        name: "bopOS",
+                        expanded: true,
+                        kind: Target((
+                            definition: (1),
+                        )),
+                    ),
+                    (
+                        id: (2),
+                        name: "Triggers",
+                        expanded: true,
+                        kind: Triggers((
+                            path: "/lx",
+                            entries: [
+                                (
+                                    key: ("t1"),
+                                    path: Relative("/par/1/flash"),
+                                ),
+                                (
+                                    key: ("t2"),
+                                    name: "Blackout",
+                                    path: Absolute("/lx/blackout"),
+                                    arguments: [
+                                        Int(1),
+                                    ],
+                                ),
+                                (
+                                    key: ("t3"),
+                                    path: Relative("/preset/load"),
+                                    arguments: [
+                                        String("intro"),
+                                    ],
+                                ),
+                            ],
+                        )),
+                    ),
+                ],
+                path: "/all",
+                slots: [
+                    (
+                        clip: (
+                            id: (1),
+                            name: "Triggers",
+                            colour: (
+                                red: 235,
+                                green: 197,
+                                blue: 206,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            lanes: [
+                                Message((
+                                    key: ("m1"),
+                                    path: Relative("/trig/gain"),
+                                    arguments: [
+                                        Int(0),
+                                        Int(1),
+                                        Int(2000),
+                                    ],
+                                )),
+                                Message((
+                                    key: ("m2"),
+                                    path: Relative("/trig/gain"),
+                                    arguments: [
+                                        String("lfo"),
+                                        String("sine"),
+                                        Float(0.2),
+                                        Float(1.0),
+                                        String("4s"),
+                                    ],
+                                )),
+                                Message((
+                                    key: ("m3"),
+                                    path: Absolute("/bop/master"),
+                                    arguments: [
+                                        Float(0.8),
+                                    ],
+                                )),
+                            ],
+                            events: [
+                                (
+                                    position: 0.5,
+                                    definition: (
+                                        device: (2),
+                                        key: ("t1"),
+                                    ),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 1.5,
+                                    definition: (
+                                        device: (2),
+                                        key: ("t3"),
+                                    ),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 3.5,
+                                    definition: (
+                                        device: (2),
+                                        key: ("t2"),
+                                    ),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 0.0,
+                                    definition: (
+                                        device: (1),
+                                        key: ("play"),
+                                    ),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 2.0,
+                                    definition: (
+                                        device: (1),
+                                        key: ("play"),
+                                    ),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 3.75,
+                                    definition: (
+                                        device: (1),
+                                        key: ("stop"),
+                                    ),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 0.0,
+                                    message: ("m1"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 1.0,
+                                    message: ("m2"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 3.0,
+                                    message: ("m2"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 1.5,
+                                    definition: (
+                                        device: (2),
+                                        key: ("t2"),
+                                    ),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 1.5,
+                                    definition: (
+                                        device: (2),
+                                        key: ("t1"),
+                                    ),
+                                    arguments: [],
+                                ),
+                            ],
+                        ),
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+        ],
+        scenes: [
+            (
+                id: (1),
+                name: "Scene 1",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+        ],
+        main: (
+            id: (0),
+            kind: Main,
+            name: "Main",
+            route: Outputs([]),
+            colour: (
+                red: 70,
+                green: 70,
+                blue: 70,
+            ),
+            delay_ms: 0.0,
+            mixer: (
+                active: true,
+                solo: false,
+            ),
+            slots: [],
+            output: (
+                destination: (
+                    host: "127.0.0.1",
+                    port: 9000,
+                    mode: Unicast,
+                ),
+            ),
+        ),
+        definitions: [
+            (
+                id: (1),
+                name: "bopOS",
+                events: [
+                    (
+                        key: ("play"),
+                        name: "trig play",
+                        path: Relative("/trig/play"),
+                    ),
+                    (
+                        key: ("stop"),
+                        name: "trig stop",
+                        path: Relative("/trig/stop"),
+                    ),
+                ],
+            ),
+        ],
+    ),
+)

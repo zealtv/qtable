@@ -115,7 +115,7 @@ fn the_probe_answers_for_its_event_through_the_seam_with_no_target() {
     ));
     assert_eq!(event.signature_text(), "i");
     let host = DeviceHost::new(device, defs);
-    assert_eq!(host.path(), Some(""));
+    assert_eq!(host.path().map(Path::as_str), Some(""));
     assert_eq!(
         host.event_piece(&ping().key),
         Some(OscAddress::Relative("/probe/ping".into()))
@@ -146,7 +146,7 @@ fn a_target_answers_through_the_same_seam_from_its_definition() {
     );
     assert!(owner.kind.capabilities().has_events);
     let host = DeviceHost::new(owner, defs);
-    assert_eq!(host.path(), Some("/tp"));
+    assert_eq!(host.path().map(Path::as_str), Some("/tp"));
     // The Target's piece sits under its Target Path, as playback composes it.
     assert_eq!(
         host.event_piece(&target.key),
@@ -333,4 +333,166 @@ fn the_engine_accepts_a_fire_of_any_event_its_track_answers_for() {
         Err(EngineError::UnknownEvent { .. })
     ));
     assert_eq!(engine.project_revision(), 0);
+}
+
+/// `project`, with the Probe given the Path `/dev` and two events of its own after Ping: `cue`,
+/// relative `/cue 2`, and `abs`, absolute `/abs/cue`.
+fn with_own_path() -> Project {
+    let (mut project, _) = project("Cue");
+    let DeviceKind::Probe(probe) = &mut project.tracks[0].devices[1].kind else {
+        unreachable!()
+    };
+    probe.path = Path::new("/dev").unwrap();
+    probe.events = vec![
+        ProbeEvent::new(
+            "cue",
+            OscAddress::Relative("/cue".into()),
+            vec![OscArgument::Int(2)],
+        ),
+        ProbeEvent::new("abs", OscAddress::Absolute("/abs/cue".into()), vec![]),
+    ];
+    project.validate().unwrap();
+    project
+}
+
+fn own(key: &str) -> EventRef {
+    EventRef {
+        device: PROBE,
+        key: EntryKey(key.into()),
+    }
+}
+
+#[test]
+fn an_own_device_path_composes_one_address_for_the_send_and_the_read_out() {
+    // The send joins the pieces (`resolve_address`); the read-outs write the inherited path, then
+    // the event's own piece. A device Path that is a `Path` makes the two one address, for a
+    // relative event under it and an absolute one past it.
+    let project = with_own_path();
+    let track = project.track(TrackId(1)).unwrap();
+    let defs = &project.definitions;
+    let inherited = project
+        .inherited_path(TrackId(1), TrackId(2), PathLevel::Device(PROBE))
+        .unwrap();
+    assert_eq!(inherited, "/t/dev");
+    for (key, address) in [
+        ("cue", "/t/dev/cue"),
+        ("abs", "/abs/cue"),
+        (PROBE_PING, "/t/dev/probe/ping"),
+    ] {
+        let reference = own(key);
+        let piece = track
+            .event_message(defs, &reference, &PathValues::default(), Draw::default)
+            .unwrap()
+            .piece;
+        let sent = project
+            .resolve_event_address(TrackId(1), TrackId(2), &piece)
+            .unwrap();
+        let (_, event) = track.event(defs, &reference).unwrap();
+        let shown = match event.path {
+            OscAddress::Absolute(path) => path.clone(),
+            OscAddress::Relative(path) => format!("{inherited}{path}"),
+        };
+        assert_eq!((sent.as_str(), shown.as_str()), (address, address), "{key}");
+    }
+}
+
+#[test]
+fn an_own_device_path_holds_a_path_so_a_set_with_a_malformed_one_is_refused() {
+    // A trailing slash would send `/t/dev/cue` and read out `/t/dev//cue`; it never loads.
+    let project = with_own_path();
+    let path = std::env::temp_dir().join(format!("qtable-own-path-{}.ron", std::process::id()));
+    qtable_engine::file::save(&path, &project).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(text.matches("path: \"/dev\",").count(), 1, "{text}");
+    for (bad, refused) in [
+        ("/dev/", "must not end with slash"),
+        ("dev/", "must start with a slash"),
+    ] {
+        std::fs::write(
+            &path,
+            text.replace("path: \"/dev\",", &format!("path: {bad:?},")),
+        )
+        .unwrap();
+        let error = qtable_engine::file::load(&path).expect_err(bad).to_string();
+        assert!(error.contains(refused), "{bad}: {error}");
+    }
+    std::fs::write(&path, &text).unwrap();
+    assert_eq!(qtable_engine::file::load(&path).unwrap(), project);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn removing_a_probe_removes_its_lanes_hits_and_mappings_in_one_undo_step() {
+    let (mut project, target) = project("Cue");
+    let clip = clip_mut(&mut project);
+    clip.lanes
+        .push(Lane::Events(EventLane { definition: ping() }));
+    clip.events = vec![
+        hit(&ping(), vec![]),
+        hit(&target, vec![OscArgument::Float(0.5)]),
+        Event {
+            position: BeatTime(480),
+            ..hit(&ping(), vec![])
+        },
+    ];
+    for (note, event) in [(60, ping()), (61, target.clone())] {
+        qtable_engine::edit::apply(
+            &mut project,
+            qtable_engine::edit::ProjectEdit::EditMapping(qtable_engine::edit::MappingEdit::Add {
+                source: Source::Midi(MidiSource {
+                    channel: 1,
+                    message: MidiMessage::Note(note),
+                }),
+                control: ControlRef::Event {
+                    track: TrackId(1),
+                    event,
+                },
+                min: 0.0,
+                max: 1.0,
+            }),
+        )
+        .unwrap();
+    }
+    project.validate().unwrap();
+    let before = project.clone();
+    let mut engine = Engine::new(project).unwrap();
+    let report = engine
+        .execute(Command::Edit(
+            qtable_engine::edit::ProjectEdit::RemoveDevices {
+                devices: vec![PROBE],
+            },
+        ))
+        .unwrap();
+    assert_eq!(
+        (
+            report.removed_lanes,
+            report.removed_hits,
+            report.removed_mappings,
+            report.removed_in_clips,
+        ),
+        (1, 2, 1, 1)
+    );
+    let after = engine.project();
+    assert!(after.device(PROBE).is_none());
+    let clip = after.clip(TrackId(1), 0).unwrap();
+    assert!(clip.lane_refs().iter().all(|r| r.device != PROBE));
+    assert_eq!(
+        clip.events
+            .iter()
+            .map(|e| e.definition.event().unwrap())
+            .collect::<Vec<_>>(),
+        [&target],
+        "the Target's hit stays"
+    );
+    assert_eq!(after.mappings.len(), 1);
+    assert_eq!(
+        after.mappings[0].control,
+        ControlRef::Event {
+            track: TrackId(1),
+            event: target
+        }
+    );
+    // One step back brings the device, its lane, its hits and its mapping.
+    engine.execute(Command::Undo).unwrap();
+    assert_eq!(*engine.project(), before);
 }

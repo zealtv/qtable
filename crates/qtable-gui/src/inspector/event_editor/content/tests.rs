@@ -324,7 +324,12 @@ fn region_delete_is_one_edit_and_stale_moves_are_rejected() {
 fn background_drag_keeps_crossed_lanes_after_doubling_back_and_uses_strict_threshold() {
     let (app, key) = setup();
     let lanes = all(&app, key, BeatTime(0)..BeatTime(1)).lanes;
-    let mut drag = Drag::new(key, iced::Point::ORIGIN, BeatTime(480), lanes[0].clone());
+    let mut drag = Drag::new(
+        key,
+        iced::Point::ORIGIN,
+        BeatTime(480),
+        vec![lanes[0].clone()],
+    );
     assert!(
         drag.update(iced::Point::new(3.0, 0.0), BeatTime(960), vec![])
             .range

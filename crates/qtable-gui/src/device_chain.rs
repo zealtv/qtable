@@ -14,6 +14,7 @@ mod frame;
 pub(crate) mod monitor_face;
 pub(crate) mod particles_face;
 pub(crate) mod target_face;
+pub(crate) mod triggers_face;
 pub(crate) const SCROLL: &str = "device-chain";
 
 /// A device's Device On argument on `track`, which every kind answers in the parameter seam
@@ -166,6 +167,8 @@ pub(crate) struct State {
     /// An entry dragged by its title strip on an expanded Target's face.
     pub entry_drag: Option<target_face::reorder::Drag>,
     pub particles: particles_face::State,
+    /// Each Triggers device's selected row, and the Enter after an added row.
+    pub triggers: triggers_face::State,
 }
 
 pub(crate) struct Drag {
@@ -190,6 +193,7 @@ pub(crate) enum Action {
     Target(target_face::Action),
     Monitor(monitor_face::Action),
     Particles(particles_face::Action),
+    Triggers(triggers_face::Action),
     /// The title bar menu's Capture to New Clip, acting on the device selection.
     CaptureToNewClip(DeviceId),
     /// A click on a source in the meter popup or the Monitor: reveal what sent.
@@ -283,6 +287,7 @@ pub(crate) fn reconcile(app: &mut App) {
         app.device_chain.renaming = None;
     }
     target_face::reconcile(app);
+    triggers_face::reconcile(app);
     particles_face::reconcile(app);
     if !crate::detail_switch::shows(app, crate::detail_switch::View::Devices) {
         app.device_chain.drag = None;
@@ -357,6 +362,7 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
         Action::Target(action) => return target_face::update(app, action),
         Action::Monitor(action) => return monitor_face::update(app, action),
         Action::Particles(action) => return particles_face::update(app, action),
+        Action::Triggers(action) => return triggers_face::update(app, action),
         Action::RevealSource(source) => {
             reveal_source(app, source);
         }
@@ -367,6 +373,7 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
             }
             select(app, id);
             target_face::clear_entry(app, id);
+            triggers_face::clear_row(app, id);
             app.close_overlay();
             app.device_chain.drag = Some(Drag {
                 device: id,
@@ -468,6 +475,7 @@ pub(crate) fn shortcut(app: &mut App, key: Shortcut) -> Task<Message> {
             copies(app, ProjectEdit::DuplicateDevices { devices });
         }
         Shortcut::Delete if target_face::remove_selected(app) => {}
+        Shortcut::Delete if triggers_face::remove_selected(app) => {}
         Shortcut::Delete if !devices.is_empty() => remove(app, devices),
         Shortcut::Rename if !devices.is_empty() => {
             let id = devices[0];
@@ -492,8 +500,12 @@ pub(crate) fn arrow(app: &mut App, key: &iced::keyboard::Key, ignored: bool) -> 
         return false;
     }
     match key {
-        Key::Named(Named::ArrowUp) => target_face::move_selection(app, -1),
-        Key::Named(Named::ArrowDown) => target_face::move_selection(app, 1),
+        Key::Named(Named::ArrowUp) => {
+            target_face::move_selection(app, -1) || triggers_face::move_selection(app, -1)
+        }
+        Key::Named(Named::ArrowDown) => {
+            target_face::move_selection(app, 1) || triggers_face::move_selection(app, 1)
+        }
         _ => false,
     }
 }

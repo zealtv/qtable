@@ -1,6 +1,7 @@
 //! Due hits, exact jumps, lifecycle events and packet turns.
 use super::*;
 use crate::model::ParameterRef;
+use crate::scheduler::references::{Refers, SkippedSend};
 use crate::source::Source;
 
 /// Where a clip hit goes and what it reports.
@@ -18,7 +19,7 @@ struct Hit<'a> {
 fn send_clip_hit(
     event: &DueEvent,
     output: TrackId,
-    (packet, follows): (Option<&OscPacket>, Option<&ParameterRef>),
+    (packet, follows, refers): (Option<&OscPacket>, Option<&ParameterRef>, Option<&Refers>),
     planner: &Planner,
     stages: &mut output_stage::OutputStages,
     hit: Hit,
@@ -31,6 +32,18 @@ fn send_clip_hit(
         planner.following_packet(stages.values(), event, output, planned, parameter)
     });
     let packet = following.as_ref().unwrap_or(planned);
+    // A hit whose message reads Target values carries them as they stand at its beat; one that
+    // reads nothing then sends nothing.
+    let referring = match refers {
+        Some(Refers::Read(reads)) => {
+            match planner.referring_packet(stages.values(), event, output, packet, reads) {
+                Some(rebuilt) => Some(rebuilt),
+                None => return,
+            }
+        }
+        _ => None,
+    };
+    let packet = referring.as_ref().unwrap_or(packet);
     let Some(output) = planner
         .project
         .destination(output)
@@ -109,6 +122,19 @@ fn send_hit(
 }
 
 impl Worker {
+    /// Hand the user a skipped send's report, once per launch of its clip: the report was built
+    /// when the hit was planned, so this formats nothing.
+    fn report_skipped(&mut self, voice: u64, skipped: &std::sync::Arc<SkippedSend>) {
+        if let Some(voice) = self.planner.voices.iter_mut().find(|v| v.id == voice)
+            && !voice.reported_skip
+        {
+            voice.reported_skip = true;
+            self.io
+                .tx
+                .send(SchedulerEvent::SkippedSend(std::sync::Arc::clone(skipped)));
+        }
+    }
+
     pub(super) fn dispatch_turn(&mut self, now: Instant) {
         // While a frame is part-way out, due hits on other outputs and exact jumps take turns
         // between its packets, respecting the voice/output/lifecycle barriers in turns::turn_index.
@@ -248,7 +274,11 @@ impl Worker {
                 packet,
                 follows,
                 switch,
+                refers,
             } => {
+                if let Some(Refers::Dangling(skipped)) = refers {
+                    self.report_skipped(event.voice, skipped);
+                }
                 let lateness = Instant::now().saturating_duration_since(event.at);
                 let on = hit_switched_on(&event, *output, *switch, &self.planner, &self.stages);
                 let sends = packet.is_some() && on;
@@ -263,7 +293,11 @@ impl Worker {
                 send_clip_hit(
                     &event,
                     *output,
-                    (packet.as_ref().filter(|_| on), follows.as_ref()),
+                    (
+                        packet.as_ref().filter(|_| on),
+                        follows.as_ref(),
+                        refers.as_ref(),
+                    ),
                     &self.planner,
                     &mut self.stages,
                     Hit {

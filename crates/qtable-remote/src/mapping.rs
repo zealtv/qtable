@@ -18,6 +18,9 @@ pub struct MappingResolver {
     history: HardwareHistory,
     rows: HashMap<MappingId, Row>,
     sources: HashMap<Source, Vec<usize>>,
+    /// The range mappings (`ControlRef::EventList`): a note matches one by where it falls, not
+    /// by its source alone, so they stand apart from `sources`.
+    ranges: Vec<usize>,
     /// The scene row the host had selected when this drain began, as it last told us.
     scene: Option<usize>,
 }
@@ -49,7 +52,12 @@ impl MappingResolver {
 
     fn reconcile(&mut self, project: &Project) {
         self.sources.clear();
+        self.ranges.clear();
         for (index, mapping) in project.mappings.iter().enumerate() {
+            if matches!(mapping.control, ControlRef::EventList { .. }) {
+                self.ranges.push(index);
+                continue;
+            }
             self.sources
                 .entry(mapping.source.clone())
                 .or_default()
@@ -137,12 +145,37 @@ impl Consumer for MappingResolver {
                     (source, None, Some(gesture))
                 }
             };
-            let Some(indices) = self.sources.get(&source) else {
+            // The mappings on this source, and each range the note falls in resolved to the row it
+            // fires now, in mapping-list order.
+            let mut matched: Vec<(usize, Option<ControlRef>)> = self
+                .sources
+                .get(&source)
+                .map(|indices| indices.iter().map(|&index| (index, None)).collect())
+                .unwrap_or_default();
+            if let Source::Midi(played) = &source {
+                matched.extend(self.ranges.iter().filter_map(|&index| {
+                    let row = project.mappings[index].list_row(project, played)?;
+                    Some((index, Some(row)))
+                }));
+                matched.sort_by_key(|(index, _)| *index);
+            }
+            if matched.is_empty() {
                 continue;
-            };
+            }
             let previous = self.history.previous(&event.endpoint, &source);
-            for &index in indices {
-                let mapping = &project.mappings[index];
+            for (index, row) in matched {
+                // A range acts as its row's own mapping would, Latch and all.
+                let resolved;
+                let mapping = match row {
+                    Some(control) => {
+                        resolved = RemoteMapping {
+                            control,
+                            ..project.mappings[index].clone()
+                        };
+                        &resolved
+                    }
+                    None => &project.mappings[index],
+                };
                 let Some(descriptor) = describe_value(project, &mapping.control) else {
                     continue;
                 };
@@ -153,7 +186,7 @@ impl Consumer for MappingResolver {
                 let mut gesture =
                     midi.map_or_else(|| key.unwrap(), |message| message.gesture(mapping.mode));
                 let row = self.rows.entry(mapping.id).or_insert_with(|| Row {
-                    definition: mapping.clone(),
+                    definition: project.mappings[index].clone(),
                     pickup: PickUp::default(),
                     scaling: ValueScaling::default(),
                     carry: 0.0,

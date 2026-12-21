@@ -235,6 +235,11 @@ pub(crate) enum SizeRole {
         width: f32,
         height: f32,
     },
+    /// Fill the width at a set height, with compact typography: a field typed in place in a
+    /// table row (the Triggers face's).
+    Row {
+        height: f32,
+    },
 }
 
 pub(crate) const NAME_MAX_WIDTH: f32 = 220.0;
@@ -260,6 +265,7 @@ impl SizeRole {
             Self::Content => Length::Shrink,
             Self::Options(width) => Length::Fixed(width),
             Self::Fixed { width, .. } => Length::Fixed(width),
+            Self::Row { .. } => Length::Fill,
         }
     }
 
@@ -268,22 +274,42 @@ impl SizeRole {
     pub(crate) fn options<'a>(labels: impl IntoIterator<Item = &'a str>) -> Self {
         let text = labels
             .into_iter()
-            .map(|label| path_field::measure(label, crate::style::detail::TEXT_SIZE.into()))
+            .map(|label| measure::width(label, Self::picker_face()))
             .fold(0.0_f32, f32::max);
         let width = (text + FACE_TEXT_INSET + arrow::TEXT_CLEARANCE).ceil();
         Self::Options(width.clamp(FLOAT_WIDTH, NAME_MAX_WIDTH))
     }
 
+    fn picker_face() -> measure::Face {
+        measure::Face::picker(crate::style::detail::TEXT_SIZE.into())
+    }
+
+    /// `label` as a chooser of this role's width shows it on its closed face: whole, or ending
+    /// in `…` where the room before the arrow runs out. The list keeps the whole name.
+    pub(crate) fn face_label(self, label: &str) -> String {
+        match self.width() {
+            Length::Fixed(width) => measure::fit_ellipsis(
+                label,
+                width - FACE_TEXT_INSET - arrow::TEXT_CLEARANCE,
+                Self::picker_face(),
+            ),
+            _ => label.to_owned(),
+        }
+    }
+
     pub(crate) fn height(self) -> Option<f32> {
         match self {
-            Self::Fixed { height, .. } => Some(height),
+            Self::Fixed { height, .. } | Self::Row { height } => Some(height),
             _ => None,
         }
     }
 
     /// Session strip controls use 10 px regular text with tight padding (the mixer live layout).
     pub(crate) fn is_compact(self) -> bool {
-        matches!(self, Self::Strip | Self::HitBool | Self::Fixed { .. })
+        matches!(
+            self,
+            Self::Strip | Self::HitBool | Self::Fixed { .. } | Self::Row { .. }
+        )
     }
 }
 

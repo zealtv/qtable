@@ -580,20 +580,29 @@ fn no_track_double_click_and_project_replacement_cannot_load_a_stale_drag() {
 
 #[test]
 fn list_groups_kinds_by_category_in_chain_order_one_divider_each() {
-    // Particles (a Generator), Targets and the Monitor (a Processor) are the three categories, in
-    // chain order: each arrival took one line in `NewDevice::ALL` and no edit in the view.
+    // Particles (a Generator), the Target and Triggers, and the Monitor (a Processor) make the
+    // three categories, in chain order: each arrival took one line in `NewDevice::ALL` and no
+    // edit in the view.
     let real = groups(NewDevice::ALL.iter().map(|&item| (category(item), item)));
     assert_eq!(
         real,
         [
             (DeviceCategory::Generator, vec![NewDevice::Particles]),
-            (DeviceCategory::Target, vec![NewDevice::Target]),
+            (
+                DeviceCategory::Target,
+                vec![NewDevice::Target, NewDevice::Triggers]
+            ),
             (DeviceCategory::Processor, vec![NewDevice::Monitor]),
         ]
     );
     assert_eq!(
         listed(),
-        [NewDevice::Particles, NewDevice::Target, NewDevice::Monitor]
+        [
+            NewDevice::Particles,
+            NewDevice::Target,
+            NewDevice::Triggers,
+            NewDevice::Monitor
+        ]
     );
     // Kinds in two categories, given out of order, give two groups in chain order, each keeping
     // its members' order.
@@ -636,6 +645,11 @@ fn arrow_keys_step_through_the_flat_list_and_stop_at_its_ends() {
     send(&mut app, key(Named::ArrowDown));
     assert_eq!(app.browser.selected, Some(Item::Device(NewDevice::Target)));
     send(&mut app, key(Named::ArrowDown));
+    assert_eq!(
+        app.browser.selected,
+        Some(Item::Device(NewDevice::Triggers))
+    );
+    send(&mut app, key(Named::ArrowDown));
     assert_eq!(app.browser.selected, Some(Item::Device(NewDevice::Monitor)));
     send(&mut app, key(Named::ArrowDown));
     assert_eq!(
@@ -644,7 +658,10 @@ fn arrow_keys_step_through_the_flat_list_and_stop_at_its_ends() {
         "stops at the bottom"
     );
     send(&mut app, key(Named::ArrowUp));
-    assert_eq!(app.browser.selected, Some(Item::Device(NewDevice::Target)));
+    assert_eq!(
+        app.browser.selected,
+        Some(Item::Device(NewDevice::Triggers))
+    );
 }
 
 /// Every text widget in `element`, laid out by the test renderer, as the widget reports it to

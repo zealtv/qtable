@@ -71,6 +71,7 @@ mod state_capture;
 mod status;
 mod strip_rows;
 mod style;
+mod target_reference;
 #[cfg(test)]
 mod test_level;
 mod throughput;

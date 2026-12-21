@@ -6,8 +6,8 @@ use std::borrow::Cow;
 mod probe;
 #[cfg(feature = "test-kinds")]
 pub use probe::{
-    LEVEL as PROBE_LEVEL, PING as PROBE_PING, ProbeDevice, UNIT_LEVEL as PROBE_UNIT_LEVEL,
-    mode_options, probe_id,
+    LEVEL as PROBE_LEVEL, PING as PROBE_PING, ProbeDevice, ProbeEvent,
+    UNIT_LEVEL as PROBE_UNIT_LEVEL, mode_options, probe_id,
 };
 
 #[cfg(feature = "test-kinds")]
@@ -28,6 +28,9 @@ pub use particles::{
 
 mod stream;
 pub use stream::{StreamClass, StreamDecl, StreamOutput};
+
+mod triggers;
+pub use triggers::{MAX_TRIGGER_ROWS, TriggerRow, TriggersDevice, fill_messages};
 
 /// The parameter key Device On answers under in the parameter seam: every device's first
 /// parameter, an address-less on/off toggle with one argument, `DEVICE_ON_FIELD` (as Live lists
@@ -77,6 +80,9 @@ pub enum DeviceKind {
     Monitor(MonitorDevice),
     /// A Generator that moves points and sends a stream of its own (`model/device/particles.rs`).
     Particles(Box<ParticlesDevice>),
+    /// The track's own list of whole OSC messages, each fired by a hit, a hand or a mapping
+    /// (`model/device/triggers.rs`).
+    Triggers(TriggersDevice),
     /// A test-only kind that proves the parameter seam (`model/device/probe.rs`).
     #[cfg(feature = "test-kinds")]
     Probe(ProbeDevice),
@@ -180,6 +186,7 @@ impl DeviceKind {
             Self::Target(target) => KindParameters::Target(target),
             Self::Monitor(monitor) => KindParameters::Own(monitor),
             Self::Particles(particles) => KindParameters::Own(particles.as_ref()),
+            Self::Triggers(triggers) => KindParameters::Own(triggers),
             #[cfg(feature = "test-kinds")]
             Self::Probe(probe) => KindParameters::Own(probe),
             #[cfg(feature = "test-kinds")]
@@ -192,6 +199,7 @@ impl DeviceKind {
             Self::Target(target) => KindParametersMut::Target(target),
             Self::Monitor(monitor) => KindParametersMut::Own(monitor),
             Self::Particles(particles) => KindParametersMut::Own(particles.as_mut()),
+            Self::Triggers(triggers) => KindParametersMut::Own(triggers),
             #[cfg(feature = "test-kinds")]
             Self::Probe(probe) => KindParametersMut::Own(probe),
             #[cfg(feature = "test-kinds")]
@@ -217,7 +225,7 @@ impl DeviceKind {
     /// alone, so routes, faces and lanes never wait on a generator having run.
     pub fn stream(&self) -> Option<StreamDecl> {
         match self {
-            Self::Target(_) | Self::Monitor(_) => None,
+            Self::Target(_) | Self::Monitor(_) | Self::Triggers(_) => None,
             Self::Particles(particles) => Some(particles.stream()),
             #[cfg(feature = "test-kinds")]
             Self::Probe(_) => None,
@@ -233,6 +241,8 @@ impl DeviceKind {
             Self::Target(_) => (DeviceCategory::Target, true, true),
             Self::Monitor(_) => (DeviceCategory::Processor, false, false),
             Self::Particles(_) => (DeviceCategory::Generator, true, false),
+            // Sends OSC that clips play, as a Target does; Device On is its one parameter.
+            Self::Triggers(_) => (DeviceCategory::Target, false, true),
             #[cfg(feature = "test-kinds")]
             Self::Probe(_) => (DeviceCategory::Processor, true, false),
             #[cfg(feature = "test-kinds")]
@@ -251,6 +261,7 @@ impl DeviceKind {
             Self::Target(_) => "Target",
             Self::Monitor(_) => "Monitor",
             Self::Particles(_) => "Particles",
+            Self::Triggers(_) => "Triggers",
             #[cfg(feature = "test-kinds")]
             Self::Probe(_) => "Probe",
             #[cfg(feature = "test-kinds")]
@@ -302,6 +313,7 @@ impl Device {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NewDevice {
     Target,
+    Triggers,
     Monitor,
     Particles,
 }
@@ -309,7 +321,8 @@ impl NewDevice {
     /// Every kind a Browser can add, in the order the Browser lists them within a category. A
     /// new kind adds one line here; its category and name come from the kind itself, so the
     /// Browser's divider for a new category appears with no other change.
-    pub const ALL: &'static [NewDevice] = &[Self::Target, Self::Particles, Self::Monitor];
+    pub const ALL: &'static [NewDevice] =
+        &[Self::Target, Self::Triggers, Self::Particles, Self::Monitor];
 
     pub fn category(self) -> DeviceCategory {
         self.kind().capabilities().category
@@ -324,6 +337,7 @@ impl NewDevice {
     pub fn kind(self) -> DeviceKind {
         match self {
             Self::Target => DeviceKind::Target(TargetDevice::new(DefinitionId(0))),
+            Self::Triggers => DeviceKind::Triggers(TriggersDevice::default()),
             Self::Monitor => DeviceKind::Monitor(MonitorDevice::default()),
             Self::Particles => DeviceKind::Particles(Box::default()),
         }
@@ -498,6 +512,9 @@ impl Track {
                     })?;
                 }
                 particles.validate_with(address)?;
+            }
+            if let DeviceKind::Triggers(triggers) = &device.kind {
+                triggers.validate_with(address, &device.name)?;
             }
         }
         Ok(())

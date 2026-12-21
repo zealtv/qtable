@@ -76,8 +76,13 @@ pub(crate) fn update(app: &mut App, step: Step) -> Task<Message> {
         reset_after_history(app);
         // The scheduler applies the restored values after this snapshot: poll promptly.
         app.fast_poll_until = Some(Instant::now() + Duration::from_millis(500));
-        app.status
-            .show(format!("{}: {label}", step.name()), Severity::Notice);
+        let stranded = crate::edit_actions::stranded_text(report.stranded_messages, true)
+            .map(|text| format!("; {text}"))
+            .unwrap_or_default();
+        app.status.show(
+            format!("{}: {label}{stranded}", step.name()),
+            Severity::Notice,
+        );
     }
     release
 }

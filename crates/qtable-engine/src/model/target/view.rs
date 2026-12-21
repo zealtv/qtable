@@ -170,7 +170,7 @@ impl DeviceKind {
     pub fn target(&self) -> Option<&TargetDevice> {
         match self {
             Self::Target(target) => Some(target),
-            Self::Monitor(_) | Self::Particles(_) => None,
+            Self::Monitor(_) | Self::Particles(_) | Self::Triggers(_) => None,
             #[cfg(feature = "test-kinds")]
             Self::Probe(_) | Self::Pulse(_) => None,
         }
@@ -179,7 +179,7 @@ impl DeviceKind {
     pub fn target_mut(&mut self) -> Option<&mut TargetDevice> {
         match self {
             Self::Target(target) => Some(target),
-            Self::Monitor(_) | Self::Particles(_) => None,
+            Self::Monitor(_) | Self::Particles(_) | Self::Triggers(_) => None,
             #[cfg(feature = "test-kinds")]
             Self::Probe(_) | Self::Pulse(_) => None,
         }

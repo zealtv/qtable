@@ -12,6 +12,7 @@ use crate::model::Project;
 mod v24;
 mod v25;
 mod v26;
+mod v27;
 
 /// Format 17 moved Target definitions into the project's registry (`Project.definitions`), and
 /// format 18 added to those definitions descriptions, an event's trigger encoding (Bare, Nil or
@@ -27,15 +28,17 @@ mod v26;
 /// 4.2.0. Format 26 added the track and lane-name widths saved with the set, and shipped in release
 /// 4.3.0. Format 27 adds no stored field: it lets an event's unranged Float or Int argument use the
 /// Toggle or Enum control, which every earlier format refuses (decided 2026-12-19, so that a build
-/// that reads format 26 says the set is newer rather than calling it invalid). A release carries a
-/// public format forward (decided 2026-12-15), so this build reads formats 24, 25 and 26 through
-/// the frozen readers in `file/v24.rs`, `file/v25.rs` and `file/v26.rs`, each with the controls its
-/// format allowed, and its own format. It refuses every other by its header: formats 17 to 23 never
+/// that reads format 26 says the set is newer rather than calling it invalid), and shipped in
+/// release 4.4.0. Format 28 is the format that Triggers and target references store into
+/// (decided 2026-12-20: both ship on one format): it adds the Triggers device kind. A release
+/// carries a public format forward (decided 2026-12-15), so this build reads formats 24 to 27
+/// through the frozen readers in `file/v24.rs`, `file/v25.rs`, `file/v26.rs` and `file/v27.rs`,
+/// each with the controls its format allowed, and its own format. It refuses every other by its header: formats 17 to 23 never
 /// shipped, and the frozen readers for formats 1 to 15 went with format 16 (no migration, decided
 /// 2026-12-06: there were no production sets to carry). A reader for format 19, which format 20
 /// only adds one optional field to, was cut on 2026-12-08: no release wrote it, and only sets saved
 /// by that week's development builds hold it.
-pub const FORMAT_VERSION: u32 = 27;
+pub const FORMAT_VERSION: u32 = 28;
 
 #[derive(Debug)]
 pub enum FileError {
@@ -71,7 +74,7 @@ struct ProjectFile {
 /// Bump checklist, in order:
 /// 1. Before reshaping or adding to a stored type, copy its present shape (and the types above it
 ///    that aren't copied yet) into the frozen reader `file/vN.rs` that still reads the format
-///    (today `file/v24.rs`, `file/v25.rs` and `file/v26.rs`, which state the rule), and extend
+///    (today `file/v24.rs` to `file/v27.rs`, which state the rule), and extend
 ///    that reader's upgrade step to the new model. Only a format that shipped needs a reader; a development-only format may be refused
 ///    instead, as formats 17 and 18 are.
 /// 2. Bump `FORMAT_VERSION` for any new stored field or enum variant, defaulted or not, and for a
@@ -98,6 +101,7 @@ fn read(version: u32, source: &str, options: &ron::Options) -> Result<Project, F
             v26::refuse_unranged_choices(&project)?;
             Ok(project)
         }
+        27 => v27::read(source, options),
         _ => Err(FileError::UnsupportedVersion(version)),
     }
 }
@@ -485,7 +489,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(seen, 10);
+        assert_eq!(seen, 11);
     }
 
     #[test]
@@ -546,7 +550,7 @@ mod tests {
         );
         assert_eq!(
             error.to_string(),
-            "unsupported project format version 16; this build supports version 27"
+            "unsupported project format version 16; this build supports version 28"
         );
         // Formats 17 and 18 never shipped and have no reader either: each only adds to the shapes
         // before it, but a reader would have to say so in the version error, and no set in use

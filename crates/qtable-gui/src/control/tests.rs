@@ -204,7 +204,7 @@ fn bang_reads_shared_foregrounds_and_stays_dim_on_an_inactive_target() {
         text_disabled: Color::from_rgb(0.3, 0.4, 0.5),
         ..LIVE_DARK
     };
-    let bang = Bang { active: true };
+    let bang = Bang::icon(true);
     for lit in [Lit::Off, Lit::On, Lit::Partial] {
         for interaction in [
             Interaction::Idle,
@@ -232,7 +232,7 @@ fn bang_reads_shared_foregrounds_and_stays_dim_on_an_inactive_target() {
                 .look(&theme, enabled, interaction)
                 .fill
             );
-            let inactive = Bang { active: false }.look(&theme, enabled, interaction);
+            let inactive = Bang::icon(false).look(&theme, enabled, interaction);
             let disabled = bang.look(&theme, state(lit, false), interaction);
             assert_eq!(inactive.ink, theme.text_disabled);
             // Disabled dims the ink; a lit fill goes grey and keeps its ink to show on it.
@@ -248,7 +248,7 @@ fn bang_reads_shared_foregrounds_and_stays_dim_on_an_inactive_target() {
     }
     // Inactive Targets retain press-time commands; the engine gates their sends.
     assert!(press(
-        &hosted(Bang { active: false }, Some(1), true),
+        &hosted(Bang::icon(false), Some(1), true),
         Point::new(15.0, 15.0)
     ));
 }
@@ -1454,7 +1454,7 @@ fn every_kind() -> Vec<(&'static str, Box<dyn ControlKind>)> {
                 value: "50".into(),
             }),
         ),
-        ("Bang", Box::new(Bang { active: true })),
+        ("Bang", Box::new(Bang::icon(true))),
         ("Solo", Box::new(Solo)),
         ("Stop", Box::new(Stop)),
         ("Launch", Box::new(Launch { follow: false })),

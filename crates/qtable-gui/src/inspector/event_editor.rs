@@ -80,9 +80,18 @@ pub(crate) enum Action {
     /// Double-click on the ruler: show exactly the time selection, or fit the whole clip when
     /// there is none or the window already shows it.
     ZoomTo(ClipKey),
+    /// A press on a Triggers group's triangle: open it into its rows' lanes, or close it. GUI
+    /// session state only, like `Zoom`.
+    OpenGroup(ClipKey, qtable_engine::model::DeviceId),
+    /// A double-click in a Triggers group's space: a hit of the row the device has selected.
+    AddInGroup(ClipKey, BeatTime, qtable_engine::model::DeviceId),
 
     Header(ClipKey, usize),
     LaneMenu(lanes::Target),
+    /// A right-click on a Triggers group's header: the menu its first row's lane would open
+    /// (Go to Device), with no lane selected, as a press there selects none: the group stands for
+    /// no one row.
+    GroupMenu(lanes::Target),
     LaneCommand(lanes::Target, crate::clip_shortcuts::Shortcut),
     MoveLanes(lanes::Target, std::ops::Range<usize>, usize),
     Select(ClipKey, Option<usize>),
@@ -144,6 +153,8 @@ pub(crate) struct State {
     pub(crate) views: super::lane_view::Views,
     /// Each clip's zoom window, kept across clip changes and, like `views`, not saved.
     pub(crate) zooms: super::lane_view::Zooms,
+    /// Each clip's opened Triggers groups, kept like `zooms` and, like them, not saved.
+    pub(crate) opened: super::lane_view::Opened,
     /// The lane-name column's width while its edge is dragged; the set stores it on release.
     pub(crate) label_drag: Option<f32>,
     pub(super) owner: Option<(TrackId, usize, ClipId)>,
@@ -367,6 +378,10 @@ pub(crate) fn reconcile(app: &mut App) {
         .editor
         .zooms
         .retain_existing(app.engine.project());
+    app.clip_view
+        .editor
+        .opened
+        .retain_existing(app.engine.project());
 }
 fn active(app: &App, key: ClipKey) -> bool {
     key.epoch == app.clip_view.editor.epoch
@@ -408,6 +423,12 @@ pub(crate) fn handle(app: &mut App, action: Action) {
         Action::Draw(draw) => drawing::commit(app, draw),
         Action::Zoom(key, window) if active(app, key) => zoom(app, key, window),
         Action::ZoomTo(key) if active(app, key) => zoom_to(app, key),
+        Action::OpenGroup(key, device) if active(app, key) => {
+            app.clip_view
+                .editor
+                .opened
+                .toggle(key.track, key.id, device);
+        }
         Action::PickPoint(target, index) if valid_point_target(app, &target) => {
             if let Some(clip) = clip_owned(app, target.key)
                 && let Some((item, _)) =
@@ -438,6 +459,7 @@ pub(crate) fn handle(app: &mut App, action: Action) {
         }
         Action::Header(key, row) => lanes::select(app, key, row, true),
         Action::LaneMenu(target) => lanes::open_menu(app, target),
+        Action::GroupMenu(target) => lanes::open_menu_unselected(app, target),
         Action::LaneCommand(target, command) => {
             app.close_overlay();
             if lanes::valid(app, target) {
@@ -485,6 +507,13 @@ pub(crate) fn handle(app: &mut App, action: Action) {
                     }
                 } else {
                     app.clip_view.editor.select_hit(&clip, key, index);
+                    // A Triggers row's hit selects its row on the device (decided 2026-12-16).
+                    if let Some(row) = index
+                        .and_then(|i| clip.events.get(i))
+                        .and_then(|event| triggers_row(app, key.track, &event.definition))
+                    {
+                        crate::device_chain::triggers_face::show_row(app, row.device, row.key);
+                    }
                 }
             }
             focus(app);
@@ -503,6 +532,16 @@ pub(crate) fn handle(app: &mut App, action: Action) {
         }
 
         Action::Add(key, position, lane) if active(app, key) => add(app, key, position, lane),
+        Action::AddInGroup(key, position, device) if active(app, key) => {
+            match drawing_row(app, key, device) {
+                Some(row) => add(app, key, position, HitRef::Event(row)),
+                None => app.status.show(
+                    "Select a row on the Triggers device, or one of its hits here, to draw it in \
+                     this lane",
+                    crate::status::Severity::Notice,
+                ),
+            }
+        }
         Action::SetPoints(lane, new, select) if valid_point_target(app, &lane) => {
             points::set_points(app, lane, new, select, None);
         }
@@ -565,6 +604,34 @@ pub(crate) fn capture_grid(app: &mut App, ticks: &str) {
         .and_then(|ticks| Grid::ALL.into_iter().find(|g| g.ticks() == ticks));
     if let Some(grid) = grid {
         handle(app, Action::Grid(grid));
+    }
+}
+
+/// Capture hook: open every Triggers group of the shown clip (`QTABLE_CAPTURE_OPEN_GROUPS=1`),
+/// through the ordinary action its triangle publishes.
+#[cfg(any(test, feature = "dev-hooks"))]
+pub(crate) fn capture_open_groups(app: &mut App) {
+    reconcile(app);
+    let Some((track, slot, id)) = app.clip_view.editor.owner else {
+        return;
+    };
+    let key = ClipKey {
+        track,
+        slot,
+        id,
+        epoch: app.clip_view.editor.epoch,
+    };
+    let lists: Vec<_> = app.project().track(track).map_or_else(Vec::new, |t| {
+        t.devices
+            .iter()
+            .filter(|d| d.triggers().is_some())
+            .map(|d| d.id)
+            .collect()
+    });
+    for device in lists {
+        if !app.clip_view.editor.opened.is_open(track, id, device) {
+            handle(app, Action::OpenGroup(key, device));
+        }
     }
 }
 
@@ -716,6 +783,34 @@ pub(crate) fn test_event(
 
 /// A new hit copies the arguments of the lane's nearest earlier hit, as Live reuses the last
 /// velocity, or else takes its event's field defaults.
+/// The row `hit` plays, when it names a row of a Triggers device on `track`.
+fn triggers_row(app: &App, track: TrackId, hit: &HitRef) -> Option<EventRef> {
+    let reference = hit.event()?;
+    app.project()
+        .track(track)?
+        .device(reference.device)?
+        .triggers()?
+        .row(&reference.key)
+        .map(|_| reference.clone())
+}
+
+/// The row a double-click in `device`'s group draws (decided 2026-12-16: the row selected on the
+/// device): the device's selected row, which it keeps while expanded; else, as a collapsed
+/// device keeps none, the row of the clip's selected hit when it is one of the device's.
+fn drawing_row(
+    app: &App,
+    key: ClipKey,
+    device: qtable_engine::model::DeviceId,
+) -> Option<EventRef> {
+    if let Some(row) = crate::device_chain::triggers_face::selected(app, device) {
+        return Some(EventRef { device, key: row });
+    }
+    let clip = clip(app.project(), key.track, key.slot)?;
+    let index = app.clip_view.editor.selected_for(key)?;
+    triggers_row(app, key.track, &clip.events.get(index)?.definition)
+        .filter(|row| row.device == device)
+}
+
 fn add(app: &mut App, key: ClipKey, position: BeatTime, lane: HitRef) {
     let Some(clip) = clip(app.project(), key.track, key.slot) else {
         return;
@@ -864,3 +959,5 @@ pub(crate) fn sign_lane(
 mod event_seam_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod triggers_lanes_tests;

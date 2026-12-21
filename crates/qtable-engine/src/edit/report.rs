@@ -53,6 +53,16 @@ pub struct EditReport {
     pub captured_slot: Option<usize>,
     /// Envelopes a capture replaced in an existing clip; 0 when every argument got a new lane.
     pub replaced_envelopes: usize,
+    /// Message lanes this edit left reading a Target value their track no longer has (a removed
+    /// parameter or argument, a deleted Target, a clip moved or pasted to a track without the
+    /// key): kept as typed, their hits send nothing until undo or a matching parameter heals
+    /// them. A lane that already read nothing isn't counted again. Undo and redo count the lanes
+    /// their step leaves so, as an edit does.
+    pub stranded_messages: usize,
+    /// Message lanes this edit retyped that read a Target value their track doesn't have, as
+    /// they did before it: the retyping is accepted around the reference it already held
+    /// (decided 2026-12-21), and a client says the lane still sends nothing for it.
+    pub still_dangling: usize,
 }
 
 impl EditReport {
@@ -97,6 +107,8 @@ impl EditReport {
         self.kept.extend(other.kept);
         self.made_relative += other.made_relative;
         self.replaced_envelopes += other.replaced_envelopes;
+        self.stranded_messages += other.stranded_messages;
+        self.still_dangling += other.still_dangling;
         self.history_step = self.history_step.or(other.history_step);
         self.captured_slot = self.captured_slot.or(other.captured_slot);
     }

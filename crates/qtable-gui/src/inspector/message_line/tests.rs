@@ -98,7 +98,7 @@ fn envelope(target: ArgumentRef, values: &[f64]) -> Lane {
 }
 
 /// The set described above, its track routed to `outputs`, output A on `port`.
-fn project_on(outputs: &[TrackId], port: u16) -> Project {
+pub(crate) fn project_on(outputs: &[TrackId], port: u16) -> Project {
     project_with(outputs, port, Vec::new())
 }
 

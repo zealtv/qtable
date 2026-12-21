@@ -37,7 +37,7 @@ fn shuffled(expression: &Expression, hits: u64) -> Vec<OscArgument> {
                 count: k as u64,
                 ..draw
             };
-            expression.evaluate(&draw)
+            expression.evaluate(&draw).unwrap()
         })
         .collect()
 }
@@ -301,7 +301,7 @@ fn a_shuffle_reads_its_count_and_not_the_beat_or_tie() {
         count: 17,
         ..draws(1).next().unwrap()
     };
-    let at = |draw: Draw| expression.evaluate(&draw);
+    let at = |draw: Draw| expression.evaluate(&draw).unwrap();
     assert_eq!(at(base), at(base), "pure");
     assert_eq!(
         at(Draw {
@@ -319,7 +319,7 @@ fn a_shuffle_reads_its_count_and_not_the_beat_or_tie() {
         assert_ne!(at(moved), at(base), "{moved:?}");
     }
     assert_ne!(
-        argument("shuffle(1..1000)").evaluate(&base),
+        argument("shuffle(1..1000)").evaluate(&base).unwrap(),
         at(base),
         "another set is another bag"
     );
@@ -330,7 +330,10 @@ fn a_shuffle_reads_its_count_and_not_the_beat_or_tie() {
     };
     assert_eq!(at(other_session), at(base));
     let fresh = argument("trueshuffle(0..999)");
-    assert_ne!(fresh.evaluate(&other_session), fresh.evaluate(&base));
+    assert_ne!(
+        fresh.evaluate(&other_session).unwrap(),
+        fresh.evaluate(&base).unwrap()
+    );
 }
 
 #[test]
@@ -408,7 +411,7 @@ fn picks_stay_in_their_set_and_reach_every_value() {
     let set = argument("pick(0..7)");
     let mut seen = [false; 8];
     for draw in draws(400) {
-        let OscArgument::Int(value) = set.evaluate(&draw) else {
+        let OscArgument::Int(value) = set.evaluate(&draw).unwrap() else {
             panic!("an Int set sends Ints");
         };
         seen[usize::try_from(value).unwrap()] = true;
@@ -418,7 +421,7 @@ fn picks_stay_in_their_set_and_reach_every_value() {
     let names = argument("pick(intro, \"two words\", chorus)");
     let mut sent = BTreeSet::new();
     for draw in draws(200) {
-        let OscArgument::String(name) = names.evaluate(&draw) else {
+        let OscArgument::String(name) = names.evaluate(&draw).unwrap() else {
             panic!("a name set sends Strings");
         };
         sent.insert(name);
@@ -434,7 +437,7 @@ fn picks_stay_in_their_set_and_reach_every_value() {
     let floats = argument("pick(0.25, 1, 2..3)");
     let mut sent = Vec::new();
     for draw in draws(200) {
-        let OscArgument::Float(value) = floats.evaluate(&draw) else {
+        let OscArgument::Float(value) = floats.evaluate(&draw).unwrap() else {
             panic!("a Float set sends Floats");
         };
         sent.push(value.to_bits());
@@ -453,7 +456,7 @@ fn rand_stays_in_its_bounds() {
     let whole = argument("rand(-2, 2)");
     let mut seen = BTreeSet::new();
     for draw in draws(300) {
-        let OscArgument::Int(value) = whole.evaluate(&draw) else {
+        let OscArgument::Int(value) = whole.evaluate(&draw).unwrap() else {
             panic!("whole bounds send an Int");
         };
         assert!((-2..=2).contains(&value), "{value}");
@@ -463,7 +466,7 @@ fn rand_stays_in_its_bounds() {
 
     let float = argument("rand(0.2, 0.8)");
     for draw in draws(300) {
-        let OscArgument::Float(value) = float.evaluate(&draw) else {
+        let OscArgument::Float(value) = float.evaluate(&draw).unwrap() else {
             panic!("a Float bound sends a Float");
         };
         assert!((0.2..0.8).contains(&value), "{value}");
@@ -484,7 +487,7 @@ fn a_range_typed_high_to_low_holds_the_same_values() {
     assert_eq!(address("pick(3..0, all)").count(), Some(5));
     let mut seen = BTreeSet::new();
     for draw in draws(2000) {
-        let OscArgument::Int(value) = down.evaluate(&draw) else {
+        let OscArgument::Int(value) = down.evaluate(&draw).unwrap() else {
             panic!("a whole set sends Ints");
         };
         assert!((0..=48).contains(&value), "{value}");
@@ -496,7 +499,7 @@ fn a_range_typed_high_to_low_holds_the_same_values() {
     let signed = argument("pick(0..-1)");
     let mut sent = BTreeSet::new();
     for draw in draws(100) {
-        let OscArgument::Int(value) = signed.evaluate(&draw) else {
+        let OscArgument::Int(value) = signed.evaluate(&draw).unwrap() else {
             panic!("a whole set sends Ints");
         };
         sent.insert(value);
@@ -535,7 +538,8 @@ fn a_backwards_range_draws_apart_from_its_forwards_spelling() {
     }
     let (forwards, backwards) = (argument("pick(0..48)"), argument("pick(48..0)"));
     assert!(
-        draws(40).any(|draw| forwards.evaluate(&draw) != backwards.evaluate(&draw)),
+        draws(40)
+            .any(|draw| forwards.evaluate(&draw).unwrap() != backwards.evaluate(&draw).unwrap()),
         "the two spellings never differ in 40 draws"
     );
 }
@@ -545,7 +549,7 @@ fn rand_takes_its_bounds_in_either_order() {
     let whole = argument("rand(5, 1)");
     let mut seen = BTreeSet::new();
     for draw in draws(300) {
-        let OscArgument::Int(value) = whole.evaluate(&draw) else {
+        let OscArgument::Int(value) = whole.evaluate(&draw).unwrap() else {
             panic!("whole bounds send an Int");
         };
         assert!((1..=5).contains(&value), "{value}");
@@ -560,7 +564,7 @@ fn rand_takes_its_bounds_in_either_order() {
 
     let float = argument("rand(0.8, 0.2)");
     for draw in draws(300) {
-        let OscArgument::Float(value) = float.evaluate(&draw) else {
+        let OscArgument::Float(value) = float.evaluate(&draw).unwrap() else {
             panic!("a Float bound sends a Float");
         };
         assert!((0.2..0.8).contains(&value), "{value}");
@@ -609,7 +613,7 @@ fn a_huge_range_draws_without_a_list() {
     let set = argument("pick(-2147483648..2147483647)");
     assert_eq!(set.count(), Some(1 << 32));
     for draw in draws(50) {
-        assert!(matches!(set.evaluate(&draw), OscArgument::Int(_)));
+        assert!(matches!(set.evaluate(&draw).unwrap(), OscArgument::Int(_)));
     }
 }
 
@@ -666,10 +670,12 @@ fn a_summary_says_what_each_function_draws_from() {
 fn stepped(expression: &Expression, n: u64) -> Vec<OscArgument> {
     (0..n)
         .map(|count| {
-            expression.evaluate(&Draw {
-                count,
-                ..Draw::default()
-            })
+            expression
+                .evaluate(&Draw {
+                    count,
+                    ..Draw::default()
+                })
+                .unwrap()
         })
         .collect()
 }
@@ -735,7 +741,7 @@ fn a_step_reads_only_its_lane_s_count() {
             ..draw
         };
         assert_eq!(
-            expression.evaluate(&moved),
+            expression.evaluate(&moved).unwrap(),
             OscArgument::Int((count % 10) as i32)
         );
     }
@@ -781,5 +787,142 @@ fn a_step_parses_as_pick_does_but_may_repeat_and_has_no_limit() {
     assert_eq!(
         argument("step(0..48)").summary(),
         Summary::Step { count: 49 }
+    );
+}
+
+#[test]
+fn a_reference_parses_by_key_and_reads_back_as_typed() {
+    for (text, parameter, field) in [
+        ("target.opacity", "opacity", None),
+        ("target.pos.y", "pos", Some("y")),
+        ("target.pos.f2", "pos", Some("f2")),
+        (" target.gain-2 ", "gain-2", None),
+        ("target.cut_off.q-2", "cut_off", Some("q-2")),
+    ] {
+        let expression = argument(text);
+        assert_eq!(expression.text(), text, "kept as typed");
+        assert_eq!(
+            expression.reference(),
+            Some(&Reference {
+                parameter: EntryKey(parameter.into()),
+                field: field.map(|f| FieldKey(f.into())),
+            }),
+            "{text}"
+        );
+        assert_eq!(expression.gives(), Gives::Target, "{text}");
+        assert_eq!(expression.field_type(), None, "its track decides: {text}");
+        assert_eq!(expression.summary(), Summary::Reference, "{text}");
+        assert!(!expression.counts_hits() && !expression.is_fresh());
+        assert_eq!(
+            expression.evaluate(&Draw::default()),
+            None,
+            "reads, draws nothing"
+        );
+        assert_eq!(
+            expression.reference().unwrap().text(),
+            text.trim(),
+            "spelled back"
+        );
+    }
+    assert_eq!(argument("pick(0..3)").reference(), None);
+}
+
+#[test]
+fn a_reference_is_refused_where_it_cant_stand_alone_or_is_malformed() {
+    use Place::*;
+    for (text, place, error) in [
+        (
+            "target.opacity",
+            Address,
+            "a Target value can't sit in an address",
+        ),
+        (
+            "pick(0, target.opacity)",
+            Argument,
+            "a Target value can't sit in a set yet",
+        ),
+        (
+            "pick(target.opacity, 1)",
+            Argument,
+            "a Target value can't sit in a set yet",
+        ),
+        (
+            "shuffle(a, target.pos.y)",
+            Argument,
+            "a Target value can't sit in a set yet",
+        ),
+        (
+            "pick(target.box, b)",
+            Address,
+            "a Target value can't sit in a set yet",
+        ),
+        (
+            "target.opacity; a",
+            Argument,
+            "a reference draws nothing, so it takes no name",
+        ),
+        (
+            "target.opacity(1)",
+            Argument,
+            "a reference takes no brackets: {target.opacity}",
+        ),
+        (
+            "target.opacity, 1",
+            Argument,
+            "a Target value can't sit in a set yet",
+        ),
+        (
+            "target.opacity 2",
+            Argument,
+            "nothing may follow target.opacity inside its braces",
+        ),
+        (
+            "target.",
+            Argument,
+            "a reference names a parameter by its key: {target.opacity}, or one of its arguments: {target.pos.y}",
+        ),
+        (
+            "target.a.b.c",
+            Argument,
+            "a reference names a parameter by its key: {target.opacity}, or one of its arguments: {target.pos.y}",
+        ),
+        (
+            "target..y",
+            Argument,
+            "a reference names a parameter by its key: {target.opacity}, or one of its arguments: {target.pos.y}",
+        ),
+        ("target.Opacity", Argument, "a key is lowercase: opacity"),
+        (
+            "target.device_on",
+            Argument,
+            "'device_on' isn't a key a parameter can have",
+        ),
+        (
+            "target.target_path",
+            Argument,
+            "'target_path' isn't a key a parameter can have",
+        ),
+        (
+            "target.op*city",
+            Argument,
+            "a key can't hold '*': target.op*city",
+        ),
+        (
+            "target",
+            Argument,
+            "target needs a parameter's key: {target.opacity}",
+        ),
+        (
+            "target(1)",
+            Argument,
+            "no function 'target': pick, shuffle, step, rand, truepick, trueshuffle, truerand",
+        ),
+    ] {
+        assert_eq!(refused(text, place), error, "{text}");
+    }
+    // Quoted, the spelling is a name like any other.
+    assert_eq!(
+        argument("pick(\"target.opacity\", b)").gives(),
+        Gives::String
     );
 }

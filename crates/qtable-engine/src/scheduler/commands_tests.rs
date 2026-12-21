@@ -193,6 +193,7 @@ fn a_command_waits_for_a_send_behind_track_silent() {
                 output: TrackId(2),
                 packet: None,
                 follows: None,
+                refers: None,
                 switch: None,
             },
             voice: 2,
@@ -204,6 +205,7 @@ fn a_command_waits_for_a_send_behind_track_silent() {
                 output: TrackId(2),
                 packet: None,
                 follows: None,
+                refers: None,
                 switch: None,
             },
             voice: 2,
@@ -407,6 +409,23 @@ fn cancel_scene_launch_withdraws_the_scenes_tempo_and_signature() {
         .expect("the change waits for B's bar");
     assert!(change.beat > rig.clock.beat_at(now).unwrap());
     rig.apply(SchedulerCommand::CancelSceneLaunch, now);
+    assert_eq!(rig.clock.pending_change(), None);
+    assert_eq!(rig.clock.tempo().bpm(), 120.0);
+}
+
+#[test]
+fn stop_all_withdraws_the_scenes_waiting_tempo_and_signature() {
+    let mut rig = Rig::new();
+    let scene = &mut Arc::make_mut(&mut rig.planner.project).scenes[1];
+    scene.tempo = Some(crate::model::Tempo::new(90.0).unwrap());
+    scene.time_signature = Some(crate::model::TimeSignature::new(7, 8).unwrap());
+    let now = Instant::now();
+    rig.apply(SchedulerCommand::LaunchScene(SceneId(2)), now);
+    assert!(
+        rig.clock.pending_change().is_some(),
+        "the change waits for B's bar"
+    );
+    rig.apply(SchedulerCommand::StopAll, now);
     assert_eq!(rig.clock.pending_change(), None);
     assert_eq!(rig.clock.tempo().bpm(), 120.0);
 }

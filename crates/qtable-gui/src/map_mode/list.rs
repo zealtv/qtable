@@ -266,7 +266,10 @@ fn entry<'a>(
     };
     let cells = [
         readout(labels::channel(&mapping.source), Id::MappingSource),
-        readout(labels::control_cell(&mapping.source), Id::MappingSource),
+        readout(
+            labels::mapping_cell(app.project(), mapping),
+            Id::MappingSource,
+        ),
         readout(
             clipped(&labels::path(descriptor), layout.text),
             Id::MappingPath,

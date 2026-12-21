@@ -1,7 +1,8 @@
 //! Independently ordered OSC sends for every enabled output in a route, while
 //! the track is sending (`model::mixer`).
+use super::references::{self, Refers};
 use super::*;
-use crate::model::{HitRef, SendAt};
+use crate::model::{HitRef, HitValues, SendAt};
 use crate::sender::hit_packet;
 
 impl Planner {
@@ -67,15 +68,13 @@ impl Planner {
                 // Device On then. A message lane belongs to no device, so it needs neither.
                 // A lane's expressions draw from where this send falls, worked out only
                 // when the message holds one; the key holds no output, so every output gets
-                // the same values. A lane that shuffles or steps also counts its own hits
-                // before this beat, from the timeline, so a rebuilt look-ahead counts the same.
+                // the same values. A lane or Triggers row that shuffles or steps also counts its
+                // own hits before this beat, from the timeline, so a rebuilt look-ahead counts the
+                // same; the voice gathered its hits at launch (`rebase::lane_orders`).
                 let draw = || {
-                    let lane_before = match &event.definition {
-                        HitRef::Message(key) => voice
-                            .lane_order(key)
-                            .map_or(0, |hits| timeline.dispatched_events(clip, hits, beat)),
-                        HitRef::Event(_) => 0,
-                    };
+                    let lane_before = voice
+                        .lane_order(&event.definition)
+                        .map_or(0, |hits| timeline.dispatched_events(clip, hits, beat));
                     SendAt {
                         seed: self.project.random_seed,
                         session: self.session,
@@ -87,21 +86,42 @@ impl Planner {
                     }
                     .draw_for(clip, &event.definition)
                 };
-                let (packet, follows, switch) = match track.hit_message(
+                // A lane's references read the values the Target stores; playback reads them
+                // again at the hit's own beat.
+                let read =
+                    |reference: &_| track.reference_value(&self.project.definitions, reference);
+                let (packet, follows, switch, refers) = match track.hit_message(
                     &self.project.definitions,
                     clip,
                     &event.definition,
                     &event.variables,
                     draw,
                 ) {
-                    Some(message) => (
-                        self.project
-                            .resolve_event_address(track.id, output.id, &message.piece)
-                            .map(|address| hit_packet(&message, &event.arguments, &address, draw)),
-                        message.follows,
-                        message.switch.map(|device| (track.id, device)),
-                    ),
-                    None => (None, None, None),
+                    Some(message) => {
+                        // A lane that reads Target values notes what to read again when sent.
+                        let refers = match (&event.definition, message.values) {
+                            (HitRef::Message(lane), HitValues::OnLane(arguments)) => {
+                                references::refers(&self.project, track, clip, lane, arguments)
+                            }
+                            _ => None,
+                        };
+                        let packet = match &refers {
+                            Some(Refers::Dangling(_)) => None,
+                            _ => self
+                                .project
+                                .resolve_event_address(track.id, output.id, &message.piece)
+                                .and_then(|address| {
+                                    hit_packet(&message, &event.arguments, &address, draw, &read)
+                                }),
+                        };
+                        (
+                            packet,
+                            message.follows,
+                            message.switch.map(|device| (track.id, device)),
+                            refers,
+                        )
+                    }
+                    None => (None, None, None, None),
                 };
                 DueEvent {
                     at,
@@ -112,6 +132,7 @@ impl Planner {
                         packet,
                         follows,
                         switch,
+                        refers,
                     },
                 }
             });

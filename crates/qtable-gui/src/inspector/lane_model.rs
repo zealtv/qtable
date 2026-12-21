@@ -11,8 +11,8 @@ use crate::parameter_gesture::{AutomationState, Effective, effective_in};
 use iced::Point;
 use iced::widget::canvas::Path;
 use qtable_engine::model::{
-    ArgumentRef, Axis, BeatTime, Breakpoint, Clip, FieldRef, HitRef, OscAddress, Project, TrackId,
-    format_float,
+    ArgumentRef, Axis, BeatTime, Breakpoint, Clip, DeviceId, FieldRef, HitRef, HitValues,
+    MessagePath, OscAddress, Project, TrackId, format_float,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -24,6 +24,8 @@ pub(crate) enum RowKind {
         reference: HitRef,
     },
     Envelope(std::rc::Rc<EnvelopeRow>),
+    /// A Triggers device's rows as one lane (`group`).
+    Group(std::rc::Rc<GroupRow>),
 }
 
 impl RowKind {
@@ -34,6 +36,34 @@ impl RowKind {
                 super::event_editor::lanes::Identity::of_hit(reference)
             }
             Self::Envelope(e) => super::event_editor::lanes::Identity::Envelope(e.target.clone()),
+            // A header action on the group addresses its first row, a generated event lane.
+            Self::Group(g) => super::event_editor::lanes::Identity::Event(
+                g.entries
+                    .first()
+                    .expect("a group holds at least one row")
+                    .reference
+                    .clone(),
+            ),
+        }
+    }
+
+    /// Every lane this row shows: its one lane, or each row of a group.
+    pub(crate) fn identities(&self) -> Vec<super::event_editor::lanes::Identity> {
+        match self {
+            Self::Group(g) => g
+                .entries
+                .iter()
+                .map(|e| super::event_editor::lanes::Identity::Event(e.reference.clone()))
+                .collect(),
+            _ => vec![self.identity()],
+        }
+    }
+
+    /// The group this row is, if it is one.
+    pub(crate) fn group(&self) -> Option<&GroupRow> {
+        match self {
+            Self::Group(g) => Some(g),
+            _ => None,
         }
     }
 }
@@ -59,7 +89,8 @@ pub(crate) struct EnvelopeRow {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LaneRow {
-    /// Index in the complete mixed lane list, retained by filtered views.
+    /// Index in the complete mixed lane list (`lanes::displayed`), retained by filtered views; a
+    /// group's is its first row's.
     pub source: usize,
     pub kind: RowKind,
     /// The device in parent ink; empty when it no longer resolves. A message row's arguments,
@@ -67,6 +98,14 @@ pub(crate) struct LaneRow {
     pub device: String,
     /// The event or argument name; a message row's address (`abs /path` when absolute).
     pub name: String,
+    /// Each hit holds its own values, as a Target's event's do. False where the lane's owner
+    /// holds the message whole: a message lane, a Triggers row, a Probe's event.
+    pub holds_values: bool,
+    /// The list row this lane shows inside an opened group, drawn indented under it.
+    pub nested: Option<GroupEntry>,
+    /// A message row that reads a Target value its track doesn't have (`{target.gone}`): its
+    /// hits send nothing, and its header and hits are drawn in the notice ink.
+    pub dangling: bool,
     /// Top edge, from the first lane's top.
     pub top: f32,
     pub height: f32,
@@ -129,20 +168,56 @@ impl LaneModel {
         let refs = clip.lane_refs();
         let mut rows = Vec::new();
         let mut top = 0.0;
-        let mut push = |kind: RowKind, device: String, name: String, height: f32| {
+        let mut push = |source: usize,
+                        kind: RowKind,
+                        (device, name): (String, String),
+                        dangling: bool,
+                        height: f32| {
+            let holds_values = match &kind {
+                RowKind::Event {
+                    reference: HitRef::Event(reference),
+                    ..
+                } => owner
+                    .and_then(|t| t.event(&project.definitions, reference))
+                    .is_none_or(|(_, e)| matches!(e.values, HitValues::OnHit(_))),
+                RowKind::Event { .. } | RowKind::Group(_) => false,
+                RowKind::Envelope(_) => true,
+            };
             rows.push(LaneRow {
-                source: rows.len(),
+                source,
                 kind,
                 device,
                 name,
+                holds_values,
+                nested: None,
+                dangling,
                 top,
                 height,
             });
             top += height;
         };
-        for identity in super::event_editor::lanes::displayed(&project.definitions, owner, clip) {
+        let mut grouped = None;
+        for (source, identity) in
+            super::event_editor::lanes::displayed(&project.definitions, owner, clip)
+                .into_iter()
+                .enumerate()
+        {
             match identity {
+                super::event_editor::lanes::Identity::Event(reference)
+                    if grouped == Some(reference.device) => {}
                 super::event_editor::lanes::Identity::Event(reference) => {
+                    if let Some(group) = owner.and_then(|t| group::of(t, &reference, clip)) {
+                        grouped = Some(group.device);
+                        let height = group.height();
+                        push(
+                            source,
+                            RowKind::Group(std::rc::Rc::new(group)),
+                            Default::default(),
+                            false,
+                            height,
+                        );
+                        continue;
+                    }
                     let (device, name) = owner.map_or_else(Default::default, |t| {
                         (
                             t.event(&project.definitions, &reference)
@@ -152,12 +227,13 @@ impl LaneModel {
                         )
                     });
                     push(
+                        source,
                         RowKind::Event {
                             index: refs.iter().position(|r| *r == reference),
                             reference: HitRef::Event(reference),
                         },
-                        device,
-                        name,
+                        (device, name),
+                        false,
                         EVENT_LANE_HEIGHT,
                     );
                 }
@@ -169,13 +245,16 @@ impl LaneModel {
                         .find(|m| m.key == key)
                         .expect("displayed message lane belongs to clip");
                     let (address, arguments) = message_parts(message);
+                    let dangling = owner
+                        .is_some_and(|t| t.lane_dangles(&project.definitions, message).is_some());
                     push(
+                        source,
                         RowKind::Event {
                             index: None,
                             reference: HitRef::Message(key),
                         },
-                        arguments,
-                        address,
+                        (arguments, address),
+                        dangling,
                         EVENT_LANE_HEIGHT,
                     );
                 }
@@ -190,14 +269,15 @@ impl LaneModel {
                         argument_names(&project.definitions, t, &target)
                     });
                     push(
+                        source,
                         RowKind::Envelope(std::rc::Rc::new(envelope_row(
                             &project.definitions,
                             owner,
                             track,
                             envelope,
                         ))),
-                        device,
-                        name,
+                        (device, name),
+                        false,
                         ENVELOPE_LANE_HEIGHT,
                     );
                 }
@@ -213,7 +293,7 @@ impl LaneModel {
         let rows = self
             .rows
             .iter()
-            .filter(|r| matches!(r.kind, RowKind::Event { .. }))
+            .filter(|r| matches!(r.kind, RowKind::Event { .. } | RowKind::Group(_)))
             .map(|r| {
                 let mut row = r.clone();
                 row.top = top;
@@ -239,6 +319,9 @@ impl LaneModel {
                     },
                     device: String::new(),
                     name: String::new(),
+                    holds_values: true,
+                    nested: None,
+                    dangling: false,
                     top: index as f32 * EVENT_LANE_HEIGHT,
                     height: EVENT_LANE_HEIGHT,
                 })
@@ -259,19 +342,122 @@ impl LaneModel {
         (row < self.rows.len()).then_some(row)
     }
 
-    /// The row of the event or message lane that plays `reference`.
+    /// The row of the event or message lane that plays `reference`: a Triggers row's group,
+    /// even while it is open.
     pub(crate) fn event_row(&self, reference: &HitRef) -> Option<usize> {
+        self.event_rows(reference).next()
+    }
+
+    /// Every row that draws `reference`'s hits: its lane, or its group and, while the group is
+    /// open, its row's lane under it.
+    pub(crate) fn event_rows<'a>(
+        &'a self,
+        reference: &'a HitRef,
+    ) -> impl Iterator<Item = usize> + 'a {
         self.rows
             .iter()
-            .position(|r| matches!(&r.kind, RowKind::Event { reference: r, .. } if r == reference))
+            .enumerate()
+            .filter(move |(_, r)| match &r.kind {
+                RowKind::Event { reference: r, .. } => r == reference,
+                RowKind::Group(g) => g.holds(reference),
+                RowKind::Envelope(_) => false,
+            })
+            .map(|(row, _)| row)
+    }
+
+    /// Whether row `row` is a group shown open: its rows' lanes follow it.
+    pub(crate) fn is_open(&self, row: usize) -> bool {
+        let Some(group) = self.rows.get(row).and_then(|r| r.kind.group()) else {
+            return false;
+        };
+        self.rows
+            .get(row + 1)
+            .and_then(|r| r.nested.as_ref())
+            .is_some_and(|entry| entry.reference.device == group.device)
+    }
+
+    /// This model with each group that `open` names opened (decided 2026-12-16, approach 3 of
+    /// the clip editor's mockups): the group stays where it is, and under it come lanes for
+    /// every row of the list, in list order, each an ordinary event lane of its row. Every row,
+    /// not only those the clip hits (changed 2026-12-21): an opened lane is where a row's first
+    /// hit is drawn, so a clip with no hits yet must open too. The open state is the view's, so
+    /// the cached model stays closed and this runs per view.
+    pub(crate) fn opened(&self, clip: &Clip, open: impl Fn(DeviceId) -> bool) -> Self {
+        let refs = clip.lane_refs();
+        let mut rows = Vec::with_capacity(self.rows.len());
+        let mut top = 0.0;
+        for row in &self.rows {
+            let mut shown = row.clone();
+            shown.top = top;
+            top += shown.height;
+            let group = row.kind.group().filter(|g| open(g.device)).cloned();
+            rows.push(shown);
+            let Some(group) = group else {
+                continue;
+            };
+            for entry in &group.entries {
+                rows.push(LaneRow {
+                    // The list's rows follow one another in the complete lane list.
+                    source: row.source + entry.number - 1,
+                    kind: RowKind::Event {
+                        index: refs.iter().position(|r| *r == entry.reference),
+                        reference: HitRef::Event(entry.reference.clone()),
+                    },
+                    device: group.name.clone(),
+                    name: entry.display_name().to_owned(),
+                    holds_values: false,
+                    nested: Some(entry.clone()),
+                    dangling: false,
+                    top,
+                    height: EVENT_LANE_HEIGHT,
+                });
+                top += EVENT_LANE_HEIGHT;
+            }
+        }
+        Self { rows }
+    }
+
+    /// This model with each group's chips stacked for a view (`GroupRow::stacked`), each group
+    /// as tall as its stacks, and the rows below it moved down to make room.
+    pub(crate) fn stacked(
+        &self,
+        clip: &Clip,
+        x: impl Fn(BeatTime) -> f32,
+        width: impl Fn(&str) -> f32,
+    ) -> Self {
+        if !self.rows.iter().any(|r| r.kind.group().is_some()) {
+            return self.clone();
+        }
+        let mut top = 0.0;
+        let rows = self
+            .rows
+            .iter()
+            .map(|r| {
+                let mut row = r.clone();
+                if let RowKind::Group(g) = &r.kind {
+                    let group = g.stacked(clip, &x, &width);
+                    row.height = group.height();
+                    row.kind = RowKind::Group(std::rc::Rc::new(group));
+                }
+                row.top = top;
+                top += row.height;
+                row
+            })
+            .collect();
+        Self { rows }
     }
 }
 
 /// A message lane's canonical text split as its header draws it: the address (with `abs` when
 /// absolute) in text ink, and the arguments after it in parent ink. Both as `shown`.
 pub(crate) fn message_parts(message: &qtable_engine::model::MessageLane) -> (String, String) {
-    let text = message.text();
-    let address = match message.path.address() {
+    split_message(&message.text(), &message.path)
+}
+
+/// Message `text`, whose address is `path`, split as a message lane's header draws it
+/// (`message_parts`): the address with `abs` when absolute, then the arguments.
+pub(crate) fn split_message(text: &str, path: &MessagePath) -> (String, String) {
+    let address = match path.address() {
         OscAddress::Relative(path) => path.len(),
         OscAddress::Absolute(path) => "abs ".len() + path.len(),
     };
@@ -555,7 +741,10 @@ pub(crate) fn live_value(
     })
 }
 
+pub(crate) mod group;
 mod region;
+
+pub(crate) use group::{GroupEntry, GroupRow};
 
 #[cfg(test)]
 pub(crate) mod tests;

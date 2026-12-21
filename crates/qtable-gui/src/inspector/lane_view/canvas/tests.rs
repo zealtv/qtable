@@ -299,6 +299,23 @@ fn the_value_scale_labels_sit_left_of_the_lane_centred_on_their_levels() {
 }
 
 #[test]
+fn a_long_level_name_loses_its_middle_to_fit_the_value_scale() {
+    let room = detail::VALUE_SCALE_WIDTH - detail::VALUE_SCALE_INSET;
+    let face = crate::control::measure::Face::canvas(detail::TEXT_SIZE as f32);
+    assert_eq!(scale_label("Chase"), "Chase");
+    assert_eq!(scale_label("100.00"), "100.00");
+    let shown = scale_label("Chase with a long, slow tail");
+    assert!(
+        crate::control::measure::width(&shown, face) <= room,
+        "{shown:?}"
+    );
+    assert!(
+        shown.starts_with('C') && shown.ends_with('l') && shown.contains('…'),
+        "{shown:?}"
+    );
+}
+
+#[test]
 fn a_point_keeps_its_time_and_value_as_the_canvas_widens() {
     let lane = lane_for(&mixed_project(), &argument("opacity", "value"));
     for width in [400.0, 600.0, 1400.0] {

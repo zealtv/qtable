@@ -10,8 +10,8 @@ use rosc::{OscMessage, OscPacket, OscType};
 use crate::meter::MeterTap;
 pub use crate::model::resolve_address;
 use crate::model::{
-    Draw, Event, HitMessage, HitValues, MessageArgument, OscArgument, Track, TrackId,
-    TriggerEncoding,
+    Draw, Event, HitMessage, HitValues, MessageArgument, OscArgument, ReadReference, Track,
+    TrackId, TriggerEncoding,
 };
 use crate::sent::{MessageKind, SentTap};
 use crate::source::Source;
@@ -36,12 +36,15 @@ pub fn event_packet(event: &Event, trigger: TriggerEncoding, resolved_address: &
 /// A clip's message lane has a Bare trigger, so an empty one sends a bare bang. A lane's
 /// expressions are drawn as their values go into the packet, with no list between; `draw`
 /// works out their key, and is called once at the first expression, never for a constant lane.
+/// Its references are read by `read`; None when one reads nothing, so the send carries nothing
+/// (its hit is consumed on time, as a hit that doesn't resolve is).
 pub(crate) fn hit_packet(
     message: &HitMessage,
     own: &[OscArgument],
     resolved_address: &str,
     draw: impl FnOnce() -> Draw,
-) -> OscPacket {
+    read: ReadReference,
+) -> Option<OscPacket> {
     let args = match message.values {
         HitValues::OnHit(_) => own.iter().map(osc_type).collect(),
         HitValues::OnEvent(arguments) => arguments.iter().map(osc_type).collect(),
@@ -50,22 +53,27 @@ pub(crate) fn hit_packet(
             let mut drawn = None;
             arguments
                 .iter()
-                .map(|argument| match argument {
-                    MessageArgument::Int(value) => OscType::Int(*value),
-                    MessageArgument::Float(value) => OscType::Float(*value),
-                    MessageArgument::String(value) => OscType::String(value.clone()),
-                    MessageArgument::Bool(value) => OscType::Bool(*value),
-                    MessageArgument::Expr(_) => {
-                        let key = drawn.get_or_insert_with(|| {
-                            draw.take().map_or_else(Draw::default, |draw| draw())
-                        });
-                        osc_type(&argument.evaluate(key))
-                    }
+                .map(|argument| {
+                    Some(match argument {
+                        MessageArgument::Int(value) => OscType::Int(*value),
+                        MessageArgument::Float(value) => OscType::Float(*value),
+                        MessageArgument::String(value) => OscType::String(value.clone()),
+                        MessageArgument::Bool(value) => OscType::Bool(*value),
+                        MessageArgument::Expr(expression) => match expression.reference() {
+                            Some(reference) => osc_type(&read(reference)?),
+                            None => {
+                                let key = drawn.get_or_insert_with(|| {
+                                    draw.take().map_or_else(Draw::default, |draw| draw())
+                                });
+                                osc_type(&expression.evaluate(key)?)
+                            }
+                        },
+                    })
                 })
-                .collect()
+                .collect::<Option<_>>()?
         }
     };
-    packet(args, message.trigger, resolved_address)
+    Some(packet(args, message.trigger, resolved_address))
 }
 
 fn packet(args: Vec<OscType>, trigger: TriggerEncoding, resolved_address: &str) -> OscPacket {

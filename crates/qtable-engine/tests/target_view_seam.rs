@@ -24,6 +24,22 @@ const EXCEPTIONS: &[(&str, &str)] = &[
         "qtable-engine/src/model/target/definition.rs",
         "the registry re-points a copied Target at the definition it adopts for it",
     ),
+    (
+        "qtable-engine/src/file/v24.rs",
+        "the frozen reader's copy of the device kinds format 24 holds, carried into the live kind",
+    ),
+    (
+        "qtable-engine/src/file/v25.rs",
+        "the frozen reader's copy of the device kinds format 25 holds, carried into the live kind",
+    ),
+    (
+        "qtable-engine/src/file/v26.rs",
+        "the frozen reader's copy of the device kinds format 26 holds, carried into the live kind",
+    ),
+    (
+        "qtable-engine/src/file/v27.rs",
+        "the frozen reader's copy of the device kinds format 27 holds, carried into the live kind",
+    ),
 ];
 
 fn rust_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {

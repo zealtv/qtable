@@ -356,6 +356,7 @@ fn the_control_row_reads_selected_or_new_by_where_the_selection_sits() {
         labels(&entries),
         [
             "Re-Enable Automation",
+            "Copy Reference",
             "—",
             "Capture to Selected Clip",
             "Show Envelope"
@@ -380,8 +381,8 @@ fn the_control_row_reads_selected_or_new_by_where_the_selection_sits() {
         app.selection.clip = selected;
         let entries = control_menu(&app, &subject);
         assert_eq!(
-            labels(&entries)[1..3],
-            ["—", "Capture to New Clip"],
+            labels(&entries)[1..4],
+            ["Copy Reference", "—", "Capture to New Clip"],
             "{selected:?}"
         );
         let (enabled, _, info) = row(&entries, "Capture to New Clip").unwrap();

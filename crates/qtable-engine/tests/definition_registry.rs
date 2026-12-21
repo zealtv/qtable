@@ -100,7 +100,7 @@ fn a_target_round_trips_as_a_definition_and_an_instance_with_its_values() {
     let path = scratch("round-trip.ron");
     file::save(&path, &p).unwrap();
     let text = fs::read_to_string(&path).unwrap();
-    assert!(text.contains("version: 27,"), "{text}");
+    assert!(text.contains("version: 28,"), "{text}");
     assert!(text.contains("definitions: ["), "{text}");
 
     let loaded = file::load(&path).unwrap();

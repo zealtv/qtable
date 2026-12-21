@@ -1,6 +1,6 @@
 //! Keep playing voices coherent when the project is edited under them.
 use super::*;
-use crate::model::{Clip, HitRef, Lane, MessageKey};
+use crate::model::{Clip, EventRef, HitRef, Lane, Track};
 
 /// Event indices in playback order; equal positions keep insertion order.
 pub(super) fn event_order(clip: &Clip) -> Vec<usize> {
@@ -9,22 +9,47 @@ pub(super) fn event_order(clip: &Clip) -> Vec<usize> {
     order
 }
 
-/// Each lane of `clip` that shuffles or steps, with its own hits in `order`: a shuffle or step
-/// counts only its lane's hits, so other lanes' hits leave its rounds and its walk whole.
-pub(super) fn lane_orders(clip: &Clip, order: &[usize]) -> Vec<(MessageKey, Vec<usize>)> {
-    clip.lanes
+/// Each lane of `clip` that shuffles or steps, and each Triggers row of its track that does and
+/// that the clip hits, with its own hits in `order`: a shuffle or step counts only its own hits,
+/// so other lanes' and rows' hits leave its rounds and its walk whole. Built here, at launch and
+/// at each edit, so a send counts with a binary search and builds nothing. A clip with no
+/// shuffle or step allocates nothing.
+pub(super) fn lane_orders(
+    track: Option<&Track>,
+    clip: &Clip,
+    order: &[usize],
+) -> Vec<(HitRef, Vec<usize>)> {
+    let lanes = clip
+        .lanes
         .iter()
         .filter_map(Lane::message)
         .filter(|lane| lane.counts_hits())
-        .map(|lane| {
-            let hits = order
+        .map(|lane| HitRef::Message(lane.key.clone()));
+    let rows = track
+        .into_iter()
+        .flat_map(|track| &track.devices)
+        .filter_map(|device| Some((device.id, device.triggers()?)))
+        .flat_map(|(device, list)| {
+            list.entries
+                .iter()
+                .filter(|row| row.counts_hits())
+                .map(move |row| {
+                    HitRef::Event(EventRef {
+                        device,
+                        key: row.key.clone(),
+                    })
+                })
+        });
+    lanes
+        .chain(rows)
+        .filter_map(|key| {
+            let hits: Vec<usize> = order
                 .iter()
                 .copied()
-                .filter(
-                    |&i| matches!(&clip.events[i].definition, HitRef::Message(k) if *k == lane.key),
-                )
+                .filter(|&i| clip.events[i].definition == key)
                 .collect();
-            (lane.key.clone(), hits)
+            // A lane or row the clip never hits counts nothing: it needs no entry.
+            (!hits.is_empty()).then_some((key, hits))
         })
         .collect()
 }
@@ -236,10 +261,10 @@ impl Planner {
                 self.rebase_voice(&mut voice, clip, &project, clock, now, old_timeline);
                 rebuilt.push(voice.id);
             } else {
-                // A retyped lane (the Message field, or its undo) keeps the timeline and the
-                // order, but may start or stop shuffling. A clip with no shuffle allocates
+                // A retyped lane or row (the Message field, or its undo) keeps the timeline and
+                // the order, but may start or stop shuffling. A clip with no shuffle allocates
                 // nothing here.
-                voice.lane_orders = lane_orders(clip, &voice.order);
+                voice.lane_orders = lane_orders(project.track(voice.track), clip, &voice.order);
             }
             self.voices.push(voice);
         }
@@ -298,7 +323,7 @@ impl Planner {
         let previous = find_clip(&self.project, voice.track, voice.clip).map(|(_, c)| c);
         let keep_sent = previous.is_some_and(|old| same_timeline(old, clip));
         let old_order = std::mem::replace(&mut voice.order, event_order(clip));
-        voice.lane_orders = lane_orders(clip, &voice.order);
+        voice.lane_orders = lane_orders(project.track(voice.track), clip, &voice.order);
         let mut cursors = HashMap::new();
         for output in project.sending_outputs(voice.track) {
             if keep_sent

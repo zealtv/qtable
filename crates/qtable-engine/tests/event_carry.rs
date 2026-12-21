@@ -234,3 +234,88 @@ fn a_carried_probe_event_is_not_taken_for_a_target_entry_under_the_same_ids() {
     target.validate().unwrap();
     source.validate().unwrap();
 }
+
+/// A Probe on `track` that holds one event of its own, `cue`, sending `/cue` with `argument` and
+/// `trigger`.
+fn holding_cue(track: TrackId, argument: Option<i32>, trigger: TriggerEncoding) -> Device {
+    let mut device = probe(track);
+    let DeviceKind::Probe(probe) = &mut device.kind else {
+        unreachable!()
+    };
+    probe.ping = false;
+    probe.events = vec![ProbeEvent {
+        trigger,
+        ..ProbeEvent::new(
+            "cue",
+            OscAddress::Relative("/cue".into()),
+            argument.into_iter().map(OscArgument::Int).collect(),
+        )
+    }];
+    device
+}
+
+#[test]
+fn a_carried_own_event_stays_only_where_its_ref_answers_with_the_same_message() {
+    // An owner that holds the whole message can answer one ref and path with other values: ids
+    // and keys repeat across sets, so a pasted clip whose Probe there answers `cue` with `/cue 2`
+    // must not keep hits that, on its own track, sent `/cue 1`.
+    let cue = EventRef {
+        device: probe_id(ONE),
+        key: EntryKey("cue".into()),
+    };
+    let set = |device: Device| {
+        let mut track = Track::new(ONE, "One", 1);
+        track.devices.push(device);
+        Project {
+            tracks: vec![track],
+            scenes: vec![scene(1)],
+            ..Project::default()
+        }
+    };
+    let mut source = set(holding_cue(ONE, Some(1), TriggerEncoding::Bare));
+    let mut clip = Clip::new(ClipId(1), "Clip", beats(4), LIVE_CLIP_PALETTE[0]).unwrap();
+    clip.events = vec![hit(0, &cue, vec![]), hit(1, &cue, vec![])];
+    source.tracks[0].slots[0].clip = Some(clip.clone());
+    source.validate().unwrap();
+    let carried = Carried::from_clip(&source.definitions, &source.tracks[0], &clip);
+
+    for (argument, trigger, stays) in [
+        (Some(1), TriggerEncoding::Bare, true),
+        (Some(2), TriggerEncoding::Bare, false),
+        (None, TriggerEncoding::Bare, false),
+        (None, TriggerEncoding::Impulse, false),
+    ] {
+        let mut other = set(holding_cue(ONE, argument, trigger));
+        other.validate().unwrap();
+        let report = apply(
+            &mut other,
+            ProjectEdit::PasteClip {
+                track: ONE,
+                slot: 0,
+                clip: Box::new(clip.clone()),
+                carried: carried.clone(),
+            },
+        );
+        let case = format!("{argument:?} {trigger:?}");
+        if stays {
+            assert_eq!(report, EditReport::default(), "{case}");
+            assert_eq!(
+                plays(other.clip(ONE, 0).unwrap(), &cue),
+                (true, 2),
+                "{case}"
+            );
+        } else {
+            assert_eq!(
+                (report.removed_lanes, report.removed_hits),
+                (1, 2),
+                "{case}"
+            );
+            assert_eq!(
+                plays(other.clip(ONE, 0).unwrap(), &cue),
+                (false, 0),
+                "{case}"
+            );
+        }
+        other.validate().unwrap();
+    }
+}

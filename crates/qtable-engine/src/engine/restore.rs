@@ -45,6 +45,9 @@ impl Engine {
         }
         // Taking back or bringing back an import is as silent as the import (`edit::imports`).
         self.send_restore(&restored, crate::edit::imports(label))?;
+        // A step that leaves message lanes reading a Target value their track no longer has
+        // says so, as the edit that first left them so did.
+        let stranded_messages = crate::edit::stranded_messages(&self.project, &restored);
         let step = match direction {
             Direction::Undo => self.history.pop_undo(),
             Direction::Redo => self.history.pop_redo(),
@@ -66,6 +69,7 @@ impl Engine {
         self.bump_revision();
         Ok(EditReport {
             history_step: Some(label),
+            stranded_messages,
             ..EditReport::default()
         })
     }

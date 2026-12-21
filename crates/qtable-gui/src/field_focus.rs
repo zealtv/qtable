@@ -24,6 +24,12 @@ pub(crate) fn changed_field(message: &Message) -> Option<DraftKey> {
         Message::Device(crate::device_chain::Action::Particles(
             crate::device_chain::particles_face::Action::Draft(key, _),
         )) => Some(*key),
+        // The clipboard read after Cmd+V belongs to the field the field's own paste changed:
+        // it must not commit that field as a click away would, before the rows are made.
+        Message::Device(crate::device_chain::Action::Triggers(
+            crate::device_chain::triggers_face::Action::Draft(key, _)
+            | crate::device_chain::triggers_face::Action::Paste(key, _),
+        )) => Some(*key),
         Message::TempoChanged(_) => Some(DraftKey::Tempo),
         Message::SignatureChanged(key, _) => Some(*key),
         Message::Edit(EditMessage::PathChanged(id, _)) => {
@@ -144,6 +150,11 @@ pub(crate) fn commit(app: &mut App) {
         }
         DraftKey::Target(..) => crate::device_chain::target_face::submit(app, key),
         DraftKey::Particles(..) => crate::device_chain::particles_face::submit(app, key),
+        DraftKey::Triggers(..) => {
+            // A click away settles the typing; only Return keeps the keyboard in the field.
+            let _ = crate::device_chain::triggers_face::submit(app, key);
+            crate::device_chain::triggers_face::keeps_typing(app);
+        }
         DraftKey::Track(track, field) => crate::track_detail::commit(app, track, field, value),
         DraftKey::Output(output, field) => crate::output_detail::commit(app, output, field, value),
         DraftKey::Mapping(mapping, cell) => crate::map_mode::commit(app, mapping, cell),
@@ -166,6 +177,9 @@ pub(crate) fn submitted_field(message: &Message) -> Option<DraftKey> {
         )) => Some(*key),
         Message::Device(crate::device_chain::Action::Particles(
             crate::device_chain::particles_face::Action::Submit(key),
+        )) => Some(*key),
+        Message::Device(crate::device_chain::Action::Triggers(
+            crate::device_chain::triggers_face::Action::Submit(key),
         )) => Some(*key),
         Message::TempoSubmitted => Some(DraftKey::Tempo),
         Message::SignatureSubmitted(key) => Some(*key),

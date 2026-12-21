@@ -245,7 +245,10 @@ impl SelectionState {
         project: &qtable_engine::model::Project,
     ) -> Vec<grid::Selection> {
         let Some(clip) = self.clip else {
-            return Vec::new();
+            return self
+                .group_slots(project)
+                .map(|(_, _, slots)| slots)
+                .unwrap_or_default();
         };
         if !SlotKey::of(project, clip).is_some_and(|key| self.clips.members.contains(&key)) {
             return vec![clip];
@@ -267,6 +270,42 @@ impl SelectionState {
         };
         slots.sort_by_key(order);
         slots
+    }
+
+    /// What a selected group slot reaches: the slot of every clip track under the group in that
+    /// scene, empty ones included, folded or not, in project order, with the group and the row.
+    /// A click on a group's slot selects the clips it refers to (Live's manual; Live 12 showed
+    /// them selected, and copied and deleted them, on 2026-12-20, folded too), so the clip
+    /// commands reach them while the group's own slot stays the one launched and moved from.
+    pub(crate) fn group_slots(
+        &self,
+        project: &qtable_engine::model::Project,
+    ) -> Option<(TrackId, usize, Vec<grid::Selection>)> {
+        if self.clip.is_some() || self.scene.is_some() {
+            return None;
+        }
+        let cell = self.cell.filter(|cell| cell.active)?;
+        let ColumnOwner::Group(group) = cell.owner else {
+            return None;
+        };
+        if cell.row >= project.scenes.len() {
+            return None;
+        }
+        let mut slots: Vec<_> = project
+            .descendant_clip_track_ids(group)?
+            .into_iter()
+            .filter(|id| {
+                project
+                    .track(*id)
+                    .is_some_and(|track| cell.row < track.slots.len())
+            })
+            .map(|track| grid::Selection {
+                track,
+                slot: cell.row,
+            })
+            .collect();
+        slots.sort_by_key(|at| project.tracks.iter().position(|t| t.id == at.track));
+        Some((group, cell.row, slots))
     }
 
     /// The selected slot named by track and scene, taken before an edit so `follow` can find it

@@ -8,7 +8,7 @@ use crate::control_focus::View;
 use crate::drafts::{ClipField, Control, ControlId, Controls, DraftKey};
 use crate::info::{Help, Id};
 use crate::style::{self, detail};
-use iced::widget::{row, text};
+use iced::widget::text;
 use iced::{Element, Length};
 use qtable_engine::model::{
     ArgumentRef, Breakpoint, Clip, Event, FieldDef, HitRef, HitValues, OscArgument, Project,
@@ -188,12 +188,35 @@ fn envelope_row(
     )
 }
 
-/// A level in the Value dropdown: an Enum option by index.
-#[derive(Clone, PartialEq)]
-struct Level(usize, String);
+/// A level in the Value dropdown: an Enum option by index, its name, and the text it shows.
+/// The shown text is the name, except on the closed face of a level wider than the face, which
+/// ends in `…` (the list rows keep the whole name). Levels compare by index and name, so the
+/// list still marks the chosen row.
+#[derive(Clone)]
+struct Level(usize, String, String);
+
+impl Level {
+    fn new(index: usize, label: String) -> Self {
+        let shown = label.clone();
+        Self(index, label, shown)
+    }
+
+    /// This level as the closed face of a chooser of `role` shows it.
+    fn on_face(mut self, role: SizeRole) -> Self {
+        self.2 = role.face_label(&self.1);
+        self
+    }
+}
+
+impl PartialEq for Level {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0 && self.1 == other.1
+    }
+}
+
 impl std::fmt::Display for Level {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.1)
+        f.write_str(&self.2)
     }
 }
 
@@ -300,12 +323,13 @@ fn point_fields(
                     f.value_labels()
                         .into_iter()
                         .enumerate()
-                        .map(|(i, label)| Level(i, label))
+                        .map(|(i, label)| Level::new(i, label))
                         .collect()
                 })
                 .unwrap_or_default();
             let chosen = selected
-                .and_then(|(_, p, _)| levels.get(p.value.round().max(0.0) as usize).cloned());
+                .and_then(|(_, p, _)| levels.get(p.value.round().max(0.0) as usize).cloned())
+                .map(|level| level.on_face(value_role));
             fields.controls.dropdown(
                 Control::new(value_id, Id::PointValue, Dropdown)
                     .role(value_role)
@@ -347,29 +371,36 @@ fn point_fields(
     );
     // Each field takes its role's width, left-aligned, and the spare room stays empty at the
     // row's right (decided 2026-12-17): a wide Detail View never stretches them.
-    row![
-        fields
-            .controls
-            .labelled("Position", State::default(), position)
-            .width(SizeRole::Time.width()),
-        fields
-            .controls
-            .labelled("Value", State::default(), value)
-            .width(value_role.width()),
-        fields
-            .controls
-            .labelled(
-                "Curve",
-                State {
-                    enabled: bends,
-                    ..State::default()
-                },
-                curve
-            )
-            .width(SizeRole::Float.width()),
-    ]
-    .spacing(detail::CONTROL_GAP)
-    .into()
+    // When the room runs short Curve leaves whole, never clipping or squeezing Value (Position and
+    // Value stay): the rule that whole elements leave when room runs out (decided 2026-12-20).
+    crate::control::drop_whole::bar(detail::CONTROL_GAP)
+        .push(
+            fields
+                .controls
+                .labelled("Position", State::default(), position)
+                .width(SizeRole::Time.width()),
+        )
+        .push(
+            fields
+                .controls
+                .labelled("Value", State::default(), value)
+                .width(value_role.width()),
+        )
+        .leaving(
+            0,
+            fields
+                .controls
+                .labelled(
+                    "Curve",
+                    State {
+                        enabled: bends,
+                        ..State::default()
+                    },
+                    curve,
+                )
+                .width(SizeRole::Float.width()),
+        )
+        .into()
 }
 
 fn argument_label(definitions: &[FieldDef], position: usize) -> String {

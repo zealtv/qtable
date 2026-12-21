@@ -104,7 +104,7 @@ pub(crate) fn update(app: &mut App, shortcut: Shortcut) -> Task<Message> {
         Shortcut::Paste => clip_actions::paste(app),
         Shortcut::Duplicate => clip_actions::duplicate(app),
         Shortcut::Delete => {
-            if app.selection.clip.is_some() {
+            if app.selection.clip.is_some() || app.selection.group_slots(app.project()).is_some() {
                 clip_actions::delete(app);
             } else if let Some(scene) = app.selection.scene {
                 return dispatch(app, Message::Edit(EditMessage::DeleteScenes(scene)));

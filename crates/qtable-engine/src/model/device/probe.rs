@@ -7,7 +7,10 @@
 //! With `ping` set it also answers for one event, Ping, a fixed message (`/probe/ping 1`) that its
 //! hits carry no values for: the tests show that validation, lane labels, the mapping
 //! descriptor, clip playback and a fire by hand work from `EventHost` alone, with no Target in
-//! reach.
+//! reach. It may also hold events of its own after Ping (`events`), each a whole message, and a
+//! Path of its own that its relative events sit under (`path`): an owner that holds the whole
+//! message, as the Triggers device does, with a device Path, an absolute event, or as many rows
+//! as a plan-cost probe needs.
 //!
 //! Level also keeps a stored output (enabled, send mode, rate, address, mapping, threshold), so
 //! it stands in for a parameter that holds its own, on any kind of track: a Processor sits on
@@ -72,6 +75,51 @@ pub struct ProbeDevice {
     /// Answer for the one event, Ping ([`PING`]). Off by default, so a Probe placed for its
     /// parameters lists no event and keeps no Path.
     pub ping: bool,
+    /// Events the Probe holds itself, answered after Ping, in order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<ProbeEvent>,
+    /// The device's own Path, which its relative events (Ping's too) sit under.
+    #[serde(skip_serializing_if = "Path::is_empty")]
+    pub path: Path,
+}
+
+/// An event a Probe holds itself: a whole message, which its hits hold nothing of.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProbeEvent {
+    pub key: EntryKey,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    pub path: OscAddress,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub arguments: Vec<OscArgument>,
+    #[serde(default)]
+    pub trigger: TriggerEncoding,
+}
+
+impl ProbeEvent {
+    /// An unnamed event under `key` sending `path` with `arguments`, bare when it has none.
+    pub fn new(key: &str, path: OscAddress, arguments: Vec<OscArgument>) -> Self {
+        Self {
+            key: EntryKey(key.into()),
+            name: String::new(),
+            path,
+            arguments,
+            trigger: TriggerEncoding::Bare,
+        }
+    }
+
+    fn info(&self) -> EventInfo<'_> {
+        EventInfo {
+            key: &self.key,
+            name: Cow::Borrowed(&self.name),
+            description: "",
+            path: &self.path,
+            drawn: None,
+            values: HitValues::OnEvent(&self.arguments),
+            trigger: self.trigger,
+        }
+    }
 }
 impl Default for ProbeDevice {
     fn default() -> Self {
@@ -85,6 +133,8 @@ impl Default for ProbeDevice {
             mode: MODE.default,
             level_only: false,
             ping: false,
+            events: Vec::new(),
+            path: Path::default(),
         }
     }
 }
@@ -273,9 +323,10 @@ fn ping() -> &'static Ping {
 }
 
 impl ProbeDevice {
-    /// How the Probe answers for events: as their host when `ping` is set, else not at all.
+    /// How the Probe answers for events: as their host when `ping` is set or it holds events of
+    /// its own, else not at all.
     pub(in crate::model) fn events_host(&self) -> KindEvents<'_> {
-        if self.ping {
+        if self.ping || !self.events.is_empty() {
             KindEvents::Own(self)
         } else {
             KindEvents::None
@@ -293,17 +344,41 @@ impl EventRef {
     }
 }
 
-impl EventHost for ProbeDevice {
-    fn events(&self) -> Vec<EventInfo<'_>> {
+impl ProbeDevice {
+    /// Ping, while `ping` is set.
+    fn ping_info(&self) -> Option<EventInfo<'static>> {
         let ping = ping();
-        vec![EventInfo {
+        self.ping.then_some(EventInfo {
             key: &ping.key,
             name: Cow::Borrowed("Ping"),
             description: "A fixed message for tests.",
             path: &ping.path,
+            drawn: None,
             values: HitValues::OnEvent(&ping.arguments),
             trigger: TriggerEncoding::Bare,
-        }]
+        })
+    }
+}
+
+impl EventHost for ProbeDevice {
+    fn events(&self) -> Vec<EventInfo<'_>> {
+        self.ping_info()
+            .into_iter()
+            .chain(self.events.iter().map(ProbeEvent::info))
+            .collect()
+    }
+
+    fn event(&self, key: &EntryKey) -> Option<EventInfo<'_>> {
+        self.ping_info().filter(|ping| ping.key == key).or_else(|| {
+            self.events
+                .iter()
+                .find(|e| e.key == *key)
+                .map(ProbeEvent::info)
+        })
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
     }
 }
 

@@ -149,3 +149,41 @@ fn fit_message_measures_within_the_room() {
     assert_eq!((shown.as_str(), rest.as_str()), (address, "…"));
     assert!(width(&format!("{shown} {rest}"), face()) <= room);
 }
+
+#[test]
+fn a_name_that_does_not_fit_keeps_its_start_and_its_end_around_an_ellipsis() {
+    let name = "Chase with a long, slow tail";
+    let whole = width(name, face());
+    assert_eq!(fit_middle(name, whole, face()), name);
+    let room = whole / 2.0;
+    let shown = fit_middle(name, room, face());
+    assert!(width(&shown, face()) <= room, "{shown:?}");
+    let (head, tail) = shown.split_once('…').expect("an ellipsis");
+    assert!(
+        name.starts_with(head) && name.ends_with(tail) && !head.is_empty() && !tail.is_empty(),
+        "{shown:?} keeps both ends of {name:?}"
+    );
+    // One more character of room never shows fewer of them.
+    let roomier = fit_middle(name, room + 8.0, face());
+    assert!(roomier.chars().count() >= shown.chars().count());
+    // Nothing fits but the ellipsis.
+    assert_eq!(fit_middle(name, 1.0, face()), "…");
+    // Multibyte text is cut on character boundaries.
+    assert!(fit_middle("ééééééééééé", width("é…é", face()), face()).contains('…'));
+}
+
+#[test]
+fn a_middle_cut_bisects_rather_than_measuring_every_length() {
+    // A lane view's level label is cut once per draw: 200 characters take at most nine
+    // measurements to find the cut, which keeps as many as fit and the head the odd one.
+    let name: String = ('a'..='z').cycle().take(200).collect();
+    let measured = std::cell::Cell::new(0);
+    let shown = middle_cut(&name, |shown| {
+        measured.set(measured.get() + 1);
+        shown.chars().count() <= 12
+    });
+    assert_eq!(shown, "abcdef…nopqr");
+    assert!(measured.get() <= 9, "{} measurements", measured.get());
+    assert_eq!(middle_cut("abc", |shown| shown.chars().count() <= 1), "…");
+    assert_eq!(middle_cut("abc", |shown| shown.chars().count() <= 3), "abc");
+}

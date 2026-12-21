@@ -221,7 +221,7 @@ pub(super) struct State {
     paint: Option<Paint>,
     range: Option<content::Drag>,
     region: Option<content::Move>,
-    last_click: Option<(Instant, Point, qtable_engine::model::HitRef)>,
+    last_click: Option<(Instant, Point, Clicked)>,
     /// An Alt press on an envelope row, for Alt-double-click.
     last_alt: Option<(Instant, Point, usize)>,
     /// The readout last published, so a still pointer publishes nothing.
@@ -234,6 +234,14 @@ pub(super) struct State {
     last_edge: Option<Instant>,
 }
 /// A Draw Mode stroke in progress on the row it began in.
+/// The lane a first click landed in, which a second must share to be a double-click.
+#[derive(Clone, Debug, PartialEq)]
+enum Clicked {
+    Lane(qtable_engine::model::HitRef),
+    /// A Triggers device's group, which draws the row the device has selected.
+    Group(qtable_engine::model::DeviceId),
+}
+
 struct Paint {
     row: usize,
     painting: super::draw::Painting,
@@ -249,14 +257,16 @@ impl HeaderDrag {
     fn dragging(&self) -> bool {
         crate::selection::header_dragging(self.origin, self.cursor)
     }
-    fn destination(&self) -> usize {
-        if self.boundary <= self.from.start {
-            self.boundary
-        } else if self.boundary >= self.from.end {
-            self.boundary - self.from.len()
-        } else {
-            self.from.start
-        }
+}
+
+/// Where a drop at `boundary` lands once the rows `from` are lifted out of the list.
+fn lifted(boundary: usize, from: &std::ops::Range<usize>) -> usize {
+    if boundary <= from.start {
+        boundary
+    } else if boundary >= from.end {
+        boundary - from.len()
+    } else {
+        from.start
     }
 }
 impl Timeline {
@@ -268,6 +278,29 @@ impl Timeline {
     /// Structural actions address the full mixed lane list, even on Events.
     fn source_row(&self, row: usize) -> usize {
         self.model.rows[row].source
+    }
+
+    /// Where the boundary above model row `row` falls in the full mixed lane list: at that row's
+    /// lane. Past the last row it falls as far beyond the stored row `stored` as the model does:
+    /// stored lanes follow every generated row and group, one row to one lane.
+    fn list_boundary(&self, row: usize, stored: usize) -> usize {
+        match self.model.rows.get(row) {
+            Some(r) => r.source,
+            None => self.source_row(stored) + row.saturating_sub(stored),
+        }
+    }
+
+    /// The model's rows `(start, end)` whose lanes fall in `range` of the full mixed lane list
+    /// (`lanes::range`): a group stands for its rows, so the two can differ past it.
+    fn rows_of(&self, (a, b): (usize, usize)) -> (usize, usize) {
+        let at = |source: usize| {
+            self.model
+                .rows
+                .iter()
+                .position(|r| r.source >= source)
+                .unwrap_or(self.model.rows.len())
+        };
+        (at(a), at(b))
     }
 
     fn drag(&self, state: &State) -> Option<Drag> {
@@ -338,32 +371,51 @@ impl Timeline {
         use crate::info::Subject;
         let layout = self.layout(Rectangle::new(Point::ORIGIN, size));
         let (track, slot) = (self.key.track, self.key.slot);
-        let line = |row: usize, items: Vec<usize>| -> Option<Subject> {
+        let line = |lane, items: Vec<usize>| -> Option<Subject> {
             Some(Subject::Line(super::message_line::Source {
                 track,
                 slot,
-                lane: self.model.rows.get(row)?.kind.identity(),
+                lane,
                 items,
             }))
         };
         let about =
-            |row: usize, items: Vec<usize>, ids: [Id; 3]| -> Option<(Id, Option<Subject>)> {
-                let [message, event, envelope] = ids;
-                let id = match &self.model.rows.get(row)?.kind {
+            |row: usize, items: Vec<usize>, ids: [Id; 4]| -> Option<(Id, Option<Subject>)> {
+                let [message, event, held, envelope] = ids;
+                let shown = self.model.rows.get(row)?;
+                let id = match &shown.kind {
                     RowKind::Event {
                         reference: HitRef::Message(_),
                         ..
                     } => message,
+                    RowKind::Event { .. } if !shown.holds_values => held,
                     RowKind::Event { .. } => event,
                     RowKind::Envelope(_) => envelope,
+                    // A group's header stands for no one row; its hits read as their rows'.
+                    RowKind::Group(_) if items.is_empty() => return Some((Id::TriggersLane, None)),
+                    RowKind::Group(_) => held,
                 };
-                Some((id, line(row, items)))
+                // A hit reads as the lane it plays, which in a group is its own row's.
+                let lane = match items.first() {
+                    Some(&index) if shown.kind.group().is_some() => {
+                        super::event_editor::lanes::Identity::of_hit(
+                            &self.clip.events.get(index)?.definition,
+                        )
+                    }
+                    _ => shown.kind.identity(),
+                };
+                Some((id, line(lane, items)))
             };
         let found = if let Some(row) = layout.header_at(at, &self.model) {
             about(
                 row,
                 Vec::new(),
-                [Id::MessageLane, Id::EventLane, Id::EnvelopeLane],
+                [
+                    Id::MessageLane,
+                    Id::EventLane,
+                    Id::HeldEventLane,
+                    Id::EnvelopeLane,
+                ],
             )
         } else if let Some(index) = layout.hit(at, &self.clip.events, &self.model) {
             self.model
@@ -372,7 +424,7 @@ impl Timeline {
                     about(
                         row,
                         vec![index],
-                        [Id::MessageHit, Id::EventHit, Id::EventHit],
+                        [Id::MessageHit, Id::EventHit, Id::HeldEventHit, Id::EventHit],
                     )
                 })
         } else if let Some(row) = layout
@@ -381,11 +433,7 @@ impl Timeline {
             && let Some(super::point_gesture::Hit::Point(point)) =
                 self.lane(row, &layout).map(|lane| lane.hit(at))
         {
-            about(
-                row,
-                vec![point],
-                [Id::EnvelopeLine, Id::EnvelopeLine, Id::EnvelopeLine],
-            )
+            about(row, vec![point], [Id::EnvelopeLine; 4])
         } else {
             None
         };
@@ -484,8 +532,12 @@ impl Timeline {
         };
         let axis = self.axis(layout, colour);
         for row in &self.model.rows {
-            let identity = row.kind.identity();
-            if selection.lanes.contains(&identity) {
+            if row
+                .kind
+                .identities()
+                .iter()
+                .any(|identity| selection.lanes.contains(identity))
+            {
                 ruler::selection(
                     frame,
                     &axis,
@@ -568,39 +620,41 @@ impl Timeline {
         headers::guides(frame, self, layout);
         self.paint_pin_labels(state, frame, layout, bounds);
         for (index, event) in self.clip.events.iter().enumerate() {
-            let Some(row) = self.model.event_row(&event.definition) else {
-                continue;
-            };
             let preview = self
                 .drag(state)
                 .filter(|d| d.index == index && !d.copy)
                 .map_or(event.position, |d| d.preview);
-            markers::hit(
-                frame,
-                layout,
-                preview,
-                self.model.rows[row].top,
-                colour,
-                self.context
-                    .content
-                    .as_ref()
-                    .map_or(self.selected == Some(index), |s| s.hits.contains(&index)),
-                false,
-            );
+            let selected = self
+                .context
+                .content
+                .as_ref()
+                .map_or(self.selected == Some(index), |s| s.hits.contains(&index));
+            for row in self.model.event_rows(&event.definition) {
+                self.mark(
+                    frame,
+                    layout,
+                    row,
+                    index,
+                    preview,
+                    colour,
+                    (selected, false),
+                );
+            }
         }
         if let Some(drag) = self.drag(state).filter(|d| d.copy && d.moved)
             && let Some(event) = self.clip.events.get(drag.index)
-            && let Some(row) = self.model.event_row(&event.definition)
         {
-            markers::hit(
-                frame,
-                layout,
-                drag.preview,
-                self.model.rows[row].top,
-                colour,
-                true,
-                true,
-            );
+            for row in self.model.event_rows(&event.definition) {
+                self.mark(
+                    frame,
+                    layout,
+                    row,
+                    drag.index,
+                    drag.preview,
+                    colour,
+                    (true, true),
+                );
+            }
         }
         if self.point_drag(state).is_none()
             && let Some(at) = state.pointer
@@ -656,6 +710,70 @@ impl Timeline {
             );
         }
         self.paint_playheads(frame, layout, bounds, colour);
+    }
+
+    /// Hit `index` drawn on row `row` at `position`: its chip in a group, else its marker.
+    /// `looks` is (selected, ghost).
+    #[allow(clippy::too_many_arguments)]
+    fn mark(
+        &self,
+        frame: &mut Frame,
+        layout: &Layout,
+        row: usize,
+        index: usize,
+        position: BeatTime,
+        colour: iced::Color,
+        looks: (bool, bool),
+    ) {
+        if !self.chip(frame, layout, row, index, position, colour, looks) {
+            let colour = if self.model.rows[row].dangling {
+                crate::control::LIVE_DARK.search_indication
+            } else {
+                colour
+            };
+            markers::hit(
+                frame,
+                layout,
+                position,
+                self.model.rows[row].top,
+                colour,
+                looks.0,
+                looks.1,
+            );
+        }
+    }
+
+    /// Hit `index` drawn as its group's chip at `position`, when row `row` is a group: whether
+    /// it was one.
+    #[allow(clippy::too_many_arguments)]
+    fn chip(
+        &self,
+        frame: &mut Frame,
+        layout: &Layout,
+        row: usize,
+        index: usize,
+        position: BeatTime,
+        colour: iced::Color,
+        looks: (bool, bool),
+    ) -> bool {
+        let Some(group) = self.model.rows[row].kind.group() else {
+            return false;
+        };
+        if let Some(chip) = group.chips.iter().find(|c| c.index == index)
+            && let Some(entry) = group.entry(&self.clip.events[index].definition)
+        {
+            markers::chip(
+                frame,
+                layout,
+                position,
+                self.model.rows[row].top,
+                chip.level,
+                &entry.label(),
+                colour,
+                looks,
+            );
+        }
+        true
     }
 
     /// Each pinned hit's value in dim ink beside its marker, where the gap to the next hit fits
@@ -782,7 +900,13 @@ impl Timeline {
     /// Whether the row is the selected event lane or the selected envelope lane.
     fn chosen(&self, row: usize) -> bool {
         if let Some((start, end)) = self.context.lane_range {
-            return (start..end).contains(&self.source_row(row));
+            let first = self.source_row(row);
+            // A group stands for every row of its list, so it is chosen only with all of them:
+            // an opened group's first row shares its place in the list.
+            return match self.model.rows[row].kind.group() {
+                Some(group) => start <= first && first + group.entries.len() <= end,
+                None => (start..end).contains(&first),
+            };
         }
         match &self.model.rows[row].kind {
             RowKind::Event {
@@ -793,13 +917,20 @@ impl Timeline {
                 self.lane.is_some() && self.lane == *index && self.envelope.is_none()
             }
             RowKind::Envelope(e) => self.envelope.as_ref() == Some(&e.target),
+            // A group is chosen while one of its hits is the selected one.
+            RowKind::Group(g) => {
+                self.envelope.is_none()
+                    && self
+                        .selected
+                        .is_some_and(|index| g.chips.iter().any(|c| c.index == index))
+            }
         }
     }
 
     pub(super) fn envelope(&self, row: usize) -> Option<&EnvelopeRow> {
         match &self.model.rows.get(row)?.kind {
             RowKind::Envelope(e) => Some(e),
-            RowKind::Event { .. } => None,
+            RowKind::Event { .. } | RowKind::Group(_) => None,
         }
     }
 }

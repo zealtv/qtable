@@ -91,6 +91,14 @@ pub enum ControlRef {
         track: TrackId,
         event: EventRef,
     },
+    /// A Triggers device's rows as one list, for a range of notes: the mapping's note fires the
+    /// first row, and each note above it on the same channel the row that far down, in list order
+    /// as it stands when the note arrives (`RemoteMapping::list_row`). Learned from a MIDI note
+    /// only; keys have no order to lay across a list.
+    EventList {
+        track: TrackId,
+        device: DeviceId,
+    },
     /// One argument of a Target event: the value the event's face holds and a Bang sends.
     /// Setting it sends nothing; only the Bang does. Format 12.
     EventArgument {

@@ -69,6 +69,8 @@ pub(crate) enum Message {
     Info(crate::info::Hover),
     ControlFocused(crate::drafts::ControlId),
     ReEnableAutomation(Option<qtable_engine::model::FieldRef>),
+    /// Put a Target argument's reference (`{target.opacity}`) on the clipboard.
+    CopyReference(String),
     AutomationMenu(crate::info::Subject),
     /// Open the argument's one-lane view in the selected clip.
     ShowEnvelope(qtable_engine::model::FieldRef),

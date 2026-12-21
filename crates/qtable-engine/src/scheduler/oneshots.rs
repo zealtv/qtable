@@ -1,6 +1,8 @@
 //! Manual event hits, timed independently of transport and clip voices.
 use super::*;
-use crate::model::{Draw, EventRef, HitValues, NO_PINS, OscArgument, Track};
+use crate::model::{
+    Draw, EventRef, HitValues, NO_PINS, OscArgument, Track, fire_key, no_references,
+};
 use crate::sender::hit_packet;
 
 pub(super) struct Shot {
@@ -12,7 +14,13 @@ pub(super) struct Shot {
 }
 
 #[derive(Default)]
-pub(super) struct Queue(VecDeque<Shot>);
+pub(super) struct Queue {
+    shots: VecDeque<Shot>,
+    /// How many times each event has been fired by hand, note or key since this scheduler took
+    /// the set: a Triggers row's expressions draw from it (`Draw::fired`). Runtime only, so a
+    /// load, which starts a new scheduler, starts every count again from 0.
+    fires: HashMap<(TrackId, EventRef), u64>,
+}
 
 impl Queue {
     /// Capture current field values, paths, recipients and delays when the command arrives. Each
@@ -20,7 +28,7 @@ impl Queue {
     /// output alike.
     pub fn fire(
         &mut self,
-        project: &Project,
+        (project, session): (&Project, u64),
         values: &super::values::Values,
         track: TrackId,
         event: &EventRef,
@@ -33,7 +41,22 @@ impl Queue {
         let Some(owner) = project.track(track) else {
             return;
         };
-        let Some(mut message) = owner.event_message(definitions, event, &NO_PINS) else {
+        // One draw for every output, from the count before this fire. The count moves on only
+        // for a fire that queued a send and drew (a message with an expression): a fire that
+        // sends nothing spends no value of a `shuffle` round, and a plain event keeps no count.
+        let count = self
+            .fires
+            .get(&(track, event.clone()))
+            .copied()
+            .unwrap_or(0);
+        let fired = Draw::fired(project.random_seed, session, fire_key(track, event), count);
+        let drew = std::cell::Cell::new(false);
+        let draw = || {
+            drew.set(true);
+            fired
+        };
+        let queued = self.shots.len();
+        let Some(mut message) = owner.event_message(definitions, event, &NO_PINS, draw) else {
             return;
         };
         // A Target's path variables, and the current values a Bang sends, are the Target's own.
@@ -43,7 +66,7 @@ impl Queue {
                 return;
             };
             let pins = super::following::sampled_pins(values, parameter, &target, &NO_PINS, now);
-            let Some(pinned) = owner.event_message(definitions, event, &pins) else {
+            let Some(pinned) = owner.event_message(definitions, event, &pins, draw) else {
                 return;
             };
             message = pinned;
@@ -69,33 +92,44 @@ impl Queue {
             let Some(at) = delay::shift(now, offset.max(0.0)) else {
                 continue;
             };
-            let index = self.0.partition_point(|shot| shot.at <= at);
-            self.0.insert(
+            // A fired row holds no reference (no track's Target stands behind a row).
+            let Some(packet) = hit_packet(&message, &arguments, &address, draw, &no_references)
+            else {
+                continue;
+            };
+            let index = self.shots.partition_point(|shot| shot.at <= at);
+            self.shots.insert(
                 index,
                 Shot {
                     at,
                     track,
                     output: output.id,
                     event: event.clone(),
-                    packet: hit_packet(&message, &arguments, &address, Draw::default),
+                    packet,
                 },
             );
+        }
+        if self.shots.len() > queued && drew.get() {
+            self.fires.insert((track, event.clone()), count + 1);
         }
     }
 
     pub fn deadline(&self) -> Option<Instant> {
-        self.0.front().map(|shot| shot.at)
+        self.shots.front().map(|shot| shot.at)
     }
 
     /// Every queued hit's due instant, earliest first.
     pub fn due_times(&self) -> impl Iterator<Item = Instant> + '_ {
-        self.0.iter().map(|shot| shot.at)
+        self.shots.iter().map(|shot| shot.at)
     }
 
     /// Cancel removed sources and recipients before a later edit can reuse their ids, and hits
     /// whose valve closed: a quick mute and unmute must not resurrect an old press.
     pub fn prune(&mut self, project: &Project) {
-        self.0.retain(|shot| {
+        // A removed event's count goes with it.
+        self.fires
+            .retain(|(track, event), _| project.event(*track, event).is_some());
+        self.shots.retain(|shot| {
             project.event(shot.track, &shot.event).is_some()
                 && project.track_sends(shot.track)
                 && project
@@ -110,13 +144,79 @@ impl Queue {
         if at > now || clip_at.is_some_and(|clip| clip <= at) {
             return None;
         }
-        self.0.pop_front()
+        self.shots.pop_front()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Track 1 of the scheduler fixture with a Triggers list (device 50): `/r {rand(0, 127)}`
+    /// (t1, which draws) and `/plain 1` (t2).
+    fn with_list() -> (Project, TrackId, EventRef, EventRef) {
+        let mut project = super::super::tests::project(0.0, true);
+        let mut list = crate::model::TriggersDevice::default();
+        for text in ["/r {rand(0, 127)}", "/plain 1"] {
+            let row = crate::model::TriggerRow::parse(list.fresh_key(), "", text).unwrap();
+            list.entries.push(row);
+        }
+        project.tracks[0].devices.push(crate::model::Device::new(
+            crate::model::DeviceId(50),
+            crate::model::DeviceKind::Triggers(list),
+        ));
+        let row = |key: &str| EventRef {
+            device: crate::model::DeviceId(50),
+            key: crate::model::EntryKey(key.into()),
+        };
+        let track = project.tracks[0].id;
+        (project, track, row("t1"), row("t2"))
+    }
+
+    /// A fire spends a draw only when it queues a send that draws one: one that sends nothing
+    /// (no output) leaves the count where it was, a row with no expression keeps no count, and
+    /// a removed row's count goes at the next prune.
+    #[test]
+    fn only_a_sent_fire_that_draws_moves_its_rows_count_and_prune_drops_a_removed_rows() {
+        let (mut project, track, drawn, plain) = with_list();
+        let now = Instant::now();
+        let mut queue = Queue::default();
+        let count =
+            |queue: &Queue, event: &EventRef| queue.fires.get(&(track, event.clone())).copied();
+        let first = |queue: &mut Queue| {
+            let OscPacket::Message(message) = queue.pop_due(now, None).unwrap().packet else {
+                panic!("one message")
+            };
+            message.args
+        };
+        // Routed nowhere: nothing is queued and nothing counted.
+        let route = project.tracks[0].route.clone();
+        project.tracks[0].route = crate::model::Route::Outputs(vec![]);
+        for _ in 0..3 {
+            queue.fire((&project, 0), &Default::default(), track, &drawn, now);
+        }
+        assert!(queue.deadline().is_none());
+        assert_eq!(count(&queue, &drawn), None);
+        // Routed again, the first send draws what a fresh count draws.
+        project.tracks[0].route = route;
+        queue.fire((&project, 0), &Default::default(), track, &drawn, now);
+        let mut fresh = Queue::default();
+        fresh.fire((&project, 0), &Default::default(), track, &drawn, now);
+        assert_eq!(first(&mut queue), first(&mut fresh));
+        assert_eq!(count(&queue, &drawn), Some(1));
+        queue.fire((&project, 0), &Default::default(), track, &plain, now);
+        assert!(queue.pop_due(now, None).is_some(), "the plain row sends");
+        assert_eq!(count(&queue, &plain), None, "and keeps no count");
+        // The drawing row removed: its count goes with it.
+        let crate::model::DeviceKind::Triggers(list) =
+            &mut project.tracks[0].devices.last_mut().unwrap().kind
+        else {
+            unreachable!()
+        };
+        list.entries.remove(0);
+        queue.prune(&project);
+        assert!(queue.fires.is_empty());
+    }
 
     #[test]
     fn queue_orders_fanout_keeps_equal_instants_and_captures_packets() {
@@ -134,14 +234,14 @@ mod tests {
         let now = Instant::now();
         let mut queue = Queue::default();
         queue.fire(
-            &project,
+            (&project, 0),
             &Default::default(),
             track,
             event.event().unwrap(),
             now,
         );
         queue.fire(
-            &project,
+            (&project, 0),
             &Default::default(),
             track,
             event.event().unwrap(),
@@ -203,7 +303,7 @@ mod tests {
         ];
         for (case, close) in close.into_iter().enumerate() {
             queue.fire(
-                &project,
+                (&project, 0),
                 &Default::default(),
                 track,
                 event.event().unwrap(),
@@ -237,7 +337,7 @@ mod tests {
         let now = Instant::now();
         let mut queue = Queue::default();
         queue.fire(
-            &project,
+            (&project, 0),
             &Default::default(),
             track,
             event.event().unwrap(),
@@ -251,7 +351,7 @@ mod tests {
         assert!(queue.deadline().is_none());
 
         queue.fire(
-            &project,
+            (&project, 0),
             &Default::default(),
             track,
             event.event().unwrap(),

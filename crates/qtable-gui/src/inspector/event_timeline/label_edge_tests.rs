@@ -263,7 +263,7 @@ fn a_press_off_the_edge_or_on_a_hit_keeps_its_old_meaning() {
     // A hit at the clip's start sits on the edge and keeps its press.
     let reference = match &timeline(&app, Part::Lanes).model.rows[0].kind {
         RowKind::Event { reference, .. } => reference.clone(),
-        RowKind::Envelope(_) => unreachable!(),
+        RowKind::Envelope(_) | RowKind::Group(_) => unreachable!(),
     };
     event_editor::handle(&mut app, Action::Add(key, BeatTime(0), reference));
     let mut state = State::default();

@@ -258,9 +258,11 @@ pub(crate) fn subject_track(
 ) -> Option<qtable_engine::model::TrackId> {
     use crate::info::Subject;
     match subject {
-        Subject::Path(track) | Subject::TargetPath(track, _) | Subject::Hit { track, .. } => {
-            Some(*track)
-        }
+        Subject::Path(track)
+        | Subject::TargetPath(track, _)
+        | Subject::DevicePath(track, _)
+        | Subject::Trigger(track, _)
+        | Subject::Hit { track, .. } => Some(*track),
         Subject::Line(source) => Some(source.track),
         Subject::TargetField(entry, _) | Subject::TargetEntry(entry) => Some(entry.track()),
         Subject::Receiver(_) | Subject::ReceiverNode(_) | Subject::ReceiverForm(..) => None,

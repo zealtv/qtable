@@ -7,8 +7,8 @@
 use qtable_engine::{
     edit::{
         CaptureDestination, Carried, DefinitionEdit, EnvelopeEdit, ImportOutput, ImportReceiver,
-        ImportTarget, LaneEdit, MappingEdit, NewTarget, PastedClip, PlacedDefinition, ProjectEdit,
-        TargetEdit,
+        ImportTarget, LaneEdit, MappingEdit, NewTarget, NewTriggerRow, PastedClip,
+        PlacedDefinition, ProjectEdit, TargetEdit, TriggersEdit,
     },
     engine::{Command, Engine, EngineError},
     model::*,
@@ -61,6 +61,7 @@ kinds!(
     SetMonitor,
     SetParticles,
     EditTarget,
+    EditTriggers,
     EditDefinition,
     ReplaceDefinition,
     PlaceTargets,
@@ -111,9 +112,11 @@ kinds!(
     PasteClips,
     MoveClip,
     MoveClips,
+    MoveClipsAcross,
     RecolourClip,
     RecolourClips,
     RenameClip,
+    RenameClips,
     SetClipMarkers,
     SetClipLength,
     SetClipLooping,
@@ -127,6 +130,7 @@ kinds!(
     SetHitsVariable,
     EditLane,
     SetSlotStopButton,
+    SetSlotStopButtons,
     SetActive,
     SetOutputSolo,
     SetSolo,
@@ -147,6 +151,7 @@ fn kind_of(edit: &ProjectEdit) -> Kind {
         ProjectEdit::SetMonitor { .. } => Kind::SetMonitor,
         ProjectEdit::SetParticles { .. } => Kind::SetParticles,
         ProjectEdit::EditTarget { .. } => Kind::EditTarget,
+        ProjectEdit::EditTriggers { .. } => Kind::EditTriggers,
         ProjectEdit::EditDefinition { .. } => Kind::EditDefinition,
         ProjectEdit::ReplaceDefinition { .. } => Kind::ReplaceDefinition,
         ProjectEdit::PlaceTargets { .. } => Kind::PlaceTargets,
@@ -197,9 +202,11 @@ fn kind_of(edit: &ProjectEdit) -> Kind {
         ProjectEdit::PasteClips { .. } => Kind::PasteClips,
         ProjectEdit::MoveClip { .. } => Kind::MoveClip,
         ProjectEdit::MoveClips { .. } => Kind::MoveClips,
+        ProjectEdit::MoveClipsAcross { .. } => Kind::MoveClipsAcross,
         ProjectEdit::RecolourClip { .. } => Kind::RecolourClip,
         ProjectEdit::RecolourClips { .. } => Kind::RecolourClips,
         ProjectEdit::RenameClip { .. } => Kind::RenameClip,
+        ProjectEdit::RenameClips { .. } => Kind::RenameClips,
         ProjectEdit::SetClipMarkers { .. } => Kind::SetClipMarkers,
         ProjectEdit::SetClipLength { .. } => Kind::SetClipLength,
         ProjectEdit::SetClipLooping { .. } => Kind::SetClipLooping,
@@ -213,6 +220,7 @@ fn kind_of(edit: &ProjectEdit) -> Kind {
         ProjectEdit::SetHitsVariable { .. } => Kind::SetHitsVariable,
         ProjectEdit::EditLane { .. } => Kind::EditLane,
         ProjectEdit::SetSlotStopButton { .. } => Kind::SetSlotStopButton,
+        ProjectEdit::SetSlotStopButtons { .. } => Kind::SetSlotStopButtons,
         ProjectEdit::SetActive { .. } => Kind::SetActive,
         ProjectEdit::SetOutputSolo { .. } => Kind::SetOutputSolo,
         ProjectEdit::SetSolo { .. } => Kind::SetSolo,
@@ -556,6 +564,49 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                     paused: rng.flip(),
                 },
             }
+        }
+        Kind::EditTriggers => {
+            let lists: Vec<_> = v
+                .devices()
+                .into_iter()
+                .filter(|(_, device)| {
+                    p.device(*device)
+                        .is_some_and(|(_, d)| d.triggers().is_some())
+                })
+                .collect();
+            let device = rng.pick(&lists)?.1;
+            let rows: Vec<EntryKey> = p
+                .device(device)?
+                .1
+                .triggers()?
+                .entries
+                .iter()
+                .map(|row| row.key.clone())
+                .collect();
+            let message = |rng: &mut Rng| format!("/{} {}", rng.word(), rng.below(100));
+            let edit = match rng.below(6) {
+                0 => TriggersEdit::Add {
+                    before: rng.pick(&rows).cloned().filter(|_| rng.flip()),
+                    rows: (0..1 + rng.below(3))
+                        .map(|_| NewTriggerRow::message(message(rng)))
+                        .collect(),
+                },
+                1 => TriggersEdit::Change {
+                    row: rng.pick(&rows)?.clone(),
+                    text: message(rng),
+                },
+                2 => TriggersEdit::Rename {
+                    row: rng.pick(&rows)?.clone(),
+                    name: rng.word(),
+                },
+                3 => TriggersEdit::Move {
+                    row: rng.pick(&rows)?.clone(),
+                    before: rng.pick(&rows).cloned().filter(|_| rng.flip()),
+                },
+                4 => TriggersEdit::Remove(vec![rng.pick(&rows)?.clone()]),
+                _ => TriggersEdit::SetPath(format!("/{}", rng.word())),
+            };
+            ProjectEdit::EditTriggers { device, edit }
         }
         Kind::SetParticles => {
             let particles: Vec<_> = v
@@ -1000,6 +1051,20 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                 copy: rng.flip(),
             }
         }
+        Kind::MoveClipsAcross => {
+            let mut moves = Vec::new();
+            for _ in 0..=rng.below(3) {
+                let from = *rng.pick(&clips)?;
+                let to = *rng.pick(&v.slots())?;
+                if !moves.iter().any(|(f, t)| *f == from || *t == to) {
+                    moves.push((from, to));
+                }
+            }
+            ProjectEdit::MoveClipsAcross {
+                moves,
+                copy: rng.flip(),
+            }
+        }
         Kind::RecolourClip => {
             let (track, slot) = *rng.pick(&clips)?;
             ProjectEdit::RecolourClip {
@@ -1026,6 +1091,19 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
             ProjectEdit::RenameClip {
                 track,
                 slot,
+                name: rng.word(),
+            }
+        }
+        Kind::RenameClips => {
+            let mut picked = Vec::new();
+            for _ in 0..=rng.below(3) {
+                let at = *rng.pick(&clips)?;
+                if !picked.contains(&at) {
+                    picked.push(at);
+                }
+            }
+            ProjectEdit::RenameClips {
+                clips: picked,
                 name: rng.word(),
             }
         }
@@ -1215,6 +1293,20 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                 enabled: rng.flip(),
             }
         }
+        Kind::SetSlotStopButtons => {
+            let slots = v.slots();
+            let mut picked = Vec::new();
+            for _ in 0..=rng.below(3) {
+                let at = *rng.pick(&slots)?;
+                if !picked.contains(&at) {
+                    picked.push(at);
+                }
+            }
+            ProjectEdit::SetSlotStopButtons {
+                slots: picked,
+                enabled: rng.flip(),
+            }
+        }
         Kind::SetActive => ProjectEdit::SetActive {
             strips: vec![*rng.pick(&strips)?],
             active: rng.flip(),
@@ -1310,6 +1402,39 @@ fn seed_set() -> Project {
         *track = track.clone().with_probe();
         track.set_probe_on(true);
     }
+    // A Triggers list on the first clip track, with rows to change, move and remove, and a hit
+    // of one of them in each clip there, so removing a row takes a lane and hits with it.
+    let first = p
+        .tracks
+        .iter()
+        .find(|t| t.kind == TrackKind::Track)
+        .map(|t| t.id)
+        .unwrap();
+    let list = p.next_device_id();
+    let mut triggers = TriggersDevice::default();
+    for text in ["/a 1", "/b", "abs /c 2.0 x"] {
+        triggers
+            .entries
+            .push(TriggerRow::parse(triggers.fresh_key(), "", text).unwrap());
+    }
+    let row = EventRef {
+        device: list,
+        key: triggers.entries[0].key.clone(),
+    };
+    let track = p.track_mut(first).unwrap();
+    let at = track.insert_index(DeviceCategory::Target, None);
+    track
+        .devices
+        .insert(at, Device::new(list, DeviceKind::Triggers(triggers)));
+    for clip in track.slots.iter_mut().filter_map(|s| s.clip.as_mut()) {
+        clip.events.push(Event {
+            position: BeatTime(0),
+            definition: row.clone().into(),
+            arguments: vec![],
+            variables: Default::default(),
+        });
+    }
+    p.validate().unwrap();
     // Every Target places a path variable, and the first hit of each clip pins it, so the
     // variable edits find something to remove, rename, retype and unpin.
     let targets: Vec<DeviceId> = p

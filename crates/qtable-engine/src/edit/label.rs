@@ -1,5 +1,5 @@
 //! Names for the undo history: what the status bar says an undo or redo took back.
-use super::{LaneEdit, ProjectEdit, TargetEdit};
+use super::{LaneEdit, ProjectEdit, TargetEdit, TriggersEdit};
 
 /// The steps an import commits. Importing is silent (decided 2026-12-08): the edit, its undo and its
 /// redo send nothing, so a value goes out only once the user, or playback, changes it.
@@ -46,6 +46,16 @@ impl ProjectEdit {
                 TargetEdit::RenameVariable { .. } => "Rename Path Variable",
                 TargetEdit::SetVariableValues { .. } => "Set Path Variable Values",
                 _ => "Edit Target",
+            },
+            ProjectEdit::EditTriggers { edit, .. } => match edit {
+                TriggersEdit::Add { rows, .. } if rows.len() == 1 => "Add Trigger",
+                TriggersEdit::Add { .. } => "Add Triggers",
+                TriggersEdit::Change { .. } => "Change Trigger",
+                TriggersEdit::Rename { .. } => "Rename Trigger",
+                TriggersEdit::Move { .. } => "Move Trigger",
+                TriggersEdit::Remove(rows) if rows.len() == 1 => "Delete Trigger",
+                TriggersEdit::Remove(_) => "Delete Triggers",
+                TriggersEdit::SetPath(_) => "Set Triggers Path",
             },
             ProjectEdit::EditDefinition { .. } => "Edit Definition",
             ProjectEdit::ReplaceDefinition { .. } => "Replace Definition",
@@ -96,9 +106,13 @@ impl ProjectEdit {
             ProjectEdit::MoveClip { .. } => "Move Clip",
             ProjectEdit::MoveClips { copy: false, .. } => "Move Clips",
             ProjectEdit::MoveClips { copy: true, .. } => "Copy Clips",
+            ProjectEdit::MoveClipsAcross { copy: false, .. } => "Move Clips",
+            ProjectEdit::MoveClipsAcross { copy: true, .. } => "Copy Clips",
             ProjectEdit::RecolourClip { .. } => "Recolour Clip",
             ProjectEdit::RecolourClips { .. } => "Recolour Clips",
             ProjectEdit::RenameClip { .. } => "Rename Clip",
+            ProjectEdit::RenameClips { clips, .. } if clips.len() == 1 => "Rename Clip",
+            ProjectEdit::RenameClips { .. } => "Rename Clips",
             ProjectEdit::SetClipMarkers { .. } => "Set Clip Markers",
             ProjectEdit::SetClipLength { .. } => "Set Clip Length",
             ProjectEdit::SetClipLooping { .. } => "Set Clip Loop",
@@ -117,6 +131,8 @@ impl ProjectEdit {
                 _ => "Edit Lane",
             },
             ProjectEdit::SetSlotStopButton { .. } => "Set Stop Button",
+            ProjectEdit::SetSlotStopButtons { slots, .. } if slots.len() == 1 => "Set Stop Button",
+            ProjectEdit::SetSlotStopButtons { .. } => "Set Stop Buttons",
             ProjectEdit::SetActive { .. } => "Set Activator",
             ProjectEdit::SetOutputSolo { .. } | ProjectEdit::SetSolo { .. } => "Set Solo",
         }

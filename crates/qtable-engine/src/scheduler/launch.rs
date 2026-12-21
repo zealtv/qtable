@@ -344,7 +344,7 @@ impl Planner {
         let follow_done = !clip.follow_actions.actions.enabled;
         let actions = clip.follow_actions.actions.clone();
         let order = rebase::event_order(clip);
-        let lane_orders = rebase::lane_orders(clip, &order);
+        let lane_orders = rebase::lane_orders(self.project.track(track), clip, &order);
         let (origin, cursor) = self.start_position(track, clip, &order, launch);
         // Live chooses the follow destination when the clip launches.
         let queued = (!follow_done).then(|| self.draw_follow(&actions));
@@ -388,6 +388,7 @@ impl Planner {
             follow_done,
             queued,
             silent: false,
+            reported_skip: false,
             silent_deadline: None,
         });
         Ok(())

@@ -330,9 +330,12 @@ pub(crate) fn learn(app: &mut App, events: &[Envelope]) {
     let Some(control) = app.map_mode.selected_control.clone() else {
         return;
     };
+    // A range over a list learns its first row's note; anything else waits for one.
+    let range = matches!(control, ControlRef::EventList { .. });
     let Some(source) = events
         .iter()
         .filter_map(learnable)
+        .filter(|source| !range || is_note(source))
         .find(|source| source_in_mode(source, app.map_mode.mode))
     else {
         return;
@@ -365,6 +368,16 @@ pub(crate) fn learn(app: &mut App, events: &[Envelope]) {
     ) {
         app.map_mode.selected_row = next;
     }
+}
+
+fn is_note(source: &Source) -> bool {
+    matches!(
+        source,
+        Source::Midi(qtable_engine::model::MidiSource {
+            message: MidiMessage::Note(_),
+            ..
+        })
+    )
 }
 
 /// The source a message would be learned as. A note-off and an unknown message teach nothing.

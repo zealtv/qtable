@@ -1,6 +1,9 @@
-//! Clip dragging: one clip, or the selected clips of one track together; a selection across
-//! tracks doesn't drag yet. Where Live's drop rules are unknown, qtable's own choices apply
-//! (decided 2026-10-12).
+//! Clip dragging: one clip, or every selected clip together, across tracks and scenes. A
+//! selection moves by whole visible clip-track columns sideways (group columns stepped over) and
+//! whole scenes up or down, clamped so every clip stays on the grid; only its clips travel, so its
+//! empty slots clear nothing (decided 2026-12-16; Live's drag couldn't be observed then or on
+//! 2026-12-20, so this follows the manual and qtable's own drag in one track). Where Live's drop
+//! rules are unknown, qtable's own choices apply (decided 2026-10-12).
 use super::{Action, CELL_H, Grid, Hit, Selection, cache::GridState, draw, hit_test_layout};
 use iced::widget::canvas::{self, Frame};
 use iced::{Point, Rectangle, Size, keyboard, mouse};
@@ -10,9 +13,9 @@ use qtable_engine::model::ClipId;
 pub(super) struct ClipDrag {
     /// The clip the pointer holds; a multi-clip drop moves it to the hovered slot.
     pub from: Selection,
-    /// Every dragged clip's slot in `from.track`, in slot order, with the clip seen there at
-    /// the press, so a clip replaced during the gesture cancels the drop.
-    carried: Vec<(usize, ClipId)>,
+    /// Every dragged clip's slot, in track then slot order, with the clip seen there at the
+    /// press, so a clip replaced during the gesture cancels the drop.
+    carried: Vec<(Selection, ClipId)>,
     /// The press in window coordinates. Only pointer motion away from it starts the drag:
     /// scrolling under a still pointer moves `cursor` through the content, never the gesture.
     origin: Point,
@@ -21,10 +24,6 @@ pub(super) struct ClipDrag {
     /// A plain press on a member of a multi-clip selection selects just it on release, unless
     /// it became a drag.
     pub deferred: bool,
-    /// The press was on a member of a selection that spans several tracks. Moving such a
-    /// selection is the block drag's to define, so until then it drops nowhere rather than
-    /// moving one track's part of it.
-    across_tracks: bool,
     double_click: bool,
 }
 
@@ -32,12 +31,11 @@ impl ClipDrag {
     pub fn new(from: Selection, id: ClipId, origin: Point) -> Self {
         Self {
             from,
-            carried: vec![(from.slot, id)],
+            carried: vec![(from, id)],
             origin,
             cursor: origin,
             started: false,
             deferred: false,
-            across_tracks: false,
             double_click: false,
         }
     }
@@ -49,7 +47,14 @@ impl ClipDrag {
     }
 
     fn slots(&self) -> Vec<usize> {
-        self.carried.iter().map(|(slot, _)| *slot).collect()
+        self.carried.iter().map(|(at, _)| at.slot).collect()
+    }
+
+    /// Every dragged clip stands in the held clip's track.
+    fn in_one_track(&self) -> bool {
+        self.carried
+            .iter()
+            .all(|(at, _)| at.track == self.from.track)
     }
 }
 
@@ -84,25 +89,36 @@ impl Grid<'_> {
             drag.carried = self
                 .selected_clips
                 .iter()
-                .filter(|c| c.track == track.id)
-                .filter_map(|c| Some((c.slot, track.clip(c.slot)?.id)))
+                .filter_map(|c| {
+                    let held = self.tracks.iter().find(|t| t.id == c.track)?;
+                    Some((*c, held.clip(c.slot)?.id))
+                })
                 .collect();
             drag.deferred = true;
-            drag.across_tracks = self.selected_clips.iter().any(|c| c.track != track.id);
         }
         Some(drag)
     }
 
+    /// The visible clip tracks, left to right: the columns a dragged selection steps by.
+    fn clip_columns(&self) -> Vec<qtable_engine::model::TrackId> {
+        self.layout
+            .columns
+            .iter()
+            .filter_map(|c| Some(self.tracks.get(c.track()?)?.id))
+            .collect()
+    }
+
     /// Where the held clip would land, or None when the release would change nothing. Several
-    /// clips stay in their track and move by whole rows, clamped so all stay on the scenes.
+    /// clips move together by whole visible clip-track columns and whole scenes, clamped so all
+    /// stay on the grid.
     pub(super) fn clip_drop(&self, drag: &ClipDrag, at: Point) -> Option<Selection> {
-        if !drag.started || self.status_row || drag.across_tracks {
+        if !drag.started || self.status_row {
             return None;
         }
         // A source removed/replaced during the gesture must not move a different clip.
-        let source = self.tracks.iter().find(|t| t.id == drag.from.track)?;
-        for &(slot, id) in &drag.carried {
-            if source.clip(slot)?.id != id {
+        for &(from, id) in &drag.carried {
+            let source = self.tracks.iter().find(|t| t.id == from.track)?;
+            if source.clip(from.slot)?.id != id {
                 return None;
             }
         }
@@ -112,36 +128,52 @@ impl Grid<'_> {
         };
         let track = self.tracks.get(t)?;
         track.slots.get(slot)?;
-        let to = if drag.carried.len() > 1 {
-            if track.id != source.id {
-                return None;
-            }
-            let first = drag.carried.first()?.0 as isize;
-            let last = drag.carried.last()?.0 as isize;
-            let offset = (slot as isize - drag.from.slot as isize)
-                .clamp(-first, source.slots.len() as isize - 1 - last);
-            Selection {
-                track: track.id,
-                slot: drag.from.slot.checked_add_signed(offset)?,
-            }
-        } else {
-            Selection {
+        if drag.carried.len() < 2 {
+            let to = Selection {
                 track: track.id,
                 slot,
-            }
+            };
+            return (to != drag.from).then_some(to);
+        }
+        let columns = self.clip_columns();
+        let column = |id| columns.iter().position(|c| *c == id).map(|c| c as isize);
+        let placed = drag
+            .carried
+            .iter()
+            .map(|(at, _)| Some((column(at.track)?, at.slot as isize)))
+            .collect::<Option<Vec<_>>>()?;
+        let left = placed.iter().map(|(c, _)| *c).min()?;
+        let right = placed.iter().map(|(c, _)| *c).max()?;
+        let top = placed.iter().map(|(_, r)| *r).min()?;
+        let bottom = placed.iter().map(|(_, r)| *r).max()?;
+        let held = column(drag.from.track)?;
+        let sideways = (column(track.id)? - held).clamp(-left, columns.len() as isize - 1 - right);
+        let down = (slot as isize - drag.from.slot as isize)
+            .clamp(-top, self.scenes.len() as isize - 1 - bottom);
+        let to = Selection {
+            track: *columns.get(usize::try_from(held + sideways).ok()?)?,
+            slot: drag.from.slot.checked_add_signed(down)?,
         };
         (to != drag.from).then_some(to)
     }
 
-    /// The slots a drop at `to` fills, for the preview outline.
-    fn drop_targets(drag: &ClipDrag, to: Selection) -> Vec<Selection> {
-        let offset = to.slot as isize - drag.from.slot as isize;
+    /// The slot each dragged clip lands on when the held clip lands on `to`, in `carried`'s
+    /// order: the same offset in visible clip-track columns and scenes. Also the preview.
+    pub(super) fn drop_targets(&self, drag: &ClipDrag, to: Selection) -> Vec<Selection> {
+        let columns = self.clip_columns();
+        let column = |id| columns.iter().position(|c| *c == id);
+        let (Some(held), Some(landed)) = (column(drag.from.track), column(to.track)) else {
+            return Vec::new();
+        };
+        let sideways = landed as isize - held as isize;
+        let down = to.slot as isize - drag.from.slot as isize;
         drag.carried
             .iter()
-            .filter_map(|&(slot, _)| {
+            .filter_map(|&(at, _)| {
+                let shifted = column(at.track)?.checked_add_signed(sideways)?;
                 Some(Selection {
-                    track: to.track,
-                    slot: slot.checked_add_signed(offset)?,
+                    track: *columns.get(shifted)?,
+                    slot: at.slot.checked_add_signed(down)?,
                 })
             })
             .collect()
@@ -187,11 +219,32 @@ impl Grid<'_> {
                 }
                 let copy = copy_modifier(state.modifiers);
                 Some(match to {
-                    Some(to) if drag.carried.len() > 1 => {
+                    // Inside one track, a selection drags as it always has.
+                    Some(to)
+                        if drag.carried.len() > 1
+                            && drag.in_one_track()
+                            && to.track == drag.from.track =>
+                    {
                         canvas::Action::publish(Action::DropClips {
                             from: drag.from,
                             slots: drag.slots(),
                             offset: to.slot as isize - drag.from.slot as isize,
+                            copy,
+                        })
+                    }
+                    Some(to) if drag.carried.len() > 1 => {
+                        let targets = self.drop_targets(&drag, to);
+                        if targets.len() != drag.carried.len() {
+                            return Some(canvas::Action::request_redraw());
+                        }
+                        canvas::Action::publish(Action::DropBlock {
+                            from: drag.from,
+                            moves: drag
+                                .carried
+                                .iter()
+                                .map(|(at, _)| *at)
+                                .zip(targets)
+                                .collect(),
                             copy,
                         })
                     }
@@ -226,7 +279,7 @@ impl Grid<'_> {
 }
 
 pub(super) fn draw(frame: &mut Frame, grid: &Grid<'_>, drag: &ClipDrag, to: Selection, copy: bool) {
-    for target in Grid::drop_targets(drag, to) {
+    for target in grid.drop_targets(drag, to) {
         outline(frame, grid, target, copy);
     }
 }

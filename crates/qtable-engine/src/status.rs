@@ -74,6 +74,12 @@ impl StatusLog {
                     push_bounded(&mut self.warnings, message, RECENT_ERRORS);
                 }
             }
+            SchedulerEvent::SkippedSend(skipped) => {
+                self.status.warning_count = self.status.warning_count.saturating_add(1);
+                let message = skipped.text();
+                self.status.last_warning = Some(message.clone());
+                push_bounded(&mut self.warnings, message, RECENT_ERRORS);
+            }
             SchedulerEvent::TrackSilent(track) => {
                 push_bounded(&mut self.silenced, track, RECENT_SILENCED);
             }

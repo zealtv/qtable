@@ -4,11 +4,13 @@ mod convert;
 mod definition;
 mod host;
 mod lookup;
+mod reference;
 mod source;
 mod variable;
 mod view;
 
 pub use convert::{Conversion, Wire, signature_text};
+pub use reference::{ArgumentWire, ReferenceError, ResolvedReference};
 
 /// What the lookups below cost, counted per thread so a test can tell a keyed search from a pass.
 #[cfg(test)]

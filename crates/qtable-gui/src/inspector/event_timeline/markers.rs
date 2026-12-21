@@ -132,3 +132,54 @@ pub(super) fn hit(
             .with_width(1.0),
     );
 }
+
+/// A grouped lane's hit: a chip on `level` of the lane at `top`, its left edge at the hit's time,
+/// reading `label` in the ink that stays legible on its fill.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn chip(
+    frame: &mut Frame,
+    layout: &Layout,
+    position: BeatTime,
+    top: f32,
+    level: usize,
+    label: &str,
+    colour: iced::Color,
+    (selected, ghost): (bool, bool),
+) {
+    use crate::inspector::lane_model::group;
+    let x = layout.x(position);
+    let width = group::chip_width(label);
+    if x > layout.label + layout.span() || x + width < layout.label {
+        return;
+    }
+    let y = RULER_HEIGHT + top + group::chip_top(level);
+    let fill = if selected { style::ACCENT } else { colour };
+    let alpha = if ghost {
+        crate::style::detail::DIM_ALPHA
+    } else {
+        1.0
+    };
+    let body = Path::rectangle(Point::new(x, y), Size::new(width, group::CHIP_HEIGHT));
+    frame.fill(&body, iced::Color { a: alpha, ..fill });
+    frame.stroke(
+        &body,
+        Stroke::default()
+            .with_color(if selected {
+                style::TEXT
+            } else {
+                style::CONTROL
+            })
+            .with_width(1.0),
+    );
+    frame.fill_text(Text {
+        content: label.to_owned(),
+        position: Point::new(x + group::CHIP_PAD, y + group::CHIP_HEIGHT / 2.0),
+        color: iced::Color {
+            a: alpha,
+            ..crate::control::theme::ink(fill)
+        },
+        size: iced::Pixels(group::CHIP_TEXT),
+        align_y: iced::alignment::Vertical::Center,
+        ..Default::default()
+    });
+}

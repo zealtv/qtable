@@ -70,12 +70,7 @@ impl Worker {
         loop {
             marks::pass(GAP);
             let now = Instant::now();
-            // Device On changes due by now apply before anything is stamped.
-            if self.streams.turn(self.stages.values(), now) {
-                self.sync_generators();
-            }
-            self.streams.receive_until(now, self.held_beat(now));
-            self.plan(now);
+            self.open_pass(now);
             if self.stages.sending() {
                 self.dispatch_turn(now);
                 continue;
@@ -167,6 +162,24 @@ impl Worker {
                 .send(SchedulerEvent::Error(unresolved_error(output)));
         }
         sent
+    }
+
+    /// The start of a pass at `now`: the plan is refilled, Device On changes due by now apply, and
+    /// streams stamp what has fallen due.
+    ///
+    /// Planning comes first, so the held beat reads the plan this pass will act on: a boundary
+    /// that only enters the plan on a late pass holds the turns and the stamping as one already
+    /// there does. The turns stop at that beat: a clip launching or stopping there (a follow
+    /// action, say) re-syncs automation, and a lane that is off from there turns the device off at
+    /// the beat, so a change of the lane it replaces, due after the beat, must wait for it
+    /// (decided 2026-12-20; a late pass used to apply it first and stamp blocks after the beat).
+    pub(super) fn open_pass(&mut self, now: Instant) {
+        self.plan(now);
+        let held = self.held_beat(now);
+        if self.streams.turn(self.stages.values(), held.unwrap_or(now)) {
+            self.sync_generators();
+        }
+        self.streams.receive_until(now, held);
     }
 
     /// `held_beat` of the pending plan, while any stream is live.
@@ -384,6 +397,7 @@ mod held_beat_tests {
             packet: None,
             switch: None,
             follows: None,
+            refers: None,
         }
     }
 

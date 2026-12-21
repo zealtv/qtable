@@ -194,9 +194,21 @@ fn unclosed(after: &str) -> ModelError {
     })
 }
 
+/// What a message's references read as its send is built ([`MessageArgument::evaluate`]): the
+/// argument the track's Target sends for the one named then, None where it sends nothing (the
+/// reference dangles, or its Enum value selects no option). The planner reads stored values
+/// (`Track::reference_value`).
+pub type ReadReference<'a> = &'a dyn Fn(&Reference) -> Option<OscArgument>;
+
+/// The reader for a message that can hold no reference (a Triggers row, which no track's Target
+/// stands behind): it reads nothing.
+pub fn no_references(_: &Reference) -> Option<OscArgument> {
+    None
+}
+
 /// One argument of a message lane: a typed value, or an expression worked out at each send.
 /// The four values store as an event's arguments do (`Int(1)`), and an expression as its
-/// text: `Expr("rand(0.2, 0.8)")`.
+/// text: `Expr("rand(0.2, 0.8)")`, a reference too: `Expr("target.opacity")`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum MessageArgument {
     Int(i32),
@@ -218,23 +230,36 @@ impl MessageArgument {
         })
     }
 
-    /// The value one send carries.
-    pub fn evaluate(&self, draw: &Draw) -> OscArgument {
+    /// The value one send carries: a reference's from `read`, an expression's drawn by `draw`.
+    /// None where a reference reads nothing, so the send has nothing to carry.
+    pub fn evaluate(&self, draw: &Draw, read: ReadReference) -> Option<OscArgument> {
         match self {
-            Self::Expr(expression) => expression.evaluate(draw),
-            other => other.value().expect("a value argument has a value"),
+            Self::Expr(expression) => match expression.reference() {
+                Some(reference) => read(reference),
+                None => expression.evaluate(draw),
+            },
+            other => other.value(),
         }
     }
 
-    /// The type it sends, fixed when typed.
-    pub fn field_type(&self) -> FieldType {
+    /// What it reads, when it is a reference.
+    pub fn reference(&self) -> Option<&Reference> {
         match self {
+            Self::Expr(expression) => expression.reference(),
+            _ => None,
+        }
+    }
+
+    /// The type it sends, fixed when typed. None for a reference, whose type its track decides
+    /// (`ResolvedReference::field_type`).
+    pub fn field_type(&self) -> Option<FieldType> {
+        Some(match self {
             Self::Int(_) => FieldType::Int,
             Self::Float(_) => FieldType::Float,
             Self::String(_) => FieldType::String,
             Self::Bool(_) => FieldType::Bool,
-            Self::Expr(expression) => expression.field_type(),
-        }
+            Self::Expr(expression) => return expression.field_type(),
+        })
     }
 
     /// The argument as message text writes it, so that parsing it gives it back
@@ -283,14 +308,15 @@ impl MessageLane {
                 .any(|a| matches!(a, MessageArgument::Expr(_)))
     }
 
+    /// The Target values the lane reads, in the order its arguments sit.
+    pub fn references(&self) -> impl Iterator<Item = &Reference> {
+        self.arguments.iter().filter_map(MessageArgument::reference)
+    }
+
     /// Whether an expression in the lane shuffles or steps, so its hits count their place in
     /// the lane ([`Draw::count`]).
     pub fn counts_hits(&self) -> bool {
-        self.path.expressions().any(Expression::counts_hits)
-            || self
-                .arguments
-                .iter()
-                .any(|a| matches!(a, MessageArgument::Expr(e) if e.counts_hits()))
+        message_counts_hits(&self.path, &self.arguments)
     }
 
     /// Whether two lanes send the same message. Floats compare by their bits: `0.0` and
@@ -317,38 +343,60 @@ impl MessageLane {
             !self.key.0.is_empty(),
             "a message lane key must not be empty",
         )?;
-        self.path.validate()?;
-        require(
-            self.arguments.len() <= 16,
-            "a message takes at most 16 arguments",
-        )?;
-        for argument in &self.arguments {
-            match argument {
-                MessageArgument::String(text) => {
-                    require(!text.contains('\0'), "OSC string must not contain NUL")?
-                }
-                MessageArgument::Float(value) => {
-                    require(value.is_finite(), "a message Float must be finite")?
-                }
-                _ => {}
-            }
-        }
-        Ok(())
+        validate_message(&self.path, &self.arguments)
     }
 
     /// Rust's f32 Debug formatter emits the shortest round-tripping decimal,
     /// including a point or exponent: 2000.0 stays Float rather than becoming Int.
     pub fn text(&self) -> String {
-        let mut text = match self.path.address() {
-            OscAddress::Relative(path) => path.clone(),
-            OscAddress::Absolute(path) => format!("abs {path}"),
-        };
-        for argument in &self.arguments {
-            text.push(' ');
-            text.push_str(&argument.text());
-        }
-        text
+        message_text(&self.path, &self.arguments)
     }
+}
+
+/// Whether a whole message, wherever it is kept (a clip's message lane, a Triggers row), shuffles
+/// or steps in its path or an argument, so its sends count their place ([`Draw::count`]).
+pub(crate) fn message_counts_hits(path: &MessagePath, arguments: &[MessageArgument]) -> bool {
+    path.expressions().any(Expression::counts_hits)
+        || arguments
+            .iter()
+            .any(|a| matches!(a, MessageArgument::Expr(e) if e.counts_hits()))
+}
+
+/// The checks every whole message passes, wherever it is kept (a clip's message lane, a
+/// Triggers row): its path, at most 16 arguments, no NUL in a String, no Float that isn't
+/// finite.
+pub(crate) fn validate_message(path: &MessagePath, arguments: &[MessageArgument]) -> ModelResult {
+    path.validate()?;
+    require(
+        arguments.len() <= 16,
+        "a message takes at most 16 arguments",
+    )?;
+    for argument in arguments {
+        match argument {
+            MessageArgument::String(text) => {
+                require(!text.contains('\0'), "OSC string must not contain NUL")?
+            }
+            MessageArgument::Float(value) => {
+                require(value.is_finite(), "a message Float must be finite")?
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// A whole message as its text writes it, so that `parse_message` gives it back: `abs` before
+/// an absolute address, then each argument ([`MessageArgument::text`]).
+pub fn message_text(path: &MessagePath, arguments: &[MessageArgument]) -> String {
+    let mut text = match path.address() {
+        OscAddress::Relative(path) => path.clone(),
+        OscAddress::Absolute(path) => format!("abs {path}"),
+    };
+    for argument in arguments {
+        text.push(' ');
+        text.push_str(&argument.text());
+    }
+    text
 }
 
 /// One argument as message text writes it, so that parsing it gives it back: `1` an Int, `1.0` a
@@ -480,18 +528,34 @@ pub fn parse_message(text: &str) -> ModelResult<(MessagePath, Vec<MessageArgumen
 /// The byte index of the brace that closes an expression whose text starts after its `{`:
 /// the first `}` outside quotes.
 fn expression_end(group: &str) -> Option<usize> {
+    unquoted(group)
+        .find(|&(_, c)| c == '}')
+        .map(|(index, _)| index)
+}
+
+/// The characters of `text` outside quoted text, with their byte indices, as the message is
+/// read: a `"` opens or closes a quote, and inside one a backslash escapes the next character.
+/// The quotes themselves are left out.
+pub(crate) fn unquoted(text: &str) -> impl Iterator<Item = (usize, char)> + '_ {
     let mut quoted = false;
     let mut escaped = false;
-    for (index, c) in group.char_indices() {
-        match c {
-            _ if escaped => escaped = false,
-            '\\' if quoted => escaped = true,
-            '"' => quoted = !quoted,
-            '}' if !quoted => return Some(index),
-            _ => {}
+    text.char_indices().filter(move |&(_, c)| {
+        if escaped {
+            escaped = false;
+            return false;
         }
-    }
-    None
+        match c {
+            '\\' if quoted => {
+                escaped = true;
+                false
+            }
+            '"' => {
+                quoted = !quoted;
+                false
+            }
+            _ => !quoted,
+        }
+    })
 }
 
 fn word<'a>(rest: &mut &'a str) -> &'a str {

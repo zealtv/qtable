@@ -628,6 +628,79 @@ fn footer_rows_share_the_panel_inset_and_point_fields_keep_their_widths() {
     }
 }
 
+/// At a Detail View too narrow for all three point fields, Curve leaves whole, last in, first out;
+/// Position and Value keep their widths and nothing clips or squeezes (whole elements leave
+/// when room runs out, decided 2026-12-20).
+#[test]
+fn a_narrow_point_row_drops_curve_whole_and_keeps_position_and_value() {
+    let project =
+        qtable_engine::file::load(std::path::Path::new("tests/fixtures/lanes.ron")).unwrap();
+    let track = &project.tracks[0];
+    let clip = track.slots[0].clip.as_ref().unwrap();
+    let target = clip
+        .lanes
+        .iter()
+        .find_map(|l| l.envelope())
+        .unwrap()
+        .target
+        .clone();
+    let key = ClipKey {
+        track: track.id,
+        slot: 0,
+        id: clip.id,
+        epoch: 0,
+    };
+    let (drafts, errors) = (HashMap::new(), HashMap::new());
+    let focus = ControlFocus::default();
+    let fields = Fields {
+        track: track.id,
+        slot: 0,
+        drafts: &drafts,
+        errors: &errors,
+        controls: Controls::new(crate::control::LIVE_DARK, &focus),
+    };
+    let renderer = crate::grid::test_renderer();
+    let choice = Choice {
+        tab: EditorTab::Envelopes,
+        device: Some(target.device),
+        argument: Some(target.clone()),
+        only_adjusted: false,
+    };
+    let widths = |width: f32| {
+        let point = event_strip::view(
+            &project,
+            clip,
+            &fields,
+            (None, None, Some(target.clone()), Some(0)),
+        );
+        let mut footer = view(
+            &project,
+            key,
+            0,
+            (&choice, None, None, None),
+            &fields,
+            point,
+        );
+        let mut tree = Tree::new(&footer);
+        let node = footer.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(width, 600.0)),
+        );
+        [0, 1, 2].map(|i| at_path(&node, &[1, 1, 0, i]).width)
+    };
+    let inset = 2.0 * f32::from(detail::PANEL_INSET);
+    let all = 100.0 + 72.0 + 72.0 + 2.0 * detail::CONTROL_GAP + inset;
+    assert_eq!(widths(all), [100.0, 72.0, 72.0], "all three fit");
+    for width in [
+        all - 1.0,
+        all - 8.0,
+        100.0 + 72.0 + detail::CONTROL_GAP + inset,
+    ] {
+        assert_eq!(widths(width), [100.0, 72.0, 0.0], "Curve leaves at {width}");
+    }
+}
+
 /// An Enum Value takes the width of its longest level, so a long level name shows whole; a
 /// Float Value keeps 72 and a short Enum never goes narrower than that (decided 2026-12-19).
 #[test]
@@ -730,4 +803,50 @@ fn an_enum_value_is_wide_enough_for_its_longest_level_and_a_float_value_stays_72
         .find(|t| t.parameter.0 == "level")
         .unwrap();
     assert_eq!(value_width(&project, &level), 72.0);
+}
+
+/// An Enum Value's face measures its levels as the pick list draws them, and a level wider than
+/// the 220 pt cap ends in `…` on the closed face instead of wrapping (the list keeps the name).
+#[test]
+fn a_level_wider_than_the_cap_ends_in_an_ellipsis_on_the_face() {
+    use crate::control::{NAME_MAX_WIDTH, SizeRole, measure};
+    let size = iced::Pixels(detail::TEXT_SIZE as f32);
+    let long = "Strobe sweep with a long tail and a slow fade ".repeat(3);
+    let role = SizeRole::options([long.as_str()]);
+    assert_eq!(role.width(), iced::Length::Fixed(NAME_MAX_WIDTH));
+    let shown = role.face_label(&long);
+    assert!(
+        shown.ends_with('…') && shown.len() < long.len(),
+        "{shown:?}"
+    );
+    let room = NAME_MAX_WIDTH - 4.0 - crate::control::arrow::TEXT_CLEARANCE;
+    assert!(measure::width(&shown, measure::Face::picker(size)) <= room);
+    // A level that fits shows whole.
+    let fits = SizeRole::options(["Off", "Strobe"]);
+    assert_eq!(fits.face_label("Strobe"), "Strobe");
+}
+
+/// An Enum Value measures its levels with the shaping the pick list draws them in: a name with
+/// glyphs the value font lacks (here Japanese, 88 pt where Basic shaping measures 74) gets the
+/// room it needs rather than wrapping or clipping on the face.
+#[test]
+fn a_level_with_fallback_glyphs_gets_the_width_the_pick_list_draws_it_in() {
+    use crate::control::{SizeRole, measure};
+    let size = iced::Pixels(detail::TEXT_SIZE as f32);
+    let label = "強い光、速い点滅の長い名前";
+    let drawn = measure::width(label, measure::Face::picker(size))
+        + 4.0
+        + crate::control::arrow::TEXT_CLEARANCE;
+    let basic = measure::width(label, measure::Face::value(size))
+        + 4.0
+        + crate::control::arrow::TEXT_CLEARANCE;
+    assert!(
+        drawn > basic,
+        "Basic under-measures {label}: {basic} against {drawn}"
+    );
+    assert!(
+        matches!(SizeRole::options([label]).width(), iced::Length::Fixed(w) if w >= drawn.ceil()),
+        "{:?} against {drawn}",
+        SizeRole::options([label]).width()
+    );
 }

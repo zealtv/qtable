@@ -1,6 +1,6 @@
 #!/bin/bash
 # Capture the qtable GUI window, unattended, with no clicks or key input (the machine stays in use meanwhile).
-#   tools/gui-capture.sh <output.png> [--show-map-mode | --show-map-learn | --show-map-inspect-cc | --show-map-inspect-note | --show-map-inspect-encoder | --show-map-inspect-trigger | --show-map-inspect-none | --show-key-map | --show-key-learn | --show-key-inspect | --show-events-hits | --show-message-lanes | --show-lanes | --show-tab-events | --show-tab-envelopes | --show-tab-overview | --show-one-lane | --show-one-lane-unlinked | --show-one-lane-level | --show-segment-hover | --show-segment-hover-lanes | --show-no-lane | --show-device-chooser | --show-control-chooser | --show-menu-point | --show-menu-space | --show-menu-selection | --show-menu-envelope-enabled | --show-menu-envelope-disabled | --show-envelope | --show-points-gestures | --show-points-curvature | --show-points-discrete | --show-points-typed | --show-draw-switch | --show-draw-steps | --show-draw-hits | --show-multi-clip-selected | --show-multi-clip-moved | --show-multi-clip-block | --show-multi-clip-pasted | --select-first-clip | --select-first-scene | --select-first-track | --select-first-group | --select-first-output | --select-main | --show-typed-slot-open | --show-typed-slot-made | --show-typed-slot-refused | --show-launch | --show-hit-menu | --show-hit-copy | --show-menu | --show-menu-empty | --show-menu-track | --show-menu-group | --show-menu-output | --show-menu-main | --show-route-dropdown | --show-track-paste | --show-group-paste | --show-output-paste | --show-menu-track-paste | --show-track-duplicate | --show-group-duplicate | --show-output-duplicate | --show-undo | --show-redo | --show-shortcut-settings | --show-shortcut-settings-typing | --show-shortcut-save-rejected | --show-shortcut-save-as] [project.ron]
+#   tools/gui-capture.sh <output.png> [--show-map-mode | --show-map-learn | --show-map-inspect-cc | --show-map-inspect-note | --show-map-inspect-encoder | --show-map-inspect-trigger | --show-map-inspect-none | --show-key-map | --show-key-learn | --show-key-inspect | --show-events-hits | --show-message-lanes | --show-lanes | --show-tab-events | --show-tab-envelopes | --show-tab-overview | --show-one-lane | --show-one-lane-unlinked | --show-one-lane-level | --show-segment-hover | --show-segment-hover-lanes | --show-no-lane | --show-device-chooser | --show-control-chooser | --show-menu-point | --show-menu-space | --show-menu-selection | --show-menu-envelope-enabled | --show-menu-envelope-disabled | --show-envelope | --show-points-gestures | --show-points-curvature | --show-points-discrete | --show-points-typed | --show-draw-switch | --show-draw-steps | --show-draw-hits | --show-multi-clip-selected | --show-multi-clip-moved | --show-multi-clip-block | --show-multi-clip-pasted | --select-first-clip | --select-first-scene | --select-first-track | --select-first-group | --select-first-output | --select-main | --show-typed-slot-open | --show-typed-slot-made | --show-typed-slot-refused | --show-launch | --show-hit-menu | --show-hit-copy | --show-menu | --show-menu-empty | --show-menu-track | --show-menu-group | --show-menu-output | --show-menu-main | --show-menu-argument | --show-route-dropdown | --show-track-paste | --show-group-paste | --show-output-paste | --show-menu-track-paste | --show-track-duplicate | --show-group-duplicate | --show-output-duplicate | --show-undo | --show-redo | --show-shortcut-settings | --show-shortcut-settings-typing | --show-shortcut-save-rejected | --show-shortcut-save-as] [project.ron]
 # Builds the debug GUI with the dev-hooks feature (release builds have none of the hooks), opens it (with the project if given), brings it to the front for ~5 s,
 # captures just its window, then quits it. Run from anywhere; paths are relative to the repo root.
 # --show-multi-clip-selected selects three clips of the first track (A, B on rows 1-2, C on row 4) with a click, a Shift-click and a
@@ -27,6 +27,8 @@
 # --show-shortcut-<name> presses ⌘, (settings), ⌘, after typing a tempo (settings-typing), ⌘S after typing
 # a tempo the engine refuses (save-rejected), or ⇧⌘S (save-as, which only opens the dialog). No plain ⌘S capture: it would overwrite the project through the ordinary key message.
 # --show-menu-track-paste copies a track before opening its header menu; output-paste shows all outputs.
+# --show-menu-argument opens the Argument menu (Re-Enable Automation, Copy Reference) of the first Target parameter's first
+# argument, as a right-click on its control does (try crates/qtable-gui/tests/fixtures/target-values.ron).
 # QTABLE_CAPTURE_DETAIL_VIEW=devices|clip|closed|both|both-header|clip-only|devices-only|empty-slot|blank-header|no-devices|device-selected|device-off sets up the status bar's
 # clip and device thumbnails after the selection flag has run (e.g. --select-first-clip with devices, or
 # --select-first-scene with devices; try examples/grid-demo.ron). both stacks Clip View above Device View through the toggles;
@@ -41,6 +43,8 @@
 # message; a selected hit is the startup selection (crates/qtable-gui/tests/fixtures/paths.ron shows two outputs).
 # QTABLE_CAPTURE_ZOOM=<start>,<visible> zooms the shown clip's editor to that window in ticks, through the
 # ordinary zoom action (try 960,1920 with --show-tab-events, --show-one-lane or --show-tab-overview).
+# QTABLE_CAPTURE_OPEN_GROUPS=1 opens the shown clip's Triggers groups into their rows' lanes, as their triangles do
+# (try crates/qtable-gui/tests/fixtures/triggers-lanes.ron with --show-lane-info).
 # QTABLE_CAPTURE_GRID=<ticks> sets the clip editor's Grid to the one that many ticks long (480 is 1/8, 120 is 1/32, 1 is Off).
 # QTABLE_CAPTURE_ZOOM_SELECT=<start>,<end> (with QTABLE_CAPTURE_ZOOM) selects that tick range on every lane.
 # QTABLE_CAPTURE_SCROLL=<points> scrolls the Events/Overview lane list down that far (clamped to its end),
@@ -54,6 +58,10 @@
 # QTABLE_CAPTURE_BROWSER_WIDTH=<points> opens the Browser (the mapping list too) at that width.
 # QTABLE_CAPTURE_DETAIL_HEIGHT=<points> drags the Detail View to that height (clamped like a drag), for short or minimum Detail View checks.
 # QTABLE_CAPTURE_WINDOW=<width>x<height> opens the window at that size in points (short-window checks).
+# QTABLE_CAPTURE_CHAIN=triggers adds a Triggers device of sixteen rows to the shown track (with --select-first-track),
+# a key and a note mapped to two of them; triggers-expanded expands it, triggers-selected also selects a row to type
+# in place, and triggers-map shows it collapsed in MIDI Map Mode; triggers-range adds a note range from C2 over the
+# list, and triggers-range-map shows that in MIDI Map Mode.
 # QTABLE_CAPTURE_CHAIN=monitor-table or monitor-log adds an expanded Monitor to the shown track's chain, plays and
 # launches the first scene (with --select-first-track, --select-first-group or --select-first-output and
 # examples/grid-demo.ron); QTABLE_CAPTURE_MONITOR_FILTER=<text> stores that filter on it.
@@ -283,7 +291,7 @@ elif case "${1:-}" in --show-route-no-output | --show-route-group | --show-route
     export QTABLE_CAPTURE_CLIP=route-dropdown
     export QTABLE_CAPTURE_ROUTE_STATE="${1#--show-route-}"
     shift
-elif case "${1:-}" in --show-menu | --show-menu-empty | --show-menu-track | --show-menu-group | --show-menu-output | --show-menu-main | --show-route-dropdown) true ;; *) false ;; esac; then
+elif case "${1:-}" in --show-menu | --show-menu-empty | --show-menu-track | --show-menu-group | --show-menu-output | --show-menu-main | --show-menu-argument | --show-route-dropdown) true ;; *) false ;; esac; then
     export QTABLE_CAPTURE_CLIP="${1#--show-}"
     shift
 elif [ "${1:-}" = "--show-track-paste" ]; then

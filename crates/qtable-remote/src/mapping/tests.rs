@@ -3482,3 +3482,84 @@ fn a_float_argument_with_inexact_range_ends_reaches_both_ends() {
         }
     }
 }
+
+/// A range over a Triggers list: the learned note fires the first row and each note above it the
+/// row that far down, as the list stands at the drain; a note-off, a note below the range, one
+/// past the last row or on another channel fires nothing, and a row's own mapping on the same
+/// note fires beside it, in mapping-list order.
+#[test]
+fn a_range_fires_rows_by_position_as_the_list_stands_at_each_drain() {
+    let mut project = project();
+    let mut list = TriggersDevice::default();
+    for text in ["/a", "/b", "/c"] {
+        let row = TriggerRow::parse(list.fresh_key(), "", text).unwrap();
+        list.entries.push(row);
+    }
+    // Beside the Target, ahead of the track's probe: the chain keeps category order.
+    project.tracks[0]
+        .devices
+        .insert(1, Device::new(DeviceId(9), DeviceKind::Triggers(list)));
+    let note = |number| {
+        Source::Midi(MidiSource {
+            channel: 1,
+            message: MidiMessage::Note(number),
+        })
+    };
+    let range = ControlRef::EventList {
+        track: TrackId(1),
+        device: DeviceId(9),
+    };
+    let row = |key: &str| EventRef {
+        device: DeviceId(9),
+        key: EntryKey(key.into()),
+    };
+    project.mappings.push(binding(1, note(36), range));
+    project.mappings.push(binding(
+        2,
+        note(37),
+        ControlRef::Event {
+            track: TrackId(1),
+            event: row("t3"),
+        },
+    ));
+    let fired = |commands: Vec<Command>| -> Vec<EventRef> {
+        commands
+            .into_iter()
+            .map(|command| match command {
+                Command::FireEvent { event, .. } => event,
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    };
+    let mut resolver = MappingResolver::default();
+    let commands = resolve(
+        &mut resolver,
+        &project,
+        &[
+            midi(&[0x90, 36, 100]),
+            midi(&[0x80, 36, 0]),
+            midi(&[0x90, 38, 100]),
+            midi(&[0x90, 35, 100]),
+            midi(&[0x90, 39, 100]),
+            midi(&[0x91, 36, 100]),
+            midi(&[0x90, 37, 100]),
+        ],
+    );
+    assert_eq!(
+        fired(commands),
+        [row("t1"), row("t3"), row("t2"), row("t3")],
+        "37 fires the range's second row, then its own mapping's row"
+    );
+    // The list moved on: t3 first and a fourth row added.
+    let list = project.tracks[0].devices[1].triggers_mut().unwrap();
+    let moved = list.entries.remove(2);
+    list.entries.insert(0, moved);
+    let added = TriggerRow::parse(list.fresh_key(), "", "/d").unwrap();
+    list.entries.push(added);
+    let commands = resolve(
+        &mut resolver,
+        &project,
+        &[midi(&[0x90, 36, 100]), midi(&[0x90, 39, 100])],
+    );
+    assert_eq!(fired(commands), [row("t3"), row("t4")]);
+}

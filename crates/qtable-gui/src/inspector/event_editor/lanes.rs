@@ -291,23 +291,35 @@ pub(crate) fn event_definition(app: &App, target: Target) -> Option<EventRef> {
     }
 }
 pub(crate) fn open_menu(app: &mut App, target: Target) {
+    open_menu_selecting(app, target, true);
+}
+
+/// The lane menu of `target` with the lane selection left as it is: a Triggers group's header,
+/// which stands for no one row.
+pub(crate) fn open_menu_unselected(app: &mut App, target: Target) {
+    open_menu_selecting(app, target, false);
+}
+
+fn open_menu_selecting(app: &mut App, target: Target, selecting: bool) {
     if !valid(app, target) {
         return;
     }
-    let clip = clip_owned(app, target.key).unwrap();
-    if !rows(
-        &app.clip_view.editor,
-        target.key,
-        &app.project().definitions,
-        app.project().track(target.key.track),
-        &clip,
-    )
-    .contains(&target.row)
-    {
-        select(app, target.key, target.row, false);
-    }
-    if let Some(selection) = &mut app.clip_view.editor.lanes {
-        selection.headers = true;
+    if selecting {
+        let clip = clip_owned(app, target.key).unwrap();
+        if !rows(
+            &app.clip_view.editor,
+            target.key,
+            &app.project().definitions,
+            app.project().track(target.key.track),
+            &clip,
+        )
+        .contains(&target.row)
+        {
+            select(app, target.key, target.row, false);
+        }
+        if let Some(selection) = &mut app.clip_view.editor.lanes {
+            selection.headers = true;
+        }
     }
     app.clip_view.editor.focused = true;
     app.open_overlay(crate::overlay::Overlay::Context(OpenMenu {

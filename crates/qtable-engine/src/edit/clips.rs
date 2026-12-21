@@ -229,6 +229,61 @@ pub(super) fn move_clips(
     Ok(())
 }
 
+/// `ProjectEdit::MoveClipsAcross`: every check and every read before the first write, so a
+/// refusal changes nothing and the clips may land on one another's old slots.
+pub(super) fn move_clips_across(
+    project: &mut Project,
+    moves: &[super::ClipMove],
+    copy: bool,
+) -> Result<EditReport, ModelError> {
+    if moves.is_empty() {
+        return Err(err("no clips to move"));
+    }
+    let mut read = Vec::with_capacity(moves.len());
+    for (i, &(from, to)) in moves.iter().enumerate() {
+        if moves[..i].iter().any(|(other, _)| *other == from) {
+            return Err(err("a slot is listed twice"));
+        }
+        if moves[..i].iter().any(|(_, other)| *other == to) {
+            return Err(err("two clips would land in one slot"));
+        }
+        let destination = project.track(to.0).ok_or_else(|| err("unknown track"))?;
+        if !destination.capabilities().holds_clips {
+            return Err(err("this track holds no clips"));
+        }
+        if to.1 >= destination.slots.len() {
+            return Err(err("clips would move past the scenes"));
+        }
+        let source = project.track(from.0).ok_or_else(|| err("unknown track"))?;
+        let clip = source
+            .clip(from.1)
+            .cloned()
+            .ok_or_else(|| err("source slot is empty"))?;
+        let carried = Carried::from_clip(&project.definitions, source, &clip);
+        read.push((from, to, clip, carried));
+    }
+    let mut report = EditReport::default();
+    if read.iter().all(|(from, to, ..)| from == to) {
+        return Ok(report);
+    }
+    if !copy {
+        for &(from, ..) in &read {
+            get_slot(project, from.0, from.1)?.clip = None;
+        }
+    }
+    for (from, to, mut clip, carried) in read {
+        if to.0 != from.0 {
+            report.absorb(rehome::rehome_clip(project, to.0, &mut clip, &carried)?);
+        }
+        if copy {
+            paste_clip(project, to.0, to.1, clip, "")?;
+        } else {
+            get_slot(project, to.0, to.1)?.clip = Some(clip);
+        }
+    }
+    Ok(report)
+}
+
 pub(super) fn recolour(
     project: &mut Project,
     track: TrackId,
@@ -246,6 +301,30 @@ pub(super) fn rename(
     name: String,
 ) -> Result<(), ModelError> {
     get_clip(project, track, slot)?.name = name;
+    Ok(())
+}
+
+/// Names every listed clip `name`, or refuses the whole edit when the list is empty or any slot
+/// holds no clip. A clip that already has the name is left untouched, so its track stays shared
+/// with the undo history.
+pub(super) fn rename_many(
+    project: &mut Project,
+    clips: &[(TrackId, usize)],
+    name: &str,
+) -> Result<(), ModelError> {
+    if clips.is_empty() {
+        return Err(err("no clips to rename"));
+    }
+    for &(track, slot) in clips {
+        if project
+            .clip(track, slot)
+            .ok_or_else(|| err("slot is empty"))?
+            .name
+            != name
+        {
+            rename(project, track, slot, name.to_owned())?;
+        }
+    }
     Ok(())
 }
 
@@ -430,5 +509,28 @@ pub(super) fn set_slot_stop_button(
     enabled: bool,
 ) -> Result<(), ModelError> {
     get_slot(project, track, slot)?.has_stop_button = enabled;
+    Ok(())
+}
+
+/// Turns the stop button of every listed slot on or off, or refuses the whole edit when the
+/// list is empty or any slot is missing. A slot already in that state is left untouched.
+pub(super) fn set_slot_stop_buttons(
+    project: &mut Project,
+    slots: &[(TrackId, usize)],
+    enabled: bool,
+) -> Result<(), ModelError> {
+    if slots.is_empty() {
+        return Err(err("no slots to change"));
+    }
+    for &(track, slot) in slots {
+        if project
+            .clip_slot(track, slot)
+            .ok_or_else(|| err("slot index out of range"))?
+            .has_stop_button
+            != enabled
+        {
+            set_slot_stop_button(project, track, slot, enabled)?;
+        }
+    }
     Ok(())
 }

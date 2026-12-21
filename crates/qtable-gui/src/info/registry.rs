@@ -27,6 +27,8 @@ macro_rules! entries {
 
 entries! {
     ReEnableAutomation: "Re-Enable Automation", "Return overridden arguments to their clip envelopes. Manual changes override one argument until re-enabled or a clip containing its envelope launches.";
+    CopyReference: "Copy Reference", "Copy the text a message uses to read this argument, such as {target.opacity}. Paste it into a message on this track: each hit sends the value this control has at the hit's beat.";
+    CopyReferenceUnavailable: "Copy Reference", "Unavailable: a message on this track can't read this argument by its key. Two Targets on the track have a parameter with this key; rename one.";
     ShowEnvelope: "Show Envelope", "Open this control's envelope at full height in the selected clip's Detail View. The first point you draw adds the envelope if the clip has none.";
     ShowEnvelopeNoClip: "Show Envelope", "Unavailable: no clip is selected. Select a clip on this control's track; a playing clip does not count.";
     CaptureToSelectedClip: "Capture to Selected Clip", "Write this control's current value into the selected clip, replacing its envelope there if it has one. Launching the clip sets the control to this value.";
@@ -37,6 +39,13 @@ entries! {
     TargetAddParameter: "Add Parameter", "Add a parameter: one OSC message with held arguments. Define it here and edit its values on the generated face. It starts with one Float argument from 0 to 1.";
     TargetDeleteEntry: "Delete", "Delete the selected event, parameter or path variable. An event takes its lanes and hits with it; a variable takes its braces, and its hits follow.";
     TargetEvent: "Event", "Click the title, while the Target is expanded, to select this event for editing. Delete removes it with the lanes and hits that play it. Up and Down move the selection.";
+    TriggersList: "Triggers", "OSC messages, each fired by its number, a note, a key or a clip hit. Expand to edit. In MIDI Map Mode, click here and press the pad for row 1: the notes above it fire the rows below.";
+    TriggersFire: "Fire Trigger", "Sends this row's message now, as a clip hit would. In Map Mode, click it, then press a note or a key to fire the row from a controller.";
+    TriggersRow: "Trigger", "Click it, while the device is expanded, to select the row and type its name and message in place. Drag it to reorder. Delete removes it with the lanes, hits and mappings that use it.";
+    TriggersName: "Trigger Name", "An optional name, shown instead of the message while the device is collapsed. Clips and mappings keep pointing at the row when it is renamed.";
+    TriggersMessage: "Trigger Message", "The whole message: a path, then up to 16 arguments (1 Int, 1.0 Float, true Bool, a word or quotes for a String). abs skips the Paths above it. Every hit follows a change.";
+    TriggersNew: "New Trigger", "Type a message and press Return to add a row at the end. The field keeps the keyboard, so a list types in line by line.";
+    TriggersPath: "Triggers Path", "The device's own path piece, between the track's path and each relative row. It holds no braces.";
     MonitorView: "Monitor View", "Table lists each address's last values, rate, count and age; Log lists messages and send times. Right-click to inspect or copy every typed argument. Pause first in busy traffic.";
     MonitorFilter: "Monitor Filter", "Show only addresses that contain this text. Empty shows every address. The filter is stored with the Monitor.";
     MonitorPause: "Monitor Pause", "Freeze this Monitor's view. Messages keep arriving and the other Monitors keep moving; unpause to catch up.";
@@ -160,7 +169,7 @@ entries! {
     TrackStop: "Track Stop Button", "Stop this track's clips at the next global quantisation boundary.";
     StopAll: "Stop All Clips", "Stop every track's clips at the next global quantisation boundary. The transport keeps running.";
     FollowActionsToggle: "Follow Actions Toggle", "Turn every clip and scene Follow Action on or off together. Dim means all Follow Actions are off.";
-    ClipSlot: "Clip Slot", "Shift-click or Shift+arrows select the slots from the last click to here, across tracks; Command-click adds or removes one. Drag to move, Option-drag (Ctrl on Windows) to copy. Arrows select.";
+    ClipSlot: "Clip Slot", "Shift-click or Shift+arrows select from the last click to here, across tracks; Command-click adds or removes one. Drag to move all selected clips, Option-drag (Ctrl on Windows) to copy.";
     EmptySlot: "Empty Clip Slot", "Double-click or ⇧⌘M adds a clip, or select it and press / to type a message. Shift- or Command-click selects it with other slots. Empty slots separate Follow Action groups.";
     MapSceneLaunch: "Scene Launch", "Assign this to a MIDI controller or keyboard key to launch the highlighted scene.";
     MapSceneCancel: "Cancel Scene Launch", "Assign this to a MIDI controller or keyboard key to cancel the launch of a triggered scene.";
@@ -174,16 +183,16 @@ entries! {
     GroupFold: "Fold Group", "Show or hide this group's tracks.";
     GroupStop: "Stop Group", "Stop every track in this group at the next global quantisation boundary.";
     GroupLaunch: "Launch Group Slot", "Launch this row across the group's tracks only; other tracks keep playing. Empty slots with stop buttons stop their tracks.";
-    GroupSlot: "Group Slot", "Striped where the group's tracks have clips in this row. Click to select one of them.";
+    GroupSlot: "Group Slot", "Striped where the group's tracks have clips in this row. Click to select its tracks' clips in this row, folded or not: Delete, ⌘C, ⌘X, ⌘D and 0 act on them.";
     AddTrack: "Add Track", "Add a track to the right of the existing tracks (⌘T, or Insert Track in a track's right-click menu).";
     AddScene: "Add Scene", "Insert a scene below the selected scene or clip slot (⌘I, or Insert Scene in a scene's right-click menu). It keeps that scene's name, tempo and time signature.";
     GroupTracks: "Group Tracks", "Put one or more selected adjacent plain tracks in a group (⌘G, or a track's right-click menu). Members route to Group.";
     CreateClip: "Create Clip", "Create an empty OSC clip in the selected slot (⇧⌘M).";
     DeleteClip: "Delete Clip", "Remove the clip from the selected slot, or every selected clip; the slots stay. Delete or Backspace does the same while the grid has focus.";
-    ToggleSlotStop: "Slot Stop Button", "Add or remove the selected empty slot's stop button. Without it, scene launches leave this track playing. ⌘E or the right-click menu toggles it.";
+    ToggleSlotStop: "Slot Stop Button", "Add or remove the selected empty slots' stop buttons (⌘E or the right-click menu); over several, all go off if any has one. Without one, scene launches leave the track playing.";
     TrackName: "Track Name", "Rename the selected track. Press Return to apply.";
     TrackColour: "Track Colour", "Choose a colour for the selected track. With several tracks selected, the colour goes to all of them in one undo step; Main cannot be recoloured.";
-    ClipName: "Clip Name", "Rename the selected clip. Command-R starts renaming in the grid; Return applies the name. A clip with no name shows its first message.";
+    ClipName: "Clip Name", "Rename the selected clip. Command-R starts renaming in the grid; Return applies the name, to every selected clip when several are. A clip with no name shows its first message.";
     DuplicateClip: "Duplicate Clip", "Copy this clip, or every selected clip as a block, directly below, replacing what is there. Scenes are added only past the last. Command-D does the same.";
     CutClip: "Cut Clip", "Copy this clip, or every selected clip in its layout, to the clipboard and remove it. Command-X does the same in the grid.";
     CopyClip: "Copy Clip", "Copy this clip, or every selected clip in its layout, to the clipboard. Command-C does the same in the grid.";
@@ -273,6 +282,9 @@ entries! {
     MessageHit: "Message hit", "This hit sends its lane's message; it holds no values of its own.";
     EventLane: "Event lane", "Every hit on this lane sends this event of its Target, each with its own values.";
     EventHit: "Hit", "This hit sends its lane's event with its own values. The row below edits them.";
+    HeldEventLane: "Event lane", "Every hit on this lane sends this event as its device holds it, a Triggers row for one, at the moment it plays. Edit the message on the device.";
+    TriggersLane: "Triggers lane", "Every hit of this Triggers device, labelled with its row's number or name; hits at one time stack. The lane grows to its deepest stack. Edit the rows on the device.";
+    HeldEventHit: "Hit", "This hit sends its lane's event as its device holds it at the moment it plays; it holds no values of its own.";
     EnvelopeLane: "Envelope lane", "This envelope moves one argument of a parameter. The parameter sends all its arguments together, the others at their current values.";
     MessageField: "Message", "An address, then values: 1 an Int, 1.0 a Float, true a Bool, else a String; quotes keep a String. {pick(0..48)} picks at each send. abs skips every Path. Return adds or retypes a lane.";
     MessageLine: "Message", "What the selected lane (on Envelopes, the chosen argument) sends: older Paths dim, the Target's Path mid-grey, its own path bright, then its values. Its Target defines the path and types.";
