@@ -1,6 +1,6 @@
 //! The message line, state by state, as the design of 2026-12-14 draws it ("B, state by
 //! state"), against a set built here: output A (`/all`) and, where two are wanted, an inactive
-//! output B (`/viz`); track `/point`; one Target with the Path `/one`, whose definition holds an
+//! output B (`/viz`); track `/point`; one Surface with the Path `/one`, whose definition holds an
 //! event `/start` (a String `file`), an absolute event `/abs/go` (an Int `n`), a Nil event
 //! `/bang`, a one-argument parameter `/opacity` and a two-argument parameter `/pos` declared `y`
 //! (an Int, held at 7) then `x` (a Float). The clip holds two hits on `/start`, one on
@@ -78,6 +78,7 @@ fn hit(position: u64, definition: HitRef, arguments: Vec<OscArgument>) -> Event 
         definition,
         arguments,
         variables: Default::default(),
+        chance: Default::default(),
     }
 }
 
@@ -102,12 +103,12 @@ pub(crate) fn project_on(outputs: &[TrackId], port: u16) -> Project {
     project_with(outputs, port, Vec::new())
 }
 
-/// `project_on`, the Target holding `more` parameters after `/pos`.
+/// `project_on`, the Surface holding `more` parameters after `/pos`.
 fn project_with(outputs: &[TrackId], port: u16, more: Vec<ParameterDef>) -> Project {
     let mut track = Track::new(TRACK, "Point", 1).with_path("/point");
     track.route = Route::Outputs(outputs.to_vec());
     let mut definitions = Definitions::default();
-    let mut device = track.first_target_mut_or_insert(&mut definitions, || DEVICE);
+    let mut device = track.first_surface_mut_or_insert(&mut definitions, || DEVICE);
     device.instance_mut().path = Path::new("/one").unwrap();
     let definition = device.into_definition();
     let mut file = named("file", FieldType::String, false);
@@ -188,7 +189,7 @@ fn project_with(outputs: &[TrackId], port: u16, more: Vec<ParameterDef>) -> Proj
     };
     project.seed_values();
     project.tracks[0].devices[0]
-        .target_mut()
+        .surface_mut()
         .unwrap()
         .values
         .set_number(&EntryKey("pos".into()), &FieldKey("y".into()), 7.0);
@@ -307,7 +308,7 @@ fn a_message_lane_or_its_hit_is_the_field_holding_its_message() {
 }
 
 #[test]
-fn a_target_event_header_reads_out_its_address_and_names_its_arguments_dim() {
+fn a_surface_event_header_reads_out_its_address_and_names_its_arguments_dim() {
     let project = project();
     let line = line(&project, &header(&project, lanes::Identity::Event(start()))).unwrap();
     assert!(!line.editable);
@@ -316,7 +317,7 @@ fn a_target_event_header_reads_out_its_address_and_names_its_arguments_dim() {
         [
             "Output /all dim",
             "Track /point dim",
-            "Target /one mid",
+            "Control Surface /one mid",
             "Event /start bright"
         ]
     );
@@ -332,14 +333,14 @@ fn a_target_event_header_reads_out_its_address_and_names_its_arguments_dim() {
         crate::info::line_lines(&project, line.subject.as_ref().unwrap()).unwrap(),
         [
             "A: /all/point/one/start",
-            "Output /all · Track /point · Target /one · Event /start",
+            "Output /all · Track /point · Control Surface /one · Event /start",
             "Sends s: file",
         ]
     );
 }
 
 #[test]
-fn one_target_hit_reads_out_its_own_values() {
+fn one_surface_hit_reads_out_its_own_values() {
     let project = project();
     let line = line(&project, &one_hit(&project, 0)).unwrap();
     assert!(!line.editable);
@@ -437,7 +438,7 @@ fn an_envelope_lane_names_its_argument_in_automation_red_and_a_point_gives_its_v
         [
             "Output /all dim",
             "Track /point dim",
-            "Target /one mid",
+            "Control Surface /one mid",
             "Param /opacity bright"
         ]
     );
@@ -532,9 +533,9 @@ fn two_outputs_keep_one_line_with_a_count_and_the_info_view_lists_both() {
         crate::info::line_lines(&project, line.subject.as_ref().unwrap()).unwrap(),
         [
             "A: /all/point/one/start clicks",
-            "Output /all · Track /point · Target /one · Event /start",
+            "Output /all · Track /point · Control Surface /one · Event /start",
             "B: /viz/point/one/start clicks (off)",
-            "Output /viz · Track /point · Target /one · Event /start",
+            "Output /viz · Track /point · Control Surface /one · Event /start",
             "Sends s: file clicks",
         ]
     );
@@ -613,7 +614,7 @@ fn the_lines_address_is_the_entrys_address_at_every_destination() {
     assert!(expected.len() >= 10, "{expected:?}");
     let name = |id: TrackId| project.destination(id).unwrap().name.clone();
     for entry in &expected {
-        let view = project.target_view(entry.device).unwrap();
+        let view = project.surface_view(entry.device).unwrap();
         let lane = if let Some(event) = view.event(&entry.entry) {
             lanes::Identity::Event(EventRef {
                 device: entry.device,
@@ -693,7 +694,10 @@ fn a_pinned_path_variable_resolves_in_the_line_as_the_hit_sends_it() {
         line.segments().last().map(|s| (s.label, s.path.as_str())),
         Some(("Event", "/debug/id"))
     );
-    let target = line.segments().into_iter().find(|s| s.label == "Target");
+    let target = line
+        .segments()
+        .into_iter()
+        .find(|s| s.label == "Control Surface");
     assert_eq!(
         target.map(|s| (s.path, s.ownership)),
         Some(("/2".into(), Ownership::Parent))
@@ -706,7 +710,7 @@ fn a_pinned_path_variable_resolves_in_the_line_as_the_hit_sends_it() {
         .event_def(track, hit.definition.event().unwrap())
         .unwrap();
     let piece = device
-        .target_view(&project.definitions)
+        .surface_view(&project.definitions)
         .unwrap()
         .piece_for(&definition.path, &hit.variables);
     let destination = project.path_destinations(track)[0].id;
@@ -717,7 +721,7 @@ fn a_pinned_path_variable_resolves_in_the_line_as_the_hit_sends_it() {
 }
 
 #[test]
-fn a_following_path_variable_takes_the_clips_envelope_else_the_targets_value() {
+fn a_following_path_variable_takes_the_clips_envelope_else_the_surfaces_value() {
     let mut project = variables();
     // The second clip's hits pin nothing; its stepped envelope gives box 2 at the third.
     assert_eq!(variable_line(&project, 1, vec![2]).text(), "/2/debug/id");
@@ -796,7 +800,7 @@ fn envelope_line_and_packet(
             slot: 0,
         })
         .unwrap();
-    // Every parameter of the Target sends; the one under the envelope goes to the line's address.
+    // Every parameter of the Surface sends; the one under the envelope goes to the line's address.
     let mut seen = Vec::new();
     let message = loop {
         let batch = receiver
@@ -845,7 +849,7 @@ fn a_multi_argument_parameters_packet_matches_the_line_in_order_and_values() {
     assert_eq!(sent, [OscArgument::Int(7), OscArgument::Float(0.25)]);
 }
 
-/// The Target's `flag` (a Toggle) and `mode` (an Enum of three String options) parameters.
+/// The Surface's `flag` (a Toggle) and `mode` (an Enum of three String options) parameters.
 fn discrete_parameters() -> Vec<ParameterDef> {
     let parameter = |key: &str, field: FieldDef| ParameterDef {
         key: EntryKey(key.into()),

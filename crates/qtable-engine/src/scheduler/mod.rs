@@ -57,12 +57,19 @@ mod measurements;
 pub use measurements::{spawn_with_grid_lead, spawn_with_marks};
 mod following;
 mod references;
-pub use references::{ReferenceRead, Refers, SkippedSend};
+pub use references::{ReferenceRead, Refers, SkippedSend, Worked};
+mod carry;
+#[cfg(test)]
+mod carry_cost_tests;
+#[cfg(test)]
+mod carry_sim_tests;
 mod generators;
 mod oneshots;
 mod output_stage;
 mod packets;
 mod parameter_controls;
+mod runs;
+mod setters;
 /// Test only: send controls built on this thread, so the engine's tests can see where they are
 /// built.
 #[cfg(test)]
@@ -99,6 +106,8 @@ mod quantisation_tests;
 mod scene_tempo_tests;
 #[cfg(test)]
 mod scene_tests;
+#[cfg(test)]
+mod time_read_tests;
 
 #[cfg(test)]
 mod group_tests;
@@ -129,6 +138,8 @@ mod follow_tests;
 mod held_frame_tests;
 #[cfg(test)]
 mod horizon_tests;
+#[cfg(test)]
+mod lane_order_tests;
 mod late;
 #[cfg(test)]
 mod overdue_follow_tests;
@@ -153,6 +164,10 @@ pub(crate) mod plan_cost_tests;
 mod reference_cost_tests;
 #[cfg(test)]
 mod reference_skip_tests;
+#[cfg(test)]
+mod row_reference_tests;
+#[cfg(test)]
+mod worked_reference_tests;
 
 #[cfg(test)]
 mod dirty_controls_tests;

@@ -1,12 +1,13 @@
 //! Shared device geometry; faces supply only their body.
 use super::Action;
+use crate::control::measure::{self, Face};
 use crate::control::{Activator, Control, ControlKind, Launch, Look};
 use crate::control_focus::{ControlOwner, View};
 use crate::drafts::ControlId;
 use crate::info::{Help, Id};
 use crate::{app::App, messages::Message, style::detail};
 use iced::widget::canvas::{Frame, Geometry, Program};
-use iced::widget::{Canvas, button, column, container, row, text};
+use iced::widget::{Canvas, Space, button, column, container, row, text};
 use iced::{Border, Color, Element, Length, Rectangle, Renderer, mouse};
 use qtable_engine::model::Device;
 
@@ -33,18 +34,42 @@ fn framed<'a>(
         .into()
 }
 
+/// The name as the title bar of a device this wide shows it: on one line, whole or ending in `…`
+/// where the room between the activator and the fold button runs out. The button's box keeps 6
+/// points clear before its drawn triangle, as much as the title's own spacing, so the name may
+/// reach the box: "Control Surface" needs 2 points of them on a folded Surface.
+fn shown_name(name: &str, device_width: f32) -> String {
+    let taken = 2.0 * detail::DEVICE_TITLE_INSET
+        + detail::DEVICE_TITLE_SPACING
+        + detail::DEVICE_ACTIVATOR_SIZE
+        + detail::DEVICE_DISCLOSURE_SIZE;
+    measure::fit_ellipsis(
+        name,
+        device_width - taken,
+        Face::canvas(detail::TEXT_SIZE as f32),
+    )
+}
+
 pub(super) fn device<'a>(app: &'a App, device: &'a Device, location: View) -> Element<'a, Message> {
     let id = device.id;
+    let width = super::face::width(device, &app.project().definitions);
     let name: Element<'a, Message> = if app.device_chain.renaming == Some(id) {
-        crate::style::input("Device name", &app.device_chain.draft)
-            .id(super::rename_id(id))
-            .size(detail::TEXT_SIZE)
-            .padding([0, 4])
-            .on_input(|s| Message::Device(Action::Draft(s)))
-            .on_submit(Message::Device(Action::CommitRename))
-            .into()
+        // The field has a frame of its own, so it stands off the fold button.
+        container(
+            crate::style::input("Device name", &app.device_chain.draft)
+                .id(super::rename_id(id))
+                .size(detail::TEXT_SIZE)
+                .padding([0, 4])
+                .on_input(|s| Message::Device(Action::Draft(s)))
+                .on_submit(Message::Device(Action::CommitRename)),
+        )
+        .padding(iced::Padding::ZERO.right(detail::DEVICE_TITLE_SPACING))
+        .into()
     } else {
-        text(&device.name).size(detail::TEXT_SIZE).into()
+        text(shown_name(&device.name, width))
+            .size(detail::TEXT_SIZE)
+            .wrapping(text::Wrapping::None)
+            .into()
     };
     let theme = app.theme;
     // The switch shows Device On as playback has it, with the automation LED while an envelope
@@ -84,6 +109,7 @@ pub(super) fn device<'a>(app: &'a App, device: &'a Device, location: View) -> El
     let title = container(
         row![
             activator,
+            Space::new().width(detail::DEVICE_TITLE_SPACING),
             container(name).width(Length::Fill),
             app.controls().wrap(
                 ControlId::action(location, "device-fold", ControlOwner::Device(id)),
@@ -103,13 +129,12 @@ pub(super) fn device<'a>(app: &'a App, device: &'a Device, location: View) -> El
                     text_color: ink,
                     ..Default::default()
                 })
-                .on_press(Message::Device(Action::Target(
-                    super::target_face::Action::Fold(id)
+                .on_press(Message::Device(Action::Surface(
+                    super::surface_face::Action::Fold(id)
                 )))
-                .info(Id::TargetFold, Message::Info),
+                .info(Id::SurfaceFold, Message::Info),
             )
         ]
-        .spacing(detail::DEVICE_TITLE_SPACING)
         .align_y(iced::Alignment::Center),
     )
     .padding([0.0, detail::DEVICE_TITLE_INSET])
@@ -130,7 +155,7 @@ pub(super) fn device<'a>(app: &'a App, device: &'a Device, location: View) -> El
     });
     framed(
         app,
-        super::face::width(device, &app.project().definitions),
+        width,
         title.into(),
         super::face::view(app, device, location),
     )
@@ -170,7 +195,8 @@ impl<M> Program<M> for Disclosure {
 mod tests {
     use super::*;
     use iced::Size;
-    use iced::advanced::{Layout, layout, renderer::Headless, widget::Tree};
+    use iced::advanced::widget::{Operation, Tree};
+    use iced::advanced::{Layout, layout, renderer::Headless};
     use qtable_engine::edit::{DefinitionEdit, ProjectEdit};
     use qtable_engine::engine::{Command, Engine};
     use qtable_engine::model::{FieldType, NewDevice};
@@ -208,20 +234,20 @@ mod tests {
             &mut app,
             Command::Edit(ProjectEdit::AddDevice {
                 track,
-                kind: NewDevice::Target,
-                before: None,
+                kind: NewDevice::Surface,
+                at: None,
             }),
         );
         let id = app.project().track(track).unwrap().devices[0].id;
         for parameter in [false, true] {
             let _ = crate::update::update(
                 &mut app,
-                Message::Device(Action::Target(super::super::target_face::Action::Add(
+                Message::Device(Action::Surface(super::super::surface_face::Action::Add(
                     id, parameter,
                 ))),
             );
             if !parameter {
-                let entry = super::super::target_face::target(&app, id)
+                let entry = super::super::surface_face::surface(&app, id)
                     .unwrap()
                     .1
                     .events()[0]
@@ -237,7 +263,9 @@ mod tests {
         }
         let _ = crate::update::update(
             &mut app,
-            Message::Device(Action::Target(super::super::target_face::Action::Fold(id))),
+            Message::Device(Action::Surface(super::super::surface_face::Action::Fold(
+                id,
+            ))),
         );
         app.selection.devices.clear();
         let theme = app.theme;
@@ -261,5 +289,182 @@ mod tests {
             check(&image, x, 42, theme.device_title_background);
             check(&image, x, 59, theme.detail_view_background);
         }
+    }
+
+    /// Every text a device lays out, with its box.
+    #[derive(Default)]
+    struct Texts(Vec<(String, Rectangle)>);
+
+    impl Operation for Texts {
+        fn traverse(&mut self, children: &mut dyn FnMut(&mut dyn Operation)) {
+            children(self);
+        }
+
+        fn text(&mut self, _: Option<&iced::widget::Id>, bounds: Rectangle, text: &str) {
+            self.0.push((text.to_owned(), bounds));
+        }
+    }
+
+    /// The title's text and its box: the first text the frame holds.
+    fn title(app: &App, id: qtable_engine::model::DeviceId) -> (String, Rectangle) {
+        let renderer = crate::grid::test_renderer();
+        let mut widget = device(app, app.project().device(id).unwrap().1, View::Track);
+        let mut tree = Tree::new(&widget);
+        let node = widget.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(2000.0, 189.0)),
+        );
+        let mut texts = Texts::default();
+        widget
+            .as_widget_mut()
+            .operate(&mut tree, Layout::new(&node), &renderer, &mut texts);
+        texts.0.swap_remove(0)
+    }
+
+    #[test]
+    fn every_title_stays_on_one_line_clear_of_the_fold_triangle() {
+        let long = "Projector wall, left bank and the floor lamps ".repeat(8);
+        let mut app = App::new(
+            Engine::new(crate::files::new_project()).unwrap(),
+            "120".into(),
+            None,
+        );
+        let track = app.project().tracks[0].id;
+        for kind in [
+            NewDevice::Surface,
+            NewDevice::Triggers,
+            NewDevice::Particles,
+            NewDevice::Monitor,
+        ] {
+            crate::edit_actions::run_edit(
+                &mut app,
+                Command::Edit(ProjectEdit::AddDevice {
+                    track,
+                    kind,
+                    at: None,
+                }),
+            );
+        }
+        let devices: Vec<_> = app.project().tracks[0]
+            .devices
+            .iter()
+            .map(|d| (d.id, d.name.clone()))
+            .collect();
+        assert_eq!(devices.len(), 4);
+        let line = title(&app, devices[3].0).1.height;
+        assert!(line < detail::DEVICE_TITLE_HEIGHT);
+        for (id, own) in devices {
+            for expanded in [true, false] {
+                let edit = ProjectEdit::SetDeviceExpanded {
+                    device: id,
+                    expanded,
+                };
+                crate::edit_actions::run_edit(&mut app, Command::Edit(edit));
+                for name in [own.as_str(), long.trim_end()] {
+                    let edit = ProjectEdit::RenameDevice {
+                        device: id,
+                        name: name.to_owned(),
+                    };
+                    crate::edit_actions::run_edit(&mut app, Command::Edit(edit));
+                    let what = format!("{own}, expanded {expanded}: {name}");
+                    let (shown, bounds) = title(&app, id);
+                    assert_eq!(bounds.height, line, "one line: {what}");
+                    let stored = app.project().device(id).unwrap().1;
+                    // The fold button's box, 6 points clear before the triangle drawn in it.
+                    let fold = super::super::face::width(stored, &app.project().definitions)
+                        - detail::DEVICE_TITLE_INSET
+                        - detail::DEVICE_DISCLOSURE_SIZE;
+                    assert!(
+                        bounds.x + measure::width(&shown, Face::canvas(detail::TEXT_SIZE as f32))
+                            <= fold,
+                        "clear of the triangle: {what}"
+                    );
+                    if name == own {
+                        assert_eq!(shown, own, "a default name shows whole: {what}");
+                    }
+                    match shown.strip_suffix(measure::ELLIPSIS) {
+                        Some(start) => assert!(name.starts_with(start), "{what}: {shown}"),
+                        None => assert_eq!(shown, name, "{what}"),
+                    }
+                    assert_eq!(stored.name, name, "the name itself is kept whole");
+                }
+                assert!(title(&app, id).0.ends_with(measure::ELLIPSIS));
+            }
+        }
+    }
+
+    /// The title's activator, rename field and fold button stand where they always have, and the
+    /// triangle is drawn 6 points inside its button, which is the room a name leaves before it.
+    #[test]
+    fn a_titles_controls_stay_where_they_were() {
+        let mut app = App::new(
+            Engine::new(crate::files::new_project()).unwrap(),
+            "120".into(),
+            None,
+        );
+        let track = app.project().tracks[0].id;
+        crate::edit_actions::run_edit(
+            &mut app,
+            Command::Edit(ProjectEdit::AddDevice {
+                track,
+                kind: NewDevice::Surface,
+                at: None,
+            }),
+        );
+        let id = app.project().tracks[0].devices[0].id;
+        let edit = ProjectEdit::SetDeviceExpanded {
+            device: id,
+            expanded: false,
+        };
+        crate::edit_actions::run_edit(&mut app, Command::Edit(edit));
+        let stored = app.project().device(id).unwrap().1;
+        assert_eq!(
+            super::super::face::width(stored, &app.project().definitions),
+            126.0
+        );
+        // Each child of the title's row, in order: across from the device's left edge, and how wide.
+        // Then the innermost box of the name's place: its text, or its rename field.
+        let boxes = |app: &App| -> Vec<(f32, f32)> {
+            let mut widget = device(app, app.project().device(id).unwrap().1, View::Track);
+            let mut tree = Tree::new(&widget);
+            let node = widget.as_widget_mut().layout(
+                &mut tree,
+                &crate::grid::test_renderer(),
+                &layout::Limits::new(Size::ZERO, Size::new(2000.0, 189.0)),
+            );
+            let mut layout = Layout::new(&node);
+            // The frame, its column, the title strip, its row.
+            while layout.children().count() < 4 {
+                layout = layout.children().next().expect("the title's row");
+            }
+            let mut name = layout.children().nth(2).expect("the name's place");
+            while let Some(inner) = name.children().next() {
+                name = inner;
+            }
+            let children = layout.children().map(|child| child.bounds());
+            children
+                .chain([name.bounds()])
+                .map(|b| (b.x, b.width))
+                .collect()
+        };
+        let shown = boxes(&app);
+        assert_eq!((shown[0], shown[3]), ((6.0, 12.0), (100.0, 20.0)));
+        app.device_chain.renaming = Some(id);
+        let renaming = boxes(&app);
+        assert_eq!(renaming[..4], shown[..4]);
+        // The field's text sits inside its frame, 4 points in from either side.
+        assert_eq!(renaming[4], (28.0, 62.0), "the field, from 24 to 94");
+        let triangle = pixels(
+            Canvas::new(Disclosure {
+                expanded: false,
+                ink: Color::WHITE,
+            })
+            .width(detail::DEVICE_DISCLOSURE_SIZE)
+            .height(detail::DEVICE_DISCLOSURE_SIZE)
+            .into(),
+        );
+        let drawn = |x: usize| (0..20).any(|y| triangle[(y * 1000 + x) * 4] > 0);
+        assert_eq!((0..20).find(|&x| drawn(x)), Some(6));
     }
 }

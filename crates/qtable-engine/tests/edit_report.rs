@@ -4,7 +4,7 @@ use qtable_engine::edit::{self, Carried, DefinitionEdit, EditReport, ProjectEdit
 use qtable_engine::file;
 use qtable_engine::model::*;
 
-/// Track 1 holds Target `DeviceId(1)`: `kick (i)`, `kick-2` (absolute), `kick-3 (f)`, `snare`
+/// Track 1 holds Surface `DeviceId(1)`: `kick (i)`, `kick-2` (absolute), `kick-3 (f)`, `snare`
 /// and `empty`. Clip A (slot 0) has the lanes empty, kick, kick-3, kick-2 and snare, and hits on
 /// all but empty; clip B (slot 1) has one `kick` hit, `Int(2)`.
 fn fixture() -> Project {
@@ -27,7 +27,7 @@ fn event(text: &str) -> EventRef {
         key: key(text),
     }
 }
-/// The definition the fixture's Target uses.
+/// The definition the fixture's Surface uses.
 fn definition(p: &Project) -> DefinitionId {
     p.device(DEVICE).unwrap().1.definition_id().unwrap()
 }

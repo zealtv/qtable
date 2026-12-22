@@ -9,8 +9,20 @@ impl Automation {
         delay_ms: f64,
     ) -> Option<Instant> {
         let musical = delay::shift(from, -delay_ms)?;
+        let state = self.state(musical);
+        let logged = !self.log.is_empty();
+        // A write is due at its own instant, as a new state is.
+        let written = state
+            .filter(|_| logged)
+            .and_then(|state| state.parameters.get(target))
+            .and_then(|indexed| {
+                let targets = indexed.positions.iter().filter_map(|p| p.target);
+                targets
+                    .filter_map(|target| self.log.next_after(target, musical))
+                    .min()
+            });
         let boundary = self.history.iter().find(|s| s.at > musical).map(|s| s.at);
-        let change = self.state(musical).and_then(|state| {
+        let change = state.and_then(|state| {
             if !state.clock.is_playing() {
                 return None;
             }
@@ -20,13 +32,20 @@ impl Automation {
                 .get(target)?
                 .fields
                 .iter()
-                .filter_map(|key| state.fields.get(key))
-                .flat_map(|field| {
-                    field.drivers.iter().filter(|driver| {
+                .filter_map(|key| {
+                    let field = state.fields.get(key)?;
+                    let write = logged
+                        .then(|| self.log.newest_of(key, state.folded, musical))
+                        .flatten();
+                    Some((field, write.map(|write| write.ticks)))
+                })
+                .flat_map(|(field, written)| {
+                    field.drivers.iter().filter(move |driver| {
                         field
                             .overridden
                             .as_ref()
                             .is_none_or(|o| !o.voices.contains(&driver.voice))
+                            && written.is_none_or(|ticks| driver.launch.0 as f64 > ticks)
                     })
                 })
                 .filter_map(|driver| driver.next_change(ticks))
@@ -41,6 +60,7 @@ impl Automation {
         });
         boundary
             .into_iter()
+            .chain(written)
             .chain(change)
             .min()
             .and_then(|at| delay::shift(at, delay_ms))

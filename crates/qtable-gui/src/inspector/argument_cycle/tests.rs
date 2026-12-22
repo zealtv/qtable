@@ -12,7 +12,7 @@ use qtable_engine::model::TrackId;
 
 const SIZE: Size = Size::new(1800.0, 1000.0);
 
-/// A track of one Target whose first hit takes seven arguments (an Int, a Float, a String, a
+/// A track of one Surface whose first hit takes seven arguments (an Int, a Float, a String, a
 /// Bool, an Int, a Float, a String): five boxes and a toggle.
 fn arguments_app() -> App {
     let project = qtable_engine::file::load(
@@ -30,7 +30,7 @@ fn path_app() -> App {
             .unwrap();
     let definition = project.tracks[0].devices[0]
         .kind
-        .target()
+        .surface()
         .unwrap()
         .definition;
     let event = &mut project.definitions.get_mut(definition).unwrap().events[0];
@@ -255,7 +255,8 @@ fn arguments(app: &App) -> Vec<String> {
         .collect()
 }
 
-/// A box by what it edits: `arg 2`, `path 0`, or the field's own key for anything else.
+/// A box by what it edits: `arg 2`, `path 0`, `chance`, or the field's own key for anything
+/// else.
 fn name(seen: &Seen) -> String {
     let id = format!("{:?}", seen.id);
     let number = |after: &str| {
@@ -266,6 +267,8 @@ fn name(seen: &Seen) -> String {
         format!("arg {}", number("argument: "))
     } else if id.contains("HitPath") {
         format!("path {}", number("place: "))
+    } else if id.contains("HitChance") {
+        "chance".to_owned()
     } else {
         id
     }
@@ -340,32 +343,35 @@ fn tab_skips_a_bool_toggle_it_cannot_focus() {
 fn tab_from_the_last_box_wraps_to_the_first_and_shift_tab_from_the_first_to_the_last() {
     let mut app = arguments_app();
     assert_eq!(
-        tabs(&mut app, "arg 6", false, 3),
+        tabs(&mut app, "chance", false, 3),
         names(&["arg 0", "arg 1", "arg 2"])
     );
     assert_eq!(
         tabs(&mut app, "arg 0", true, 3),
-        names(&["arg 6", "arg 5", "arg 4"])
+        names(&["chance", "arg 6", "arg 5"])
     );
 }
 
 #[test]
 fn a_full_turn_of_tabs_visits_every_box_once_in_the_order_they_are_drawn() {
     let mut app = arguments_app();
-    let all = ["arg 1", "arg 2", "arg 4", "arg 5", "arg 6", "arg 0"];
-    assert_eq!(tabs(&mut app, "arg 0", false, 6), names(&all));
+    // The hit's Chance comes last, after its arguments, as it is drawn.
+    let all = [
+        "arg 1", "arg 2", "arg 4", "arg 5", "arg 6", "chance", "arg 0",
+    ];
+    assert_eq!(tabs(&mut app, "arg 0", false, 7), names(&all));
 }
 
 #[test]
 fn the_path_boxes_come_first_in_the_cycle() {
     let mut app = path_app();
     assert_eq!(
-        tabs(&mut app, "path 0", false, 4),
-        names(&["arg 0", "arg 1", "path 0", "arg 0"])
+        tabs(&mut app, "path 0", false, 5),
+        names(&["arg 0", "arg 1", "chance", "path 0", "arg 0"])
     );
     assert_eq!(
-        tabs(&mut app, "arg 0", true, 3),
-        names(&["path 0", "arg 1", "arg 0"])
+        tabs(&mut app, "arg 0", true, 4),
+        names(&["path 0", "chance", "arg 1", "arg 0"])
     );
 }
 
@@ -433,4 +439,91 @@ fn shift_tab_in_a_field_steps_back_and_leaves_the_views_alone() {
     strip.tab(&mut app, true);
     assert_eq!(focused(&mut strip, &app).as_deref(), Some("arg 0"));
     assert_eq!(views(&app), (true, false));
+}
+
+fn chances(app: &App) -> Vec<u8> {
+    app.project()
+        .clip(TrackId(1), 0)
+        .unwrap()
+        .events
+        .iter()
+        .map(|event| event.chance.percent())
+        .collect()
+}
+
+fn chance_error(app: &App, event: usize) -> Option<&String> {
+    let key =
+        crate::inspector::field_key(TrackId(1), 0, crate::drafts::ClipField::HitChance { event });
+    app.drafts.errors.get(&key)
+}
+
+fn press_return(strip: &mut Strip, app: &mut App) {
+    strip.event(
+        app,
+        key(Key::Named(Named::Enter), None, Modifiers::NONE),
+        Point::ORIGIN,
+    );
+}
+
+#[test]
+fn a_hits_chance_is_typed_in_its_box_and_what_isnt_a_whole_percentage_stays_outlined() {
+    let mut app = arguments_app();
+    let before = chances(&app);
+    assert_eq!(
+        before[0], 100,
+        "a hit fires every time until told otherwise"
+    );
+    let mut strip = Strip::default();
+    enter(&mut strip, &mut app, "chance", "25");
+    press_return(&mut strip, &mut app);
+    assert_eq!(chances(&app)[0], 25);
+    assert_eq!(chances(&app)[1..], before[1..], "only the selected hit");
+    for refused in ["101", "x", "12.5"] {
+        let mut strip = Strip::default();
+        enter(&mut strip, &mut app, "chance", refused);
+        press_return(&mut strip, &mut app);
+        assert_eq!(chances(&app)[0], 25, "{refused} is refused");
+        assert_eq!(
+            chance_error(&app, 0).map(String::as_str),
+            Some("Enter a whole percentage from 0 to 100"),
+            "{refused}"
+        );
+    }
+    // Typed with its sign, and committed by Tab as every box of the strip is.
+    let mut strip = Strip::default();
+    enter(&mut strip, &mut app, "chance", "60 %");
+    strip.tab(&mut app, false);
+    assert_eq!(chances(&app)[0], 60);
+    assert_eq!(chance_error(&app, 0), None);
+    // One edit: undo takes it back to the 25 before.
+    app.engine
+        .execute(qtable_engine::engine::Command::Undo)
+        .unwrap();
+    assert_eq!(chances(&app)[0], 25);
+}
+
+#[test]
+fn a_message_hit_has_a_chance_box_too() {
+    let project = qtable_engine::file::load(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/messages.ron"),
+    )
+    .unwrap();
+    let mut app = app_of(project);
+    let clip = app.project().clip(TrackId(1), 0).unwrap().clone();
+    let index = clip
+        .events
+        .iter()
+        .position(|event| event.definition.event().is_none())
+        .expect("a message hit");
+    let key = ClipKey {
+        track: TrackId(1),
+        slot: 0,
+        id: clip.id,
+        epoch: app.clip_view.editor.epoch,
+    };
+    app.clip_view.editor.select_hit(&clip, key, Some(index));
+    let mut strip = Strip::default();
+    enter(&mut strip, &mut app, "chance", "5");
+    press_return(&mut strip, &mut app);
+    assert_eq!(chances(&app)[index], 5);
 }

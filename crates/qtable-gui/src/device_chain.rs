@@ -13,7 +13,7 @@ pub(crate) use face::width;
 mod frame;
 pub(crate) mod monitor_face;
 pub(crate) mod particles_face;
-pub(crate) mod target_face;
+pub(crate) mod surface_face;
 pub(crate) mod triggers_face;
 pub(crate) const SCROLL: &str = "device-chain";
 
@@ -48,19 +48,19 @@ pub(crate) fn shown_on(app: &App, device: &qtable_engine::model::Device) -> bool
         .map_or(device.active, |value| value >= 0.5)
 }
 
+/// What an empty chain says, on any kind of track.
+pub(crate) const EMPTY_CHAIN: &str = "Drop a device here from the Browser";
+
 pub(crate) fn view<'a>(app: &'a App, track: &'a Track, location: View) -> Element<'a, Message> {
     let chain: Element<'a, Message> = if track.devices.is_empty() {
         row![crate::browser::chain(
             app,
             track,
             container(
-                text(if track.capabilities().target_devices {
-                    "Drop a device here from the Browser"
-                } else {
-                    "Targets require a Track with clips"
-                })
-                .size(detail::TEXT_SIZE)
-                .color(app.theme.text_disabled),
+                // Every chain takes a Monitor, so every empty chain says the same.
+                text(EMPTY_CHAIN)
+                    .size(detail::TEXT_SIZE)
+                    .color(app.theme.text_disabled),
             )
             .center(Length::Fill)
             .into(),
@@ -144,9 +144,10 @@ use crate::inspector_panel::Tab;
 use iced::{Point, Task};
 use qtable_engine::edit::ProjectEdit;
 use qtable_engine::engine::Command;
-use qtable_engine::model::{DeviceId, DeviceRef, EntryKey, TrackId};
+use qtable_engine::model::{ChainGap, DeviceId, DeviceRef, EntryKey, TrackId};
 use std::collections::HashMap;
 
+pub(crate) mod gaps;
 mod host;
 
 #[derive(Default)]
@@ -156,16 +157,16 @@ pub(crate) struct State {
     pub renaming: Option<DeviceId>,
     pub draft: String,
     pub drag: Option<Drag>,
-    /// Each Target's selected entry (`target_face`).
+    /// Each Surface's selected entry (`surface_face`).
     pub entry: HashMap<DeviceId, EntryKey>,
-    /// Each Target's selected path variable, the editor's third kind of selection: a Target
-    /// holds either this or an entry selection, never both (`target_face`).
+    /// Each Surface's selected path variable, the editor's third kind of selection: a Surface
+    /// holds either this or an entry selection, never both (`surface_face`).
     pub variable: HashMap<DeviceId, qtable_engine::model::VariableKey>,
-    /// Each Target's field tab, within its selected entry (`target_face::edited_field`).
+    /// Each Surface's field tab, within its selected entry (`surface_face::edited_field`).
     pub field: HashMap<DeviceId, qtable_engine::model::FieldKey>,
-    pub face: target_face::collapsed::State,
-    /// An entry dragged by its title strip on an expanded Target's face.
-    pub entry_drag: Option<target_face::reorder::Drag>,
+    pub face: surface_face::collapsed::State,
+    /// An entry dragged by its title strip on an expanded Surface's face.
+    pub entry_drag: Option<surface_face::reorder::Drag>,
     pub particles: particles_face::State,
     /// Each Triggers device's selected row, and the Enter after an added row.
     pub triggers: triggers_face::State,
@@ -175,14 +176,15 @@ pub(crate) struct Drag {
     pub device: DeviceId,
     origin: Point,
     pub moved: bool,
-    pub over: Option<Option<DeviceId>>,
+    /// The gap under the pointer (`gaps::gap_at`), where a release drops the device.
+    pub over: Option<ChainGap>,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum Action {
     Select(DeviceId),
     Begin(DeviceId, Point),
-    Over(Option<Option<DeviceId>>),
+    Over(Option<ChainGap>),
     Finish,
     Menu(DeviceId, Point),
     Toggle(DeviceId),
@@ -190,7 +192,7 @@ pub(crate) enum Action {
     Draft(String),
     CommitRename,
     RenameFocusChecked(DeviceId, String, u64, bool),
-    Target(target_face::Action),
+    Surface(surface_face::Action),
     Monitor(monitor_face::Action),
     Particles(particles_face::Action),
     Triggers(triggers_face::Action),
@@ -208,7 +210,7 @@ pub(crate) fn device_width(
     face::width(device, definitions)
 }
 
-/// The columns of cells a Target's or Particles device's face lays out (none for any other kind or
+/// The columns of cells a Surface's or Particles device's face lays out (none for any other kind or
 /// an empty face).
 pub(crate) fn device_columns(
     device: &qtable_engine::model::Device,
@@ -218,8 +220,8 @@ pub(crate) fn device_columns(
         return particles_face::column_count();
     }
     device
-        .target_view(definitions)
-        .map_or(0, target_face::column_count)
+        .surface_view(definitions)
+        .map_or(0, surface_face::column_count)
 }
 
 /// Whether the chain takes the keys: Device View shows, alone or as the view last clicked.
@@ -286,7 +288,7 @@ pub(crate) fn reconcile(app: &mut App) {
     {
         app.device_chain.renaming = None;
     }
-    target_face::reconcile(app);
+    surface_face::reconcile(app);
     triggers_face::reconcile(app);
     particles_face::reconcile(app);
     if !crate::detail_switch::shows(app, crate::detail_switch::View::Devices) {
@@ -336,7 +338,7 @@ fn select(app: &mut App, id: DeviceId) {
 
 /// The pointer's left button came up, anywhere in the window (the window subscription's
 /// report, which follows the widgets' messages for the same events). It ends any drag still
-/// armed: a device's by its title strip, an entry's on a Target's face.
+/// armed: a device's by its title strip, an entry's on a Surface's face.
 ///
 /// The chain and the face drop a moving drag themselves, on the release they see. They miss a
 /// release that arrives in the same batch of events as its press, which a trackpad's tap often
@@ -346,20 +348,20 @@ fn select(app: &mut App, id: DeviceId) {
 /// ended here moves nothing: a click selects, as the press already did.
 pub(crate) fn released(app: &mut App) {
     app.device_chain.drag = None;
-    target_face::reorder::cancel(app);
+    surface_face::reorder::cancel(app);
 }
 
 pub(crate) fn drag_cursor(app: &mut App, cursor: Point) {
     if let Some(drag) = &mut app.device_chain.drag {
         drag.moved |= cursor.distance(drag.origin) >= 4.0;
     }
-    target_face::reorder::cursor(app, cursor);
+    surface_face::reorder::cursor(app, cursor);
 }
 
 pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
     match action {
         Action::Select(id) => select(app, id),
-        Action::Target(action) => return target_face::update(app, action),
+        Action::Surface(action) => return surface_face::update(app, action),
         Action::Monitor(action) => return monitor_face::update(app, action),
         Action::Particles(action) => return particles_face::update(app, action),
         Action::Triggers(action) => return triggers_face::update(app, action),
@@ -372,7 +374,7 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
                 commit_rename(app);
             }
             select(app, id);
-            target_face::clear_entry(app, id);
+            surface_face::clear_entry(app, id);
             triggers_face::clear_row(app, id);
             app.close_overlay();
             app.device_chain.drag = Some(Drag {
@@ -383,6 +385,11 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
             });
         }
         Action::Over(over) => {
+            // Capture-only: the held drag keeps its gap whatever the real pointer does.
+            #[cfg(any(test, feature = "dev-hooks"))]
+            if std::env::var("QTABLE_CAPTURE_CHAIN").as_deref() == Ok("order-drag") {
+                return Task::none();
+            }
             if let Some(drag) = &mut app.device_chain.drag {
                 drag.over = over;
             }
@@ -390,13 +397,13 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
         Action::Finish => {
             if let Some(drag) = app.device_chain.drag.take()
                 && drag.moved
-                && let Some(before) = drag.over
+                && let Some(gap) = drag.over
             {
                 crate::edit_actions::run_edit(
                     app,
                     Command::Edit(ProjectEdit::MoveDevice {
                         device: drag.device,
-                        before,
+                        before: gap.device(),
                     }),
                 );
             }
@@ -474,7 +481,7 @@ pub(crate) fn shortcut(app: &mut App, key: Shortcut) -> Task<Message> {
         Shortcut::Duplicate if !devices.is_empty() => {
             copies(app, ProjectEdit::DuplicateDevices { devices });
         }
-        Shortcut::Delete if target_face::remove_selected(app) => {}
+        Shortcut::Delete if surface_face::remove_selected(app) => {}
         Shortcut::Delete if triggers_face::remove_selected(app) => {}
         Shortcut::Delete if !devices.is_empty() => remove(app, devices),
         Shortcut::Rename if !devices.is_empty() => {
@@ -493,7 +500,7 @@ pub(crate) fn shortcut(app: &mut App, key: Shortcut) -> Task<Message> {
     Task::none()
 }
 
-/// Up and Down move the selected Target's entry selection, when no text is being edited.
+/// Up and Down move the selected Surface's entry selection, when no text is being edited.
 pub(crate) fn arrow(app: &mut App, key: &iced::keyboard::Key, ignored: bool) -> bool {
     use iced::keyboard::{Key, key::Named};
     if !ignored || app.focus != Focus::Detail || !shown(app) || app.pending_field.is_some() {
@@ -501,10 +508,10 @@ pub(crate) fn arrow(app: &mut App, key: &iced::keyboard::Key, ignored: bool) -> 
     }
     match key {
         Key::Named(Named::ArrowUp) => {
-            target_face::move_selection(app, -1) || triggers_face::move_selection(app, -1)
+            surface_face::move_selection(app, -1) || triggers_face::move_selection(app, -1)
         }
         Key::Named(Named::ArrowDown) => {
-            target_face::move_selection(app, 1) || triggers_face::move_selection(app, 1)
+            surface_face::move_selection(app, 1) || triggers_face::move_selection(app, 1)
         }
         _ => false,
     }
@@ -585,13 +592,14 @@ pub(crate) fn paste(app: &mut App, detail: bool) {
     let Some(track) = track else {
         return;
     };
-    let before = if detail {
+    // After the selection in the chain, as given; with none selected, or onto a header, where
+    // each device's role lands.
+    let at = if detail {
         app.project().track(track).and_then(|t| {
             t.devices
                 .iter()
                 .rposition(|d| app.selection.devices.contains(&d.id))
-                .and_then(|index| t.devices.get(index + 1))
-                .map(|d| d.id)
+                .map(|index| ChainGap::before(t.devices.get(index + 1).map(|d| d.id)))
         })
     } else {
         None
@@ -602,7 +610,7 @@ pub(crate) fn paste(app: &mut App, detail: bool) {
             track,
             definitions,
             devices,
-            before,
+            at,
         },
     );
 }
@@ -683,16 +691,16 @@ pub(crate) fn menu_entries(app: &App, device: DeviceId) -> Vec<crate::context_me
     .collect();
     entries.push(Entry::Separator);
     entries.push(crate::state_capture::device_entry(app, device));
-    // A Target's own rows: the definition commands, after the rest.
-    if let Some(definition) = target_face::shared::menu_entries(app, device) {
+    // A Surface's own rows: the definition commands, after the rest.
+    if let Some(definition) = surface_face::shared::menu_entries(app, device) {
         entries.push(Entry::Separator);
         entries.extend(definition);
     }
     entries
 }
 
-/// Go to Device: selects the Target device that defines `reference` and reveals that
-/// definition's entry in the Track tab. The reference names its device, so two Targets on
+/// Go to Device: selects the Surface device that defines `reference` and reveals that
+/// definition's entry in the Track tab. The reference names its device, so two Surfaces on
 /// the track that define events with the same name stay apart.
 pub(crate) fn go_to_event(
     app: &mut App,
@@ -711,14 +719,14 @@ fn select_event(
     if app.project().event(track, &reference).is_none() || !reveal(app, reference.device, scroll) {
         return;
     }
-    // Only a Target's face has entries: on another device this selects nothing, and the device
+    // Only a Surface's face has entries: on another device this selects nothing, and the device
     // is revealed alone.
-    target_face::select_entry(app, reference.device, reference.key);
+    surface_face::select_entry(app, reference.device, reference.key);
 }
 
-/// Go to Device for a parameter row: the Target device that defines the parameter an envelope
+/// Go to Device for a parameter row: the Surface device that defines the parameter an envelope
 /// automates, with its entry and the automated field selected in the Track tab. The argument
-/// carries its device, so two Targets that define the same parameter name stay apart.
+/// carries its device, so two Surfaces that define the same parameter name stay apart.
 pub(crate) fn go_to_argument(
     app: &mut App,
     track: TrackId,
@@ -737,15 +745,15 @@ fn select_argument(
     if !parameter_defined(app, track, device, argument) || !reveal(app, device, scroll) {
         return;
     }
-    // Only a Target has an entry and an argument tab to select; any other kind is revealed as it is.
-    let is_target = app
+    // Only a Surface has an entry and an argument tab to select; any other kind is revealed as it is.
+    let is_surface = app
         .project()
         .device(device)
-        .is_some_and(|(_, d)| d.is_target());
-    if is_target {
+        .is_some_and(|(_, d)| d.is_surface());
+    if is_surface {
         let key = EntryKey(argument.parameter.0.clone());
-        target_face::select_entry(app, device, key.clone());
-        target_face::select_argument(app, device, &key, &argument.field);
+        surface_face::select_entry(app, device, key.clone());
+        surface_face::select_argument(app, device, &key, &argument.field);
     }
 }
 
@@ -768,7 +776,7 @@ pub(crate) fn parameter_defined(
 }
 
 /// Reveals what sent a message (design item 3, 2026-12-02): selects its track, then opens the
-/// clip in the Clip tab, or the Target device in the Track tab with the control's entry and
+/// clip in the Clip tab, or the Surface device in the Track tab with the control's entry and
 /// argument selected, as Go to Device does. Within the shown chain, scrolls only far enough to
 /// reveal the expanded source; opening another chain aligns the device. Never scrolls Session View.
 /// A source that has gone, or an Output's own send, does nothing.
@@ -891,6 +899,8 @@ fn reveal(app: &mut App, device: DeviceId, scroll: bool) -> bool {
     true
 }
 
+#[cfg(test)]
+mod order_tests;
 #[cfg(test)]
 mod reveal_tests;
 #[cfg(test)]

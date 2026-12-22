@@ -1,5 +1,5 @@
 //! An identical-siblings drop: several sibling nodes chosen together (shift- or cmd-click) and dropped on a
-//! track import as one definition, shared by one Target per node on that track and the clip
+//! track import as one definition, shared by one Surface per node on that track and the clip
 //! tracks after it, each with its node's address as Target Path and the values its node
 //! reports (decided 2026-12-09: it replaces "Use as template", the track ticks and the Target
 //! Path fields of the Import pane).
@@ -93,7 +93,9 @@ fn tracks(project: &Project, first: TrackId, count: usize) -> Result<Vec<TrackId
     let at = clip_tracks
         .iter()
         .position(|track| track.id == first)
-        .ok_or_else(|| "Targets require a Track with clips".to_owned())?;
+        .ok_or_else(|| {
+            qtable_engine::model::device_refusal(&qtable_engine::model::NewDevice::Surface.kind())
+        })?;
     let from = &clip_tracks[at..];
     if from.len() < count {
         return Err(format!(
@@ -127,7 +129,7 @@ pub(crate) fn label(app: &App, nodes: &[NodeRef]) -> String {
 }
 
 /// What the status bar names chosen siblings by: its server and addresses, the first and the last when
-/// there are three or more (the line counts the Targets itself).
+/// there are three or more (the line counts the Surfaces itself).
 pub(crate) fn named(app: &App, nodes: &[NodeRef]) -> String {
     let server = nodes
         .first()
@@ -168,7 +170,7 @@ fn ticked_forms(namespace: &Namespace, nodes: &[NodeRef]) -> Vec<FormChoice> {
 }
 
 /// Import `nodes` as one template on `target`'s track and the clip tracks after it: the first
-/// node is the subtree the definition is relative to, and each Target drives its own node. As a
+/// node is the subtree the definition is relative to, and each Surface drives its own node. As a
 /// single drop does, it asks the receiver again first when the tree is older than [`FRESH`].
 pub(crate) fn import(app: &mut App, nodes: &[NodeRef], target: DropTarget) -> Task<Message> {
     let Some(track) = target.track() else {
@@ -189,9 +191,9 @@ pub(crate) fn import(app: &mut App, nodes: &[NodeRef], target: DropTarget) -> Ta
 
 /// Import `nodes` from the tree as last fetched.
 pub(super) fn import_now(app: &mut App, nodes: &[NodeRef], target: DropTarget) {
-    let (track, before) = match target {
+    let (track, gap) = match target {
         DropTarget::Column(track) => (track, None),
-        DropTarget::Chain { track, before } => (track, before),
+        DropTarget::Chain { track, before } => (track, Some(ChainGap::before(before))),
         DropTarget::Empty => return,
     };
     if let Some(why) = refusal(app, nodes, track) {
@@ -214,7 +216,7 @@ pub(super) fn import_now(app: &mut App, nodes: &[NodeRef], target: DropTarget) {
             .map(|(at, (&track, node))| ImportTrack {
                 track,
                 path: Some(node.address.clone()),
-                before: if at == 0 { before } else { None },
+                gap: if at == 0 { gap } else { None },
             })
             .collect(),
         pick: Some(nodes[0].address.clone()),

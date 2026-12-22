@@ -326,7 +326,7 @@ proptest! {
 fn fire(sim: &Sim) -> SchedulerCommand {
     let track = sim.planner.project.track(TrackId(30)).unwrap();
     let target = track.devices[0]
-        .target_view(&sim.planner.project.definitions)
+        .surface_view(&sim.planner.project.definitions)
         .unwrap();
     SchedulerCommand::FireEvent(
         TrackId(30),

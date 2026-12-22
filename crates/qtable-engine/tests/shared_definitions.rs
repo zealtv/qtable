@@ -1,9 +1,9 @@
-//! Shared Target definitions (decided 2026-12-06): several Targets may use one definition, but
+//! Shared Surface definitions (decided 2026-12-06): several Surfaces may use one definition, but
 //! only by a deliberate action (Use Definition, placing one definition on
 //! several tracks). A change to a shared definition is one edit and one undo step that conforms
-//! every Target using it, and leaves every track it doesn't change shared with the snapshot.
+//! every Surface using it, and leaves every track it doesn't change shared with the snapshot.
 use qtable_engine::edit::{
-    self, DefinitionEdit, NewTarget, PlacedDefinition, ProjectEdit, TargetEdit,
+    self, DefinitionEdit, NewSurface, PlacedDefinition, ProjectEdit, SurfaceEdit,
 };
 use qtable_engine::engine::{Command, Engine};
 use qtable_engine::model::*;
@@ -20,8 +20,8 @@ fn definition(p: &Project, device: DeviceId) -> DefinitionId {
     p.device(device).unwrap().1.definition_id().unwrap()
 }
 
-fn target(p: &mut Project, device: DeviceId, edit: TargetEdit) {
-    edit::apply(p, ProjectEdit::EditTarget { device, edit }).unwrap();
+fn surface(p: &mut Project, device: DeviceId, edit: SurfaceEdit) {
+    edit::apply(p, ProjectEdit::EditSurface { device, edit }).unwrap();
 }
 
 fn define(p: &mut Project, device: DeviceId, edit: DefinitionEdit) {
@@ -29,13 +29,13 @@ fn define(p: &mut Project, device: DeviceId, edit: DefinitionEdit) {
     edit::apply(p, edit).unwrap();
 }
 
-fn add_target(p: &mut Project, track: TrackId) -> DeviceId {
+fn add_surface(p: &mut Project, track: TrackId) -> DeviceId {
     edit::apply(
         p,
         ProjectEdit::AddDevice {
             track,
-            kind: NewDevice::Target,
-            before: None,
+            kind: NewDevice::Surface,
+            at: None,
         },
     )
     .unwrap();
@@ -82,7 +82,7 @@ fn shared() -> Shared {
     .unwrap();
     let mut devices = vec![];
     for track in [TrackId(1), TrackId(3)] {
-        let device = add_target(&mut p, track);
+        let device = add_surface(&mut p, track);
         define(
             &mut p,
             device,
@@ -110,8 +110,8 @@ fn shared() -> Shared {
         devices.push(device);
     }
     let shared = definition(&p, devices[0]);
-    let brass = add_target(&mut p, TrackId(2));
-    target(&mut p, brass, TargetEdit::UseDefinition(shared));
+    let brass = add_surface(&mut p, TrackId(2));
+    surface(&mut p, brass, SurfaceEdit::UseDefinition(shared));
     for (track, clip) in [(1, 1), (2, 2), (3, 3)] {
         cue_clip(&mut p, TrackId(track), clip, OscArgument::Int(5));
     }
@@ -170,7 +170,7 @@ fn replacing_a_shared_definition_conforms_hits_on_every_user_track_in_one_step()
             [vec![OscArgument::Float(5.0), text_default.clone()]],
             "{track:?}"
         );
-        let view = p.target_view(if track == s.strings.0 {
+        let view = p.surface_view(if track == s.strings.0 {
             s.strings.1
         } else {
             s.brass.1
@@ -198,8 +198,8 @@ fn shares(p: &Project, before: &Project, track: TrackId) -> bool {
     p.track(track).unwrap().ptr_eq(before.track(track).unwrap())
 }
 
-fn values(p: &Project, device: DeviceId) -> TargetValues {
-    p.target_view(device).unwrap().instance.values.clone()
+fn values(p: &Project, device: DeviceId) -> SurfaceValues {
+    p.surface_view(device).unwrap().instance.values.clone()
 }
 
 #[test]
@@ -222,7 +222,7 @@ fn a_field_edit_on_a_shared_definition_conforms_every_user_in_one_undo_step() {
     for (track, device) in [s.strings, s.brass] {
         assert_eq!(hits(p, track), [vec![OscArgument::Float(5.0)]]);
         assert_eq!(
-            p.target_view(device)
+            p.surface_view(device)
                 .unwrap()
                 .value(&key("cue"), &field("f1")),
             Some(0.0)
@@ -238,7 +238,7 @@ fn a_field_edit_on_a_shared_definition_conforms_every_user_in_one_undo_step() {
     assert!(!engine.can_undo());
 }
 
-/// The edits a set with two Targets on one definition refused before (each complained about the
+/// The edits a set with two Surfaces on one definition refused before (each complained about the
 /// other user) now conform both.
 #[test]
 fn removing_adding_and_retyping_on_a_shared_definition_conforms_the_other_user_too() {
@@ -357,7 +357,7 @@ fn renaming_a_shared_definition_or_its_entries_writes_no_track() {
 }
 
 #[test]
-fn use_definition_conforms_the_target_and_its_old_definition_goes_with_it() {
+fn use_definition_conforms_the_surface_and_its_old_definition_goes_with_it() {
     let s = shared();
     let mut p = s.p.clone();
     let own = definition(&p, s.other.1);
@@ -375,13 +375,13 @@ fn use_definition_conforms_the_target_and_its_old_definition_goes_with_it() {
     )
     .unwrap();
     let before = p.clone();
-    target(&mut p, s.other.1, TargetEdit::UseDefinition(s.shared));
+    surface(&mut p, s.other.1, SurfaceEdit::UseDefinition(s.shared));
     assert_eq!(definition(&p, s.other.1), s.shared);
     assert!(p.definitions.get(own).is_none());
     assert_eq!(p.users_of(s.shared).len(), 3);
     assert_eq!(hits(&p, s.other.0), [vec![OscArgument::Int(5)]]);
     assert_eq!(
-        p.target_view(s.other.1)
+        p.surface_view(s.other.1)
             .unwrap()
             .value(&key("gain"), &field("f1")),
         Some(0.25)
@@ -391,11 +391,11 @@ fn use_definition_conforms_the_target_and_its_old_definition_goes_with_it() {
     // Already using it is refused, as is a definition that isn't there.
     for id in [s.shared, DefinitionId(99)] {
         let refused = p.clone();
-        let edit = TargetEdit::UseDefinition(id);
+        let edit = SurfaceEdit::UseDefinition(id);
         assert!(
             edit::apply(
                 &mut p,
-                ProjectEdit::EditTarget {
+                ProjectEdit::EditSurface {
                     device: s.other.1,
                     edit
                 }
@@ -419,7 +419,7 @@ fn use_definition_drops_what_the_new_definition_lacks() {
         },
     );
     let theirs = definition(&p, s.other.1);
-    target(&mut p, s.strings.1, TargetEdit::UseDefinition(theirs));
+    surface(&mut p, s.strings.1, SurfaceEdit::UseDefinition(theirs));
     assert!(values(&p, s.strings.1).entry(&key("gain")).is_none());
     assert!(values(&p, s.strings.1).entry(&key("cue")).is_some());
     // Brass keeps the shared definition, which keeps its `gain`.
@@ -431,7 +431,7 @@ fn use_definition_drops_what_the_new_definition_lacks() {
 fn make_unique_copies_a_shared_definition_under_a_fresh_id_with_the_same_keys() {
     let s = shared();
     let mut p = s.p.clone();
-    target(&mut p, s.brass.1, TargetEdit::MakeUnique);
+    surface(&mut p, s.brass.1, SurfaceEdit::MakeUnique);
     let copy = definition(&p, s.brass.1);
     assert_ne!(copy, s.shared);
     let (a, b) = (
@@ -458,17 +458,20 @@ fn make_unique_copies_a_shared_definition_under_a_fresh_id_with_the_same_keys() 
     assert_eq!(p.definitions.get(s.shared).unwrap().events.len(), 1);
     assert_eq!(p.definitions.get(copy).unwrap().events.len(), 2);
     p.validate().unwrap();
-    // A Target that already has its definition to itself has nothing to make unique.
+    // A Surface that already has its definition to itself has nothing to make unique.
     let refused = p.clone();
-    let edit = TargetEdit::MakeUnique;
+    let edit = SurfaceEdit::MakeUnique;
     let error = edit::apply(
         &mut p,
-        ProjectEdit::EditTarget {
+        ProjectEdit::EditSurface {
             device: s.strings.1,
             edit,
         },
     );
-    assert_eq!(error.unwrap_err().0, "no other Target uses this definition");
+    assert_eq!(
+        error.unwrap_err().0,
+        "no other Surface uses this definition"
+    );
     assert_eq!(p, refused);
 }
 
@@ -496,12 +499,12 @@ fn template() -> DefinitionData {
     data
 }
 
-fn place(track: u64, definition: PlacedDefinition, path: &str) -> NewTarget {
-    NewTarget {
+fn place(track: u64, definition: PlacedDefinition, path: &str) -> NewSurface {
+    NewSurface {
         track: TrackId(track),
         definition,
         path: Path::new(path.to_owned()).unwrap(),
-        before: None,
+        at: None,
     }
 }
 
@@ -511,9 +514,9 @@ fn placing_one_definition_on_several_tracks_shares_it_with_a_target_path_each() 
     let mut engine = Engine::new(s.p.clone()).unwrap();
     let before = engine.project().clone();
     engine
-        .execute(Command::Edit(ProjectEdit::PlaceTargets {
+        .execute(Command::Edit(ProjectEdit::PlaceSurfaces {
             definitions: vec![template()],
-            targets: vec![
+            surfaces: vec![
                 place(1, PlacedDefinition::New(0), "/strings"),
                 place(2, PlacedDefinition::New(0), "/brass"),
                 place(3, PlacedDefinition::Existing(s.shared), "/all"),
@@ -535,15 +538,15 @@ fn placing_one_definition_on_several_tracks_shares_it_with_a_target_path_each() 
     for (device, path, name) in [
         (placed[0], "/strings", "bopOS target"),
         (placed[1], "/brass", "bopOS target"),
-        (placed[2], "/all", "Target"),
+        (placed[2], "/all", "Control Surface"),
     ] {
-        let view = p.target_view(device).unwrap();
+        let view = p.surface_view(device).unwrap();
         assert_eq!(view.path().as_str(), path);
         assert_eq!(view.device.name, name);
         // Seeded with the defaults.
         assert!(view.current(&key("gain"), &field("f1")).is_some());
     }
-    // Each Target's events resolve under its own Target Path.
+    // Each Surface's events resolve under its own Target Path.
     assert_eq!(
         p.event_path(
             TrackId(2),
@@ -555,7 +558,7 @@ fn placing_one_definition_on_several_tracks_shares_it_with_a_target_path_each() 
         Some(OscAddress::Relative("/brass/level".into()))
     );
     // One step.
-    assert_eq!(engine.undo_label(), Some("Place Targets"));
+    assert_eq!(engine.undo_label(), Some("Place Surfaces"));
     engine.execute(Command::Undo).unwrap();
     assert_eq!(engine.project(), &before);
 }
@@ -563,7 +566,7 @@ fn placing_one_definition_on_several_tracks_shares_it_with_a_target_path_each() 
 #[test]
 fn placing_refuses_an_unplaced_definition_or_an_unknown_one() {
     let s = shared();
-    for (definitions, targets) in [
+    for (definitions, surfaces) in [
         (vec![template()], vec![]),
         (
             vec![template(), template()],
@@ -582,9 +585,9 @@ fn placing_refuses_an_unplaced_definition_or_an_unknown_one() {
         ),
     ] {
         let mut p = s.p.clone();
-        let edit = ProjectEdit::PlaceTargets {
+        let edit = ProjectEdit::PlaceSurfaces {
             definitions,
-            targets,
+            surfaces,
         };
         assert!(edit::apply(&mut p, edit.clone()).is_err(), "{edit:?}");
         assert_eq!(p, s.p);
@@ -621,7 +624,7 @@ fn duplicate_gives_the_copy_a_definition_of_its_own_with_the_same_keys() {
 }
 
 #[test]
-fn a_duplicated_track_gives_its_targets_definitions_of_their_own_with_the_same_keys() {
+fn a_duplicated_track_gives_its_surfaces_definitions_of_their_own_with_the_same_keys() {
     let s = shared();
     let mut p = s.p.clone();
     let track = p.track(s.strings.0).unwrap().clone();
@@ -647,7 +650,7 @@ fn a_duplicated_track_gives_its_targets_definitions_of_their_own_with_the_same_k
         },
         DefinitionData::clone(p.definitions.get(id).unwrap())
     );
-    // The copy's clip plays its own Target, and editing the copy leaves the source alone.
+    // The copy's clip plays its own Surface, and editing the copy leaves the source alone.
     let copy_track = copy.id;
     assert_eq!(hits(&p, copy_track), [vec![OscArgument::Int(5)]]);
     define(
@@ -662,7 +665,7 @@ fn a_duplicated_track_gives_its_targets_definitions_of_their_own_with_the_same_k
     p.validate().unwrap();
 }
 
-/// Shared, with a decoy Target first in Brass's chain: its own definition, with the same `/cue`
+/// Shared, with a decoy Surface first in Brass's chain: its own definition, with the same `/cue`
 /// event and `/gain` parameter. Strings' clip also automates `gain`.
 fn shared_with_decoy() -> (Shared, DeviceId) {
     let s = shared();
@@ -671,8 +674,8 @@ fn shared_with_decoy() -> (Shared, DeviceId) {
         &mut p,
         ProjectEdit::AddDevice {
             track: s.brass.0,
-            kind: NewDevice::Target,
-            before: Some(s.brass.1),
+            kind: NewDevice::Surface,
+            at: Some(qtable_engine::model::ChainGap::Before(s.brass.1)),
         },
     )
     .unwrap();
@@ -734,10 +737,10 @@ fn shared_with_decoy() -> (Shared, DeviceId) {
 }
 
 /// A clip moved between two tracks that share a definition plays the same entries there: its refs
-/// re-point to the Target that uses that definition, even past an earlier Target with a matching
+/// re-point to the Surface that uses that definition, even past an earlier Surface with a matching
 /// path and signature, and nothing is added to any definition.
 #[test]
-fn a_clip_moved_to_a_track_that_shares_its_definition_plays_the_shared_target_there() {
+fn a_clip_moved_to_a_track_that_shares_its_definition_plays_the_shared_surface_there() {
     let (s, decoy) = shared_with_decoy();
     let mut p = s.p.clone();
     let report = edit::apply(
@@ -767,7 +770,7 @@ fn a_clip_moved_to_a_track_that_shares_its_definition_plays_the_shared_target_th
     p.validate().unwrap();
 }
 
-/// A carried definition id is trusted only with its entry: where the Target that uses a
+/// A carried definition id is trusted only with its entry: where the Surface that uses a
 /// definition of that id holds no matching entry (here, as after a paste into another set whose
 /// ids name other definitions), today's matching by path and signature applies.
 #[test]
@@ -796,7 +799,7 @@ fn a_carried_definition_id_is_trusted_only_when_the_entry_matches() {
     let (device, event) = p
         .event_def(s.brass.0, pasted.events[0].definition.event().unwrap())
         .unwrap();
-    // Not the shared Target's `cue` (another path): a new `/elsewhere` in the first Target.
+    // Not the shared Surface's `cue` (another path): a new `/elsewhere` in the first Surface.
     assert_eq!(event.path, OscAddress::Relative("/elsewhere".into()));
     assert_eq!(device.id, decoy);
     p.validate().unwrap();
@@ -833,10 +836,10 @@ fn a_dry_run_reports_a_replacement_without_making_it() {
     );
 }
 
-/// An entry added through one Target joins a shared definition, so it appears on every track
+/// An entry added through one Surface joins a shared definition, so it appears on every track
 /// that uses it (decided 2026-12-06); the report counts them, for the notice that says so.
 #[test]
-fn a_change_to_a_shared_definition_reports_how_many_targets_it_reached() {
+fn a_change_to_a_shared_definition_reports_how_many_surfaces_it_reached() {
     let s = shared();
     let add_event = |p: &Project, device| {
         ProjectEdit::edit_definition_of(
@@ -944,7 +947,7 @@ fn automate_gain(p: &mut Project, (track, device): (TrackId, DeviceId), points: 
 }
 
 fn gain(p: &Project, device: DeviceId) -> Option<f64> {
-    p.target_view(device)
+    p.surface_view(device)
         .unwrap()
         .value(&key("gain"), &field("f1"))
 }
@@ -1043,10 +1046,10 @@ fn removing_a_mapped_and_automated_shared_parameter_clears_it_from_every_user() 
 fn replacing_a_shared_definition_converts_each_users_own_values() {
     let mut s = shared_with_values();
     for ((_, device), value) in [(s.strings, 3), (s.brass, 7)] {
-        target(
+        surface(
             &mut s.p,
             device,
-            TargetEdit::SetFieldValue {
+            SurfaceEdit::SetFieldValue {
                 entry: key("cue"),
                 field: field("f1"),
                 value: OscArgument::Int(value),
@@ -1070,7 +1073,7 @@ fn replacing_a_shared_definition_converts_each_users_own_values() {
     assert_eq!(points(&p, s.strings.0), [0.2, 0.5]);
     assert_eq!(points(&p, s.brass.0), [0.3, 0.5]);
     for ((track, device), value) in [(s.strings, 3.0), (s.brass, 7.0)] {
-        let view = p.target_view(device).unwrap();
+        let view = p.surface_view(device).unwrap();
         assert_eq!(view.value(&key("cue"), &field("f1")), Some(value));
         assert_eq!(hits(&p, track), [vec![OscArgument::Float(5.0)]]);
     }
@@ -1157,7 +1160,7 @@ fn a_clip_copied_before_an_argument_edit_joins_the_shared_entry_and_conforms() {
     p.validate().unwrap();
 }
 
-/// A carried event the shared Target holds under the same key and path but sent with another
+/// A carried event the shared Surface holds under the same key and path but sent with another
 /// trigger encoding is another event: it isn't re-pointed onto the shared entry.
 #[test]
 fn a_carried_event_with_another_trigger_encoding_is_not_the_shared_entry() {
@@ -1196,7 +1199,7 @@ fn a_carried_event_with_another_trigger_encoding_is_not_the_shared_entry() {
     p.validate().unwrap();
 }
 
-/// A carried parameter the shared Target holds under the same key but at another path (as after
+/// A carried parameter the shared Surface holds under the same key but at another path (as after
 /// a paste from another set) isn't the shared entry: the envelope follows the path instead.
 #[test]
 fn a_carried_parameter_id_is_trusted_only_when_its_path_matches() {
@@ -1262,16 +1265,16 @@ fn replacing_a_definition_with_itself_changes_nothing() {
     }
 }
 
-// Reordering (decided 2026-12-09): a drag on the expanded Target's face moves an event among the
+// Reordering (decided 2026-12-09): a drag on the expanded Surface's face moves an event among the
 // events or a parameter among the parameters, as one `MoveEntry` on the definition.
 
 fn event_keys(p: &Project, device: DeviceId) -> Vec<String> {
-    let view = p.target_view(device).unwrap();
+    let view = p.surface_view(device).unwrap();
     view.events().iter().map(|e| e.key.0.clone()).collect()
 }
 
 fn parameter_keys(p: &Project, device: DeviceId) -> Vec<String> {
-    let view = p.target_view(device).unwrap();
+    let view = p.surface_view(device).unwrap();
     view.parameters().iter().map(|e| e.key.0.clone()).collect()
 }
 
@@ -1404,8 +1407,8 @@ fn a_reordered_set_saves_and_reloads_in_its_new_order_at_format_20() {
     let text = std::fs::read_to_string(&path).unwrap();
     let loaded = qtable_engine::file::load(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
-    assert_eq!(qtable_engine::file::FORMAT_VERSION, 28);
-    assert!(text.contains("version: 28"), "{}", &text[..80]);
+    assert_eq!(qtable_engine::file::FORMAT_VERSION, 29);
+    assert!(text.contains("version: 29"), "{}", &text[..80]);
     for device in [s.strings.1, s.brass.1] {
         assert_eq!(event_keys(&loaded, device), ["cue", "stop", "go"]);
         assert_eq!(parameter_keys(&loaded, device), ["pan", "gain"]);

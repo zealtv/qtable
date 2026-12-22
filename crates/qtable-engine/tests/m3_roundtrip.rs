@@ -12,7 +12,7 @@ use qtable_test_support::TestReceiver;
 use rosc::OscType;
 
 /// A hit at beat 0 whose definition is carried in, as a hit pasted from another track's
-/// clip: the engine adopts it into the track's Target.
+/// clip: the engine adopts it into the track's Surface.
 fn hit(track: TrackId, slot: usize, path: OscAddress, arguments: Vec<OscArgument>) -> ProjectEdit {
     let mut source = Track::new(TrackId(999), "source", 0);
     let definitions = &mut Definitions::default();

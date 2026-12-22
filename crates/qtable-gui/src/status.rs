@@ -39,7 +39,7 @@ impl StatusLine {
     /// A project just opened: its first validation error, else its load notice.
     pub(crate) fn for_project(project: &qtable_engine::model::Project) -> Self {
         let mut status = Self::default();
-        // Messages that read a Target value their track doesn't have open as typed, and send
+        // Messages that read a Surface value their track doesn't have open as typed, and send
         // nothing until it is there: said beside the set's other notice (decided 2026-12-20).
         let dangling = crate::edit_actions::stranded_text(project.dangling_messages(), false);
         if let Err(error) = project.validate() {

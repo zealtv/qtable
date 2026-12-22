@@ -57,6 +57,8 @@ pub(crate) enum Message {
     MappedKey(crate::control::key_gate::KeyInput),
     KeyReleased(iced::keyboard::Key),
     ReleaseKeys,
+    /// The pointer left the window: every drag ends there without dropping.
+    PointerLeft,
     RouteAnchored(TrackId, u64, Option<iced::Rectangle>),
     /// A clip editor chooser's closed face was measured: its list can open beside it.
     ChooserAnchored(
@@ -69,7 +71,7 @@ pub(crate) enum Message {
     Info(crate::info::Hover),
     ControlFocused(crate::drafts::ControlId),
     ReEnableAutomation(Option<qtable_engine::model::FieldRef>),
-    /// Put a Target argument's reference (`{target.opacity}`) on the clipboard.
+    /// Put a Surface argument's reference (`{target.opacity}`) on the clipboard.
     CopyReference(String),
     AutomationMenu(crate::info::Subject),
     /// Open the argument's one-lane view in the selected clip.

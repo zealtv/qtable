@@ -1,6 +1,6 @@
 //! One bottom area for every clip-editor tab: the tab's lane tools, then the selected
 //! hit/point inspector (or content summary). Events and Overview use the same inspector slot.
-//! Event paths belong to the Target device; clip region fields live in the clip box.
+//! Event paths belong to the Surface device; clip region fields live in the clip box.
 use crate::control::drop_whole;
 use crate::control::path_readout::Short;
 use crate::inspector::Message;

@@ -646,6 +646,7 @@ fn a_typed_message_lane_goes_after_the_last_message_lane_before_the_envelopes() 
         definition: HitRef::Message(lane.key.clone()),
         arguments: vec![],
         variables: Default::default(),
+        chance: Default::default(),
     };
     run(
         &mut p,

@@ -148,7 +148,7 @@ impl Choice {
 
 /// What the Envelopes tab shows when it opens without a remembered pick (thread decision 4):
 /// the clip's first envelope, else the first automatable control of the track's first device
-/// that has one (the Control chooser's order: Targets in chain order).
+/// that has one (the Control chooser's order: Surfaces in chain order).
 fn first_pick(project: &Project, track: TrackId, slot: usize) -> Option<ArgumentRef> {
     let owner = project.track(track)?;
     let clip = project.clip(track, slot)?;
@@ -625,7 +625,7 @@ fn capture_content_menu(
     );
 }
 
-/// *Show Envelope* on the Target face's Opacity: its menu with the clip selected (enabled) or
+/// *Show Envelope* on the Surface face's Opacity: its menu with the clip selected (enabled) or
 /// not (disabled, the lanes clip still playing), or the view it opens.
 #[cfg(any(test, feature = "dev-hooks"))]
 fn capture_show_envelope(
@@ -637,17 +637,17 @@ fn capture_show_envelope(
     // The device's first parameter and its first argument, by their keys.
     let Some((entry, field_key)) = app.project().device(device).and_then(|(_, found)| {
         let parameter = found
-            .target_view(&app.project().definitions)?
+            .surface_view(&app.project().definitions)?
             .parameters()
             .first()?;
         Some((
-            crate::info::EntryRef::target(true, track, device, &parameter.key),
+            crate::info::EntryRef::surface(true, track, device, &parameter.key),
             parameter.fields.first()?.key.clone(),
         ))
     }) else {
         return;
     };
-    let subject = crate::info::Subject::TargetField(entry, field_key);
+    let subject = crate::info::Subject::SurfaceField(entry, field_key);
     let Some(field) = crate::parameter_gesture::subject_field(app, &subject) else {
         return;
     };

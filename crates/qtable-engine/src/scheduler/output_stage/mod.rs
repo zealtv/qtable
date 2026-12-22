@@ -307,6 +307,9 @@ impl OutputStages {
         self.stages = stages;
         self.membership_changed = true;
         let previous = std::mem::replace(&mut self.controls, controls);
+        if previous.targets() != self.controls.targets() {
+            Arc::make_mut(&mut self.values).set_targets(self.controls.targets());
+        }
         // A strip whose controls are the very ones its slots were merged from keeps its slots,
         // unless a value edit has written to them since.
         let edited = std::mem::take(&mut self.edited);
@@ -396,7 +399,7 @@ impl OutputStages {
             }
             // A launch's own sync already sampled every slot at this instant.
             let value = if slot.sampled(at) {
-                Some(slot.value())
+                Some(slot.value_at(at))
             } else {
                 self.values.sample(target, at, slot.settings.delay_ms)
             };
@@ -407,6 +410,29 @@ impl OutputStages {
             }
         }
         stage.jump_timing = began.map(|began| (began, Instant::now()));
+    }
+
+    /// Run the setter lines of one hit at its musical instant `at`: `lines` writes through the
+    /// values it is given, each line reading what the ones above it wrote. The shared values are
+    /// replaced once, however many lines there are; the old ones come back, for the caller to
+    /// free off this thread. Each written parameter then sends its value once on every output it
+    /// reaches, that output's delay after the hit, or now where the output sends early.
+    pub fn write(
+        &mut self,
+        at: Instant,
+        lines: impl FnOnce(&mut super::values::Values, Instant),
+    ) -> Arc<super::values::Values> {
+        let previous = Arc::clone(&self.values);
+        let values = Arc::make_mut(&mut self.values);
+        let mark = values.write_mark();
+        lines(values, at);
+        for stage in &mut self.stages {
+            stage.values = Arc::clone(&self.values);
+            for (field, at) in self.values.written_since(mark) {
+                stage.write(&field.parameter, at);
+            }
+        }
+        previous
     }
 
     /// Send a clip event at once, counting it against its output's Budget. With Bundle on, events

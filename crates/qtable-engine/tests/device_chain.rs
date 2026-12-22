@@ -37,21 +37,21 @@ fn add(p: &mut Project, track: TrackId, before: Option<DeviceId>) -> DeviceId {
         p,
         ProjectEdit::AddDevice {
             track,
-            kind: NewDevice::Target,
-            before,
+            kind: NewDevice::Surface,
+            at: before.map(ChainGap::Before),
         },
     )
     .unwrap();
     id
 }
 
-/// A pasted or duplicated `new` copies `old`: a Target gets its own definition (copies are
+/// A pasted or duplicated `new` copies `old`: a Surface gets its own definition (copies are
 /// unique), with the same name and entries, and keeps the Target Path and values.
 fn copied(p: &Project, old: &Device, new: &Device) {
     assert_ne!(old.id, new.id);
     assert_eq!(old.name, new.name);
     assert_eq!(old.active, new.active);
-    match (old.target(), new.target()) {
+    match (old.surface(), new.surface()) {
         (Some(from), Some(to)) => {
             assert_ne!(
                 from.definition, to.definition,
@@ -127,6 +127,127 @@ fn add_move_and_rename_on_clip_tracks() {
     }
 }
 
+fn kinds(p: &Project, track: TrackId) -> Vec<&'static str> {
+    p.track(track)
+        .unwrap()
+        .devices
+        .iter()
+        .map(|d| d.kind.default_name())
+        .collect()
+}
+
+fn add_kind(p: &mut Project, track: TrackId, kind: NewDevice, at: Option<ChainGap>) -> DeviceId {
+    let id = p.next_device_id();
+    edit::apply(p, ProjectEdit::AddDevice { track, kind, at }).unwrap();
+    id
+}
+
+#[test]
+fn any_device_goes_in_any_gap_and_an_unplaced_one_lands_by_its_role() {
+    // Any order is valid (decided 2026-12-21): a chosen gap is taken as given, and with no gap a
+    // source lands after the last source and anything else at the end.
+    let mut p = project();
+    let track = TrackId(1);
+    let target = p.track(track).unwrap().devices[0].id;
+    assert_eq!(kinds(&p, track), ["Control Surface"]);
+    let monitor = add_kind(&mut p, track, NewDevice::Monitor, None);
+    let particles = add_kind(&mut p, track, NewDevice::Particles, None);
+    assert_eq!(
+        kinds(&p, track),
+        ["Control Surface", "Particles", "Monitor"]
+    );
+    // The case asked for on 2026-12-19: the Monitor between Particles and the Surface.
+    let move_to = |p: &mut Project, device, before| {
+        edit::apply(p, ProjectEdit::MoveDevice { device, before }).unwrap();
+        p.validate().unwrap();
+    };
+    move_to(&mut p, target, None);
+    assert_eq!(
+        kinds(&p, track),
+        ["Particles", "Monitor", "Control Surface"]
+    );
+    move_to(&mut p, monitor, Some(particles));
+    assert_eq!(
+        kinds(&p, track),
+        ["Monitor", "Particles", "Control Surface"]
+    );
+    // A source with no gap goes after the last source, though a Monitor leads.
+    add_kind(&mut p, track, NewDevice::Triggers, None);
+    assert_eq!(
+        kinds(&p, track),
+        ["Monitor", "Particles", "Control Surface", "Triggers"]
+    );
+    // The end gap and a gap before a device hold for every kind.
+    add_kind(&mut p, track, NewDevice::Surface, Some(ChainGap::End));
+    add_kind(
+        &mut p,
+        track,
+        NewDevice::Monitor,
+        Some(ChainGap::Before(target)),
+    );
+    assert_eq!(
+        kinds(&p, track),
+        [
+            "Monitor",
+            "Particles",
+            "Monitor",
+            "Control Surface",
+            "Triggers",
+            "Control Surface"
+        ]
+    );
+    // Duplicate puts the copy directly after its source, and paste into a gap keeps the
+    // copies' order there.
+    edit::apply(
+        &mut p,
+        ProjectEdit::DuplicateDevices {
+            devices: vec![monitor],
+        },
+    )
+    .unwrap();
+    assert_eq!(kinds(&p, track)[..3], ["Monitor", "Monitor", "Particles"]);
+    let copied: Vec<Device> = p.track(track).unwrap().devices[1..3].to_vec();
+    let definitions = p.definitions.used_by(&copied);
+    let other = TrackId(2);
+    edit::apply(
+        &mut p,
+        ProjectEdit::PasteDevices {
+            track: other,
+            devices: copied.clone(),
+            definitions: definitions.clone(),
+            at: Some(ChainGap::End),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        kinds(&p, other),
+        ["Control Surface", "Monitor", "Particles"]
+    );
+    // Pasted with no gap, each lands where its role does: Particles after the last source, the
+    // Monitor at the end.
+    edit::apply(
+        &mut p,
+        ProjectEdit::PasteDevices {
+            track: other,
+            devices: copied,
+            definitions,
+            at: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        kinds(&p, other),
+        [
+            "Control Surface",
+            "Monitor",
+            "Particles",
+            "Particles",
+            "Monitor"
+        ]
+    );
+    p.validate().unwrap();
+}
+
 #[test]
 fn duplicate_and_paste_keep_definitions_and_order_with_fresh_ids() {
     let mut p = project();
@@ -155,7 +276,7 @@ fn duplicate_and_paste_keep_definitions_and_order_with_fresh_ids() {
             track: TrackId(2),
             definitions,
             devices: source.clone(),
-            before: Some(before),
+            at: Some(ChainGap::Before(before)),
         },
     )
     .unwrap();
@@ -179,8 +300,8 @@ fn deletion_cleans_declared_and_derived_lanes_in_all_clips_only_on_its_track() {
         device: retained,
         key: EntryKey("keep".into()),
     };
-    let target = p.definition_of_mut(retained).unwrap();
-    target.events.push(EventDef {
+    let surface = p.definition_of_mut(retained).unwrap();
+    surface.events.push(EventDef {
         key: reference.key.clone(),
         name: String::new(),
         path: OscAddress::Relative("/keep".into()),
@@ -199,6 +320,7 @@ fn deletion_cleans_declared_and_derived_lanes_in_all_clips_only_on_its_track() {
         definition: reference.clone().into(),
         arguments: vec![],
         variables: Default::default(),
+        chance: Default::default(),
     });
     let slots = p.tracks[0].slots.len();
     edit::apply(
@@ -257,20 +379,20 @@ fn invalid_device_edits_reject_the_whole_change() {
         },
         ProjectEdit::AddDevice {
             track: TrackId(1),
-            kind: NewDevice::Target,
-            before: Some(missing),
+            kind: NewDevice::Surface,
+            at: Some(ChainGap::Before(missing)),
         },
         ProjectEdit::PasteDevices {
             track: TrackId(1),
             devices: original.tracks[0].devices.clone(),
             definitions: original.definitions.used_by(&original.tracks[0].devices),
-            before: Some(b),
+            at: Some(ChainGap::Before(b)),
         },
         ProjectEdit::PasteDevices {
             track: TrackId(1),
             devices: vec![],
             definitions: Definitions::default(),
-            before: None,
+            at: None,
         },
         ProjectEdit::RenameDevice {
             device: missing,
@@ -283,10 +405,10 @@ fn invalid_device_edits_reject_the_whole_change() {
     }
     let invalid = original.tracks[0].devices.clone();
     let mut definitions = original.definitions.used_by(&invalid);
-    let target = definitions
+    let surface = definitions
         .get_mut(invalid[0].definition_id().unwrap())
         .unwrap();
-    target.events[0].key = EntryKey(DEVICE_ON.into());
+    surface.events[0].key = EntryKey(DEVICE_ON.into());
     let mut p = original.clone();
     assert!(
         edit::apply(
@@ -295,7 +417,7 @@ fn invalid_device_edits_reject_the_whole_change() {
                 track: TrackId(1),
                 devices: invalid,
                 definitions,
-                before: None
+                at: None
             }
         )
         .is_err()
@@ -361,7 +483,7 @@ fn device_edits_round_trip_on_clip_tracks() {
 }
 
 #[test]
-fn inactive_target_resumes_on_time_without_replaying_muted_hits() {
+fn inactive_surface_resumes_on_time_without_replaying_muted_hits() {
     let receiver = TestReceiver::bind().unwrap();
     let mut p = project();
     p.tempo = Tempo::new(120.0).unwrap();
@@ -427,7 +549,7 @@ fn inactive_target_resumes_on_time_without_replaying_muted_hits() {
 }
 
 #[test]
-fn targets_on_non_clip_kinds_reject_all_edit_paths_atomically() {
+fn surfaces_on_non_clip_kinds_reject_all_edit_paths_atomically() {
     let original = project();
     let source = original.tracks[0].devices.clone();
     for track in [TrackId(10), TrackId(201), original.main.id] {
@@ -436,25 +558,29 @@ fn targets_on_non_clip_kinds_reject_all_edit_paths_atomically() {
         for edit in [
             ProjectEdit::AddDevice {
                 track,
-                kind: NewDevice::Target,
-                before: None,
+                kind: NewDevice::Surface,
+                at: None,
             },
             ProjectEdit::PasteDevices {
                 track,
                 devices: source.clone(),
                 definitions: original.definitions.used_by(&source),
-                before: None,
+                at: None,
             },
         ] {
             let revision = engine.project_revision();
             let error = engine.execute(Command::Edit(edit)).unwrap_err();
-            assert!(error.to_string().contains("Targets require a Track"));
+            assert!(
+                error
+                    .to_string()
+                    .contains("Control Surface needs a track with clips")
+            );
             assert_eq!(engine.project(), &original);
             assert_eq!(engine.project_revision(), revision);
         }
         // Such an owner cannot enter an Engine. Also guard direct edits of raw model data.
         let mut invalid = original.clone();
-        let device = NewDevice::Target.build(invalid.next_device_id(), &mut invalid.definitions);
+        let device = NewDevice::Surface.build(invalid.next_device_id(), &mut invalid.definitions);
         let id = device.id;
         invalid.track_mut(track).unwrap().devices.push(device);
         assert!(Engine::new(invalid.clone()).is_err());
@@ -486,7 +612,7 @@ fn targets_on_non_clip_kinds_reject_all_edit_paths_atomically() {
                 .validate()
                 .unwrap_err()
                 .0
-                .contains("Targets require a Track")
+                .contains("Control Surface needs a track with clips")
         );
         let path = std::env::temp_dir().join(format!(
             "qtable-invalid-target-{}-{}.qtable",
@@ -503,14 +629,14 @@ fn targets_on_non_clip_kinds_reject_all_edit_paths_atomically() {
             file::load(&path)
                 .unwrap_err()
                 .to_string()
-                .contains("Targets require a Track")
+                .contains("Control Surface needs a track with clips")
         );
         std::fs::remove_file(path).unwrap();
     }
 }
 
 #[test]
-fn grouping_and_ungrouping_keep_targets_on_their_member_tracks() {
+fn grouping_and_ungrouping_keep_surfaces_on_their_member_tracks() {
     let mut p = project();
     let devices = p.tracks[0].devices.clone();
     edit::apply(

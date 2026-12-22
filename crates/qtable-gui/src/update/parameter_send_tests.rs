@@ -1,10 +1,10 @@
-//! A Target parameter's send modes through the GUI message router, engine and loopback UDP: the
+//! A Surface parameter's send modes through the GUI message router, engine and loopback UDP: the
 //! drag, release and typed-value behaviour the strip's Volume slider once had, now on the
-//! Target face's Slider, the one place a parameter is dragged.
+//! Surface face's Slider, the one place a parameter is dragged.
 use super::update;
 use crate::app::App;
 use crate::device_chain::Action as DeviceAction;
-use crate::device_chain::target_face::{Action, FaceField};
+use crate::device_chain::surface_face::{Action, FaceField};
 use crate::messages::Message;
 use crate::test_level::{device_id, face as level_face, field_ref as level_field, with_level_in};
 use qtable_engine::engine::Engine;
@@ -22,7 +22,7 @@ fn face() -> FaceField {
     level_face(TRACK)
 }
 
-/// A clip track with the shared Level Target (one Slider over 0 to 1, resting at 1), routed to
+/// A clip track with the shared Level Surface (one Slider over 0 to 1, resting at 1), routed to
 /// an output on `port`.
 fn project(mode: SendMode, port: u16) -> Project {
     let mut track = Track::new(TRACK, "Track", 0);
@@ -37,7 +37,7 @@ fn project(mode: SendMode, port: u16) -> Project {
     }
 }
 
-/// The app showing the track's Target face, as a drag on it needs: a hold lasts only while the
+/// The app showing the track's Surface face, as a drag on it needs: a hold lasts only while the
 /// face that shows it does.
 fn showing(engine_project: Project) -> App {
     let mut app = App::new(Engine::new(engine_project).unwrap(), "120".into(), None);
@@ -56,7 +56,7 @@ fn app(mode: SendMode) -> App {
 /// Sends the action and returns how many project edits reached the engine.
 fn edits(app: &mut App, action: Action) -> u64 {
     let before = app.project_revision();
-    let _ = update(app, Message::Device(DeviceAction::Target(action)));
+    let _ = update(app, Message::Device(DeviceAction::Surface(action)));
     app.project_revision().wrapping_sub(before)
 }
 
@@ -128,7 +128,7 @@ fn drag_udp_packets_obey_the_parameters_send_mode() {
         // A typed value is silent while it is typed and sends once when it is committed.
         let _ = update(
             &mut app,
-            Message::Device(DeviceAction::Target(Action::Exact(face(), "0.25".into()))),
+            Message::Device(DeviceAction::Surface(Action::Exact(face(), "0.25".into()))),
         );
         assert!(
             receiver
@@ -137,7 +137,7 @@ fn drag_udp_packets_obey_the_parameters_send_mode() {
         );
         let _ = update(
             &mut app,
-            Message::Device(DeviceAction::Target(Action::CommitExact(face()))),
+            Message::Device(DeviceAction::Surface(Action::CommitExact(face()))),
         );
         let packets = receiver
             .wait_for_messages(1, Duration::from_secs(1))

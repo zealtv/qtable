@@ -80,6 +80,10 @@ impl Planner {
         // Validated combined offsets are finite and bounded.
         copy.lookahead = Duration::from_secs_f64(largest / 1000.0);
         for event in copy.plan(clock, now) {
+            if let PlannedAction::Run { .. } = event.action {
+                self.run_deadlines
+                    .insert((event.voice, BeatTime(event.cursor)), event.at);
+            }
             if let PlannedAction::Send { output, .. } | PlannedAction::Automate { output, .. } =
                 event.action
             {

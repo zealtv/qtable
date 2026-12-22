@@ -1,9 +1,10 @@
 //! Pointer selection and reorder gestures over the chain, clipped by its scroll viewport.
+use super::gaps;
 use super::{Action, State};
 use crate::messages::Message;
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer, widget};
 use iced::{Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, Vector};
-use qtable_engine::model::{Definitions, DeviceId, Track};
+use qtable_engine::model::{Definitions, Track};
 use widget::Tree;
 
 struct Region<'a> {
@@ -102,7 +103,7 @@ impl Widget<Message, Theme, Renderer> for Region<'_> {
                 .iter()
                 .enumerate()
                 .find(|(i, d)| {
-                    let x = offset(self.track, self.definitions, *i);
+                    let x = gaps::offset(self.track, self.definitions, *i);
                     p.x >= x && p.x < x + super::face::width(d, self.definitions)
                 })
                 .map(|(i, d)| (i, d.id))
@@ -115,7 +116,8 @@ impl Widget<Message, Theme, Renderer> for Region<'_> {
             {
                 if let Some((index, id)) = device {
                     let p = local.unwrap();
-                    if p.y < 20.0 && p.x >= offset(self.track, self.definitions, index) + 24.0 {
+                    if p.y < 20.0 && p.x >= gaps::offset(self.track, self.definitions, index) + 24.0
+                    {
                         publish(shell, Action::Begin(id, self.cursor_position));
                     } else {
                         publish(shell, Action::Select(id));
@@ -135,7 +137,7 @@ impl Widget<Message, Theme, Renderer> for Region<'_> {
             | Event::Window(iced::window::Event::RedrawRequested(_))
                 if self.state.drag.is_some() =>
             {
-                let over = drop_point.map(|p| self.before(p.x));
+                let over = drop_point.map(|p| gaps::gap_at(self.track, self.definitions, p.x));
                 if self
                     .state
                     .drag
@@ -148,7 +150,7 @@ impl Widget<Message, Theme, Renderer> for Region<'_> {
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
                 if self.state.drag.is_some() =>
             {
-                let over = drop_point.map(|p| self.before(p.x));
+                let over = drop_point.map(|p| gaps::gap_at(self.track, self.definitions, p.x));
                 publish(shell, Action::Over(over));
                 publish(shell, Action::Finish);
             }
@@ -197,14 +199,11 @@ impl Widget<Message, Theme, Renderer> for Region<'_> {
         );
         if let Some(drag) = &self.state.drag
             && drag.moved
-            && let Some(before) = drag.over
+            && let Some(gap) = drag.over
         {
-            let index = insertion_index(self.track, drag.device, before);
             let bounds = layout.bounds();
             let bar = Rectangle {
-                x: bounds.x
-                    + (offset(self.track, self.definitions, index) - 2.0)
-                        .clamp(0.0, (bounds.width - 2.0).max(0.0)),
+                x: bounds.x + gaps::bar_x(self.track, self.definitions, gap, bounds.width),
                 y: bounds.y,
                 width: 2.0,
                 height: bounds.height,
@@ -237,34 +236,4 @@ impl Widget<Message, Theme, Renderer> for Region<'_> {
             translation,
         )
     }
-}
-
-impl Region<'_> {
-    /// The device a drop at `x` (in the chain's coordinates) goes before: the first whose
-    /// midpoint lies right of it; none past the last midpoint, which appends.
-    fn before(&self, x: f32) -> Option<DeviceId> {
-        self.track
-            .devices
-            .iter()
-            .enumerate()
-            .find(|(i, d)| {
-                x < offset(self.track, self.definitions, *i)
-                    + super::face::width(d, self.definitions) / 2.0
-            })
-            .map(|(_, d)| d.id)
-    }
-}
-
-fn offset(track: &Track, definitions: &Definitions, index: usize) -> f32 {
-    track.devices[..index]
-        .iter()
-        .map(|d| super::face::width(d, definitions) + crate::style::detail::CHAIN_GAP)
-        .sum()
-}
-
-pub(super) fn insertion_index(track: &Track, device: DeviceId, before: Option<DeviceId>) -> usize {
-    let Some(device) = track.device(device) else {
-        return track.devices.len();
-    };
-    track.insert_index(device.kind.capabilities().category, before)
 }

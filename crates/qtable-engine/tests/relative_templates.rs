@@ -1,9 +1,9 @@
 //! Relative templates (decided 2026-12-06): an imported definition holds absolute addresses, and
-//! `MakeRelative` turns the entries under a mount into relative ones while each user Target's
+//! `MakeRelative` turns the entries under a mount into relative ones while each user Surface's
 //! Path takes the mount, so every address a recipient receives stays byte for byte what it was.
 //! It refuses, and says why, when a track, group or destination Path (or a Target Path already
 //! set) would move one.
-use qtable_engine::edit::{self, DefinitionEdit, ProjectEdit, TargetEdit};
+use qtable_engine::edit::{self, DefinitionEdit, ProjectEdit, SurfaceEdit};
 use qtable_engine::engine::{Command, Engine};
 use qtable_engine::file;
 use qtable_engine::model::*;
@@ -25,13 +25,13 @@ fn relative(text: &str) -> OscAddress {
     OscAddress::Relative(text.into())
 }
 
-/// Every address `definition`'s entries resolve to, for each Target that uses it and each
+/// Every address `definition`'s entries resolve to, for each Surface that uses it and each
 /// recipient of its track, found through the resolvers playback uses (`event_path` and
 /// `resolve_event_address` for events, `parameter_address` for parameters).
 fn addresses(p: &Project, definition: DefinitionId) -> BTreeMap<(u64, u64, String), String> {
     let mut all = BTreeMap::new();
     for (track, device) in p.users_of(definition) {
-        let view = p.target_view(device).unwrap();
+        let view = p.surface_view(device).unwrap();
         for destination in p.path_destinations(track) {
             for event in view.events() {
                 let reference = EventRef {
@@ -74,7 +74,7 @@ struct Imported {
 }
 
 /// What an import of a receiver's whole tree leaves: one definition of absolute entries, two
-/// Targets on two tracks (the second took the definition with Use Definition), each track routed
+/// Surfaces on two tracks (the second took the definition with Use Definition), each track routed
 /// to two Outputs, "Stage" and "Viz", whose Paths are empty. The parameter `gain` and the event
 /// `note` sit under `/strings`; `other` sits outside it.
 fn imported() -> Imported {
@@ -94,8 +94,8 @@ fn imported() -> Imported {
             &mut p,
             ProjectEdit::AddDevice {
                 track,
-                kind: NewDevice::Target,
-                before: None,
+                kind: NewDevice::Surface,
+                at: None,
             },
         )
         .unwrap();
@@ -134,9 +134,9 @@ fn imported() -> Imported {
     }
     edit::apply(
         &mut p,
-        ProjectEdit::EditTarget {
+        ProjectEdit::EditSurface {
             device: devices[1],
-            edit: TargetEdit::UseDefinition(definition),
+            edit: SurfaceEdit::UseDefinition(definition),
         },
     )
     .unwrap();
@@ -228,7 +228,7 @@ fn making_a_definition_relative_keeps_every_resolved_address() {
     assert_eq!(entry_path(&p, s.definition, "x"), absolute("/other/p/x"));
     // Every user took the mount as its Target Path.
     for (_, device) in [s.strings, s.brass] {
-        assert_eq!(p.target_view(device).unwrap().path().as_str(), "/strings");
+        assert_eq!(p.surface_view(device).unwrap().path().as_str(), "/strings");
     }
     p.validate().unwrap();
 }
@@ -351,15 +351,15 @@ fn a_target_path_already_set_refuses_the_edit() {
     );
     edit::apply(
         &mut p,
-        ProjectEdit::EditTarget {
+        ProjectEdit::EditSurface {
             device: s.brass.1,
-            edit: TargetEdit::SetPath("/old".into()),
+            edit: SurfaceEdit::SetPath("/old".into()),
         },
     )
     .unwrap();
     let error = refused(&p, s.definition, "/strings");
     assert!(
-        error.starts_with("The Targets' own Paths would move "),
+        error.starts_with("The Surfaces' own Paths would move "),
         "{error}"
     );
 }
@@ -395,9 +395,9 @@ fn making_relative_is_one_undo_step_and_writes_only_the_tracks_whose_path_change
     // Brass's Target Path is the mount already, so its track needs no write.
     edit::apply(
         &mut s.p,
-        ProjectEdit::EditTarget {
+        ProjectEdit::EditSurface {
             device: s.brass.1,
-            edit: TargetEdit::SetPath("/strings".into()),
+            edit: SurfaceEdit::SetPath("/strings".into()),
         },
     )
     .unwrap();
@@ -465,9 +465,9 @@ fn after_the_edit_a_targets_path_picks_which_subtree_it_drives() {
     define(&mut p, s.definition, make_relative("/strings"));
     edit::apply(
         &mut p,
-        ProjectEdit::EditTarget {
+        ProjectEdit::EditSurface {
             device: s.brass.1,
-            edit: TargetEdit::SetPath("/winds".into()),
+            edit: SurfaceEdit::SetPath("/winds".into()),
         },
     )
     .unwrap();

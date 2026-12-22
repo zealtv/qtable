@@ -4,7 +4,7 @@ use crate::selection::ColumnOwner;
 use iced::advanced::{Layout, Shell, layout, widget::Tree};
 use iced::{Event, Rectangle, Size, mouse};
 use qtable_engine::engine::Engine;
-use qtable_engine::model::{BeatTime, NewDevice};
+use qtable_engine::model::{BeatTime, ChainGap, NewDevice};
 
 fn app() -> App {
     let mut app = App::new(
@@ -22,8 +22,8 @@ fn app() -> App {
             &mut app,
             Command::Edit(ProjectEdit::AddDevice {
                 track,
-                kind: NewDevice::Target,
-                before: None,
+                kind: NewDevice::Surface,
+                at: None,
             }),
         );
     }
@@ -49,8 +49,8 @@ fn ids(app: &App) -> Vec<DeviceId> {
         .collect()
 }
 
-/// An empty Target expanded: its 126 px face, a 1 px divider and the shared editor width.
-const EXPANDED_EMPTY: f32 = 126.0 + 1.0 + target_face::EDITOR_WIDTH;
+/// An empty Surface expanded: its 126 px face, a 1 px divider and the shared editor width.
+const EXPANDED_EMPTY: f32 = 126.0 + 1.0 + surface_face::EDITOR_WIDTH;
 
 #[test]
 fn device_selection_uses_ranges_and_toggles_and_clears_on_track_change() {
@@ -129,7 +129,7 @@ fn rename_and_pending_text_keep_precedence_and_escape_cancels() {
     }
     assert_eq!(app.project_revision(), revision);
     send(&mut app, Message::CancelField);
-    assert_eq!(app.project().device(id).unwrap().1.name, "Target");
+    assert_eq!(app.project().device(id).unwrap().1.name, "Control Surface");
     assert!(app.device_chain.renaming.is_none());
     send(&mut app, Message::ClipShortcut(Shortcut::Rename));
     action(&mut app, Action::Draft("Receiver".into()));
@@ -178,7 +178,7 @@ fn device_clipboard_survives_replacement_and_pastes_on_grid_columns() {
         app.status
             .message()
             .unwrap()
-            .contains("Targets require a Track")
+            .contains("Control Surface needs a track with clips")
     );
     send(
         &mut app,
@@ -198,15 +198,15 @@ fn device_clipboard_survives_replacement_and_pastes_on_grid_columns() {
         app.status
             .message()
             .unwrap()
-            .contains("Targets require a Track")
+            .contains("Control Surface needs a track with clips")
     );
 }
 
-/// The clipboard holds the copied Targets' definitions as they were at copy time, so a paste
-/// after the source is gone, or after it changed, still builds the Target that was copied, on a
+/// The clipboard holds the copied Surfaces' definitions as they were at copy time, so a paste
+/// after the source is gone, or after it changed, still builds the Surface that was copied, on a
 /// definition of its own.
 #[test]
-fn copied_targets_paste_their_definitions_after_the_source_changes_or_goes() {
+fn copied_surfaces_paste_their_definitions_after_the_source_changes_or_goes() {
     let mut app = app();
     let id = ids(&app)[0];
     let event = |app: &mut App, path: &str| {
@@ -330,7 +330,7 @@ fn delete_notice_uses_the_engine_report_for_dependent_lanes_and_hits() {
     send(&mut app, Message::ClipShortcut(Shortcut::Delete));
     assert_eq!(
         app.status.message(),
-        Some("Removed Target and 1 lane in 1 clip")
+        Some("Removed Control Surface and 1 lane in 1 clip")
     );
     assert_eq!(app.status.severity(), crate::status::Severity::Notice);
 }
@@ -341,18 +341,18 @@ fn reorder_drag_commits_once_and_cancel_or_click_commits_nothing() {
     let ids = ids(&app);
     let revision = app.project_revision();
     action(&mut app, Action::Begin(ids[0], Point::ORIGIN));
-    action(&mut app, Action::Over(Some(None)));
+    action(&mut app, Action::Over(Some(ChainGap::End)));
     action(&mut app, Action::Finish);
     assert_eq!(app.project_revision(), revision);
     action(&mut app, Action::Begin(ids[0], Point::ORIGIN));
     send(&mut app, Message::CursorMoved(Point::new(1000.0, 0.0)));
-    action(&mut app, Action::Over(Some(None)));
+    action(&mut app, Action::Over(Some(ChainGap::End)));
     action(&mut app, Action::Finish);
     assert_eq!(app.project_revision(), revision + 1);
     assert_eq!(self::ids(&app), [ids[1], ids[2], ids[0]]);
     action(&mut app, Action::Begin(ids[1], Point::ORIGIN));
     send(&mut app, Message::CursorMoved(Point::new(30.0, 0.0)));
-    action(&mut app, Action::Over(Some(None)));
+    action(&mut app, Action::Over(Some(ChainGap::End)));
     send(&mut app, Message::CancelField);
     action(&mut app, Action::Finish);
     assert_eq!(app.project_revision(), revision + 1);
@@ -439,7 +439,7 @@ fn chain_pointer_host_hit_tests_titles_bodies_and_clipped_devices() {
         &Rectangle::with_size(Size::new(300.0, 200.0)),
     );
     assert!(messages.is_empty());
-    assert_eq!(host::insertion_index(track, track.devices[0].id, None), 3);
+    assert_eq!(track.gap_index(ChainGap::End), 3);
 }
 
 #[test]
@@ -497,7 +497,7 @@ fn a_moved_device_dropped_right_of_the_last_device_goes_to_the_end() {
     // Right of the content, inside the viewport: the end of the chain.
     assert_eq!(
         overs(&mut widget, &mut tree, moved(), content_width + 300.0),
-        [Some(None)]
+        [Some(ChainGap::End)]
     );
     // The left half of the second device: before it.
     assert_eq!(
@@ -507,13 +507,13 @@ fn a_moved_device_dropped_right_of_the_last_device_goes_to_the_end() {
             moved(),
             face::width(&track.devices[0], &app.project().definitions) + detail::CHAIN_GAP + 20.0
         ),
-        [Some(Some(ids[1]))]
+        [Some(ChainGap::Before(ids[1]))]
     );
     // Released there, the pointer right of the content still names the end.
     let release = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
     assert_eq!(
         overs(&mut widget, &mut tree, release, content_width + 300.0),
-        [Some(None)]
+        [Some(ChainGap::End)]
     );
 }
 
@@ -630,7 +630,7 @@ fn group_header_refuses_targets_and_slots_or_ranges_reject_device_paste() {
         app.status
             .message()
             .unwrap()
-            .contains("Targets require a Track")
+            .contains("Control Surface needs a track with clips")
     );
     send(
         &mut app,

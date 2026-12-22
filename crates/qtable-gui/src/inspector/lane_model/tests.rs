@@ -41,7 +41,7 @@ fn ramp(target: ArgumentRef, values: &[(u64, f64, f32)]) -> Lane {
     })
 }
 
-/// The clip the lane overview captures show: an event lane, then envelopes over Target
+/// The clip the lane overview captures show: an event lane, then envelopes over Surface
 /// arguments of Float, Int, Toggle and Enum kinds and a unit Level, plus a second argument
 /// of a two-argument parameter with no points yet.
 /// The argument of the Level parameter the mixed project's lane `level` automates.
@@ -340,7 +340,7 @@ fn a_lane_takes_its_threshold_only_where_the_parameter_has_no_mapping() {
     output.threshold = 1.0;
     let threshold =
         |argument: ArgumentRef| EnvelopeRow::of_argument(&project, TrackId(1), &argument).threshold;
-    // A Target's Threshold is in the lane's own units.
+    // A Surface's Threshold is in the lane's own units.
     assert_eq!(threshold(argument(device, "opacity", "value")), 0.25);
     // A mapped parameter's is in sent units after its mapping (one MIDI step here); in lane
     // units it would thin a stroke to its ends, so the lane gets none.
@@ -906,7 +906,7 @@ pub(crate) fn track_event_rows_project() -> Project {
             trigger_encoding: Default::default(),
         }),
     );
-    let mut second = NewDevice::Target.build(DeviceId(2), &mut project.definitions);
+    let mut second = NewDevice::Surface.build(DeviceId(2), &mut project.definitions);
     second.name = "Lights".into();
     let definition = project
         .definitions
@@ -937,6 +937,7 @@ pub(crate) fn track_event_rows_project() -> Project {
         position: BeatTime(480),
         arguments: vec![],
         variables: Default::default(),
+        chance: Default::default(),
     });
     // A deliberately different stored order must never change display order.
     clip.lanes.insert(
@@ -1127,6 +1128,7 @@ pub(crate) fn with_messages() -> Project {
         definition: HitRef::Message(qtable_engine::model::MessageKey("m2".into())),
         arguments: vec![],
         variables: Default::default(),
+        chance: Default::default(),
     });
     p
 }
@@ -1176,7 +1178,8 @@ fn message_text_shows_an_underflowing_float_as_zero_and_control_characters_as_pi
     assert_eq!(message_text(&tiny), "/a 0.0");
     // A String holding control characters stays one line: each shows as its picture.
     let mut lane = MessageLane::parse(key(), "/b x").unwrap();
-    lane.arguments = vec![OscArgument::String("a\tb\nc\u{7f}".into()).into()];
+    lane.block.first_message_mut().unwrap().arguments =
+        vec![OscArgument::String("a\tb\nc\u{7f}".into()).into()];
     assert_eq!(message_text(&lane), "/b \"a␉b␊c␡\"");
     assert_eq!(
         message_parts(&lane),

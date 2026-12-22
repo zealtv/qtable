@@ -28,6 +28,7 @@ fn hit(k: &str, sixteenth: u64) -> Event {
         definition: HitRef::Message(key(k)),
         arguments: vec![],
         variables: Default::default(),
+        chance: Default::default(),
     }
 }
 
@@ -108,7 +109,10 @@ fn scratch(name: &str) -> PathBuf {
 
 /// Save and load again through the set file.
 fn through_the_file(project: &Project) -> Project {
-    let path = scratch("roundtrip");
+    // A name for each call: under `cargo test` the tests of one file share a process.
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = scratch(&format!("roundtrip-{call}"));
     file::save(&path, project).unwrap();
     let loaded = file::load(&path).unwrap();
     let _ = std::fs::remove_file(&path);
@@ -316,8 +320,10 @@ fn a_string_holding_a_brace_round_trips_in_quotes() {
     for value in ["{pick(a, b)}", "{", "}", "x{y}"] {
         let lane = MessageLane {
             key: key("m1"),
-            path: MessagePath::parse(OscAddress::Relative("/say".into())).unwrap(),
-            arguments: vec![MessageArgument::String(value.into())],
+            block: MessageBlock::single(
+                MessagePath::parse(OscAddress::Relative("/say".into())).unwrap(),
+                vec![MessageArgument::String(value.into())],
+            ),
         };
         let text = lane.text();
         assert_eq!(text, format!("/say \"{value}\""));
@@ -353,22 +359,19 @@ fn an_invalid_address_is_refused_when_typed_and_when_loaded() {
             "/{pick(a, b*)}/x",
             "an address can't take b*: path part cannot contain '*'",
         ),
-        (
-            "/{box}/x",
-            "braces in a message hold a function: {pick(0..48)}",
-        ),
+        ("/{box}/x", "a plain value needs no braces: box"),
         // A bare set is Fill's spelling: the hint offers the same set inside pick.
         (
             "/{0..7}/x",
-            "braces in a message hold a function: {pick(0..7)}",
+            "braces in a message hold an expression: {pick(0..7)}",
         ),
         (
             "/{0..49}/debug/id",
-            "braces in a message hold a function: {pick(0..49)}",
+            "braces in a message hold an expression: {pick(0..49)}",
         ),
         (
             "/x {intro, verse}",
-            "braces in a message hold a function: {pick(intro, verse)}",
+            "braces in a message hold an expression: {pick(intro, verse)}",
         ),
         ("/a}/x", "path part cannot contain '}'"),
     ] {

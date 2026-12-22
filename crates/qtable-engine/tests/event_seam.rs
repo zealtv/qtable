@@ -1,6 +1,6 @@
 //! The event seam: a device kind answers for its events (`DeviceKind::event_host`, `EventHost`,
 //! `DeviceHost`), and `Track::event` resolves a ref through it. The test-only Probe, with its
-//! `ping` switch set, answers one fixed-message event, Ping, and keeps no Target: these tests
+//! `ping` switch set, answers one fixed-message event, Ping, and keeps no Surface: these tests
 //! show that its event validates in a clip, labels a lane, describes a mapping and passes the
 //! engine's fire guard from the seam alone.
 use qtable_engine::{
@@ -38,7 +38,7 @@ fn scene() -> Scene {
     }
 }
 
-/// One track ("/t") with a Target ("/tp") holding one event, `name` with a Float argument, then
+/// One track ("/t") with a Surface ("/tp") holding one event, `name` with a Float argument, then
 /// a Probe answering Ping; one output; and an empty clip.
 fn project(name: &str) -> (Project, EventRef) {
     let mut definitions = Definitions::default();
@@ -63,7 +63,7 @@ fn project(name: &str) -> (Project, EventRef) {
         || TARGET,
     );
     track
-        .target_view_mut(&mut definitions, TARGET)
+        .surface_view_mut(&mut definitions, TARGET)
         .unwrap()
         .instance_mut()
         .path = Path::new("/tp").unwrap();
@@ -91,17 +91,18 @@ fn hit(reference: &EventRef, arguments: Vec<OscArgument>) -> Event {
         definition: reference.clone().into(),
         arguments,
         variables: Default::default(),
+        chance: Default::default(),
     }
 }
 
 #[test]
-fn the_probe_answers_for_its_event_through_the_seam_with_no_target() {
+fn the_probe_answers_for_its_event_through_the_seam_with_no_surface() {
     let (project, target) = project("Cue");
     let track = project.track(TrackId(1)).unwrap();
     let defs = &project.definitions;
     let device = track.device(PROBE).unwrap();
-    // Nothing here could come from a Target: the Probe has none to reach.
-    assert!(device.target_view(defs).is_none());
+    // Nothing here could come from a Surface: the Probe has none to reach.
+    assert!(device.surface_view(defs).is_none());
     assert!(device.kind.capabilities().has_events);
     assert_eq!(track.event_refs(defs).collect::<Vec<_>>(), [target, ping()]);
     let (owner, event) = track.event(defs, &ping()).unwrap();
@@ -134,7 +135,7 @@ fn the_probe_answers_for_its_event_through_the_seam_with_no_target() {
 }
 
 #[test]
-fn a_target_answers_through_the_same_seam_from_its_definition() {
+fn a_surface_answers_through_the_same_seam_from_its_definition() {
     let (project, target) = project("Cue");
     let track = project.track(TrackId(1)).unwrap();
     let defs = &project.definitions;
@@ -147,7 +148,7 @@ fn a_target_answers_through_the_same_seam_from_its_definition() {
     assert!(owner.kind.capabilities().has_events);
     let host = DeviceHost::new(owner, defs);
     assert_eq!(host.path().map(Path::as_str), Some("/tp"));
-    // The Target's piece sits under its Target Path, as playback composes it.
+    // The Surface's piece sits under its Target Path, as playback composes it.
     assert_eq!(
         host.event_piece(&target.key),
         Some(OscAddress::Relative("/tp/ping".into()))
@@ -187,7 +188,7 @@ fn a_probe_event_validates_in_a_clip_and_its_hits_hold_nothing() {
         "a hit of an event that holds its own message carries no arguments"
     );
 
-    // Path variables are a Target's alone: a pin on a Probe hit is refused.
+    // Path variables are a Surface's alone: a pin on a Probe hit is refused.
     let mut pinned = project.clone();
     clip_mut(&mut pinned).events[0]
         .variables
@@ -209,7 +210,7 @@ fn a_probe_event_validates_in_a_clip_and_its_hits_hold_nothing() {
 }
 
 #[test]
-fn a_target_hit_still_matches_its_signature() {
+fn a_surface_hit_still_matches_its_signature() {
     let (mut project, target) = project("Cue");
     clip_mut(&mut project)
         .events
@@ -230,7 +231,7 @@ fn a_probe_event_labels_its_lane_and_labels_tell_events_apart_across_kinds() {
     assert_eq!(track.event_label(defs, &ping()), "Ping");
     assert_eq!(track.event_label(defs, &target), "Cue");
 
-    // A Target event that reads the same as the Probe's: each gets its signature.
+    // A Surface event that reads the same as the Probe's: each gets its signature.
     let (project, target) = self::project("Ping");
     let track = project.track(TrackId(1)).unwrap();
     let defs = &project.definitions;
@@ -239,8 +240,8 @@ fn a_probe_event_labels_its_lane_and_labels_tell_events_apart_across_kinds() {
 }
 
 #[test]
-fn two_targets_sharing_a_definition_on_one_track_keep_plain_labels() {
-    let (mut project, target) = project("Cue");
+fn two_surfaces_sharing_a_definition_on_one_track_keep_plain_labels() {
+    let (mut project, surface) = project("Cue");
     let definition = project.tracks[0]
         .device(TARGET)
         .unwrap()
@@ -248,17 +249,17 @@ fn two_targets_sharing_a_definition_on_one_track_keep_plain_labels() {
         .unwrap();
     project.tracks[0].devices.insert(
         1,
-        Device::new_target(DeviceId(5), "Twin", TargetDevice::new(definition)),
+        Device::new_surface(DeviceId(5), "Twin", SurfaceDevice::new(definition)),
     );
     project.seed_values();
     project.validate().unwrap();
     let track = project.track(TrackId(1)).unwrap();
     let twin = EventRef {
         device: DeviceId(5),
-        ..target.clone()
+        ..surface.clone()
     };
-    // One entry, reached through two Targets: not two events to tell apart.
-    assert_eq!(track.event_label(&project.definitions, &target), "Cue");
+    // One entry, reached through two Surfaces: not two events to tell apart.
+    assert_eq!(track.event_label(&project.definitions, &surface), "Cue");
     assert_eq!(track.event_label(&project.definitions, &twin), "Cue");
 }
 
@@ -381,7 +382,13 @@ fn an_own_device_path_composes_one_address_for_the_send_and_the_read_out() {
     ] {
         let reference = own(key);
         let piece = track
-            .event_message(defs, &reference, &PathValues::default(), Draw::default)
+            .event_message(
+                defs,
+                &reference,
+                &PathValues::default(),
+                Draw::default,
+                &no_references,
+            )
             .unwrap()
             .piece;
         let sent = project

@@ -36,6 +36,7 @@ fn hit(at: u64, reference: &EventRef) -> Event {
         definition: reference.clone().into(),
         arguments: vec![],
         variables: Default::default(),
+        chance: Default::default(),
     }
 }
 
@@ -119,6 +120,7 @@ fn sends(project: &Project, track: TrackId, reference: &HitRef) -> (OscAddress, 
             reference,
             &NO_PINS,
             Draw::default,
+            &no_references,
         )
         .unwrap();
     let arguments = message
@@ -139,11 +141,12 @@ fn a_row_answers_as_an_event_under_the_device_path() {
     let capabilities = device.kind.capabilities();
     assert_eq!(
         (
-            capabilities.category,
+            capabilities.role,
+            capabilities.needs_clips,
             capabilities.has_events,
             capabilities.has_parameters
         ),
-        (DeviceCategory::Target, true, false)
+        (DeviceRole::Source, true, true, false)
     );
     assert_eq!(device.name, "Triggers");
     let labels: Vec<_> = p[ONE]
@@ -180,6 +183,7 @@ fn a_row_answers_as_an_event_under_the_device_path() {
             &row("t1").into(),
             &NO_PINS,
             Draw::default,
+            &no_references,
         )
         .unwrap();
     assert_eq!(message.switch, Some(LIST));
@@ -808,7 +812,7 @@ fn a_triggers_device_sits_on_clip_tracks_only() {
     p.tracks.insert(0, group);
     let error = p.validate().unwrap_err().to_string();
     assert!(
-        error.contains("Targets require a Track with clips"),
+        error.contains("Triggers needs a track with clips"),
         "{error}"
     );
     let list = p.tracks[0].devices.remove(0);
@@ -817,13 +821,13 @@ fn a_triggers_device_sits_on_clip_tracks_only() {
 }
 
 #[test]
-fn the_browser_adds_an_empty_list_under_the_targets_heading() {
-    // The catalogue lists it after the Target, in the Target category, named for its kind.
+fn the_browser_adds_an_empty_list_under_the_sources_heading() {
+    // The catalogue lists it after the Surface, a source as the Surface is, named for its kind.
     let at = NewDevice::ALL
         .iter()
         .position(|k| *k == NewDevice::Triggers);
     assert_eq!(at, Some(1), "{:?}", NewDevice::ALL);
-    assert_eq!(NewDevice::Triggers.category(), DeviceCategory::Target);
+    assert_eq!(NewDevice::Triggers.role(), DeviceRole::Source);
     assert_eq!(NewDevice::Triggers.name(), "Triggers");
     let mut p = set(9000);
     p.tracks[1].devices.clear();
@@ -832,7 +836,7 @@ fn the_browser_adds_an_empty_list_under_the_targets_heading() {
         .execute(Command::Edit(ProjectEdit::AddDevice {
             track: TWO,
             kind: NewDevice::Triggers,
-            before: None,
+            at: None,
         }))
         .unwrap();
     let added = &engine.project().track(TWO).unwrap().devices[0];
@@ -849,7 +853,7 @@ fn the_browser_adds_an_empty_list_under_the_targets_heading() {
     let refused = engine.execute(Command::Edit(ProjectEdit::AddDevice {
         track: GROUP,
         kind: NewDevice::Triggers,
-        before: None,
+        at: None,
     }));
     assert!(refused.is_err(), "{refused:?}");
 }
@@ -1041,7 +1045,7 @@ fn a_brace_group_or_several_lines_fill_rows_in_one_step() {
     let shared = fill("/{0..7}/fire {rand(0, 127)}");
     assert_eq!(shared.len(), 8);
     assert_eq!(shared[3], "/3/fire {rand(0, 127)}");
-    // So do a reference's, for the row to refuse: read as a name, they'd send the text.
+    // So do a reference's, for the row to read: taken as a name, they'd send the text.
     assert_eq!(fill("/fade {target.opacity}"), ["/fade {target.opacity}"]);
     assert_eq!(
         fill("/{0..1}/fade { target.pos.y }"),
@@ -1068,14 +1072,66 @@ fn a_brace_group_or_several_lines_fill_rows_in_one_step() {
         .unwrap()
         .clone();
     assert_eq!(list.entries.len(), 3 + 49 + 2);
-    assert_eq!(list.entries[3 + 48].arguments, [MessageArgument::Int(48)]);
     assert_eq!(
-        list.entries[3 + 49].arguments,
+        list.entries[3 + 48].block.arguments(),
+        [MessageArgument::Int(48)]
+    );
+    assert_eq!(
+        list.entries[3 + 49].block.arguments(),
         [MessageArgument::String("intro".into())]
     );
     engine.execute(Command::Undo).unwrap();
     engine.execute(Command::Undo).unwrap();
     assert_eq!(engine.project(), &before, "each fill is one undo step");
+}
+
+#[test]
+fn a_fill_leaves_lone_values_for_the_row_to_read() {
+    for text in ["/preset/load {intro}", "/{box}/go", "/count {7}", "/{ }/x"] {
+        let messages = fill_messages(text).unwrap();
+        assert_eq!(messages, [text], "{text}");
+        let error = TriggerRow::parse(key("t1"), "", &messages[0]).unwrap_err();
+        assert!(
+            error
+                .0
+                .starts_with("braces in a message hold an expression:")
+                || error.0.starts_with("a plain value needs no braces:"),
+            "{text}: {error}"
+        );
+    }
+}
+
+#[test]
+fn a_fill_ignores_list_punctuation_in_brackets_and_quotes() {
+    for group in [
+        "rand(0, 9)",
+        "pick(0..3)",
+        "step(0..3, 2..1)",
+        r#""intro, verse""#,
+        r#""a..b""#,
+        r#""a\"b, c""#,
+        "[a, b]",
+        "[0..3]",
+        "{a, b}",
+    ] {
+        let text = format!("/cue {{{group}}}");
+        assert_eq!(fill_messages(&text).unwrap(), [text.as_str()], "{text}");
+        // An actual list beside the group still fills, leaving the group for the row parser.
+        let text = format!("/{{0..1}}/cue {{{group}}}");
+        assert_eq!(
+            fill_messages(&text).unwrap(),
+            [format!("/0/cue {{{group}}}"), format!("/1/cue {{{group}}}")],
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_comment_in_the_new_row_field_fills_nothing() {
+    assert_eq!(
+        fill_messages("-- {1..3}\n  -- {0..3} of {a, b}\n/x {1..2}").unwrap(),
+        ["-- {1..3}", "-- {0..3} of {a, b}", "/x 1", "/x 2"]
+    );
 }
 
 #[test]
@@ -1085,7 +1141,6 @@ fn a_fill_that_cannot_make_its_rows_says_why() {
         refused("/{0..3}/{a, b}"),
         "/{0..3}/{a, b} holds more than one brace group; a line fills from one"
     );
-    assert!(refused("/{ }/x").contains("the braces hold no values"));
     assert_eq!(
         refused("/{0..999}/x"),
         "{0..999} makes 1000 rows; a Triggers device holds at most 128"

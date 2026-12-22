@@ -1,6 +1,6 @@
 //! The Triggers device: the track's own list of whole OSC messages, each a row that a clip hit, a
 //! hand or a mapping fires (the accepted design of 2026-12-15, named Triggers the same day). It
-//! sits with Targets in chain order, on clip tracks only, and its one automatable parameter is
+//! sits with Surfaces in chain order, on clip tracks only, and its one automatable parameter is
 //! Device On, which the parameter seam lists for every device; its own `ParameterHost` lists none.
 //!
 //! A row is a key, fixed when the row is made (what hits and mappings name, so reordering
@@ -10,17 +10,17 @@
 //! relative row's own path, as a Target Path does.
 //!
 //! Rows answer as events through the event seam ([`EventHost`]): validation, lane labels, the
-//! mapping descriptor, clip playback, a fire by hand and Device On reach them there, with no Target
+//! mapping descriptor, clip playback, a fire by hand and Device On reach them there, with no Surface
 //! in reach. A clip moved to a track without the device keeps each row it plays as a clip-owned
 //! message lane holding the same message (`EventCarry::Message`, decided 2026-12-15).
 //!
 //! A row takes expressions as a clip's message lane does (`{pick(0..48)}`, decided 2026-12-15):
-//! one parser, one evaluator. It takes no reference (`{target.opacity}`), which reads the Target
-//! of a clip's track: a row also fires with no clip behind it. A row's hit in a clip draws as a lane's hit does, from where it
-//! falls; a fire by hand, note or key has no beat and draws from the row's fire count instead
-//! (`Draw::fired`).
+//! one parser, one evaluator. It takes a reference too (`{surface.opacity}`, decided 2026-12-21),
+//! which reads the Surface on the track its device sits on: at the hit's beat for a hit in a clip,
+//! at the moment of the press for a fire. A row's hit in a clip draws as a lane's hit does, from
+//! where it falls; a fire by hand, note or key has no beat and draws from the row's fire count
+//! instead (`Draw::fired`).
 use super::*;
-use crate::model::Reference;
 use std::borrow::Cow;
 
 /// The most rows one Triggers device holds (decided 2026-12-15): a note range can't reach
@@ -40,49 +40,50 @@ pub struct TriggersDevice {
 }
 
 /// One row: a whole message, fired by every hit, press or mapping that names its key.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TriggerRow {
-    /// Fixed when the row is made; hits and mappings name it.
     pub key: EntryKey,
-    /// Shown instead of the message text when set.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
-    /// The message's address, stored as the message-lane path is.
-    pub path: MessagePath,
-    /// The message's arguments; none sends a bare address.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub arguments: Vec<MessageArgument>,
+    pub block: MessageBlock,
 }
 
 impl TriggerRow {
     /// A row under `key` from message text (`/id 3`, `abs /lx/blackout 1`, `/fire
     /// {rand(0, 127)}`), named `name`. Refused as the text is when it isn't a message.
     pub fn parse(key: EntryKey, name: impl Into<String>, text: &str) -> ModelResult<Self> {
-        let (path, arguments) = parse_message(text)?;
-        refuse_references(&arguments)?;
+        let block = MessageBlock::parse_row(text)?;
         Ok(Self {
             key,
             name: name.into(),
-            path,
-            arguments,
+            block,
         })
+    }
+
+    /// The Surface values the row's message lines read. A row's hit in a clip reads its clip's
+    /// track at the hit's beat, and a fire reads that track at the moment of the fire, so every
+    /// one is checked against the track the device sits on.
+    pub fn references(&self) -> impl Iterator<Item = &Reference> {
+        self.block.references()
     }
 
     /// Whether a send of this row counts the row's sends before it: a `shuffle` or `step` in it.
     pub fn counts_hits(&self) -> bool {
-        message_counts_hits(&self.path, &self.arguments)
+        self.block.counts_hits()
     }
 
     /// The message as its text writes it, so that `parse` gives it back.
     pub fn text(&self) -> String {
-        message_text(&self.path, &self.arguments)
+        self.block.text()
     }
 
-    /// The row's name, else its message text.
+    /// The row's name, else its message as one line: a block's reads as the line that stands for
+    /// it (`MessageBlock::shown_at`) and the count of its others, `/cue/go 1  +2`.
     pub fn display_name(&self) -> Cow<'_, str> {
         if self.name.is_empty() {
-            Cow::Owned(self.text())
+            Cow::Owned(match self.block.lines.len() {
+                0 | 1 => self.text(),
+                lines => format!("{}  +{}", self.block.shown_line(), lines - 1),
+            })
         } else {
             Cow::Borrowed(&self.name)
         }
@@ -90,8 +91,7 @@ impl TriggerRow {
 
     pub fn validate(&self) -> ModelResult {
         self.key.validate()?;
-        refuse_references(&self.arguments)?;
-        validate_message(&self.path, &self.arguments)
+        self.block.validate()
     }
 
     /// The row as an event: no description, a Bare trigger, its values on the row itself.
@@ -100,23 +100,16 @@ impl TriggerRow {
             key: &self.key,
             name: Cow::Borrowed(&self.name),
             description: "",
-            path: self.path.address(),
-            drawn: (!self.path.is_constant()).then_some(&self.path),
-            values: HitValues::OnLane(&self.arguments),
+            path: self.block.address(),
+            drawn: self
+                .block
+                .first_message()
+                .map(|m| &m.path)
+                .filter(|p| !p.is_constant()),
+            values: HitValues::OnLane(self.block.arguments()),
+            block: Some(&self.block),
             trigger: TriggerEncoding::Bare,
         }
-    }
-}
-
-/// A row fires by hand, by a note or by a key as well as from a clip, with no clip's track behind
-/// it, so it can't read a Target value (decided 2026-12-20).
-fn refuse_references(arguments: &[MessageArgument]) -> ModelResult {
-    match arguments.iter().find_map(MessageArgument::reference) {
-        Some(reference) => Err(ModelError(format!(
-            "a Triggers row can't read a Target value: {{{}}}",
-            reference.text()
-        ))),
-        None => Ok(()),
     }
 }
 
@@ -149,7 +142,7 @@ impl TriggersDevice {
             .expect("a list holds fewer rows than there are numbers")
     }
 
-    /// The device's own checks: its Path (no brace: path variables stay the Target's, decided
+    /// The device's own checks: its Path (no brace: path variables stay the Surface's, decided
     /// 2026-12-15), the row cap, unique keys and each row. `address` is the rule the Path's text
     /// meets: the stored rule on load, the current one on edit.
     pub(in crate::model) fn validate_with(
@@ -234,15 +227,19 @@ impl Device {
 /// and names separated by commas: `0..48`, `intro, verse`), makes one message per value, the
 /// value standing where the braces stood, so `/{0..48}/debug/id` makes 49 and
 /// `/debug/id {0..48}` makes 49 with an Int each. The braces are expanded here, before anything is
-/// stored, so no fill brace reaches a stored message. A brace group holding a parenthesis is an
-/// expression (`{rand(0, 127)}`) and stays in the message for the row to read, so a fill and an
-/// expression can share a line; a group spelled as a reference (`{target.opacity}`) stays too,
-/// for the row to refuse. More than one fill group on a line, a group that doesn't read as
-/// values, or more messages than a device holds is refused, saying which.
+/// stored, so no fill brace reaches a stored message. Only a group holding `..` or a comma outside
+/// brackets and quotes fills. Other groups stay for the row to read, so a fill and an expression
+/// (`{rand(0, 127)}`) can share a line. A comment is kept as typed, braces and all. More than one
+/// fill group on a line, a group that doesn't read as values, or more messages than a device holds
+/// is refused, saying which.
 pub fn fill_messages(text: &str) -> ModelResult<Vec<String>> {
     let mut messages = Vec::new();
     for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
-        let groups = fill_groups(line);
+        let groups = if line.starts_with("--") {
+            Vec::new()
+        } else {
+            fill_groups(line)
+        };
         let Some(&(open, close)) = groups.first() else {
             messages.push(line.to_owned());
             continue;
@@ -252,13 +249,6 @@ pub fn fill_messages(text: &str) -> ModelResult<Vec<String>> {
             &format!("{line} holds more than one brace group; a line fills from one"),
         )?;
         let inside = &line[open + 1..close];
-        require(
-            !inside.trim().is_empty(),
-            &format!(
-                "{line}: the braces hold no values; type a range like {{0..48}} or names like \
-                 {{intro, verse}}"
-            ),
-        )?;
         let values = VariableValues::parse(inside).map_err(|e| {
             ModelError(format!(
                 "{{{inside}}} can't fill rows: {}",
@@ -306,20 +296,21 @@ fn fill_reason(error: &str) -> String {
     }
 }
 
-/// Where a line's fill brace groups open and close: each closed group with no parenthesis in it
-/// and not spelled as a reference, outside quoted text. A reference (`{target.opacity}`) would
-/// otherwise read as a fill of one name and make a row sending its text; left in place, the row's
-/// parser refuses it, since a Triggers row can't read a Target value. A quoted argument is text the row sends as it stands, braces and all
-/// (`/say "{hello}"`), as the message parser reads it.
+/// Where a line's fill brace groups open and close: closed groups holding a list separator outside
+/// brackets and quotes. A quoted argument is text the row sends as it stands, braces and all
+/// (`/say "{hello}"`), as the message parser reads it. Everything else stays for that parser too.
 fn fill_groups(line: &str) -> Vec<(usize, usize)> {
     let mut groups = Vec::new();
     let mut open = None;
+    let mut depth = 0;
     for (index, c) in crate::model::message::unquoted(line) {
         match (c, open) {
             ('{', None) => open = Some(index),
+            ('{', Some(_)) => depth += 1,
+            ('}', Some(_)) if depth > 0 => depth -= 1,
             ('}', Some(start)) => {
                 let inside = &line[start + 1..index];
-                if !inside.contains(['(', ')', '{']) && !Reference::spelled(inside) {
+                if holds_fill_list(inside) {
                     groups.push((start, index));
                 }
                 open = None;
@@ -328,4 +319,25 @@ fn fill_groups(line: &str) -> Vec<(usize, usize)> {
         }
     }
     groups
+}
+
+/// A comma or range operator at the top level identifies a fill; punctuation inside a call,
+/// bracketed group or quoted name belongs to that group instead.
+fn holds_fill_list(inside: &str) -> bool {
+    let mut depth: usize = 0;
+    for (index, c) in crate::model::message::unquoted(inside) {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => return true,
+            '.' if depth == 0 && inside[index..].starts_with("..") => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Whether a new-row line holds a fill group.
+pub(in crate::model) fn has_fill_group(line: &str) -> bool {
+    !fill_groups(line).is_empty()
 }

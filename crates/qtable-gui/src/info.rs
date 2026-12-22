@@ -12,10 +12,12 @@ use crate::style::detail::{HEADER_SIZE, INFO_VIEW_WIDTH, TEXT_SIZE};
 use iced::widget::{column, container, scrollable, text};
 use iced::{Element, Length};
 use qtable_engine::model::{
-    DeviceId, DeviceRef, EntryKey, EventRef, Expression, FieldKey, FieldRef, Gives,
-    MessageArgument, OscAddress, ParameterKey, ParameterRef, PathLevel, PathVariable, Project,
-    Summary, TARGET_PATH, TargetView, TrackId, ValuePart, VariableKey,
+    Assign, Definitions, DeviceId, DeviceRef, EntryKey, EventRef, Expression, FieldKey, FieldRef,
+    Gives, MessageBlock, MessageLine, NO_END, OscAddress, ParameterKey, ParameterRef, PathLevel,
+    PathVariable, Project, Reach, ReadValue, Reference, ReferenceError, ResolvedRead, Setter,
+    Summary, SurfaceView, TARGET_PATH, TimeRead, Track, TrackId, ValuePart, VariableKey,
 };
+use qtable_engine::scheduler::AutomationValue;
 pub(crate) use registry::Id;
 
 pub(crate) type Hover = crate::control::help::Hover<Id>;
@@ -24,7 +26,7 @@ impl HelpId for Id {
     type Subject = Subject;
 }
 
-/// A Target entry by its stable keys, never by its place in the events or parameters list.
+/// A Surface entry by its stable keys, never by its place in the events or parameters list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum EntryRef {
     Parameter(ParameterRef),
@@ -32,8 +34,8 @@ pub(crate) enum EntryRef {
 }
 
 impl EntryRef {
-    /// The entry of a Target device that `key` names, as a parameter or as an event.
-    pub(crate) fn target(
+    /// The entry of a Surface device that `key` names, as a parameter or as an event.
+    pub(crate) fn surface(
         parameter: bool,
         track: TrackId,
         device: DeviceId,
@@ -91,12 +93,12 @@ impl EntryRef {
 pub(crate) enum Subject {
     /// A track's own Path.
     Path(TrackId),
-    /// A Target's own Path.
+    /// A Surface's own Path.
     TargetPath(TrackId, DeviceId),
-    /// An argument of a Target entry, by the entry and the argument's key.
-    TargetField(EntryRef, FieldKey),
-    /// An entry of a Target.
-    TargetEntry(EntryRef),
+    /// An argument of a Surface entry, by the entry and the argument's key.
+    SurfaceField(EntryRef, FieldKey),
+    /// An entry of a Surface.
+    SurfaceEntry(EntryRef),
     /// A receiver's row in the Browser.
     Receiver(crate::browser::receivers::ServerId),
     /// A node of a receiver's namespace in the Browser.
@@ -112,20 +114,25 @@ pub(crate) enum Subject {
         variable: VariableKey,
     },
     /// What a clip's lane sends, as the clip editor's message line reads it: a message lane (its
-    /// header, a hit on it, or the Message field showing it), a Target event or an envelope lane,
+    /// header, a hit on it, or the Message field showing it), a Surface event or an envelope lane,
     /// by its header or by some of its hits or points.
     Line(crate::inspector::message_line::Source),
+    /// One line of a block, under its line field in a stack: the lane's (`Line`) or the row's
+    /// (`Trigger`) subject, and the line, from 0.
+    BlockLine(Box<Subject>, usize),
     /// A row of a Triggers device: its number, its text or a field typed in place.
     Trigger(TrackId, EventRef),
-    /// The own Path of a device that is not a Target (a Triggers device's), named for its kind.
+    /// The own Path of a device that is not a Surface (a Triggers device's), named for its kind.
     DevicePath(TrackId, DeviceId),
+    /// A Monitor, for what its place in the chain lets it show.
+    Monitor(DeviceId),
 }
 
 impl Subject {
     /// The argument a parameter-field subject stands for.
     pub(crate) fn parameter_field(&self) -> Option<FieldRef> {
         match self {
-            Self::TargetField(EntryRef::Parameter(parameter), field) => Some(FieldRef {
+            Self::SurfaceField(EntryRef::Parameter(parameter), field) => Some(FieldRef {
                 parameter: parameter.clone(),
                 field: field.clone(),
             }),
@@ -201,17 +208,18 @@ fn path_subject(
     use crate::control::path_field::{Ownership, Segment};
     let piece = |label, path: &str| Segment::new(label, path, Ownership::Own);
     match subject {
-        Subject::TargetField(entry, _) | Subject::TargetEntry(entry) => {
+        Subject::BlockLine(inner, _) => path_subject(project, inner),
+        Subject::SurfaceField(entry, _) | Subject::SurfaceEntry(entry) => {
             let device = entry.device()?;
-            let (_, target) = target_of(project, entry.track(), device)?;
+            let (_, surface) = surface_of(project, entry.track(), device)?;
             let path = if entry.is_parameter() {
-                &target
+                &surface
                     .parameters()
                     .iter()
                     .find(|p| p.key.0 == entry.key())?
                     .path
             } else {
-                &target
+                &surface
                     .events()
                     .iter()
                     .find(|e| e.key.0 == entry.key())?
@@ -231,11 +239,11 @@ fn path_subject(
             ))
         }
         Subject::TargetPath(track, device) => {
-            let (_, target) = target_of(project, *track, *device)?;
+            let (_, surface) = surface_of(project, *track, *device)?;
             Some((
                 *track,
                 PathLevel::Under,
-                piece("Target", target.path().as_str()),
+                piece(qtable_engine::model::SURFACE_NAME, surface.path().as_str()),
                 false,
             ))
         }
@@ -263,8 +271,10 @@ fn path_subject(
             let reference = hit.definition.event()?;
             let owner = project.track(*track)?;
             let (device, event) = owner.event(&project.definitions, reference)?;
-            if hits.len() > 1 {
-                // Several hits: the entry's path with its braces, as a lane shows it.
+            if hits.len() > 1 || event.drawn.is_some() {
+                // Several hits: the entry's path with its braces, as a lane shows it. A row whose
+                // path holds an expression reads so for one hit too: what it draws, or reads of
+                // the clip, is known only as it sends.
                 let path = event.path;
                 let (OscAddress::Absolute(text) | OscAddress::Relative(text)) = path;
                 return Some((
@@ -274,7 +284,7 @@ fn path_subject(
                     matches!(path, OscAddress::Absolute(_)),
                 ));
             }
-            // One hit: the piece it sends, as its owner answers (a Target's with its variables
+            // One hit: the piece it sends, as its owner answers (a Surface's with its variables
             // at the values this hit sends), after the track's Paths.
             let pins = crate::inspector::hit_path::sounding_pins(project, *track, clip, hit);
             let piece_path = owner
@@ -283,6 +293,7 @@ fn path_subject(
                     reference,
                     &pins,
                     qtable_engine::model::Draw::default,
+                    &qtable_engine::model::no_references,
                 )?
                 .piece
                 .into_owned();
@@ -297,7 +308,8 @@ fn path_subject(
                 .device(event.device)?
                 .triggers()?
                 .row(&event.key)?;
-            let address = row.path.address();
+            // A row of setters or comments alone goes to no address.
+            let address = row.block.first_message()?.path.address();
             let absolute = matches!(address, OscAddress::Absolute(_));
             let (OscAddress::Absolute(text) | OscAddress::Relative(text)) = address;
             Some((
@@ -320,13 +332,20 @@ fn path_subject(
         Subject::Receiver(_)
         | Subject::ReceiverNode(_)
         | Subject::ReceiverForm(..)
-        | Subject::Line(_) => None,
+        | Subject::Line(_)
+        | Subject::Monitor(_) => None,
     }
 }
 
-/// What the Info View says first about a Triggers row: its name, the message it sends, and what
-/// fires it besides its button and the clip. The addresses follow.
-pub(crate) fn trigger_lines(project: &Project, subject: &Subject) -> Vec<String> {
+/// What the Info View says first about a Triggers row: its name, the message it sends or what its
+/// setter does, and what fires it besides its button and the clip. The addresses follow.
+/// `automation` is what the engine publishes, for the values in force now.
+pub(crate) fn trigger_lines(
+    project: &Project,
+    automation: &[AutomationValue],
+    subject: &Subject,
+    line: Option<usize>,
+) -> Vec<String> {
     let Subject::Trigger(track, event) = subject else {
         return Vec::new();
     };
@@ -337,9 +356,21 @@ pub(crate) fn trigger_lines(project: &Project, subject: &Subject) -> Vec<String>
     if !row.name.is_empty() {
         lines.push(row.name.clone());
     }
-    lines.push(format!("Sends {}", row.text()));
-    // Its expressions, as a message lane's Info View tells them.
-    lines.extend(message_expression_lines(&row.path, &row.arguments, None));
+    // A block says how many lines and what kinds, and, under one of its line fields, that line.
+    match (crate::block_lines::summary(&row.block), line) {
+        (Some(summary), Some(line)) => {
+            lines.push(summary);
+            lines.extend(crate::block_lines::line_info(&row.block, line));
+        }
+        (Some(summary), None) => lines.push(summary),
+        // A setter alone says what it does below.
+        (None, _) if row.block.writes() => {}
+        (None, _) if row.block.first_message().is_none() => lines.push(row.text()),
+        (None, _) => lines.push(format!("Sends {}", row.text())),
+    }
+    // Its expressions and setters, as a message lane's Info View tells them.
+    let here = Here::of(project, *track, automation);
+    lines.extend(block_expression_lines(&row.block, line, here));
     let sources: Vec<_> =
         crate::device_chain::triggers_face::sources(project, *track, &event.key, event.device)
             .iter()
@@ -356,37 +387,180 @@ pub(crate) fn trigger_lines(project: &Project, subject: &Subject) -> Vec<String>
 /// A message lane's expressions, one line each in the order they sit (the address's, then the
 /// arguments'), saying what each draws from (design of 2026-12-15, "How it reads"): `pick(0..48):
 /// one of 49 values, chosen at each send`. Which value a coming send takes depends on the launch,
-/// so no line says; the Monitor shows what was sent.
+/// so no line says; the Monitor shows what was sent. A setter's line says what it does (accepted
+/// 2026-12-21). Under one line of a block (`line`, from 0), that line's alone.
 pub(crate) fn expression_lines(
     project: &Project,
+    automation: &[AutomationValue],
     source: &crate::inspector::message_line::Source,
+    line: Option<usize>,
 ) -> Vec<String> {
-    use crate::inspector::event_editor::lanes::Identity;
-    match &source.lane {
-        Identity::Message(key) => project
-            .clip(source.track, source.slot)
-            .and_then(|clip| {
-                clip.lanes
-                    .iter()
-                    .filter_map(|l| l.message())
-                    .find(|m| m.key == *key)
-            })
-            .map_or_else(Vec::new, |lane| {
-                message_expression_lines(
-                    &lane.path,
-                    &lane.arguments,
-                    project
-                        .track(source.track)
-                        .map(|track| (track, &project.definitions)),
-                )
-            }),
-        // A Triggers row's lane reads as a message lane does.
-        Identity::Event(event) => trigger_row(project, source.track, event)
-            .map_or_else(Vec::new, |row| {
-                message_expression_lines(&row.path, &row.arguments, None)
-            }),
-        Identity::Envelope(_) => Vec::new(),
+    // A Triggers row's lane reads as a message lane does.
+    crate::inspector::message_line::block_of(project, source).map_or_else(Vec::new, |block| {
+        let here = Here::of(project, source.track, automation);
+        block_expression_lines(block, line, here)
+    })
+}
+
+/// Where a lane or a row stands: the track whose Surfaces it reads and writes, and what the engine
+/// publishes of their controls.
+#[derive(Clone, Copy)]
+struct Here<'a> {
+    track: &'a Track,
+    definitions: &'a Definitions,
+    automation: &'a [AutomationValue],
+}
+
+impl<'a> Here<'a> {
+    fn of(project: &'a Project, track: TrackId, automation: &'a [AutomationValue]) -> Option<Self> {
+        Some(Self {
+            track: project.track(track)?,
+            definitions: &project.definitions,
+            automation,
+        })
     }
+
+    /// What `reference` gives now: from the value in force, which a hand, an envelope or a setter
+    /// gave its control; None where it names nothing here.
+    fn read(&self, reference: &Reference) -> Option<ReadValue> {
+        let read = self.track.resolve_read(self.definitions, reference).ok()?;
+        // What a message can read a setter can write, so one resolver names the control of both.
+        let control = self
+            .track
+            .resolve_setter(self.definitions, reference)
+            .ok()?;
+        let published = self
+            .automation
+            .iter()
+            .find(|value| value.field == control.field)
+            .map(|value| (value.value, value.state));
+        Some(read.at(qtable_engine::scheduler::in_force(
+            control.stored,
+            published,
+        )))
+    }
+
+    /// `; now 0.60`, or nothing where `reference` has no value now.
+    fn now(&self, reference: &Reference) -> String {
+        self.read(reference)
+            .and_then(|read| read.value)
+            .map(|value| format!("; now {}", crate::control::argument_text(&value)))
+            .unwrap_or_default()
+    }
+
+    /// What a read names, by the names its Surface shows: `Gain on Layer`, `Pos y on Layer`,
+    /// `path variable box on Layer`.
+    fn name(&self, read: &ResolvedRead) -> String {
+        let name = match read {
+            ResolvedRead::Parameter(resolved) => {
+                let name = resolved.parameter.display_name();
+                if resolved.parameter.fields.len() > 1 {
+                    format!("{name} {}", resolved.field.display_name(resolved.position))
+                } else {
+                    name.to_owned()
+                }
+            }
+            ResolvedRead::Variable(resolved) => format!("path variable {}", resolved.variable.name),
+        };
+        format!("{name} on {}", self.track.name)
+    }
+}
+
+/// What the Info View says of each expression and setter of `block`, line by line; of one line's
+/// (`line`, from 0) alone where the pointer rests on it.
+fn block_expression_lines(
+    block: &MessageBlock,
+    line: Option<usize>,
+    here: Option<Here>,
+) -> Vec<String> {
+    block
+        .lines
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| line.is_none_or(|line| line == *at))
+        .flat_map(|(_, line)| match line {
+            MessageLine::Message(message) => message_expression_lines(message.expressions(), here),
+            MessageLine::Setter(setter) => {
+                here.map_or_else(Vec::new, |here| setter_lines(setter, here))
+            }
+            MessageLine::Comment(_) => Vec::new(),
+        })
+        .collect()
+}
+
+/// A setter as the Info View tells it: what it does, then what its right side draws from or reads,
+/// in the words a message's expressions take.
+fn setter_lines(setter: &Setter, here: Here) -> Vec<String> {
+    let mut lines = vec![setter_line(setter, here)];
+    for line in message_expression_lines(setter.value().expression().into_iter(), Some(here)) {
+        let line = at_each_hit(line);
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
+    }
+    lines
+}
+
+/// An expression's line for a setter, which sends nothing: it works its right side out at each hit.
+fn at_each_hit(mut line: String) -> String {
+    const SEND: &str = "at each send";
+    // The last one is the line's own; a name typed before it may hold the words too.
+    if let Some(at) = line.rfind(SEND) {
+        line.replace_range(at..at + SEND.len(), "at each hit");
+    }
+    match line.strip_suffix("; sends nothing") {
+        Some(rest) => format!("{rest}; writes nothing"),
+        None => line,
+    }
+}
+
+/// What a setter does and what its control holds now: `surface.gain += 0.1: adds 0.1 to Gain on
+/// Layer at each hit; now 0.60`. One that can write nothing says why.
+fn setter_line(setter: &Setter, here: Here) -> String {
+    let shown = |text: &str| crate::inspector::lane_model::shown(text).into_owned();
+    let text = shown(&setter.text());
+    let target = setter.target();
+    if let Some((part, why)) = here.track.setter_strands(here.definitions, setter) {
+        return format!("{}: {}; writes nothing", shown(&part), names_nothing(&why));
+    }
+    let (Ok(read), Ok(control)) = (
+        here.track.resolve_read(here.definitions, target),
+        here.track.resolve_setter(here.definitions, target),
+    ) else {
+        return text;
+    };
+    // An Enum, or a path variable with a list of values: += and -= step through what it has.
+    let choice = match &read {
+        ResolvedRead::Parameter(resolved) => {
+            resolved.field.control == qtable_engine::model::Control::Enum
+        }
+        ResolvedRead::Variable(resolved) => resolved.variable.values.is_listed(),
+    };
+    let by = shown(&setter.value_text());
+    // A plain value is the same at every hit, so one that can't be written never is.
+    if let Some(given) = setter.value().value()
+        && control
+            .value(setter.assign(), control.stored, &given)
+            .is_none()
+    {
+        let why = if choice && setter.assign() == Assign::Set {
+            format!("{} has no option {by}", shown(&target.text()))
+        } else {
+            "it gives no value".to_owned()
+        };
+        return format!("{text}: {why}; writes nothing");
+    }
+    let name = here.name(&read);
+    let does = match setter.assign() {
+        Assign::Set => format!("sets {name} to {by}"),
+        Assign::Add if choice => format!("steps {name} on by {by}"),
+        Assign::Subtract if choice => format!("steps {name} back by {by}"),
+        Assign::Add => format!("adds {by} to {name}"),
+        Assign::Subtract => format!("takes {by} from {name}"),
+        Assign::Multiply => format!("multiplies {name} by {by}"),
+        Assign::Divide => format!("divides {name} by {by}"),
+    };
+    format!("{text}: {does} at each hit{}", here.now(target))
 }
 
 /// The Triggers row `event` names on `track`, if it names one.
@@ -403,73 +577,127 @@ fn trigger_row<'a>(
 }
 
 /// A message's expressions, one line each in the order they sit: the address's, then the
-/// arguments'. A reference reads against `track`, the lane's track (a Triggers row has none and
-/// holds no reference).
-fn message_expression_lines(
-    path: &qtable_engine::model::MessagePath,
-    arguments: &[MessageArgument],
-    track: Option<(
-        &qtable_engine::model::Track,
-        &qtable_engine::model::Definitions,
-    )>,
+/// arguments'. Each reads against `track`, the track of the lane or Triggers row that holds it. One
+/// that reads Surface values among other things is followed by a line for each of them.
+fn message_expression_lines<'a>(
+    expressions: impl Iterator<Item = &'a Expression>,
+    here: Option<Here>,
 ) -> Vec<String> {
-    let arguments = arguments.iter().filter_map(|argument| match argument {
-        MessageArgument::Expr(expression) => Some(expression),
-        _ => None,
-    });
-    path.expressions()
-        .chain(arguments)
-        .map(|expression| match (expression.reference(), track) {
-            (Some(reference), Some((track, definitions))) => {
-                reference_line(track, definitions, reference)
+    let mut lines: Vec<String> = Vec::new();
+    for expression in expressions {
+        // A read alone in the address (`/{path.box}`) needs no line of its own for the part.
+        match (expression.lone_read(), here) {
+            (Some(reference), Some(here)) => {
+                // What it reads may be there and still not suit where it stands (a path variable
+                // of numbers and names, in an argument).
+                lines.push(
+                    match here.track.expression_strands(here.definitions, expression) {
+                        Some((
+                            text,
+                            why @ qtable_engine::model::ReferenceError::Untyped { .. },
+                        )) => {
+                            format!("{text}: {why}; sends nothing")
+                        }
+                        _ => reference_line(here, reference),
+                    },
+                );
             }
-            _ => expression_line(expression),
+            (None, Some(here)) if !expression.references().is_empty() => {
+                lines.push(reading_line(here, expression));
+                for reference in expression.references() {
+                    let line = reference_line(here, reference);
+                    if !lines.contains(&line) {
+                        lines.push(line);
+                    }
+                }
+            }
+            _ => lines.push(expression_line(expression, None)),
+        }
+    }
+    lines
+}
+
+/// An expression that reads Surface values among other things, on its track: what it can give
+/// there and, where the values it reads settle it, what it gives now: `surface.cutoff * 0.5: a
+/// Float, worked out at each send; now 0.40`. One that makes no sense there says why.
+fn reading_line(here: Here, expression: &Expression) -> String {
+    let Here {
+        track, definitions, ..
+    } = here;
+    if let Some((_, why)) = track.expression_strands(definitions, expression) {
+        let text = crate::inspector::lane_model::shown(expression.text().trim()).into_owned();
+        return format!("{text}: {why}; sends nothing");
+    }
+    let reach = track
+        .read_types(definitions, expression)
+        .ok()
+        .and_then(|types| expression.reach_on(&types));
+    let now = expression
+        .only_reads()
+        .then(|| {
+            expression.evaluate_with(&qtable_engine::model::Draw::default(), &|reference| {
+                here.read(reference)
+            })
         })
-        .collect()
+        .flatten()
+        .map(|value| format!("; now {}", crate::control::argument_text(&value)))
+        .unwrap_or_default();
+    format!("{}{now}", expression_line(expression, reach))
 }
 
 /// A reference as the Info View tells it (design of 2026-12-20, "How it reads"): what it reads
-/// on its track, its type and the value the Target holds now: `target.opacity: Opacity on Layer,
-/// a Float, read at each send; now 0.80`. One that names nothing there says why, and that it
+/// on its track, its type and the value the Surface holds now: `target.opacity: Opacity on Layer,
+/// a Float, read at each send; now 0.80`, the value in force, as a send would read it. One that names nothing there says why, and that it
 /// sends nothing: no such parameter, or the resolver's reason when the parameter is there
-/// (two Targets have it, or it has several arguments and the reference names none of them).
-fn reference_line(
-    track: &qtable_engine::model::Track,
-    definitions: &qtable_engine::model::Definitions,
-    reference: &qtable_engine::model::Reference,
-) -> String {
-    use qtable_engine::model::{FieldType, ReferenceError};
+/// (two Surfaces have it, or it has several arguments and the reference names none of them).
+fn reference_line(here: Here, reference: &Reference) -> String {
+    use qtable_engine::model::{FieldType, ReadType};
     let text = reference.text();
-    let resolved = match track.resolve_reference(definitions, reference) {
+    let resolved = match here.track.resolve_read(here.definitions, reference) {
         Ok(resolved) => resolved,
-        Err(ReferenceError::NoParameter { .. }) => {
-            return format!("{text}: no such parameter on this track's Target; sends nothing");
-        }
-        Err(why) => return format!("{text}: {why}; sends nothing"),
+        Err(why) => return format!("{text}: {}; sends nothing", names_nothing(&why)),
     };
-    let mut name = resolved.parameter.display_name().to_owned();
-    if resolved.parameter.fields.len() > 1 {
-        name = format!("{name} {}", resolved.field.display_name(resolved.position));
-    }
-    let kind = match resolved.field_type() {
-        FieldType::Float => "a Float",
-        FieldType::Int => "an Int",
-        FieldType::Bool => "a Bool",
-        FieldType::String => "text",
+    let kind = match resolved.read_type() {
+        ReadType::Argument(FieldType::Float) => "a Float".to_owned(),
+        ReadType::Argument(FieldType::Int) => "an Int".to_owned(),
+        ReadType::Argument(FieldType::Bool) => "a Bool".to_owned(),
+        ReadType::Argument(FieldType::String) | ReadType::Names => "text".to_owned(),
+        ReadType::Whole(low, high) if low == high => format!("the whole number {low}"),
+        ReadType::Whole(low, high) => format!("a whole number from {low} to {high}"),
+        ReadType::Mixed => "a number or a name".to_owned(),
     };
-    let now = resolved
-        .sent(resolved.stored())
-        .map(|value| format!("; now {}", crate::control::argument_text(&value)))
-        .unwrap_or_default();
     format!(
-        "{text}: {name} on {}, {kind}, read at each send{now}",
-        track.name
+        "{text}: {}, {kind}, read at each send{}",
+        here.name(&resolved),
+        here.now(reference)
     )
 }
 
+/// Why a reference names nothing on its track, without the names there are, which the typed check
+/// lists.
+fn names_nothing(why: &ReferenceError) -> String {
+    match why {
+        ReferenceError::NoParameter {
+            surface: Some(name),
+            ..
+        } => format!("no such parameter on Surface '{name}'"),
+        ReferenceError::NoParameter { .. } => {
+            "no such parameter on this track's Surface".to_owned()
+        }
+        ReferenceError::NoSurfaceNamed { name, .. } => {
+            format!("no Surface '{name}' on this track")
+        }
+        ReferenceError::NoVariable { .. } => {
+            "no such path variable on this track's Surface".to_owned()
+        }
+        why => why.to_string(),
+    }
+}
+
 /// One expression as the Info View tells it: its text, then what it draws from. A `true`
-/// function adds that it differs every session.
-fn expression_line(expression: &Expression) -> String {
+/// function adds that it differs every session. `on_track` is what one that reads Surface values can
+/// give on its track.
+fn expression_line(expression: &Expression, on_track: Option<Reach>) -> String {
     let what = match expression.summary() {
         Summary::Pick { count } => {
             format!("one of {count} {}, chosen at each send", values(count))
@@ -490,15 +718,84 @@ fn expression_line(expression: &Expression) -> String {
         Summary::Float { low, high } => {
             format!("a Float from {low:?} to {high:?}, chosen at each send")
         }
-        Summary::Reference => "the track's Target value, read at each send".to_owned(),
+        Summary::Chance { percent } if percent <= 0.0 => "never true".to_owned(),
+        Summary::Chance { percent } if percent >= 100.0 => "always true".to_owned(),
+        Summary::Chance { percent } => {
+            format!("true {percent}% of the time, chosen at each send")
+        }
+        Summary::HitCount => {
+            "the count of hits since the launch, from 0, or of a row's fires".to_owned()
+        }
+        Summary::Time(read) => match read {
+            TimeRead::ClipPhase => {
+                "a Float from 0 up to 1: how far through the clip's loop, at each send"
+            }
+            TimeRead::ClipBeat => "a Float: beats since the clip was launched, at each send",
+            TimeRead::SetBeat => "a Float: the set's beat, at each send",
+            TimeRead::SetTempo => "a Float: the tempo in beats per minute, at each send",
+        }
+        .to_owned(),
+        Summary::Reference => "the track's Surface value, read at each send".to_owned(),
+        Summary::Worked(reach) => worked(on_track.unwrap_or(reach), expression.gives()),
     };
     let session = if expression.is_fresh() {
         ", different every session"
     } else {
         ""
     };
+    // A draw name links or separates draws: said by name, so two lines that share one read alike.
+    let named = expression
+        .draw_name()
+        .map(|name| format!(", drawn with {name}"))
+        .unwrap_or_default();
     let text = crate::inspector::lane_model::shown(expression.text().trim()).into_owned();
-    format!("{text}: {what}{session}")
+    format!("{text}: {what}{named}{session}")
+}
+
+/// What arithmetic can give, worked out from the expression when typed: "an Int from 60 to 70,
+/// worked out at each send", or "the Float 468.75" where it has one value.
+fn worked(reach: Reach, gives: Gives) -> String {
+    let int = match gives {
+        Gives::Text => "a whole number",
+        _ => "an Int",
+    };
+    match reach {
+        Reach::Int { low, high } if low == high => format!("the whole number {low}"),
+        // Nothing bounds a Surface value, so neither end is worth saying.
+        Reach::Int {
+            low: i32::MIN,
+            high: i32::MAX,
+        } => format!("{int}, worked out at each send"),
+        Reach::Int {
+            low: i32::MIN,
+            high,
+        } => format!("{int} up to {high}, worked out at each send"),
+        // A count has no top worth saying: `hit.n + 1` is "from 1 up".
+        Reach::Int {
+            low,
+            high: i32::MAX,
+        } => {
+            format!("{int} from {low} up, worked out at each send")
+        }
+        Reach::Int { low, high } => {
+            format!("{int} from {low} to {high}, worked out at each send")
+        }
+        Reach::Float { low, high } if low == high => format!("the Float {low:?}"),
+        // A beat has no top worth saying either, so `clip.beat / 4` is "from 0.0 up"; nor has a
+        // Surface value, so `min(1, surface.gain)` is "up to 1.0".
+        Reach::Float { low, high } if f64::from(high) > NO_END => {
+            format!("a Float from {low:?} up, worked out at each send")
+        }
+        Reach::Float { low, high } if f64::from(low) < -NO_END => {
+            format!("a Float up to {high:?}, worked out at each send")
+        }
+        Reach::Float { low, high } => {
+            format!("a Float from {low:?} to {high:?}, worked out at each send")
+        }
+        Reach::AnyFloat => "a Float, worked out at each send".to_owned(),
+        Reach::Bool => "true or false, worked out at each send".to_owned(),
+        Reach::Text => "text, worked out at each send".to_owned(),
+    }
 }
 
 fn values(count: u64) -> &'static str {
@@ -537,27 +834,27 @@ fn variable_span(variable: &PathVariable) -> String {
 fn subject_variable<'a>(
     project: &'a Project,
     subject: &Subject,
-) -> Option<(TargetView<'a>, &'a PathVariable)> {
-    let Subject::TargetField(entry, key) = subject else {
+) -> Option<(SurfaceView<'a>, &'a PathVariable)> {
+    let Subject::SurfaceField(entry, key) = subject else {
         return None;
     };
     if !entry.is_parameter() || entry.key() != TARGET_PATH {
         return None;
     }
-    let (_, target) = target_of(project, entry.track(), entry.device()?)?;
-    let variable = target.variable(&VariableKey(key.0.clone()))?;
-    Some((target, variable))
+    let (_, surface) = surface_of(project, entry.track(), entry.device()?)?;
+    let variable = surface.variable(&VariableKey(key.0.clone()))?;
+    Some((surface, variable))
 }
 
 /// What the Info View says first about a path variable (design of 2026-12-09, Seeing it): on
 /// a variable, its name, span and value; on a hit's Path field, its value or that it follows.
 /// The addresses follow these lines.
 pub(crate) fn variable_lines(project: &Project, subject: &Subject) -> Vec<String> {
-    if let Some((target, variable)) = subject_variable(project, subject) {
+    if let Some((surface, variable)) = subject_variable(project, subject) {
         return vec![
             format!("Path variable {}", variable.name),
             variable_span(variable),
-            format!("Value: {}", target.target_value(variable).text()),
+            format!("Value: {}", surface.surface_value(variable).text()),
         ];
     }
     let Subject::Hit {
@@ -578,10 +875,10 @@ pub(crate) fn variable_lines(project: &Project, subject: &Subject) -> Vec<String
     let Some(reference) = hit.definition.event() else {
         return Vec::new();
     };
-    let Some((target, _)) = crate::inspector::hit_path::hit_variables(project, *track, hit) else {
+    let Some((surface, _)) = crate::inspector::hit_path::hit_variables(project, *track, hit) else {
         return Vec::new();
     };
-    let Some(found) = target.variable(variable) else {
+    let Some(found) = surface.variable(variable) else {
         return Vec::new();
     };
     let pin = |hit: &qtable_engine::model::Event| {
@@ -600,10 +897,13 @@ pub(crate) fn variable_lines(project: &Project, subject: &Subject) -> Vec<String
                 hit.position,
             ) {
                 Some(value) => format!(
-                    "follows the Target, {} by this clip's envelope",
+                    "follows the Surface, {} by this clip's envelope",
                     value.text()
                 ),
-                None => format!("follows the Target ({})", target.target_value(found).text()),
+                None => format!(
+                    "follows the Surface ({})",
+                    surface.surface_value(found).text()
+                ),
             },
         };
         format!("This hit: {value}")
@@ -617,7 +917,7 @@ pub(crate) fn variable_lines(project: &Project, subject: &Subject) -> Vec<String
         match pins.first() {
             Some(first) if pins.iter().all(|p| p == first) => match first {
                 Some(value) => format!("{count} selected hits: {}", value.text()),
-                None => format!("{count} selected hits follow the Target"),
+                None => format!("{count} selected hits follow the Surface"),
             },
             _ => format!("{count} selected hits: their values differ"),
         }
@@ -628,7 +928,7 @@ pub(crate) fn variable_lines(project: &Project, subject: &Subject) -> Vec<String
 /// Under a Target Path, or an entry or lane under it, each path variable it holds and how many
 /// addresses it spans, after the addresses (which show the braces as typed).
 pub(crate) fn variable_spans(project: &Project, subject: &Subject) -> Vec<String> {
-    let spans = |target: TargetView<'_>, path: Option<&OscAddress>| -> Vec<String> {
+    let spans = |target: SurfaceView<'_>, path: Option<&OscAddress>| -> Vec<String> {
         match path {
             Some(path) => target.entry_variables(path),
             None => target.placed_variables(),
@@ -638,13 +938,13 @@ pub(crate) fn variable_spans(project: &Project, subject: &Subject) -> Vec<String
         .collect()
     };
     match subject {
-        Subject::TargetPath(track, device) => target_of(project, *track, *device)
+        Subject::TargetPath(track, device) => surface_of(project, *track, *device)
             .map(|(_, target)| spans(target, None))
             .unwrap_or_default(),
-        Subject::TargetEntry(entry) | Subject::TargetField(entry, _) => {
+        Subject::SurfaceEntry(entry) | Subject::SurfaceField(entry, _) => {
             let Some((_, target)) = entry
                 .device()
-                .and_then(|d| target_of(project, entry.track(), d))
+                .and_then(|d| surface_of(project, entry.track(), d))
             else {
                 return Vec::new();
             };
@@ -725,23 +1025,23 @@ pub(crate) fn addresses(project: &Project, subject: &Subject) -> Option<Vec<Stri
     )
 }
 
-fn target_of(
+fn surface_of(
     project: &Project,
     track: TrackId,
     device: qtable_engine::model::DeviceId,
 ) -> Option<(
     &qtable_engine::model::Device,
-    qtable_engine::model::TargetView<'_>,
+    qtable_engine::model::SurfaceView<'_>,
 )> {
     let owner = project.track(track)?;
     let found = owner.device(device)?;
-    Some((found, found.target_view(&project.definitions)?))
+    Some((found, found.surface_view(&project.definitions)?))
 }
 
-/// How many lanes in how many clips play an event of the Target; `None` for other subjects
+/// How many lanes in how many clips play an event of the Surface; `None` for other subjects
 /// and for parameters. This count has its one home here (the device chain's design, Info View).
 pub(crate) fn uses(project: &Project, subject: &Subject) -> Option<String> {
-    let (Subject::TargetEntry(EntryRef::Event { track, event }) | Subject::Trigger(track, event)) =
+    let (Subject::SurfaceEntry(EntryRef::Event { track, event }) | Subject::Trigger(track, event)) =
         subject
     else {
         return None;
@@ -757,18 +1057,18 @@ pub(crate) fn uses(project: &Project, subject: &Subject) -> Option<String> {
 }
 
 fn field_label(project: &Project, subject: &Subject) -> Option<String> {
-    let Subject::TargetField(entry, key) = subject else {
+    let Subject::SurfaceField(entry, key) = subject else {
         return None;
     };
-    let (_, target) = target_of(project, entry.track(), entry.device()?)?;
+    let (_, surface) = surface_of(project, entry.track(), entry.device()?)?;
     let (name, fields) = if entry.is_parameter() {
-        let p = target
+        let p = surface
             .parameters()
             .iter()
             .find(|p| p.key.0 == entry.key())?;
         (p.display_name(), &p.fields)
     } else {
-        let e = target.events().iter().find(|e| e.key.0 == entry.key())?;
+        let e = surface.events().iter().find(|e| e.key.0 == entry.key())?;
         (e.display_name(), &e.fields)
     };
     let field = fields.iter().position(|f| &f.key == key)?;
@@ -780,37 +1080,101 @@ fn field_label(project: &Project, subject: &Subject) -> Option<String> {
     ))
 }
 
-/// What the receiver's definition says about the subject, as plain text: a Target's own
+/// What the receiver's definition says about the subject, as plain text: a Surface's own
 /// description under its Path, an entry's description under its title, and an argument's own
 /// description followed by its entry's. Empty descriptions are left out, and nothing is
 /// interpreted: a line break stays one, and a link stays text.
+/// What a Monitor shows from where it sits, in words built from its chain (decided 2026-12-21):
+/// on a track, the clip's own messages and the devices to its left, then the devices after it,
+/// which it doesn't show. Other Monitors add nothing, so they go unnamed. On a Group, an Output or
+/// Main, its whole scope, wherever it sits.
+pub(crate) fn monitor_lines(project: &Project, subject: &Subject) -> Vec<String> {
+    use qtable_engine::model::{DeviceKind, TrackKind};
+    let Subject::Monitor(device) = subject else {
+        return Vec::new();
+    };
+    let Some((track, found)) = project.device(*device) else {
+        return Vec::new();
+    };
+    if !matches!(found.kind, DeviceKind::Monitor(_)) {
+        return Vec::new();
+    }
+    let whole = match track.kind {
+        TrackKind::Track => None,
+        TrackKind::Group => Some("Shows every message its tracks send, wherever it sits."),
+        TrackKind::Output => Some("Shows every message sent to this Output, wherever it sits."),
+        TrackKind::Main => Some("Shows every message sent, wherever it sits."),
+    };
+    if let Some(whole) = whole {
+        return vec![whole.to_owned()];
+    }
+    let at = track.device_index(*device).unwrap_or(0);
+    fn names(devices: &[qtable_engine::model::Device]) -> Vec<&str> {
+        let mut names: Vec<&str> = Vec::new();
+        for d in devices {
+            if !matches!(d.kind, DeviceKind::Monitor(_)) && !names.contains(&d.name.as_str()) {
+                names.push(&d.name);
+            }
+        }
+        names
+    }
+    let (before, after) = (names(&track.devices[..at]), names(&track.devices[at + 1..]));
+    let mut lines = vec![if before.is_empty() {
+        "Shows the clip's own messages only.".to_owned()
+    } else {
+        format!(
+            "Shows the clip's own messages and what {} send{}.",
+            listed(&before),
+            if before.len() == 1 { "s" } else { "" }
+        )
+    }];
+    if !after.is_empty() {
+        lines.push(format!(
+            "{} {} after it and {} shown.",
+            listed(&after),
+            if after.len() == 1 { "sits" } else { "sit" },
+            if after.len() == 1 { "isn't" } else { "aren't" }
+        ));
+    }
+    lines
+}
+
+/// "A", "A and B", "A, B and C".
+fn listed(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
 pub(crate) fn descriptions(project: &Project, subject: &Subject) -> Vec<String> {
     let (entry, field) = match subject {
-        Subject::TargetEntry(entry) => (entry, None),
-        Subject::TargetField(entry, field) => (entry, Some(field)),
+        Subject::SurfaceEntry(entry) => (entry, None),
+        Subject::SurfaceField(entry, field) => (entry, Some(field)),
         Subject::TargetPath(track, device) => {
             let description = project
                 .track(*track)
                 .and_then(|owner| owner.device(*device))
-                .and_then(|found| found.target_view(&project.definitions))
-                .map(|target| target.definition.description.clone());
+                .and_then(|found| found.surface_view(&project.definitions))
+                .map(|surface| surface.definition.description.clone());
             return description.into_iter().filter(|d| !d.is_empty()).collect();
         }
         _ => return Vec::new(),
     };
-    let Some((_, target)) = entry
+    let Some((_, surface)) = entry
         .device()
-        .and_then(|d| target_of(project, entry.track(), d))
+        .and_then(|d| surface_of(project, entry.track(), d))
     else {
         return Vec::new();
     };
     let (description, fields) = if entry.is_parameter() {
-        let Some(p) = target.parameters().iter().find(|p| p.key.0 == entry.key()) else {
+        let Some(p) = surface.parameters().iter().find(|p| p.key.0 == entry.key()) else {
             return Vec::new();
         };
         (&p.description, &p.fields)
     } else {
-        let Some(e) = target.events().iter().find(|e| e.key.0 == entry.key()) else {
+        let Some(e) = surface.events().iter().find(|e| e.key.0 == entry.key()) else {
             return Vec::new();
         };
         (&e.description, &e.fields)
@@ -825,18 +1189,18 @@ pub(crate) fn descriptions(project: &Project, subject: &Subject) -> Vec<String> 
         .collect()
 }
 
-/// What a message reads a Target parameter, or one of its arguments, by: "In a message:
+/// What a message reads a Surface parameter, or one of its arguments, by: "In a message:
 /// {target.opacity}" (design of 2026-12-20).
 pub(crate) fn reference_line_of(project: &Project, subject: &Subject) -> Option<String> {
     let references = match subject {
-        Subject::TargetField(..) => {
-            vec![crate::target_reference::of(
+        Subject::SurfaceField(..) => {
+            vec![crate::surface_reference::of(
                 project,
                 &subject.parameter_field()?,
             )?]
         }
-        Subject::TargetEntry(entry) if entry.is_parameter() => {
-            crate::target_reference::of_parameter(
+        Subject::SurfaceEntry(entry) if entry.is_parameter() => {
+            crate::surface_reference::of_parameter(
                 project,
                 entry.track(),
                 entry.device()?,
@@ -845,7 +1209,7 @@ pub(crate) fn reference_line_of(project: &Project, subject: &Subject) -> Option<
         }
         _ => return None,
     };
-    crate::target_reference::info_line(&references)
+    crate::surface_reference::info_line(&references)
 }
 
 /// One-line registration for controls in the application's message domain.
@@ -856,25 +1220,34 @@ pub(crate) fn help<'a>(content: impl Into<Element<'a, Message>>, id: Id) -> Elem
 pub(crate) fn view(
     state: &State,
     project: &Project,
+    automation: &[AutomationValue],
     receivers: &crate::browser::receivers::State,
 ) -> Element<'static, Message> {
     let entry = state.id().entry();
-    if let Some(Subject::Line(source)) = state.subject() {
-        return frame(line_body(project, entry, source));
+    // Under one line of a block's stack: the lane's or row's subject, told for that line.
+    let (subject, line) = match state.subject() {
+        Some(Subject::BlockLine(inner, line)) => (Some(&**inner), Some(*line)),
+        subject => (subject, None),
+    };
+    if let Some(Subject::Line(source)) = subject {
+        return frame(line_body(project, automation, entry, source, line));
     }
     let mut body = column![
         text(entry.title).size(HEADER_SIZE),
         text(entry.text).size(TEXT_SIZE)
     ]
     .spacing(6);
-    if let Some(name) = state.subject().and_then(|s| field_label(project, s)) {
+    if let Some(name) = subject.and_then(|s| field_label(project, s)) {
         body = body.push(text(name).size(TEXT_SIZE));
     }
-    if let Some(subject) = state.subject() {
-        for line in trigger_lines(project, subject) {
+    if let Some(subject) = subject {
+        for line in trigger_lines(project, automation, subject, line) {
             body = body.push(text(line).size(TEXT_SIZE));
         }
         for line in variable_lines(project, subject) {
+            body = body.push(text(line).size(TEXT_SIZE));
+        }
+        for line in monitor_lines(project, subject) {
             body = body.push(text(line).size(TEXT_SIZE));
         }
         for description in descriptions(project, subject) {
@@ -889,7 +1262,7 @@ pub(crate) fn view(
             });
         }
     }
-    if let Some(lines) = state.subject().and_then(|s| address_details(project, s)) {
+    if let Some(lines) = subject.and_then(|s| address_details(project, s)) {
         body = body.push(
             text("Addresses")
                 .size(TEXT_SIZE)
@@ -902,15 +1275,15 @@ pub(crate) fn view(
             }
         }
     }
-    if let Some(subject) = state.subject() {
+    if let Some(subject) = subject {
         for line in variable_spans(project, subject) {
             body = body.push(text(line).size(TEXT_SIZE));
         }
     }
-    if let Some(used) = state.subject().and_then(|s| uses(project, s)) {
+    if let Some(used) = subject.and_then(|s| uses(project, s)) {
         body = body.push(text(used).size(TEXT_SIZE));
     }
-    if let Some(line) = state.subject().and_then(|s| reference_line_of(project, s)) {
+    if let Some(line) = subject.and_then(|s| reference_line_of(project, s)) {
         body = body.push(text(line).size(TEXT_SIZE));
     }
     frame(body)
@@ -919,27 +1292,53 @@ pub(crate) fn view(
 /// A lane of a clip, its hits or points, read as the message line reads them: the whole message
 /// at each destination (off ones marked, an expression in its braces), where the address comes
 /// from, a line per expression of a message lane, its type tags and values, then what the entry
-/// says, dim. A lane that has gone shows the entry alone.
+/// says, dim. A setter goes to no address, so it shows what it does alone. A lane that has gone
+/// shows the entry alone.
 fn line_body(
     project: &Project,
+    automation: &[AutomationValue],
     entry: registry::Entry,
     source: &crate::inspector::message_line::Source,
+    block_line: Option<usize>,
 ) -> iced::widget::Column<'static, Message> {
     let dim = crate::style::DISABLED;
     let mut body = column![text(entry.title).size(HEADER_SIZE)].spacing(6);
-    if let Some(line) = crate::inspector::message_line::of_source(project, source) {
-        for line in line_addresses(&line) {
-            body = body.push(text(line.address).size(TEXT_SIZE));
-            if !line.breakdown.is_empty() {
-                body = body.push(text(line.breakdown).size(TEXT_SIZE).color(dim));
-            }
-        }
-        for expression in expression_lines(project, source) {
-            body = body.push(text(expression).size(TEXT_SIZE));
-        }
-        body = body.push(text(line.sends()).size(TEXT_SIZE));
+    for (line, dimmed) in line_texts(project, automation, source, block_line) {
+        let line = text(line).size(TEXT_SIZE);
+        body = body.push(if dimmed { line.color(dim) } else { line });
     }
     body.push(text(entry.text).size(TEXT_SIZE).color(dim))
+}
+
+/// What `line_body` says between its title and its entry's text, and which lines are dim.
+fn line_texts(
+    project: &Project,
+    automation: &[AutomationValue],
+    source: &crate::inspector::message_line::Source,
+    block_line: Option<usize>,
+) -> Vec<(String, bool)> {
+    let mut texts = Vec::new();
+    // A block of several lines: how many and of what kinds, then the line under the pointer.
+    if let Some(block) = crate::inspector::message_line::block_of(project, source) {
+        texts.extend(crate::block_lines::summary(block).map(|line| (line, false)));
+        texts.extend(
+            block_line
+                .and_then(|line| crate::block_lines::line_info(block, line))
+                .map(|line| (line, false)),
+        );
+    }
+    let line = crate::inspector::message_line::of_source_line(project, source, block_line)
+        .filter(|line| line.piece.is_some());
+    for line in line.iter().flat_map(line_addresses) {
+        texts.push((line.address, false));
+        if !line.breakdown.is_empty() {
+            texts.push((line.breakdown, true));
+        }
+    }
+    let expressions = expression_lines(project, automation, source, block_line);
+    texts.extend(expressions.into_iter().map(|line| (line, false)));
+    texts.extend(line.map(|line| (line.sends(), false)));
+    texts
 }
 
 /// The message line's addresses as the Info View lists them: `Out: /bop/kick 1 (off)` per

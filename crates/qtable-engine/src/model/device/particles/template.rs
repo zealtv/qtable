@@ -1,5 +1,5 @@
 //! What the Particles device sends: three message templates (Update, Start, End), each an
-//! address and an ordered list of typed arguments on the Target's argument model (a type, then a
+//! address and an ordered list of typed arguments on the Surface's argument model (a type, then a
 //! value), where an argument is either a point's field or a constant.
 //!
 //! The frame form packs one tick into one message: a count, then every point's Update arguments
@@ -69,7 +69,7 @@ impl PointField {
 }
 
 /// One argument of a message: a point's field sent as `value_type` (converted by the same table a
-/// retyped Target argument is), or a constant of its own declared type.
+/// retyped Surface argument is), or a constant of its own declared type.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum TemplateArgument {
@@ -134,7 +134,7 @@ impl TemplateArgument {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MessageTemplate {
-    /// Relative to the track's path, or absolute, as a Target's paths are.
+    /// Relative to the track's path, or absolute, as a Surface's paths are.
     pub address: OscAddress,
     pub arguments: Vec<TemplateArgument>,
 }

@@ -242,7 +242,7 @@ fn hovering_a_path_field_records_its_subject_and_the_view_builds() {
     assert_eq!(state.id(), Id::Path);
     assert_eq!(state.subject(), Some(&Subject::Path(track)));
     let project = two_destination_project();
-    let _ = view(&state, &project, &Default::default());
+    let _ = view(&state, &project, &[], &Default::default());
 }
 
 #[test]
@@ -259,9 +259,9 @@ fn breakdowns_share_ordered_levels_and_absolute_entries_skip_the_ancestors() {
         .ensure_event(track, OscAddress::Relative("/hit".into()), &[])
         .unwrap();
     let device = project.device_mut(reference.device).unwrap();
-    let target = device.target_mut().unwrap();
-    target.path = Path::new("/mypath").unwrap();
-    let subject = Subject::TargetEntry(EntryRef::Event {
+    let surface = device.surface_mut().unwrap();
+    surface.path = Path::new("/mypath").unwrap();
+    let subject = Subject::SurfaceEntry(EntryRef::Event {
         track,
         event: reference.clone(),
     });
@@ -269,11 +269,11 @@ fn breakdowns_share_ordered_levels_and_absolute_entries_skip_the_ancestors() {
     assert_eq!(lines[0].address, "A: /bop/drums/kick/mypath/hit");
     assert_eq!(
         lines[0].breakdown,
-        "Output /bop · Group /drums · Track /kick · Target /mypath · Event /hit"
+        "Output /bop · Group /drums · Track /kick · Control Surface /mypath · Event /hit"
     );
     assert_eq!(
         lines[1].breakdown,
-        "Output /viz · Group /drums · Track /kick · Target /mypath · Event /hit"
+        "Output /viz · Group /drums · Track /kick · Control Surface /mypath · Event /hit"
     );
     assert!(lines[1].address.ends_with(" (off)"));
     let strip = address_details(&project, &Subject::Path(track)).unwrap();
@@ -308,32 +308,32 @@ fn info_reads_the_descriptions_a_definition_holds_as_plain_text() {
         qtable_engine::file::load("../qtable-engine/tests/fixtures/v19-imported.ron").unwrap();
     let (track, device) = (TrackId(1), DeviceId(1));
     let entry = |parameter: bool, key: &str| {
-        EntryRef::target(parameter, track, device, &EntryKey(key.into()))
+        EntryRef::surface(parameter, track, device, &EntryKey(key.into()))
     };
     // An event shows its own description, line break kept.
-    let nil = Subject::TargetEntry(entry(false, "nil"));
+    let nil = Subject::SurfaceEntry(entry(false, "nil"));
     assert_eq!(descriptions(&project, &nil), ["Does nil\nTwice"]);
     // An argument shows its own, then its entry's.
-    let angle = Subject::TargetField(entry(true, "position"), FieldKey("arg_1".into()));
+    let angle = Subject::SurfaceField(entry(true, "position"), FieldKey("arg_1".into()));
     assert_eq!(
         descriptions(&project, &angle),
         ["Angle in degrees", "Position in spherical coordinates"]
     );
-    // An entry without one says nothing, and a Target's Path shows the definition's.
-    let mode = Subject::TargetEntry(entry(true, "mode"));
+    // An entry without one says nothing, and a Surface's Path shows the definition's.
+    let mode = Subject::SurfaceEntry(entry(true, "mode"));
     assert!(descriptions(&project, &mode).is_empty());
     assert_eq!(
         descriptions(&project, &Subject::TargetPath(track, device)),
         ["Receiver geometry"]
     );
     // A stale subject, and one that stands for no definition, show nothing.
-    let gone = Subject::TargetEntry(entry(false, "gone"));
+    let gone = Subject::SurfaceEntry(entry(false, "gone"));
     assert!(descriptions(&project, &gone).is_empty());
     assert!(descriptions(&project, &Subject::Path(track)).is_empty());
     // The panel builds around it.
     let mut state = State::default();
     state.show(Id::InfoView, angle);
-    let _ = view(&state, &project, &Default::default());
+    let _ = view(&state, &project, &[], &Default::default());
 }
 
 #[test]
@@ -348,7 +348,7 @@ fn the_info_view_tells_a_variable_s_span_and_a_hit_s_value_and_address() {
         variable_spans(&project, &path),
         ["box: 0 to 3, 4 addresses"]
     );
-    let event = Subject::TargetEntry(EntryRef::target(
+    let event = Subject::SurfaceEntry(EntryRef::surface(
         false,
         track,
         device,
@@ -359,8 +359,8 @@ fn the_info_view_tells_a_variable_s_span_and_a_hit_s_value_and_address() {
         ["box: 0 to 3, 4 addresses"]
     );
     // The variable itself (its PATH cell, Name and Values).
-    let variable = Subject::TargetField(
-        EntryRef::target(true, track, device, &EntryKey(TARGET_PATH.into())),
+    let variable = Subject::SurfaceField(
+        EntryRef::surface(true, track, device, &EntryKey(TARGET_PATH.into())),
         FieldKey("box".into()),
     );
     assert_eq!(
@@ -394,7 +394,7 @@ fn the_info_view_tells_a_variable_s_span_and_a_hit_s_value_and_address() {
         variable_lines(&project, &hit(1, &[2])),
         [
             "Path variable box",
-            "This hit: follows the Target, 2 by this clip's envelope"
+            "This hit: follows the Surface, 2 by this clip's envelope"
         ]
     );
     assert_eq!(
@@ -412,7 +412,7 @@ fn the_info_view_tells_a_variable_s_span_and_a_hit_s_value_and_address() {
     );
     assert_eq!(
         variable_lines(&project, &hit(1, &[0, 3])),
-        ["Path variable box", "2 selected hits follow the Target"]
+        ["Path variable box", "2 selected hits follow the Surface"]
     );
     let mut pinned_alike = project.clone();
     for event in &mut pinned_alike.tracks[0].slots[0]
@@ -440,7 +440,7 @@ fn the_info_view_tells_a_variable_s_span_and_a_hit_s_value_and_address() {
         .retain(|lane| !matches!(lane, qtable_engine::model::Lane::Envelope(_)));
     assert_eq!(
         variable_lines(&bare, &hit(1, &[2])),
-        ["Path variable box", "This hit: follows the Target (0)"]
+        ["Path variable box", "This hit: follows the Surface (0)"]
     );
     assert_eq!(
         addresses(&bare, &hit(1, &[2])).unwrap(),
@@ -462,7 +462,7 @@ fn the_info_view_tells_a_variable_s_span_and_a_hit_s_value_and_address() {
         .execute(qtable_engine::engine::Command::Edit(add))
         .unwrap();
     let mut project = engine.project().clone();
-    let gain = target_of(&project, track, device)
+    let gain = surface_of(&project, track, device)
         .unwrap()
         .1
         .parameters()
@@ -473,7 +473,7 @@ fn the_info_view_tells_a_variable_s_span_and_a_hit_s_value_and_address() {
     assert_eq!(
         variable_spans(
             &project,
-            &Subject::TargetEntry(EntryRef::target(true, track, device, &gain))
+            &Subject::SurfaceEntry(EntryRef::surface(true, track, device, &gain))
         ),
         ["box: 0 to 3, 4 addresses"]
     );
@@ -481,7 +481,7 @@ fn the_info_view_tells_a_variable_s_span_and_a_hit_s_value_and_address() {
     let mut many = project.clone();
     many.tracks[0].devices[0]
         .kind
-        .target_mut()
+        .surface_mut()
         .unwrap()
         .variables[0]
         .values = qtable_engine::model::VariableValues::names((1..=256).map(|n| format!("n{n}")));
@@ -502,15 +502,15 @@ fn the_info_view_tells_a_variable_s_span_and_a_hit_s_value_and_address() {
     ] {
         many.tracks[0].devices[0]
             .kind
-            .target_mut()
+            .surface_mut()
             .unwrap()
             .variables[0]
             .values = qtable_engine::model::VariableValues::parse(values).unwrap();
         assert_eq!(variable_spans(&many, &path), [said], "{values}");
     }
     // A huge range is counted, never listed.
-    let target = project.tracks[0].devices[0].kind.target_mut().unwrap();
-    target.variables[0].values = qtable_engine::model::VariableValues::range(0, u32::MAX);
+    let surface = project.tracks[0].devices[0].kind.surface_mut().unwrap();
+    surface.variables[0].values = qtable_engine::model::VariableValues::range(0, u32::MAX);
     assert_eq!(
         variable_spans(&project, &path),
         ["box: 0 to 4294967295, 4294967296 addresses"]
@@ -578,7 +578,7 @@ fn a_message_lane_shows_control_characters_as_their_pictures() {
     let Some(qtable_engine::model::Lane::Message(lane)) = clip.lanes.get_mut(0) else {
         panic!("the fixture's first lane is a message");
     };
-    lane.arguments = vec![
+    lane.block.first_message_mut().unwrap().arguments = vec![
         qtable_engine::model::OscArgument::String("two\nlines".into()).into(),
         qtable_engine::model::OscArgument::Bool(true).into(),
     ];
@@ -626,7 +626,7 @@ fn a_message_lanes_expressions_each_get_a_line_saying_what_they_draw_from() {
         "Track /all · Message /{pick(0..48)}/debug/id"
     );
     assert_eq!(
-        expression_lines(&project, &message_source("m1")),
+        expression_lines(&project, &[], &message_source("m1"), None),
         [
             "pick(0..48): one of 49 values, chosen at each send",
             "rand(0.2, 0.8): a Float from 0.2 to 0.8, chosen at each send",
@@ -639,7 +639,7 @@ fn a_message_lanes_expressions_each_get_a_line_saying_what_they_draw_from() {
     );
     // A whole-number rand in an address makes text; as an argument it sends an Int.
     assert_eq!(
-        expression_lines(&project, &message_source("m2")),
+        expression_lines(&project, &[], &message_source("m2"), None),
         [
             "rand(1, 4): a whole number from 1 to 4, chosen at each send",
             "rand(0, 127): an Int from 0 to 127, chosen at each send",
@@ -650,6 +650,197 @@ fn a_message_lanes_expressions_each_get_a_line_saying_what_they_draw_from() {
         ]
     );
     // A constant lane and a gone lane have none.
-    assert!(expression_lines(&project, &message_source("m3")).is_empty());
-    assert!(expression_lines(&project, &message_source("m9")).is_empty());
+    assert!(expression_lines(&project, &[], &message_source("m3"), None).is_empty());
+    assert!(expression_lines(&project, &[], &message_source("m9"), None).is_empty());
+}
+
+/// Arithmetic gets a line saying what it can reach, worked out from the expression when typed.
+#[test]
+fn an_expressions_line_says_what_its_arithmetic_can_reach() {
+    let mut project = messages_fixture();
+    let clip = project.clip_mut(TrackId(1), 0).unwrap();
+    let lane = clip
+        .lanes
+        .iter_mut()
+        .find_map(|l| match l {
+            qtable_engine::model::Lane::Message(m) if m.key.0 == "m2" => Some(m),
+            _ => None,
+        })
+        .unwrap();
+    *lane = MessageLane::parse(
+        lane.key.clone(),
+        "/{pick(0..3) * 2}/in {60 + pick(0, 3, 7, 10)} {60000 / 128} {1 / pick(1, 2)} \
+         {1 / pick(-1, 1)} {pick(true, false)} {pick(true, false) * 127}",
+    )
+    .unwrap();
+    assert_eq!(
+        expression_lines(&project, &[], &message_source("m2"), None),
+        [
+            "pick(0..3) * 2: a whole number from 0 to 6, worked out at each send",
+            "60 + pick(0, 3, 7, 10): an Int from 60 to 70, worked out at each send",
+            "60000 / 128: the Float 468.75",
+            "1 / pick(1, 2): a Float from 0.5 to 1.0, worked out at each send",
+            "1 / pick(-1, 1): a Float, worked out at each send",
+            "pick(true, false): one of 2 values, chosen at each send",
+            "pick(true, false) * 127: an Int from 0 to 127, worked out at each send",
+        ]
+    );
+}
+
+/// A draw name is said by name, so two lines that share one read alike.
+#[test]
+fn an_expressions_line_names_its_draw() {
+    let mut project = messages_fixture();
+    let clip = project.clip_mut(TrackId(1), 0).unwrap();
+    let lane = clip
+        .lanes
+        .iter_mut()
+        .find_map(|l| match l {
+            qtable_engine::model::Lane::Message(m) if m.key.0 == "m2" => Some(m),
+            _ => None,
+        })
+        .unwrap();
+    *lane = MessageLane::parse(
+        lane.key.clone(),
+        "/{pick(0..3; box)}/in {pick(red, green, blue, white; box)} {truerand(0, 1.0; a)} \
+         {pick(0..3) + 1}",
+    )
+    .unwrap();
+    assert_eq!(
+        expression_lines(&project, &[], &message_source("m2"), None),
+        [
+            "pick(0..3; box): one of 4 values, chosen at each send, drawn with box",
+            "pick(red, green, blue, white; box): one of 4 values, chosen at each send, drawn with box",
+            "truerand(0, 1.0; a): a Float from 0.0 to 1.0, chosen at each send, drawn with a, \
+             different every session",
+            "pick(0..3) + 1: an Int from 1 to 4, worked out at each send",
+        ]
+    );
+}
+
+#[test]
+fn an_expressions_line_says_how_often_a_chance_is_true() {
+    let mut project = messages_fixture();
+    let clip = project.clip_mut(TrackId(1), 0).unwrap();
+    let lane = clip
+        .lanes
+        .iter_mut()
+        .find_map(|l| match l {
+            qtable_engine::model::Lane::Message(m) if m.key.0 == "m2" => Some(m),
+            _ => None,
+        })
+        .unwrap();
+    *lane = MessageLane::parse(
+        lane.key.clone(),
+        "/in {chance(25)} {truechance(12.5; a)} {chance(0)} {chance(150)} \
+         {chance(pick(10, 90))} {chance(25) * 127}",
+    )
+    .unwrap();
+    assert_eq!(
+        expression_lines(&project, &[], &message_source("m2"), None),
+        [
+            "chance(25): true 25% of the time, chosen at each send",
+            "truechance(12.5; a): true 12.5% of the time, chosen at each send, drawn with a, \
+             different every session",
+            "chance(0): never true",
+            "chance(150): always true",
+            "chance(pick(10, 90)): true or false, worked out at each send",
+            "chance(25) * 127: an Int from 0 to 127, worked out at each send",
+        ]
+    );
+}
+
+#[test]
+fn an_expressions_line_says_hit_n_counts() {
+    let mut project = messages_fixture();
+    let clip = project.clip_mut(TrackId(1), 0).unwrap();
+    let lane = clip
+        .lanes
+        .iter_mut()
+        .find_map(|l| match l {
+            qtable_engine::model::Lane::Message(m) if m.key.0 == "m2" => Some(m),
+            _ => None,
+        })
+        .unwrap();
+    *lane = MessageLane::parse(lane.key.clone(), "/{hit.n % 8}/on {hit.n} {hit.n + 1}").unwrap();
+    assert_eq!(
+        expression_lines(&project, &[], &message_source("m2"), None),
+        [
+            "hit.n % 8: a whole number from 0 to 7, worked out at each send",
+            "hit.n: the count of hits since the launch, from 0, or of a row's fires",
+            "hit.n + 1: an Int from 1 up, worked out at each send",
+        ]
+    );
+}
+
+#[test]
+fn an_expressions_line_says_what_each_time_read_reads() {
+    let mut project = messages_fixture();
+    let clip = project.clip_mut(TrackId(1), 0).unwrap();
+    let lane = clip
+        .lanes
+        .iter_mut()
+        .find_map(|l| match l {
+            qtable_engine::model::Lane::Message(m) if m.key.0 == "m2" => Some(m),
+            _ => None,
+        })
+        .unwrap();
+    *lane = MessageLane::parse(
+        lane.key.clone(),
+        "/{round(3.5 + 3.5 * sin(clip.phase))}/on {clip.phase} {clip.beat} {set.beat} \
+         {set.tempo} {clip.beat / 4} {60000 / set.tempo} \
+         {ms(0.75)} {beats(250)} {1 - clip.beat}",
+    )
+    .unwrap();
+    assert_eq!(
+        expression_lines(&project, &[], &message_source("m2"), None),
+        [
+            "round(3.5 + 3.5 * sin(clip.phase)): a whole number from 0 to 7, worked out at each \
+             send",
+            "clip.phase: a Float from 0 up to 1: how far through the clip's loop, at each send",
+            "clip.beat: a Float: beats since the clip was launched, at each send",
+            "set.beat: a Float: the set's beat, at each send",
+            "set.tempo: a Float: the tempo in beats per minute, at each send",
+            "clip.beat / 4: a Float from 0.0 up, worked out at each send",
+            "60000 / set.tempo: a Float, worked out at each send",
+            "ms(0.75): a Float, worked out at each send",
+            "beats(250): a Float, worked out at each send",
+            "1 - clip.beat: a Float up to 1.0, worked out at each send",
+        ]
+    );
+}
+
+/// A lane of a setter goes to no address, so the Info View lists none and no values sent, not that
+/// it has no destination: it says what the setter does. Under a message's line of a block, its
+/// address comes back.
+#[test]
+fn a_setters_lane_lists_no_address() {
+    let mut project = messages_fixture();
+    let mut set = |text: &str| {
+        let clip = project.tracks[0].slots[0].clip.as_mut().unwrap();
+        for lane in &mut clip.lanes {
+            if let qtable_engine::model::Lane::Message(m) = lane
+                && m.key.0 == "m1"
+            {
+                *m = MessageLane::parse(m.key.clone(), text).unwrap();
+            }
+        }
+        let source = message_source("m1");
+        [None, Some(1)].map(|line| {
+            line_texts(&project, &[], &source, line)
+                .into_iter()
+                .map(|(text, _)| text)
+                .collect::<Vec<_>>()
+        })
+    };
+    let gone = "surface.gone: no such parameter on this track's Surface; writes nothing";
+    assert_eq!(set("surface.gone = 1")[0], [gone]);
+    let [whole, second] = set("surface.gone = 1\n/b 1");
+    let summary = "2 lines: 1 message, 1 setter. Each hit runs them top to bottom.";
+    let sent = ["bopOS: /all/b 1", "Track /all · Message /b", "Sends i: 1"];
+    assert_eq!(whole, [summary, sent[0], sent[1], gone, sent[2]]);
+    assert_eq!(
+        second,
+        [summary, "Line 2 of 2: /b 1", sent[0], sent[1], sent[2]]
+    );
 }

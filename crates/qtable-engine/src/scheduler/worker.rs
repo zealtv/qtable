@@ -78,7 +78,7 @@ pub enum SchedulerEvent {
         name: String,
         fault: crate::generator::Fault,
     },
-    /// A clip hit was skipped because its message reads a Target value its track doesn't have
+    /// A clip hit was skipped because its message reads a Surface value its track doesn't have
     /// (decided 2026-12-20): sent once per launch of the clip, the report built when planned.
     SkippedSend(std::sync::Arc<super::SkippedSend>),
     /// Transport anchor, also useful for measuring intended deadlines in tests.
@@ -171,13 +171,15 @@ pub(super) fn next_send(pending: &VecDeque<DueEvent>) -> Option<Instant> {
         .find(|event| {
             matches!(
                 event.action,
-                PlannedAction::Send { .. } | PlannedAction::Automate { .. }
+                PlannedAction::Send { .. }
+                    | PlannedAction::Automate { .. }
+                    | PlannedAction::Run { .. }
             )
         })
         .map(|event| event.at)
 }
 
-/// The remaining clip events at `now` (planned `Send`s and `Automate`s, then queued manual hits),
+/// The remaining clip events at `now` (planned `Send`s, `Automate`s and `Run`s, then queued manual hits),
 /// as `cluster::release` judges a due grid frame against them, with the horizon of the plan
 /// behind `pending`.
 pub(super) fn chain(
@@ -192,7 +194,9 @@ pub(super) fn chain(
         .filter(|event| {
             matches!(
                 event.action,
-                PlannedAction::Send { .. } | PlannedAction::Automate { .. }
+                PlannedAction::Send { .. }
+                    | PlannedAction::Automate { .. }
+                    | PlannedAction::Run { .. }
             )
         })
         .map(|event| event.at);
@@ -276,6 +280,14 @@ impl SchedulerHandle {
     /// calls it as often as it wants to read.
     pub fn drain_sent(&self) {
         self.sent.lock().unwrap_or_else(|e| e.into_inner()).drain();
+    }
+
+    /// Forget what these devices sent (`SentLog::forget`).
+    pub(crate) fn forget_sent(&self, devices: &[crate::model::DeviceId]) {
+        self.sent
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .forget(devices);
     }
 
     /// Read the log of what was sent.
@@ -376,7 +388,12 @@ mod dispatch;
 mod held_beat_turn_tests;
 #[cfg(test)]
 mod housekeeping_tests;
+#[cfg(test)]
+mod late_event_tests;
 mod playback;
+#[cfg(test)]
+mod setter_tests;
+mod setters;
 #[cfg(test)]
 pub(super) use playback::{housekeeps, plans, stream_clear};
 
@@ -390,6 +407,8 @@ struct Worker {
     diagnostics: measurements::Diagnostics,
     pending: VecDeque<DueEvent>,
     backlogs: turns::Backlogs,
+    /// What the beats that wrote read, for the sends still to go.
+    carries: carry::Carries,
     held: commands::Hold,
     effective_floor: commands::EffectiveFloor,
     oneshots: oneshots::Queue,
@@ -473,6 +492,7 @@ impl Worker {
             automation_published,
             pending: VecDeque::new(),
             backlogs: turns::Backlogs::default(),
+            carries: carry::Carries::default(),
             held: commands::Hold::default(),
             effective_floor: commands::EffectiveFloor::default(),
             oneshots: oneshots::Queue::default(),

@@ -3,13 +3,13 @@
 //!
 //! A clip adds no event of its own: a device lane comes from an event the track's devices
 //! define (`AddEvent`), and a clip's own lanes are message lanes. The edits that typed a lane's
-//! path and created or renamed an event in the track's first Target (`AddPath`, `SetPath`) and
+//! path and created or renamed an event in the track's first Surface (`AddPath`, `SetPath`) and
 //! the removal by event-only index went on 2026-12-15: no client had sent them since the clip
 //! editor stopped managing lanes (2026-11-02, 2026-11-03).
 use super::{Carried, EditReport};
 use crate::model::{EventLane, EventRef, ModelError, Project, Track, TrackId};
 
-/// Stable identity of a clip lane: Target refs are track-local, message keys clip-local.
+/// Stable identity of a clip lane: Surface refs are track-local, message keys clip-local.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum LaneKey {
     Events(EventRef),
@@ -206,7 +206,7 @@ pub(super) fn apply(
 }
 
 /// Remove matching lanes (declared or derived) and their hits from every clip on a track,
-/// adding what went to `report`. Device deletion and Target-entry deletion share this rule. A
+/// adding what went to `report`. Device deletion and Surface-entry deletion share this rule. A
 /// track with nothing to remove is not taken for writing, so it stays shared with the snapshot.
 pub(super) fn remove_matching(
     track: &mut Track,
@@ -307,7 +307,7 @@ mod tests {
 
     fn events(p: &Project) -> Vec<(OscAddress, Vec<FieldType>)> {
         p.tracks[0]
-            .targets(&p.definitions)
+            .surfaces(&p.definitions)
             .flat_map(|t| t.events())
             .map(|e| (e.path.clone(), e.signature().collect()))
             .collect()

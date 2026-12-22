@@ -1,11 +1,11 @@
-// Path variables: one Target sends one event to four receivers, sent to 127.0.0.1:9000.
+// Path variables: one Control Surface sends one event to four receivers, sent to 127.0.0.1:9000.
 // The Target Path is /{box}, and box is a path variable with values 0..3. Each of the first clip's
 // four hits pins a box, so the clip sends /0/debug/id, /1/debug/id, /2/debug/id and /3/debug/id, a
 // beat apart. The second clip's four hits pin nothing and follow box, which a stepped envelope moves
 // from 0 to 3: they reach the same four addresses.
 #![enable(implicit_some)]
 (
-    version: 28,
+    version: 29,
     project: (
         tempo: (120.0),
         time_signature: (
@@ -63,7 +63,7 @@
                         id: (1),
                         name: "Boxes",
                         expanded: true,
-                        kind: Target((
+                        kind: Surface((
                             definition: (1),
                             path: "/{box}",
                             variables: [

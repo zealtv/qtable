@@ -13,7 +13,7 @@ fn app() -> App {
         "120".into(),
         None,
     );
-    // A clip in slot 0 and a Target on the track, so both sides have something to show.
+    // A clip in slot 0 and a Surface on the track, so both sides have something to show.
     let track = app.project().tracks[0].id;
     crate::edit_actions::run_edit(
         &mut app,
@@ -27,8 +27,8 @@ fn app() -> App {
         &mut app,
         Command::Edit(ProjectEdit::AddDevice {
             track,
-            kind: NewDevice::Target,
-            before: None,
+            kind: NewDevice::Surface,
+            at: None,
         }),
     );
     app
@@ -537,14 +537,14 @@ fn an_idle_window_builds_no_picture_and_a_moving_playhead_never_repaints_the_cac
 use super::devices::{Block, Inside, blocks, fills, layout, scale_cap};
 
 fn chain_app() -> App {
-    // The mixed project's track holds a Target with events and parameters; add a Monitor.
+    // The mixed project's track holds a Surface with events and parameters; add a Monitor.
     let mut app = App::new(Engine::new(mixed_project()).unwrap(), "120".into(), None);
     crate::edit_actions::run_edit(
         &mut app,
         Command::Edit(ProjectEdit::AddDevice {
             track: TrackId(1),
             kind: NewDevice::Monitor,
-            before: None,
+            at: None,
         }),
     );
     grid(&mut app, grid::Action::SelectTrack(TrackId(1), false));
@@ -571,7 +571,7 @@ fn one_block_per_device_as_wide_in_proportion_as_the_real_one() {
             crate::device_chain::device_width(device, &app.project().definitions)
         );
     }
-    // The Target's face is wider than the collapsed Monitor, and so is its block.
+    // The Surface's face is wider than the collapsed Monitor, and so is its block.
     let placed = layout(&shown);
     let ratio = placed[0].1 / placed[1].1;
     let real = shown[0].width / shown[1].width;
@@ -583,7 +583,7 @@ fn one_block_per_device_as_wide_in_proportion_as_the_real_one() {
 }
 
 #[test]
-fn a_target_draws_columns_and_a_monitor_rows() {
+fn a_surface_draws_columns_and_a_monitor_rows() {
     let app = chain_app();
     let shown = shown_blocks(&app);
     assert!(matches!(shown[0].inside, Inside::Columns(columns) if columns >= 2));
@@ -591,7 +591,7 @@ fn a_target_draws_columns_and_a_monitor_rows() {
 }
 
 #[test]
-fn a_target_with_nothing_to_show_draws_a_plain_block() {
+fn a_surface_with_nothing_to_show_draws_a_plain_block() {
     let mut app = App::new(
         Engine::new(crate::files::new_project()).unwrap(),
         "120".into(),
@@ -602,8 +602,8 @@ fn a_target_with_nothing_to_show_draws_a_plain_block() {
         &mut app,
         Command::Edit(ProjectEdit::AddDevice {
             track,
-            kind: NewDevice::Target,
-            before: None,
+            kind: NewDevice::Surface,
+            at: None,
         }),
     );
     grid(&mut app, grid::Action::SelectTrack(track, false));
@@ -697,7 +697,7 @@ fn a_block_shows_the_switch_as_playback_has_it_not_as_stored() {
     let device = track.devices[0].clone();
     assert!(device.active, "stored on");
     let field = crate::device_chain::device_on_field(track.id, &device);
-    // An envelope holds the Target off while its stored switch stays on.
+    // An envelope holds the Surface off while its stored switch stays on.
     app.snapshot.automation = vec![AutomationValue {
         field,
         value: 0.0,
@@ -762,7 +762,7 @@ fn a_block_has_a_body_lighter_than_the_well_and_a_title_edge_lighter_still() {
 }
 
 #[test]
-fn a_target_draws_one_rule_between_each_pair_of_columns() {
+fn a_surface_draws_one_rule_between_each_pair_of_columns() {
     let theme = crate::control::LIVE_DARK;
     for columns in 1..=4 {
         let drawn = filled(&[block(240.0, true, Inside::Columns(columns))]);
@@ -785,8 +785,8 @@ fn a_target_draws_one_rule_between_each_pair_of_columns() {
 fn the_columns_come_from_the_face_the_chain_lays_out() {
     let app = chain_app();
     let theme = crate::control::LIVE_DARK;
-    let target = &app.project().track(TrackId(1)).unwrap().devices[0];
-    let columns = crate::device_chain::device_columns(target, &app.project().definitions);
+    let surface = &app.project().track(TrackId(1)).unwrap().devices[0];
+    let columns = crate::device_chain::device_columns(surface, &app.project().definitions);
     assert!(
         columns >= 2,
         "the mixed project's Target has events and parameters"

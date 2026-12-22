@@ -39,10 +39,7 @@ fn load_text(name: &str, text: &str) -> Result<Project, FileError> {
 }
 
 fn as_current(text: &str) -> String {
-    text.replace(
-        "version: 26,",
-        &format!("version: {},", file::FORMAT_VERSION),
-    )
+    file::as_current(text, 26)
 }
 
 #[test]
@@ -116,8 +113,8 @@ fn unranged_choices(ranged: bool) -> Project {
         &mut p,
         ProjectEdit::AddDevice {
             track,
-            kind: NewDevice::Target,
-            before: None,
+            kind: NewDevice::Surface,
+            at: None,
         },
     )
     .unwrap();
@@ -191,7 +188,7 @@ fn an_unranged_toggle_or_enum_on_a_number_needs_format_27() {
         // It round-trips at the current format.
         assert_eq!(load_text("choices-live", &text).unwrap(), project);
         for version in [24, 25, 26] {
-            let older = text.replacen(&current, &format!("version: {version},"), 1);
+            let older = file::as_format(&text, version);
             let loaded = load_text("choices-older", &older);
             if ranged {
                 // A ranged Toggle or Enum was always allowed.

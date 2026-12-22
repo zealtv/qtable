@@ -101,7 +101,7 @@ pub(crate) fn paste(app: &mut App, tracks: Vec<Track>, definitions: Definitions)
     submit(app, tracks, definitions, before, group);
 }
 
-/// The definitions the Targets on `tracks` use: what a copy of them carries.
+/// The definitions the Surfaces on `tracks` use: what a copy of them carries.
 fn used_by(app: &App, tracks: &[Track]) -> Definitions {
     app.project()
         .definitions

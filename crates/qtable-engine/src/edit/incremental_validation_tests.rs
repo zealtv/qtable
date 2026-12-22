@@ -4,7 +4,7 @@
 use super::*;
 use crate::model::{DefinitionId, StoredChecks};
 
-fn project_with_targets(count: u64) -> Project {
+fn project_with_surfaces(count: u64) -> Project {
     let mut p = Project {
         scenes: (1..=3)
             .map(|id| crate::model::Scene {
@@ -25,8 +25,8 @@ fn project_with_targets(count: u64) -> Project {
             &mut p,
             ProjectEdit::AddDevice {
                 track: TrackId(id),
-                kind: crate::model::NewDevice::Target,
-                before: None,
+                kind: crate::model::NewDevice::Surface,
+                at: None,
             },
         )
         .unwrap();
@@ -44,8 +44,8 @@ fn definition_of(p: &Project, track: u64) -> DefinitionId {
         .unwrap()
 }
 
-/// Point track `from`'s Target at track `onto`'s definition, as a hand-written set can: two
-/// Targets that share one definition. The definition it had is no longer used.
+/// Point track `from`'s Surface at track `onto`'s definition, as a hand-written set can: two
+/// Surfaces that share one definition. The definition it had is no longer used.
 fn share(p: &mut Project, from: u64, onto: u64) {
     let shared = definition_of(p, onto);
     let device = device_on(p, from);
@@ -58,7 +58,7 @@ fn share(p: &mut Project, from: u64, onto: u64) {
         .find(|d| d.id == device)
         .unwrap()
         .kind
-        .target_mut()
+        .surface_mut()
         .unwrap()
         .definition = shared;
     p.remove_unused_definitions();
@@ -87,7 +87,7 @@ fn rename(p: &mut Project, track: u64) {
 
 #[test]
 fn a_rename_validates_only_the_renamed_track() {
-    let mut p = project_with_targets(4);
+    let mut p = project_with_surfaces(4);
     Project::take_stored_checks();
     rename(&mut p, 2);
     assert_eq!(
@@ -102,14 +102,14 @@ fn a_rename_validates_only_the_renamed_track() {
 
 #[test]
 fn full_validation_checks_each_track_and_each_shared_definition_once() {
-    let mut p = project_with_targets(4);
+    let mut p = project_with_surfaces(4);
     share(&mut p, 2, 1);
     share(&mut p, 3, 1);
     assert_eq!(p.definitions.iter().count(), 2);
     Project::take_stored_checks();
     p.validate_stored().unwrap();
     // Four tracks, plus Main (a strip with a chain slot of its own); two definitions, though
-    // three Targets use one of them.
+    // three Surfaces use one of them.
     assert_eq!(
         Project::take_stored_checks(),
         StoredChecks {
@@ -121,7 +121,7 @@ fn full_validation_checks_each_track_and_each_shared_definition_once() {
 
 #[test]
 fn editing_a_shared_definition_validates_it_once_and_its_users_only() {
-    let mut p = project_with_targets(4);
+    let mut p = project_with_surfaces(4);
     share(&mut p, 2, 1);
     share(&mut p, 3, 1);
     Project::take_stored_checks();
@@ -138,15 +138,15 @@ fn editing_a_shared_definition_validates_it_once_and_its_users_only() {
 
 #[test]
 fn a_value_edit_of_one_track_validates_no_definition() {
-    let mut p = project_with_targets(3);
+    let mut p = project_with_surfaces(3);
     add_parameter(&mut p, 2);
     let device = device_on(&p, 2);
     Project::take_stored_checks();
     apply(
         &mut p,
-        ProjectEdit::EditTarget {
+        ProjectEdit::EditSurface {
             device,
-            edit: crate::edit::TargetEdit::SetPath("/strings".into()),
+            edit: crate::edit::SurfaceEdit::SetPath("/strings".into()),
         },
     )
     .unwrap();
@@ -161,7 +161,7 @@ fn a_value_edit_of_one_track_validates_no_definition() {
 
 #[test]
 fn a_raw_whole_project_check_still_walks_everything() {
-    let p = project_with_targets(4);
+    let p = project_with_surfaces(4);
     Project::take_stored_checks();
     p.validate_stored().unwrap();
     assert_eq!(
@@ -188,7 +188,7 @@ fn assert_since_agrees(previous: &Project, candidate: &Project, refused: bool) {
 #[test]
 fn a_definition_change_that_breaks_an_untouched_tracks_clip_is_refused() {
     use crate::model::*;
-    let mut p = project_with_targets(2);
+    let mut p = project_with_surfaces(2);
     let device = device_on(&p, 1);
     let add = crate::edit::DefinitionEdit::AddEvent {
         path: OscAddress::Relative("/note".into()),
@@ -221,7 +221,7 @@ fn a_definition_change_that_breaks_an_untouched_tracks_clip_is_refused() {
     p.validate_stored().unwrap();
 
     // Track 2 stays the very same `Arc`; only the shared definition changes, and track 1's
-    // Target is the only handle on it that moves with it.
+    // Surface is the only handle on it that moves with it.
     let mut broken = p.clone();
     let id = definition_of(&broken, 1);
     broken.definitions.get_mut(id).unwrap().events.clear();
@@ -236,7 +236,7 @@ fn a_definition_change_that_breaks_an_untouched_tracks_clip_is_refused() {
 
 #[test]
 fn a_group_delay_that_pushes_an_untouched_member_out_of_bounds_is_refused() {
-    let mut p = project_with_targets(2);
+    let mut p = project_with_surfaces(2);
     apply(
         &mut p,
         ProjectEdit::CreateGroup {
@@ -269,15 +269,15 @@ fn a_group_delay_that_pushes_an_untouched_member_out_of_bounds_is_refused() {
 
 #[test]
 fn an_unchanged_project_is_accepted_without_walking_any_track() {
-    let p = project_with_targets(3);
+    let p = project_with_surfaces(3);
     Project::take_stored_checks();
     p.clone().validate_stored_since(&p).unwrap();
     assert_eq!(Project::take_stored_checks(), StoredChecks::default());
 }
 
-/// Two tracks with Targets, both routed to one output; track 1 carries 600 ms of delay.
+/// Two tracks with Surfaces, both routed to one output; track 1 carries 600 ms of delay.
 fn routed_project() -> (Project, TrackId) {
-    let mut p = project_with_targets(2);
+    let mut p = project_with_surfaces(2);
     apply(
         &mut p,
         ProjectEdit::AddOutput {
@@ -342,7 +342,7 @@ fn a_main_delay_that_pushes_an_untouched_track_out_of_bounds_is_refused() {
 
 #[test]
 fn a_scene_that_goes_from_under_untouched_tracks_is_refused() {
-    let p = project_with_targets(2);
+    let p = project_with_surfaces(2);
     let mut broken = p.clone();
     broken.scenes.pop();
     assert!(
@@ -371,7 +371,7 @@ fn an_output_that_goes_while_an_untouched_track_routes_to_it_is_refused() {
 #[test]
 fn the_stored_check_reads_each_parameter_once_without_a_keyed_search() {
     use crate::model::lookup_counts;
-    let mut p = project_with_targets(3);
+    let mut p = project_with_surfaces(3);
     for _ in 0..4 {
         add_parameter(&mut p, 1);
     }
@@ -468,13 +468,13 @@ fn removing_an_output_leaves_the_tracks_that_do_not_route_to_it_shared() {
 
 #[test]
 fn particles_settings_leave_the_tracks_that_do_not_automate_the_device_shared() {
-    let mut p = project_with_targets(3);
+    let mut p = project_with_surfaces(3);
     apply(
         &mut p,
         ProjectEdit::AddDevice {
             track: TrackId(3),
             kind: crate::model::NewDevice::Particles,
-            before: None,
+            at: None,
         },
     )
     .unwrap();

@@ -16,7 +16,7 @@ fn hosted() -> Hosted<impl Fn(f64) -> f64, impl Fn(f64) -> f64, TestKey> {
     Hosted {
         control: Control::new(
             ControlId::action(View::Track, "slider", ControlOwner::Track(TrackId(1))),
-            TestHelp::TargetValue,
+            TestHelp::SurfaceValue,
             slider(0.5),
         ),
         focused: false,

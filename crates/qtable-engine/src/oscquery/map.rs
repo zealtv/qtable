@@ -1,4 +1,4 @@
-//! Map a parsed OSCQuery tree onto a proposed Target definition and a proposed Output.
+//! Map a parsed OSCQuery tree onto a proposed Surface definition and a proposed Output.
 //!
 //! Pure functions: nothing here edits a project or sends OSC. The result is a proposal a person
 //! inspects before an import commits it, with a report of every form that was left out
@@ -1095,7 +1095,7 @@ pub(super) fn holds(field: &FieldDef, argument: &OscArgument) -> bool {
     spec.min <= number && number <= spec.max
 }
 
-/// The current value a Target holds for `field` to send `argument`, which the field `holds`:
+/// The current value a Surface holds for `field` to send `argument`, which the field `holds`:
 /// the text for a Text argument, an option's index for an Enum, the number for the rest.
 pub(super) fn current(field: &FieldDef, argument: &OscArgument) -> CurrentValue {
     match (field.control, argument) {

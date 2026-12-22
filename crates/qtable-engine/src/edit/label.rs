@@ -1,9 +1,9 @@
 //! Names for the undo history: what the status bar says an undo or redo took back.
-use super::{LaneEdit, ProjectEdit, TargetEdit, TriggersEdit};
+use super::{LaneEdit, ProjectEdit, SurfaceEdit, TriggersEdit};
 
 /// The steps an import commits. Importing is silent (decided 2026-12-08): the edit, its undo and its
 /// redo send nothing, so a value goes out only once the user, or playback, changes it.
-const IMPORTS: [&str; 2] = ["Import Receiver", "Place Targets"];
+const IMPORTS: [&str; 2] = ["Import Receiver", "Place Surfaces"];
 
 /// Whether a step with this label is an import's, so applying it, or undoing or redoing it,
 /// sends nothing.
@@ -12,7 +12,7 @@ pub fn imports(label: &str) -> bool {
 }
 
 impl ProjectEdit {
-    /// Whether this edit is an import's (`imports`): it places Targets, and perhaps an Output,
+    /// Whether this edit is an import's (`imports`): it places Surfaces, and perhaps an Output,
     /// and sends nothing.
     pub fn imports(&self) -> bool {
         imports(self.label())
@@ -40,12 +40,12 @@ impl ProjectEdit {
             }
             ProjectEdit::SetMonitor { .. } => "Set Monitor",
             ProjectEdit::SetParticles { .. } => "Set Particles",
-            ProjectEdit::EditTarget { edit, .. } => match edit {
-                TargetEdit::AddVariable { .. } => "Add Path Variable",
-                TargetEdit::RemoveVariable(_) => "Delete Path Variable",
-                TargetEdit::RenameVariable { .. } => "Rename Path Variable",
-                TargetEdit::SetVariableValues { .. } => "Set Path Variable Values",
-                _ => "Edit Target",
+            ProjectEdit::EditSurface { edit, .. } => match edit {
+                SurfaceEdit::AddVariable { .. } => "Add Path Variable",
+                SurfaceEdit::RemoveVariable(_) => "Delete Path Variable",
+                SurfaceEdit::RenameVariable { .. } => "Rename Path Variable",
+                SurfaceEdit::SetVariableValues { .. } => "Set Path Variable Values",
+                _ => "Edit Surface",
             },
             ProjectEdit::EditTriggers { edit, .. } => match edit {
                 TriggersEdit::Add { rows, .. } if rows.len() == 1 => "Add Trigger",
@@ -59,7 +59,7 @@ impl ProjectEdit {
             },
             ProjectEdit::EditDefinition { .. } => "Edit Definition",
             ProjectEdit::ReplaceDefinition { .. } => "Replace Definition",
-            ProjectEdit::PlaceTargets { .. } => "Place Targets",
+            ProjectEdit::PlaceSurfaces { .. } => "Place Surfaces",
             ProjectEdit::ImportReceiver(_) => "Import Receiver",
             ProjectEdit::SetParameter { .. } | ProjectEdit::SetParameters(_) => "Set Value",
             #[cfg(feature = "test-kinds")]
@@ -167,7 +167,7 @@ mod tests {
     fn path_variable_edits_are_named_for_the_undo_history() {
         use crate::model::{DeviceId, VariableKey, VariableValues};
         let named = |edit| {
-            ProjectEdit::EditTarget {
+            ProjectEdit::EditSurface {
                 device: DeviceId(1),
                 edit,
             }
@@ -175,31 +175,31 @@ mod tests {
         };
         let key = || VariableKey("box".into());
         assert_eq!(
-            named(TargetEdit::AddVariable {
+            named(SurfaceEdit::AddVariable {
                 name: "box".into(),
                 values: VariableValues::range(0, 3)
             }),
             "Add Path Variable"
         );
         assert_eq!(
-            named(TargetEdit::RemoveVariable(key())),
+            named(SurfaceEdit::RemoveVariable(key())),
             "Delete Path Variable"
         );
         assert_eq!(
-            named(TargetEdit::RenameVariable {
+            named(SurfaceEdit::RenameVariable {
                 variable: key(),
                 name: "seat".into()
             }),
             "Rename Path Variable"
         );
         assert_eq!(
-            named(TargetEdit::SetVariableValues {
+            named(SurfaceEdit::SetVariableValues {
                 variable: key(),
                 values: VariableValues::range(0, 48)
             }),
             "Set Path Variable Values"
         );
-        assert_eq!(named(TargetEdit::SetPath("/a".into())), "Edit Target");
+        assert_eq!(named(SurfaceEdit::SetPath("/a".into())), "Edit Surface");
     }
 
     #[test]

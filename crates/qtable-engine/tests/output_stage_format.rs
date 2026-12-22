@@ -37,7 +37,7 @@ fn every_frame_saves_as_v3_0s_stream_and_loads_back() {
     let mut track = Track::new(TrackId(1), "Track", 0);
     let mut definitions = Definitions::default();
     let target = track
-        .first_target_mut_or_insert(&mut definitions, || DeviceId(1))
+        .first_surface_mut_or_insert(&mut definitions, || DeviceId(1))
         .into_definition();
     target.parameters.push(ParameterDef {
         key: EntryKey("level".into()),

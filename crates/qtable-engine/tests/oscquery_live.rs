@@ -239,7 +239,7 @@ fn import_from_a_live_server_and_see_it_act() {
     );
     let project = engine.project().clone();
     let device = project.track(track).unwrap().devices.last().unwrap().id;
-    let view = project.target_view(device).unwrap();
+    let view = project.surface_view(device).unwrap();
 
     // The tree's address is where the receiver publishes it; the entry's path is that address.
     let (mut set, mut moved, mut no_value, mut stuck, mut put_back) = (0, 0, 0, 0, 0);
@@ -496,7 +496,7 @@ fn import_from_a_live_server_and_see_it_act() {
 /// and `/4/...`.
 #[test]
 #[ignore = "needs a live OSCQuery server: set QTABLE_LIVE_URL, QTABLE_LIVE_PICK, QTABLE_LIVE_TEMPLATE_PATHS"]
-fn a_template_import_from_a_live_server_reaches_each_target() {
+fn a_template_import_from_a_live_server_reaches_each_surface() {
     let url = std::env::var("QTABLE_LIVE_URL").expect("set QTABLE_LIVE_URL");
     let pick = std::env::var("QTABLE_LIVE_PICK").expect("set QTABLE_LIVE_PICK");
     let paths =
@@ -548,7 +548,7 @@ fn a_template_import_from_a_live_server_reaches_each_target() {
     let mut ok = 0;
     for track in &tracks {
         let device = project.track(*track).unwrap().devices.last().unwrap().id;
-        let view = project.target_view(device).unwrap();
+        let view = project.surface_view(device).unwrap();
         for parameter in view.parameters().iter().filter(|p| p.fields.len() == 1) {
             let reference = ParameterRef {
                 track: *track,

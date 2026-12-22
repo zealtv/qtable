@@ -1,10 +1,10 @@
-//! Hit argument edits from the strip under the timeline; types belong to the Target definition.
+//! Hit argument edits from the strip under the timeline; types belong to the Surface definition.
 use super::{Message, event_editor, field_key};
 use crate::app::App;
 use crate::drafts::ClipField;
 use crate::inspector_update::execute_inspector_edit;
 use qtable_engine::edit::ProjectEdit;
-use qtable_engine::model::{Event, Project, TrackId};
+use qtable_engine::model::{Chance, Event, Project, TrackId};
 
 pub(crate) fn event(project: &Project, track: TrackId, slot: usize, index: usize) -> Option<Event> {
     super::clip_panel_update::clip(project, track, slot)?
@@ -63,6 +63,7 @@ pub(crate) fn handle(app: &mut App, message: Message) -> Option<Message> {
                 }
             }
         }
+        Message::HitChance(track, slot, index, text) => chance(app, track, slot, index, &text),
         Message::HitPath(track, slot, hits, variable, text) => {
             super::hit_path::submit(app, (track, slot), hits, variable, &text);
         }
@@ -92,6 +93,33 @@ fn set_argument(
                 argument,
             },
         ),
+        ProjectEdit::UpdateEvent {
+            track,
+            slot,
+            event: index,
+            value,
+        },
+    );
+}
+
+/// A hit's Chance typed in the strip: a whole percentage, with or without its `%`, as the
+/// follow action's percentages read. Anything else stays in the field, outlined.
+fn chance(app: &mut App, track: TrackId, slot: usize, index: usize, text: &str) {
+    let key = field_key(track, slot, ClipField::HitChance { event: index });
+    let parsed = text.trim().trim_end_matches('%').trim().parse::<u8>();
+    let Some(chance) = parsed.ok().and_then(|percent| Chance::new(percent).ok()) else {
+        app.drafts
+            .errors
+            .insert(key, "Enter a whole percentage from 0 to 100".into());
+        return;
+    };
+    let Some(mut value) = event(app.project(), track, slot, index) else {
+        return;
+    };
+    value.chance = chance;
+    execute_inspector_edit(
+        app,
+        key,
         ProjectEdit::UpdateEvent {
             track,
             slot,

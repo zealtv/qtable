@@ -31,6 +31,7 @@ fn sixteenths(definitions: &mut Definitions, id: u64, route: Route, spread: bool
             definition: definition.into(),
             arguments: vec![],
             variables: Default::default(),
+            chance: Default::default(),
         });
     }
     let mut clip = Clip::new(ClipId(id), "hits", BeatTime(3840), LIVE_CLIP_PALETTE[0]).unwrap();

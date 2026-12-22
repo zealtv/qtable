@@ -452,9 +452,9 @@ fn deleting_a_group_with_a_mapped_track_then_undoing_brings_every_mapping_back()
 fn device_engine() -> Engine {
     let mut track = Track::new(TrackId(1), "T1", 2).with_probe();
     let mut definitions = Definitions::default();
-    let device = track.first_target_mut_or_insert(&mut definitions, || DeviceId(1));
-    let target = device.into_definition();
-    target.parameters.push(ParameterDef {
+    let device = track.first_surface_mut_or_insert(&mut definitions, || DeviceId(1));
+    let surface = device.into_definition();
+    surface.parameters.push(ParameterDef {
         key: EntryKey("p".into()),
         name: String::new(),
         path: OscAddress::Relative("/p".into()),

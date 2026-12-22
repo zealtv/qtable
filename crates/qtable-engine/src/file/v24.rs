@@ -227,7 +227,7 @@ struct Clip24 {
     #[serde(default)]
     lanes: Vec<Lane24>,
     #[serde(default)]
-    events: Vec<Event>,
+    events: Vec<super::v28::Event28>,
 }
 
 impl Clip24 {
@@ -248,7 +248,11 @@ impl Clip24 {
             active: true,
             follow_actions: self.follow_actions,
             lanes: self.lanes.into_iter().map(Lane24::upgrade).collect(),
-            events: self.events,
+            events: self
+                .events
+                .into_iter()
+                .map(super::v28::Event28::upgrade)
+                .collect(),
         }
     }
 }
@@ -287,12 +291,13 @@ impl MessageLane24 {
             key: self.key,
             // Read as literal text: format 24 holds no expression, so a brace in a version-24
             // path stays text, which validation refuses.
-            path: MessagePath::literal(self.path),
-            arguments: self
-                .arguments
-                .into_iter()
-                .map(MessageArgument::from)
-                .collect(),
+            block: MessageBlock::single(
+                MessagePath::literal(self.path),
+                self.arguments
+                    .into_iter()
+                    .map(MessageArgument::from)
+                    .collect(),
+            ),
         }
     }
 }
@@ -318,7 +323,7 @@ fn yes_by_default() -> bool {
 /// The device kinds format 24 holds.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 enum DeviceKind24 {
-    Target(TargetDevice),
+    Target(SurfaceDevice),
     Monitor(MonitorDevice),
     Particles(Box<ParticlesDevice>),
     #[cfg(feature = "test-kinds")]
@@ -335,7 +340,7 @@ impl Device24 {
             active: self.active,
             expanded: self.expanded,
             kind: match self.kind {
-                DeviceKind24::Target(target) => DeviceKind::Target(target),
+                DeviceKind24::Target(target) => DeviceKind::Surface(target),
                 DeviceKind24::Monitor(monitor) => DeviceKind::Monitor(monitor),
                 DeviceKind24::Particles(particles) => DeviceKind::Particles(particles),
                 #[cfg(feature = "test-kinds")]

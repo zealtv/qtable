@@ -621,7 +621,7 @@ fn a_new_set_of_values_leaves_the_last_address_unknown() {
     assert_eq!(send_to(&mut slot, ms(start, 40)), to("/c/gain", 0.5));
 }
 
-/// A real value seam for a slot under `/{box}/gain`: the planner's fixture set, whose Target
+/// A real value seam for a slot under `/{box}/gain`: the planner's fixture set, whose Surface
 /// (device 1 on track 1) gets the path `/{box}` and two variables, `box` (placed) and `row`
 /// (declared, not placed), both `0..3`, synced at `start`. Returns the project, the seam and the
 /// slot's variable path.
@@ -636,7 +636,7 @@ impl Seam {
         use crate::model::{DeviceId, Path, PathVariable, TrackId, VariableKey, VariableValues};
         let mut project = crate::scheduler::tests::project(0.0, false);
         let (instance, _) = project.tracks[0]
-            .first_target_mut_or_insert(&mut project.definitions, || DeviceId(1))
+            .first_surface_mut_or_insert(&mut project.definitions, || DeviceId(1))
             .into_split();
         instance.path = Path::checked_by_caller("/{box}".into());
         instance.variables = ["box", "row"]
@@ -663,7 +663,7 @@ impl Seam {
     fn hand_move(&mut self, name: &str, value: u32, at: Instant) {
         use crate::model::{DeviceId, FieldKey, FieldRef, PathValue, TrackId};
         let (instance, _) = self.project.tracks[0]
-            .first_target_mut_or_insert(&mut self.project.definitions, || DeviceId(1))
+            .first_surface_mut_or_insert(&mut self.project.definitions, || DeviceId(1))
             .into_split();
         let variable = instance
             .variables

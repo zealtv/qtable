@@ -1,7 +1,7 @@
 //! The event seam's send half: one answer to "what does this hit send" (`Track::hit_message`)
 //! serves the planner, the fire queue, prune and dispatch for every owner, a device's event or a
 //! clip's own message lane. The test-only Probe, with `ping` set, owns one fixed-message event,
-//! Ping (`/probe/ping 1`), and keeps no Target: these tests show it plays from a clip and fires
+//! Ping (`/probe/ping 1`), and keeps no Surface: these tests show it plays from a clip and fires
 //! by hand through the route's paths, track delay, output latency and Device On.
 use qtable_engine::clock::{InternalClock, TempoClock};
 use qtable_engine::edit::ProjectEdit;
@@ -32,6 +32,7 @@ fn ping_hit(position: u64) -> Event {
         definition: ping().into(),
         arguments: vec![],
         variables: Default::default(),
+        chance: Default::default(),
     }
 }
 
@@ -97,6 +98,7 @@ fn the_probe_answers_what_its_hit_sends_and_a_message_lane_answers_with_no_devic
             &ping().into(),
             &NO_PINS,
             Draw::default,
+            &no_references,
         )
         .unwrap();
     assert_eq!(*send.piece, OscAddress::Relative("/probe/ping".into()));
@@ -120,7 +122,8 @@ fn the_probe_answers_what_its_hit_sends_and_a_message_lane_answers_with_no_devic
                 clip,
                 &missing.into(),
                 &NO_PINS,
-                Draw::default
+                Draw::default,
+                &no_references
             )
             .is_none()
     );
@@ -141,6 +144,7 @@ fn the_probe_answers_what_its_hit_sends_and_a_message_lane_answers_with_no_devic
             &HitRef::Message(MessageKey("m1".into())),
             &NO_PINS,
             Draw::default,
+            &no_references,
         )
         .unwrap();
     assert_eq!(*send.piece, OscAddress::Relative("/cue".into()));
@@ -164,7 +168,8 @@ fn the_probe_answers_what_its_hit_sends_and_a_message_lane_answers_with_no_devic
                 clip,
                 &ping().into(),
                 &NO_PINS,
-                Draw::default
+                Draw::default,
+                &no_references
             )
             .is_none()
     );

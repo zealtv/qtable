@@ -72,7 +72,11 @@ fn random_timelines_agree_with_the_old_arithmetic() {
     let mut random = Random(0x0005_1434_2026);
     let project = crate::scheduler::tests::project(0.0, true);
     let mut clip = project.tracks[0].clip(0).unwrap().clone();
-    let order = crate::scheduler::rebase::event_order(&clip);
+    let order = crate::scheduler::rebase::event_order(
+        &crate::model::Project::default(),
+        crate::model::TrackId(1),
+        &clip,
+    );
     for case in 0..20_000 {
         let length = 1 + random.next() % 1_000_000;
         let origin = random.next() % 10_000_000;
@@ -333,7 +337,11 @@ fn marker_hit_cursors_and_catch_up_match_a_tick_by_tick_oracle() {
                 ..event.clone()
             })
             .collect();
-        let order = crate::scheduler::rebase::event_order(&clip);
+        let order = crate::scheduler::rebase::event_order(
+            &crate::model::Project::default(),
+            crate::model::TrackId(1),
+            &clip,
+        );
         let launch = BeatTime(random.next() % 100);
         let running = Timeline::new(launch, launch, 1, None, r);
         for off_at in [None, Some(40)] {

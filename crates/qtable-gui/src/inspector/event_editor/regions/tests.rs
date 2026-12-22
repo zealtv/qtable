@@ -858,7 +858,7 @@ fn message_hits_pasted_into_another_clip_bring_their_messages() {
         has_stop_button: true,
     });
     let (mut app, key) = setup_project(project);
-    // Copy the second bar: m2's hit at 2880 and the Target's stop at 3600.
+    // Copy the second bar: m2's hit at 2880 and the Surface's stop at 3600.
     range(&mut app, key, BeatTime(1920)..BeatTime(3840));
     shortcut(&mut app, Shortcut::Copy);
     let copied = app.clip_view.editor.clipboard.clone().unwrap();
@@ -922,6 +922,7 @@ fn paste_onto_colliding_keys(end_hit_on: &str) -> (App, ClipKey) {
         definition: HitRef::Message(MessageKey(k.into())),
         arguments: vec![],
         variables: Default::default(),
+        chance: Default::default(),
     };
     let mut project = mixed_project();
     project.scenes.push(Scene::new(SceneId(2), "Scene 2"));

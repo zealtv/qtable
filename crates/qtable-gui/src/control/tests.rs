@@ -197,7 +197,7 @@ fn fields_show_the_alert_border_over_the_edit_border() {
 }
 
 #[test]
-fn bang_reads_shared_foregrounds_and_stays_dim_on_an_inactive_target() {
+fn bang_reads_shared_foregrounds_and_stays_dim_on_an_inactive_surface() {
     let theme = Theme {
         control_foreground: Color::from_rgb(0.2, 0.3, 0.4),
         control_on_foreground: Color::from_rgb(0.6, 0.7, 0.8),
@@ -246,7 +246,7 @@ fn bang_reads_shared_foregrounds_and_stays_dim_on_an_inactive_target() {
             );
         }
     }
-    // Inactive Targets retain press-time commands; the engine gates their sends.
+    // Inactive Surfaces retain press-time commands; the engine gates their sends.
     assert!(press(
         &hosted(Bang::icon(false), Some(1), true),
         Point::new(15.0, 15.0)
@@ -501,13 +501,13 @@ fn compact_device_numbers_share_a_cell_and_short_choices_keep_their_text() {
     let id = crate::control_focus::ControlId::action(View::Track, "choice", ControlOwner::Song);
     for label in ["Number", "Slider", "Toggle", "String"] {
         let mut compact: iced::Element<'_, TestMessage> = controls.dropdown(
-            Control::new(id, TestHelp::TargetFieldControl, Dropdown).role(SizeRole::DeviceChoice),
+            Control::new(id, TestHelp::SurfaceFieldControl, Dropdown).role(SizeRole::DeviceChoice),
             vec![label],
             Some(label),
             |_| TestMessage::Focused(id),
         );
         let mut natural: iced::Element<'_, TestMessage> = controls.dropdown(
-            Control::new(id, TestHelp::TargetFieldControl, Dropdown).role(SizeRole::Content),
+            Control::new(id, TestHelp::SurfaceFieldControl, Dropdown).role(SizeRole::Content),
             vec![label],
             Some(label),
             |_| TestMessage::Focused(id),
@@ -533,7 +533,7 @@ fn a_fixed_role_sets_a_dropdowns_height_open_or_disabled() {
     let height = crate::style::detail::DEVICE_STRIP_CONTROL_HEIGHT;
     for enabled in [true, false] {
         let mut element: iced::Element<'_, TestMessage> = controls.dropdown(
-            Control::new(id, TestHelp::TargetFieldControl, Dropdown)
+            Control::new(id, TestHelp::SurfaceFieldControl, Dropdown)
                 .role(SizeRole::Fixed {
                     width: 64.0,
                     height,
@@ -579,7 +579,7 @@ fn text_button(role: SizeRole) -> iced::Element<'static, TestMessage> {
     controls.button(
         Control::new(
             id,
-            TestHelp::TargetFieldControl,
+            TestHelp::SurfaceFieldControl,
             Button {
                 face: Face::Text("+ Arg".into()),
                 latched: false,
@@ -826,7 +826,7 @@ fn number_and_text_take_an_input_id_override_else_the_one_their_control_id_names
     let id = ControlId::field(View::Track, key);
     let exact = iced::widget::Id::new("target-face-exact");
     let number = |input: Option<iced::widget::Id>| {
-        let control = Control::new(id, TestHelp::TargetNumber, Number::new("")).input_id(input);
+        let control = Control::new(id, TestHelp::SurfaceNumber, Number::new("")).input_id(input);
         controls.number(
             control,
             "1",
@@ -838,7 +838,7 @@ fn number_and_text_take_an_input_id_override_else_the_one_their_control_id_names
     let text = |input: Option<iced::widget::Id>| {
         let control = Control::new(
             id,
-            TestHelp::TargetText,
+            TestHelp::SurfaceText,
             Text {
                 placeholder: "".into(),
             },
@@ -888,7 +888,7 @@ fn number_presses(
         "number",
         ControlOwner::Track(qtable_engine::model::TrackId(1)),
     );
-    let control = Control::new(id, TestHelp::TargetNumber, Number::new("")).enabled(enabled);
+    let control = Control::new(id, TestHelp::SurfaceNumber, Number::new("")).enabled(enabled);
     let mut element = controls.number(
         control,
         "1",
@@ -988,19 +988,19 @@ fn toggle_enter_activates_only_a_selected_enabled_control_once_per_press() {
             let controls = Controls::new(LIVE_DARK, &focus);
             let mut widget = match kind {
                 "boxed" => controls.toggle(
-                    Control::new(id, TestHelp::TargetToggle, toggle()).enabled(enabled),
+                    Control::new(id, TestHelp::SurfaceToggle, toggle()).enabled(enabled),
                     TestMessage::Tick,
                 ),
                 "solo" => controls.canvas(
-                    Control::new(id, TestHelp::TargetToggle, Solo).enabled(enabled),
+                    Control::new(id, TestHelp::SurfaceToggle, Solo).enabled(enabled),
                     Some(TestMessage::Tick),
                 ),
                 "follow" => controls.canvas(
-                    Control::new(id, TestHelp::TargetToggle, FollowToggle).enabled(enabled),
+                    Control::new(id, TestHelp::SurfaceToggle, FollowToggle).enabled(enabled),
                     Some(TestMessage::Tick),
                 ),
                 _ => controls.canvas(
-                    Control::new(id, TestHelp::TargetToggle, StripIcon).enabled(enabled),
+                    Control::new(id, TestHelp::SurfaceToggle, StripIcon).enabled(enabled),
                     Some(TestMessage::Tick),
                 ),
             };

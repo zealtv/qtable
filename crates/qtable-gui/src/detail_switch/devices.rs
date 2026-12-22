@@ -4,7 +4,7 @@
 //! of that height keeps (so one device doesn't stretch across the well). A body lighter than the
 //! well sits under a still lighter title edge, which carries an orange dot while the device is on;
 //! the whole block fades when it is off, and the edge turns selection blue on a selected device.
-//! The body shows what the face is made of: columns for a Target, rows for a Monitor. An empty
+//! The body shows what the face is made of: columns for a Surface, rows for a Monitor. An empty
 //! chain is a dashed outline.
 //!
 //! The three tones follow the mockup of 2026-12-02 (well #2b2b2b, body #3e3e3e, title edge #6a6a6a)
@@ -47,7 +47,7 @@ const DASH: [f32; 2] = [3.0, 2.0];
 /// What a block's body shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Inside {
-    /// A Target: this many columns of cells.
+    /// A Surface: this many columns of cells.
     Columns(usize),
     /// A Monitor: rows of text.
     Rows,

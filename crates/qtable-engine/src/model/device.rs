@@ -30,6 +30,7 @@ mod stream;
 pub use stream::{StreamClass, StreamDecl, StreamOutput};
 
 mod triggers;
+pub(in crate::model) use triggers::has_fill_group;
 pub use triggers::{MAX_TRIGGER_ROWS, TriggerRow, TriggersDevice, fill_messages};
 
 /// The parameter key Device On answers under in the parameter seam: every device's first
@@ -41,7 +42,7 @@ pub const DEVICE_ON: &str = "device_on";
 /// names its own.
 pub const DEVICE_ON_FIELD: &str = "value";
 
-/// The parameter key a Target's path variables answer under in the parameter seam: one
+/// The parameter key a Surface's path variables answer under in the parameter seam: one
 /// address-less parameter whose arguments are the variables, keyed by each variable's key.
 /// Reserved, so no entry may take it (decided 2026-12-09, as `device_on` is).
 pub const TARGET_PATH: &str = "target_path";
@@ -73,9 +74,21 @@ fn is_true(value: &bool) -> bool {
     *value
 }
 
+/// What a new Control Surface is called, in the Browser and as its default name (decided
+/// 2026-12-21; "Surface" for short in running text).
+pub const SURFACE_NAME: &str = "Control Surface";
+
+/// What formats up to 28 named a new Control Surface, and its definition, when the device was
+/// called a Surface. Reading an older set renames a device or definition that still holds exactly
+/// this name; a name the user typed stays.
+pub const OLD_SURFACE_NAME: &str = "Target";
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum DeviceKind {
-    Target(TargetDevice),
+    /// A Control Surface: controls over a definition's events and parameters, pointed at its
+    /// Target Path. Stored as `Surface` from format 29 (renamed 2026-12-21); the frozen readers
+    /// read the `Target` that formats 24 to 28 wrote.
+    Surface(SurfaceDevice),
     /// Shows the OSC its track sends; a Processor with no parameters (`model/device/monitor.rs`).
     Monitor(MonitorDevice),
     /// A Generator that moves points and sends a stream of its own (`model/device/particles.rs`).
@@ -91,32 +104,58 @@ pub enum DeviceKind {
     Pulse(PulseDevice),
 }
 
-/// Left-to-right value-flow order of a track's chain.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum DeviceCategory {
-    Control,
-    Generator,
-    Modulator,
-    Target,
+/// What a device does to its track's stream, read left to right: a source adds messages of its
+/// own, a processor looks at (and later changes) what reaches it. A role only describes: it gives
+/// the Browser its headings and an unplaced add its landing place (`Track::default_index`), and
+/// sets no order, since any device may sit in any gap (decided 2026-12-21). A third role arrives
+/// with the first device that drives parameters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceRole {
+    Source,
     Processor,
 }
 
-impl DeviceCategory {
-    /// The heading a list of devices shows over this category's members.
+impl DeviceRole {
+    /// Every role, in the order a list of devices shows their headings.
+    pub const ALL: &'static [DeviceRole] = &[Self::Source, Self::Processor];
+
+    /// The heading a list of devices shows over this role's members.
     pub fn name(self) -> &'static str {
         match self {
-            Self::Control => "Controls",
-            Self::Generator => "Generators",
-            Self::Modulator => "Modulators",
-            Self::Target => "Targets",
+            Self::Source => "Sources",
             Self::Processor => "Processors",
+        }
+    }
+}
+
+/// A gap in a track's chain that a drop or a move names: before a device, or at the right end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChainGap {
+    Before(DeviceId),
+    End,
+}
+
+impl ChainGap {
+    /// The gap before `before`, or the end when None.
+    pub fn before(before: Option<DeviceId>) -> Self {
+        before.map_or(Self::End, Self::Before)
+    }
+
+    /// The device this gap sits before; None at the end.
+    pub fn device(self) -> Option<DeviceId> {
+        match self {
+            Self::Before(id) => Some(id),
+            Self::End => None,
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeviceCapabilities {
-    pub category: DeviceCategory,
+    pub role: DeviceRole,
+    /// Its messages come from clips, so it sits only on a track that holds them: Groups,
+    /// Outputs and Main refuse it.
+    pub needs_clips: bool,
     pub has_events: bool,
     pub has_parameters: bool,
     pub user_defined: bool,
@@ -179,11 +218,11 @@ impl DeviceKind {
     /// The one match a new kind must answer for its parameters ("which parameters do you have,
     /// and where do their values live?"). Everything that lists, resolves, sets or addresses a
     /// parameter reaches a kind through here, so a kind fails to compile until it answers. A
-    /// Target's parameters come from its definition in the project's registry, so it answers
+    /// Surface's parameters come from its definition in the project's registry, so it answers
     /// with its instance and `DeviceHost` resolves it.
     pub fn parameters(&self) -> KindParameters<'_> {
         match self {
-            Self::Target(target) => KindParameters::Target(target),
+            Self::Surface(surface) => KindParameters::Surface(surface),
             Self::Monitor(monitor) => KindParameters::Own(monitor),
             Self::Particles(particles) => KindParameters::Own(particles.as_ref()),
             Self::Triggers(triggers) => KindParameters::Own(triggers),
@@ -196,7 +235,7 @@ impl DeviceKind {
 
     pub fn parameters_mut(&mut self) -> KindParametersMut<'_> {
         match self {
-            Self::Target(target) => KindParametersMut::Target(target),
+            Self::Surface(surface) => KindParametersMut::Surface(surface),
             Self::Monitor(monitor) => KindParametersMut::Own(monitor),
             Self::Particles(particles) => KindParametersMut::Own(particles.as_mut()),
             Self::Triggers(triggers) => KindParametersMut::Own(triggers),
@@ -225,7 +264,7 @@ impl DeviceKind {
     /// alone, so routes, faces and lanes never wait on a generator having run.
     pub fn stream(&self) -> Option<StreamDecl> {
         match self {
-            Self::Target(_) | Self::Monitor(_) | Self::Triggers(_) => None,
+            Self::Surface(_) | Self::Monitor(_) | Self::Triggers(_) => None,
             Self::Particles(particles) => Some(particles.stream()),
             #[cfg(feature = "test-kinds")]
             Self::Probe(_) => None,
@@ -237,19 +276,20 @@ impl DeviceKind {
     /// What the kind is and answers for. `has_events` is derived from the kind's answer to
     /// `event_host`, so the two can't disagree.
     pub fn capabilities(&self) -> DeviceCapabilities {
-        let (category, has_parameters, user_defined) = match self {
-            Self::Target(_) => (DeviceCategory::Target, true, true),
-            Self::Monitor(_) => (DeviceCategory::Processor, false, false),
-            Self::Particles(_) => (DeviceCategory::Generator, true, false),
-            // Sends OSC that clips play, as a Target does; Device On is its one parameter.
-            Self::Triggers(_) => (DeviceCategory::Target, false, true),
+        let (role, needs_clips, has_parameters, user_defined) = match self {
+            Self::Surface(_) => (DeviceRole::Source, true, true, true),
+            Self::Monitor(_) => (DeviceRole::Processor, false, false, false),
+            Self::Particles(_) => (DeviceRole::Source, true, true, false),
+            // Sends OSC that clips play, as a Surface does; Device On is its one parameter.
+            Self::Triggers(_) => (DeviceRole::Source, true, false, true),
             #[cfg(feature = "test-kinds")]
-            Self::Probe(_) => (DeviceCategory::Processor, true, false),
+            Self::Probe(_) => (DeviceRole::Processor, false, true, false),
             #[cfg(feature = "test-kinds")]
-            Self::Pulse(_) => (DeviceCategory::Generator, true, false),
+            Self::Pulse(_) => (DeviceRole::Source, true, true, false),
         };
         DeviceCapabilities {
-            category,
+            role,
+            needs_clips,
             has_events: self.has_events(),
             has_parameters,
             user_defined,
@@ -258,7 +298,7 @@ impl DeviceKind {
 
     pub fn default_name(&self) -> &'static str {
         match self {
-            Self::Target(_) => "Target",
+            Self::Surface(_) => SURFACE_NAME,
             Self::Monitor(_) => "Monitor",
             Self::Particles(_) => "Particles",
             Self::Triggers(_) => "Triggers",
@@ -270,15 +310,15 @@ impl DeviceKind {
     }
 }
 
-/// How a kind answers for its parameters: a Target through its definition, any other kind
+/// How a kind answers for its parameters: a Surface through its definition, any other kind
 /// from what it stores itself.
 pub enum KindParameters<'a> {
-    Target(&'a TargetDevice),
+    Surface(&'a SurfaceDevice),
     Own(&'a dyn ParameterHost),
 }
 
 pub enum KindParametersMut<'a> {
-    Target(&'a mut TargetDevice),
+    Surface(&'a mut SurfaceDevice),
     Own(&'a mut dyn ParameterHost),
 }
 
@@ -292,7 +332,7 @@ impl Device {
             return;
         }
         match self.kind.parameters_mut() {
-            KindParametersMut::Target(target) => target.set_values(key, checked),
+            KindParametersMut::Surface(surface) => surface.set_values(key, checked),
             KindParametersMut::Own(host) => host.set_values(key, checked),
         }
     }
@@ -300,7 +340,7 @@ impl Device {
     #[cfg(feature = "test-kinds")]
     pub(crate) fn output_mut(&mut self, key: &ParameterKey) -> Option<&mut ParameterOutput> {
         match self.kind.parameters_mut() {
-            KindParametersMut::Target(_) => None,
+            KindParametersMut::Surface(_) => None,
             KindParametersMut::Own(host) => host.output_mut(key),
         }
     }
@@ -312,42 +352,46 @@ impl Device {
 /// that turns a key into a kind, and `Device::new` the one that builds the device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NewDevice {
-    Target,
+    Surface,
     Triggers,
     Monitor,
     Particles,
 }
 impl NewDevice {
-    /// Every kind a Browser can add, in the order the Browser lists them within a category. A
-    /// new kind adds one line here; its category and name come from the kind itself, so the
-    /// Browser's divider for a new category appears with no other change.
-    pub const ALL: &'static [NewDevice] =
-        &[Self::Target, Self::Triggers, Self::Particles, Self::Monitor];
+    /// Every kind a Browser can add, in the order the Browser lists them within a role. A new
+    /// kind adds one line here; its role and name come from the kind itself, so the Browser's
+    /// divider for a new role appears with no other change.
+    pub const ALL: &'static [NewDevice] = &[
+        Self::Surface,
+        Self::Triggers,
+        Self::Particles,
+        Self::Monitor,
+    ];
 
-    pub fn category(self) -> DeviceCategory {
-        self.kind().capabilities().category
+    pub fn role(self) -> DeviceRole {
+        self.kind().capabilities().role
     }
 
     pub fn name(self) -> &'static str {
         self.kind().default_name()
     }
 
-    /// The kind's shape, for its category and name. A Target's names no definition yet:
+    /// The kind's shape, for its role, placement and name. A Surface's names no definition yet:
     /// `build` gives it one.
     pub fn kind(self) -> DeviceKind {
         match self {
-            Self::Target => DeviceKind::Target(TargetDevice::new(DefinitionId(0))),
+            Self::Surface => DeviceKind::Surface(SurfaceDevice::new(DefinitionId(0))),
             Self::Triggers => DeviceKind::Triggers(TriggersDevice::default()),
             Self::Monitor => DeviceKind::Monitor(MonitorDevice::default()),
             Self::Particles => DeviceKind::Particles(Box::default()),
         }
     }
 
-    /// A new device of this kind. A Target gets a fresh, empty definition of its own in
-    /// `definitions`, named after the device, as a hand-typed Target has always been its own.
+    /// A new device of this kind. A Surface gets a fresh, empty definition of its own in
+    /// `definitions`, named after the device, as a hand-typed Surface has always been its own.
     pub fn build(self, id: DeviceId, definitions: &mut Definitions) -> Device {
         let mut device = Device::new(id, self.kind());
-        if let Some(instance) = device.kind.target_mut() {
+        if let Some(instance) = device.kind.surface_mut() {
             instance.definition =
                 definitions.add(DefinitionData::new(DefinitionId(0), &device.name));
         }
@@ -378,7 +422,7 @@ impl Project {
             .find_map(|track| track.device(id).map(|device| (track, device)))
     }
 
-    /// The track that holds a device, for writing, beside the registry: a Target edit needs
+    /// The track that holds a device, for writing, beside the registry: a Surface edit needs
     /// both. Takes mutable access to that one track only.
     pub fn device_owner_mut(&mut self, id: DeviceId) -> Option<(&mut Track, &mut Definitions)> {
         let Project {
@@ -417,7 +461,7 @@ impl Track {
         self.devices.iter_mut().find(|device| device.id == id)
     }
 
-    /// The Target *definition* of an argument: the device, parameter and field a definition edit
+    /// The Surface *definition* of an argument: the device, parameter and field a definition edit
     /// (conforming envelopes, rehoming lanes) rewrites. None for anything that doesn't
     /// resolve on this track. Whether an argument exists, and its spec, axis and value, are
     /// asked through `Track::host`, whatever the device kind.
@@ -430,7 +474,7 @@ impl Track {
         Some((device, parameter, parameter.field(&reference.field)?))
     }
 
-    /// `argument` without the field: the Target definition of the parameter the reference names,
+    /// `argument` without the field: the Surface definition of the parameter the reference names,
     /// for callers that carry a parameter whose field may be gone.
     pub fn argument_parameter<'a>(
         &'a self,
@@ -442,7 +486,7 @@ impl Track {
         Some((
             device,
             device
-                .target_view(definitions)?
+                .surface_view(definitions)?
                 .parameter(&reference.parameter)?,
         ))
     }
@@ -451,21 +495,41 @@ impl Track {
         self.devices.iter().position(|device| device.id == id)
     }
 
-    /// Clamp a requested position into the category's run. None appends to the run.
-    pub fn insert_index(&self, category: DeviceCategory, before: Option<DeviceId>) -> usize {
-        let start = self
-            .devices
-            .partition_point(|d| d.kind.capabilities().category < category);
-        let end = self
-            .devices
-            .partition_point(|d| d.kind.capabilities().category <= category);
-        before
-            .and_then(|id| self.device_index(id))
-            .unwrap_or(end)
-            .clamp(start, end)
+    /// Where a device of `role` goes: in the gap `at` names, taken as given, or with no gap
+    /// chosen where `default_index` places it. A gap before a device not on this chain is the
+    /// end; edits refuse one first.
+    pub fn insert_index(&self, role: DeviceRole, at: Option<ChainGap>) -> usize {
+        match at {
+            Some(gap) => self.gap_index(gap),
+            None => self.default_index(role),
+        }
     }
 
-    /// The chain's order and placement, and each device's own settings. A Target's instance is
+    /// The index a device dropped in `gap` takes.
+    pub fn gap_index(&self, gap: ChainGap) -> usize {
+        gap.device()
+            .and_then(|id| self.device_index(id))
+            .unwrap_or(self.devices.len())
+    }
+
+    /// Where a device added with no gap chosen lands (a double-click in the Browser, a drop on a
+    /// header, a path typed in a clip, an import): a source after the last source, anything else
+    /// at the end (decided 2026-12-21). So a Monitor at the end keeps every source in its sight,
+    /// and a chain built only by such adds keeps the order it had before free order. A default,
+    /// not a rule: every other gap stays open to a drop.
+    pub fn default_index(&self, role: DeviceRole) -> usize {
+        match role {
+            DeviceRole::Source => self
+                .devices
+                .iter()
+                .rposition(|d| d.kind.capabilities().role == DeviceRole::Source)
+                .map_or(0, |last| last + 1),
+            DeviceRole::Processor => self.devices.len(),
+        }
+    }
+
+    /// The chain's placement, and each device's own settings. Any order is valid (decided
+    /// 2026-12-21). A Surface's instance is
     /// checked against its definition here (Target Path, values); the definition itself once,
     /// with the registry.
     pub(super) fn validate_devices_with(
@@ -473,21 +537,13 @@ impl Track {
         definitions: &Definitions,
         address: fn(&str) -> ModelResult,
     ) -> ModelResult {
-        require(
-            self.devices.windows(2).all(|pair| {
-                pair[0].kind.capabilities().category <= pair[1].kind.capabilities().category
-            }),
-            "device chain must be in category order",
-        )?;
         for device in &self.devices {
-            require(
-                self.capabilities()
-                    .accepts_device(device.kind.capabilities().category),
-                device_refusal(device.kind.capabilities().category),
-            )?;
-            if let Some(instance) = device.kind.target() {
+            if !self.capabilities().accepts_device(&device.kind) {
+                return Err(ModelError(device_refusal(&device.kind)));
+            }
+            if let Some(instance) = device.kind.surface() {
                 let definition = definitions.get(instance.definition).ok_or_else(|| {
-                    ModelError("a Target uses a definition the set doesn't have".into())
+                    ModelError("a Surface uses a definition the set doesn't have".into())
                 })?;
                 instance.validate_path(address)?;
                 instance.values.validate(definition)?;

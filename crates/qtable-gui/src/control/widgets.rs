@@ -5,7 +5,7 @@ use super::canvas::Hosted;
 use super::help::{self, HelpId, Hover, Identity};
 use super::path_field::{CURSOR_FLOOR, PathFrame, PrefixText, measure};
 use super::path_readout::{PathReadout, SpanLine};
-use super::text_field::TextField;
+use super::text_field::{LineKeys, TextField};
 use super::{
     Activator, Button, Control, ControlKind, Dropdown, Face, Glyph, Interaction, LIVE_DARK, Look,
     MultiFace, NAME_MAX_WIDTH, Number, PathField, Readout, State, Text, Theme, Toggle, Unit,
@@ -13,7 +13,9 @@ use super::{
 };
 use crate::control_focus::{ControlFocus, ControlId, ControlKey};
 use crate::style::VALUE_FONT;
-use crate::style::detail::{COMPACT_TEXT_SIZE, CONTROL_HEIGHT, INLINE_ROW_HEIGHT, TEXT_SIZE};
+use crate::style::detail::{
+    BLOCK_LINE_GAP, COMPACT_TEXT_SIZE, CONTROL_HEIGHT, INLINE_ROW_HEIGHT, TEXT_SIZE,
+};
 use iced::widget::Canvas;
 use iced::widget::canvas::{Frame, Geometry, Program};
 use iced::widget::tooltip::{Position, Tooltip};
@@ -433,7 +435,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
             .width(Length::Fill)
     }
 
-    /// A clipped label of `label_width` at the left of one 22 px row, as the Target editor has.
+    /// A clipped label of `label_width` at the left of one 22 px row, as the Surface editor has.
     pub(crate) fn inline<'e, M: 'e>(
         &self,
         label: impl text::IntoFragment<'e>,
@@ -460,6 +462,15 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         element: impl Into<Element<'e, M>>,
     ) -> Element<'e, M> {
         let element = self.help(element, control.identity.clone());
+        self.finish_focus(control, element)
+    }
+
+    /// `finish` for an element that already carries its help.
+    fn finish_focus<'e, K, M: ControlMessage<Key> + 'e>(
+        &self,
+        control: &Control<K, Key>,
+        element: impl Into<Element<'e, M>>,
+    ) -> Element<'e, M> {
         self.focus.wrap(
             control.id,
             control.state.enabled,
@@ -846,6 +857,33 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         on_input: impl Fn(String) -> M + 'e,
         on_submit: M,
     ) -> Element<'e, M> {
+        let (face, control) = self.text_face(control, value, on_input, on_submit, None);
+        self.finish_focus(&control, face)
+    }
+
+    /// One line of a stack of text fields (`stack`): a text field without its own focus
+    /// outline, answering `keys` while it holds the keyboard.
+    pub(crate) fn text_line<'e, M: ControlMessage<Key> + 'e>(
+        &self,
+        control: Control<Text, Key>,
+        value: &str,
+        on_input: impl Fn(String) -> M + 'e,
+        on_submit: M,
+        keys: LineKeys<M>,
+    ) -> Element<'e, M> {
+        self.text_face(control, value, on_input, on_submit, Some(keys))
+            .0
+    }
+
+    /// A text field with its help, before the focus outline: the face and the control back.
+    fn text_face<'e, M: ControlMessage<Key> + 'e>(
+        &self,
+        control: Control<Text, Key>,
+        value: &str,
+        on_input: impl Fn(String) -> M + 'e,
+        on_submit: M,
+        keys: Option<LineKeys<M>>,
+    ) -> (Element<'e, M>, Control<Text, Key>) {
         let looks = Looks::of(&control.kind, &self.theme, control.state);
         let mut widget = field(looks, &control.kind.placeholder, value)
             .width(control.role.width())
@@ -859,6 +897,9 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
                 .on_input(on_input)
                 .on_submit(on_submit)
                 .on_enter(M::field_entered());
+            if let Some(keys) = keys {
+                widget = widget.lines(keys);
+            }
         }
         if let Some(id) = control
             .input_id
@@ -867,11 +908,12 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         {
             widget = widget.id(id);
         }
-        if control.role == super::SizeRole::Name {
-            let bounded = container(widget).max_width(NAME_MAX_WIDTH);
-            return self.finish(&control, bounded);
-        }
-        self.finish(&control, widget)
+        let face: Element<'e, M> = if control.role == super::SizeRole::Name {
+            container(widget).max_width(NAME_MAX_WIDTH).into()
+        } else {
+            widget.into()
+        };
+        (self.help(face, control.identity.clone()), control)
     }
 
     /// A path field: the dim inherited prefix, the editable piece, "+N" for further
@@ -890,6 +932,70 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         on_submit: M,
         on_focus: M,
         on_absolute: Option<M>,
+    ) -> Element<'e, M> {
+        let (id, enabled, invalid) = (control.id, control.state.enabled, control.state.invalid);
+        let element = self.path_face(
+            control,
+            value,
+            on_input,
+            (on_submit, on_focus),
+            on_absolute,
+            None,
+        );
+        self.focus.wrap(id, enabled, invalid, element, M::focused)
+    }
+
+    /// One line of a stack of path fields (`stack`): a path field without its own focus
+    /// outline, answering `keys` while it holds the keyboard.
+    pub(crate) fn path_line<
+        'e,
+        M: ControlMessage<Key> + 'e,
+        S: Clone + Into<Option<<Key::Help as HelpId>::Subject>>,
+    >(
+        &self,
+        control: Control<PathField<S>, Key>,
+        value: &str,
+        on_input: impl Fn(String) -> M + 'e,
+        (on_submit, on_focus): (M, M),
+        keys: LineKeys<M>,
+    ) -> Element<'e, M> {
+        self.path_face(
+            control,
+            value,
+            on_input,
+            (on_submit, on_focus),
+            None,
+            Some(keys),
+        )
+    }
+
+    /// A stack of line fields (`path_line`, `text_line`), one under another, as one control:
+    /// one focus outline round them all, under `id`.
+    pub(crate) fn stack<'e, M: ControlMessage<Key> + 'e>(
+        &self,
+        id: ControlId<Key>,
+        enabled: bool,
+        invalid: bool,
+        lines: Vec<Element<'e, M>>,
+    ) -> Element<'e, M> {
+        let column = iced::widget::Column::with_children(lines)
+            .spacing(BLOCK_LINE_GAP)
+            .width(Length::Fill);
+        self.focus.wrap(id, enabled, invalid, column, M::focused)
+    }
+
+    fn path_face<
+        'e,
+        M: ControlMessage<Key> + 'e,
+        S: Clone + Into<Option<<Key::Help as HelpId>::Subject>>,
+    >(
+        &self,
+        control: Control<PathField<S>, Key>,
+        value: &str,
+        on_input: impl Fn(String) -> M + 'e,
+        (on_submit, on_focus): (M, M),
+        on_absolute: Option<M>,
+        keys: Option<LineKeys<M>>,
     ) -> Element<'e, M> {
         let height = control.role.height().unwrap_or(CONTROL_HEIGHT);
         let compact = control.role.is_compact();
@@ -922,6 +1028,9 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
                 .on_input(on_input)
                 .on_submit(on_submit)
                 .on_enter(M::field_entered());
+            if let Some(keys) = keys {
+                input = input.lines(keys);
+            }
         }
         if let Some(id) = control
             .input_id
@@ -994,18 +1103,11 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
             control.state.enabled.then_some(on_focus),
             control.kind.absolute.is_some(),
         );
-        let element = help::widget_with(
+        help::widget_with(
             Element::from(frame),
             control.identity.clone(),
             control.kind.subject.clone().into(),
             M::info,
-        );
-        self.focus.wrap(
-            control.id,
-            control.state.enabled,
-            control.state.invalid,
-            element,
-            M::focused,
         )
     }
 

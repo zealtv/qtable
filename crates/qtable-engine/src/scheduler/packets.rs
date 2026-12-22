@@ -2,10 +2,118 @@
 //! the track is sending (`model::mixer`).
 use super::references::{self, Refers};
 use super::*;
-use crate::model::{HitRef, HitValues, SendAt};
+use crate::model::{Clip, ClipTime, Draw, Event, HitMessage, ReadReference, SendAt, SendTime};
 use crate::sender::hit_packet;
+use std::cell::Cell;
+
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread worked out what a hit draws from.
+    pub(super) static DRAWS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// A hit as a voice plays it: which of its clip's hits, and the beat this pass of it falls on.
+pub(super) struct PlannedHit<'a> {
+    pub voice: &'a Voice,
+    pub clip: &'a Clip,
+    pub timeline: Timeline,
+    /// Its place in the clip's `events`.
+    pub index: usize,
+    pub beat: BeatTime,
+}
+
+impl<'a> PlannedHit<'a> {
+    pub fn event(&self) -> &'a Event {
+        &self.clip.events[self.index]
+    }
+}
+
+/// A line's planned message and what it reads, or an empty message where the line is skipped,
+/// which keeps its place in the block.
+type PlannedLine = (OscPacket, Option<Refers>);
+
+/// What a hit's lines plan, `first` apart from the `rest`: most hits send one message, and those
+/// go without a list.
+fn planned_lines(
+    first: Option<PlannedLine>,
+    rest: Vec<PlannedLine>,
+) -> (Option<OscPacket>, Option<Refers>) {
+    let Some(first) = first else {
+        return (None, None);
+    };
+    if rest.is_empty() {
+        let (packet, refers) = first;
+        let dangles = matches!(refers, Some(Refers::Dangling(_)));
+        return ((!dangles).then_some(packet), refers);
+    }
+    let (content, reads): (Vec<_>, Vec<_>) = std::iter::once(first).chain(rest).unzip();
+    (
+        Some(OscPacket::Bundle(rosc::OscBundle {
+            timetag: (0, 1).into(),
+            content,
+        })),
+        Some(Refers::Block(reads.into())),
+    )
+}
 
 impl Planner {
+    /// The hit a planned send was made from.
+    pub(super) fn planned_hit(&self, event: &DueEvent) -> Option<PlannedHit<'_>> {
+        let voice = self.voices.iter().find(|v| v.id == event.voice)?;
+        let clip = self.project.track(voice.track)?.clip(voice.slot)?;
+        let timeline = voice.timeline(clip);
+        let (index, beat) = timeline.event_at(clip, &voice.order, event.cursor)?;
+        Some(PlannedHit {
+            voice,
+            clip,
+            timeline,
+            index,
+            beat,
+        })
+    }
+
+    /// What `hit`'s expressions, and its chance, draw from: where its send falls. It holds no
+    /// output, so every output gets the same values. A lane or Triggers row that shuffles or
+    /// steps also counts its own hits before this beat, from the timeline, so a rebuilt look-ahead
+    /// counts the same; the voice gathered its hits at launch (`rebase::lane_orders`). The time
+    /// reads come from where the hit sits: its beat, its place in the clip's loop, the clip's time
+    /// since the launch, and the clock's tempo at the beat, a scene's change still to come
+    /// included. A tempo changed by hand plans the hit again.
+    pub(super) fn draw_of(&self, hit: &PlannedHit, clock: &impl TempoClock) -> Draw {
+        #[cfg(test)]
+        DRAWS.set(DRAWS.get() + 1);
+        let PlannedHit {
+            voice,
+            clip,
+            timeline,
+            index,
+            beat,
+        } = *hit;
+        let event = hit.event();
+        let lane_before = voice
+            .lane_order(&event.definition)
+            .map_or(0, |hits| timeline.dispatched_events(clip, hits, beat));
+        SendAt {
+            seed: self.project.random_seed,
+            session: self.session,
+            voice: voice.id,
+            beat,
+            hit: index,
+            by_position: &voice.order,
+            lane_before,
+            time: SendTime::at(
+                beat,
+                clock.tempo_at(beat).bpm(),
+                Some(ClipTime::at(
+                    Region::of(clip),
+                    event.position,
+                    timeline.elapsed(beat),
+                )),
+            ),
+        }
+        .draw_for(clip, &event.definition)
+    }
+
     pub(super) fn next_packet(&self, voice: &Voice, clock: &impl TempoClock) -> Option<DueEvent> {
         let track = self.project.track(voice.track)?;
         if !self.project.track_sends(track.id) {
@@ -61,68 +169,112 @@ impl Planner {
                     .event_at(clip, &voice.order, cursor)
                     .expect("selected event");
                 let event = &clip.events[index];
-                // The hit's owner gives the piece (a Target: its Path, its variables at the
-                // values the hit pins or the Target's, + entry path; a message lane: its path)
+                // The hit's owner gives the piece (a Surface: its Path, its variables at the
+                // values the hit pins or the Surface's, + entry path; a message lane: its path)
                 // and the arguments; the route adds the rest. A hit that takes a variable from
-                // its Target is resolved again when it is sent, and a device's hit asks its
+                // its Surface is resolved again when it is sent, and a device's hit asks its
                 // Device On then. A message lane belongs to no device, so it needs neither.
-                // A lane's expressions draw from where this send falls, worked out only
-                // when the message holds one; the key holds no output, so every output gets
-                // the same values. A lane or Triggers row that shuffles or steps also counts its
-                // own hits before this beat, from the timeline, so a rebuilt look-ahead counts the
-                // same; the voice gathered its hits at launch (`rebase::lane_orders`).
-                let draw = || {
-                    let lane_before = voice
-                        .lane_order(&event.definition)
-                        .map_or(0, |hits| timeline.dispatched_events(clip, hits, beat));
-                    SendAt {
-                        seed: self.project.random_seed,
-                        session: self.session,
-                        voice: voice.id,
-                        beat,
-                        hit: index,
-                        by_position: &voice.order,
-                        lane_before,
-                    }
-                    .draw_for(clip, &event.definition)
+                // What a lane's expressions draw from is worked out at the first that asks, and
+                // once for the whole hit: a hit with no expression and no chance works out none.
+                let hit = PlannedHit {
+                    voice,
+                    clip,
+                    timeline,
+                    index,
+                    beat,
                 };
-                // A lane's references read the values the Target stores; playback reads them
+                let drawn = Cell::new(None);
+                let draw = || {
+                    drawn.get().unwrap_or_else(|| {
+                        let draw = self.draw_of(&hit, clock);
+                        drawn.set(Some(draw));
+                        draw
+                    })
+                };
+                // A lane's references read the values the Surface stores; playback reads them
                 // again at the hit's own beat.
                 let read =
                     |reference: &_| track.reference_value(&self.project.definitions, reference);
-                let (packet, follows, switch, refers) = match track.hit_message(
-                    &self.project.definitions,
-                    clip,
-                    &event.definition,
-                    &event.variables,
-                    draw,
-                ) {
-                    Some(message) => {
-                        // A lane that reads Target values notes what to read again when sent.
-                        let refers = match (&event.definition, message.values) {
-                            (HitRef::Message(lane), HitValues::OnLane(arguments)) => {
-                                references::refers(&self.project, track, clip, lane, arguments)
-                            }
-                            _ => None,
-                        };
-                        let packet = match &refers {
-                            Some(Refers::Dangling(_)) => None,
-                            _ => self
-                                .project
-                                .resolve_event_address(track.id, output.id, &message.piece)
-                                .and_then(|address| {
-                                    hit_packet(&message, &event.arguments, &address, draw, &read)
-                                }),
-                        };
-                        (
-                            packet,
-                            message.follows,
-                            message.switch.map(|device| (track.id, device)),
-                            refers,
-                        )
-                    }
-                    None => (None, None, None, None),
+                // One that is a whole argument and selects nothing yet holds its place in the
+                // packet: what it reads at the beat decides.
+                let placed = |reference: &_| {
+                    read(reference).map(|mut read| {
+                        read.value
+                            .get_or_insert(crate::model::OscArgument::Float(0.0));
+                        read
+                    })
                 };
+                // A hit its chance passes over this time is consumed on time and does nothing:
+                // none of its lines sends, no Device On is asked, nothing is read again at
+                // dispatch. The draw is pure, so a rebuilt look-ahead and every output skip the
+                // same hits.
+                let fires =
+                    event.chance.is_always() || draw().fires(event.chance, &event.definition);
+                let (mut follows, mut switch) = (None, None);
+                let (mut first, mut rest) = (None, Vec::new());
+                // Each line of the hit: its message and what it reads.
+                let mut plan_line = |line: usize, mut message: HitMessage| {
+                    follows = message.follows.take();
+                    switch = message.switch.map(|device| (track.id, device));
+                    let Some(address) =
+                        self.project
+                            .resolve_event_address(track.id, output.id, &message.piece)
+                    else {
+                        return;
+                    };
+                    let owner = (clip, &event.definition);
+                    let place = (line, message.piece.text());
+                    // A lane's message and a Triggers row's both read the Surface values on this
+                    // track, at the hit's beat.
+                    let mut refers = message.line.and_then(|held| {
+                        references::refers(&self.project, track, owner, place, held, draw)
+                    });
+                    let mut packet = None;
+                    if !matches!(refers, Some(Refers::Dangling(_))) {
+                        let no_value = Cell::new(None);
+                        // A line worked out at its beat may have no value now and one then.
+                        let worked = matches!(refers, Some(Refers::Worked(_)));
+                        let read: ReadReference = if worked { &read } else { &placed };
+                        packet =
+                            hit_packet(&message, &event.arguments, &address, draw, read, &no_value);
+                        // An expression with no value reports as a dangling reference does.
+                        if let Some(expression) = no_value.get().filter(|_| !worked) {
+                            refers = Some(references::no_value(track, owner, place, expression));
+                        }
+                    }
+                    let packet = match (packet, &refers) {
+                        (Some(packet), _) => packet,
+                        // A skipped line keeps its place, and its report, until dispatch, and so
+                        // does one that has no value yet.
+                        (None, Some(Refers::Dangling(_) | Refers::Worked(_))) => {
+                            OscPacket::Message(rosc::OscMessage {
+                                addr: address,
+                                args: Vec::new(),
+                            })
+                        }
+                        (None, _) => return,
+                    };
+                    if first.is_none() {
+                        first = Some((packet, refers));
+                    } else {
+                        rest.push((packet, refers));
+                    }
+                };
+                if fires {
+                    track.each_hit_message(
+                        &self.project.definitions,
+                        clip,
+                        &event.definition,
+                        &event.variables,
+                        draw,
+                        &read,
+                        &mut plan_line,
+                    );
+                }
+                let (packet, refers) = planned_lines(first, rest);
+                let rehearsed = voice.runs.early
+                    && (follows.is_some() || refers.as_ref().is_some_and(Refers::reads))
+                    && self.project.send_delay_ms(track.id, output.id) < 0.0;
                 DueEvent {
                     at,
                     voice: voice.id,
@@ -133,6 +285,7 @@ impl Planner {
                         follows,
                         switch,
                         refers,
+                        rehearsed,
                     },
                 }
             });

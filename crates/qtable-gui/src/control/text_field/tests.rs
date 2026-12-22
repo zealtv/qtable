@@ -33,10 +33,21 @@ struct Outcome {
 /// Clicks the field to focus it, then sends `events` one at a time, counting the messages
 /// each publishes on top of the click's. `is_edit` picks the field's own edit message.
 fn press_in<M: Clone>(
+    element: iced::Element<'_, M>,
+    is_edit: impl Fn(&M) -> bool,
+    modifiers: Modifiers,
+    events: &[Event],
+) -> Vec<Outcome> {
+    press_with(element, is_edit, modifiers, events, true)
+}
+
+/// `press_in`, with the click that focuses the field only when `focus` is true.
+fn press_with<M: Clone>(
     mut element: iced::Element<'_, M>,
     is_edit: impl Fn(&M) -> bool,
     modifiers: Modifiers,
     events: &[Event],
+    focus: bool,
 ) -> Vec<Outcome> {
     let renderer = crate::grid::test_renderer();
     let mut tree = Tree::new(&element);
@@ -65,10 +76,12 @@ fn press_in<M: Clone>(
         drop(shell);
         (messages, captured)
     };
-    send(
-        &mut tree,
-        &Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
-    );
+    if focus {
+        send(
+            &mut tree,
+            &Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+        );
+    }
     // iced's text_input learns the modifiers from their own event.
     send(
         &mut tree,
@@ -225,7 +238,7 @@ fn the_number_and_text_fields_of_the_control_layer_withhold_command_text() {
     let build = move |number: bool| -> iced::Element<'_, TestMessage> {
         if number {
             controls.number(
-                Control::new(id, TestHelp::TargetNumber, Number::new("")),
+                Control::new(id, TestHelp::SurfaceNumber, Number::new("")),
                 "93",
                 move |_| TestMessage::Focused(id),
                 TestMessage::Focused(id),
@@ -235,7 +248,7 @@ fn the_number_and_text_fields_of_the_control_layer_withhold_command_text() {
             controls.text(
                 Control::new(
                     id,
-                    TestHelp::TargetText,
+                    TestHelp::SurfaceText,
                     Text {
                         placeholder: "".into(),
                     },
@@ -335,7 +348,7 @@ fn the_control_layers_fields_send_the_entered_marker() {
     let id = ControlId::field(View::Track, TestKey(1));
     let entered = |m: &TestMessage| matches!(m, TestMessage::Tick);
     let number = controls.number(
-        Control::new(id, TestHelp::TargetNumber, Number::new("")),
+        Control::new(id, TestHelp::SurfaceNumber, Number::new("")),
         "93",
         move |_| TestMessage::Focused(id),
         TestMessage::Commit,
@@ -344,7 +357,7 @@ fn the_control_layers_fields_send_the_entered_marker() {
     let text = controls.text(
         Control::new(
             id,
-            TestHelp::TargetText,
+            TestHelp::SurfaceText,
             Text {
                 placeholder: "".into(),
             },
@@ -357,4 +370,204 @@ fn the_control_layers_fields_send_the_entered_marker() {
         let outcome = press_in(element, entered, Modifiers::NONE, &[enter_press()]);
         assert_eq!(outcome[0].edits, 1, "{name}: Enter sends the marker once");
     }
+}
+
+/// A named key as the window sends it, with `modifiers`; Return carries the text macOS gives it.
+fn named_press(key: Named, modifiers: Modifiers) -> Event {
+    Event::Keyboard(keyboard::Event::KeyPressed {
+        modified_key: Key::Named(key),
+        key: Key::Named(key),
+        physical_key: keyboard::key::Physical::Unidentified(
+            keyboard::key::NativeCode::Unidentified,
+        ),
+        location: Location::Standard,
+        modifiers,
+        text: (key == Named::Enter).then(|| "\r".into()),
+        repeat: false,
+    })
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Line {
+    Edited(String),
+    Submit,
+    Add,
+    Up,
+    Down,
+    Remove,
+}
+
+/// A line of a stack holding `value`, answering every line key.
+fn line_field<'a>(value: &str) -> iced::Element<'a, Line> {
+    TextField::new("", value)
+        .on_input(Line::Edited)
+        .on_submit(Line::Submit)
+        .lines(LineKeys {
+            add: Some(Line::Add),
+            up: Some(Line::Up),
+            down: Some(Line::Down),
+            remove: Some(Line::Remove),
+            paste: None,
+        })
+        .width(150)
+        .into()
+}
+
+/// What one press in a line field publishes, in order, and whether the field took the key.
+fn line_press(
+    element: iced::Element<'_, Line>,
+    event: Event,
+    modifiers: Modifiers,
+    focus: bool,
+) -> (Vec<Line>, bool) {
+    let order = std::cell::RefCell::new(Vec::new());
+    let outcome = press_with(
+        element,
+        |m: &Line| {
+            order.borrow_mut().push(m.clone());
+            true
+        },
+        modifiers,
+        &[event],
+        focus,
+    );
+    (order.into_inner(), outcome[0].captured)
+}
+
+/// A line of a block, focused: Shift-Return adds a line and never submits; Return still
+/// submits; Up and Down, which iced's input lets go by, move between lines; Backspace removes
+/// the line only when it is empty, and otherwise deletes a character.
+#[test]
+fn a_line_of_a_stack_answers_its_own_keys_while_it_holds_the_keyboard() {
+    let shift = Modifiers::SHIFT;
+    let none = Modifiers::NONE;
+    let cases = [
+        (
+            "Shift-Return",
+            "/a 1",
+            named_press(Named::Enter, shift),
+            shift,
+            vec![Line::Add],
+        ),
+        (
+            "Return",
+            "/a 1",
+            named_press(Named::Enter, none),
+            none,
+            vec![Line::Submit],
+        ),
+        (
+            "Up",
+            "/a 1",
+            named_press(Named::ArrowUp, none),
+            none,
+            vec![Line::Up],
+        ),
+        (
+            "Down",
+            "/a 1",
+            named_press(Named::ArrowDown, none),
+            none,
+            vec![Line::Down],
+        ),
+        (
+            "Backspace, empty",
+            "",
+            named_press(Named::Backspace, none),
+            none,
+            vec![Line::Remove],
+        ),
+        (
+            "Backspace, text",
+            "/a 1",
+            named_press(Named::Backspace, none),
+            none,
+            // The click put the caret after the `/`.
+            vec![Line::Edited("/ 1".into())],
+        ),
+    ];
+    for (name, value, event, modifiers, expected) in cases {
+        let (sent, captured) = line_press(line_field(value), event, modifiers, true);
+        assert_eq!(sent, expected, "{name}");
+        assert!(captured, "{name}: the field takes the key");
+    }
+}
+
+/// The other lines of the stack hold no keyboard: they answer nothing, and the keys go on.
+#[test]
+fn a_line_without_the_keyboard_answers_nothing() {
+    for (name, event, modifiers) in [
+        (
+            "Shift-Return",
+            named_press(Named::Enter, Modifiers::SHIFT),
+            Modifiers::SHIFT,
+        ),
+        (
+            "Up",
+            named_press(Named::ArrowUp, Modifiers::NONE),
+            Modifiers::NONE,
+        ),
+        (
+            "Backspace",
+            named_press(Named::Backspace, Modifiers::NONE),
+            Modifiers::NONE,
+        ),
+    ] {
+        let (sent, captured) = line_press(line_field(""), event, modifiers, false);
+        assert_eq!(sent, [], "{name}");
+        assert!(!captured, "{name}");
+    }
+}
+
+/// A field that is no line keeps iced's behaviour: Shift-Return submits as Return does, and Up
+/// goes on to the window, which moves a list's selection.
+#[test]
+fn a_plain_field_keeps_shift_return_and_the_arrows_as_they_were() {
+    let field = TextField::new("", "/a 1")
+        .on_input(Line::Edited)
+        .on_submit(Line::Submit)
+        .width(150)
+        .into();
+    let (sent, _) = line_press(
+        field,
+        named_press(Named::Enter, Modifiers::SHIFT),
+        Modifiers::SHIFT,
+        true,
+    );
+    assert_eq!(sent, [Line::Submit]);
+    let field = TextField::new("", "/a 1")
+        .on_input(Line::Edited)
+        .on_submit(Line::Submit)
+        .width(150)
+        .into();
+    let (sent, captured) = line_press(
+        field,
+        named_press(Named::ArrowUp, Modifiers::NONE),
+        Modifiers::NONE,
+        true,
+    );
+    assert_eq!(sent, []);
+    assert!(!captured, "Up reaches the window");
+}
+
+/// A key a line has no message for (the first line has none above it) goes on as before.
+#[test]
+fn a_line_key_with_no_message_goes_on() {
+    let field = TextField::new("", "/a 1")
+        .on_input(Line::Edited)
+        .on_submit(Line::Submit)
+        .lines(LineKeys {
+            down: Some(Line::Down),
+            ..LineKeys::default()
+        })
+        .width(150)
+        .into();
+    let (sent, captured) = line_press(
+        field,
+        named_press(Named::ArrowUp, Modifiers::NONE),
+        Modifiers::NONE,
+        true,
+    );
+    assert_eq!(sent, []);
+    assert!(!captured);
 }

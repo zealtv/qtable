@@ -1,5 +1,5 @@
 //! What an edit adopted, removed or converted, for every client to report. None of
-//! these can be undone yet (the design for Target devices, "Undo"), so the status bar says what went.
+//! these can be undone yet (the design for Surface devices, "Undo"), so the status bar says what went.
 use crate::model::FieldType;
 
 /// Lane/content removal, definition adoption and value conformance across edits.
@@ -20,7 +20,7 @@ pub struct EditReport {
     pub removed_in_clips: usize,
     /// Hits that had a value retyped or dropped. Appending a default changes no value.
     pub converted_hits: usize,
-    /// Hits that lost a pinned path-variable value, which now follow the Target: its variable
+    /// Hits that lost a pinned path-variable value, which now follow the Surface: its variable
     /// went or its set no longer holds the value, or the hit was pasted where the value doesn't
     /// fit.
     pub unpinned_hits: usize,
@@ -29,7 +29,7 @@ pub struct EditReport {
     /// The Default a range edit moved inside the new range (it must stay legal), as it now
     /// stands, as text the way a Default reads; None when the Default stayed where it was.
     pub default_moved_to: Option<String>,
-    /// Targets whose current value a range edit moved inside the new range.
+    /// Surfaces whose current value a range edit moved inside the new range.
     pub moved_values: usize,
     /// What an edit set aside or brought back for an argument ("Range 0 to 127 set aside"), one
     /// line per thing, for the session's memory of its range and options.
@@ -37,7 +37,7 @@ pub struct EditReport {
     /// The signature every converted hit now matches; None when nothing converted, or when
     /// hits converted to more than one signature (a paste that conforms several events).
     pub signature: Option<Vec<FieldType>>,
-    /// How many Targets use the definition this edit changed, when more than one: the change
+    /// How many Surfaces use the definition this edit changed, when more than one: the change
     /// reached every one of them, which a client says (an entry added from one track's clip
     /// appears on all of them). 0 when no shared definition changed; the largest count when
     /// several did.
@@ -53,16 +53,27 @@ pub struct EditReport {
     pub captured_slot: Option<usize>,
     /// Envelopes a capture replaced in an existing clip; 0 when every argument got a new lane.
     pub replaced_envelopes: usize,
-    /// Message lanes this edit left reading a Target value their track no longer has (a removed
-    /// parameter or argument, a deleted Target, a clip moved or pasted to a track without the
+    /// Message lanes this edit left reading a Surface value their track no longer has (a removed
+    /// parameter or argument, a deleted Surface, a clip moved or pasted to a track without the
     /// key): kept as typed, their hits send nothing until undo or a matching parameter heals
     /// them. A lane that already read nothing isn't counted again. Undo and redo count the lanes
     /// their step leaves so, as an edit does.
     pub stranded_messages: usize,
-    /// Message lanes this edit retyped that read a Target value their track doesn't have, as
+    /// Message lanes this edit retyped that read a Surface value their track doesn't have, as
     /// they did before it: the retyping is accepted around the reference it already held
     /// (decided 2026-12-21), and a client says the lane still sends nothing for it.
     pub still_dangling: usize,
+    /// Message lanes and Triggers rows that the rename of a path variable or a Surface rewrote to
+    /// read it by its new name.
+    pub renamed_messages: usize,
+    /// The arguments of a message this edit typed that are spelled like a read but sit outside
+    /// braces (`surface.opacity`), as typed: they send as text, which a client says as a
+    /// notice. The edit is accepted.
+    pub bare_reads: Vec<String>,
+    /// The controls that a setter line of a message lane this edit typed sets and an envelope of the
+    /// same clip drives, as the line's left side names them (`surface.gain`), once each: each hit
+    /// overrides the envelope, which a client says as a notice. The edit is accepted.
+    pub overridden_envelopes: Vec<String>,
 }
 
 impl EditReport {
@@ -109,6 +120,13 @@ impl EditReport {
         self.replaced_envelopes += other.replaced_envelopes;
         self.stranded_messages += other.stranded_messages;
         self.still_dangling += other.still_dangling;
+        self.renamed_messages += other.renamed_messages;
+        self.bare_reads.extend(other.bare_reads);
+        for name in other.overridden_envelopes {
+            if !self.overridden_envelopes.contains(&name) {
+                self.overridden_envelopes.push(name);
+            }
+        }
         self.history_step = self.history_step.or(other.history_step);
         self.captured_slot = self.captured_slot.or(other.captured_slot);
     }

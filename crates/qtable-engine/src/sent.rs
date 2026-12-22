@@ -6,9 +6,11 @@
 //! so a reader can cost a missed line, never a late send. The tap starts off; with no watcher
 //! the send path pays one relaxed load. The engine drains the queue in `Engine::poll_events`
 //! into a `SentLog` (a ring of the latest messages plus a per-address table), and readers ask
-//! the engine for a slice of it by `SentScope`. Nothing here knows about devices: a Monitor on a
-//! Track asks for `SentScope::Tracks`, on an Output for `SentScope::Output`, on Main for `All`.
-use crate::model::TrackId;
+//! the engine for a slice of it by `SentScope`. Nothing here knows where a device sits: a Monitor
+//! on a Track asks for `SentScope::Upstream` (its track, less the devices at and after its place,
+//! decided 2026-12-21), on a Group for `SentScope::Tracks`, on an Output for `SentScope::Output`,
+//! on Main for `All`. Each message names its device through its source (`Source::device`).
+use crate::model::{DeviceId, TrackId};
 use crate::source::Source;
 use rosc::OscPacket;
 pub use rosc::OscType;
@@ -166,17 +168,35 @@ pub enum SentScope {
     All,
     /// What went to this output (a Monitor on an Output).
     Output(TrackId),
-    /// What these tracks played (a Monitor on a Track, or on a Group with its descendants).
+    /// What these tracks played (a Monitor on a Group, with its descendants).
     /// Messages with no known track never match.
     Tracks(Vec<TrackId>),
+    /// What one track played, except what the devices in `leave_out` sent (a Monitor on a Track:
+    /// the devices at its own place and to its right). Leaving out rather than picking in is
+    /// deliberate: the clip's own messages, and those of a device since deleted, still show.
+    Upstream {
+        track: TrackId,
+        leave_out: Vec<DeviceId>,
+    },
 }
 
 impl SentScope {
-    pub fn admits(&self, output: TrackId, track: Option<TrackId>) -> bool {
+    /// Whether a message to `output`, played by `track` and sent by `device` (as
+    /// `Source::device` names it), is in scope.
+    pub fn admits(
+        &self,
+        output: TrackId,
+        track: Option<TrackId>,
+        device: Option<DeviceId>,
+    ) -> bool {
         match self {
             Self::All => true,
             Self::Output(wanted) => *wanted == output,
             Self::Tracks(set) => track.is_some_and(|track| set.contains(&track)),
+            Self::Upstream {
+                track: wanted,
+                leave_out,
+            } => track == Some(*wanted) && device.is_none_or(|device| !leave_out.contains(&device)),
         }
     }
 }
@@ -192,7 +212,8 @@ pub struct AddressRow {
     /// Messages per second over the last `RATE_WINDOW`.
     pub rate: f32,
     pub last_seen: Instant,
-    /// What sent the most recent message: where two sources feed one address, the later one.
+    /// What sent the most recent message the scope admits: where two sources feed one address,
+    /// the later one.
     pub source: Source,
 }
 
@@ -249,7 +270,7 @@ impl Row {
     }
 }
 
-/// Rows for one output and track, by address.
+/// Rows for one output, track and sending device, by address.
 type Rows = HashMap<String, Row>;
 
 /// The engine's end: drains the queue into a ring of the latest messages and a table by
@@ -259,8 +280,10 @@ pub struct SentLog {
     queue: Receiver<SentMessage>,
     switch: Arc<Switch>,
     ring: VecDeque<SentMessage>,
-    /// Keyed by output and playing track, so a Track Monitor can ask for its own rows.
-    table: HashMap<(TrackId, Option<TrackId>), Rows>,
+    /// Keyed by output, playing track and sending device (`Source::device`), so a Track Monitor
+    /// can ask for its own rows, less those of the devices it doesn't see. Two devices sending
+    /// one address keep a row each, and a reader adds up those it admits.
+    table: HashMap<(TrackId, Option<TrackId>, Option<DeviceId>), Rows>,
     /// A pair read together, to show an `Instant` as a wall-clock time.
     clock: (Instant, SystemTime),
 }
@@ -300,7 +323,10 @@ impl SentLog {
     }
 
     fn take(&mut self, sent: SentMessage) {
-        let rows = self.table.entry((sent.output, sent.track)).or_default();
+        let rows = self
+            .table
+            .entry((sent.output, sent.track, sent.source.device()))
+            .or_default();
         match rows.get_mut(sent.address.as_str()) {
             Some(row) => {
                 row.last_args.clone_from(&sent.args);
@@ -331,6 +357,16 @@ impl SentLog {
         self.ring.push_back(sent);
     }
 
+    /// Forget everything `devices` sent, queued copies included. A deleted device's messages stay
+    /// in the log under its id, and ids are given out again, so the engine calls this as an id
+    /// comes into the set: the device that takes it starts with no rows but its own.
+    pub(crate) fn forget(&mut self, devices: &[DeviceId]) {
+        self.drain();
+        let gone = |device: Option<DeviceId>| device.is_some_and(|id| devices.contains(&id));
+        self.ring.retain(|sent| !gone(sent.source.device()));
+        self.table.retain(|(_, _, device), _| !gone(*device));
+    }
+
     pub(crate) fn switch(&self) -> Arc<Switch> {
         Arc::clone(&self.switch)
     }
@@ -356,19 +392,21 @@ impl SentLog {
         self.ring
             .iter()
             .rev()
-            .filter(|sent| scope.admits(sent.output, sent.track) && wanted(&sent.address))
+            .filter(|sent| {
+                scope.admits(sent.output, sent.track, sent.source.device()) && wanted(&sent.address)
+            })
             .take(limit)
             .cloned()
             .collect()
     }
 
     /// One row per `(output, address)` that `scope` admits, sorted by address then output, as of
-    /// `now`. Rows from different tracks to the same address merge: counts and rates add, and
-    /// the arguments and the source are the latest message's.
+    /// `now`. Rows from different tracks or devices to the same address merge: counts and rates
+    /// add, and the arguments and the source are the latest admitted message's.
     pub fn table(&self, scope: &SentScope, now: Instant) -> Vec<AddressRow> {
         let mut merged: HashMap<(TrackId, &str), (u64, f32, &Row)> = HashMap::new();
-        for ((output, track), rows) in &self.table {
-            if !scope.admits(*output, *track) {
+        for ((output, track, device), rows) in &self.table {
+            if !scope.admits(*output, *track, *device) {
                 continue;
             }
             for (address, row) in rows {

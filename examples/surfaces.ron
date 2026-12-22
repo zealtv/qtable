@@ -1,0 +1,1644 @@
+// Control Surfaces read and written by the messages beside them, in seven scenes, each with a track of its own.
+// Everything goes to 127.0.0.1. The first track sends to three outputs, one hit to each: On time (port 9000),
+// 100 ms late (9001) and 100 ms early (9002). The others send to On time alone. Launch one scene at a time:
+//   Cue                      a line that adds 1 to a cue number, between two that send it: the old number, then the new
+//   Order                    the same in three lanes: the ones above the setter's send the old number, those below the new
+//   Setter over an envelope  a ramp on Gain that a setter takes over in the second bar
+//   Surface controls         setters on an Enum, a Toggle and a path variable; an option such as "1/4" takes quotes
+//   Rows                     a Triggers row that counts at each press, and one that a clip hits
+//   Time and maths           a sine over the clip, a count of hits, a length in milliseconds, linked draws, a hit's chance
+//   Two Surfaces             one message that reads both by name, and a setter that names one
+#![enable(implicit_some)]
+(
+    version: 29,
+    project: (
+        tempo: (120.0),
+        time_signature: (
+            numerator: 4,
+            denominator: 4,
+        ),
+        global_quantisation: Value(Bars(1)),
+        follow_actions_enabled: true,
+        random_seed: 0,
+        next_colour_index: 7,
+        outputs: [
+            (
+                id: (201),
+                kind: Output,
+                name: "On time",
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (204),
+                        name: "Monitor",
+                        expanded: true,
+                        kind: Monitor((
+                            view: Log,
+                        )),
+                    ),
+                ],
+                slots: [],
+                output: (
+                    destination: (
+                        host: "127.0.0.1",
+                        port: 9000,
+                        mode: Unicast,
+                    ),
+                ),
+            ),
+            (
+                id: (202),
+                kind: Output,
+                name: "100 ms late",
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 100.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (205),
+                        name: "Monitor",
+                        expanded: true,
+                        kind: Monitor((
+                            view: Log,
+                        )),
+                    ),
+                ],
+                slots: [],
+                output: (
+                    destination: (
+                        host: "127.0.0.1",
+                        port: 9001,
+                        mode: Unicast,
+                    ),
+                ),
+            ),
+            (
+                id: (203),
+                kind: Output,
+                name: "100 ms early",
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: -100.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (206),
+                        name: "Monitor",
+                        expanded: true,
+                        kind: Monitor((
+                            view: Log,
+                        )),
+                    ),
+                ],
+                slots: [],
+                output: (
+                    destination: (
+                        host: "127.0.0.1",
+                        port: 9002,
+                        mode: Unicast,
+                    ),
+                ),
+            ),
+        ],
+        tracks: [
+            (
+                id: (1),
+                name: "Cue",
+                route: Outputs([
+                    (201),
+                    (202),
+                    (203),
+                ]),
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (11),
+                        name: "Control Surface",
+                        expanded: true,
+                        kind: Surface((
+                            definition: (1),
+                            values: {
+                                ("cue"): {
+                                    ("v"): 0.0,
+                                },
+                            },
+                        )),
+                    ),
+                    (
+                        id: (12),
+                        name: "Monitor",
+                        expanded: true,
+                        kind: Monitor((
+                            view: Log,
+                        )),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: (
+                            id: (1),
+                            name: "Cue",
+                            colour: (
+                                red: 235,
+                                green: 197,
+                                blue: 206,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            lanes: [
+                                Message((
+                                    key: ("m1"),
+                                    lines: [
+                                        Message((
+                                            path: Relative("/old"),
+                                            arguments: [
+                                                Expr("surface.cue"),
+                                            ],
+                                        )),
+                                        Setter("surface.cue += 1"),
+                                        Message((
+                                            path: Relative("/new"),
+                                            arguments: [
+                                                Expr("surface.cue"),
+                                            ],
+                                        )),
+                                    ],
+                                )),
+                            ],
+                            events: [
+                                (
+                                    position: 0.0,
+                                    message: ("m1"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 2.0,
+                                    message: ("m1"),
+                                    arguments: [],
+                                ),
+                            ],
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (2),
+                name: "Order",
+                route: Outputs([
+                    (201),
+                ]),
+                colour: (
+                    red: 217,
+                    green: 178,
+                    blue: 123,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (21),
+                        name: "Control Surface",
+                        expanded: true,
+                        kind: Surface((
+                            definition: (2),
+                            values: {
+                                ("count"): {
+                                    ("v"): 0.0,
+                                },
+                            },
+                        )),
+                    ),
+                    (
+                        id: (22),
+                        name: "Monitor",
+                        expanded: true,
+                        kind: Monitor((
+                            view: Log,
+                        )),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (2),
+                            name: "Order",
+                            colour: (
+                                red: 217,
+                                green: 178,
+                                blue: 123,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            lanes: [
+                                Message((
+                                    key: ("m1"),
+                                    path: Relative("/above"),
+                                    arguments: [
+                                        Expr("surface.count"),
+                                    ],
+                                )),
+                                Message((
+                                    key: ("m2"),
+                                    lines: [
+                                        Setter("surface.count += 1"),
+                                    ],
+                                )),
+                                Message((
+                                    key: ("m3"),
+                                    path: Relative("/below"),
+                                    arguments: [
+                                        Expr("surface.count"),
+                                    ],
+                                )),
+                            ],
+                            events: [
+                                (
+                                    position: 0.0,
+                                    message: ("m1"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 0.0,
+                                    message: ("m2"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 0.0,
+                                    message: ("m3"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 2.0,
+                                    message: ("m1"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 2.0,
+                                    message: ("m2"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 2.0,
+                                    message: ("m3"),
+                                    arguments: [],
+                                ),
+                            ],
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (3),
+                name: "Setter over an envelope",
+                route: Outputs([
+                    (201),
+                ]),
+                colour: (
+                    red: 184,
+                    green: 216,
+                    blue: 97,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (31),
+                        name: "Control Surface",
+                        expanded: true,
+                        kind: Surface((
+                            definition: (3),
+                            values: {
+                                ("gain"): {
+                                    ("v"): 0.0,
+                                },
+                            },
+                        )),
+                    ),
+                    (
+                        id: (32),
+                        name: "Monitor",
+                        expanded: true,
+                        kind: Monitor(()),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (3),
+                            name: "Setter over an envelope",
+                            colour: (
+                                red: 184,
+                                green: 216,
+                                blue: 97,
+                            ),
+                            start: 0.0,
+                            end: 8.0,
+                            loop_start: 0.0,
+                            loop_end: 8.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            lanes: [
+                                Message((
+                                    key: ("m1"),
+                                    lines: [
+                                        Setter("surface.gain = 0.2"),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((31)),
+                                        parameter: "gain",
+                                        field: ("v"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            time: 8.0,
+                                            value: 1.0,
+                                        ),
+                                    ],
+                                )),
+                            ],
+                            events: [
+                                (
+                                    position: 4.0,
+                                    message: ("m1"),
+                                    arguments: [],
+                                ),
+                            ],
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (4),
+                name: "Surface controls",
+                route: Outputs([
+                    (201),
+                ]),
+                colour: (
+                    red: 131,
+                    green: 223,
+                    blue: 185,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (41),
+                        name: "Look",
+                        kind: Surface((
+                            definition: (4),
+                            values: {
+                                ("blend"): {
+                                    ("v"): 0.0,
+                                },
+                                ("rate"): {
+                                    ("v"): 0.0,
+                                },
+                                ("strobe"): {
+                                    ("v"): 0.0,
+                                },
+                            },
+                        )),
+                    ),
+                    (
+                        id: (42),
+                        name: "Boxes",
+                        kind: Surface((
+                            definition: (5),
+                            path: "/{box}",
+                            variables: [
+                                (
+                                    key: ("box"),
+                                    name: "box",
+                                    values: [
+                                        Range(0, 3),
+                                    ],
+                                ),
+                            ],
+                            values: {
+                                ("level"): {
+                                    ("v"): 0.8,
+                                },
+                            },
+                        )),
+                    ),
+                    (
+                        id: (43),
+                        name: "Monitor",
+                        expanded: true,
+                        kind: Monitor((
+                            view: Log,
+                        )),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (4),
+                            name: "Surface controls",
+                            colour: (
+                                red: 131,
+                                green: 223,
+                                blue: 185,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            lanes: [
+                                Message((
+                                    key: ("m1"),
+                                    lines: [
+                                        Setter("surface.blend = normal"),
+                                        Setter("surface.rate = \"1/2\""),
+                                        Comment("-- back to the start of the bar"),
+                                    ],
+                                )),
+                                Message((
+                                    key: ("m2"),
+                                    lines: [
+                                        Setter("surface.blend += 1"),
+                                    ],
+                                )),
+                                Message((
+                                    key: ("m3"),
+                                    lines: [
+                                        Setter("surface.strobe = not(surface.strobe)"),
+                                    ],
+                                )),
+                                Message((
+                                    key: ("m4"),
+                                    lines: [
+                                        Setter("path.box = hit.n % 4"),
+                                        Setter("surface.level = hit.n % 4 / 4"),
+                                        Message((
+                                            path: Relative("/box/now"),
+                                            arguments: [
+                                                Expr("path.box"),
+                                            ],
+                                        )),
+                                    ],
+                                )),
+                                Message((
+                                    key: ("m5"),
+                                    lines: [
+                                        Setter("surface.rate = \"1/4\""),
+                                    ],
+                                )),
+                            ],
+                            events: [
+                                (
+                                    position: 0.0,
+                                    message: ("m1"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 0.0,
+                                    message: ("m3"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 0.0,
+                                    message: ("m4"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 1.0,
+                                    message: ("m2"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 1.0,
+                                    message: ("m4"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 2.0,
+                                    message: ("m2"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 2.0,
+                                    message: ("m3"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 2.0,
+                                    message: ("m4"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 2.0,
+                                    message: ("m5"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 3.0,
+                                    message: ("m2"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 3.0,
+                                    message: ("m4"),
+                                    arguments: [],
+                                ),
+                            ],
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (5),
+                name: "Rows",
+                route: Outputs([
+                    (201),
+                ]),
+                colour: (
+                    red: 188,
+                    green: 212,
+                    blue: 242,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (51),
+                        name: "Control Surface",
+                        kind: Surface((
+                            definition: (6),
+                            values: {
+                                ("cue"): {
+                                    ("v"): 0.0,
+                                },
+                            },
+                        )),
+                    ),
+                    (
+                        id: (52),
+                        name: "Triggers",
+                        expanded: true,
+                        kind: Triggers((
+                            entries: [
+                                (
+                                    key: ("t1"),
+                                    name: "Press me",
+                                    lines: [
+                                        Setter("surface.cue += 1"),
+                                        Message((
+                                            path: Relative("/cue/go"),
+                                            arguments: [
+                                                Expr("surface.cue"),
+                                            ],
+                                        )),
+                                    ],
+                                ),
+                                (
+                                    key: ("t2"),
+                                    path: Relative("/row/hit"),
+                                    arguments: [
+                                        Expr("surface.cue"),
+                                    ],
+                                ),
+                            ],
+                        )),
+                    ),
+                    (
+                        id: (53),
+                        name: "Monitor",
+                        expanded: true,
+                        kind: Monitor((
+                            view: Log,
+                        )),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (5),
+                            name: "Rows",
+                            colour: (
+                                red: 188,
+                                green: 212,
+                                blue: 242,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            events: [
+                                (
+                                    position: 0.0,
+                                    definition: (
+                                        device: (52),
+                                        key: ("t2"),
+                                    ),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 2.0,
+                                    definition: (
+                                        device: (52),
+                                        key: ("t2"),
+                                    ),
+                                    arguments: [],
+                                ),
+                            ],
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (6),
+                name: "Time and maths",
+                route: Outputs([
+                    (201),
+                ]),
+                colour: (
+                    red: 190,
+                    green: 199,
+                    blue: 242,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (61),
+                        name: "Monitor",
+                        expanded: true,
+                        kind: Monitor((
+                            view: Log,
+                        )),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (6),
+                            name: "Time and maths",
+                            colour: (
+                                red: 190,
+                                green: 199,
+                                blue: 242,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            lanes: [
+                                Message((
+                                    key: ("m1"),
+                                    lines: [
+                                        Message((
+                                            path: Relative("/wave"),
+                                            arguments: [
+                                                Expr("sin(clip.phase)"),
+                                            ],
+                                        )),
+                                        Comment("-- one wave each pass of the clip"),
+                                    ],
+                                )),
+                                Message((
+                                    key: ("m2"),
+                                    path: Relative("/{hit.n % 8}/on"),
+                                    arguments: [],
+                                )),
+                                Message((
+                                    key: ("m3"),
+                                    lines: [
+                                        Comment("-- a dotted eighth, in milliseconds"),
+                                        Message((
+                                            path: Relative("/delay/time"),
+                                            arguments: [
+                                                Expr("ms(0.75)"),
+                                            ],
+                                        )),
+                                    ],
+                                )),
+                                Message((
+                                    key: ("m4"),
+                                    lines: [
+                                        Message((
+                                            path: Relative("/pair"),
+                                            arguments: [
+                                                Expr("pick(1..4; a)"),
+                                                Expr("pick(10, 20, 30, 40; a)"),
+                                            ],
+                                        )),
+                                        Comment("-- the name a makes them one draw"),
+                                    ],
+                                )),
+                                Message((
+                                    key: ("m5"),
+                                    path: Relative("/maybe"),
+                                    arguments: [
+                                        Int(1),
+                                    ],
+                                )),
+                            ],
+                            events: [
+                                (
+                                    position: 0.0,
+                                    message: ("m1"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 0.0,
+                                    message: ("m2"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 0.0,
+                                    message: ("m3"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 0.0,
+                                    message: ("m4"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 0.0,
+                                    message: ("m5"),
+                                    arguments: [],
+                                    chance: 50,
+                                ),
+                                (
+                                    position: 0.5,
+                                    message: ("m2"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 1.0,
+                                    message: ("m1"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 1.0,
+                                    message: ("m2"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 1.0,
+                                    message: ("m5"),
+                                    arguments: [],
+                                    chance: 50,
+                                ),
+                                (
+                                    position: 1.5,
+                                    message: ("m2"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 2.0,
+                                    message: ("m1"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 2.0,
+                                    message: ("m2"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 2.0,
+                                    message: ("m4"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 2.0,
+                                    message: ("m5"),
+                                    arguments: [],
+                                    chance: 50,
+                                ),
+                                (
+                                    position: 2.5,
+                                    message: ("m2"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 3.0,
+                                    message: ("m1"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 3.0,
+                                    message: ("m2"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 3.0,
+                                    message: ("m5"),
+                                    arguments: [],
+                                    chance: 50,
+                                ),
+                                (
+                                    position: 3.5,
+                                    message: ("m2"),
+                                    arguments: [],
+                                ),
+                            ],
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (7),
+                name: "Two Surfaces",
+                route: Outputs([
+                    (201),
+                ]),
+                colour: (
+                    red: 201,
+                    green: 164,
+                    blue: 225,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (71),
+                        name: "Layer A",
+                        kind: Surface((
+                            definition: (7),
+                            path: "/a",
+                            values: {
+                                ("opacity"): {
+                                    ("v"): 0.25,
+                                },
+                            },
+                        )),
+                    ),
+                    (
+                        id: (72),
+                        name: "Layer B",
+                        kind: Surface((
+                            definition: (8),
+                            path: "/b",
+                            values: {
+                                ("opacity"): {
+                                    ("v"): 0.75,
+                                },
+                            },
+                        )),
+                    ),
+                    (
+                        id: (73),
+                        name: "Monitor",
+                        expanded: true,
+                        kind: Monitor((
+                            view: Log,
+                        )),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (7),
+                            name: "Two Surfaces",
+                            colour: (
+                                red: 201,
+                                green: 164,
+                                blue: 225,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            lanes: [
+                                Message((
+                                    key: ("m1"),
+                                    path: Relative("/mix"),
+                                    arguments: [
+                                        Expr("surface(\"Layer A\").opacity"),
+                                        Expr("surface(\"Layer B\").opacity"),
+                                    ],
+                                )),
+                                Message((
+                                    key: ("m2"),
+                                    lines: [
+                                        Setter("surface(\"Layer A\").opacity = 1 - surface(\"Layer A\").opacity"),
+                                    ],
+                                )),
+                            ],
+                            events: [
+                                (
+                                    position: 0.0,
+                                    message: ("m1"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 1.0,
+                                    message: ("m2"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 2.0,
+                                    message: ("m1"),
+                                    arguments: [],
+                                ),
+                            ],
+                        ),
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+        ],
+        scenes: [
+            (
+                id: (1),
+                name: "Cue",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+            (
+                id: (2),
+                name: "Order",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+            (
+                id: (3),
+                name: "Setter over an envelope",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+            (
+                id: (4),
+                name: "Surface controls",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+            (
+                id: (5),
+                name: "Rows",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+            (
+                id: (6),
+                name: "Time and maths",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+            (
+                id: (7),
+                name: "Two Surfaces",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+        ],
+        main: (
+            id: (0),
+            kind: Main,
+            name: "Main",
+            route: Outputs([]),
+            colour: (
+                red: 70,
+                green: 70,
+                blue: 70,
+            ),
+            delay_ms: 0.0,
+            mixer: (
+                active: true,
+                solo: false,
+            ),
+            slots: [],
+            output: (
+                destination: (
+                    host: "127.0.0.1",
+                    port: 9000,
+                    mode: Unicast,
+                ),
+            ),
+        ),
+        definitions: [
+            (
+                id: (1),
+                name: "Cue",
+                parameters: [
+                    (
+                        key: ("cue"),
+                        name: "Cue",
+                        path: Relative("/cue"),
+                        fields: [
+                            (
+                                key: ("v"),
+                                value_type: Int,
+                                control: NumberBox,
+                                range: (0.0, 999.0),
+                                default: Int(0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
+            ),
+            (
+                id: (2),
+                name: "Count",
+                parameters: [
+                    (
+                        key: ("count"),
+                        name: "Count",
+                        path: Relative("/count"),
+                        fields: [
+                            (
+                                key: ("v"),
+                                value_type: Int,
+                                control: NumberBox,
+                                range: (0.0, 999.0),
+                                default: Int(0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
+            ),
+            (
+                id: (3),
+                name: "Gain",
+                parameters: [
+                    (
+                        key: ("gain"),
+                        name: "Gain",
+                        path: Relative("/gain"),
+                        fields: [
+                            (
+                                key: ("v"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
+            ),
+            (
+                id: (4),
+                name: "Look",
+                parameters: [
+                    (
+                        key: ("blend"),
+                        name: "Blend",
+                        path: Relative("/blend"),
+                        fields: [
+                            (
+                                key: ("v"),
+                                value_type: String,
+                                control: Enum,
+                                options: [
+                                    (
+                                        label: "normal",
+                                        value: String("normal"),
+                                    ),
+                                    (
+                                        label: "screen",
+                                        value: String("screen"),
+                                    ),
+                                    (
+                                        label: "add",
+                                        value: String("add"),
+                                    ),
+                                ],
+                                default: String("normal"),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("strobe"),
+                        name: "Strobe",
+                        path: Relative("/strobe"),
+                        fields: [
+                            (
+                                key: ("v"),
+                                value_type: Bool,
+                                control: Toggle,
+                                default: Bool(false),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("rate"),
+                        name: "Rate",
+                        path: Relative("/rate"),
+                        fields: [
+                            (
+                                key: ("v"),
+                                value_type: String,
+                                control: Enum,
+                                options: [
+                                    (
+                                        label: "1/2",
+                                        value: String("1/2"),
+                                    ),
+                                    (
+                                        label: "1/4",
+                                        value: String("1/4"),
+                                    ),
+                                    (
+                                        label: "1/8",
+                                        value: String("1/8"),
+                                    ),
+                                ],
+                                default: String("1/2"),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
+            ),
+            (
+                id: (5),
+                name: "Boxes",
+                parameters: [
+                    (
+                        key: ("level"),
+                        name: "Level",
+                        path: Relative("/level"),
+                        fields: [
+                            (
+                                key: ("v"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
+            ),
+            (
+                id: (6),
+                name: "Cue",
+                parameters: [
+                    (
+                        key: ("cue"),
+                        name: "Cue",
+                        path: Relative("/cue"),
+                        fields: [
+                            (
+                                key: ("v"),
+                                value_type: Int,
+                                control: NumberBox,
+                                range: (0.0, 999.0),
+                                default: Int(0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
+            ),
+            (
+                id: (7),
+                name: "Layer A",
+                parameters: [
+                    (
+                        key: ("opacity"),
+                        name: "Opacity",
+                        path: Relative("/opacity"),
+                        fields: [
+                            (
+                                key: ("v"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
+            ),
+            (
+                id: (8),
+                name: "Layer B",
+                parameters: [
+                    (
+                        key: ("opacity"),
+                        name: "Opacity",
+                        path: Relative("/opacity"),
+                        fields: [
+                            (
+                                key: ("v"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
+            ),
+        ],
+    ),
+)

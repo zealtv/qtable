@@ -29,10 +29,10 @@ pub(super) fn apply(
     before: Option<TrackId>,
     group: Option<TrackId>,
 ) -> Result<(), ModelError> {
-    // Each copied Target gets its own definition: copies are unique, and sharing a definition is
-    // a deliberate act (decided 2026-12-06). Only tracks that hold a Target are touched.
+    // Each copied Surface gets its own definition: copies are unique, and sharing a definition is
+    // a deliberate act (decided 2026-12-06). Only tracks that hold a Surface are touched.
     for track in &mut tracks {
-        if track.devices.iter().any(Device::is_target) {
+        if track.devices.iter().any(Device::is_surface) {
             for device in &mut track.devices {
                 project.definitions.adopt(carried, device)?;
             }
@@ -387,7 +387,7 @@ mod tests {
                 source.slots[old].clip.as_ref().unwrap(),
             );
             assert_ne!(new.id, old.id);
-            // The copy's hits play the same entries on the copy's own Target.
+            // The copy's hits play the same entries on the copy's own Surface.
             let mut expected = old.events.clone();
             for event in &mut expected {
                 event.definition.event_mut().unwrap().device = copy.devices[0].id;

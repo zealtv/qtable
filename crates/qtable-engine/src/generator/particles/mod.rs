@@ -111,7 +111,7 @@ impl Sent {
             PointField::Vx => OscArgument::Float(self.vx),
             PointField::Vy => OscArgument::Float(self.vy),
         };
-        // The Target's conversion table; a number to a number or a bool builds nothing.
+        // The Surface's conversion table; a number to a number or a bool builds nothing.
         natural.convert(value_type)
     }
 }

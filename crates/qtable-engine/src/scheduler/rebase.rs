@@ -2,11 +2,31 @@
 use super::*;
 use crate::model::{Clip, EventRef, HitRef, Lane, Track};
 
-/// Event indices in playback order; equal positions keep insertion order.
-pub(super) fn event_order(clip: &Clip) -> Vec<usize> {
+/// Event indices in playback order. Hits on one beat go top lane first, as the clip editor draws
+/// the lanes (`Clip::hit_lanes`), whatever order they were added in; hits stacked in one lane keep
+/// insertion order, which their draws and counts rest on.
+pub(super) fn event_order(project: &Project, track: TrackId, clip: &Clip) -> Vec<usize> {
     let mut order: Vec<_> = (0..clip.events.len()).collect();
     order.sort_by_key(|&i| clip.events[i].position);
+    if stacks_lanes(clip, &order) {
+        let lanes: HashMap<HitRef, usize> = clip
+            .hit_lanes(&project.definitions, project.track(track))
+            .zip(0..)
+            .collect();
+        // A hit whose lane has gone sends nothing: it goes last.
+        let lane = |i: usize| lanes.get(&clip.events[i].definition).copied();
+        order.sort_by_cached_key(|&i| (clip.events[i].position, lane(i).unwrap_or(usize::MAX)));
+    }
     order
+}
+
+/// Whether hits of two lanes fall on one beat, so that the lanes' order decides which goes
+/// first. `order` is sorted by position. Allocates nothing.
+fn stacks_lanes(clip: &Clip, order: &[usize]) -> bool {
+    order.windows(2).any(|pair| {
+        let (a, b) = (&clip.events[pair[0]], &clip.events[pair[1]]);
+        a.position == b.position && a.definition != b.definition
+    })
 }
 
 /// Each lane of `clip` that shuffles or steps, and each Triggers row of its track that does and
@@ -107,7 +127,8 @@ impl Planner {
     /// to wherever the clip now sits on its track, so row moves and inserted
     /// scenes don't stop it. A clip whose events, length or looping changed gets
     /// its event order and cursor rebuilt from the current musical position, so
-    /// nothing is skipped, repeated or sent in a burst. A voice whose track
+    /// nothing is skipped, repeated or sent in a burst; so does one whose lanes changed order
+    /// where they share a beat. A voice whose track
     /// delay, output latency or route changed is rebased the same way, so a
     /// rerouted or delayed voice skips the events that fell behind
     /// instead of sending them as a burst. Returns tracks that
@@ -152,6 +173,9 @@ impl Planner {
             let unchanged = previous.is_some_and(|previous| same_timeline(previous, clip));
             let old_timeline = previous.map(|old| voice.timeline(old));
             let beat = clock.beat_at(now).unwrap_or(voice.launch).max(voice.launch);
+            let gone = previous
+                .zip(old_timeline)
+                .is_some_and(|(old, timeline)| sent_on(&self.project, &voice, old, timeline, beat));
             if clip.looping {
                 voice.passes = 1;
                 voice.continuation = None;
@@ -257,7 +281,12 @@ impl Planner {
             {
                 voice.queued = Some(self.draw_follow(&clip.follow_actions.actions));
             }
-            if !unchanged || moved {
+            // A lane moved among the clip's, or a device or an event on its track, reorders the
+            // hits of a beat without touching the clip's own.
+            let reordered = unchanged
+                && stacks_lanes(clip, &voice.order)
+                && event_order(&project, voice.track, clip) != voice.order;
+            if !unchanged || moved || reordered {
                 self.rebase_voice(&mut voice, clip, &project, clock, now, old_timeline);
                 rebuilt.push(voice.id);
             } else {
@@ -266,6 +295,10 @@ impl Planner {
                 // nothing here.
                 voice.lane_orders = lane_orders(project.track(voice.track), clip, &voice.order);
             }
+            // As the sends have it: a beat whose hit went is over, though the playhead is on it.
+            let ahead = BeatTime(beat.0.saturating_add(u64::from(gone)));
+            let track = project.track(voice.track);
+            self.rebuild_runs(&mut voice, track, clip, !unchanged, ahead);
             self.voices.push(voice);
         }
         self.deadlines.retain(|(id, _, output), _| {
@@ -308,6 +341,7 @@ impl Planner {
         }
         self.update_scene_choice(&project);
         self.project = Arc::new(project);
+        self.mark_early();
         Ok(self.silenced_since(before))
     }
 
@@ -322,11 +356,27 @@ impl Planner {
     ) {
         let previous = find_clip(&self.project, voice.track, voice.clip).map(|(_, c)| c);
         let keep_sent = previous.is_some_and(|old| same_timeline(old, clip));
-        let old_order = std::mem::replace(&mut voice.order, event_order(clip));
+        let order = event_order(project, voice.track, clip);
+        let old_order = std::mem::replace(&mut voice.order, order);
+        let reordered = keep_sent && old_order != voice.order;
         voice.lane_orders = lane_orders(project.track(voice.track), clip, &voice.order);
         let mut cursors = HashMap::new();
         for output in project.sending_outputs(voice.track) {
+            // A cursor counts the hits gone. Between beats it means the same in either order;
+            // part-way through a beat the count would name other hits, so that beat is over.
+            let split = reordered
+                && splits_beat(
+                    clip,
+                    &voice.order,
+                    voice.timeline(clip),
+                    voice
+                        .output_cursors
+                        .get(&output.id)
+                        .copied()
+                        .unwrap_or(voice.cursor),
+                );
             if keep_sent
+                && !split
                 && output_delay(&self.project, voice.track, output.id)
                     == output_delay(project, voice.track, output.id)
             {
@@ -389,6 +439,34 @@ fn last_sent(old: &Clip, order: &[usize], timeline: Timeline, sent: u64) -> Opti
     timeline
         .event_at(old, order, sent.checked_sub(1)?)
         .map(|(_, beat)| beat)
+}
+
+/// Whether `voice` sent a hit of `beat`, or of a later one, on an output that sends on the beat or
+/// after it. One that sends early has sent hits whose beats are still to run.
+fn sent_on(
+    project: &Project,
+    voice: &Voice,
+    old: &Clip,
+    timeline: Timeline,
+    beat: BeatTime,
+) -> bool {
+    project
+        .sending_outputs(voice.track)
+        .filter(|output| project.send_delay_ms(voice.track, output.id) >= 0.0)
+        .map(|output| voice.output_cursors.get(&output.id).copied())
+        .map(|sent| sent.unwrap_or(voice.cursor))
+        .max()
+        .and_then(|sent| last_sent(old, &voice.order, timeline, sent))
+        .is_some_and(|last| last >= beat)
+}
+
+/// Whether `cursor` stands between two hits of one beat: the first has gone, the second hasn't.
+fn splits_beat(clip: &Clip, order: &[usize], timeline: Timeline, cursor: u64) -> bool {
+    let beat = |cursor| timeline.event_at(clip, order, cursor).map(|(_, beat)| beat);
+    cursor
+        .checked_sub(1)
+        .and_then(beat)
+        .is_some_and(|gone| beat(cursor) == Some(gone))
 }
 
 fn output_delay(project: &Project, track: TrackId, output: TrackId) -> Option<u64> {

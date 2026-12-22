@@ -4,7 +4,7 @@
 //! message form) and for the three message templates.
 //!
 //! Nothing here owns model state. A parameter changes through `ProjectEdit::SetParameter`, as a
-//! Target's does (so envelopes, mappings and the automation marks work unchanged); a setting or a
+//! Surface's does (so envelopes, mappings and the automation marks work unchanged); a setting or a
 //! template changes through one `ProjectEdit::SetParticles` that carries the whole settings, built
 //! by `change::apply` from the stored ones, so a rejected edit leaves the device as it was and the
 //! status bar says why (errors are reported only in the status bar). Text fields keep their draft

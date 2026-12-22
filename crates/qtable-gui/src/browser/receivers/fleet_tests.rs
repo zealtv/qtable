@@ -55,7 +55,7 @@ fn age(app: &mut App, id: ServerId) {
 fn gains(app: &App, names: &[&str]) -> Vec<f64> {
     names
         .iter()
-        .flat_map(|name| targets(app, name))
+        .flat_map(|name| surfaces(app, name))
         .map(|(_, _, gain)| gain)
         .collect()
 }
@@ -100,21 +100,21 @@ fn chosen(app: &App) -> Vec<String> {
         .collect()
 }
 
-/// Each Target on `track`: its definition, its Target Path, and the gain it holds.
-fn targets(app: &App, name: &str) -> Vec<(qtable_engine::model::DefinitionId, String, f64)> {
+/// Each Surface on `track`: its definition, its Target Path, and the gain it holds.
+fn surfaces(app: &App, name: &str) -> Vec<(qtable_engine::model::DefinitionId, String, f64)> {
     let project = app.project();
     project
         .track(track(app, name))
         .unwrap()
         .devices
         .iter()
-        .filter_map(|device| device.target_view(&project.definitions))
-        .map(|target| {
-            let gain = &target.parameters()[0];
+        .filter_map(|device| device.surface_view(&project.definitions))
+        .map(|surface| {
+            let gain = &surface.parameters()[0];
             (
-                target.instance.definition,
-                target.path().as_str().to_owned(),
-                target.number(&gain.key, &gain.fields[0]),
+                surface.instance.definition,
+                surface.path().as_str().to_owned(),
+                surface.number(&gain.key, &gain.fields[0]),
             )
         })
         .collect()
@@ -232,7 +232,7 @@ fn shift_and_cmd_click_choose_sibling_nodes_only() {
 }
 
 #[test]
-fn three_nodes_dropped_give_three_targets_on_consecutive_tracks_sharing_one_definition() {
+fn three_nodes_dropped_give_three_surfaces_on_consecutive_tracks_sharing_one_definition() {
     let clock = crate::gesture_clock::test::Clock::new();
     let stub = serve_seats();
     let mut app = app_with(&["Before", "A", "B", "C", "After"]);
@@ -251,12 +251,12 @@ fn three_nodes_dropped_give_three_targets_on_consecutive_tracks_sharing_one_defi
     let placed: Vec<_> = ["A", "B", "C"]
         .iter()
         .map(|name| {
-            let held = targets(&app, name);
+            let held = surfaces(&app, name);
             assert_eq!(held.len(), 1, "one Target on {name}");
             held[0].clone()
         })
         .collect();
-    assert!(targets(&app, "Before").is_empty() && targets(&app, "After").is_empty());
+    assert!(surfaces(&app, "Before").is_empty() && surfaces(&app, "After").is_empty());
     assert!(
         placed
             .iter()
@@ -272,8 +272,9 @@ fn three_nodes_dropped_give_three_targets_on_consecutive_tracks_sharing_one_defi
     assert_eq!(app.project().outputs.len(), outputs + 1, "one Output");
     let message = app.status.message().unwrap();
     assert!(
-        message
-            .starts_with("Imported Seats /seat/1 … /seat/3: 3 Targets (A to C), 1 entry, to Seats"),
+        message.starts_with(
+            "Imported Seats /seat/1 … /seat/3: 3 Surfaces (A to C), 1 entry, to Seats"
+        ),
         "{message}"
     );
     // One undo takes all of it back.
@@ -281,7 +282,7 @@ fn three_nodes_dropped_give_three_targets_on_consecutive_tracks_sharing_one_defi
     assert!(
         ["A", "B", "C"]
             .iter()
-            .all(|name| targets(&app, name).is_empty())
+            .all(|name| surfaces(&app, name).is_empty())
     );
     assert_eq!(app.project().outputs.len(), outputs);
 }
@@ -310,7 +311,7 @@ fn return_loads_the_chosen_nodes_from_the_selected_track() {
     );
     let paths: Vec<String> = ["A", "B", "C"]
         .iter()
-        .flat_map(|name| targets(&app, name))
+        .flat_map(|name| surfaces(&app, name))
         .map(|(_, path, _)| path)
         .collect();
     assert_eq!(paths, ["/seat/1", "/seat/2", "/seat/3"]);
@@ -351,7 +352,7 @@ fn the_whole_drop_is_refused_when_the_tracks_run_out() {
     );
     browser(&mut app, BrowserAction::Release);
     assert_eq!(app.project_revision(), revision, "nothing placed");
-    assert!(targets(&app, "A").is_empty() && targets(&app, "B").is_empty());
+    assert!(surfaces(&app, "A").is_empty() && surfaces(&app, "B").is_empty());
     assert_eq!(
         app.status.message(),
         Some("3 nodes need 3 tracks from A on: there are 2"),
@@ -408,7 +409,7 @@ fn the_whole_drop_is_refused_when_a_path_would_move_an_address() {
     assert!(
         ["A", "B", "C"]
             .iter()
-            .all(|name| targets(&app, name).is_empty())
+            .all(|name| surfaces(&app, name).is_empty())
     );
     assert_eq!(
         app.project().outputs.len(),
@@ -561,9 +562,9 @@ fn a_drop_whose_refetch_fails_imports_nothing_and_says_so() {
 /// window the bar's message box showed 66 to 72 characters on 2026-12-09, by the font's widths
 /// (captures cut lines at 66, 69 and 72); the line it replaced, "…: 3 entries each on 3 tracks,
 /// Strings to All, sharing one definition, sending to bopOS (127.0.0.1:5552)", ran past it by
-/// half again. What, how many Targets and on which tracks come first, so a cut takes the Output.
+/// half again. What, how many Surfaces and on which tracks come first, so a cut takes the Output.
 #[test]
-fn a_fleet_status_line_counts_the_targets_and_fits_the_bar() {
+fn a_fleet_status_line_counts_the_surfaces_and_fits_the_bar() {
     const FITS: usize = 70;
     let tracks = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
     let bopos = ("bopOS".to_owned(), "127.0.0.1:5552".to_owned());
@@ -571,7 +572,7 @@ fn a_fleet_status_line_counts_the_targets_and_fits_the_bar() {
     let fleet = imported_text("bopOS /0 … /53", 15, &seats, Some(&bopos), 0);
     assert_eq!(
         fleet,
-        "Imported bopOS /0 … /53: 54 Targets (T1 to T54), 15 entries, to bopOS"
+        "Imported bopOS /0 … /53: 54 Surfaces (T1 to T54), 15 entries, to bopOS"
     );
     assert!(
         fleet.chars().count() <= FITS,
@@ -587,7 +588,7 @@ fn a_fleet_status_line_counts_the_targets_and_fits_the_bar() {
     );
     assert_eq!(
         three,
-        "Imported bopOS /0 … /2: 3 Targets (Seat 0 to Seat 2), 15 entries, to bopOS"
+        "Imported bopOS /0 … /2: 3 Surfaces (Seat 0 to Seat 2), 15 entries, to bopOS"
     );
     // One node on one track keeps its words, the Output's address included.
     assert_eq!(
@@ -597,7 +598,7 @@ fn a_fleet_status_line_counts_the_targets_and_fits_the_bar() {
 }
 
 /// Three or more chosen nodes drag as the first and the last with a count, and the status line
-/// names them without it, since it counts the Targets.
+/// names them without it, since it counts the Surfaces.
 #[test]
 fn several_chosen_nodes_drag_with_a_count_and_report_without_one() {
     let mut app = app_with(&["A"]);
@@ -630,10 +631,10 @@ fn expanded(app: &App, names: &[&str]) -> Vec<bool> {
         .collect()
 }
 
-/// An imported Target opens collapsed, from a single drop or a fleet's (decided 2026-12-09): its face
+/// An imported Surface opens collapsed, from a single drop or a fleet's (decided 2026-12-09): its face
 /// is the receiver's controls, and the editor beside it took about 450 px.
 #[test]
-fn an_imported_target_opens_collapsed_from_one_node_or_a_fleet() {
+fn an_imported_surface_opens_collapsed_from_one_node_or_a_fleet() {
     let clock = crate::gesture_clock::test::Clock::new();
     let stub = serve_seats();
     let mut app = app_with(&["A", "B", "C", "D"]);

@@ -794,7 +794,7 @@ fn message_rows_take_added_and_selected_hits_and_stay_in_the_events_tab() {
         app.clip_view.editor.message_for(key, &clip),
         Some(MessageKey("m1".into()))
     );
-    // Select all in Events reaches the message lanes as well as the Target's rows.
+    // Select all in Events reaches the message lanes as well as the Surface's rows.
     let visible = app
         .clip_view
         .editor
@@ -833,7 +833,7 @@ mod triggers_group {
             Command::Edit(ProjectEdit::AddDevice {
                 track: key.track,
                 kind: qtable_engine::model::NewDevice::Triggers,
-                before: None,
+                at: None,
             }),
         ));
         let id = app.project().track(key.track).unwrap().devices[0].id;

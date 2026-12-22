@@ -5,7 +5,7 @@
 //! bottom; a capture into an existing clip replaces that argument's envelope and keeps the rest.
 //! Launching the clip sends each addressed parameter once, on its launch beat, changed or not.
 //! The capture is one undo step and sends nothing itself.
-use qtable_engine::edit::{self, CaptureDestination, DefinitionEdit, ProjectEdit, TargetEdit};
+use qtable_engine::edit::{self, CaptureDestination, DefinitionEdit, ProjectEdit, SurfaceEdit};
 use qtable_engine::engine::{Command, Engine};
 use qtable_engine::model::*;
 use qtable_test_support::TestReceiver;
@@ -27,15 +27,15 @@ fn define(p: &mut Project, device: DeviceId, edit: DefinitionEdit) {
     apply(p, edit);
 }
 
-/// A Target named `name` on `track`, with a one-argument parameter at `/<name>/level` and a
+/// A Surface named `name` on `track`, with a one-argument parameter at `/<name>/level` and a
 /// two-argument one at `/<name>/xy`.
-fn add_target(p: &mut Project, track: TrackId, name: &str) -> DeviceId {
+fn add_surface(p: &mut Project, track: TrackId, name: &str) -> DeviceId {
     apply(
         p,
         ProjectEdit::AddDevice {
             track,
-            kind: NewDevice::Target,
-            before: None,
+            kind: NewDevice::Surface,
+            at: None,
         },
     );
     let device = p.track(track).unwrap().devices.last().unwrap().id;
@@ -56,7 +56,7 @@ fn add_target(p: &mut Project, track: TrackId, name: &str) -> DeviceId {
             },
         );
     }
-    let xy = p.target_view(device).unwrap().parameters()[1].key.clone();
+    let xy = p.surface_view(device).unwrap().parameters()[1].key.clone();
     define(
         p,
         device,
@@ -69,7 +69,7 @@ fn add_target(p: &mut Project, track: TrackId, name: &str) -> DeviceId {
 }
 
 /// A set at 480 BPM (a bar of 4/4 lasts half a second) with launch quantisation off, two scenes,
-/// and two tracks routed to one Output on `port`. Rig holds the Target "Kick"; Other holds nothing.
+/// and two tracks routed to one Output on `port`. Rig holds the Surface "Kick"; Other holds nothing.
 fn set(port: u16) -> (Project, DeviceId) {
     let mut p = Project {
         tempo: Tempo::new(480.0).unwrap(),
@@ -92,14 +92,14 @@ fn set(port: u16) -> (Project, DeviceId) {
             },
         );
     }
-    let kick = add_target(&mut p, RIG, "kick");
+    let kick = add_surface(&mut p, RIG, "kick");
     (p, kick)
 }
 
 /// The `index`th parameter's argument `field` (0 or 1) on `device`.
 fn argument(p: &Project, device: DeviceId, index: usize, field: usize) -> ArgumentRef {
     let key = ParameterKey(
-        p.target_view(device).unwrap().parameters()[index]
+        p.surface_view(device).unwrap().parameters()[index]
             .key
             .0
             .clone(),
@@ -333,9 +333,9 @@ fn a_capture_of_a_path_variable_sends_to_the_captured_box() {
     let (mut p, kick) = set(receiver.addr().port());
     apply(
         &mut p,
-        ProjectEdit::EditTarget {
+        ProjectEdit::EditSurface {
             device: kick,
-            edit: TargetEdit::AddVariable {
+            edit: SurfaceEdit::AddVariable {
                 name: "box".into(),
                 values: VariableValues::parse("0..3").unwrap(),
             },
@@ -389,7 +389,7 @@ fn a_capture_of_a_path_variable_sends_to_the_captured_box() {
 fn two_devices_go_into_one_clip_named_after_the_track() {
     let receiver = TestReceiver::bind().unwrap();
     let (mut p, kick) = set(receiver.addr().port());
-    let snare = add_target(&mut p, RIG, "snare");
+    let snare = add_surface(&mut p, RIG, "snare");
     let a = level(&p, kick);
     store(&mut p, RIG, &a, 0.1);
     let a = level(&p, snare);
@@ -419,24 +419,24 @@ fn two_devices_go_into_one_clip_named_after_the_track() {
 }
 
 #[test]
-fn a_target_sharing_a_definition_captures_its_own_values_and_leaves_the_others() {
+fn a_surface_sharing_a_definition_captures_its_own_values_and_leaves_the_others() {
     let receiver = TestReceiver::bind().unwrap();
     let (mut p, kick) = set(receiver.addr().port());
     apply(
         &mut p,
         ProjectEdit::AddDevice {
             track: OTHER,
-            kind: NewDevice::Target,
-            before: None,
+            kind: NewDevice::Surface,
+            at: None,
         },
     );
     let twin = p.track(OTHER).unwrap().devices[0].id;
     let shared = p.device(kick).unwrap().1.definition_id().unwrap();
     apply(
         &mut p,
-        ProjectEdit::EditTarget {
+        ProjectEdit::EditSurface {
             device: twin,
-            edit: TargetEdit::UseDefinition(shared),
+            edit: SurfaceEdit::UseDefinition(shared),
         },
     );
     let a = level(&p, kick);
@@ -827,7 +827,7 @@ fn a_capture_of_particles_is_what_the_device_reads_when_it_launches() {
         ProjectEdit::AddDevice {
             track: OTHER,
             kind: NewDevice::Particles,
-            before: None,
+            at: None,
         },
     );
     let particles = p[OTHER].devices[0].id;
@@ -880,6 +880,8 @@ fn the_value_in_force_is_the_curve_or_held_value_else_the_stored_one() {
     assert_eq!(in_force(0.2, Some((0.7, AutomationState::Following))), 0.7);
     assert_eq!(in_force(0.2, Some((0.7, AutomationState::Held))), 0.7);
     assert_eq!(in_force(0.2, Some((0.7, AutomationState::Overridden))), 0.2);
+    // A write stored nothing: only the published value carries it.
+    assert_eq!(in_force(0.2, Some((0.7, AutomationState::Written))), 0.7);
     assert_eq!(in_force(0.2, None), 0.2);
 }
 

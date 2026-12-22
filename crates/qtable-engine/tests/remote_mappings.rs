@@ -585,8 +585,8 @@ fn mappings_follow_scene_and_device_ids_and_survive_clip_and_range_edits() {
         ProjectEdit::MoveTrack { from: 0, to: 1 },
         ProjectEdit::AddDevice {
             track: TrackId(1),
-            kind: NewDevice::Target,
-            before: Some(DeviceId(1)),
+            kind: NewDevice::Surface,
+            at: Some(qtable_engine::model::ChainGap::Before(DeviceId(1))),
         },
         ProjectEdit::MoveDevice {
             device: DeviceId(1),

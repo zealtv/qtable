@@ -13,12 +13,13 @@ mod v24;
 mod v25;
 mod v26;
 mod v27;
+mod v28;
 
-/// Format 17 moved Target definitions into the project's registry (`Project.definitions`), and
+/// Format 17 moved Surface definitions into the project's registry (`Project.definitions`), and
 /// format 18 added to those definitions descriptions, an event's trigger encoding (Bare, Nil or
 /// Impulse), and what an imported entry records about its source, and format 19 the definition's
 /// own source record (the mount a template's relative entries sit under), and format 20 the
-/// snapshot an import keeps of what the receiver sent, and format 21 path variables: a Target's
+/// snapshot an import keeps of what the receiver sent, and format 21 path variables: a Surface's
 /// `variables`, braces in its Target Path, a hit's pinned `variables`, and each variable's control
 /// `value` (stored now, so the build that makes the control live needs no bump), and format 22 a
 /// scene's `tempo` and `time_signature`, and format 23 a variable's `values` as one ordered list of
@@ -29,16 +30,21 @@ mod v27;
 /// 4.3.0. Format 27 adds no stored field: it lets an event's unranged Float or Int argument use the
 /// Toggle or Enum control, which every earlier format refuses (decided 2026-12-19, so that a build
 /// that reads format 26 says the set is newer rather than calling it invalid), and shipped in
-/// release 4.4.0. Format 28 is the format that Triggers and target references store into
-/// (decided 2026-12-20: both ship on one format): it adds the Triggers device kind. A release
-/// carries a public format forward (decided 2026-12-15), so this build reads formats 24 to 27
-/// through the frozen readers in `file/v24.rs`, `file/v25.rs`, `file/v26.rs` and `file/v27.rs`,
-/// each with the controls its format allowed, and its own format. It refuses every other by its header: formats 17 to 23 never
+/// release 4.4.0. Format 28 was the format that Triggers and target references stored into
+/// (decided 2026-12-20: both ship on one format): it added the Triggers device kind, and shipped in
+/// release 4.5.0. Format 29 opens the format that the next release stores into (decided
+/// 2026-12-21: its stored changes ship together); it stores the Control Surface's device kind as
+/// `Surface`, where formats 24 to 28 wrote `Target` (renamed 2026-12-21), and the frozen readers
+/// rename a device or definition still called "Target" by default to "Control Surface". A release
+/// carries a public format forward (decided 2026-12-15), so this build reads formats 24 to 28
+/// through the frozen readers in `file/v24.rs`, `file/v25.rs`, `file/v26.rs`, `file/v27.rs` and
+/// `file/v28.rs`, each with the controls its format allowed, and its own format. It refuses every
+/// other by its header: formats 17 to 23 never
 /// shipped, and the frozen readers for formats 1 to 15 went with format 16 (no migration, decided
 /// 2026-12-06: there were no production sets to carry). A reader for format 19, which format 20
 /// only adds one optional field to, was cut on 2026-12-08: no release wrote it, and only sets saved
 /// by that week's development builds hold it.
-pub const FORMAT_VERSION: u32 = 28;
+pub const FORMAT_VERSION: u32 = 29;
 
 #[derive(Debug)]
 pub enum FileError {
@@ -74,7 +80,7 @@ struct ProjectFile {
 /// Bump checklist, in order:
 /// 1. Before reshaping or adding to a stored type, copy its present shape (and the types above it
 ///    that aren't copied yet) into the frozen reader `file/vN.rs` that still reads the format
-///    (today `file/v24.rs` to `file/v27.rs`, which state the rule), and extend
+///    (today `file/v24.rs` to `file/v28.rs`, which state the rule), and extend
 ///    that reader's upgrade step to the new model. Only a format that shipped needs a reader; a development-only format may be refused
 ///    instead, as formats 17 and 18 are.
 /// 2. Bump `FORMAT_VERSION` for any new stored field or enum variant, defaulted or not, and for a
@@ -102,7 +108,50 @@ fn read(version: u32, source: &str, options: &ron::Options) -> Result<Project, F
             Ok(project)
         }
         27 => v27::read(source, options),
+        28 => v28::read(source, options),
         _ => Err(FileError::UnsupportedVersion(version)),
+    }
+    .map(|mut project| {
+        if version < FORMAT_VERSION {
+            name_surfaces(&mut project);
+        }
+        project
+    })
+}
+
+/// Give an older set's Control Surfaces the name a new one has: formats up to 28 named a new
+/// device, and the definition made with it, "Surface", the device's old name (renamed
+/// 2026-12-21). Only that exact default changes; a name the user typed stays.
+fn name_surfaces(project: &mut Project) {
+    use crate::model::{OLD_SURFACE_NAME, SURFACE_NAME};
+    let definitions = &project.definitions;
+    let tracks = project
+        .tracks
+        .iter_mut()
+        .chain(project.outputs.iter_mut())
+        .chain([&mut project.main]);
+    for track in tracks {
+        // A track is shared until written to, so look before touching it.
+        let named = |device: &crate::model::Device| {
+            device.name == OLD_SURFACE_NAME && device.surface_view(definitions).is_some()
+        };
+        if !track.devices.iter().any(named) {
+            continue;
+        }
+        for device in track.devices.iter_mut().filter(|device| named(device)) {
+            device.name = SURFACE_NAME.to_owned();
+        }
+    }
+    let old: Vec<_> = project
+        .definitions
+        .iter()
+        .filter(|definition| definition.name == OLD_SURFACE_NAME)
+        .map(|definition| definition.id)
+        .collect();
+    for id in old {
+        if let Some(definition) = project.definitions.get_mut(id) {
+            definition.name = SURFACE_NAME.to_owned();
+        }
     }
 }
 
@@ -196,6 +245,33 @@ fn replace_file(
         fs::File::open(parent)?.sync_all()?;
     }
     Ok(())
+}
+
+/// `text`, a set saved as format `from`, as the current format would hold it: the header, the
+/// Control Surface's kind and the default names reading renames. For the frozen readers' tests,
+/// which compare a fixture read through its reader with the same set read as the live format.
+#[cfg(test)]
+pub(crate) fn as_current(text: &str, from: u32) -> String {
+    text.replace(
+        &format!("version: {from},"),
+        &format!("version: {FORMAT_VERSION},"),
+    )
+    .replace("Target((", "Surface((")
+    .replace(
+        &format!("name: \"{}\",", crate::model::OLD_SURFACE_NAME),
+        &format!("name: \"{}\",", crate::model::SURFACE_NAME),
+    )
+}
+
+/// `text`, a set saved as the current format, as format `to` would hold it: the header and the
+/// Control Surface's kind. Only for sets that hold nothing else `to` lacks.
+#[cfg(test)]
+pub(crate) fn as_format(text: &str, to: u32) -> String {
+    text.replace(
+        &format!("version: {FORMAT_VERSION},"),
+        &format!("version: {to},"),
+    )
+    .replace("Surface((", "Target((")
 }
 
 #[cfg(test)]
@@ -448,6 +524,7 @@ mod tests {
             "../../examples/grid-demo.ron",
             "../../examples/particles-small-groups.ron",
             "../../examples/particles-large-groups.ron",
+            "../../examples/surfaces.ron",
         ] {
             let project =
                 load(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file)).unwrap();
@@ -475,10 +552,10 @@ mod tests {
             for track in project.tracks.iter() {
                 for device in &track.devices {
                     assert_ne!(device.name, "Target", "{shown}: track {:?}", track.name);
-                    let Some(target) = device.target_view(&project.definitions) else {
+                    let Some(surface) = device.surface_view(&project.definitions) else {
                         continue;
                     };
-                    for event in target.events() {
+                    for event in surface.events() {
                         assert!(
                             !event.name.is_empty(),
                             "{shown}: unnamed event {:?} on {:?}",
@@ -489,7 +566,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(seen, 11);
+        assert_eq!(seen, 12);
     }
 
     #[test]
@@ -533,7 +610,7 @@ mod tests {
 
     #[test]
     fn a_format_16_set_is_refused_with_the_version_error() {
-        // Format 17 moved Target entries into the definition registry with no migration
+        // Format 17 moved Surface entries into the definition registry with no migration
         // (decided 2026-12-06: no production sets to carry), so a format-16 set, and every
         // older one, is refused by its header with the version error, whatever its body holds.
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -550,7 +627,7 @@ mod tests {
         );
         assert_eq!(
             error.to_string(),
-            "unsupported project format version 16; this build supports version 28"
+            "unsupported project format version 16; this build supports version 29"
         );
         // Formats 17 and 18 never shipped and have no reader either: each only adds to the shapes
         // before it, but a reader would have to say so in the version error, and no set in use

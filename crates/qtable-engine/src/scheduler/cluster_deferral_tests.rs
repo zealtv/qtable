@@ -77,7 +77,7 @@ fn manual_track(id: u64, delay_ms: f64) -> Track {
 fn event_of(sim: &Sim, track: u64) -> EventRef {
     let track = sim.planner.project.track(TrackId(track)).unwrap();
     let target = track.devices[0]
-        .target_view(&sim.planner.project.definitions)
+        .surface_view(&sim.planner.project.definitions)
         .unwrap();
     EventRef {
         device: track.devices[0].id,

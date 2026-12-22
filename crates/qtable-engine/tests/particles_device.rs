@@ -47,14 +47,15 @@ fn the_fixture_stores_every_setting_and_value_the_device_has() {
     project.validate().unwrap();
     let (track, device, particles) = particles_of(&project);
     assert_eq!(device.name, "Blobs");
-    // A Generator stands ahead of the Target in the chain.
+    // The format-16 build put Particles ahead of the Surface, and the chain keeps the order the
+    // file holds.
     assert_eq!(
         track
             .devices
             .iter()
-            .map(|d| d.kind.capabilities().category)
+            .map(|d| d.kind.default_name())
             .collect::<Vec<_>>(),
-        [DeviceCategory::Generator, DeviceCategory::Target]
+        ["Particles", "Control Surface"]
     );
     let settings = &particles.settings;
     assert_eq!((settings.seed, settings.id_offset), (7, 100));
@@ -215,7 +216,7 @@ fn engine() -> (Engine, DeviceId, DeviceId) {
     let target = project
         .tracks
         .iter()
-        .find_map(|t| t.targets(&project.definitions).next())
+        .find_map(|t| t.surfaces(&project.definitions).next())
         .unwrap()
         .id();
     let particles = particles.id;
@@ -439,25 +440,25 @@ fn adding_a_generator_to_a_group_or_an_output_is_refused() {
                 .execute(Command::Edit(ProjectEdit::AddDevice {
                     track,
                     kind: NewDevice::Particles,
-                    before: None,
+                    at: None,
                 }))
                 .is_err()
         );
     }
     assert_eq!(engine.project(), &before);
-    // On a track with clips it goes in, ahead of the Target.
+    // On a track with clips it goes in: with no gap chosen, after the chain's last source.
     let clips = particles_of(engine.project()).0.id;
     engine
         .execute(Command::Edit(ProjectEdit::AddDevice {
             track: clips,
             kind: NewDevice::Particles,
-            before: None,
+            at: None,
         }))
         .unwrap();
     let chain = &engine.project().track(clips).unwrap().devices;
     assert_eq!(chain.len(), 3);
-    assert!(matches!(chain[1].kind, DeviceKind::Particles(_)));
-    assert!(matches!(chain[2].kind, DeviceKind::Target(_)));
+    assert!(matches!(chain[1].kind, DeviceKind::Surface(_)));
+    assert!(matches!(chain[2].kind, DeviceKind::Particles(_)));
 }
 
 // ---- A frame outgrows a datagram, proved against a real encoder. ----

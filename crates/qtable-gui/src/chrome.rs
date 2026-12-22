@@ -281,10 +281,14 @@ pub(crate) fn view<'a>(
         // Only Clip View resizes, by its top edge, as in Live; Device View alone keeps its height.
         main = main.push(dividers::handle(Divider::Detail, clip.is_some()));
         let band_height = detail_height.map_or(Length::FillPortion(2), Length::Fixed);
-        let info = app
-            .chrome
-            .info_open
-            .then(|| info::view(&app.info, app.project(), &app.receivers));
+        let info = app.chrome.info_open.then(|| {
+            info::view(
+                &app.info,
+                app.project(),
+                &app.snapshot.automation,
+                &app.receivers,
+            )
+        });
         let clip = clip.map(|clip| detail_pane(app, clip, crate::detail_switch::View::Clip));
         let devices =
             devices.map(|devices| detail_pane(app, devices, crate::detail_switch::View::Devices));
@@ -326,8 +330,13 @@ pub(crate) fn view<'a>(
         // With the Detail View collapsed the Info View keeps its own strip.
         content = content.push(
             row![
-                container(info::view(&app.info, app.project(), &app.receivers))
-                    .height(Length::Fixed(120.0)),
+                container(info::view(
+                    &app.info,
+                    app.project(),
+                    &app.snapshot.automation,
+                    &app.receivers
+                ))
+                .height(Length::Fixed(120.0)),
                 Space::new().width(Length::Fill)
             ]
             .spacing(4),

@@ -47,10 +47,10 @@ fn value(automation: &Automation, target: &ParameterRef, at: Instant, delay: f64
 fn planner_keeps_each_discrete_jump_across_looped_eighth_notes() {
     let mut project = super::super::tests::project(0.0, true);
     let track = &mut project.tracks[0];
-    let device = track.first_target_mut_or_insert(&mut project.definitions, || DeviceId(99));
+    let device = track.first_surface_mut_or_insert(&mut project.definitions, || DeviceId(99));
     let device_id = device.id();
-    let target = device.into_definition();
-    target.parameters.push(ParameterDef {
+    let surface = device.into_definition();
+    surface.parameters.push(ParameterDef {
         key: EntryKey("toggle".into()),
         name: String::new(),
         path: OscAddress::Relative("/toggle".into()),
@@ -476,10 +476,10 @@ fn named_updates_share_unrelated_preparation_and_update_undriven_message_argumen
     let (mut planner, clock, mut automation, start, volume) = setup(200.0, true);
     let mut project = (*planner.project).clone();
     let track = &mut project.tracks[0];
-    let device = track.first_target_mut_or_insert(&mut project.definitions, || DeviceId(99));
+    let device = track.first_surface_mut_or_insert(&mut project.definitions, || DeviceId(99));
     let id = device.id();
-    let target = device.into_definition();
-    target.parameters.push(ParameterDef {
+    let surface = device.into_definition();
+    surface.parameters.push(ParameterDef {
         key: EntryKey("xy".into()),
         name: String::new(),
         path: OscAddress::Relative("/xy".into()),
@@ -692,12 +692,12 @@ impl Automation {
 }
 
 #[test]
-fn frame_sample_plan_cost_has_zero_allocations_for_mixer_and_max_arity_target() {
+fn frame_sample_plan_cost_has_zero_allocations_for_mixer_and_max_arity_surface() {
     use super::super::plan_cost_tests::allocations;
     let (mut p, c, mut a, now, mixer) = setup(200.0, true);
     let mut project = (*p.project).clone();
     let track = &mut project.tracks[0];
-    let device = track.first_target_mut_or_insert(&mut project.definitions, || DeviceId(99));
+    let device = track.first_surface_mut_or_insert(&mut project.definitions, || DeviceId(99));
     let device_id = device.id();
     let target = device.into_definition();
     target.parameters.push(ParameterDef {
@@ -755,7 +755,7 @@ fn frame_sample_plan_cost_has_zero_allocations_for_mixer_and_max_arity_target() 
     let values = &mut project.tracks[0]
         .device_mut(device_id)
         .unwrap()
-        .target_mut()
+        .surface_mut()
         .unwrap()
         .values;
     for i in (0..FieldDef::MAX_ARGUMENTS).filter(|i| i % 4 == 1) {

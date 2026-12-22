@@ -130,11 +130,11 @@ fn missing_targets_do_not_edit_the_project() {
 }
 
 #[test]
-fn a_target_parameter_resolves_by_key_whatever_its_position() {
+fn a_surface_parameter_resolves_by_key_whatever_its_position() {
     let mut track = Track::new(TrackId(1), "Track", 0);
     let mut definitions = Definitions::default();
     let target = track
-        .first_target_mut_or_insert(&mut definitions, || DeviceId(1))
+        .first_surface_mut_or_insert(&mut definitions, || DeviceId(1))
         .into_definition();
     for key in ["a", "b"] {
         target.parameters.push(ParameterDef {
@@ -177,7 +177,7 @@ fn field_existence_matches_resolution_for_probe_and_multi_argument_targets() {
     let mut track = Track::new(TrackId(1), "Track", 0);
     let mut definitions = Definitions::default();
     let target = track
-        .first_target_mut_or_insert(&mut definitions, || DeviceId(1))
+        .first_surface_mut_or_insert(&mut definitions, || DeviceId(1))
         .into_definition();
     target.parameters.push(ParameterDef {
         key: EntryKey("position".into()),
@@ -239,7 +239,7 @@ fn an_entry_key_resolves_to_the_argument_list_of_an_event_or_a_parameter() {
     let mut track = Track::new(TrackId(1), "Track", 0);
     let mut definitions = Definitions::default();
     let target = track
-        .first_target_mut_or_insert(&mut definitions, || DeviceId(1))
+        .first_surface_mut_or_insert(&mut definitions, || DeviceId(1))
         .into_definition();
     target.events.push(EventDef {
         key: EntryKey("cue".into()),

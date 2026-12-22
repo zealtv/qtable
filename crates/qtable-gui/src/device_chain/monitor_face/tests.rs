@@ -22,7 +22,7 @@ pub(super) fn app() -> (App, DeviceId) {
         Command::Edit(ProjectEdit::AddDevice {
             track,
             kind: NewDevice::Monitor,
-            before: None,
+            at: None,
         }),
     );
     let id = app.project().track(track).unwrap().devices[0].id;
@@ -719,7 +719,7 @@ fn clear_on_one_monitor_leaves_another_monitors_rows() {
         Command::Edit(ProjectEdit::AddDevice {
             track,
             kind: NewDevice::Monitor,
-            before: None,
+            at: None,
         }),
     );
     let ids: Vec<DeviceId> = app
@@ -777,6 +777,7 @@ fn playing() -> (App, DeviceId, qtable_test_support::TestReceiver) {
             definition: definition.clone().into(),
             arguments: vec![],
             variables: Default::default(),
+            chance: Default::default(),
         })
         .collect();
     track.slots[0].clip = Some(clip);
@@ -809,7 +810,7 @@ fn playing() -> (App, DeviceId, qtable_test_support::TestReceiver) {
         Command::Edit(ProjectEdit::AddDevice {
             track: TrackId(1),
             kind: NewDevice::Monitor,
-            before: None,
+            at: None,
         }),
     );
     let id = app
@@ -1227,7 +1228,13 @@ fn a_playing_monitors_rows_and_log_name_the_clip_that_sent() {
     tick_until(&mut app, id, |feed| {
         feed.rows.iter().any(|row| row.count >= 2) && !feed.log.is_empty()
     });
-    let clip = Source::clip(TrackId(1), qtable_engine::model::ClipId(1), 0);
+    // The clip hits the Surface's event, so the source names the Surface (DeviceId(1)) as well.
+    let clip = Source::hit(
+        TrackId(1),
+        qtable_engine::model::ClipId(1),
+        0,
+        Some(DeviceId(1)),
+    );
     let watch = app.monitors.get(id).unwrap();
     let shown = settings(&app, id);
     let (rows, _) = table(&watch.feed, &shown, &watch.baseline, false);
@@ -1347,4 +1354,108 @@ fn revealing_from_the_monitor_leaves_the_monitor_open() {
         device.expanded && device.active,
         "the Monitor still stands open"
     );
+}
+
+/// A block's hit shows in the Monitor as one row per message, as any message does: in line
+/// order, sent together, its comment sending nothing (expression language review, E.5).
+#[test]
+fn a_blocks_hit_lists_each_of_its_messages_in_the_monitor() {
+    use qtable_engine::model::{
+        BeatTime, Clip, ClipId, Event, HitRef, LIVE_CLIP_PALETTE, Lane, MessageBlock, MessageKey,
+        MessageLane, Project, Route, Scene, SceneFollowActions, SceneId, Tempo, Track,
+    };
+    let receiver = qtable_test_support::TestReceiver::bind().unwrap();
+    let out = TrackId(1001);
+    let mut track = Track::new(TrackId(1), "cues", 1);
+    track.route = Route::single(out);
+    let key = MessageKey("m1".into());
+    let mut clip = Clip::new(ClipId(1), "cues", BeatTime(3840), LIVE_CLIP_PALETTE[0]).unwrap();
+    clip.lanes.push(Lane::Message(MessageLane {
+        key: key.clone(),
+        block: MessageBlock::parse("/cue/go 1\n-- then log it\n/log 1\n/fade 0.5").unwrap(),
+    }));
+    clip.events = vec![Event {
+        position: BeatTime(0),
+        definition: HitRef::Message(key),
+        arguments: vec![],
+        variables: Default::default(),
+        chance: Default::default(),
+    }];
+    track.slots[0].clip = Some(clip);
+    let project = Project {
+        tempo: Tempo::new(120.0).unwrap(),
+        scenes: vec![Scene {
+            id: SceneId(1),
+            name: "scene".into(),
+            follow_actions: SceneFollowActions::default(),
+            tempo: None,
+            time_signature: None,
+        }],
+        tracks: vec![track],
+        outputs: vec![Track::new_output(
+            out,
+            "rx",
+            "127.0.0.1",
+            receiver.addr().port(),
+        )],
+        ..Project::default()
+    };
+    let mut app = App::new(Engine::new(project).unwrap(), "120".into(), None);
+    send(
+        &mut app,
+        Message::Grid(crate::grid::Action::SelectTrack(TrackId(1), false)),
+    );
+    crate::edit_actions::run_edit(
+        &mut app,
+        Command::Edit(ProjectEdit::AddDevice {
+            track: TrackId(1),
+            kind: NewDevice::Monitor,
+            at: None,
+        }),
+    );
+    let id = app.project().track(TrackId(1)).unwrap().devices[0].id;
+    crate::edit_actions::run_edit(
+        &mut app,
+        Command::Edit(ProjectEdit::SetDeviceExpanded {
+            device: id,
+            expanded: true,
+        }),
+    );
+    super::super::reconcile(&mut app);
+    act(&mut app, Action::View(id, MonitorView::Log));
+    send(&mut app, Message::Tick);
+    app.engine
+        .execute(Command::LaunchClip {
+            track: TrackId(1),
+            slot: 0,
+        })
+        .unwrap();
+    app.engine.execute(Command::Play).unwrap();
+    tick_until(&mut app, id, |feed| {
+        feed.log.len() >= 3 && feed.rows.len() >= 3
+    });
+    app.engine.execute(Command::Stop).unwrap();
+    let watch = app.monitors.get(id).unwrap();
+    // The log is newest first: the hit's first three messages, oldest last.
+    let first_hit: Vec<_> = watch.feed.log.iter().rev().take(3).collect();
+    assert_eq!(
+        first_hit
+            .iter()
+            .map(|(m, _)| (m.address.as_str(), m.args.clone()))
+            .collect::<Vec<_>>(),
+        [
+            ("/cue/go", vec![OscType::Int(1)]),
+            ("/log", vec![OscType::Int(1)]),
+            ("/fade", vec![OscType::Float(0.5)]),
+        ],
+        "one row per message line, in line order"
+    );
+    let spread = first_hit[2].0.at.duration_since(first_hit[0].0.at);
+    assert!(
+        spread < Duration::from_millis(5),
+        "sent together: {spread:?}"
+    );
+    let mut addresses: Vec<_> = watch.feed.rows.iter().map(|r| r.address.as_str()).collect();
+    addresses.sort_unstable();
+    assert_eq!(addresses, ["/cue/go", "/fade", "/log"], "a table row each");
 }

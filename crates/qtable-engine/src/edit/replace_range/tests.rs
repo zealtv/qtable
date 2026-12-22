@@ -19,6 +19,7 @@ fn hit(reference: &EventRef, time: u64, value: i32) -> Event {
         definition: reference.clone().into(),
         arguments: vec![OscArgument::Int(value)],
         variables: Default::default(),
+        chance: Default::default(),
     }
 }
 

@@ -1,5 +1,5 @@
 //! The Browser's Receivers section: OSCQuery servers and their namespaces, opened in place, whose
-//! nodes are dragged onto a track like a built-in device to import them as a Target.
+//! nodes are dragged onto a track like a built-in device to import them as a Surface.
 //!
 //! A server is added by typing its address (`host:port`, or a URL with a path) and pressing
 //! Return; one whose first fetch fails leaves the list again, its text back in the field. ▶ on
@@ -35,7 +35,7 @@ use crate::browser::DropTarget;
 use crate::messages::Message;
 use iced::Task;
 use qtable_engine::engine::Command;
-use qtable_engine::model::{Destination, DeviceId, Project, TrackId};
+use qtable_engine::model::{ChainGap, Destination, DeviceId, Project, TrackId};
 use qtable_engine::oscquery::{
     Endpoint, Fetched, FormChoice, FormStatus, ImportRequest, ImportTrack, Limits, Mapping,
     OutputChoice, SkipReason, SourceNode,
@@ -1059,9 +1059,9 @@ fn refetch_first(app: &mut App, id: ServerId, waiting: Waiting) -> Option<Task<M
 
 /// Import `node` from the tree as last fetched.
 fn import_now(app: &mut App, node: &NodeRef, target: DropTarget) {
-    let (track, before) = match target {
+    let (track, gap) = match target {
         DropTarget::Column(track) => (track, None),
-        DropTarget::Chain { track, before } => (track, before),
+        DropTarget::Chain { track, before } => (track, Some(ChainGap::before(before))),
         DropTarget::Empty => return,
     };
     let Some((server, namespace, found)) = app.receivers.node(node) else {
@@ -1090,7 +1090,7 @@ fn import_now(app: &mut App, node: &NodeRef, target: DropTarget) {
         tracks: vec![ImportTrack {
             track,
             path: None,
-            before,
+            gap,
         }],
         pick: (found.address != root).then(|| found.address.clone()),
         template: false,
@@ -1104,7 +1104,7 @@ fn import_now(app: &mut App, node: &NodeRef, target: DropTarget) {
 
 /// Plan `request` against `fetched` and submit its one edit: one undo step, nothing sent. The
 /// import sends to an Output that already sends to the receiver, else adds one. The status bar
-/// says what landed where (`what` names it), and the first new Target shows in the Detail View.
+/// says what landed where (`what` names it), and the first new Surface shows in the Detail View.
 fn commit(app: &mut App, fetched: &Fetched, mut request: ImportRequest, what: &str) {
     let Some(track) = request.tracks.first().map(|t| t.track) else {
         return;
@@ -1181,9 +1181,9 @@ fn devices_of(project: &Project, track: TrackId) -> Vec<DeviceId> {
 }
 
 /// The status line after an import: what came in, where, and the Output it sends to (`sending`,
-/// its name and `host:port`). A line for identical siblings counts its Targets and names its Output
+/// its name and `host:port`). A line for identical siblings counts its Surfaces and names its Output
 /// without the address, which the Output's strip shows, so that a receiver's 54 siblings read whole in
-/// the status bar at the default 1024 pt window, 66 to 72 characters: "Imported bopOS /0 … /53: 54 Targets
+/// the status bar at the default 1024 pt window, 66 to 72 characters: "Imported bopOS /0 … /53: 54 Surfaces
 /// (T1 to T54), 15 entries, to bopOS" (decided 2026-12-09, after "…: 3 entries each on 3
 /// tracks, Strings to All, sharing one definition, sending to bopOS (127.0.0.1:5552)" ran past
 /// the bar). The status bar's tooltip holds a line that is longer still.
@@ -1201,7 +1201,7 @@ fn imported_text(
         }
         ([one], None) => format!("Imported {what}: {entries} on {one}"),
         ([first, .., last], sending) => format!(
-            "Imported {what}: {} Targets ({first} to {last}), {entries}{}",
+            "Imported {what}: {} Surfaces ({first} to {last}), {entries}{}",
             tracks.len(),
             sending
                 .map(|(name, _)| format!(", to {name}"))

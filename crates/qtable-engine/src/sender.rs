@@ -1,5 +1,6 @@
 //! Address resolution, typed OSC packets, and synchronous UDP output.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::io;
 use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
@@ -10,8 +11,8 @@ use rosc::{OscMessage, OscPacket, OscType};
 use crate::meter::MeterTap;
 pub use crate::model::resolve_address;
 use crate::model::{
-    Draw, Event, HitMessage, HitValues, MessageArgument, OscArgument, ReadReference, Track,
-    TrackId, TriggerEncoding,
+    Draw, Event, Expression, HitMessage, HitValues, MessageArgument, OscArgument, ReadReference,
+    Track, TrackId, TriggerEncoding,
 };
 use crate::sent::{MessageKind, SentTap};
 use crate::source::Source;
@@ -36,15 +37,23 @@ pub fn event_packet(event: &Event, trigger: TriggerEncoding, resolved_address: &
 /// A clip's message lane has a Bare trigger, so an empty one sends a bare bang. A lane's
 /// expressions are drawn as their values go into the packet, with no list between; `draw`
 /// works out their key, and is called once at the first expression, never for a constant lane.
-/// Its references are read by `read`; None when one reads nothing, so the send carries nothing
-/// (its hit is consumed on time, as a hit that doesn't resolve is).
-pub(crate) fn hit_packet(
-    message: &HitMessage,
+/// The Surface values in them are read by `read`. Where an expression has no value on this send, in
+/// the address or an argument (a reference that reads nothing, a division by 0), there is no
+/// packet, so the send carries nothing (its hit is consumed on time, as a hit that doesn't resolve
+/// is); `no_value` then holds the expression, for its caller to report. It is set only on that path, so a send with every value pays
+/// nothing for it.
+pub(crate) fn hit_packet<'a>(
+    message: &HitMessage<'a>,
     own: &[OscArgument],
     resolved_address: &str,
     draw: impl FnOnce() -> Draw,
     read: ReadReference,
+    no_value: &Cell<Option<&'a Expression>>,
 ) -> Option<OscPacket> {
+    if let Some(expression) = message.unaddressed {
+        no_value.set(Some(expression));
+        return None;
+    }
     let args = match message.values {
         HitValues::OnHit(_) => own.iter().map(osc_type).collect(),
         HitValues::OnEvent(arguments) => arguments.iter().map(osc_type).collect(),
@@ -59,15 +68,21 @@ pub(crate) fn hit_packet(
                         MessageArgument::Float(value) => OscType::Float(*value),
                         MessageArgument::String(value) => OscType::String(value.clone()),
                         MessageArgument::Bool(value) => OscType::Bool(*value),
-                        MessageArgument::Expr(expression) => match expression.reference() {
-                            Some(reference) => osc_type(&read(reference)?),
-                            None => {
-                                let key = drawn.get_or_insert_with(|| {
-                                    draw.take().map_or_else(Draw::default, |draw| draw())
-                                });
-                                osc_type(&expression.evaluate(key)?)
-                            }
-                        },
+                        MessageArgument::Expr(expression) => {
+                            let value = match expression.reference() {
+                                Some(reference) => read(reference).and_then(|read| read.value),
+                                None => {
+                                    let key = drawn.get_or_insert_with(|| {
+                                        draw.take().map_or_else(Draw::default, |draw| draw())
+                                    });
+                                    expression.evaluate_with(key, read)
+                                }
+                            };
+                            osc_type(&value.or_else(|| {
+                                no_value.set(Some(expression));
+                                None
+                            })?)
+                        }
                     })
                 })
                 .collect::<Option<_>>()?
@@ -325,6 +340,14 @@ pub struct SendTiming {
     pub encode: Duration,
     pub socket: Duration,
     pub packets: usize,
+}
+
+/// Messages in a planned packet, including a block's dispatch container.
+pub(crate) fn packet_message_count(packet: &OscPacket) -> u64 {
+    match packet {
+        OscPacket::Message(_) => 1,
+        OscPacket::Bundle(b) => b.content.iter().map(packet_message_count).sum(),
+    }
 }
 
 #[cfg(test)]

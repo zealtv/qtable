@@ -604,7 +604,7 @@ fn a_field_that_moves_sends_every_tick() {
 
 #[test]
 fn a_point_field_can_be_sent_as_any_type() {
-    // Guards the declared conversion: Int and Bool, as the Target's table makes them.
+    // Guards the declared conversion: Int and Bool, as the Surface's table makes them.
     let mut device = device(5, 7, ParticleBounds::default());
     device.settings.update.arguments = vec![
         TemplateArgument::Point {

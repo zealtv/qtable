@@ -8,11 +8,11 @@
 //! Info View lists the line per destination with a "Sends" line.
 //!
 //! The composition reuses what playback and the path fields already use: `path_context::paths`
-//! for the Paths, `TargetView::resolved_path` and `hit_path::sounding_pins` for one hit's path
+//! for the Paths, `SurfaceView::resolved_path` and `hit_path::sounding_pins` for one hit's path
 //! variables, `ParameterInfo::sent_argument` for a parameter's values. A lane that holds hits has
 //! one builder whichever owns its message, a clip's message lane or a device's event: the owner
 //! says where the values live (`HitValues`), as playback asks it (`Track::hit_message`), and only
-//! a Target adds path variables and current values. A parameter sends every
+//! a Surface adds path variables and current values. A parameter sends every
 //! argument in its definition's order, the enveloped one among them (checked against the packet
 //! in this module's tests, 2026-12-14).
 
@@ -27,7 +27,7 @@ use crate::drafts::{Control, ControlId, Controls, DraftKey};
 use crate::info::{Id, Subject};
 use qtable_engine::model::{
     ArgumentRef, Clip, DeviceRef, Event, FieldDef, HitRef, HitValues, MessageArgument, OscAddress,
-    OscArgument, PathLevel, Project, TargetView, TrackId, TriggerEncoding, canonical_argument,
+    OscArgument, PathLevel, Project, SurfaceView, TrackId, TriggerEncoding, canonical_argument,
     resolve_address,
 };
 use std::borrow::Cow;
@@ -49,7 +49,7 @@ pub(crate) struct Source {
 pub(crate) struct Destination {
     pub(crate) name: String,
     pub(crate) active: bool,
-    /// Output, groups and track dim, then the parent piece mid (a Target's Path, or the track
+    /// Output, groups and track dim, then the parent piece mid (a Surface's Path, or the track
     /// for a message lane), as `path_context::paths` gives them; for one hit, the Target Path
     /// with its variables at the values the hit sends.
     pub(crate) prefix: Vec<Segment>,
@@ -68,6 +68,8 @@ pub(crate) enum Value {
     /// A message lane's expression, drawn at each send: the text between its braces, as typed.
     /// The line keeps it in its braces, as the lane does; the "Sends" line lists it bare.
     Drawn(String),
+    /// A setter or a comment, which goes to no address: the line whole, as typed.
+    Line(String),
 }
 
 /// How an argument reads beside the address.
@@ -75,7 +77,7 @@ pub(crate) enum Value {
 pub(crate) enum ArgumentInk {
     /// A hit's own value, a message lane's, or the value of the argument an envelope drives.
     Text,
-    /// A header's argument name, or a parameter's argument at the Target's current value beside
+    /// A header's argument name, or a parameter's argument at the Surface's current value beside
     /// the one an envelope drives.
     Dim,
     /// The argument the envelope drives, by name while no point is selected: automation red.
@@ -84,7 +86,7 @@ pub(crate) enum ArgumentInk {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Argument {
-    /// As the hit row and the Target face name it; empty for a message lane's values.
+    /// As the hit row and the Surface face name it; empty for a message lane's values.
     pub(crate) name: String,
     /// The OSC type tag it goes out with (`i`, `f`, `s`, `T`, `F`); differing tags of mixed
     /// values joined with `/`.
@@ -109,6 +111,7 @@ impl Argument {
             Value::Drawn(text) => {
                 Cow::Owned(super::lane_model::shown(&format!("{{{text}}}")).into_owned())
             }
+            Value::Line(text) => Cow::Borrowed(text),
         }
     }
 
@@ -120,6 +123,7 @@ impl Argument {
             Value::Mixed => Some(MIXED.to_owned()),
             Value::Unset => None,
             Value::Drawn(text) => Some(super::lane_model::shown(text.trim()).into_owned()),
+            Value::Line(text) => Some(text.clone()),
         };
         [Some(self.name.clone()).filter(|n| !n.is_empty()), value]
             .into_iter()
@@ -157,6 +161,9 @@ pub(crate) struct Line {
     pub(crate) editable: bool,
     /// What the Info View tells while the pointer rests on the line.
     pub(crate) subject: Option<Subject>,
+    /// How many lines follow this one in its block: the dim `+2` after the values. A block's
+    /// line reads its first message (decided 2026-12-21, as its compact views read it).
+    pub(crate) more_lines: usize,
 }
 
 impl Line {
@@ -268,6 +275,7 @@ pub(crate) fn readout<M: ControlMessage<DraftKey> + 'static>(
             };
             (argument.text().into_owned(), ink)
         })
+        .chain((line.more_lines > 0).then(|| (crate::block_lines::more(line.more_lines), Ink::Dim)))
         .collect();
     controls.path_readout(
         Control::new(
@@ -374,7 +382,7 @@ fn envelope_items(state: &State, key: ClipKey, target: &ArgumentRef) -> Vec<usiz
 }
 
 /// The message line for the editor's selection in the clip at `key`: the Message field while
-/// nothing or a message lane is selected, a read-out for a Target event or envelope lane, its
+/// nothing or a message lane is selected, a read-out for a Surface event or envelope lane, its
 /// hits or points, and None (the row shows nothing and takes no typing) for several lanes or a
 /// lane that sends nothing.
 pub(crate) fn of_selection(
@@ -386,7 +394,7 @@ pub(crate) fn of_selection(
     match selected(state, key, clip) {
         Selected::Nothing => Some(nothing(project, key.track)),
         Selected::Several => None,
-        Selected::One(lane, items) => of_source(
+        Selected::One(lane, items) => of_shown(
             project,
             &Source {
                 track: key.track,
@@ -439,14 +447,103 @@ pub(crate) fn of_chosen(
 /// it, or for an envelope whose parameter sends nothing itself (Device On, a path variable, a
 /// generator's shape).
 pub(crate) fn of_source(project: &Project, source: &Source) -> Option<Line> {
+    of_source_line(project, source, None)
+}
+
+/// `of_source` as the message line reads a block, by the one line its header shows
+/// (`MessageBlock::shown_at`): its message, or a setter or comment as typed, with no address.
+fn of_shown(project: &Project, source: &Source) -> Option<Line> {
+    let Some(block) = block_of(project, source) else {
+        return of_source(project, source);
+    };
+    let at = block.shown_at();
+    match block.message(at) {
+        Some(_) => of_source_line(project, source, Some(at)),
+        None => {
+            // A message lane is the Message field; a device's row reads out.
+            let editable = matches!(source.lane, Identity::Message(_));
+            no_message(source, block, editable)
+        }
+    }
+}
+
+/// `of_source` for one line of the lane's block (`line`, from 0): that line's message, or None
+/// for a line that sends nothing (a setter, a comment). `None` reads the block's first message, or
+/// in a block with none the line it shows by, as typed and with no address.
+pub(crate) fn of_source_line(
+    project: &Project,
+    source: &Source,
+    line: Option<usize>,
+) -> Option<Line> {
     let clip = project.clip(source.track, source.slot)?;
     match &source.lane {
-        Identity::Message(key) => hits(project, source, clip, &HitRef::Message(key.clone())),
-        Identity::Event(reference) => {
-            hits(project, source, clip, &HitRef::Event(reference.clone()))
-        }
+        Identity::Message(key) => hits(project, source, clip, &HitRef::Message(key.clone()), line),
+        Identity::Event(reference) => hits(
+            project,
+            source,
+            clip,
+            &HitRef::Event(reference.clone()),
+            line,
+        ),
         Identity::Envelope(target) => envelope(project, source, clip, target),
     }
+}
+
+/// The block a lane's hits send, when its owner holds one: a message lane's, a Triggers row's.
+pub(crate) fn block_of<'a>(
+    project: &'a Project,
+    source: &Source,
+) -> Option<&'a qtable_engine::model::MessageBlock> {
+    match &source.lane {
+        Identity::Message(key) => project
+            .clip(source.track, source.slot)?
+            .lanes
+            .iter()
+            .filter_map(|l| l.message())
+            .find(|m| m.key == *key)
+            .map(|m| &m.block),
+        Identity::Event(reference) => project.event(source.track, reference)?.1.block,
+        Identity::Envelope(_) => None,
+    }
+}
+
+/// The message `line` of `block` names, or its first message for no line.
+fn block_message(
+    block: &qtable_engine::model::MessageBlock,
+    line: Option<usize>,
+) -> Option<&qtable_engine::model::Message> {
+    match line {
+        None => block.first_message(),
+        Some(line) => match block.lines.get(line)? {
+            qtable_engine::model::MessageLine::Message(message) => Some(message),
+            _ => None,
+        },
+    }
+}
+
+/// The line of a block that shows by a setter or a comment: that line as typed, with no address,
+/// for it goes to none.
+fn no_message(
+    source: &Source,
+    block: &qtable_engine::model::MessageBlock,
+    editable: bool,
+) -> Option<Line> {
+    let shown = crate::block_lines::line_text(block.lines.get(block.shown_at())?);
+    Some(Line {
+        destinations: Vec::new(),
+        piece: None,
+        absolute: false,
+        arguments: vec![Argument {
+            name: String::new(),
+            tag: String::new(),
+            value: Value::Line(shown),
+            ink: ArgumentInk::Text,
+        }],
+        trigger: None,
+        editable,
+        subject: Some(Subject::Line(source.clone())),
+        more_lines: block.lines.len() - 1,
+    })
 }
 
 /// Nothing selected: the empty Message field after the track's Paths.
@@ -459,6 +556,7 @@ fn nothing(project: &Project, track: TrackId) -> Line {
         trigger: None,
         editable: true,
         subject: None,
+        more_lines: 0,
     }
 }
 
@@ -473,45 +571,78 @@ struct Owner<'a> {
     /// The Paths the piece sits under: the track's for a message lane, the device's own Path
     /// after them for an event.
     level: PathLevel,
-    /// The Target whose path variables one hit resolves and whose current values a header shows:
-    /// the Target's own answer, which no other owner has.
-    target: Option<TargetView<'a>>,
+    /// The Surface whose path variables one hit resolves and whose current values a header shows:
+    /// the Surface's own answer, which no other owner has.
+    surface: Option<SurfaceView<'a>>,
     /// A message lane is the Message field; a device's event reads out.
     editable: bool,
+    /// The lines of its block besides the one shown.
+    more_lines: usize,
 }
 
 /// The line of a lane that holds hits, whichever owns its message (a clip's message lane or a
 /// device's event); None while its owner no longer answers for it.
-fn hits(project: &Project, source: &Source, clip: &Clip, lane: &HitRef) -> Option<Line> {
+fn hits(
+    project: &Project,
+    source: &Source,
+    clip: &Clip,
+    lane: &HitRef,
+    line: Option<usize>,
+) -> Option<Line> {
     let track = source.track;
     let owner = match lane {
         HitRef::Message(key) => {
-            let message = clip
+            let lane = clip
                 .lanes
                 .iter()
                 .filter_map(|l| l.message())
                 .find(|m| m.key == *key)?;
+            let Some(message) = block_message(&lane.block, line) else {
+                return match line {
+                    Some(_) => None,
+                    None => no_message(source, &lane.block, true),
+                };
+            };
             // What `MessageLane::hit_message` sends, as typed: an expression stays unevaluated.
             Owner {
                 label: "Message",
                 path: message.path.address(),
-                values: HitValues::OnLane(&message.arguments),
+                values: HitValues::OnLane(message.arguments.as_slice()),
                 trigger: TriggerEncoding::Bare,
                 level: PathLevel::Under,
-                target: None,
+                surface: None,
                 editable: true,
+                more_lines: lane.block.lines.len().saturating_sub(1),
             }
         }
         HitRef::Event(event) => {
             let (device, info) = project.event(track, event)?;
+            if let Some(block) = info.block
+                && line.is_none()
+                && block.first_message().is_none()
+            {
+                return no_message(source, block, false);
+            }
+            // A Triggers row's block: the line asked for, else what the row says it sends.
+            let (path, values) = match (info.block, line) {
+                (Some(block), Some(_)) => {
+                    let message = block_message(block, line)?;
+                    (
+                        message.path.address(),
+                        HitValues::OnLane(message.arguments.as_slice()),
+                    )
+                }
+                _ => (info.path, info.values),
+            };
             Owner {
                 label: "Event",
-                path: info.path,
-                values: info.values,
+                path,
+                values,
                 trigger: info.trigger,
                 level: PathLevel::Device(device.id),
-                target: device.target_view(&project.definitions),
+                surface: device.surface_view(&project.definitions),
                 editable: false,
+                more_lines: info.block.map_or(0, |b| b.lines.len().saturating_sub(1)),
             }
         }
     };
@@ -523,7 +654,7 @@ fn hits(project: &Project, source: &Source, clip: &Clip, lane: &HitRef) -> Optio
         .collect();
     // One hit sends its own variables' values; a header or several hits keep the braces, as the
     // lane and the Info View show them.
-    let resolved = match (selected.as_slice(), &owner.target) {
+    let resolved = match (selected.as_slice(), &owner.surface) {
         ([hit], Some(target)) => Some(
             target
                 .resolved_path(&super::hit_path::sounding_pins(project, track, clip, hit))
@@ -548,18 +679,15 @@ fn hits(project: &Project, source: &Source, clip: &Clip, lane: &HitRef) -> Optio
             .iter()
             .map(|argument| match argument {
                 // An expression's value is drawn at each send: the line shows it as typed, with
-                // the type it was fixed to when typed. A reference's type is its parameter's,
-                // resolved against the track; one that names nothing there shows none.
+                // the type it was fixed to when typed. Where that hangs on a Surface value the
+                // track says; one that can send nothing there shows none.
                 MessageArgument::Expr(expression) => Argument {
                     name: String::new(),
-                    tag: match expression.reference() {
-                        Some(reference) => project
-                            .track(track)
-                            .and_then(|t| t.resolve_reference(&project.definitions, reference).ok())
-                            .map_or("", |resolved| resolved.field_type().type_tag()),
-                        None => expression.field_type().map_or("", |field| field.type_tag()),
-                    }
-                    .into(),
+                    tag: project
+                        .track(track)
+                        .and_then(|t| t.expression_type(&project.definitions, expression))
+                        .map_or("", |field| field.type_tag())
+                        .into(),
                     value: Value::Drawn(expression.text().to_owned()),
                     ink: ArgumentInk::Text,
                 },
@@ -579,7 +707,7 @@ fn hits(project: &Project, source: &Source, clip: &Clip, lane: &HitRef) -> Optio
             .enumerate()
             .map(|(position, field)| Argument {
                 name: field.display_name(position).into_owned(),
-                tag: (match (&owner.target, lane) {
+                tag: (match (&owner.surface, lane) {
                     (Some(target), HitRef::Event(event)) => {
                         target.current_argument(&event.key, field)
                     }
@@ -603,6 +731,7 @@ fn hits(project: &Project, source: &Source, clip: &Clip, lane: &HitRef) -> Optio
         trigger: owner.trigger.letter(),
         editable: owner.editable,
         subject: Some(Subject::Line(source.clone())),
+        more_lines: owner.more_lines,
     })
 }
 
@@ -646,11 +775,11 @@ fn envelope(project: &Project, source: &Source, clip: &Clip, target: &ArgumentRe
     let parameter = host.parameter(&target.parameter)?;
     let piece = host.address_piece(&target.parameter)?;
     let DeviceRef::Chain(device) = target.device;
-    // A Target's parameter reads as its Paths, the Target Path (mid) and its own path; another
+    // A Surface's parameter reads as its Paths, the Target Path (mid) and its own path; another
     // kind's piece comes whole, after the track's Paths.
     let (level, path) = match owner
         .device(device)
-        .and_then(|d| d.target_view(&project.definitions))
+        .and_then(|d| d.surface_view(&project.definitions))
         .and_then(|view| view.parameter(&target.parameter))
     {
         Some(definition) => (PathLevel::Device(device), definition.path.clone()),
@@ -724,6 +853,7 @@ fn envelope(project: &Project, source: &Source, clip: &Clip, target: &ArgumentRe
         trigger: None,
         editable: false,
         subject: Some(Subject::Line(source.clone())),
+        more_lines: 0,
     })
 }
 
@@ -741,7 +871,7 @@ fn relative(absolute: bool, destinations: impl FnOnce() -> Vec<Destination>) -> 
     if absolute { Vec::new() } else { destinations() }
 }
 
-/// The Paths before a piece at `level`, per destination; `target_path` replaces the Target's
+/// The Paths before a piece at `level`, per destination; `target_path` replaces the Surface's
 /// Path where one hit resolves its variables.
 fn destinations(
     project: &Project,
@@ -753,7 +883,9 @@ fn destinations(
         .into_iter()
         .map(|(destination, mut prefix)| {
             if let (Some(path), PathLevel::Device(_)) = (target_path, level)
-                && let Some(last) = prefix.last_mut().filter(|s| s.label == "Target")
+                && let Some(last) = prefix
+                    .last_mut()
+                    .filter(|s| s.label == qtable_engine::model::SURFACE_NAME)
             {
                 last.path = path.to_owned();
             }

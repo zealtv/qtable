@@ -472,7 +472,7 @@ pub(super) fn update_event(
 }
 
 /// Pin `value` for `variable` on each listed hit, or clear it. Validation then refuses a hit
-/// whose Target doesn't declare the variable, or a value outside its set.
+/// whose Surface doesn't declare the variable, or a value outside its set.
 pub(super) fn set_hits_variable(
     project: &mut Project,
     track: TrackId,

@@ -35,7 +35,7 @@ pub(in crate::scheduler) fn stream_clear(
 }
 
 /// The earliest overdue planned action in `pending` (in time order) that may sync automation at
-/// its beat: anything but a send (a clip launching or stopping on its boundary, a follow action).
+/// its beat: anything but a send or a run (a clip launching or stopping on its boundary, a follow action).
 /// Streams stamp nothing due at or after it until it has gone, since it may turn a Device On off
 /// there (decided 2026-12-11).
 pub(in crate::scheduler) fn held_beat(
@@ -48,7 +48,9 @@ pub(in crate::scheduler) fn held_beat(
         .find(|event| {
             !matches!(
                 event.action,
-                PlannedAction::Send { .. } | PlannedAction::Automate { .. }
+                PlannedAction::Send { .. }
+                    | PlannedAction::Automate { .. }
+                    | PlannedAction::Run { .. }
             )
         })
         .map(|event| event.at)
@@ -398,10 +400,11 @@ mod held_beat_tests {
             switch: None,
             follows: None,
             refers: None,
+            rehearsed: false,
         }
     }
 
-    /// A pass holds stream stamping back at the first overdue boundary, past any overdue send;
+    /// A pass holds stream stamping back at the first overdue boundary, past any overdue send or run;
     /// one not yet due, or overdue sends alone, hold nothing back.
     #[test]
     fn streams_wait_for_the_first_overdue_boundary_only() {
@@ -409,6 +412,7 @@ mod held_beat_tests {
         let ms = Duration::from_millis;
         let pending: VecDeque<_> = [
             event(t0, send()),
+            event(t0 + ms(1), PlannedAction::Run { hits: [].into() }),
             event(t0 + ms(5), PlannedAction::TrackSilent(TrackId(1))),
             event(t0 + ms(7), PlannedAction::StopTrack(TrackId(1))),
         ]

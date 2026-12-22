@@ -1,4 +1,4 @@
-//! Clip-owned messages share the hit timeline, routing and delivery path with Target hits.
+//! Clip-owned messages share the hit timeline, routing and delivery path with Surface hits.
 use qtable_engine::clock::{InternalClock, TempoClock};
 use qtable_engine::engine::{Command, Engine};
 use qtable_engine::model::*;
@@ -30,6 +30,7 @@ fn project() -> Project {
             definition: HitRef::Message(MessageKey("m1".into())),
             arguments: vec![],
             variables: Default::default(),
+            chance: Default::default(),
         })
         .collect();
     let mut track = Track::new(TRACK, "Track", 1).with_path("/track");
@@ -98,7 +99,7 @@ fn arguments() -> Vec<OscType> {
 }
 
 #[test]
-fn message_paths_compose_without_a_target_and_preserve_types_or_bare_bangs() {
+fn message_paths_compose_without_a_surface_and_preserve_types_or_bare_bangs() {
     for (text, address, args) in [
         (
             "/cue -7 1.25 \"two words\" true false",
@@ -263,7 +264,7 @@ fn retyping_a_playing_message_changes_the_next_hit_without_replaying_consumed_hi
 }
 
 #[test]
-fn mixed_target_and_message_hits_dispatch_in_order_and_device_off_leaves_messages_sending() {
+fn mixed_surface_and_message_hits_go_in_lane_order_and_device_off_leaves_messages_sending() {
     for on in [true, false] {
         let receiver = TestReceiver::bind().unwrap();
         let mut project = project();
@@ -277,8 +278,10 @@ fn mixed_target_and_message_hits_dispatch_in_order_and_device_off_leaves_message
             )
             .unwrap();
         project[TRACK].devices[0].active = on;
-        project[TRACK].devices[0].target_mut().unwrap().path = Path::new("/device").unwrap();
+        project[TRACK].devices[0].surface_mut().unwrap().path = Path::new("/device").unwrap();
         let clip = clip_mut(&mut project);
+        // Added around the message's hit, on its beat: the device's lane is above it, so both
+        // its hits go first.
         clip.events.truncate(1);
         clip.events.insert(0, target.clone());
         clip.events.push(target);
@@ -300,15 +303,15 @@ fn mixed_target_and_message_hits_dispatch_in_order_and_device_off_leaves_message
                 addresses,
                 [
                     "/out/group/track/device/target-hit",
-                    "/out/group/track/cue",
-                    "/out/group/track/device/target-hit"
+                    "/out/group/track/device/target-hit",
+                    "/out/group/track/cue"
                 ]
             );
             assert_eq!(received[0].1.args, [OscType::Int(42)]);
         } else {
             assert_eq!(addresses, ["/out/group/track/cue"]);
         }
-        assert_eq!(received[usize::from(on)].1.args, arguments());
+        assert_eq!(received[count - 1].1.args, arguments());
         engine.execute(Command::Stop).unwrap();
         engine.poll_events();
         let logged = engine.sent_recent(&SentScope::All, 20);

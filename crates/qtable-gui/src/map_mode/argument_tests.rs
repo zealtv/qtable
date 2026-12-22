@@ -1,4 +1,4 @@
-//! Which Target arguments offer a mapping, by the controls the whole window declares in Map
+//! Which Surface arguments offer a mapping, by the controls the whole window declares in Map
 //! Mode, and whether a learned mapping drives them. Every parameter argument maps in both modes, and so does every
 //! non-Text argument of an event: it sets the value the event's Bang sends and sends nothing.
 use super::tests::{act, send};
@@ -74,9 +74,9 @@ fn entries(parameter: bool) -> Vec<(&'static str, FieldDef)> {
 
 pub(crate) fn project(expanded: bool) -> Project {
     let mut project = crate::files::new_project();
-    let target = NewDevice::Target.build(DeviceId(1), &mut project.definitions);
+    let surface = NewDevice::Surface.build(DeviceId(1), &mut project.definitions);
     let track = &mut project.tracks[0];
-    track.devices.push(target);
+    track.devices.push(surface);
     track.devices[0].expanded = expanded;
     let device = project.definition_of_mut(DeviceId(1)).unwrap();
     for (key, field) in entries(true) {
@@ -188,9 +188,9 @@ fn held(app: &App, device: DeviceId, key: &str, parameter: bool) -> Option<f64> 
     match control_for(device, key, parameter) {
         ControlRef::Argument(field) => app.project().field(&field).map(|view| view.value),
         ControlRef::EventArgument { event, .. } => {
-            let target = app.project().target_view(event.device)?;
-            let field = &target.event(&event.key)?.fields[0];
-            target
+            let surface = app.project().surface_view(event.device)?;
+            let field = &surface.event(&event.key)?.fields[0];
+            surface
                 .current(&event.key, &field.key)
                 .and_then(CurrentValue::number)
         }
@@ -345,7 +345,7 @@ fn a_multi_argument_parameter_row_is_labelled_by_parameter_and_argument() {
     let described = describe_control(&project, &control).unwrap();
     assert_eq!(described.label, "Position y");
     assert_eq!(
-        described.path, "Track / Target",
+        described.path, "Track / Control Surface",
         "the parameter is not in the path"
     );
     let first = ControlRef::Argument(FieldRef {

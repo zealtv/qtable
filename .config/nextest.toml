@@ -27,7 +27,7 @@ timing = { max-threads = 1 }
 
 [[profile.default.overrides]]
 filter = '''
-    binary(/^(cluster_frames|envelope_playback|grid_lead|held_frame_commands|fire_event|sent_tap|meter_feed|monitor_device|cross_output_turns|bundle_flush|launch_quantisation|receive_time_admission|launch_from_stopped|transport_stop|message_playback|scheduler_marks|parameter_updates|scene_tempo_playback|timing)$/)
+    binary(/^(cluster_frames|envelope_playback|grid_lead|held_frame_commands|fire_event|sent_tap|meter_feed|monitor_device|cross_output_turns|bundle_flush|launch_quantisation|receive_time_admission|launch_from_stopped|transport_stop|message_playback|message_blocks|scheduler_marks|parameter_updates|scene_tempo_playback|timing)$/)
     | (binary_id(qtable-engine) & test(/^(scheduler::(plan_cost_tests|generators::tests)|engine::generator_tests)::/))
     | (binary_id(qtable-engine) & test(=oscquery::map::tests::many_forms_at_one_address_cost_linear_time))
     | (binary_id(qtable-gui::bin/qtable-gui) & test(/::double_click_reset_survives_selection_rebuilds_/))
@@ -40,7 +40,7 @@ retries = 1
 inherits = 'default'
 default-filter = '''
     not (
-        binary(/^(cluster_frames|envelope_playback|grid_lead|held_frame_commands|fire_event|sent_tap|meter_feed|monitor_device|cross_output_turns|bundle_flush|launch_quantisation|receive_time_admission|launch_from_stopped|transport_stop|message_playback|scheduler_marks|parameter_updates|scene_tempo_playback|timing)$/)
+        binary(/^(cluster_frames|envelope_playback|grid_lead|held_frame_commands|fire_event|sent_tap|meter_feed|monitor_device|cross_output_turns|bundle_flush|launch_quantisation|receive_time_admission|launch_from_stopped|transport_stop|message_playback|message_blocks|scheduler_marks|parameter_updates|scene_tempo_playback|timing)$/)
         | (binary_id(qtable-engine) & test(/^(scheduler::(plan_cost_tests|generators::tests)|engine::generator_tests)::/))
     | (binary_id(qtable-engine) & test(=oscquery::map::tests::many_forms_at_one_address_cost_linear_time))
         | (binary_id(qtable-gui::bin/qtable-gui) & test(/::double_click_reset_survives_selection_rebuilds_/))
@@ -51,7 +51,7 @@ default-filter = '''
 [profile.timing]
 inherits = 'default'
 default-filter = '''
-    binary(/^(cluster_frames|envelope_playback|grid_lead|held_frame_commands|fire_event|sent_tap|meter_feed|monitor_device|cross_output_turns|bundle_flush|launch_quantisation|receive_time_admission|launch_from_stopped|transport_stop|message_playback|scheduler_marks|parameter_updates|scene_tempo_playback|timing)$/)
+    binary(/^(cluster_frames|envelope_playback|grid_lead|held_frame_commands|fire_event|sent_tap|meter_feed|monitor_device|cross_output_turns|bundle_flush|launch_quantisation|receive_time_admission|launch_from_stopped|transport_stop|message_playback|message_blocks|scheduler_marks|parameter_updates|scene_tempo_playback|timing)$/)
     | (binary_id(qtable-engine) & test(/^(scheduler::(plan_cost_tests|generators::tests)|engine::generator_tests)::/))
     | (binary_id(qtable-engine) & test(=oscquery::map::tests::many_forms_at_one_address_cost_linear_time))
     | (binary_id(qtable-gui::bin/qtable-gui) & test(/::double_click_reset_survives_selection_rebuilds_/))

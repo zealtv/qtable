@@ -1,13 +1,13 @@
 //! `DefinitionEdit::MakeRelative`: turning an imported, absolute definition into a template
-//! that each Target's Path points at one subtree of (decided 2026-12-06). A receiver such as
+//! that each Surface's Path points at one subtree of (decided 2026-12-06). A receiver such as
 //! bopOS publishes one shape under `/strings`, `/winds` and `/3`; one definition then serves
-//! them all, and a Target's own Path picks the subtree.
+//! them all, and a Surface's own Path picks the subtree.
 //!
 //! The edit's promise is that no recipient's address changes. It is checked, not assumed: the
-//! addresses every Target's entries resolve to are listed before and after (the way playback
+//! addresses every Surface's entries resolve to are listed before and after (the way playback
 //! resolves them), and an edit that moved one is refused with the first few it moved. Only a
 //! relative address takes the destination, group and track Paths and the Target Path, so a
-//! definition is refused while any of those is set where its Targets are, and the user clears
+//! definition is refused while any of those is set where its Surfaces are, and the user clears
 //! them first. (Accepting listed changes could come later, if a real case wants it.)
 use super::{EditReport, definition::instance_mut};
 use crate::model::*;
@@ -49,11 +49,11 @@ pub(super) fn make_relative(
     // below compares each variable's first value only, so a pinned hit could move unnoticed.
     if project.users_of(id).into_iter().any(|(_, device)| {
         project
-            .target_view(device)
+            .surface_view(device)
             .is_some_and(|t| t.path().as_str().contains('{'))
     }) {
         return Err(err(
-            "a Target using this definition places a path variable in its Target Path; remove it first",
+            "a Surface using this definition places a path variable in its Target Path; remove it first",
         ));
     }
     let before = project.entry_addresses(id);
@@ -71,7 +71,7 @@ pub(super) fn make_relative(
 
     for (track, device) in project.users_of(id) {
         let path = &project
-            .target_view(device)
+            .surface_view(device)
             .expect("a user of the definition")
             .instance
             .path;
@@ -121,7 +121,7 @@ fn make_entries_relative(data: &mut DefinitionData, mount: &str) -> usize {
     count
 }
 
-/// The addresses in `before` that `after` doesn't hold unchanged: the same Target, recipient and
+/// The addresses in `before` that `after` doesn't hold unchanged: the same Surface, recipient and
 /// entry, with the address it had, or a different one (or none).
 fn moved<'a>(
     before: &'a [EntryAddress],
@@ -176,7 +176,7 @@ fn refusal(project: &Project, moved: &[(&EntryAddress, Option<&EntryAddress>)]) 
     let cause = moved
         .first()
         .and_then(|(was, _)| culprit(project, was))
-        .unwrap_or_else(|| "The Targets' own Paths".to_owned());
+        .unwrap_or_else(|| "The Surfaces' own Paths".to_owned());
     err(format!(
         "{cause} would move {count}. Clear it to use a template."
     ))

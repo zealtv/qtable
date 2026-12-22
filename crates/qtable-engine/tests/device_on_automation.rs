@@ -1,5 +1,5 @@
-//! Device On is every Target's first parameter (decided 2026-12-10), so a clip envelope or a
-//! mapping can switch it. Playback samples it at each send's beat: while it is off the Target
+//! Device On is every Surface's first parameter (decided 2026-12-10), so a clip envelope or a
+//! mapping can switch it. Playback samples it at each send's beat: while it is off the Surface
 //! sends nothing, neither hits nor parameter values, and turning it back on resends nothing;
 //! sending resumes with the next hit or value change. A Monitor switched off by automation stops
 //! reading.
@@ -15,9 +15,9 @@ const OUT: TrackId = TrackId(2);
 const BEAT: u64 = TICKS_PER_BEAT;
 
 /// A set at 480 BPM (a beat is 125 ms, a bar of 4/4 half a second) with one Output on `port`
-/// and one track routed to it. Its Target has an event `/hit` and a Float parameter `/level`;
+/// and one track routed to it. Its Surface has an event `/hit` and a Float parameter `/level`;
 /// slot 0 holds an unlooped clip of three bars with a hit in the middle of every beat, each
-/// carrying its beat's index. Returns the set and the Target's device.
+/// carrying its beat's index. Returns the set and the Surface's device.
 fn set(port: u16) -> (Project, DeviceId) {
     let mut p = Project {
         tempo: Tempo::new(480.0).unwrap(),
@@ -53,7 +53,7 @@ fn set(port: u16) -> (Project, DeviceId) {
     clip.events = hits;
     p[TRACK].slots[0].clip = Some(clip);
     p.validate().unwrap();
-    let definition = p.target_view(device).unwrap().instance.definition;
+    let definition = p.surface_view(device).unwrap().instance.definition;
     edit::apply(
         &mut p,
         ProjectEdit::EditDefinition {
@@ -77,7 +77,7 @@ fn device_on(device: DeviceId) -> ArgumentRef {
 }
 
 fn level(p: &Project, device: DeviceId) -> ArgumentRef {
-    let view = p.target_view(device).unwrap();
+    let view = p.surface_view(device).unwrap();
     let parameter = &view.parameters()[0];
     ArgumentRef {
         device: DeviceRef::Chain(device),
@@ -163,8 +163,8 @@ fn levels(messages: &[rosc::OscMessage]) -> Vec<f32> {
 }
 
 #[test]
-fn an_envelope_turns_a_target_off_for_bar_two_and_it_resumes_in_bar_three_without_a_resend() {
-    // The level steps to 0.6 in bar 2, while the Target is off, and to 0.9 in bar 3. A track
+fn an_envelope_turns_a_surface_off_for_bar_two_and_it_resumes_in_bar_three_without_a_resend() {
+    // The level steps to 0.6 in bar 2, while the Surface is off, and to 0.9 in bar 3. A track
     // delay or a look-ahead shifts the switch with what it gates: each send samples Device On at
     // its own beat.
     for delay_ms in [0.0, 150.0, -100.0] {
@@ -208,7 +208,7 @@ fn an_envelope_turns_a_target_off_for_bar_two_and_it_resumes_in_bar_three_withou
 }
 
 #[test]
-fn an_envelope_turns_a_stored_off_target_on() {
+fn an_envelope_turns_a_stored_off_surface_on() {
     // The envelope wins over the stored switch while the clip plays, as any automated
     // parameter's does.
     let receiver = TestReceiver::bind().unwrap();
@@ -275,7 +275,7 @@ fn a_monitor_turned_off_by_automation_stops_reading() {
         ProjectEdit::AddDevice {
             track: TRACK,
             kind: NewDevice::Monitor,
-            before: None,
+            at: None,
         },
     )
     .unwrap();
@@ -314,7 +314,7 @@ fn a_monitor_turned_off_by_automation_stops_reading() {
     assert!(!engine.device_on(monitor), "automation switched it off");
     assert!(engine.project().device(monitor).unwrap().1.active);
     // Off by automation: with no other reader the tap stops, so the log stays as it was while
-    // the Target goes on sending.
+    // the Surface goes on sending.
     engine.poll_events();
     let before = read(&engine);
     receiver

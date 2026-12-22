@@ -1,4 +1,4 @@
-// Path variables, parameters following them: one Target sends one event and one parameter to four
+// Path variables, parameters following them: one Control Surface sends one event and one parameter to four
 // receivers, sent to 127.0.0.1:9000. The Target Path is /{box}, and box is a path variable with
 // values 0..3. The clip's four hits pin nothing and follow box, which a stepped envelope moves from
 // 0 to 3, a beat at a time; an envelope on the parameter gain (/{box}/gain) steps on the same beats.
@@ -6,7 +6,7 @@
 // then /1, /2 and /3, ending at /3/gain 1.0. Moving box sends no gain by itself.
 #![enable(implicit_some)]
 (
-    version: 28,
+    version: 29,
     project: (
         tempo: (120.0),
         time_signature: (
@@ -64,7 +64,7 @@
                         id: (1),
                         name: "Boxes",
                         expanded: true,
-                        kind: Target((
+                        kind: Surface((
                             definition: (1),
                             path: "/{box}",
                             variables: [

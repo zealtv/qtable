@@ -45,7 +45,7 @@ impl Engine {
         }
         // Taking back or bringing back an import is as silent as the import (`edit::imports`).
         self.send_restore(&restored, crate::edit::imports(label))?;
-        // A step that leaves message lanes reading a Target value their track no longer has
+        // A step that leaves message lanes reading a Surface value their track no longer has
         // says so, as the edit that first left them so did.
         let stranded_messages = crate::edit::stranded_messages(&self.project, &restored);
         let step = match direction {
@@ -95,6 +95,7 @@ impl Engine {
         kept.tempo = tempo;
         kept.time_signature = signature;
         if differs {
+            self.forget_reissued(&kept);
             // The current set passed the stored checks, so only what the restore changed is
             // walked again.
             kept.validate_stored_since(current)
@@ -223,7 +224,7 @@ fn carry_mappings(
 fn keep_current_values(current: &Project, restored: &Project) -> (Project, Vec<FieldRef>) {
     let mut kept = restored.clone();
     let mut moved = Vec::new();
-    // A strip the current set holds as the very same `Arc`, whose Targets' definitions are the
+    // A strip the current set holds as the very same `Arc`, whose Surfaces' definitions are the
     // very same on both sides, has every value the same on both: skip it without reading one
     // by key. The definitions count because an argument with no held value reads its default.
     let strips = restored
@@ -259,7 +260,7 @@ fn keep_current_values(current: &Project, restored: &Project) -> (Project, Vec<F
     (kept, moved)
 }
 
-/// Whether `strip` and every definition its Targets use are the very `Arc`s `current` holds.
+/// Whether `strip` and every definition its Surfaces use are the very `Arc`s `current` holds.
 fn unchanged_strip(current: &Project, restored: &Project, strip: &crate::model::Track) -> bool {
     current.track(strip.id).is_some_and(|now| now.ptr_eq(strip))
         && strip
@@ -357,8 +358,8 @@ mod tests {
         assert!(restored.mappings.is_empty());
     }
 
-    /// `count` tracks, each with a Target of its own holding one parameter.
-    fn targets(count: u64) -> Project {
+    /// `count` tracks, each with a Surface of its own holding one parameter.
+    fn surfaces(count: u64) -> Project {
         use crate::edit::{DefinitionEdit, ProjectEdit, apply};
         let mut p = Project {
             tracks: (1..=count)
@@ -370,8 +371,8 @@ mod tests {
         for id in 1..=count {
             let add = ProjectEdit::AddDevice {
                 track: TrackId(id),
-                kind: crate::model::NewDevice::Target,
-                before: None,
+                kind: crate::model::NewDevice::Surface,
+                at: None,
             };
             apply(&mut p, add).unwrap();
             let device = p.track(TrackId(id)).unwrap().devices[0].id;
@@ -391,7 +392,7 @@ mod tests {
     #[test]
     fn a_restore_reads_values_only_on_the_strips_it_changes() {
         use crate::model::lookup_counts;
-        let current = targets(4);
+        let current = surfaces(4);
         let mut restored = current.clone();
         restored.tracks[1].name = "Renamed".into();
         lookup_counts::reset();
@@ -407,7 +408,7 @@ mod tests {
     #[test]
     fn a_restore_reads_the_strips_whose_definition_changed() {
         use crate::model::lookup_counts;
-        let current = targets(2);
+        let current = surfaces(2);
         let mut restored = current.clone();
         let id = restored.tracks[0].devices[0].definition_id().unwrap();
         restored.definitions.get_mut(id).unwrap().name = "Renamed".into();

@@ -86,7 +86,7 @@ impl SceneNavigation {
 pub enum ControlRef {
     /// A device parameter's argument.
     Argument(FieldRef),
-    /// A Target event's Bang.
+    /// A Surface event's Bang.
     Event {
         track: TrackId,
         event: EventRef,
@@ -99,7 +99,7 @@ pub enum ControlRef {
         track: TrackId,
         device: DeviceId,
     },
-    /// One argument of a Target event: the value the event's face holds and a Bang sends.
+    /// One argument of a Surface event: the value the event's face holds and a Bang sends.
     /// Setting it sends nothing; only the Bang does. Format 12.
     EventArgument {
         track: TrackId,

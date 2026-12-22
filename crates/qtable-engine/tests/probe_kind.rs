@@ -223,7 +223,7 @@ fn a_lane_can_be_added_to_each_probe_parameter_and_to_nothing_else_on_it() {
 fn a_clip_with_a_probe_lane_moves_pastes_and_takes_a_hit() {
     use qtable_engine::edit::{self, Carried, ProjectEdit};
     let mut project = project(9000);
-    // A second slot, and a Target (ahead of the Probe in the chain) that defines an event.
+    // A second slot, and a Surface (ahead of the Probe in the chain) that defines an event.
     project.scenes.push(Scene {
         id: SceneId(2),
         name: "Two".into(),
@@ -236,11 +236,11 @@ fn a_clip_with_a_probe_lane_moves_pastes_and_takes_a_hit() {
         .add(DefinitionData::new(DefinitionId(0), "Target"));
     let track = &mut project.tracks[0];
     track.slots.push(Slot::default());
-    let target = Device::new(
+    let surface = Device::new(
         DeviceId(2),
-        DeviceKind::Target(TargetDevice::new(definition)),
+        DeviceKind::Surface(SurfaceDevice::new(definition)),
     );
-    track.devices.insert(0, target);
+    track.devices.insert(0, surface);
     project
         .definition_of_mut(DeviceId(2))
         .unwrap()
@@ -267,6 +267,7 @@ fn a_clip_with_a_probe_lane_moves_pastes_and_takes_a_hit() {
         .into(),
         arguments: vec![],
         variables: Default::default(),
+        chance: Default::default(),
     };
     apply(
         &mut project,

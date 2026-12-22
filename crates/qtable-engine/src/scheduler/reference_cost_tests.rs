@@ -9,15 +9,15 @@ use super::plan_cost_tests::allocations;
 use super::references::Refers;
 use super::values::Values;
 use super::*;
-use crate::edit::{self, DefinitionEdit, ProjectEdit, TargetEdit};
+use crate::edit::{self, DefinitionEdit, ProjectEdit, SurfaceEdit};
 use crate::model::*;
 use rosc::OscType;
 
 const TRACK: TrackId = TrackId(1);
 const OUT: TrackId = TrackId(201);
 
-/// One track whose Target sits at `/{box}` (`box` from 0 to 3) with a parameter `/opacity`
-/// holding 0.75, and whose clip hits, on each of four beats, both the Target's event `/debug/id`
+/// One track whose Surface sits at `/{box}` (`box` from 0 to 3) with a parameter `/opacity`
+/// holding 0.75, and whose clip hits, on each of four beats, both the Surface's event `/debug/id`
 /// (which follows `box`) and a lane `/event 0.0 {target.opacity} 3000`. With `driven`, the clip
 /// also automates both `box` and `opacity`.
 pub(super) fn project(driven: bool) -> (Project, DeviceId) {
@@ -63,9 +63,9 @@ pub(super) fn project(driven: bool) -> (Project, DeviceId) {
     );
     apply(
         &mut p,
-        ProjectEdit::EditTarget {
+        ProjectEdit::EditSurface {
             device,
-            edit: TargetEdit::AddVariable {
+            edit: SurfaceEdit::AddVariable {
                 name: "box".into(),
                 values: VariableValues::parse("0..3").unwrap(),
             },
@@ -89,6 +89,7 @@ pub(super) fn project(driven: bool) -> (Project, DeviceId) {
                 definition: HitRef::Message(MessageKey("m1".into())),
                 arguments: vec![],
                 variables: Default::default(),
+                chance: Default::default(),
             };
             [hit, lane]
         })
@@ -177,7 +178,7 @@ impl Rig {
     fn follow(&self) -> Option<OscPacket> {
         let (event, packet, parameter) = &self.following;
         self.planner
-            .following_packet(&self.values, event, OUT, packet, parameter)
+            .following_packet((&self.values, None), event, OUT, packet, parameter)
     }
 
     fn refer(&self) -> Option<OscPacket> {
@@ -196,7 +197,7 @@ fn second_argument(packet: &OscPacket) -> OscType {
 
 #[test]
 fn a_referring_rebuild_reads_the_value_then_and_allocates_no_more_than_a_following_one() {
-    // Stored: the value the Target holds. Driven, on the third beat of four: the envelope's 0.5.
+    // Stored: the value the Surface holds. Driven, on the third beat of four: the envelope's 0.5.
     for (driven, skip, expected) in [(false, 0, 0.75), (true, 2, 0.5)] {
         let rig = rig(driven, skip);
         let rebuilt = rig.refer().expect("reads a value");
@@ -210,6 +211,116 @@ fn a_referring_rebuild_reads_the_value_then_and_allocates_no_more_than_a_followi
         assert!(
             refer <= follow,
             "driven {driven}: a referring rebuild allocates {refer}, a following one {follow}"
+        );
+    }
+}
+
+/// Lines that are worked out at the hit's beat rather than filled in: a read under arithmetic, one
+/// as a value of a set, one in the address, and a path variable there, which needs no arithmetic.
+const WORKED: [(&str, &str); 4] = [
+    ("half", "/event 0.0 {surface.opacity * 0.5} 3000"),
+    ("pick", "/event 0.0 {pick(0, surface.opacity)} 3000"),
+    (
+        "address",
+        "/event/{clamp(round(surface.opacity * 100), 0, 100)} 0.0 0.5 3000",
+    ),
+    ("variable", "/event/{path.box} 0.0 0.5 3000"),
+];
+
+/// A planner playing the clip with its lane typed as `text`, hit alone on each beat, and the
+/// third beat's send of it.
+struct LineRig {
+    planner: Planner,
+    clock: InternalClock,
+    values: Values,
+    start: Instant,
+    event: DueEvent,
+}
+
+fn line_rig(text: &str) -> LineRig {
+    let (mut project, _) = project(true);
+    let clip = project[TRACK].slots[0].clip.as_mut().unwrap();
+    for lane in &mut clip.lanes {
+        if let Lane::Message(lane) = lane {
+            *lane = MessageLane::parse(lane.key.clone(), text).unwrap();
+        }
+    }
+    clip.events
+        .retain(|event| matches!(event.definition, HitRef::Message(_)));
+    let mut planner = Planner::new(project, Duration::from_secs(3)).unwrap();
+    planner.launch_at(TRACK, 0, BeatTime::ZERO).unwrap();
+    let start = Instant::now();
+    let mut clock = InternalClock::default();
+    clock.play(start);
+    let event = planner
+        .plan(&clock, start)
+        .into_iter()
+        .filter(|event| matches!(event.action, PlannedAction::Send { .. }))
+        .nth(2)
+        .expect("the third beat's send");
+    let mut values = Values::default();
+    values.sync(&planner, &clock, start);
+    LineRig {
+        planner,
+        clock,
+        values,
+        start,
+        event,
+    }
+}
+
+impl LineRig {
+    /// The line as dispatch builds it at its beat.
+    fn rebuild(&self) -> Option<OscPacket> {
+        let PlannedAction::Send { packet, refers, .. } = &self.event.action else {
+            unreachable!("a send was chosen");
+        };
+        match refers {
+            Some(Refers::Worked(worked)) => self
+                .planner
+                .worked_packet((&self.values, None), &self.event, OUT, worked)
+                .ok(),
+            Some(Refers::Read(reads)) => self.planner.referring_packet(
+                &self.values,
+                &self.event,
+                OUT,
+                packet.as_ref()?,
+                reads,
+            ),
+            _ => packet.clone(),
+        }
+    }
+
+    /// A whole look-ahead of the lane, six hits long.
+    fn plan(&self) -> Option<OscPacket> {
+        std::hint::black_box(self.planner.plan(&self.clock, self.start));
+        None
+    }
+}
+
+#[test]
+fn a_worked_rebuild_gives_the_value_at_its_beat_and_allocates_little_more_than_a_filled_one() {
+    let filled = line_rig("/event 0.0 {surface.opacity} 3000");
+    let fill = allocations(|| drop(filled.rebuild()));
+    for (name, text) in WORKED {
+        let rig = line_rig(text);
+        let Some(OscPacket::Message(sent)) = rig.rebuild() else {
+            panic!("{name}: a line sends a message");
+        };
+        match name {
+            "half" => assert_eq!(sent.args[1], OscType::Float(0.25)),
+            "pick" => assert!(
+                [OscType::Float(0.0), OscType::Float(0.5)].contains(&sent.args[1]),
+                "{sent:?}"
+            ),
+            // The third beat's 1.5 reads to the nearest box.
+            "variable" => assert_eq!(sent.addr, "/event/2"),
+            _ => assert_eq!(sent.addr, "/event/50"),
+        }
+        let worked = allocations(|| drop(rig.rebuild()));
+        assert!(
+            worked <= fill + 4,
+            "{name}: a worked rebuild allocates {worked}, a filled one {fill}"
         );
     }
 }
@@ -270,6 +381,48 @@ fn rebuild_cost_probe() {
             println!(
                 "rebuild_cost round {round} {kind} {values}: {}",
                 summary(samples)
+            );
+        }
+    }
+}
+
+/// What working a line out costs beside filling one in, at dispatch and for a look-ahead of six
+/// hits, in rounds as `rebuild_cost_probe`'s.
+#[test]
+#[ignore]
+fn worked_cost_probe() {
+    let texts = [
+        ("constant", "/event 0.0 0.5 3000"),
+        ("alone", "/event 0.0 {surface.opacity} 3000"),
+        ("draws", "/event 0.0 {pick(0, 1)} 3000"),
+    ];
+    let rigs: Vec<(&str, LineRig)> = texts
+        .into_iter()
+        .chain(WORKED)
+        .map(|(name, text)| (name, line_rig(text)))
+        .collect();
+    for (name, rig) in &rigs {
+        println!(
+            "worked_cost allocations {name}: rebuild {}, plan {}",
+            allocations(|| drop(rig.rebuild())),
+            allocations(|| drop(rig.plan()))
+        );
+    }
+    for round in 0..8 {
+        let mut order: Vec<usize> = (0..rigs.len()).collect();
+        order.rotate_left(round % rigs.len());
+        if round % 2 == 1 {
+            order.reverse();
+        }
+        for i in order {
+            let (name, rig) = &rigs[i];
+            println!(
+                "worked_cost round {round} rebuild {name}: {}",
+                summary(per_call(400, 200, || rig.rebuild()))
+            );
+            println!(
+                "worked_cost round {round} plan {name}: {}",
+                summary(per_call(200, 20, || rig.plan()))
             );
         }
     }

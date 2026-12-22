@@ -445,13 +445,13 @@ fn shared_handles_compare_equal_without_reading_their_fields() {
     assert!(definition == definition.clone());
 }
 
-/// A Target's values are held flat: copying them (as each value edit's undo step copies its
+/// A Surface's values are held flat: copying them (as each value edit's undo step copies its
 /// track) allocates the row list and each row's two key strings, not a B-tree node per entry.
 /// The nested map took a 544-byte leaf per held value, about 640 KB per copy of a
 /// 1,000-parameter track (measured 2026-12-08). The stored shape is unchanged.
 #[test]
-fn target_values_copy_without_a_node_per_entry_and_keep_their_stored_shape() {
-    let mut values = TargetValues::default();
+fn surface_values_copy_without_a_node_per_entry_and_keep_their_stored_shape() {
+    let mut values = SurfaceValues::default();
     for entry in 0..100 {
         values.set_number(
             &EntryKey(format!("p{entry:02}")),
@@ -482,7 +482,7 @@ fn target_values_copy_without_a_node_per_entry_and_keep_their_stored_shape() {
         stored.contains(r#"("p07"):{("text"):"hi",("value"):0.5}"#),
         "{stored}"
     );
-    let read: TargetValues = ron::from_str(&stored).unwrap();
+    let read: SurfaceValues = ron::from_str(&stored).unwrap();
     assert_eq!(read, values);
     assert_eq!(read.entry(&EntryKey("p07".into())).unwrap().len(), 2);
 }

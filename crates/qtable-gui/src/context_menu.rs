@@ -37,7 +37,7 @@ pub(crate) enum MenuTarget {
     Header(TrackId),
     Lane(crate::inspector::event_editor::lanes::Target),
     Device(qtable_engine::model::DeviceId),
-    /// A Target's Use Definition… list.
+    /// A Surface's Use Definition… list.
     UseDefinition(qtable_engine::model::DeviceId),
     Scene(SceneId),
     /// Empty space in a region (the outputs area): what that region inserts.
@@ -429,8 +429,7 @@ pub(crate) fn current_entries(app: &App, target: MenuTarget) -> Vec<Entry> {
                 .then(|| crate::parameter_gesture::subject_field(app, &subject))
                 .flatten();
             let enabled = field.as_ref().is_some_and(|field| {
-                crate::parameter_gesture::automation_state(app, field)
-                    == crate::parameter_gesture::AutomationState::Overridden
+                crate::parameter_gesture::automation_state(app, field).overridden()
             });
             let mut entries = vec![command(
                 "Re-Enable Automation",
@@ -439,10 +438,10 @@ pub(crate) fn current_entries(app: &App, target: MenuTarget) -> Vec<Entry> {
                 Id::ReEnableAutomation,
                 enabled,
             )];
-            // A Target parameter's argument: the text a message reads it by.
+            // A Surface parameter's argument or path variable: the text a message reads it by.
             if let Some(reference) = field
                 .as_ref()
-                .and_then(|field| crate::target_reference::of(app.project(), field))
+                .and_then(|field| crate::surface_reference::of(app.project(), field))
             {
                 let reads = reference.reads.is_ok();
                 entries.push(command(
@@ -474,7 +473,7 @@ pub(crate) fn current_entries(app: &App, target: MenuTarget) -> Vec<Entry> {
         }
         MenuTarget::Device(id) => crate::device_chain::menu_entries(app, id),
         MenuTarget::UseDefinition(id) => {
-            crate::device_chain::target_face::shared::choice_entries(app, id)
+            crate::device_chain::surface_face::shared::choice_entries(app, id)
         }
         MenuTarget::Lane(target) => lane_entries(app, target),
         MenuTarget::Content(target) => content::content_entries(app, &target),
@@ -699,15 +698,15 @@ pub(crate) fn capture(app: &mut App) {
     }
 }
 
-/// The Argument menu of the first Target parameter's first argument, as a right-click on its
+/// The Argument menu of the first Surface parameter's first argument, as a right-click on its
 /// control opens it.
 #[cfg(any(test, feature = "dev-hooks"))]
 fn capture_argument(app: &App) -> Option<MenuTarget> {
     let project = app.project();
     let field = project.tracks.iter().find_map(|track| {
         track.devices.iter().find_map(|device| {
-            let target = device.target_view(&project.definitions)?;
-            let parameter = target
+            let surface = device.surface_view(&project.definitions)?;
+            let parameter = surface
                 .parameters()
                 .iter()
                 .find(|p| p.key.0 != qtable_engine::model::TARGET_PATH)?;
@@ -722,7 +721,7 @@ fn capture_argument(app: &App) -> Option<MenuTarget> {
         })
     })?;
     Some(MenuTarget::Argument {
-        subject: crate::info::Subject::TargetField(
+        subject: crate::info::Subject::SurfaceField(
             crate::info::EntryRef::Parameter(field.0),
             field.1,
         ),
@@ -819,8 +818,7 @@ fn lane_entries(app: &App, target: crate::inspector::event_editor::lanes::Target
             "",
             Message::ReEnableAutomation(Some(field.clone())),
             Id::ReEnableAutomation,
-            crate::parameter_gesture::automation_state(app, &field)
-                == crate::parameter_gesture::AutomationState::Overridden,
+            crate::parameter_gesture::automation_state(app, &field).overridden(),
         ));
     }
     // The same item as an event row's, last: the device that defines the automated parameter.

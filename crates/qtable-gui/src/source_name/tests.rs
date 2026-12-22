@@ -15,7 +15,7 @@ fn project() -> (Project, EventRef) {
     let mut pad = Track::new(PAD, "Pad", 3);
     pad.route = Route::single(OUT);
     let mut definitions = qtable_engine::model::Definitions::default();
-    let device = pad.first_target_mut_or_insert(&mut definitions, || DeviceId(7));
+    let device = pad.first_surface_mut_or_insert(&mut definitions, || DeviceId(7));
     let mut cutoff = ParameterDef {
         key: EntryKey("cutoff".into()),
         name: "cutoff".into(),
@@ -143,8 +143,8 @@ fn an_output_main_or_group_leads_with_the_track_and_its_number() {
 /// Pad also holds a Particles device 9, named as the Add menu names it.
 fn with_particles(project: &mut Project) -> DeviceId {
     let device = DeviceId(9);
-    // A generator sits ahead of the Target, as the chain's category order has it. Start and End
-    // are declared once their templates exist.
+    // A generator sits ahead of the Surface. Start and End are declared once their templates
+    // exist.
     let mut particles = qtable_engine::model::ParticlesDevice::default();
     particles.settings.start = Some(particles.settings.update.clone());
     particles.settings.end = Some(particles.settings.update.clone());

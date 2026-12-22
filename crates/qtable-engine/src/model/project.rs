@@ -243,8 +243,29 @@ impl Clip {
         lanes
     }
 
-    /// What a client shows for the clip: its name, or with none, the text of its first message
-    /// lane. A clip typed into an empty slot has no name and reads as its message (decided
+    /// Every lane a hit of this clip can play on `track`, top first: the events of the track's
+    /// devices, in chain order, then the clip's message lanes, in stored order. The clip editor
+    /// draws the lanes in this order and hits on one beat play in it (decided 2026-12-21).
+    pub fn hit_lanes<'a>(
+        &'a self,
+        definitions: &'a Definitions,
+        track: Option<&'a Track>,
+    ) -> impl Iterator<Item = HitRef> + 'a {
+        let events = track
+            .into_iter()
+            .flat_map(move |track| track.event_refs(definitions))
+            .map(HitRef::Event);
+        let messages = self
+            .lanes
+            .iter()
+            .filter_map(Lane::message)
+            .map(|lane| HitRef::Message(lane.key.clone()));
+        events.chain(messages)
+    }
+
+    /// What a client shows for the clip: its name, or with none, its first message lane's
+    /// text, or for a lane of several lines the one that stands for them
+    /// (`MessageBlock::shown_at`). A clip typed into an empty slot has no name and reads as its message (decided
     /// 2026-12-13); computed each time, so it follows every later edit of that lane. Empty when
     /// the clip has neither.
     pub fn label(&self) -> std::borrow::Cow<'_, str> {
@@ -254,7 +275,7 @@ impl Clip {
         self.lanes
             .iter()
             .find_map(Lane::message)
-            .map_or("".into(), |lane| lane.text().into())
+            .map_or("".into(), |lane| lane.block.shown_line().into())
     }
 
     /// A key for a new message lane that none of this clip's lanes holds (`m1`, `m2`, ...).
@@ -354,7 +375,7 @@ pub struct TrackData {
     /// Activator and Solo (`model::mixer`).
     #[serde(default)]
     pub mixer: MixerState,
-    /// LOM `Track.devices`, in category order.
+    /// LOM `Track.devices`, left to right. Any order is valid (decided 2026-12-21).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub devices: Vec<Device>,
     /// LOM `group_track`: the group track this track belongs to; None at top level.
@@ -513,9 +534,9 @@ pub struct Project {
     /// Remote bindings in list order. Sources and controls may occur in several rows.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub mappings: Vec<RemoteMapping>,
-    /// Receiver definitions that Target devices reference, as Live's `Song.groove_pool` holds
+    /// Receiver definitions that Surface devices reference, as Live's `Song.groove_pool` holds
     /// the grooves clips point at (format 17). Creation order, which is id order; ids never
-    /// change. Every definition has a user: an edit that removes a definition's last Target
+    /// change. Every definition has a user: an edit that removes a definition's last Surface
     /// removes it too.
     #[serde(default, skip_serializing_if = "Definitions::is_empty")]
     pub definitions: Definitions,

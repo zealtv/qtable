@@ -1,13 +1,13 @@
-//! Content that crosses tracks brings the definitions it plays (the design for Target devices,
+//! Content that crosses tracks brings the definitions it plays (the design for Surface devices,
 //! decision 10). An unresolved ref is adopted: it goes to the first event on the new track
-//! with the same path and signature, or to a copy added to that track's first Target. A ref
+//! with the same path and signature, or to a copy added to that track's first Surface. A ref
 //! that resolves to an event with another path than the one it carries is adopted too: ids
 //! are reused and every set numbers its devices from 1, so a ref alone can name another event.
-//! Before either, a ref whose source Target's definition a Target on the new track also uses
-//! re-points to that Target, adding nothing (decided 2026-12-06): a clip copied between two
+//! Before either, a ref whose source Surface's definition a Surface on the new track also uses
+//! re-points to that Surface, adding nothing (decided 2026-12-06): a clip copied between two
 //! tracks that share a definition plays the same entry on the other track.
 //!
-//! An event a device answers for itself, with no Target definition (`EventHost`), carries no
+//! An event a device answers for itself, with no Surface definition (`EventHost`), carries no
 //! definition to adopt. Its lane stays wherever a device on the new track answers its ref with
 //! the carried message (path, values and trigger: an owner that holds the whole message may
 //! answer the same ref and path with other values); elsewhere its kind says what becomes of the lane (`EventHost::carry`), and by
@@ -21,14 +21,14 @@ use crate::model::*;
 use std::collections::BTreeMap;
 
 /// A definition that travels with content from another track, keyed by its ref there, with the
-/// current values its Target held for it there.
+/// current values its Surface held for it there.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Carried {
     Event {
         from: EventRef,
         definition: EventDef,
         values: BTreeMap<FieldKey, CurrentValue>,
-        /// The definition the source Target used. It is trusted only with the entry: a Target
+        /// The definition the source Surface used. It is trusted only with the entry: a Surface
         /// on the new track that uses a definition of this id must hold this entry under the same
         /// key, path and signature, since a copy may be pasted into another set, whose ids
         /// name other definitions.
@@ -46,7 +46,7 @@ pub enum Carried {
     /// under a fresh key: a key alone names a lane only in its own clip. A whole clip, or a
     /// pasted lane, carries its message lanes itself and needs none.
     Message(MessageLane),
-    /// An event a device answers for itself, with no Target definition (`EventHost`), keyed by
+    /// An event a device answers for itself, with no Surface definition (`EventHost`), keyed by
     /// its ref there: what it sends, which a device on the new track must answer the ref with
     /// for the lane to stay, and what its kind says the lane and its hits become on a track
     /// without that device (`EventHost::carry`).
@@ -56,6 +56,7 @@ pub enum Carried {
         /// The event's address piece under its device's own Path, before the track's: where a
         /// message lane it becomes sends (`EventCarry::Message`).
         piece: OscAddress,
+        device_path: Path,
         carry: EventCarry,
     },
 }
@@ -67,7 +68,7 @@ impl Carried {
     pub fn from_clip(definitions: &Definitions, track: &Track, clip: &Clip) -> Vec<Carried> {
         let held = |device: &Device, key: &EntryKey| {
             device
-                .target_view(definitions)
+                .surface_view(definitions)
                 .and_then(|t| t.instance.values.entry(key))
                 .unwrap_or_default()
         };
@@ -87,6 +88,7 @@ impl Carried {
                 let carry = host.event_carry(&from.key)?;
                 Some(Carried::Own {
                     message: event.message(),
+                    device_path: host.path().unwrap_or(Path::EMPTY).clone(),
                     piece: host.event_piece(&from.key)?,
                     carry,
                     from,
@@ -153,7 +155,31 @@ pub(super) fn adopt_message(clip: &mut Clip, lane: &MessageLane) -> MessageKey {
 /// its old device's Path): a message lane holds its own values and sends bare when it has none,
 /// so an event whose hits hold the values, or that sends a Nil or Impulse trigger, has none. Its
 /// key is a stand-in: `adopt_message` gives it one of the clip's.
-fn message_lane(message: &EventMessage, piece: &OscAddress) -> Option<MessageLane> {
+fn message_lane(
+    message: &EventMessage,
+    piece: &OscAddress,
+    device_path: &Path,
+) -> Option<MessageLane> {
+    if let Some(block) = &message.block {
+        return Some(MessageLane {
+            key: MessageKey(String::new()),
+            block: {
+                let mut block = block.clone();
+                for line in &mut block.lines {
+                    if let MessageLine::Message(m) = line {
+                        let address = match m.path.address() {
+                            OscAddress::Absolute(address) => OscAddress::Absolute(address.clone()),
+                            address => {
+                                OscAddress::Relative(resolve_address(device_path.as_str(), address))
+                            }
+                        };
+                        m.path = MessagePath::parse(address).ok()?;
+                    }
+                }
+                block
+            },
+        });
+    }
     let arguments: Vec<MessageArgument> = match &message.values {
         EventValues::OnHit(_) => return None,
         EventValues::OnEvent(arguments) => arguments.iter().cloned().map(Into::into).collect(),
@@ -164,12 +190,11 @@ fn message_lane(message: &EventMessage, piece: &OscAddress) -> Option<MessageLan
     }
     Some(MessageLane {
         key: MessageKey(String::new()),
-        path: MessagePath::parse(piece.clone()).ok()?,
-        arguments,
+        block: MessageBlock::single(MessagePath::parse(piece.clone()).ok()?, arguments),
     })
 }
 
-/// Hold `values` for the new entry `key` of Target `device`, over the defaults it was seeded
+/// Hold `values` for the new entry `key` of Surface `device`, over the defaults it was seeded
 /// with: an adopted copy keeps the values its source held.
 fn keep_values(
     track: &mut Track,
@@ -177,11 +202,11 @@ fn keep_values(
     key: &EntryKey,
     values: &BTreeMap<FieldKey, CurrentValue>,
 ) {
-    let Some(target) = track.device_mut(device).and_then(Device::target_mut) else {
+    let Some(surface) = track.device_mut(device).and_then(Device::surface_mut) else {
         return;
     };
     for (field, value) in values {
-        target.values.set(key, field, value.clone());
+        surface.values.set(key, field, value.clone());
     }
 }
 
@@ -221,10 +246,11 @@ pub(crate) fn rehome_clip(
                 message,
                 piece,
                 carry,
-            } if *from == reference => Some((message, piece, *carry)),
+                device_path,
+            } if *from == reference => Some((message, piece, *carry, device_path)),
             _ => None,
         });
-        // A ref carried as another kind's event is that event, whatever a Target here holds
+        // A ref carried as another kind's event is that event, whatever a Surface here holds
         // under the same ids (they repeat across sets).
         if own.is_none()
             && let Some((_, current)) = track.event_def(definitions, &reference)
@@ -245,10 +271,10 @@ pub(crate) fn rehome_clip(
             continue;
         }
         // Its device isn't here: its kind said what the lane becomes (decided 2026-12-15).
-        if let Some((message, piece, carry)) = own {
+        if let Some((message, piece, carry, device_path)) = own {
             match carry {
                 EventCarry::Drop => dropped.push(reference),
-                EventCarry::Message => match message_lane(message, piece) {
+                EventCarry::Message => match message_lane(message, piece, device_path) {
                     Some(lane) => messaged.push((reference, lane)),
                     None => dropped.push(reference),
                 },
@@ -315,14 +341,14 @@ pub(crate) fn rehome_clip(
             renew(reference);
         }
     }
-    // A pinned path-variable value stays only where the hit's Target here declares the same key
-    // and the value fits; elsewhere the hit follows that Target.
+    // A pinned path-variable value stays only where the hit's Surface here declares the same key
+    // and the value fits; elsewhere the hit follows that Surface.
     for event in clip.events.iter_mut().filter(|e| !e.variables.is_empty()) {
         let Some(reference) = event.definition.event() else {
             continue;
         };
-        let dropped = match track.device(reference.device).and_then(Device::target) {
-            Some(target) => target.conform_pins(&mut event.variables),
+        let dropped = match track.device(reference.device).and_then(Device::surface) {
+            Some(surface) => surface.conform_pins(&mut event.variables),
             None => {
                 event.variables.clear();
                 true
@@ -330,9 +356,9 @@ pub(crate) fn rehome_clip(
         };
         report.unpinned_hits += usize::from(dropped);
     }
-    // A lane on a path variable stays only where its Target is on this track and declares the
+    // A lane on a path variable stays only where its Surface is on this track and declares the
     // variable; its points then fit that variable's set. Elsewhere it goes, as a pin does: the
-    // variable belongs to the Target instance, which no definition carries. A Device On lane
+    // variable belongs to the Surface instance, which no definition carries. A Device On lane
     // likewise stays only where its device is on this track: the switch belongs to the device.
     let lanes = clip.lanes.len();
     clip.lanes.retain_mut(|lane| {
@@ -350,7 +376,7 @@ pub(crate) fn rehome_clip(
         let key = VariableKey(envelope.target.field.0.clone());
         let Some(variable) = track
             .device(device)
-            .and_then(Device::target)
+            .and_then(Device::surface)
             .and_then(|t| t.variable(&key))
         else {
             return false;
@@ -363,10 +389,10 @@ pub(crate) fn rehome_clip(
         Lane::Envelope(e) => Some(e),
         _ => None,
     }) {
-        // An argument a device answers for without holding a Target definition (a parameter of a
+        // An argument a device answers for without holding a Surface definition (a parameter of a
         // kind with no definition) needs nothing carried: it resolves through the seam wherever
         // its device exists. Moved to a track without that device, the lane finds no source and
-        // the edit is refused below, as an unresolved Target lane is.
+        // the edit is refused below, as an unresolved Surface lane is.
         if track
             .argument_parameter(definitions, &envelope.target)
             .is_none()
@@ -405,7 +431,7 @@ pub(crate) fn rehome_clip(
         })?;
         let found = shared_parameter(track, definitions, shared, source, &envelope.target.field)
             .or_else(|| {
-                track.targets(definitions).find_map(|t| {
+                track.surfaces(definitions).find_map(|t| {
                     t.parameters()
                         .iter()
                         .find(|p| {
@@ -415,9 +441,9 @@ pub(crate) fn rehome_clip(
                 })
             });
         let (id, key) = found.unwrap_or_else(|| {
-            let target = track.first_target_mut_or_insert(definitions, || device);
-            let id = target.id();
-            let (instance, entries) = target.into_split();
+            let surface = track.first_surface_mut_or_insert(definitions, || device);
+            let id = surface.id();
+            let (instance, entries) = surface.into_split();
             let key = entries.fresh_key(&source.path);
             for field in &source.fields {
                 instance.values.seed(&key, field);
@@ -445,8 +471,8 @@ pub(crate) fn rehome_clip(
     Ok(report)
 }
 
-/// The entry `carried` names on a Target of `track` that uses definition `source`, the one its
-/// source Target used: the two tracks share that definition, so the ref re-points there and
+/// The entry `carried` names on a Surface of `track` that uses definition `source`, the one its
+/// source Surface used: the two tracks share that definition, so the ref re-points there and
 /// nothing is added. The id alone isn't trusted: the entry there must have the carried key, path
 /// and trigger encoding. Its arguments may have changed since the copy (as they may on the track
 /// the clip came from), so it returns the entry's signature too, for the hits to conform to.
@@ -458,7 +484,7 @@ fn shared_event(
 ) -> Option<(EventRef, Vec<FieldType>)> {
     let source = source?;
     track
-        .targets(definitions)
+        .surfaces(definitions)
         .filter(|t| t.instance.definition == source)
         .find_map(|t| {
             let event = t.event(&carried.key)?;
@@ -474,7 +500,7 @@ fn shared_event(
         })
 }
 
-/// `shared_event` for an automated parameter argument: the Target that uses definition `source`
+/// `shared_event` for an automated parameter argument: the Surface that uses definition `source`
 /// and holds the carried parameter under its key and path, with the automated argument.
 fn shared_parameter(
     track: &Track,
@@ -485,7 +511,7 @@ fn shared_parameter(
 ) -> Option<(DeviceId, EntryKey)> {
     let source = source?;
     track
-        .targets(definitions)
+        .surfaces(definitions)
         .filter(|t| t.instance.definition == source)
         .find_map(|t| {
             let parameter = t

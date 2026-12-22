@@ -70,7 +70,7 @@ pub(crate) struct App {
     pub(crate) project_generation: u64,
     pub(crate) grid_scroll_x: u32,
     pub(crate) output_scroll_x: u32,
-    /// On Release drags held by field, for the Mixer and the Target face alike.
+    /// On Release drags held by field, for the Mixer and the Surface face alike.
     pub(crate) parameter_gesture: crate::parameter_gesture::State,
     /// Brief visual acknowledgement of manual event commands (pointer, MIDI and keys).
     pub(crate) scene_stop_feedback: crate::scene_stop_feedback::State,

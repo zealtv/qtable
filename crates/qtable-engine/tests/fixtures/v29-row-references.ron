@@ -1,0 +1,339 @@
+#![enable(implicit_some)]
+(
+    version: 29,
+    project: (
+        tempo: (120.0),
+        time_signature: (
+            numerator: 4,
+            denominator: 4,
+        ),
+        global_quantisation: Value(Bars(1)),
+        follow_actions_enabled: true,
+        random_seed: 0,
+        next_colour_index: 0,
+        outputs: [
+            (
+                id: (201),
+                kind: Output,
+                name: "Out",
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                slots: [],
+                output: (
+                    destination: (
+                        host: "127.0.0.1",
+                        port: 9000,
+                        mode: Unicast,
+                    ),
+                ),
+            ),
+        ],
+        tracks: [
+            (
+                id: (1),
+                name: "One",
+                route: Outputs([
+                    (201),
+                ]),
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (11),
+                        name: "Layer",
+                        expanded: true,
+                        kind: Surface((
+                            definition: (1),
+                            values: {
+                                ("opacity"): {
+                                    ("f1"): 0.8,
+                                },
+                                ("pos"): {
+                                    ("r"): 0.0,
+                                    ("x"): 0.0,
+                                    ("y"): 0.0,
+                                },
+                            },
+                        )),
+                    ),
+                    (
+                        id: (21),
+                        name: "Triggers",
+                        expanded: true,
+                        kind: Triggers((
+                            entries: [
+                                (
+                                    key: ("t1"),
+                                    path: Relative("/fade"),
+                                    arguments: [
+                                        Expr("surface.opacity"),
+                                        Int(2000),
+                                    ],
+                                ),
+                                (
+                                    key: ("t2"),
+                                    path: Relative("/spot"),
+                                    arguments: [
+                                        Expr("target.pos.x"),
+                                        Expr("target.pos.y"),
+                                    ],
+                                ),
+                            ],
+                        )),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: (
+                            id: (7),
+                            name: "Fade",
+                            colour: (
+                                red: 235,
+                                green: 197,
+                                blue: 206,
+                            ),
+                            start: 0.0,
+                            end: 8.0,
+                            loop_start: 0.0,
+                            loop_end: 8.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            events: [
+                                (
+                                    position: 0.0,
+                                    definition: (
+                                        device: (21),
+                                        key: ("t1"),
+                                    ),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 4.0,
+                                    definition: (
+                                        device: (21),
+                                        key: ("t1"),
+                                    ),
+                                    arguments: [],
+                                ),
+                            ],
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (2),
+                name: "Two",
+                route: Outputs([
+                    (201),
+                ]),
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (12),
+                        name: "Layer",
+                        expanded: true,
+                        kind: Surface((
+                            definition: (1),
+                            values: {
+                                ("opacity"): {
+                                    ("f1"): 0.3,
+                                },
+                                ("pos"): {
+                                    ("r"): 0.0,
+                                    ("x"): 0.0,
+                                    ("y"): 0.0,
+                                },
+                            },
+                        )),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (3),
+                name: "Bare",
+                route: Outputs([
+                    (201),
+                ]),
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+        ],
+        scenes: [
+            (
+                id: (1),
+                name: "Scene",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+            (
+                id: (2),
+                name: "Scene 2",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+        ],
+        main: (
+            id: (0),
+            kind: Main,
+            name: "Main",
+            route: Outputs([]),
+            colour: (
+                red: 70,
+                green: 70,
+                blue: 70,
+            ),
+            delay_ms: 0.0,
+            mixer: (
+                active: true,
+                solo: false,
+            ),
+            slots: [],
+            output: (
+                destination: (
+                    host: "127.0.0.1",
+                    port: 9000,
+                    mode: Unicast,
+                ),
+            ),
+        ),
+        definitions: [
+            (
+                id: (1),
+                name: "Layer",
+                parameters: [
+                    (
+                        key: ("opacity"),
+                        path: Relative("/opacity"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("pos"),
+                        path: Relative("/pos"),
+                        fields: [
+                            (
+                                key: ("x"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.0),
+                            ),
+                            (
+                                key: ("y"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.0),
+                            ),
+                            (
+                                key: ("r"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
+            ),
+        ],
+    ),
+)

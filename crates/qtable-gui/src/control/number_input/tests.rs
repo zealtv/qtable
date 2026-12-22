@@ -43,7 +43,7 @@ fn view(
         controls.number(
             Control::new(
                 ControlId::field(View::Track, TestKey(index as u64)),
-                TestHelp::TargetNumber,
+                TestHelp::SurfaceNumber,
                 if chrome {
                     Number::new("").chrome()
                 } else {
@@ -766,7 +766,7 @@ fn drag_stops_at_the_limit_and_comes_straight_back_without_winding_up() {
         controls.number(
             Control::new(
                 ControlId::field(View::Track, TestKey(0)),
-                TestHelp::TargetNumber,
+                TestHelp::SurfaceNumber,
                 Number::new(""),
             )
             .nudge(crate::control::Nudge::integer(0.0, 10.0)),
@@ -843,7 +843,7 @@ fn double_click_on_a_number_with_a_declared_default_types_it_and_commits() {
         controls.number(
             Control::new(
                 ControlId::field(View::Track, TestKey(0)),
-                TestHelp::TargetNumber,
+                TestHelp::SurfaceNumber,
                 Number::new(""),
             )
             .default_to(0.5),

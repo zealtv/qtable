@@ -435,7 +435,7 @@ fn a_follow_action_launching_a_clip_whose_lane_is_off_turns_the_generator_off_at
 
 #[test]
 fn a_generators_device_on_lane_stays_on_its_own_track_and_goes_on_another() {
-    // The switch belongs to the device, a generator's as a Target's: pasted over itself the lane
+    // The switch belongs to the device, a generator's as a Surface's: pasted over itself the lane
     // stays; moved to a track without its device, it goes, counted.
     let mut p = set(9000, &[0.0, 0.0], 12);
     off_for_bar_two(&mut p, 0);

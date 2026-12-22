@@ -108,7 +108,7 @@ qtable import set.ron http://192.168.1.20:5678/ --track Music
 ```
 
 reads the receiver's OSCQuery tree and `HOST_INFO` over HTTP (`http://` only, no TLS), maps it onto a
-Target definition, and adds to the set, as one edit: the definition, a Target using it on each chosen
+Control Surface's definition, and adds to the set, as one edit: the definition, a Surface using it on each chosen
 track, an Output for the receiver's OSC destination, and a route from each chosen track to it. Then it
 saves the set, replacing the file whole, so keep a copy of a set you care about. It prints what it
 found (entries, forms it left out and why, notices) and what it did. Nothing is sent to the receiver
@@ -116,7 +116,7 @@ but the two HTTP requests, and no OSC.
 
 | Option | What it does |
 | --- | --- |
-| `--track <track>[=<path>]` | A clip track, by name or 1-based position among the clip tracks, to place the Target on, with the Target Path it drives (`--track Brass=/brass`). Repeat it for more tracks; at least one is needed. A name can't hold `=`. |
+| `--track <track>[=<path>]` | A clip track, by name or 1-based position among the clip tracks, to place a Control Surface on, with the Target Path it drives (`--track Brass=/brass`). Repeat it for more tracks; at least one is needed. A name can't hold `=`. |
 | `--pick <path>` | Import only the subtree at this address (`/strings`), not the whole tree. |
 | `--template` | With `--pick`: make the definition relative to the picked subtree, so every chosen track shares one definition and its Target Path picks which of the receiver's identical targets it drives. Each track's path defaults to the picked subtree. The import is refused, naming the addresses, if a track, group or Output Path would move one, and refused, naming the first path that differs, if a track's path is a node the receiver lists that doesn't hold the same addresses in the same forms as the picked subtree, or if the picked subtree is a single method with nothing under it to share. |
 | `--form <path>:<type>` | Also import the form of the address at `<path>` with this OSCQuery `TYPE` (`--form /p/x:ff`; `--form /p/x:` for an empty one) as an event. An address imports its own form only: the other forms a receiver lists for it (its `OVERLOADS`) are left out unless named here, and the report lists them. Where an address's own form can't be imported, its first usable overload stands in for it unasked. Repeat it for more forms. |
@@ -131,7 +131,7 @@ unknown track, a refused template) saves nothing and exits with status 1.
 
 ## Watching the OSC
 
-The examples send to UDP ports 9000 and 9001 on localhost. To see what arrives on port 9000, run
+The examples send to UDP ports 9000 to 9002 on localhost. To see what arrives on port 9000, run
 one of these in another terminal:
 
 ```sh

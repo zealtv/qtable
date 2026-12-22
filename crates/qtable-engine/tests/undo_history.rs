@@ -386,8 +386,8 @@ fn undo_keeps_a_fold_and_an_expand_made_after_the_step() {
     engine
         .execute(Command::Edit(ProjectEdit::AddDevice {
             track: TrackId(1),
-            kind: NewDevice::Target,
-            before: None,
+            kind: NewDevice::Surface,
+            at: None,
         }))
         .unwrap();
     let device = engine.project().track(TrackId(1)).unwrap().devices[0].id;
@@ -738,16 +738,16 @@ fn a_playing_clip_keeps_its_rhythm_through_an_undo_of_another_edit() {
 
 // --- Fields whose definition changed ---
 
-/// One track whose Target `xy` parameter has a float `x` over [0, 10] (stored 8), driven by a
+/// One track whose Surface `xy` parameter has a float `x` over [0, 10] (stored 8), driven by a
 /// looping 16-beat envelope; `OnRelease` sends the complete message on `/xy`.
-fn target_project(port: u16) -> Project {
+fn surface_project(port: u16) -> Project {
     let mut p = project(port);
     let track = &mut p.tracks[1];
-    let device = track.first_target_mut_or_insert(&mut p.definitions, || DeviceId(1));
-    let target = device.into_definition();
+    let device = track.first_surface_mut_or_insert(&mut p.definitions, || DeviceId(1));
+    let surface = device.into_definition();
     let mut x = FieldDef::new(FieldKey("x".into()), FieldType::Float, true);
     x.range = Some([0.0, 10.0]);
-    target.parameters.push(ParameterDef {
+    surface.parameters.push(ParameterDef {
         key: EntryKey("xy".into()),
         name: String::new(),
         path: OscAddress::Relative("/xy".into()),
@@ -780,8 +780,8 @@ fn target_project(port: u16) -> Project {
         ],
     }));
     p.seed_values();
-    let mut target = p.target_view_mut(DeviceId(1)).unwrap();
-    let values = &mut target.instance_mut().values;
+    let mut surface = p.surface_view_mut(DeviceId(1)).unwrap();
+    let values = &mut surface.instance_mut().values;
     values.set_number(&EntryKey("xy".into()), &FieldKey("x".into()), 8.0);
     p
 }
@@ -789,7 +789,7 @@ fn target_project(port: u16) -> Project {
 #[test]
 fn undoing_a_definition_change_restores_an_overridden_value_the_change_had_clamped() {
     let receiver = TestReceiver::bind().unwrap();
-    let mut engine = Engine::new(target_project(receiver.addr().port())).unwrap();
+    let mut engine = Engine::new(surface_project(receiver.addr().port())).unwrap();
     let field = FieldRef {
         parameter: ParameterRef {
             track: TrackId(2),

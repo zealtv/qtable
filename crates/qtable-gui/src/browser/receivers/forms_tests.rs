@@ -57,17 +57,17 @@ fn lines(app: &App, subject: Subject) -> Vec<String> {
         .collect()
 }
 
-/// The Target's event and parameter addresses on `track`, events first.
+/// The Surface's event and parameter addresses on `track`, events first.
 fn addresses(app: &App, track: TrackId) -> (Vec<String>, Vec<String>) {
     let devices = &app.project().track(track).unwrap().devices;
-    let target = devices[0].target_view(&app.project().definitions).unwrap();
+    let surface = devices[0].surface_view(&app.project().definitions).unwrap();
     (
-        target
+        surface
             .events()
             .iter()
             .map(|e| e.path.text().to_owned())
             .collect(),
-        target
+        surface
             .parameters()
             .iter()
             .map(|p| p.path.text().to_owned())
@@ -369,7 +369,7 @@ fn a_form_ticked_on_any_seat_of_a_fleet_drop_is_an_event_of_the_shared_definitio
     let a = track(&app, "A");
 
     // Ticked on the second seat's gain only: the one definition gets the event, and each seat's
-    // Target is the same shape.
+    // Surface is the same shape.
     let _ = send(&mut app, Action::Tick(node(id, "/seat/2/gain"), 0));
     fleet(&mut app);
     drop_on(
@@ -379,7 +379,7 @@ fn a_form_ticked_on_any_seat_of_a_fleet_drop_is_an_event_of_the_shared_definitio
     );
     let message = app.status.message().unwrap().to_owned();
     assert!(
-        message.contains("3 Targets (A to C), 2 entries"),
+        message.contains("3 Surfaces (A to C), 2 entries"),
         "{message}"
     );
     for name in ["A", "B", "C"] {
@@ -398,5 +398,8 @@ fn a_form_ticked_on_any_seat_of_a_fleet_drop_is_an_event_of_the_shared_definitio
         DropTarget::Column(a),
     );
     let message = app.status.message().unwrap();
-    assert!(message.contains("3 Targets (A to C), 1 entry"), "{message}");
+    assert!(
+        message.contains("3 Surfaces (A to C), 1 entry"),
+        "{message}"
+    );
 }

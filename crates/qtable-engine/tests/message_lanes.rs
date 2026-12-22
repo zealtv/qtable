@@ -64,9 +64,9 @@ fn message_syntax_infers_values_and_preserves_forced_strings() {
         ),
     ] {
         let message = lane(text);
-        assert_eq!(message.arguments, expected, "{text}");
+        assert_eq!(message.block.arguments(), expected, "{text}");
         assert_eq!(
-            matches!(message.path.address(), OscAddress::Absolute(_)),
+            matches!(message.block.address(), OscAddress::Absolute(_)),
             text.starts_with("abs ")
         );
         assert_eq!(lane(&message.text()), message);
@@ -102,10 +102,7 @@ fn message_syntax_reports_errors_and_limits() {
         (r#"/say "a"b"#, "put a space after a quoted argument"),
         ("/say a\"b", "a quoted argument starts with its quote"),
         // From format 25 braces in a message hold an expression, and a bare name is refused.
-        (
-            "/{n}/cue",
-            "braces in a message hold a function: {pick(0..48)}",
-        ),
+        ("/{n}/cue", "a plain value needs no braces: n"),
         ("/bad*", "path part cannot contain"),
         ("/say \0", "OSC string must not contain NUL"),
     ] {
@@ -115,7 +112,7 @@ fn message_syntax_reports_errors_and_limits() {
     assert!(parse_message(&format!("/cue{}", " 1".repeat(16))).is_ok());
     assert!(parse_message(&format!("/cue{}", " 1".repeat(17))).is_err());
     assert_eq!(
-        lane("/cue -2147483648 2147483647").arguments,
+        lane("/cue -2147483648 2147483647").block.arguments(),
         vec![OscArgument::Int(i32::MIN), OscArgument::Int(i32::MAX)]
     );
 }
@@ -148,22 +145,24 @@ fn canonical_messages_round_trip_generated_floats_and_strings() {
         }
         let message = MessageLane {
             key: MessageKey("m1".into()),
-            path: MessagePath::literal(if i % 2 == 0 {
-                OscAddress::Relative("/cue".into())
-            } else {
-                OscAddress::Absolute("/cue".into())
-            }),
-            arguments: vec![
-                MessageArgument::Float(float),
-                MessageArgument::Int(bits as i32),
-                MessageArgument::Bool(i % 2 == 0),
-                MessageArgument::String(strings[i % strings.len()].into()),
-            ],
+            block: MessageBlock::single(
+                MessagePath::literal(if i % 2 == 0 {
+                    OscAddress::Relative("/cue".into())
+                } else {
+                    OscAddress::Absolute("/cue".into())
+                }),
+                vec![
+                    MessageArgument::Float(float),
+                    MessageArgument::Int(bits as i32),
+                    MessageArgument::Bool(i % 2 == 0),
+                    MessageArgument::String(strings[i % strings.len()].into()),
+                ],
+            ),
         };
         message.validate().unwrap();
         let reparsed = lane(&message.text());
         assert_eq!(reparsed, message, "{}", message.text());
-        let MessageArgument::Float(value) = reparsed.arguments[0] else {
+        let MessageArgument::Float(value) = reparsed.block.arguments()[0] else {
             panic!()
         };
         assert_eq!(value.to_bits(), bits);
@@ -176,11 +175,9 @@ fn canonical_messages_round_trip_generated_floats_and_strings() {
         f32::MIN_POSITIVE,
         f32::from_bits(1),
     ] {
-        let message = MessageLane {
-            arguments: vec![MessageArgument::Float(float)],
-            ..lane("/cue")
-        };
-        let MessageArgument::Float(value) = lane(&message.text()).arguments[0] else {
+        let mut message = lane("/cue");
+        message.block.first_message_mut().unwrap().arguments = vec![MessageArgument::Float(float)];
+        let MessageArgument::Float(value) = lane(&message.text()).block.arguments()[0] else {
             panic!()
         };
         assert_eq!(value.to_bits(), float.to_bits());
@@ -240,7 +237,8 @@ fn message_validation_checks_local_identity_bangs_and_message_uniqueness() {
     mutate(
         &|c| {
             let mut m = lane("/cue");
-            m.path = MessagePath::literal(OscAddress::Relative("/tab\tpath".into()));
+            m.block.first_message_mut().unwrap().path =
+                MessagePath::literal(OscAddress::Relative("/tab\tpath".into()));
             c.lanes = vec![Lane::Message(m)];
         },
         "must not contain whitespace",
@@ -248,7 +246,8 @@ fn message_validation_checks_local_identity_bangs_and_message_uniqueness() {
     mutate(
         &|c| {
             let mut m = lane("/cue");
-            m.path = MessagePath::literal(OscAddress::Relative("/say\"hi\"".into()));
+            m.block.first_message_mut().unwrap().path =
+                MessagePath::literal(OscAddress::Relative("/say\"hi\"".into()));
             c.lanes = vec![Lane::Message(m)];
         },
         "must not contain a quote",
@@ -261,7 +260,7 @@ fn message_validation_checks_local_identity_bangs_and_message_uniqueness() {
         mutate(
             &|c| {
                 let mut m = lane("/cue");
-                m.arguments = vec![argument.clone().into()];
+                m.block.first_message_mut().unwrap().arguments = vec![argument.clone().into()];
                 c.lanes = vec![Lane::Message(m)];
             },
             if matches!(argument, OscArgument::String(_)) {
@@ -275,7 +274,7 @@ fn message_validation_checks_local_identity_bangs_and_message_uniqueness() {
         &|c| {
             c.lanes = vec![Lane::Message(lane("/cue"))];
             if let Lane::Message(m) = &mut c.lanes[0] {
-                m.arguments = vec![MessageArgument::Int(1); 17];
+                m.block.first_message_mut().unwrap().arguments = vec![MessageArgument::Int(1); 17];
             }
         },
         "at most 16",
@@ -284,7 +283,8 @@ fn message_validation_checks_local_identity_bangs_and_message_uniqueness() {
         &|c| {
             c.lanes = vec![Lane::Message(lane("/cue"))];
             if let Lane::Message(m) = &mut c.lanes[0] {
-                m.path = MessagePath::literal(OscAddress::Relative("/{n}".into()));
+                m.block.first_message_mut().unwrap().path =
+                    MessagePath::literal(OscAddress::Relative("/{n}".into()));
             }
         },
         "Target Path",
@@ -321,6 +321,7 @@ fn message_storage_round_trips_and_rejects_ambiguous_or_unknown_hit_fields() {
         .into(),
         arguments: vec![],
         variables: Default::default(),
+        chance: Default::default(),
     };
     let text = ron::to_string(&target).unwrap();
     assert!(text.contains("definition:"));

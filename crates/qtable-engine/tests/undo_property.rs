@@ -7,8 +7,8 @@
 use qtable_engine::{
     edit::{
         CaptureDestination, Carried, DefinitionEdit, EnvelopeEdit, ImportOutput, ImportReceiver,
-        ImportTarget, LaneEdit, MappingEdit, NewTarget, NewTriggerRow, PastedClip,
-        PlacedDefinition, ProjectEdit, TargetEdit, TriggersEdit,
+        ImportSurface, LaneEdit, MappingEdit, NewSurface, NewTriggerRow, PastedClip,
+        PlacedDefinition, ProjectEdit, SurfaceEdit, TriggersEdit,
     },
     engine::{Command, Engine, EngineError},
     model::*,
@@ -60,11 +60,11 @@ kinds!(
     SetDevicesActive,
     SetMonitor,
     SetParticles,
-    EditTarget,
+    EditSurface,
     EditTriggers,
     EditDefinition,
     ReplaceDefinition,
-    PlaceTargets,
+    PlaceSurfaces,
     ImportReceiver,
     SetParameter,
     SetParameters,
@@ -150,11 +150,11 @@ fn kind_of(edit: &ProjectEdit) -> Kind {
         ProjectEdit::SetDevicesActive { .. } => Kind::SetDevicesActive,
         ProjectEdit::SetMonitor { .. } => Kind::SetMonitor,
         ProjectEdit::SetParticles { .. } => Kind::SetParticles,
-        ProjectEdit::EditTarget { .. } => Kind::EditTarget,
+        ProjectEdit::EditSurface { .. } => Kind::EditSurface,
         ProjectEdit::EditTriggers { .. } => Kind::EditTriggers,
         ProjectEdit::EditDefinition { .. } => Kind::EditDefinition,
         ProjectEdit::ReplaceDefinition { .. } => Kind::ReplaceDefinition,
-        ProjectEdit::PlaceTargets { .. } => Kind::PlaceTargets,
+        ProjectEdit::PlaceSurfaces { .. } => Kind::PlaceSurfaces,
         ProjectEdit::ImportReceiver(_) => Kind::ImportReceiver,
         ProjectEdit::SetParameter { .. } => Kind::SetParameter,
         ProjectEdit::SetParameters(_) => Kind::SetParameters,
@@ -408,7 +408,10 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
         Kind::AddDevice => ProjectEdit::AddDevice {
             track: *rng.pick(&tracks)?,
             kind: *rng.pick(NewDevice::ALL)?,
-            before: None,
+            // Any gap, or none chosen: a gap on another track is refused, and undo must hold.
+            at: rng
+                .flip()
+                .then(|| ChainGap::before(rng.pick(&v.devices()).map(|d| d.1))),
         },
         Kind::PasteDevices => {
             let (_, device) = *rng.pick(&v.devices())?;
@@ -417,15 +420,15 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                 track: *rng.pick(&tracks)?,
                 definitions: p.definitions.used_by([&device]),
                 devices: vec![device],
-                before: None,
+                at: None,
             }
         }
         Kind::DuplicateDevices => ProjectEdit::DuplicateDevices {
             devices: vec![rng.pick(&v.devices())?.1],
         },
-        Kind::PlaceTargets => {
+        Kind::PlaceSurfaces => {
             // One new definition on two tracks, each with its own Target Path, and one more
-            // Target on a definition already in the set where there is one.
+            // Surface on a definition already in the set where there is one.
             let mut definition = DefinitionData::new(DefinitionId(0), rng.word());
             let path = OscAddress::Relative(format!("/{}", rng.word()));
             definition.events.push(EventDef {
@@ -437,27 +440,27 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                 source: None,
                 trigger_encoding: Default::default(),
             });
-            let mut targets = vec![];
+            let mut surfaces = vec![];
             for _ in 0..2 {
-                targets.push(NewTarget {
+                surfaces.push(NewSurface {
                     track: *rng.pick(&tracks)?,
                     definition: PlacedDefinition::New(0),
                     path: Path::new(format!("/{}", rng.word())).ok()?,
-                    before: None,
+                    at: None,
                 });
             }
             let existing: Vec<_> = p.definitions.iter().map(|d| d.id).collect();
             if let Some(id) = rng.pick(&existing) {
-                targets.push(NewTarget {
+                surfaces.push(NewSurface {
                     track: *rng.pick(&tracks)?,
                     definition: PlacedDefinition::Existing(*id),
                     path: Path::default(),
-                    before: None,
+                    at: None,
                 });
             }
-            ProjectEdit::PlaceTargets {
+            ProjectEdit::PlaceSurfaces {
                 definitions: vec![definition],
-                targets,
+                surfaces,
             }
         }
         Kind::ImportReceiver => {
@@ -490,17 +493,17 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                 })),
                 ..DefinitionSource::default()
             });
-            let mut targets = vec![ImportTarget {
+            let mut surfaces = vec![ImportSurface {
                 track: *rng.pick(&tracks)?,
                 path: Path::default(),
-                before: None,
+                at: None,
                 values: Vec::new(),
             }];
             if rng.flip() {
-                targets.push(ImportTarget {
+                surfaces.push(ImportSurface {
                     track: *rng.pick(&tracks)?,
                     path: Path::new(format!("/{}", rng.word())).ok()?,
-                    before: None,
+                    at: None,
                     values: Vec::new(),
                 });
             }
@@ -520,7 +523,7 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
             ProjectEdit::ImportReceiver(Box::new(ImportReceiver {
                 output,
                 definition,
-                targets,
+                surfaces,
                 template: template.then(|| Path::new("/mnt").unwrap()),
             }))
         }
@@ -632,11 +635,14 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                 settings,
             }
         }
-        Kind::EditTarget | Kind::EditDefinition | Kind::ReplaceDefinition => {
+        Kind::EditSurface | Kind::EditDefinition | Kind::ReplaceDefinition => {
             let targets: Vec<_> = v
                 .devices()
                 .into_iter()
-                .filter(|(_, device)| p.device(*device).is_some_and(|(_, d)| d.target().is_some()))
+                .filter(|(_, device)| {
+                    p.device(*device)
+                        .is_some_and(|(_, d)| d.surface().is_some())
+                })
                 .collect();
             let (_, device) = *rng.pick(&targets)?;
             let id = p.device(device)?.1.definition_id()?;
@@ -649,7 +655,7 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                 .collect();
             let path = OscAddress::Relative(format!("/{}", rng.word()));
             match kind {
-                Kind::EditTarget => {
+                Kind::EditSurface => {
                     let others: Vec<_> = p
                         .definitions
                         .iter()
@@ -658,30 +664,30 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                         .collect();
                     let shared = p.users_of(id).len() > 1;
                     let variable = p
-                        .target_view(device)
+                        .surface_view(device)
                         .and_then(|t| t.variables().first().cloned());
-                    // A Target that declares a variable mostly gets a variable edit.
+                    // A Surface that declares a variable mostly gets a variable edit.
                     let edit = match (variable, rng.below(4)) {
-                        (Some(v), 0) => TargetEdit::RemoveVariable(v.key),
-                        (Some(v), 1) => TargetEdit::RenameVariable {
+                        (Some(v), 0) => SurfaceEdit::RemoveVariable(v.key),
+                        (Some(v), 1) => SurfaceEdit::RenameVariable {
                             variable: v.key,
                             name: rng.word(),
                         },
-                        (Some(v), 2) => TargetEdit::SetVariableValues {
+                        (Some(v), 2) => SurfaceEdit::SetVariableValues {
                             variable: v.key,
                             values: VariableValues::range(0, rng.below(4) as u32),
                         },
                         _ => match (rng.below(4), rng.pick(&others)) {
-                            (1, Some(other)) => TargetEdit::UseDefinition(*other),
-                            (2, _) if shared => TargetEdit::MakeUnique,
-                            (3, _) => TargetEdit::AddVariable {
+                            (1, Some(other)) => SurfaceEdit::UseDefinition(*other),
+                            (2, _) if shared => SurfaceEdit::MakeUnique,
+                            (3, _) => SurfaceEdit::AddVariable {
                                 name: rng.word(),
                                 values: VariableValues::range(0, 1 + rng.below(4) as u32),
                             },
-                            _ => TargetEdit::SetPath(rng.word()),
+                            _ => SurfaceEdit::SetPath(rng.word()),
                         },
                     };
-                    ProjectEdit::EditTarget { device, edit }
+                    ProjectEdit::EditSurface { device, edit }
                 }
                 Kind::EditDefinition => {
                     let edit = match (rng.below(5), rng.pick(&entries)) {
@@ -1226,14 +1232,14 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
             }
         }
         Kind::SetHitsVariable => {
-            // A hit whose Target declares a path variable, in any clip: pin one of its values,
+            // A hit whose Surface declares a path variable, in any clip: pin one of its values,
             // or clear it.
             let pinnable: Vec<(TrackId, usize, usize, PathVariable)> = clips
                 .iter()
                 .filter_map(|&(track, slot)| Some((track, slot, p.clip(track, slot)?)))
                 .flat_map(|(track, slot, clip)| {
                     clip.events.iter().enumerate().filter_map(move |(i, hit)| {
-                        let target = p.target_view(hit.definition.event()?.device)?;
+                        let target = p.surface_view(hit.definition.event()?.device)?;
                         Some((track, slot, i, target.variables().first()?.clone()))
                     })
                 })
@@ -1422,7 +1428,7 @@ fn seed_set() -> Project {
         key: triggers.entries[0].key.clone(),
     };
     let track = p.track_mut(first).unwrap();
-    let at = track.insert_index(DeviceCategory::Target, None);
+    let at = track.default_index(DeviceRole::Source);
     track
         .devices
         .insert(at, Device::new(list, DeviceKind::Triggers(triggers)));
@@ -1432,22 +1438,23 @@ fn seed_set() -> Project {
             definition: row.clone().into(),
             arguments: vec![],
             variables: Default::default(),
+            chance: Default::default(),
         });
     }
     p.validate().unwrap();
-    // Every Target places a path variable, and the first hit of each clip pins it, so the
+    // Every Surface places a path variable, and the first hit of each clip pins it, so the
     // variable edits find something to remove, rename, retype and unpin.
     let targets: Vec<DeviceId> = p
         .tracks
         .iter()
-        .flat_map(|t| t.devices.iter().filter(|d| d.is_target()).map(|d| d.id))
+        .flat_map(|t| t.devices.iter().filter(|d| d.is_surface()).map(|d| d.id))
         .collect();
     for device in targets {
-        let edit = TargetEdit::AddVariable {
+        let edit = SurfaceEdit::AddVariable {
             name: "box".into(),
             values: VariableValues::range(0, 3),
         };
-        qtable_engine::edit::apply(&mut p, ProjectEdit::EditTarget { device, edit }).unwrap();
+        qtable_engine::edit::apply(&mut p, ProjectEdit::EditSurface { device, edit }).unwrap();
     }
     let clips: Vec<(TrackId, usize)> = p
         .tracks

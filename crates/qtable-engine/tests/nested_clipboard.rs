@@ -12,7 +12,7 @@ fn t(id: u64) -> TrackId {
 
 /// Outer(Inner(Deep(a=1, b=2)), c=3), Other(d=4), e=5. Everything but Inner is folded, so
 /// copies must reach hidden descendants. Tracks 1 and 2 hold clips with hits on their own
-/// Target and gaps between them; Outer's descendants route to their groups.
+/// Surface and gaps between them; Outer's descendants route to their groups.
 fn project() -> Project {
     let mut p = Project::default();
     for at in 0..3 {
@@ -195,7 +195,7 @@ fn a_nested_forest_pastes_with_fresh_ids_remapped_at_every_level() {
     assert_eq!(clip_ids.len(), 3);
     assert!(clip_ids.iter().all(|id| !source_clips.contains(id)));
     assert!(clips(a)[1].is_none() && clips(b)[0].is_none() && clips(b)[2].is_none());
-    // Each copied hit plays on its own copy's Target device.
+    // Each copied hit plays on its own copy's Surface device.
     for (copy, original) in [(a, t(1)), (b, t(2))] {
         let device = copy.devices[0].id;
         assert!(

@@ -2164,8 +2164,8 @@ fn a_label_reads_its_values_as_the_path_group_lists_them_and_drops_pins_the_path
     let mut project = crate::inspector::hit_path::tests::example();
     let track = project.tracks[0].id;
     // `/{box}/{a}`, declared box then a, as the Path group lists them; key order would put `a` first.
-    let target = project.tracks[0].devices[0].kind.target_mut().unwrap();
-    target.variables.push(PathVariable::new(
+    let surface = project.tracks[0].devices[0].kind.surface_mut().unwrap();
+    surface.variables.push(PathVariable::new(
         VariableKey("a".into()),
         "a",
         VariableValues::range(0, 3),
@@ -2173,7 +2173,7 @@ fn a_label_reads_its_values_as_the_path_group_lists_them_and_drops_pins_the_path
     // A Target Path's braces load as stored text; `Path::new` takes no braces.
     let braced =
         |path: &str| ron::from_str::<qtable_engine::model::Path>(&format!("{path:?}")).unwrap();
-    target.path = braced("/{box}/{a}");
+    surface.path = braced("/{box}/{a}");
     let event = &mut project.tracks[0].slots[0].clip.as_mut().unwrap().events[2];
     event
         .variables
@@ -2182,8 +2182,8 @@ fn a_label_reads_its_values_as_the_path_group_lists_them_and_drops_pins_the_path
     assert_eq!(pinned_text(&project, track, &event).as_deref(), Some("2 1"));
     // Once the braces of `a` go, its stored pin carries no label (no Path field could clear it).
     let mut set_path = |path: &str| {
-        let target = project.tracks[0].devices[0].kind.target_mut().unwrap();
-        target.path = braced(path);
+        let surface = project.tracks[0].devices[0].kind.surface_mut().unwrap();
+        surface.path = braced(path);
         pinned_text(&project, track, &event)
     };
     assert_eq!(set_path("/{box}").as_deref(), Some("2"));
@@ -2230,7 +2230,7 @@ mod line_subjects {
     }
 
     #[test]
-    fn target_headers_hits_envelope_headers_and_points_name_what_their_lane_sends() {
+    fn surface_headers_hits_envelope_headers_and_points_name_what_their_lane_sends() {
         let timeline = overview();
         let size = Size::new(558.0, 600.0);
         let layout = timeline.layout(Rectangle::new(Point::ORIGIN, size));
@@ -2362,7 +2362,7 @@ mod message_rows {
             matches!(&result, Some(Message::Timeline(Action::Add(_, BeatTime(1440), lane))) if *lane == m("m3")),
             "{result:?}"
         );
-        // A message header is stored, so a press starts a header drag; a Target's does not.
+        // A message header is stored, so a press starts a header drag; a Surface's does not.
         let _ = timeline.update(&mut state, &press(), tall(), cursor(40.0, y));
         assert!(state.header_drag.is_some());
         let mut state = State::default();
@@ -2479,7 +2479,7 @@ mod triggers_rows {
     }
 
     /// The group's header stands for the list; a chip reads as the row it plays, whose hits hold
-    /// no values. A Target's lane beside it reads as before.
+    /// no values. A Surface's lane beside it reads as before.
     #[test]
     fn a_groups_header_reads_as_the_list_and_its_chips_as_their_rows() {
         let timeline = triggers();

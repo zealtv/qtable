@@ -42,10 +42,11 @@ pub(crate) struct GroupEntry {
     /// The row's place in the list, counted from 1 as the device's face numbers it.
     pub number: usize,
     pub name: String,
-    /// The row's message as typed, for one line of display (`lane_model::shown`).
+    /// The row's message as typed, for one line of display: a block's line and the count
+    /// of its others (`block_lines::compact_text`).
     pub text: String,
-    /// `text` split as a message lane's header draws it (`lane_model::split_message`): the
-    /// address, then the arguments.
+    /// `text` split as a message lane's header draws it (`lane_model::block_parts`): the
+    /// address, then the arguments and the count.
     pub address: String,
     pub arguments: String,
 }
@@ -208,8 +209,7 @@ pub(crate) fn of(
         .iter()
         .enumerate()
         .map(|(at, row)| {
-            let text = row.text();
-            let (address, arguments) = super::split_message(&text, &row.path);
+            let (address, arguments) = super::block_parts(&row.block);
             GroupEntry {
                 reference: EventRef {
                     device: device.id,
@@ -217,7 +217,7 @@ pub(crate) fn of(
                 },
                 number: at + 1,
                 name: super::shown(&row.name).into_owned(),
-                text: super::shown(&text).into_owned(),
+                text: crate::block_lines::compact_text(&row.block),
                 address,
                 arguments,
             }
@@ -277,6 +277,7 @@ mod tests {
             definition: HitRef::Event(entry(number, "").reference),
             arguments: Vec::new(),
             variables: Default::default(),
+            chance: Default::default(),
         };
         clip.events = vec![hit(0, 1), hit(1, 3), hit(1, 1), hit(1, 2), hit(3, 1)];
         let entries = vec![

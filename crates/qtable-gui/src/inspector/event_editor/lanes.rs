@@ -5,7 +5,7 @@ use crate::context_menu::{MenuTarget, OpenMenu};
 use qtable_engine::edit::Carried;
 use qtable_engine::model::{HitRef, Lane, MessageKey};
 
-/// A displayed row's lane: a Target's event, one of the clip's message lanes, or an envelope.
+/// A displayed row's lane: a Surface's event, one of the clip's message lanes, or an envelope.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Identity {
     Event(EventRef),
@@ -13,7 +13,7 @@ pub(crate) enum Identity {
     Envelope(ArgumentRef),
 }
 impl Identity {
-    /// The lane a hit plays: a Target's event or a message lane.
+    /// The lane a hit plays: a Surface's event or a message lane.
     pub(crate) fn of_hit(reference: &HitRef) -> Self {
         match reference {
             HitRef::Event(event) => Self::Event(event.clone()),
@@ -102,23 +102,20 @@ pub(crate) fn identities(clip: &Clip) -> Vec<IdentityRef<'_>> {
 }
 
 /// Rows available on the track, independent of this clip's stored event lanes or hits: the
-/// generated event rows, then the clip's message lanes, then its envelopes, each kind in its
-/// stored order.
+/// generated event rows, then the clip's message lanes, in the order their hits on one beat play
+/// (`Clip::hit_lanes`), then its envelopes in their stored order.
 pub(crate) fn displayed(
     definitions: &qtable_engine::model::Definitions,
     track: Option<&qtable_engine::model::Track>,
     clip: &Clip,
 ) -> Vec<Identity> {
-    let mut ids = Vec::new();
-    if let Some(track) = track {
-        ids.extend(track.event_refs(definitions).map(Identity::Event));
-    }
-    ids.extend(
-        clip.lanes
-            .iter()
-            .filter_map(|lane| lane.message())
-            .map(|message| Identity::Message(message.key.clone())),
-    );
+    let mut ids: Vec<_> = clip
+        .hit_lanes(definitions, track)
+        .map(|lane| match lane {
+            HitRef::Event(event) => Identity::Event(event),
+            HitRef::Message(key) => Identity::Message(key),
+        })
+        .collect();
     ids.extend(
         clip.lanes
             .iter()
@@ -128,7 +125,7 @@ pub(crate) fn displayed(
     ids
 }
 
-fn displayed_in(app: &App, key: ClipKey, clip: &Clip) -> Vec<Identity> {
+pub(crate) fn displayed_in(app: &App, key: ClipKey, clip: &Clip) -> Vec<Identity> {
     displayed(
         &app.project().definitions,
         app.project().track(key.track),

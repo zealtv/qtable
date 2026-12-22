@@ -2,7 +2,7 @@
 //! ordered list of ranges and names, `0..3, all, g1`, expanded in the order written. An envelope
 //! or a mapping steps through them by index; a hit pins by value, `Int(n)` for a number in any
 //! range and `String(name)` for a name; resolution and dedup are as for any variable.
-use qtable_engine::edit::{self, EditReport, ProjectEdit, TargetEdit};
+use qtable_engine::edit::{self, EditReport, ProjectEdit, SurfaceEdit};
 use qtable_engine::engine::{Command, Engine};
 use qtable_engine::file;
 use qtable_engine::model::*;
@@ -21,13 +21,13 @@ fn apply(p: &mut Project, edit: ProjectEdit) -> EditReport {
     edit::apply(p, edit).unwrap()
 }
 
-fn edit_target(device: DeviceId, edit: TargetEdit) -> ProjectEdit {
-    ProjectEdit::EditTarget { device, edit }
+fn edit_surface(device: DeviceId, edit: SurfaceEdit) -> ProjectEdit {
+    ProjectEdit::EditSurface { device, edit }
 }
 
 /// A set with one Output on `port` and one track routed to it, whose slot 0 holds an unlooped
-/// clip of `hits` hits of `/debug/id` a beat apart, none pinned, on a Target whose path is
-/// `/box/{var}`, `var` = `0..3, all, g1`. Returns the set and the Target's device.
+/// clip of `hits` hits of `/debug/id` a beat apart, none pinned, on a Surface whose path is
+/// `/box/{var}`, `var` = `0..3, all, g1`. Returns the set and the Surface's device.
 fn mixed_set(port: u16, hits: u64) -> (Project, DeviceId) {
     let mut p = Project {
         tempo: Tempo::new(240.0).unwrap(),
@@ -65,9 +65,9 @@ fn mixed_set(port: u16, hits: u64) -> (Project, DeviceId) {
     p.validate().unwrap();
     apply(
         &mut p,
-        edit_target(
+        edit_surface(
             device,
-            TargetEdit::AddVariable {
+            SurfaceEdit::AddVariable {
                 name: "var".into(),
                 values: VariableValues::parse(VALUES).unwrap(),
             },
@@ -75,7 +75,7 @@ fn mixed_set(port: u16, hits: u64) -> (Project, DeviceId) {
     );
     apply(
         &mut p,
-        edit_target(device, TargetEdit::SetPath("/box/{var}".into())),
+        edit_surface(device, SurfaceEdit::SetPath("/box/{var}".into())),
     );
     (p, device)
 }
@@ -160,7 +160,7 @@ fn hits_pinned_to_a_number_and_a_name_send_there() {
             },
         );
     }
-    // The third follows the Target, at the first value.
+    // The third follows the Surface, at the first value.
     assert_eq!(
         play(p, &receiver, 3),
         ["/box/2/debug/id", "/box/g1/debug/id", "/box/0/debug/id"]
@@ -200,7 +200,7 @@ fn a_mixed_set_loads_saves_and_round_trips() {
             value: Some(PathValue::String("all".into())),
         },
     );
-    p.target_view_mut(device).unwrap().instance_mut().variables[0].value =
+    p.surface_view_mut(device).unwrap().instance_mut().variables[0].value =
         Some(PathValue::String("g1".into()));
     let dir = std::env::temp_dir().join(format!("qtable-mixed-values-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -221,7 +221,7 @@ fn a_mixed_set_loads_saves_and_round_trips() {
     std::fs::remove_dir_all(&dir).unwrap();
     let flat = text.replace(['\n', ' '], "");
     for written in [
-        "version:28,",
+        "version:29,",
         "path:\"/box/{var}\"",
         "values:[Range(0,3),Name(\"all\"),Name(\"g1\"),]",
         "value:String(\"g1\")",
@@ -240,9 +240,9 @@ fn new_values_that_repeat_a_value_are_refused_by_name() {
     let mut copy = p.clone();
     let error = edit::apply(
         &mut copy,
-        edit_target(
+        edit_surface(
             device,
-            TargetEdit::SetVariableValues {
+            SurfaceEdit::SetVariableValues {
                 variable: VariableKey("var".into()),
                 values: VariableValues::from_parts(vec![
                     ValuePart::Range(0, 3),
@@ -265,9 +265,9 @@ fn a_lane_keeps_each_value_when_a_name_joins_a_range() {
     let (mut p, device) = mixed_set(9000, 4);
     apply(
         &mut p,
-        edit_target(
+        edit_surface(
             device,
-            TargetEdit::SetVariableValues {
+            SurfaceEdit::SetVariableValues {
                 variable: VariableKey("var".into()),
                 values: VariableValues::range(2, 5),
             },
@@ -276,9 +276,9 @@ fn a_lane_keeps_each_value_when_a_name_joins_a_range() {
     automate(&mut p, device, &[2.0, 5.0]);
     let report = apply(
         &mut p,
-        edit_target(
+        edit_surface(
             device,
-            TargetEdit::SetVariableValues {
+            SurfaceEdit::SetVariableValues {
                 variable: VariableKey("var".into()),
                 values: VariableValues::parse("all, 2..5").unwrap(),
             },

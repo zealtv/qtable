@@ -62,9 +62,9 @@ impl Project {
     ///
     /// Whole-project checks (unique ids, groups, routes, mappings, colours) always run: they are
     /// linear in tracks and clips and cheap. What is skipped is the work that grows with a
-    /// track's contents: its Targets' values against their definitions, its parameters' outputs
+    /// track's contents: its Surfaces' values against their definitions, its parameters' outputs
     /// and delays, its clips, and each definition's entries. A strip is skipped only when it is
-    /// the very `Arc` `previous` holds, every definition its Targets use is too, and nothing it
+    /// the very `Arc` `previous` holds, every definition its Surfaces use is too, and nothing it
     /// is checked against (scenes, outputs, Main, the groups above it) moved. `Arc` identity can
     /// only say "unchanged" when nothing was written; any write copies, so a doubt re-checks.
     pub(crate) fn validate_stored_since(&self, previous: &Project) -> ModelResult {
@@ -211,8 +211,8 @@ impl Project {
 }
 
 impl Project {
-    /// Each definition once, however many Targets use it, then that every definition has a user:
-    /// an edit that removes a definition's last Target removes the definition too, so the
+    /// Each definition once, however many Surfaces use it, then that every definition has a user:
+    /// an edit that removes a definition's last Surface removes the definition too, so the
     /// registry holds only definitions in use (decided 2026-12-06).
     fn validate_definitions_with(
         &self,
@@ -223,7 +223,7 @@ impl Project {
         let used: HashSet<DefinitionId> = self.definition_users().map(|(id, _)| id).collect();
         require(
             self.definitions.iter().all(|d| used.contains(&d.id)),
-            "every definition must be used by a Target",
+            "every definition must be used by a Surface",
         )
     }
 }

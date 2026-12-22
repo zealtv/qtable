@@ -9,6 +9,7 @@ mod reporting;
 mod sent;
 mod streams;
 mod tap;
+mod writes;
 
 use super::*;
 use crate::model::{Route, SendMode};

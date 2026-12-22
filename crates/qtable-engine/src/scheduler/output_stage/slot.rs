@@ -45,8 +45,12 @@ struct Entry {
     value: SendValues,
     /// Sent even when equal to the last value sent: transport start resends every value.
     force: bool,
-    /// Sent at its eligible instant rather than on the next frame (transport start).
+    /// Sent at its eligible instant rather than on the next frame (transport start, an exact
+    /// jump, a setter line's write).
     immediate: bool,
+    /// A setter line's write. It may wait here for the output's delay while frames still sample
+    /// what stood before it.
+    written: bool,
     /// Sent, or found equal to the last value sent.
     done: bool,
 }
@@ -154,6 +158,7 @@ impl Slot {
                 value,
                 force: false,
                 immediate: false,
+                written: false,
                 done: true,
             }]),
             merged: 0,
@@ -190,6 +195,22 @@ impl Slot {
             .clone()
     }
 
+    /// The value a send at `at` starts from: the newest, unless that is a write still waiting for
+    /// its delay then.
+    pub fn value_at(&self, at: Instant) -> SendValues {
+        self.history[self.place_at(at).saturating_sub(1)]
+            .value
+            .clone()
+    }
+
+    /// Where a value belonging to `at` goes: last, or before a write due later.
+    fn place_at(&self, at: Instant) -> usize {
+        self.history
+            .iter()
+            .position(|entry| entry.written && !entry.done && entry.eligible > at)
+            .unwrap_or(self.history.len())
+    }
+
     /// A value edit at `edited`. An edit to the same value adds nothing.
     pub fn edit(&mut self, value: impl Into<SendValues>, edited: Instant) {
         let value = value.into();
@@ -201,17 +222,41 @@ impl Slot {
     /// A scheduler sample already belongs to this output frame; do not delay it twice.
     pub fn sample(&mut self, value: SendValues, at: Instant) {
         self.sampled_at = Some(at);
-        if value.same(&self.value()) {
+        let place = self.place_at(at);
+        if place > 0 && value.same(&self.history[place - 1].value) {
             return;
         }
-        self.history.push_back(Entry {
+        let entry = Entry {
             eligible: at,
             value,
             force: false,
             immediate: false,
+            written: false,
+            done: false,
+        };
+        self.history.insert(place, entry);
+        self.compact(at);
+    }
+
+    /// What the parameter holds once a setter line wrote it, for `eligible` on this output. It
+    /// goes at that instant, off the frame grid, as an envelope's jump does, but it isn't forced:
+    /// a value already held sends nothing, and one Threshold or the Budget holds back then waits
+    /// for the frames, as an edit does. Returns whether it is owed.
+    pub fn write(&mut self, value: SendValues, eligible: Instant, now: Instant) -> bool {
+        if value.same(&self.value()) {
+            return false;
+        }
+        self.sampled_at = None;
+        self.history.push_back(Entry {
+            eligible,
+            value,
+            force: false,
+            immediate: true,
+            written: true,
             done: false,
         });
-        self.compact(at);
+        self.compact(now);
+        true
     }
 
     /// Exact jump samples are already delayed, and share transport-start deduplication (to
@@ -229,13 +274,15 @@ impl Slot {
         {
             return;
         }
-        self.history.push_back(Entry {
+        let entry = Entry {
             eligible: at,
             value,
             force: true,
             immediate: true,
+            written: false,
             done: false,
-        });
+        };
+        self.history.insert(self.place_at(at), entry);
         self.compact(at);
         self.sampled_at = Some(at);
     }
@@ -369,6 +416,7 @@ impl Slot {
             value,
             force: start,
             immediate: start,
+            written: false,
             done: false,
         });
         self.compact(edited);
@@ -431,6 +479,11 @@ impl Slot {
             return outcome;
         }
         outcome.merged = std::mem::take(&mut self.merged);
+        // An unforced value has had its instant once it is offered. If it is held back now, it
+        // waits for the frames: still due in the past, it would wake the stage on every pass.
+        if !self.history[0].force {
+            self.history[0].immediate = false;
+        }
         if !self.history[0].done || self.last_sent_at == Some(at) {
             self.route(at, values);
         }

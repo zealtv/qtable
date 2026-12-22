@@ -1,6 +1,6 @@
 #![enable(implicit_some)]
 (
-    version: 28,
+    version: 29,
     project: (
         tempo: (120.0),
         time_signature: (
@@ -30,9 +30,9 @@
                 devices: [
                     (
                         id: (1),
-                        name: "Target",
+                        name: "Control Surface",
                         expanded: true,
-                        kind: Target((
+                        kind: Surface((
                             definition: (1),
                             values: {
                                 ("mode"): {

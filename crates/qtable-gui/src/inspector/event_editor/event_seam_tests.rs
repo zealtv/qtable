@@ -1,7 +1,7 @@
 //! The GUI reads every event through the event seam, so a device that keeps its own events shows
-//! in the clip editor as a Target's do. The test-only Probe with `ping` on answers for one event,
+//! in the clip editor as a Surface's do. The test-only Probe with `ping` on answers for one event,
 //! Ping (`/probe/ping 1`, a fixed message whose hits hold nothing), beside the message line's
-//! Target set (track `/point` to output A `/all`, the Target's Path `/one`): its lane row, its
+//! Surface set (track `/point` to output A `/all`, the Surface's Path `/one`): its lane row, its
 //! hit, the hit row and Draw's defaults, the Info lines, the Message row, Go to Device and the
 //! Monitor's name.
 use crate::inspector::message_line::{self, ArgumentInk, Source, Value, tests::project};
@@ -17,7 +17,7 @@ fn ping() -> EventRef {
     EventRef::probe_ping(TRACK)
 }
 
-/// The message line's set, with a Probe answering Ping after its Target and one Ping hit (the
+/// The message line's set, with a Probe answering Ping after its Surface and one Ping hit (the
 /// clip's last event, index 4).
 fn with_probe() -> Project {
     let mut project = project();
@@ -34,6 +34,7 @@ fn with_probe() -> Project {
         definition: ping().into(),
         arguments: Vec::new(),
         variables: Default::default(),
+        chance: Default::default(),
     });
     project
 }
@@ -73,13 +74,13 @@ fn the_probes_event_has_a_lane_row_named_by_its_device_with_its_hit() {
 }
 
 #[test]
-fn a_probe_hit_holds_no_arguments_and_draws_none_while_a_target_hit_keeps_its_fields() {
+fn a_probe_hit_holds_no_arguments_and_draws_none_while_a_surface_hit_keeps_its_fields() {
     let project = with_probe();
     let clip = project.clip(TRACK, 0).unwrap();
-    // The hit row names a Target hit's arguments by its fields; a Ping hit has none to name.
-    let target_hit = &clip.events[0];
+    // The hit row names a Surface hit's arguments by its fields; a Ping hit has none to name.
+    let surface_hit = &clip.events[0];
     assert_eq!(
-        crate::inspector::event_strip::hit_fields(&project, TRACK, target_hit)
+        crate::inspector::event_strip::hit_fields(&project, TRACK, surface_hit)
             .iter()
             .map(|f| f.name.as_str())
             .collect::<Vec<_>>(),
@@ -99,7 +100,7 @@ fn a_probe_hit_holds_no_arguments_and_draws_none_while_a_target_hit_keeps_its_fi
         super::drawing::new_arguments(&project, TRACK, &clip.events, &ping_lane, beats(0))
             .is_empty()
     );
-    // A Target lane with no earlier hit takes its fields' defaults, as before.
+    // A Surface lane with no earlier hit takes its fields' defaults, as before.
     let go = HitRef::Event(EventRef {
         device: DeviceId(1),
         key: EntryKey("go".into()),
@@ -167,7 +168,7 @@ fn the_message_row_reads_the_probes_message_for_its_header_and_its_hit() {
 fn go_to_device_and_the_monitor_name_find_the_probes_event() {
     let mut project = with_probe();
     project.tracks[0].devices[1].expanded = false;
-    // The Monitor names a hand-fired Ping as it names a Target's Bang.
+    // The Monitor names a hand-fired Ping as it names a Surface's Bang.
     let source = qtable_engine::source::Source::control(TRACK, &ping());
     let namer = crate::source_name::Namer::for_strip(&project, TRACK);
     assert!(namer.exists(source));
@@ -220,6 +221,7 @@ fn an_own_device_path_reads_out_in_info_view_as_the_send_resolves_it() {
                 &reference,
                 &PathValues::default(),
                 Draw::default,
+                &qtable_engine::model::no_references,
             )
             .unwrap()
             .piece;

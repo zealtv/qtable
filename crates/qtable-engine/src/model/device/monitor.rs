@@ -4,7 +4,7 @@
 //! paused (so Pause is an edit on the undo stack, and a paused Monitor reopens paused). Clear is
 //! runtime only.
 //!
-//! What it shows comes from one engine query (`Project::monitor_scope`, then `Engine::monitor_*`),
+//! What it shows comes from one engine query (`Project::monitor_scope_of`, then `Engine::monitor_*`),
 //! and nothing here knows where the messages come from. Today the answer reads the scheduler's
 //! send tap; once v4 Processors transform OSC in a chain, only that query changes.
 use super::*;
@@ -104,10 +104,10 @@ impl Project {
             .any(|track| track.has_active_monitor(on))
     }
 
-    /// Which sent messages a Monitor on `track` sees (design "What each Monitor sees"): a Track
-    /// its own, a Group those of every track below it, an Output everything sent to it, Main
-    /// everything. Messages with no known track reach Outputs and Main only. None when `track`
-    /// is unknown.
+    /// Which sent messages a Monitor on `track` sees, wherever it sits (design "What each Monitor
+    /// sees"): a Track its own, a Group those of every track below it, an Output everything sent
+    /// to it, Main everything. Messages with no known track reach Outputs and Main only. None
+    /// when `track` is unknown.
     pub fn monitor_scope(&self, track: TrackId) -> Option<SentScope> {
         let track = self.track(track)?;
         Some(match track.kind {
@@ -118,12 +118,29 @@ impl Project {
         })
     }
 
-    /// The scope of the Monitor `device`, with its settings; None when `device` is not a Monitor.
+    /// What the Monitor `device` sees from where it sits: a device sees what sits to its left
+    /// (decided 2026-12-21). On a Track that is its track's messages less those of the devices at
+    /// its place and to its right; on a Group, an Output or Main everything in scope enters at the
+    /// left, so its place changes nothing. None when `device` is not on a track.
+    pub fn monitor_scope_of(&self, device: DeviceId) -> Option<SentScope> {
+        let (track, _) = self.device(device)?;
+        if track.kind != TrackKind::Track {
+            return self.monitor_scope(track.id);
+        }
+        let at = track.device_index(device)?;
+        Some(SentScope::Upstream {
+            track: track.id,
+            leave_out: track.devices[at..].iter().map(|d| d.id).collect(),
+        })
+    }
+
+    /// The scope of the Monitor `device` from its place, with its settings; None when `device`
+    /// is not a Monitor.
     pub fn monitor(&self, device: DeviceId) -> Option<(SentScope, &MonitorDevice)> {
-        let (track, device) = self.device(device)?;
-        let DeviceKind::Monitor(settings) = &device.kind else {
+        let (_, found) = self.device(device)?;
+        let DeviceKind::Monitor(settings) = &found.kind else {
             return None;
         };
-        Some((self.monitor_scope(track.id)?, settings))
+        Some((self.monitor_scope_of(device)?, settings))
     }
 }

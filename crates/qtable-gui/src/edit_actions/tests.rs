@@ -93,7 +93,7 @@ fn unkeyed_edit_keeps_drafts_and_returns_conversion_details_with_a_notice() {
     let track = &app.project().tracks[0];
     let device = track.devices[0].id;
     let target = track.devices[0]
-        .target_view(&app.project().definitions)
+        .surface_view(&app.project().definitions)
         .unwrap();
     let entry = target.events()[0].key.clone();
     let field = target.events()[0].fields[0].key.clone();
@@ -147,13 +147,13 @@ fn a_shared_definition_edit_adds_its_reach_to_what_it_converted() {
     notify_conversions(&mut app, &report(2, 3), true);
     assert_eq!(
         app.status.message(),
-        Some("Converted 2 hits; Edited the definition shared by 3 Targets")
+        Some("Converted 2 hits; Edited the definition shared by 3 Surfaces")
     );
     notify_conversions(&mut app, &report(2, 1), true);
     assert_eq!(app.status.message(), Some("Converted 2 hits"));
     notify_conversions(&mut app, &report(0, 2), true);
     assert_eq!(
         app.status.message(),
-        Some("Edited the definition shared by 2 Targets")
+        Some("Edited the definition shared by 2 Surfaces")
     );
 }

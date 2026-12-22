@@ -1,5 +1,5 @@
 //! One home for a parameter gesture on any automatable argument, keyed by the model's
-//! `FieldRef`: the Target face's Slider and Dial both use it.
+//! `FieldRef`: the Surface face's Slider and Dial both use it.
 //!
 //! The gesture decides only *when* its panel submits `SetParameter`: each drag step in
 //! Continuous and Every Frame, and only on release in On Release, where the drag is held here
@@ -58,7 +58,7 @@ impl State {
             .is_some_and(|sent| now.saturating_duration_since(*sent) < SUBMITTED_FOR)
     }
 
-    /// Ends every Target device's hold: the face that showed them was reset.
+    /// Ends every Surface device's hold: the face that showed them was reset.
     pub(crate) fn end_chain(&mut self) {
         self.held
             .retain(|field, _| !matches!(field.parameter.device, DeviceRef::Chain(_)));
@@ -69,7 +69,7 @@ impl State {
         self.held.is_empty()
     }
 
-    /// The fields held on Target devices.
+    /// The fields held on Surface devices.
     pub(crate) fn chain_fields(&self) -> impl Iterator<Item = &FieldRef> {
         self.held
             .keys()
@@ -81,8 +81,19 @@ impl State {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AutomationState {
     Following,
+    /// A hand's move took it from the envelope: the stored value is the one in force.
     Overridden,
+    /// A clip or a Triggers row wrote it over the envelope: drawn as overridden, but nothing
+    /// stored the value, so the published one is in force.
+    Written,
     None,
+}
+
+impl AutomationState {
+    /// Whether something took the argument from its envelope, by hand or by a write.
+    pub(crate) fn overridden(self) -> bool {
+        matches!(self, Self::Overridden | Self::Written)
+    }
 }
 
 /// What the engine reports for a driven argument: its effective value (the curve while
@@ -103,6 +114,7 @@ impl Effective {
             state: match reported.state {
                 Engine::Following => AutomationState::Following,
                 Engine::Overridden => AutomationState::Overridden,
+                Engine::Written => AutomationState::Written,
                 Engine::Held => AutomationState::None,
             },
         }
@@ -114,13 +126,14 @@ impl Effective {
         match self.state {
             AutomationState::Following => Engine::Following,
             AutomationState::Overridden => Engine::Overridden,
+            AutomationState::Written => Engine::Written,
             AutomationState::None => Engine::Held,
         }
     }
 
-    /// A manual change has overridden the envelope.
+    /// A manual change or a write has overridden the envelope.
     pub(crate) fn overridden(&self) -> bool {
-        self.state == AutomationState::Overridden
+        self.state.overridden()
     }
 }
 
@@ -183,7 +196,7 @@ pub(crate) fn submitted(app: &mut App, field: &FieldRef) {
 /// What the control shows: the drag preview (while the argument sends On Release), else the
 /// stored value while the GUI just submitted it (the engine's published value lags a manual
 /// edit), else the engine's value in force (`qtable_engine::scheduler::in_force`: the stored
-/// value while overridden, else the effective value, else the stored value). `None` when the
+/// value while a hand overrides, else the effective value, else the stored value). `None` when the
 /// field no longer exists.
 pub(crate) fn shown_value(app: &App, field: &FieldRef) -> Option<f64> {
     shown_from(app, field, Instant::now(), effective)
@@ -247,7 +260,7 @@ pub(crate) fn mark(state: AutomationState) -> Option<crate::control::automation_
     use crate::control::automation_mark::Mark;
     match state {
         AutomationState::Following => Some(Mark::Following),
-        AutomationState::Overridden => Some(Mark::Overridden),
+        AutomationState::Overridden | AutomationState::Written => Some(Mark::Overridden),
         AutomationState::None => None,
     }
 }
@@ -264,8 +277,12 @@ pub(crate) fn subject_track(
         | Subject::Trigger(track, _)
         | Subject::Hit { track, .. } => Some(*track),
         Subject::Line(source) => Some(source.track),
-        Subject::TargetField(entry, _) | Subject::TargetEntry(entry) => Some(entry.track()),
-        Subject::Receiver(_) | Subject::ReceiverNode(_) | Subject::ReceiverForm(..) => None,
+        Subject::BlockLine(inner, _) => subject_track(inner),
+        Subject::SurfaceField(entry, _) | Subject::SurfaceEntry(entry) => Some(entry.track()),
+        Subject::Receiver(_)
+        | Subject::ReceiverNode(_)
+        | Subject::ReceiverForm(..)
+        | Subject::Monitor(_) => None,
     }
 }
 

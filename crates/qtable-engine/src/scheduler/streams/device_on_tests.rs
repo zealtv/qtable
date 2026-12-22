@@ -248,7 +248,7 @@ fn a_stream_removed_while_an_envelope_holds_it_off_sends_its_ends_only() {
 /// project and its value snapshot with the clip launched at `t0`.
 fn lane(t0: Instant) -> (Project, Arc<Values>) {
     let mut project = project(0.0);
-    // A generator leads the chain, ahead of the probe (category order).
+    // A generator leads the chain, ahead of the probe.
     let pulse = project.tracks[0].devices.pop().unwrap();
     project.tracks[0].devices.insert(0, pulse);
     let clip = project.tracks[0].slots[0].clip.as_mut().unwrap();

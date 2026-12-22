@@ -17,7 +17,7 @@ use qtable_engine::model::{
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum RowKind {
-    /// A row of hits: a generated Target event row, or one of the clip's message lanes. `index`
+    /// A row of hits: a generated Surface event row, or one of the clip's message lanes. `index`
     /// adapts an event row to `Clip::lane_refs` when present; a message row has none.
     Event {
         index: Option<usize>,
@@ -98,12 +98,12 @@ pub(crate) struct LaneRow {
     pub device: String,
     /// The event or argument name; a message row's address (`abs /path` when absolute).
     pub name: String,
-    /// Each hit holds its own values, as a Target's event's do. False where the lane's owner
+    /// Each hit holds its own values, as a Surface's event's do. False where the lane's owner
     /// holds the message whole: a message lane, a Triggers row, a Probe's event.
     pub holds_values: bool,
     /// The list row this lane shows inside an opened group, drawn indented under it.
     pub nested: Option<GroupEntry>,
-    /// A message row that reads a Target value its track doesn't have (`{target.gone}`): its
+    /// A message row that reads a Surface value its track doesn't have (`{target.gone}`): its
     /// hits send nothing, and its header and hits are drawn in the notice ink.
     pub dangling: bool,
     /// Top edge, from the first lane's top.
@@ -451,7 +451,42 @@ impl LaneModel {
 /// A message lane's canonical text split as its header draws it: the address (with `abs` when
 /// absolute) in text ink, and the arguments after it in parent ink. Both as `shown`.
 pub(crate) fn message_parts(message: &qtable_engine::model::MessageLane) -> (String, String) {
-    split_message(&message.text(), &message.path)
+    block_parts(&message.block)
+}
+
+/// A block split as a header draws it, compactly (decided 2026-12-21): its first line that
+/// isn't a comment, split as `split_message` splits a message (a setter after what it sets, `surface.gain` then `+= 0.1`; a
+/// comment whole, as the address), then the count of its other lines (`+2`) at the end of the arguments, in their ink.
+pub(crate) fn block_parts(block: &qtable_engine::model::MessageBlock) -> (String, String) {
+    use qtable_engine::model::MessageLine;
+    let (address, arguments) = match block.lines.get(block.shown_at()) {
+        Some(MessageLine::Message(m)) => split_message(
+            &qtable_engine::model::message_text(&m.path, &m.arguments),
+            &m.path,
+        ),
+        Some(MessageLine::Setter(setter)) => {
+            let text = setter.text();
+            // The read on its left, as typed, is its first expression.
+            let target = setter
+                .expressions()
+                .next()
+                .map_or(0, |target| target.text().trim().len());
+            let (target, rest) = text.split_at(target);
+            (
+                shown(target).into_owned(),
+                shown(rest.trim_start()).into_owned(),
+            )
+        }
+        Some(line) => (crate::block_lines::line_text(line), String::new()),
+        None => (String::new(), String::new()),
+    };
+    let more = crate::block_lines::more(block.lines.len().saturating_sub(1));
+    let arguments = match (arguments.is_empty(), more.is_empty()) {
+        (_, true) => arguments,
+        (true, false) => more,
+        (false, false) => format!("{arguments}  {more}"),
+    };
+    (address, arguments)
 }
 
 /// Message `text`, whose address is `path`, split as a message lane's header draws it
@@ -484,10 +519,15 @@ pub(crate) enum HeaderInk {
 pub(crate) fn header_runs(address: &str, arguments: &str) -> Vec<(String, HeaderInk)> {
     let mut runs = Vec::new();
     let mut rest = address;
-    // An address holds a brace only around an expression, and an address expression holds no
-    // quoted text, so the first `}` closes it.
-    while let Some(open) = rest.find('{') {
-        let close = rest[open..].find('}').map_or(rest.len(), |i| open + i + 1);
+    // An address holds a brace only around an expression, or in the quoted name of a Surface that
+    // one reads or a setter writes (`surface("a}b").gain`).
+    let brace = |text: &str, brace: char| {
+        crate::control::measure::unquoted(text)
+            .find(|(_, c)| *c == brace)
+            .map(|(at, _)| at)
+    };
+    while let Some(open) = brace(rest, '{') {
+        let close = brace(&rest[open..], '}').map_or(rest.len(), |i| open + i + 1);
         if open > 0 {
             runs.push((rest[..open].to_owned(), HeaderInk::Text));
         }
@@ -503,9 +543,10 @@ pub(crate) fn header_runs(address: &str, arguments: &str) -> Vec<(String, Header
     runs
 }
 
-/// A message lane's whole text as the Message field shows it (`shown`).
+/// A message lane's whole text as the Message field shows it: each line as `shown`, one per
+/// line of its stack (`block_lines::text`).
 pub(crate) fn message_text(message: &qtable_engine::model::MessageLane) -> String {
-    shown(&message.text()).into_owned()
+    crate::block_lines::text(&message.block)
 }
 
 /// Message text for one line of display: each control character (a String in a hand-edited set

@@ -5,6 +5,7 @@
 //! A handle names what the project holds by id, never by name. It is resolved later, by whoever
 //! shows it, against the project they have (`Source::is_parameter` and the like).
 use crate::model::{ClipId, DeviceId, DeviceRef, EventRef, ParameterRef, TrackId};
+use std::num::NonZeroU64;
 
 /// A parameter or event key reduced to eight bytes, so a handle needs no `String`. FNV-1a over
 /// the key's bytes: the same key always gives the same id, in any process. Two keys of one
@@ -24,7 +25,26 @@ impl KeyId {
     }
 }
 
-/// What sent one message. Small and `Copy`: three words and a tag.
+/// A clip hit's device, or none for a clip's own message, in one word: the id plus one, so a clip
+/// source stays four words (`Option<DeviceId>` would take two). An id of `u64::MAX`, which no
+/// set reaches, reads as none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct HitDevice(Option<NonZeroU64>);
+
+impl HitDevice {
+    /// A clip's own message, which no device sent.
+    pub const NONE: Self = Self(None);
+
+    pub fn new(device: Option<DeviceId>) -> Self {
+        Self(device.and_then(|id| NonZeroU64::new(id.0.wrapping_add(1))))
+    }
+
+    pub fn get(self) -> Option<DeviceId> {
+        self.0.map(|id| DeviceId(id.get() - 1))
+    }
+}
+
+/// What sent one message. Small and `Copy`: four words at most, tag included.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Source {
     /// A device parameter's control (Slider, Dial, Number box, Toggle, an XY's fields): the
@@ -40,11 +60,14 @@ pub enum Source {
         device: DeviceRef,
         key: KeyId,
     },
-    /// A clip's event: the track, the clip and the slot it sat in when it launched.
+    /// A clip's event: the track, the clip and the slot it sat in when it launched, and the
+    /// device whose event or row the hit played (a Surface's, a Triggers row's), none for the
+    /// clip's own message. A Monitor tells the two apart by it (`crate::sent::SentScope`).
     Clip {
         track: TrackId,
         clip: ClipId,
         slot: u32,
+        device: HitDevice,
     },
     /// A generator's stream: the track and device it runs on and the declared output's key
     /// (`StreamOutput::key`), as `crate::model::StreamDecl` names it.
@@ -69,12 +92,38 @@ impl Source {
         }
     }
 
-    /// A clip event's source. `slot` saturates, as a grid that big cannot exist.
+    /// A clip's own message's source. `slot` saturates, as a grid that big cannot exist.
     pub fn clip(track: TrackId, clip: ClipId, slot: usize) -> Self {
+        Self::hit(track, clip, slot, None)
+    }
+
+    /// A clip hit's source: `device` played it (the device whose Device On gates it), or none
+    /// for the clip's own message.
+    pub fn hit(track: TrackId, clip: ClipId, slot: usize, device: Option<DeviceId>) -> Self {
         Self::Clip {
             track,
             clip,
             slot: u32::try_from(slot).unwrap_or(u32::MAX),
+            device: HitDevice::new(device),
+        }
+    }
+
+    /// The device on the source's chain that sent it, whatever it sent: a parameter's, a
+    /// control's or a stream's device, a clip hit's device. None for a clip's own message and an
+    /// Output's own send.
+    pub fn device(&self) -> Option<DeviceId> {
+        match *self {
+            Self::Parameter {
+                device: DeviceRef::Chain(device),
+                ..
+            }
+            | Self::Control {
+                device: DeviceRef::Chain(device),
+                ..
+            }
+            | Self::Generator { device, .. } => Some(device),
+            Self::Clip { device, .. } => device.get(),
+            Self::Output(_) => None,
         }
     }
 
@@ -104,24 +153,7 @@ impl Source {
 
     /// Whether this names that device on that track, whatever it sent.
     pub fn is_device(&self, track: TrackId, device: DeviceId) -> bool {
-        match *self {
-            Self::Parameter {
-                track: t,
-                device: DeviceRef::Chain(d),
-                ..
-            }
-            | Self::Control {
-                track: t,
-                device: DeviceRef::Chain(d),
-                ..
-            }
-            | Self::Generator {
-                track: t,
-                device: d,
-                ..
-            } => t == track && d == device,
-            _ => false,
-        }
+        self.track() == Some(track) && self.device() == Some(device)
     }
 }
 

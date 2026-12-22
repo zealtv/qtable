@@ -1,8 +1,8 @@
 # Serving a namespace qtable imports well
 
 A guide for people who write a receiver (a synth, a sampler, a lighting or video server) and want qtable's
-Targets for it to come out right with no hand-editing. qtable reads an [OSCQuery](https://github.com/Vidvox/OSCQueryProposal)
-namespace and builds a Target from it: its events (timed hits), its parameters (held values), the range and
+Control Surfaces for it to come out right with no hand-editing. qtable reads an [OSCQuery](https://github.com/Vidvox/OSCQueryProposal)
+namespace and builds a Control Surface from it: its events (timed hits), its parameters (held values), the range and
 name of every argument, and an Output to send to. This page says what qtable reads, what it makes of each
 attribute, and what makes an import good. It describes the import in this version of qtable, checked against the code and,
 for the example at the end, against `qtable import --dry-run`.
@@ -27,9 +27,9 @@ the receiver afterwards: no WebSocket, `LISTEN` or `PATH_*` messages. To pick up
 
 | Key | What qtable does with it |
 | --- | --- |
-| `NAME` | Names the Target's definition and the new Output (first non-blank line, 64 characters). Without it, `host:port`. |
+| `NAME` | Names the Surface's definition and the new Output (first non-blank line, 64 characters). Without it, `host:port`. |
 | `OSC_IP`, `OSC_PORT` | Where the Output sends. A name or IPv4 address, and a port from 1 to 65535. **Always give `OSC_PORT`:** without it qtable uses the *HTTP* port, which is rarely the OSC one. **Give `OSC_IP` only when OSC goes to a different host than HTTP:** without it qtable uses the host it fetched from, which is right whichever interface the client reached you on. A receiver that answers on several interfaces can't know which address a client used, so a fixed `OSC_IP` breaks any client that came in another way (`127.0.0.1` fails for remote clients; a network address fails for a client on the same machine). |
-| `OSC_TRANSPORT` | `UDP`, or absent. `TCP`, or anything else, gives no Output (the import still makes the Target, and says why). qtable sends UDP over IPv4 only, so an IPv6 address or `0.0.0.0` gives no Output either. |
+| `OSC_TRANSPORT` | `UDP`, or absent. `TCP`, or anything else, gives no Output (the import still makes the Surface, and says why). qtable sends UDP over IPv4 only, so an IPv6 address or `0.0.0.0` gives no Output either. |
 | `EXTENSIONS` | qtable reads every attribute it finds, advertised or not, but notes any optional attribute the tree uses that `EXTENSIONS` doesn't list as `true`. List `"ARGUMENT_NAMES": true` if you serve it. |
 | the rest (`WS_IP`, `WS_PORT`, …) | Kept in the record, unused. |
 
@@ -108,8 +108,8 @@ name it `R`, `G`, `B`, `A`, `X`, `Y` or `Z`. A hint of the wrong shape is ignore
 
 ## Argument names: `ARGUMENT_NAMES`
 
-Without it, an imported argument reads "Arg 1", "Arg 2", and so on, and the Target's face, the Target editor
-and the clip editor show those. With it, they show your names.
+Without it, an imported argument reads "Arg 1", "Arg 2", and so on, and the Surface's face, the Surface
+editor and the clip editor show those. With it, they show your names.
 
 `ARGUMENT_NAMES` is **not part of the OSCQuery proposal**. It is qtable's own addition, drafted for the
 proposal; as of 2026-12-09 the proposal's README has no per-argument names. A client that doesn't know the
@@ -158,14 +158,14 @@ it, unasked, and is judged as the method's own form would have been. Rules for a
 ## Identical siblings
 
 A receiver with several identically shaped siblings under one parent (a mixer's `/ch/1`, `/ch/2`, … `/ch/32`,
-or a pair such as `/layer/a` and `/layer/b`) imports as a **template**: one shared definition, and one Target
-per sibling with its own Target Path. In the Browser, shift- or cmd-click the siblings under one parent and
+or a pair such as `/layer/a` and `/layer/b`) imports as a **template**: one shared definition, and one Control
+Surface per sibling with its own Target Path. In the Browser, shift- or cmd-click the siblings under one parent and
 drag them onto a track; on the command line, `--pick /ch/1 --template` with a `--track name=/ch/N` for each.
 qtable then:
 
 - builds the definition from the picked sibling (the Browser picks the first in document order), with entries
   relative to that subtree (`gain`, not `ch_1_gain`, as the entry's key);
-- maps every other sibling's own subtree the same way, and starts each Target from the `VALUE` its own
+- maps every other sibling's own subtree the same way, and starts each Surface from the `VALUE` its own
   sibling reports at the same relative address and type, where the first sibling's argument can hold it;
   anything else keeps the first sibling's value.
 
@@ -174,7 +174,7 @@ shaped differently gets only the entries the first has, and an entry only a late
 
 A template gives each sibling a track of its own, which suits holding a different value per sibling. To send
 one stream of events across many siblings from one track instead (a chase over `/box/0` to `/box/48`), import
-one sibling as a template on one track, then give its Target a path variable: press + Var, set its Values to
+one sibling as a template on one track, then give its Surface a path variable: press + Var, set its Values to
 `0..48`, and type the Target Path as `/box/{var}`. Values may mix ranges and names, separated by commas and
 taken in the order written: `0..48, all, g1` reaches the 49 boxes, then `/box/all` and `/box/g1`, which suits
 a receiver that also answers to group addresses. Each hit pins a box in the clip editor's Path field, or

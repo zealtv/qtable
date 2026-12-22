@@ -1,12 +1,12 @@
 use super::*;
 
-/// A track with one Target holding a one-argument parameter ("level", relative path) and a
+/// A track with one Surface holding a one-argument parameter ("level", relative path) and a
 /// two-argument one ("position", absolute path).
 fn project() -> Project {
     let mut track = Track::new(TrackId(1), "Track", 0);
     let mut definitions = Definitions::default();
     let (instance, target) = track
-        .first_target_mut_or_insert(&mut definitions, || DeviceId(1))
+        .first_surface_mut_or_insert(&mut definitions, || DeviceId(1))
         .into_split();
     instance.path = Path::new("/synth").unwrap();
     let float = |key: &str| FieldDef::new(FieldKey(key.into()), FieldType::Float, true);
@@ -60,7 +60,7 @@ fn a_track_lists_its_chain_hosts_in_order() {
     assert_eq!(
         hosts,
         [
-            (DeviceRef::Chain(DeviceId(1)), "Target".to_owned()),
+            (DeviceRef::Chain(DeviceId(1)), "Control Surface".to_owned()),
             (probe(), "Probe".to_owned()),
         ]
     );
@@ -216,9 +216,9 @@ fn set_values_writes_through_the_host_to_each_kinds_storage() {
         info.fields.iter().map(|f| f.value).collect::<Vec<_>>(),
         [0.25, 0.75]
     );
-    let target = project.target_view(DeviceId(1)).unwrap();
+    let surface = project.surface_view(DeviceId(1)).unwrap();
     assert_eq!(
-        target.value(&EntryKey("position".into()), &FieldKey("y".into())),
+        surface.value(&EntryKey("position".into()), &FieldKey("y".into())),
         Some(0.75)
     );
     project
@@ -261,7 +261,7 @@ fn an_argument_is_described_with_its_device_and_names_and_value_labels() {
         .unwrap();
     assert_eq!(
         (y.device_name.as_ref(), y.name().as_str()),
-        ("Target", "Position Arg 2")
+        ("Control Surface", "Position Arg 2")
     );
     let level = track
         .argument_info(&project.definitions, &ArgumentRef::probe_level(TrackId(1)))
@@ -282,8 +282,8 @@ fn an_argument_is_described_with_its_device_and_names_and_value_labels() {
             .is_none()
     );
     // A Toggle names Off and On, an Enum its options, whatever device kind holds them.
-    let target = project.definition_of_mut(DeviceId(1)).unwrap();
-    target.parameters[0].fields[0] = {
+    let surface = project.definition_of_mut(DeviceId(1)).unwrap();
+    surface.parameters[0].fields[0] = {
         let mut f = FieldDef::new(FieldKey("value".into()), FieldType::Bool, true);
         f.control = Control::Toggle;
         f
@@ -303,9 +303,9 @@ fn an_argument_is_described_with_its_device_and_names_and_value_labels() {
 #[test]
 fn a_track_lists_the_events_its_devices_define_in_chain_order() {
     let mut project = project();
-    let target = project.definition_of_mut(DeviceId(1)).unwrap();
+    let surface = project.definition_of_mut(DeviceId(1)).unwrap();
     for key in ["a", "b"] {
-        target.events.push(EventDef {
+        surface.events.push(EventDef {
             key: EntryKey(key.into()),
             name: String::new(),
             path: OscAddress::Relative(format!("/{key}")),

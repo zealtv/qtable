@@ -15,7 +15,7 @@ const BEAT: u64 = TICKS_PER_BEAT;
 /// Scene A at 480 BPM (a beat is 125 ms) and scene B at 240 (250 ms). A's follow action jumps
 /// to B after one 4/4 bar, half a second in. Slot 0 on the one track holds an unlooped clip
 /// of twelve beats with a hit in the middle of every beat, each carrying its beat's index; B's
-/// slot is empty with no stop button, so the clip plays on across the change. The Target has
+/// slot is empty with no stop button, so the clip plays on across the change. The Surface has
 /// a Float parameter `/level`, which `level` names.
 fn set(port: u16) -> (Project, ArgumentRef) {
     let mut a = Scene::new(SceneId(1), "A");
@@ -53,7 +53,7 @@ fn set(port: u16) -> (Project, ArgumentRef) {
     clip.events = hits;
     p[TRACK].slots[0].clip = Some(clip);
     p.validate().unwrap();
-    let definition = p.target_view(device).unwrap().instance.definition;
+    let definition = p.surface_view(device).unwrap().instance.definition;
     edit::apply(
         &mut p,
         ProjectEdit::EditDefinition {
@@ -65,7 +65,7 @@ fn set(port: u16) -> (Project, ArgumentRef) {
         },
     )
     .unwrap();
-    let view = p.target_view(device).unwrap();
+    let view = p.surface_view(device).unwrap();
     let parameter = view
         .parameters()
         .iter()

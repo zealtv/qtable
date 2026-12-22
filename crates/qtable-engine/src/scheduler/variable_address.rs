@@ -17,7 +17,7 @@ use std::time::Instant;
 use super::values::{InForce, Values};
 use crate::model::{DeviceRef, FieldDef, ParameterRef, PathVariable, Project};
 
-/// Each placed variable's step (`VariableValues::quantised_step`), in the Target's variable
+/// Each placed variable's step (`VariableValues::quantised_step`), in the Surface's variable
 /// order, 0 for a variable the address doesn't place: the address a send resolves to, without its
 /// text.
 pub(super) type Steps = [u32; FieldDef::MAX_ARGUMENTS];
@@ -44,7 +44,7 @@ impl StoredMemo {
 /// variable whose value goes there.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct VariableAddress {
-    /// The Target's `TARGET_PATH` parameter, which holds its variables.
+    /// The Surface's `TARGET_PATH` parameter, which holds its variables.
     parameter: ParameterRef,
     /// The text around the braces: one more piece than `braces`.
     texts: Box<[Box<str>]>,
@@ -52,7 +52,7 @@ pub(super) struct VariableAddress {
     braces: Box<[usize]>,
     /// The indexes the braces name, each once: only these variables decide the address.
     placed: Box<[usize]>,
-    /// The Target's variables as the controls were built.
+    /// The Surface's variables as the controls were built.
     variables: Arc<[PathVariable]>,
     /// Each variable's stored value then: what a send takes where nothing in force says more.
     stored: Steps,
@@ -60,7 +60,7 @@ pub(super) struct VariableAddress {
 
 impl VariableAddress {
     /// `address`, a parameter's full address with the Target Path's braces in place, filled from
-    /// `variables` (the Target's, at most `FieldDef::MAX_ARGUMENTS`), which `parameter` holds.
+    /// `variables` (the Surface's, at most `FieldDef::MAX_ARGUMENTS`), which `parameter` holds.
     /// None where it holds no brace, or a brace that names none of them or doesn't close
     /// (validation refuses both).
     pub fn new(
@@ -147,7 +147,7 @@ impl VariableAddress {
                 let DeviceRef::Chain(device) = self.parameter.device;
                 let then = project
                     .track(self.parameter.track)
-                    .and_then(|track| track.target_view(&project.definitions, device));
+                    .and_then(|track| track.surface_view(&project.definitions, device));
                 if let Some(then) = then {
                     for &i in &self.placed {
                         let variable = &self.variables[i];

@@ -1,9 +1,9 @@
-//! Hits that take a path variable from their Target: the variable is sampled on the scheduler
+//! Hits that take a path variable from their Surface: the variable is sampled on the scheduler
 //! when the hit is sent, never through project edits (decided 2026-10-17 for every playback
 //! value, and kept for path variables on 2026-12-09).
 //!
 //! A hit's packet is built when the planner picks it, from the stored value. A hit that pins
-//! every variable it uses keeps that packet. One that follows the Target is resolved again at
+//! every variable it uses keeps that packet. One that follows the Surface is resolved again at
 //! dispatch: each variable it doesn't pin at the value automation gives at the hit's own beat
 //! (the send instant less the route's delay, the instant a parameter samples), else the value
 //! stored then. So a track delay shifts the hit and the variable together, every output sends
@@ -12,24 +12,74 @@
 //! those.
 use rosc::OscMessage;
 
+use super::carry::Fixed;
 use super::values::{InForce, Values};
 use super::*;
-use crate::model::{DeviceRef, FieldDef, ParameterRef, PathValues, TargetView};
+use crate::model::{
+    DeviceRef, FieldDef, FieldRef, ParameterRef, PathValue, PathValues, SurfaceView, VariableKey,
+    VariableValues,
+};
 use std::borrow::Cow;
+
+/// A Surface's path variables at one musical instant: the one reading of what
+/// [`Values::in_force`] found there, for a hit that follows them and for a message that reads one
+/// (`{path.box}`).
+pub(super) enum VariablesThen<'a> {
+    /// What automation or a hand gives then, one number for each position.
+    Indexed(&'a [super::automation::Position], &'a [f64]),
+    /// The Surface as it was stored then.
+    Stored(SurfaceView<'a>),
+    /// Nothing is known of them then: what the plan read stands.
+    Planned,
+}
+
+impl<'a> VariablesThen<'a> {
+    /// From `found`, which `in_force` gave for `parameter`, with the `numbers` it filled in.
+    pub fn of(found: InForce<'a>, numbers: &'a [f64], parameter: &ParameterRef) -> Self {
+        match found {
+            InForce::Indexed(positions) => Self::Indexed(positions, numbers),
+            InForce::Stored(project) => {
+                let DeviceRef::Chain(device) = parameter.device;
+                project
+                    .track(parameter.track)
+                    .and_then(|track| track.surface_view(&project.definitions, device))
+                    .map_or(Self::Planned, Self::Stored)
+            }
+            InForce::Unknown => Self::Planned,
+        }
+    }
+
+    /// The value of the variable `key`, whose set is `set`: a number read to its nearest step, or
+    /// the stored value. None where the planned value stands, as it does for a stored one that no
+    /// longer fits the set.
+    pub fn value(&self, key: &VariableKey, set: &VariableValues) -> Option<PathValue> {
+        match self {
+            Self::Indexed(positions, numbers) => positions
+                .iter()
+                .position(|p| p.key.field.0 == key.0)
+                .map(|i| set.quantise(numbers[i])),
+            Self::Stored(surface) => surface
+                .variable(key)
+                .map(|variable| variable.current())
+                .filter(|value| set.contains(value)),
+            Self::Planned => None,
+        }
+    }
+}
 
 /// `pins` with each variable of `target` they don't pin at its value at the musical instant
 /// `musical`: what automation or a hand gives then, read to the nearest step, else the value
-/// stored then. `parameter` is the Target's `TARGET_PATH` parameter. A variable whose value
+/// stored then. `parameter` is the Surface's `TARGET_PATH` parameter. A variable whose value
 /// then no longer fits its set takes the stored value as it stands.
 pub(super) fn sampled_pins<'p>(
-    values: &Values,
+    (values, fixed): (&Values, Option<Fixed>),
     parameter: &ParameterRef,
-    target: &TargetView,
+    surface: &SurfaceView,
     given: &'p PathValues,
     musical: Instant,
 ) -> Cow<'p, PathValues> {
     let mut pins = Cow::Borrowed(given);
-    let mut unpinned = target
+    let mut unpinned = surface
         .variables()
         .iter()
         .filter(|v| !given.contains_key(&v.key))
@@ -38,39 +88,21 @@ pub(super) fn sampled_pins<'p>(
         return pins;
     }
     let mut numbers = [0.0; FieldDef::MAX_ARGUMENTS];
-    match values.in_force(parameter, musical, &mut numbers) {
-        InForce::Indexed(positions) => {
-            for variable in unpinned {
-                if let Some(i) = positions
-                    .iter()
-                    .position(|p| p.key.field.0 == variable.key.0)
-                {
-                    pins.to_mut()
-                        .insert(variable.key.clone(), variable.values.quantise(numbers[i]));
-                }
-            }
+    let found = values.in_force(parameter, musical, &mut numbers);
+    let then = VariablesThen::of(found, &numbers, parameter);
+    for variable in unpinned {
+        // The one its hit read as the beat ran, where the beat wrote.
+        let carried = fixed.and_then(|fixed| {
+            let (parameter, field) = (parameter.clone(), variable.field_key());
+            fixed.number(0, &FieldRef { parameter, field })
+        });
+        let value = match carried {
+            Some(number) => Some(variable.values.quantise(number)),
+            None => then.value(&variable.key, &variable.values),
+        };
+        if let Some(value) = value {
+            pins.to_mut().insert(variable.key.clone(), value);
         }
-        InForce::Stored(project) => {
-            let DeviceRef::Chain(device) = parameter.device;
-            let Some(then) = project
-                .track(parameter.track)
-                .and_then(|t| t.target_view(&project.definitions, device))
-            else {
-                return pins;
-            };
-            for variable in unpinned {
-                let value = then
-                    .variables()
-                    .iter()
-                    .find(|v| v.key == variable.key)
-                    .map(|v| v.current())
-                    .filter(|value| variable.values.contains(value));
-                if let Some(value) = value {
-                    pins.to_mut().insert(variable.key.clone(), value);
-                }
-            }
-        }
-        InForce::Unknown => {}
     }
     pins
 }
@@ -82,7 +114,7 @@ impl Planner {
     /// hit).
     pub(super) fn following_packet(
         &self,
-        values: &Values,
+        from: (&Values, Option<Fixed>),
         event: &DueEvent,
         output: TrackId,
         planned: &OscPacket,
@@ -99,14 +131,15 @@ impl Planner {
             .event_at(clip, &voice.order, event.cursor)?;
         let hit = &clip.events[index];
         let reference = hit.definition.event()?;
-        let target = track.target_view(&self.project.definitions, reference.device)?;
+        let surface = track.surface_view(&self.project.definitions, reference.device)?;
         let musical = delay::shift(event.at, -self.project.send_delay_ms(voice.track, output))?;
-        let pins = sampled_pins(values, parameter, &target, &hit.variables, musical);
+        let pins = sampled_pins(from, parameter, &surface, &hit.variables, musical);
         let send = track.event_message(
             &self.project.definitions,
             reference,
             &pins,
             crate::model::Draw::default,
+            &crate::model::no_references,
         )?;
         let address = self
             .project

@@ -326,6 +326,8 @@ impl Planner {
     pub(super) fn clean_deadlines(&mut self) {
         self.jump_deadlines
             .retain(|(id, _, _), _| self.voices.iter().any(|v| v.id == *id));
+        self.run_deadlines
+            .retain(|(id, _), _| self.voices.iter().any(|v| v.id == *id));
         self.deadlines
             .retain(|(id, _, _), _| self.voices.iter().any(|v| v.id == *id));
     }
@@ -343,8 +345,9 @@ impl Planner {
         let region = Region::of(clip);
         let follow_done = !clip.follow_actions.actions.enabled;
         let actions = clip.follow_actions.actions.clone();
-        let order = rebase::event_order(clip);
+        let order = rebase::event_order(&self.project, track, clip);
         let lane_orders = rebase::lane_orders(self.project.track(track), clip, &order);
+        let runs = runs::Runs::new(self, track, clip, &order, launch);
         let (origin, cursor) = self.start_position(track, clip, &order, launch);
         // Live chooses the follow destination when the clip launches.
         let queued = (!follow_done).then(|| self.draw_follow(&actions));
@@ -385,12 +388,14 @@ impl Planner {
             jump_cursors: HashMap::new(),
             lane_orders,
             order,
+            runs,
             follow_done,
             queued,
             silent: false,
-            reported_skip: false,
+            reported_skip: Vec::new(),
             silent_deadline: None,
         });
+        self.mark_early();
         Ok(())
     }
 

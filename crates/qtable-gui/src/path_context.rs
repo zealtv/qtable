@@ -38,7 +38,7 @@ pub(crate) fn inherited(
     }
     if let PathLevel::Device(id) = level {
         let device = own.device(id)?;
-        // A device that answers for events may hold a Path of its own (a Target's Target Path),
+        // A device that answers for events may hold a Path of its own (a Surface's Target Path),
         // named for its kind; one without events adds nothing.
         if let Some(path) = DeviceHost::new(device, &project.definitions).path() {
             segments.push(Segment::new(
@@ -105,9 +105,9 @@ mod tests {
         track.group = Some(group.id);
         track.route = Route::Group;
         let mut device =
-            qtable_engine::model::NewDevice::Target.build(DeviceId(1), &mut project.definitions);
-        let target = device.target_mut().unwrap();
-        target.path = qtable_engine::model::Path::new("/mypath").unwrap();
+            qtable_engine::model::NewDevice::Surface.build(DeviceId(1), &mut project.definitions);
+        let surface = device.surface_mut().unwrap();
+        surface.path = qtable_engine::model::Path::new("/mypath").unwrap();
         track.devices.push(device);
         project.outputs.push(output);
         project.tracks = vec![group, track];
@@ -132,7 +132,7 @@ mod tests {
                 Segment::new("Output", "/synth", Ownership::Inherited),
                 Segment::new("Group", "/drums", Ownership::Inherited),
                 Segment::new("Track", "/kick", Ownership::Inherited),
-                Segment::new("Target", "/mypath", Ownership::Parent),
+                Segment::new("Control Surface", "/mypath", Ownership::Parent),
             ]
         );
         let strip = Prefix::of(&project, TrackId(1), PathLevel::Track, false);

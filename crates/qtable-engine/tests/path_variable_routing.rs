@@ -3,7 +3,7 @@
 //! beat (the send instant less the route's delay), so a track delay shifts the parameter and the
 //! variable together. A change of the variable sends nothing: it routes the next change of each
 //! parameter. Envelope jumps go to the address the variable gives at the jump.
-use qtable_engine::edit::{self, EditReport, ProjectEdit, TargetEdit};
+use qtable_engine::edit::{self, EditReport, ProjectEdit, SurfaceEdit};
 use qtable_engine::engine::{Command, Engine};
 use qtable_engine::model::*;
 use qtable_test_support::TestReceiver;
@@ -20,9 +20,9 @@ fn apply(p: &mut Project, edit: ProjectEdit) -> EditReport {
     edit::apply(p, edit).unwrap()
 }
 
-/// A set with one Output on `port` and one track routed to it, whose Target has the path
+/// A set with one Output on `port` and one track routed to it, whose Surface has the path
 /// `/{box}`, `box` = `values`, one event `/debug/id` and one parameter `/gain`, over two scenes.
-/// Slot 0 holds an unlooped, empty clip of four beats. Returns the set, the Target's device and the parameter.
+/// Slot 0 holds an unlooped, empty clip of four beats. Returns the set, the Surface's device and the parameter.
 fn routed(port: u16, values: &str) -> (Project, DeviceId, ParameterRef) {
     let mut p = Project {
         tempo: Tempo::new(120.0).unwrap(),
@@ -56,15 +56,15 @@ fn routed(port: u16, values: &str) -> (Project, DeviceId, ParameterRef) {
     p.validate().unwrap();
     apply(
         &mut p,
-        ProjectEdit::EditTarget {
+        ProjectEdit::EditSurface {
             device,
-            edit: TargetEdit::AddVariable {
+            edit: SurfaceEdit::AddVariable {
                 name: "box".into(),
                 values: VariableValues::parse(values).unwrap(),
             },
         },
     );
-    let definition = p.target_view(device).unwrap().instance.definition;
+    let definition = p.surface_view(device).unwrap().instance.definition;
     apply(
         &mut p,
         ProjectEdit::EditDefinition {
@@ -78,7 +78,12 @@ fn routed(port: u16, values: &str) -> (Project, DeviceId, ParameterRef) {
     let gain = ParameterRef {
         track: CHASE,
         device: DeviceRef::Chain(device),
-        key: ParameterKey(p.target_view(device).unwrap().parameters()[0].key.0.clone()),
+        key: ParameterKey(
+            p.surface_view(device).unwrap().parameters()[0]
+                .key
+                .0
+                .clone(),
+        ),
     };
     (p, device, gain)
 }
@@ -431,7 +436,7 @@ fn every_frame_repeats_go_to_the_address_the_variable_gives() {
     // box repeats to /0, then /1, /2 and /3.
     let receiver = TestReceiver::bind().unwrap();
     let (mut p, device, gain) = routed(receiver.addr().port(), "0..3");
-    let definition = p.target_view(device).unwrap().instance.definition;
+    let definition = p.surface_view(device).unwrap().instance.definition;
     apply(
         &mut p,
         ProjectEdit::EditDefinition {
@@ -548,13 +553,13 @@ fn a_new_set_of_values_mid_play_routes_the_next_change() {
     let mut engine = Engine::new(p).unwrap();
     launch(&mut engine);
     assert_eq!(messages(&receiver, 1), [to("/0/gain", 0.0)]);
-    let variable = engine.project().target_view(device).unwrap().variables()[0]
+    let variable = engine.project().surface_view(device).unwrap().variables()[0]
         .key
         .clone();
     engine
-        .execute(Command::Edit(ProjectEdit::EditTarget {
+        .execute(Command::Edit(ProjectEdit::EditSurface {
             device,
-            edit: TargetEdit::SetVariableValues {
+            edit: SurfaceEdit::SetVariableValues {
                 variable,
                 values: VariableValues::parse("0..7").unwrap(),
             },
@@ -578,13 +583,13 @@ fn renaming_the_variable_sends_nothing_and_a_typed_path_edit_resends() {
     let mut engine = Engine::new(p).unwrap();
     launch(&mut engine);
     assert_eq!(messages(&receiver, 1), [to("/0/gain", 0.0)]);
-    let variable = engine.project().target_view(device).unwrap().variables()[0]
+    let variable = engine.project().surface_view(device).unwrap().variables()[0]
         .key
         .clone();
     engine
-        .execute(Command::Edit(ProjectEdit::EditTarget {
+        .execute(Command::Edit(ProjectEdit::EditSurface {
             device,
-            edit: TargetEdit::RenameVariable {
+            edit: SurfaceEdit::RenameVariable {
                 variable,
                 name: "seat".into(),
             },
@@ -597,9 +602,9 @@ fn renaming_the_variable_sends_nothing_and_a_typed_path_edit_resends() {
     engine.execute(Command::Edit(edit)).unwrap();
     assert_eq!(messages(&receiver, 1), [to("/0/gain", 0.4)]);
     engine
-        .execute(Command::Edit(ProjectEdit::EditTarget {
+        .execute(Command::Edit(ProjectEdit::EditSurface {
             device,
-            edit: TargetEdit::SetPath("/x/{box}".into()),
+            edit: SurfaceEdit::SetPath("/x/{box}".into()),
         }))
         .unwrap();
     assert_eq!(messages(&receiver, 1), [to("/x/0/gain", 0.4)]);

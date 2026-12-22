@@ -15,8 +15,8 @@ fn cc(channel: u8, number: u8) -> Source {
 }
 
 /// `list`: Map Mode on, a spread of mappings (every kind of limit, a relative mode, a note and a
-/// pitch bend) with one selected, and a Target parameter waiting to learn. `learn`: Map Mode on
-/// and nothing mapped yet, a Target parameter waiting for a controller.
+/// pitch bend) with one selected, and a Surface parameter waiting to learn. `learn`: Map Mode on
+/// and nothing mapped yet, a Surface parameter waiting for a controller.
 pub(crate) fn capture(app: &mut App, scenario: &str) {
     let Some(track) = app.project().tracks.first().map(|track| track.id) else {
         return;
@@ -129,7 +129,7 @@ pub(crate) fn capture(app: &mut App, scenario: &str) {
     app.map_mode.selected_control = Some(parameter);
 }
 
-/// The first argument of the first Target parameter on `track`, as a mappable control.
+/// The first argument of the first Surface parameter on `track`, as a mappable control.
 fn first_parameter(app: &App, track: TrackId) -> Option<ControlRef> {
     app.project()
         .track(track)?
@@ -161,7 +161,7 @@ fn add(app: &mut App, source: Source, control: ControlRef) -> Option<MappingId> 
     .then_some(id)
 }
 
-/// The first event of `track`'s Target with an argument, and that argument.
+/// The first event of `track`'s Surface with an argument, and that argument.
 fn event_argument(app: &App, track: TrackId) -> Option<(EventRef, FieldKey)> {
     app.project()
         .track(track)?
@@ -169,7 +169,7 @@ fn event_argument(app: &App, track: TrackId) -> Option<(EventRef, FieldKey)> {
         .iter()
         .find_map(|device| {
             device
-                .target_view(&app.project().definitions)?
+                .surface_view(&app.project().definitions)?
                 .events()
                 .iter()
                 .find_map(|event| {
@@ -190,7 +190,7 @@ fn event_argument(app: &App, track: TrackId) -> Option<(EventRef, FieldKey)> {
 /// `encoder` a relative encoder at 250 % on an event's argument, `trigger` a note on a Bang
 /// (nothing to set), and `none` with no row selected.
 fn inspect(app: &mut App, case: &str) {
-    // The first track whose Target has an event (grid-demo's Kick), and the track after it.
+    // The first track whose Surface has an event (grid-demo's Kick), and the track after it.
     let tracks: Vec<TrackId> = app.project().tracks.iter().map(|t| t.id).collect();
     let Some(at) = tracks
         .iter()

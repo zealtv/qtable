@@ -1,6 +1,6 @@
 #![enable(implicit_some)]
 (
-    version: 28,
+    version: 29,
     project: (
         tempo: (120.0),
         time_signature: (
@@ -32,8 +32,8 @@
                 devices: [
                     (
                         id: (1),
-                        name: "Target",
-                        kind: Target((
+                        name: "Control Surface",
+                        kind: Surface((
                             definition: (1),
                             values: {
                                 ("e_bool_toggle"): {
@@ -268,7 +268,7 @@
         definitions: [
             (
                 id: (1),
-                name: "Target",
+                name: "Control Surface",
                 events: [
                     (
                         key: ("e_float_slider"),

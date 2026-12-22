@@ -57,6 +57,16 @@ fn a_source_finds_its_device_whatever_it_sent() {
         assert!(!source.is_device(TrackId(2), DeviceId(9)));
     }
     assert!(!Source::clip(TrackId(3), ClipId(9), 0).is_device(TrackId(3), DeviceId(9)));
+    // A clip's hit names the device that played it.
+    let hit = Source::hit(TrackId(3), ClipId(1), 0, Some(DeviceId(9)));
+    assert!(hit.is_device(TrackId(3), DeviceId(9)));
+    assert!(!hit.is_device(TrackId(3), DeviceId(8)));
+    assert_eq!(hit.device(), Some(DeviceId(9)));
+    assert_ne!(hit, Source::clip(TrackId(3), ClipId(1), 0));
+    for source in [parameter, control, generator] {
+        assert_eq!(source.device(), Some(DeviceId(9)));
+    }
+    assert_eq!(Source::Output(TrackId(3)).device(), None);
     assert!(!Source::Output(TrackId(3)).is_device(TrackId(3), DeviceId(9)));
 }
 
@@ -68,9 +78,11 @@ fn a_clip_names_its_track_clip_and_slot_and_an_output_names_no_track() {
         Source::Clip {
             track: TrackId(2),
             clip: ClipId(5),
-            slot: 3
+            slot: 3,
+            device: HitDevice::NONE,
         }
     );
+    assert_eq!(clip.device(), None);
     assert_eq!(clip.track(), Some(TrackId(2)));
     assert_eq!(Source::Output(TrackId(201)).track(), None);
     assert_ne!(clip, Source::clip(TrackId(2), ClipId(5), 4));
@@ -90,6 +102,16 @@ fn a_generator_names_its_track_device_and_output() {
     assert_eq!(update.track(), Some(TrackId(4)));
     assert_ne!(update, Source::generator(TrackId(4), DeviceId(7), "start"));
     assert_ne!(update, Source::generator(TrackId(4), DeviceId(8), "update"));
+}
+
+#[test]
+fn a_hit_device_keeps_every_id_but_the_last_in_one_word() {
+    for id in [0, 1, 7, u64::MAX - 1] {
+        assert_eq!(HitDevice::new(Some(DeviceId(id))).get(), Some(DeviceId(id)));
+    }
+    assert_eq!(HitDevice::new(None).get(), None);
+    assert_eq!(HitDevice::NONE.get(), None);
+    assert_eq!(std::mem::size_of::<HitDevice>(), 8);
 }
 
 #[test]

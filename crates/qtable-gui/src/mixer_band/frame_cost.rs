@@ -62,6 +62,7 @@ fn nine_strips(port: u16) -> Project {
                 definition: definition.into(),
                 arguments: vec![],
                 variables: Default::default(),
+                chance: Default::default(),
             });
         }
         let mut clip = Clip::new(ClipId(id), "hits", BeatTime(3840), LIVE_CLIP_PALETTE[0]).unwrap();

@@ -69,7 +69,7 @@ impl Project {
             .chain(under)
             .fold(String::new(), |all, path| all + path.as_str());
         match level {
-            // The device answers for its own Path: a Target's Target Path, another kind's own.
+            // The device answers for its own Path: a Surface's Target Path, another kind's own.
             PathLevel::Device(id) => Some(
                 namespace
                     + DeviceHost::new(own.device(id)?, &self.definitions)
@@ -105,7 +105,7 @@ impl Project {
     }
 }
 
-/// One address an entry of a definition resolves to for one Target that uses it, at one of its
+/// One address an entry of a definition resolves to for one Surface that uses it, at one of its
 /// recipients: what a receiver sees. `Project::entry_addresses` lists them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EntryAddress {
@@ -118,15 +118,15 @@ pub struct EntryAddress {
 }
 
 impl Project {
-    /// Every address the entries of `definition` resolve to, for each Target that uses it and
+    /// Every address the entries of `definition` resolve to, for each Surface that uses it and
     /// each destination its track's paths resolve at (`path_destinations`, active or not),
-    /// events first. The composition is the one playback uses: the Target's own piece
-    /// (`TargetView::piece`), then `resolve_event_address`. An edit that must leave what
+    /// events first. The composition is the one playback uses: the Surface's own piece
+    /// (`SurfaceView::piece`), then `resolve_event_address`. An edit that must leave what
     /// receivers see unchanged lists these before and after.
     pub fn entry_addresses(&self, definition: DefinitionId) -> Vec<EntryAddress> {
         let mut all = Vec::new();
         for (track, device) in self.users_of(definition) {
-            let Some(view) = self.target_view(device) else {
+            let Some(view) = self.surface_view(device) else {
                 continue;
             };
             let entries = view

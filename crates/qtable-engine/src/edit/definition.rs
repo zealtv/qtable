@@ -1,4 +1,4 @@
-//! Changes to a definition that several Targets may share, and how each Target that uses it
+//! Changes to a definition that several Surfaces may share, and how each Surface that uses it
 //! conforms. A definition's entries and arguments are matched by key, which never changes, so a
 //! change carries every user track's hits, values, lanes and envelopes across by key in the same
 //! edit (decided 2026-12-06). A track the change doesn't reach is never taken for writing, so it
@@ -6,7 +6,7 @@
 use super::{EditReport, lanes};
 use crate::model::*;
 
-/// A change to a definition's entries or arguments. Every Target that uses the definition sees
+/// A change to a definition's entries or arguments. Every Surface that uses the definition sees
 /// it, and each one's values, hits, lanes, envelopes and mappings conform in the same edit
 /// (`ProjectEdit::EditDefinition`).
 #[derive(Clone, Debug, PartialEq)]
@@ -34,7 +34,7 @@ pub enum DefinitionEdit {
     },
     /// Move an event among the events, or a parameter among the parameters, to index `to` of
     /// its own list once moved (decided 2026-12-09). Clips, envelopes and mappings name entries
-    /// by key, so no Target's values, hits or lanes change; every Target sharing the definition
+    /// by key, so no Surface's values, hits or lanes change; every Surface sharing the definition
     /// shows the new order, and the clip editor's rows follow it. The set stores each list in
     /// order already, so the format stays as it is.
     MoveEntry {
@@ -94,7 +94,7 @@ pub enum DefinitionEdit {
         mode: SendMode,
     },
     /// Make the definition a template. Each entry whose absolute address lies under `mount`
-    /// (`/strings/p/gain` under `/strings`) becomes relative to it (`/p/gain`), and every Target
+    /// (`/strings/p/gain` under `/strings`) becomes relative to it (`/p/gain`), and every Surface
     /// that uses the definition takes `mount` as its Target Path, so every address every
     /// recipient receives stays as it was. Refused, with the addresses it would move, when a
     /// track, group or destination Path, or a Target Path already set, would change one
@@ -119,7 +119,7 @@ fn parameter<'a>(
         .ok_or_else(|| err("parameter not found"))
 }
 
-/// Apply `edit` to definition `id` and conform every Target that uses it. The definition is
+/// Apply `edit` to definition `id` and conform every Surface that uses it. The definition is
 /// copied if a snapshot shares it; a user track is written only where its values, hits or lanes
 /// change, so a rename, a Send Mode or a Threshold change writes no track at all.
 pub(super) fn edit(
@@ -138,7 +138,7 @@ pub(super) fn edit(
     // The entries whose values may change, and for a field edit each user's values for that
     // entry, worked out apart from the tracks so a track is written only when they change.
     let mut touched: Vec<EntryKey> = Vec::new();
-    let mut held: Vec<TargetValues> = Vec::new();
+    let mut held: Vec<SurfaceValues> = Vec::new();
     let mut conform = None;
     let mut removed = false;
     let edit = match edit.into_field_edit() {
@@ -147,7 +147,7 @@ pub(super) fn edit(
                 .iter()
                 .map(|(_, device)| {
                     project
-                        .target_view(*device)
+                        .surface_view(*device)
                         .expect("a user of the definition")
                         .instance
                         .values
@@ -262,7 +262,7 @@ pub(super) fn edit(
             .track_and_definitions_mut(track)
             .expect("a user of the definition");
         let current = &track
-            .target_view(definitions, device)
+            .surface_view(definitions, device)
             .expect("a user of the definition")
             .instance
             .values;
@@ -308,9 +308,9 @@ pub(super) fn instance_mut<'a>(
     track: &'a mut Track,
     definitions: &'a mut Definitions,
     device: DeviceId,
-) -> &'a mut TargetDevice {
+) -> &'a mut SurfaceDevice {
     track
-        .target_view_mut(definitions, device)
+        .surface_view_mut(definitions, device)
         .expect("a user of the definition")
         .into_instance()
 }
@@ -390,7 +390,7 @@ enum FieldSet {
 /// returns what conforming its hits needs: the entry, the fields before and the fields after.
 fn apply_field(
     target: &mut DefinitionData,
-    held: &mut [TargetValues],
+    held: &mut [SurfaceValues],
     entry: EntryKey,
     edit: FieldEdit,
     report: &mut EditReport,
@@ -476,7 +476,7 @@ fn apply_field(
     Ok((!is_parameter && reshaped(&was, fields)).then(|| (entry, was, fields.clone())))
 }
 
-/// Change one argument's definition, and the current value a Target holds for it (`value`, or
+/// Change one argument's definition, and the current value a Surface holds for it (`value`, or
 /// `text` for a Text argument) as the change requires; returns that value.
 fn set_field(
     f: &mut FieldDef,
@@ -830,67 +830,67 @@ fn retype(
     Ok(())
 }
 
-/// Which definition a Target placed by `PlaceTargets` uses.
+/// Which definition a Surface placed by `PlaceSurfaces` uses.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlacedDefinition {
-    /// One of the definitions the same `PlaceTargets` adds, by its position in that list.
+    /// One of the definitions the same `PlaceSurfaces` adds, by its position in that list.
     New(usize),
     /// A definition already in the set.
     Existing(DefinitionId),
 }
 
-/// One Target that `PlaceTargets` adds.
+/// One Surface that `PlaceSurfaces` adds.
 #[derive(Clone, Debug, PartialEq)]
-pub struct NewTarget {
+pub struct NewSurface {
     pub track: TrackId,
     pub definition: PlacedDefinition,
     /// The Target Path: which of the receiver's targets this track drives (`/strings`).
     pub path: Path,
-    /// The device to insert before; last when None. Clamped to the Target run, as AddDevice is.
-    pub before: Option<DeviceId>,
+    /// The gap it goes in, as given; with none chosen, after the last source, as AddDevice's.
+    pub at: Option<ChainGap>,
 }
 
-/// Add `definitions` to the registry, each under a fresh id, and the Targets in `targets`, in
-/// one step. Several Targets may name one definition, each on its own track with its own Target
+/// Add `definitions` to the registry, each under a fresh id, and the Surfaces in `targets`, in
+/// one step. Several Surfaces may name one definition, each on its own track with its own Target
 /// Path: placing a definition on several tracks is one of the deliberate ways to share it (decided
-/// 2026-12-06), and how an import commits a receiver template. Each Target is named after its
-/// definition and seeded with its defaults. Refused when a new definition would have no Target.
+/// 2026-12-06), and how an import commits a receiver template. Each Surface is named after its
+/// definition and seeded with its defaults. Refused when a new definition would have no Surface.
 pub(super) fn place(
     project: &mut Project,
     definitions: Vec<DefinitionData>,
-    targets: Vec<NewTarget>,
+    surfaces: Vec<NewSurface>,
 ) -> Result<EditReport, ModelError> {
-    place_targets(project, definitions, targets)?;
+    place_surfaces(project, definitions, surfaces)?;
     Ok(EditReport::default())
 }
 
-/// `place`, answering the id of each Target it added, in the order of `targets`.
-pub(super) fn place_targets(
+/// `place`, answering the id of each Surface it added, in the order of `surfaces`.
+pub(super) fn place_surfaces(
     project: &mut Project,
     definitions: Vec<DefinitionData>,
-    targets: Vec<NewTarget>,
+    surfaces: Vec<NewSurface>,
 ) -> Result<Vec<DeviceId>, ModelError> {
-    if targets.is_empty() {
-        return Err(err("no Targets to place"));
+    if surfaces.is_empty() {
+        return Err(err("no Surfaces to place"));
     }
     for index in 0..definitions.len() {
-        if !targets
+        if !surfaces
             .iter()
             .any(|t| t.definition == PlacedDefinition::New(index))
         {
-            return Err(err("every placed definition needs a Target"));
+            return Err(err("every placed definition needs a Surface"));
         }
     }
     let ids: Vec<DefinitionId> = definitions
         .into_iter()
         .map(|data| project.definitions.add(data))
         .collect();
-    let mut placed = Vec::with_capacity(targets.len());
-    for target in targets {
+    let mut placed = Vec::with_capacity(surfaces.len());
+    for target in surfaces {
         let id = match target.definition {
             PlacedDefinition::New(index) => *ids
                 .get(index)
-                .ok_or_else(|| err("a Target names a definition that isn't placed"))?,
+                .ok_or_else(|| err("a Surface names a definition that isn't placed"))?,
             PlacedDefinition::Existing(id) => id,
         };
         let data = project
@@ -898,22 +898,22 @@ pub(super) fn place_targets(
             .get(id)
             .ok_or_else(|| err("definition not found"))?;
         let name = if data.name.is_empty() {
-            "Target".to_owned()
+            SURFACE_NAME.to_owned()
         } else {
             data.name.clone()
         };
-        let mut instance = TargetDevice::new(id);
+        let mut instance = SurfaceDevice::new(id);
         instance.path = target.path;
         instance.values.seed_all(data);
-        let device = Device::new_target(DeviceId(0), name, instance);
+        let device = Device::new_surface(DeviceId(0), name, instance);
         let device_id = project.next_device_id();
-        super::devices::insert(project, target.track, vec![device], target.before)?;
+        super::devices::insert(project, target.track, vec![device], target.at)?;
         placed.push(device_id);
     }
     Ok(placed)
 }
 
-/// Replace a whole definition in one step, conforming every Target that uses it: entries that
+/// Replace a whole definition in one step, conforming every Surface that uses it: entries that
 /// went take their lanes, hits and values with them; entries in both carry their hits and values
 /// across by argument key, converted where an argument's type or control changed; new entries
 /// seed their values. The definition keeps its id, whatever id `with` carries.
@@ -940,9 +940,9 @@ pub(super) fn replace(
     Ok(report)
 }
 
-/// Bring one Target, `device` on `track`, from definition `old` to `new` by entry and argument
-/// key: what `replace` does for each user, and what Use Definition does for the one Target it
-/// re-points. The Target's values convert where an argument changed and drop where one went; its
+/// Bring one Surface, `device` on `track`, from definition `old` to `new` by entry and argument
+/// key: what `replace` does for each user, and what Use Definition does for the one Surface it
+/// re-points. The Surface's values convert where an argument changed and drop where one went; its
 /// events' hits conform to their new argument lists; the lanes and hits of events that went are
 /// removed. Envelopes and mappings conform after the edit, across the set (`edit::apply`).
 pub(super) fn conform_user(
@@ -957,14 +957,14 @@ pub(super) fn conform_user(
         .track_and_definitions_mut(track)
         .ok_or_else(|| err("unknown track"))?;
     let held = &track
-        .target_view(definitions, device)
-        .ok_or_else(|| err("device is not a Target"))?
+        .surface_view(definitions, device)
+        .ok_or_else(|| err("device is not a Control Surface"))?
         .instance
         .values;
     let values = convert_values(held, old, new);
     if values != *held {
         track
-            .target_view_mut(definitions, device)
+            .surface_view_mut(definitions, device)
             .expect("resolved above")
             .instance_mut()
             .values = values;
@@ -1009,7 +1009,7 @@ pub(super) fn reshaped(before: &[FieldDef], after: &[FieldDef]) -> bool {
             .any(|(b, a)| b.key != a.key || b.value_type != a.value_type)
 }
 
-/// Conform every hit of event `key` on Target `device` to `fields`: each argument carries across
+/// Conform every hit of event `key` on Surface `device` to `fields`: each argument carries across
 /// by key from `before` (the fields in the hits' order), converted to its new type, and a new one
 /// takes its default. An Enum that stays an Enum through a type change keeps the option a hit
 /// chose (`carry_hit_value`). The track is taken for writing only when it holds such a hit. The
@@ -1086,13 +1086,17 @@ fn carry_hit_value(was: &FieldDef, now: &FieldDef, value: &OscArgument) -> OscAr
     value.clone().convert(now.value_type)
 }
 
-/// The values a Target holds for `old`, carried to `new` by entry and argument key: a value
+/// The values a Surface holds for `old`, carried to `new` by entry and argument key: a value
 /// whose argument kept its shape stays as it is, one whose argument changed converts
 /// (`convert_value`), one whose entry or argument went (or turned from an event into a
 /// parameter, or back) is dropped, and a new argument is seeded from its default. A value the
-/// Target didn't hold stays unheld, reading as its default.
-fn convert_values(held: &TargetValues, old: &DefinitionData, new: &DefinitionData) -> TargetValues {
-    let mut values = TargetValues::default();
+/// Surface didn't hold stays unheld, reading as its default.
+fn convert_values(
+    held: &SurfaceValues,
+    old: &DefinitionData,
+    new: &DefinitionData,
+) -> SurfaceValues {
+    let mut values = SurfaceValues::default();
     for (entry, fields) in new.entries() {
         let is_parameter = new.event(entry).is_none();
         let before = old

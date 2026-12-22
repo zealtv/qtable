@@ -36,7 +36,7 @@ fn fixture() -> (Project, ParameterRef, ParameterRef) {
         name: "Target".into(),
         active: true,
         expanded: false,
-        kind: DeviceKind::Target(TargetDevice::new(definition)),
+        kind: DeviceKind::Surface(SurfaceDevice::new(definition)),
     });
     let mut project = Project {
         tracks: vec![
@@ -140,7 +140,7 @@ fn batch_spans_tracks_and_fields_snaps_values_and_preserves_saved_snapshot() {
         (target, vec![(FieldKey("x".into()), 0.75)]),
     ];
     let mut expected = before.clone();
-    let values = &mut expected.tracks[0].devices[0].target_mut().unwrap().values;
+    let values = &mut expected.tracks[0].devices[0].surface_mut().unwrap().values;
     values.set_number(&EntryKey("xy".into()), &FieldKey("x".into()), 0.75);
     values.set_number(&EntryKey("xy".into()), &FieldKey("y".into()), 1.0);
     expected.tracks[1].probe_mut().level = 0.4;

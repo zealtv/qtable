@@ -43,7 +43,7 @@ impl Path {
     }
 
     /// A path whose text the caller has already checked by its own rules: a Target Path, whose
-    /// braces `TargetDevice::validate_path` checks against its variables.
+    /// braces `SurfaceDevice::validate_path` checks against its variables.
     pub(crate) fn checked_by_caller(path: String) -> Self {
         Self(path)
     }

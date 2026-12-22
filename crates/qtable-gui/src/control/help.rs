@@ -13,7 +13,7 @@ use qtable_engine::model::ControlRef;
 use std::fmt::Debug;
 
 /// An app's help ids. A `Subject` stands for one thing in the set that a hover can also name
-/// (a path field's track, a Target argument), so the panel can say more than the entry's text.
+/// (a path field's track, a Surface argument), so the panel can say more than the entry's text.
 pub(crate) trait HelpId: Copy + Eq + Debug + 'static {
     type Subject: Clone + PartialEq + Debug + 'static;
 }

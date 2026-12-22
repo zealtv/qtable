@@ -229,13 +229,29 @@ fn middle_message(address: &str, arguments: &str, fits: impl Fn(&str) -> bool) -
         .unwrap_or_else(|| (middle_address(address, &fits), String::new()))
 }
 
+/// The characters of `text` outside double quotes, each with its place. Inside quotes, where a
+/// message or a setter names a Surface (`surface("A/B").gain`), a backslash escapes the next.
+pub(crate) fn unquoted(text: &str) -> impl Iterator<Item = (usize, char)> + '_ {
+    let (mut quoted, mut escaped) = (false, false);
+    text.char_indices().filter(move |&(_, c)| {
+        let inside = quoted;
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            _ => {}
+        }
+        !inside && c != '"'
+    })
+}
+
 /// An address's middle cuts, longest first: the first segment, `…` and each shorter run of
 /// trailing segments, then `…` and the last segment. A `/` inside an expression's braces
-/// (`{n/2}`) divides no segment.
+/// (`{n/2}`) or a quoted name (`surface("A/B").gain`) divides no segment.
 fn address_cuts(address: &str) -> Vec<String> {
     let mut depth = 0_usize;
     let mut starts = Vec::new();
-    for (i, c) in address.char_indices() {
+    for (i, c) in unquoted(address) {
         match c {
             '{' => depth += 1,
             '}' => depth = depth.saturating_sub(1),

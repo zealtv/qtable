@@ -141,6 +141,19 @@ fn a_slash_inside_an_expression_divides_no_segment() {
 }
 
 #[test]
+fn a_slash_inside_a_quoted_name_divides_no_segment() {
+    // Nothing to cut at: the name loses its own middle, as any text does.
+    assert_eq!(
+        address_cuts(r#"surface("A/B/C").gain"#),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        middle_message(r#"/a/{surface("}/").n}/b/c"#, "", chars_within(11)),
+        ("/a/…/b/c".into(), String::new())
+    );
+}
+
+#[test]
 fn fit_message_measures_within_the_room() {
     let (address, arguments) = ("/{shuffle(0..49)}/cue/hp/freq", "{rand(200, 4000)}");
     let whole = width(&format!("{address} {arguments}"), face());

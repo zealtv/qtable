@@ -162,7 +162,7 @@ fn conform_variable_lanes(before: &Project, project: &mut Project, report: &mut 
         }
         project
             .track(track)?
-            .target_view(&project.definitions, device)?
+            .surface_view(&project.definitions, device)?
             .variables()
             .iter()
             .find(|v| v.key.0 == target.field.0)

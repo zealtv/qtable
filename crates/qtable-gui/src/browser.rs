@@ -1,5 +1,5 @@
 //! Built-in devices, the Receivers section, and one window-level drag from the Browser to a
-//! track: a device kind adds that device, a receiver's node imports it as a Target.
+//! track: a device kind adds that device, a receiver's node imports it as a Surface.
 use crate::control::device_layout::section_heading;
 use crate::style::detail;
 use crate::{app::App, focus::Focus, inspector_panel::Tab, messages::Message};
@@ -7,7 +7,7 @@ use iced::widget::{Space, column, container, mouse_area, scrollable, stack, text
 use iced::{Element, Length, Padding, Point, Rectangle, Size};
 use qtable_engine::edit::ProjectEdit;
 use qtable_engine::engine::Command;
-use qtable_engine::model::{DeviceCategory, DeviceId, NewDevice, Track, TrackId};
+use qtable_engine::model::{ChainGap, DeviceId, DeviceKind, DeviceRole, NewDevice, Track, TrackId};
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Instant};
 
 pub(crate) mod receivers;
@@ -31,11 +31,11 @@ impl From<NewDevice> for Item {
 }
 
 impl Item {
-    /// The category of device it adds: a node imports as a Target.
-    fn category(&self) -> DeviceCategory {
+    /// The kind of device it adds: a node imports as a Surface.
+    fn kind(&self) -> DeviceKind {
         match self {
-            Item::Device(kind) => kind.category(),
-            Item::Node(_) => DeviceCategory::Target,
+            Item::Device(kind) => kind.kind(),
+            Item::Node(_) => NewDevice::Surface.kind(),
         }
     }
 }
@@ -43,7 +43,7 @@ impl Item {
 pub(crate) struct State {
     pub selected: Option<Item>,
     /// Sibling Receivers nodes chosen together with shift- or cmd-click, in document order, when
-    /// there are two or more (`selected` is one of them): a drop places one Target per node.
+    /// there are two or more (`selected` is one of them): a drop places one Surface per node.
     /// Empty while one row is chosen.
     pub(crate) nodes: Vec<receivers::NodeRef>,
     /// Where a shift-click's range of nodes starts: the last node clicked without shift.
@@ -139,8 +139,8 @@ pub(crate) enum Action {
 fn name(item: NewDevice) -> &'static str {
     item.name()
 }
-fn category(item: NewDevice) -> DeviceCategory {
-    item.category()
+fn role(item: NewDevice) -> DeviceRole {
+    item.role()
 }
 
 /// What the Browser lists, top to bottom: the device kinds, then the Receivers rows shown.
@@ -152,26 +152,26 @@ fn rows(app: &App) -> Vec<Item> {
         .collect()
 }
 
-/// The Browser's list: `kinds` grouped by category in chain order (the order `DeviceCategory`
-/// sorts in), each group keeping the order its kinds came in. One group per category present,
-/// so a new kind in `NewDevice::ALL` brings its category's divider with it.
+/// The Browser's list: `kinds` grouped by role in the order `DeviceRole::ALL` lists the roles,
+/// each group keeping the order its kinds came in. One group per role present, so a new kind in
+/// `NewDevice::ALL` brings its role's divider with it.
 fn groups(
-    kinds: impl IntoIterator<Item = (DeviceCategory, NewDevice)>,
-) -> Vec<(DeviceCategory, Vec<NewDevice>)> {
-    let mut groups: Vec<(DeviceCategory, Vec<NewDevice>)> = Vec::new();
-    for (category, item) in kinds {
-        match groups.iter_mut().find(|(known, _)| *known == category) {
+    kinds: impl IntoIterator<Item = (DeviceRole, NewDevice)>,
+) -> Vec<(DeviceRole, Vec<NewDevice>)> {
+    let mut groups: Vec<(DeviceRole, Vec<NewDevice>)> = Vec::new();
+    for (role, item) in kinds {
+        match groups.iter_mut().find(|(known, _)| *known == role) {
             Some((_, items)) => items.push(item),
-            None => groups.push((category, vec![item])),
+            None => groups.push((role, vec![item])),
         }
     }
-    groups.sort_by_key(|(category, _)| *category);
+    groups.sort_by_key(|(role, _)| DeviceRole::ALL.iter().position(|known| known == role));
     groups
 }
 
 /// The kinds in the order the list shows them, top to bottom.
 fn listed() -> Vec<NewDevice> {
-    groups(NewDevice::ALL.iter().map(|&item| (category(item), item)))
+    groups(NewDevice::ALL.iter().map(|&item| (role(item), item)))
         .into_iter()
         .flat_map(|(_, items)| items)
         .collect()
@@ -180,10 +180,10 @@ fn listed() -> Vec<NewDevice> {
 pub(crate) fn view(app: &App) -> Element<'_, Message> {
     let theme = app.theme;
     let selected = app.browser.selected.clone();
-    let sections = groups(NewDevice::ALL.iter().map(|&item| (category(item), item)))
+    let sections = groups(NewDevice::ALL.iter().map(|&item| (role(item), item)))
         .into_iter()
         .enumerate()
-        .map(|(index, (category, items))| {
+        .map(|(index, (role, items))| {
             let item_rows = items.into_iter().map(|item| {
                 let chosen = selected == Some(Item::Device(item));
                 mouse_area(
@@ -205,7 +205,7 @@ pub(crate) fn view(app: &App) -> Element<'_, Message> {
                 .interaction(iced::mouse::Interaction::Pointer)
                 .into()
             });
-            let section = section_heading(theme, category.name(), column(item_rows));
+            let section = section_heading(theme, role.name(), column(item_rows));
             if index == 0 {
                 section
             } else {
@@ -389,9 +389,9 @@ fn load(app: &mut App, item: &Item, target: DropTarget) -> iced::Task<Message> {
             return receivers::import(app, node, target);
         }
     };
-    let (track, before) = match target {
+    let (track, at) = match target {
         DropTarget::Column(track) => (track, None),
-        DropTarget::Chain { track, before } => (track, before),
+        DropTarget::Chain { track, before } => (track, Some(ChainGap::before(before))),
         DropTarget::Empty => return iced::Task::none(),
     };
     let Some(model) = app.project().track(track) else {
@@ -403,11 +403,7 @@ fn load(app: &mut App, item: &Item, target: DropTarget) -> iced::Task<Message> {
     let old: Vec<_> = model.devices.iter().map(|d| d.id).collect();
     if !crate::edit_actions::run_edit(
         app,
-        Command::Edit(ProjectEdit::AddDevice {
-            track,
-            kind,
-            before,
-        }),
+        Command::Edit(ProjectEdit::AddDevice { track, kind, at }),
     ) {
         return iced::Task::none();
     }
@@ -423,7 +419,7 @@ fn load(app: &mut App, item: &Item, target: DropTarget) -> iced::Task<Message> {
 }
 
 /// Show `device` on `track`: select its track, open the Detail View there and scroll the chain to
-/// it. Loading a device does this, and so does an import that places Targets.
+/// it. Loading a device does this, and so does an import that places Surfaces.
 pub(crate) fn select_device(app: &mut App, track: TrackId, device: DeviceId) {
     let Some(model) = app.project().track(track) else {
         return;
@@ -529,12 +525,13 @@ fn refusal(app: &App, item: &Item, target: DropTarget) -> Option<String> {
     let Some(track) = target.track() else {
         return Some(NO_TRACK.to_owned());
     };
+    let kind = item.kind();
     let accepted = app
         .project()
         .track(track)
-        .is_some_and(|track| track.capabilities().accepts_device(item.category()));
+        .is_some_and(|track| track.capabilities().accepts_device(&kind));
     if !accepted {
-        return Some("Targets require a Track with clips".to_owned());
+        return Some(qtable_engine::model::device_refusal(&kind));
     }
     match item {
         Item::Node(node) if !receivers::importable(app, node) => Some(format!(
@@ -653,54 +650,26 @@ pub(crate) fn chain<'a>(
     track: &'a Track,
     content: Element<'a, Message>,
 ) -> Element<'a, Message> {
-    let item = app
-        .device_drag
-        .as_ref()
-        .map_or(DeviceCategory::Target, |drag| drag.item.category());
     let definitions = &app.project().definitions;
     region::region(
         content,
         "chain",
         app.browser.geometry.clone(),
         move |size| {
-            let mut boundaries = vec![0.0];
-            let mut offset = 0.0;
-            for device in &track.devices {
-                let width = crate::device_chain::width(device, definitions);
-                boundaries.push(offset + width / 2.0);
-                offset += width + crate::style::detail::CHAIN_GAP;
-            }
-            // The last zone has no right edge of its own: the region clips it to the chain's
+            // The end gap has no right edge of its own: the region clips it to the chain's
             // viewport, so it covers the whole empty area right of the last device, as in Live.
-            boundaries.push(size.width.max(UNBOUNDED));
-            (0..=track.devices.len())
-                .filter_map(|index| {
-                    let start = boundaries[index];
-                    let end = boundaries[index + 1];
-                    if end <= start {
-                        return None;
-                    }
-                    let before = track.devices.get(index).map(|d| d.id);
-                    let clamped = track.insert_index(item, before);
-                    let before = track.devices.get(clamped).map(|d| d.id);
-                    let x: f32 = track.devices[..clamped]
-                        .iter()
-                        .map(|d| {
-                            crate::device_chain::width(d, definitions)
-                                + crate::style::detail::CHAIN_GAP
-                        })
-                        .sum();
-                    Some((
+            crate::device_chain::gaps::spans(track, definitions, size.width.max(UNBOUNDED))
+                .into_iter()
+                .map(|(start, end, gap)| {
+                    let bar = crate::device_chain::gaps::bar_x(track, definitions, gap, size.width);
+                    (
                         Rectangle::new(Point::new(start, 0.0), Size::new(end - start, size.height)),
                         DropTarget::Chain {
                             track: track.id,
-                            before,
+                            before: gap.device(),
                         },
-                        Rectangle::new(
-                            Point::new((x - 2.0).clamp(0.0, (size.width - 2.0).max(0.0)), 0.0),
-                            Size::new(2.0, size.height),
-                        ),
-                    ))
+                        Rectangle::new(Point::new(bar, 0.0), Size::new(2.0, size.height)),
+                    )
                 })
                 .collect()
         },
@@ -845,7 +814,7 @@ pub(crate) fn hold_capture(app: &mut App) {
         Vec::new()
     };
     let mut drag = Drag::new(
-        held.unwrap_or(Item::Device(NewDevice::Target)),
+        held.unwrap_or(Item::Device(NewDevice::Surface)),
         nodes,
         Point::ORIGIN,
     );

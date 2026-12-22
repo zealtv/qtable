@@ -101,7 +101,7 @@ fn still_valid(app: &App, overlay: &Overlay) -> bool {
             }
             MenuTarget::Device(id) => project.device(*id).is_some(),
             MenuTarget::UseDefinition(id) => {
-                project.device(*id).is_some_and(|(_, d)| d.is_target())
+                project.device(*id).is_some_and(|(_, d)| d.is_surface())
             }
             MenuTarget::Header(owner) => project.track_capabilities(*owner).is_some(),
             MenuTarget::Scene(id) => project.scenes.iter().any(|s| s.id == *id),

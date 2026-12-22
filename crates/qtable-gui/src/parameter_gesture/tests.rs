@@ -1,6 +1,6 @@
-//! One hold, keyed by `FieldRef`, serving every argument on the Target face at once.
+//! One hold, keyed by `FieldRef`, serving every argument on the Surface face at once.
 use super::*;
-use crate::device_chain::target_face::{Action, FaceField};
+use crate::device_chain::surface_face::{Action, FaceField};
 use crate::messages::Message;
 use qtable_engine::edit::{DefinitionEdit, ProjectEdit};
 use qtable_engine::engine::{Command, Engine};
@@ -9,7 +9,7 @@ use qtable_engine::model::{
 };
 use std::time::Duration;
 
-/// A new set whose first track has a Target with two parameters, both sending On Release.
+/// A new set whose first track has a Surface with two parameters, both sending On Release.
 fn app() -> (App, TrackId, FaceField) {
     let mut app = App::new(
         Engine::new(crate::files::new_project()).unwrap(),
@@ -25,14 +25,14 @@ fn app() -> (App, TrackId, FaceField) {
         &mut app,
         Command::Edit(ProjectEdit::AddDevice {
             track,
-            kind: NewDevice::Target,
-            before: None,
+            kind: NewDevice::Surface,
+            at: None,
         }),
     );
     crate::device_chain::reconcile(&mut app);
     let device = app.project().track(track).unwrap().devices[0].id;
     face(&mut app, Action::Add(device, true));
-    let entry = target(&app, device).parameters[0].key.clone();
+    let entry = surface(&app, device).parameters[0].key.clone();
     face(
         &mut app,
         Action::Definition(
@@ -44,7 +44,7 @@ fn app() -> (App, TrackId, FaceField) {
         ),
     );
     face(&mut app, Action::Add(device, true));
-    let second = target(&app, device).parameters[1].key.clone();
+    let second = surface(&app, device).parameters[1].key.clone();
     face(
         &mut app,
         Action::Definition(
@@ -55,7 +55,7 @@ fn app() -> (App, TrackId, FaceField) {
             },
         ),
     );
-    let field = target(&app, device).parameters[0].fields[0].key.clone();
+    let field = surface(&app, device).parameters[0].fields[0].key.clone();
     let key = FaceField {
         device,
         entry,
@@ -65,23 +65,23 @@ fn app() -> (App, TrackId, FaceField) {
     (app, track, key)
 }
 
-fn target(app: &App, device: DeviceId) -> &qtable_engine::model::DefinitionData {
+fn surface(app: &App, device: DeviceId) -> &qtable_engine::model::DefinitionData {
     app.project().definition_of(device).unwrap()
 }
 
 fn face(app: &mut App, action: Action) {
     let _ = crate::update::update(
         app,
-        Message::Device(crate::device_chain::Action::Target(action)),
+        Message::Device(crate::device_chain::Action::Surface(action)),
     );
 }
 
-/// The face control of the Target's second parameter: the other argument a hold must stay
+/// The face control of the Surface's second parameter: the other argument a hold must stay
 /// apart from.
 fn second(app: &App, key: &FaceField) -> FaceField {
     FaceField {
-        entry: target_entry(app, key.device, 1),
-        field: target_field(app, key.device, 1),
+        entry: surface_entry(app, key.device, 1),
+        field: surface_field(app, key.device, 1),
         ..key.clone()
     }
 }
@@ -97,7 +97,7 @@ fn typed(app: &mut App, field: &FaceField, value: f64) {
     face(app, Action::CommitExact(field.clone()));
 }
 
-/// The Target argument behind a face control, as the gesture keys it.
+/// The Surface argument behind a face control, as the gesture keys it.
 fn argument(app: &App, track: TrackId, key: &FaceField) -> FieldRef {
     let field = FieldRef {
         parameter: ParameterRef {
@@ -210,6 +210,11 @@ fn an_overridden_or_just_submitted_argument_shows_its_stored_value() {
             Some(0.25),
             "a held value shows as the engine reports it"
         );
+        assert_eq!(
+            shown_from(&app, &field, now, driven(AutomationState::Written)),
+            Some(0.25),
+            "a written value was never stored, so it shows as the engine reports it"
+        );
         // Just submitted: the published value still shows the curve or the previous step.
         app.parameter_gesture.submitted(&field, now);
         for state in [AutomationState::Following, AutomationState::None] {
@@ -284,6 +289,8 @@ fn one_reading_of_the_published_automation_serves_every_reader() {
     for (state, expected, overridden) in [
         (Engine::Following, AutomationState::Following, false),
         (Engine::Overridden, AutomationState::Overridden, true),
+        // A clip's or a row's write over the envelope is drawn as a hand's override is.
+        (Engine::Written, AutomationState::Written, true),
         // A held value drives nothing: no LED, no override, but its value still shows.
         (Engine::Held, AutomationState::None, false),
     ] {
@@ -303,9 +310,9 @@ fn a_hold_survives_target_selection_and_edits_to_other_arguments() {
     let held = second(&app, &key);
     let target = argument(&app, track, &key);
     face(&mut app, Action::Add(key.device, true));
-    let other = target_entry(&app, key.device, 2);
+    let other = surface_entry(&app, key.device, 2);
 
-    // The second argument's hold through Target entry selection and a drag and release of
+    // The second argument's hold through Surface entry selection and a drag and release of
     // the first.
     face(&mut app, Action::Value(held.clone(), 0.3, false));
     face(&mut app, Action::Select(key.device, other.clone()));
@@ -322,7 +329,7 @@ fn a_hold_survives_target_selection_and_edits_to_other_arguments() {
     typed(&mut app, &held, 0.9);
     let neighbour = FaceField {
         entry: other,
-        field: target_field(&app, key.device, 2),
+        field: surface_field(&app, key.device, 2),
         ..key.clone()
     };
     face(&mut app, Action::Value(neighbour, 0.2, true));
@@ -336,12 +343,12 @@ fn a_hold_survives_target_selection_and_edits_to_other_arguments() {
     );
 }
 
-fn target_entry(app: &App, device: DeviceId, index: usize) -> EntryKey {
-    target(app, device).parameters[index].key.clone()
+fn surface_entry(app: &App, device: DeviceId, index: usize) -> EntryKey {
+    surface(app, device).parameters[index].key.clone()
 }
 
-fn target_field(app: &App, device: DeviceId, index: usize) -> FieldKey {
-    target(app, device).parameters[index].fields[0].key.clone()
+fn surface_field(app: &App, device: DeviceId, index: usize) -> FieldKey {
+    surface(app, device).parameters[index].fields[0].key.clone()
 }
 
 #[test]
@@ -368,7 +375,7 @@ fn release_to_saved_base_overrides_a_moving_effective_value_on_the_face() {
     assert_eq!(app.engine.project_revision(), revision + 1);
 }
 
-/// The Target argument's engine-held value: its clip stopped, so the engine keeps the curve's
+/// The Surface argument's engine-held value: its clip stopped, so the engine keeps the curve's
 /// last value (0.8) while the stored base stays where it was.
 fn hold_at(app: &mut App, field: &FieldRef, value: f64) {
     app.snapshot.automation = vec![qtable_engine::scheduler::AutomationValue {
@@ -447,11 +454,11 @@ fn drive(app: &mut App, field: &FieldRef, state: qtable_engine::scheduler::Autom
         });
 }
 
-fn target_subject(app: &App, track: TrackId, key: &FaceField) -> crate::info::Subject {
+fn surface_subject(app: &App, track: TrackId, key: &FaceField) -> crate::info::Subject {
     let device = app.project().track(track).unwrap().devices[0].id;
     assert_eq!(key.device, device);
     let field = argument(app, track, key);
-    crate::info::Subject::TargetField(
+    crate::info::Subject::SurfaceField(
         crate::info::EntryRef::Parameter(field.parameter),
         field.field,
     )
@@ -507,11 +514,11 @@ fn re_enable_is_offered_on_every_face_control_menu_only_while_overridden() {
     let other = second(&app, &key);
     let subjects = [
         (
-            target_subject(&app, track, &other),
+            surface_subject(&app, track, &other),
             second_argument(&app, track, &key),
         ),
         (
-            target_subject(&app, track, &key),
+            surface_subject(&app, track, &key),
             argument(&app, track, &key),
         ),
     ];
@@ -548,7 +555,7 @@ fn choosing_re_enable_closes_the_menu_and_sends_the_command() {
         crate::context_menu::OpenMenu {
             at: iced::Point::ORIGIN,
             target: crate::context_menu::MenuTarget::Argument {
-                subject: target_subject(&app, track, &key),
+                subject: surface_subject(&app, track, &key),
                 revision: app.engine.project_revision(),
             },
         },

@@ -11,13 +11,13 @@ use qtable_engine::model::{
 };
 
 const TRACK: TrackId = TrackId(1);
-/// The mixed project's Target, "BopOS".
+/// The mixed project's Surface, "BopOS".
 const BOP: DeviceId = DeviceId(1);
 const PARTICLES: DeviceId = DeviceId(50);
 const MONITOR: DeviceId = DeviceId(51);
 
-/// The lane tests' mixed project ("Visuals": the BopOS Target, its clip "Mixed" in slot 0) with
-/// a Particles device before the Target and a Monitor after it, and `scenes` scenes in all.
+/// The lane tests' mixed project ("Visuals": the BopOS Surface, its clip "Mixed" in slot 0) with
+/// a Particles device before the Surface and a Monitor after it, and `scenes` scenes in all.
 fn project(scenes: usize) -> Project {
     let mut p = crate::inspector::lane_model::tests::mixed_project();
     for i in p.scenes.len()..scenes {
@@ -32,7 +32,7 @@ fn project(scenes: usize) -> Project {
             track.slots.push(Default::default());
         }
     }
-    // Chain order is category order: the generator first, the Monitor (a processor) last.
+    // The generator first, the Monitor last.
     let devices = &mut p.tracks[0].devices;
     devices.insert(
         0,
@@ -159,7 +159,7 @@ fn status(app: &App) -> &str {
 // ---- The device row ----
 
 #[test]
-fn the_device_row_follows_delete_and_precedes_a_target_s_definition_rows() {
+fn the_device_row_follows_delete_and_precedes_a_surface_s_definition_rows() {
     let mut app = app_with(project(1));
     select_devices(&mut app, &[PARTICLES]);
     assert_eq!(
@@ -320,8 +320,8 @@ fn several_selected_devices_go_into_one_clip_named_after_the_track() {
 
 fn control_subject(argument: &ArgumentRef) -> Subject {
     let DeviceRef::Chain(device) = argument.device;
-    Subject::TargetField(
-        EntryRef::target(true, TRACK, device, &EntryKey(argument.parameter.0.clone())),
+    Subject::SurfaceField(
+        EntryRef::surface(true, TRACK, device, &EntryKey(argument.parameter.0.clone())),
         argument.field.clone(),
     )
 }
@@ -394,7 +394,7 @@ fn the_control_row_reads_selected_or_new_by_where_the_selection_sits() {
 fn tracks_without_clips_leave_the_capture_row_out() {
     let app = app_with(project(1));
     let main = app.project().main.id;
-    let subject = Subject::TargetField(
+    let subject = Subject::SurfaceField(
         EntryRef::Parameter(qtable_engine::model::ParameterRef::probe_level(main)),
         FieldKey("value".into()),
     );
@@ -525,9 +525,9 @@ fn a_path_cell_captures_its_path_variable_alone() {
     let mut app = app_with(project(2));
     assert!(crate::edit_actions::run_edit(
         &mut app,
-        Command::Edit(ProjectEdit::EditTarget {
+        Command::Edit(ProjectEdit::EditSurface {
             device: BOP,
-            edit: qtable_engine::edit::TargetEdit::AddVariable {
+            edit: qtable_engine::edit::SurfaceEdit::AddVariable {
                 name: "box".into(),
                 values: qtable_engine::model::VariableValues::parse("0..3").unwrap(),
             },
@@ -581,7 +581,7 @@ fn each_capture_help_text_says_what_it_does() {
 }
 
 /// Every kind of control lets a right press reach the menu wrapper: a number box or a dropdown
-/// must not take the press for itself. Right-presses across a laid-out chain (a Target with
+/// must not take the press for itself. Right-presses across a laid-out chain (a Surface with
 /// one control of each kind and two path variables, and a Particles device) and collects the
 /// menus they open.
 #[test]
@@ -613,9 +613,9 @@ fn a_right_press_on_every_kind_of_control_opens_its_menu() {
     for (name, values) in [("box", "0..3"), ("group", "0..3, all")] {
         assert!(crate::edit_actions::run_edit(
             &mut app,
-            Command::Edit(ProjectEdit::EditTarget {
+            Command::Edit(ProjectEdit::EditSurface {
                 device: BOP,
-                edit: qtable_engine::edit::TargetEdit::AddVariable {
+                edit: qtable_engine::edit::SurfaceEdit::AddVariable {
                     name: name.into(),
                     values: qtable_engine::model::VariableValues::parse(values).unwrap(),
                 },

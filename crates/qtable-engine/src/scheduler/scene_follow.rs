@@ -18,7 +18,8 @@ const STOP_ALL_TRACKS: bool = true; // S13: guessed; scene Stop scope needs a Li
 pub(super) fn priority(event: &DueEvent) -> u8 {
     match event.action {
         PlannedAction::Automate { .. } => 1,
-        PlannedAction::Send { .. } | PlannedAction::TrackSilent(_) => 2,
+        PlannedAction::Run { .. } => 2,
+        PlannedAction::Send { .. } | PlannedAction::TrackSilent(_) => 3,
         PlannedAction::SceneFollow { .. } if SCENE_AFTER_CLIP => 1,
         _ => 0,
     }

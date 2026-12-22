@@ -5,13 +5,13 @@
 //!
 //! `DeviceKind::parameters` is the one exhaustive match a new kind must answer; every resolver
 //! below goes through `Track::host`, so a new kind gets lanes, chooser entries, Map Mode, the
-//! remote descriptor and sends without another edit. A Target's parameters come from its
+//! remote descriptor and sends without another edit. A Surface's parameters come from its
 //! definition in the project's registry, so the resolvers take the project's `Definitions`.
 use super::*;
 use std::borrow::Cow;
 
-/// One device kind's parameters, for a kind that keeps its own (every kind but the Target, whose
-/// `TargetView` answers the same questions through `DeviceHost`).
+/// One device kind's parameters, for a kind that keeps its own (every kind but the Surface, whose
+/// `SurfaceView` answers the same questions through `DeviceHost`).
 pub trait ParameterHost {
     /// What the host calls itself where a client names its parameters (a device's name).
     fn host_name(&self) -> Cow<'_, str>;
@@ -131,30 +131,30 @@ impl FieldInfo<'_> {
 pub struct DeviceHost<'a> {
     device: &'a Device,
     kind: HostKind<'a>,
-    /// The events of a kind that keeps its own (`KindEvents::Own`); a Target's answer through
+    /// The events of a kind that keeps its own (`KindEvents::Own`); a Surface's answer through
     /// its view (`model/event.rs`).
     events: Option<&'a dyn EventHost>,
 }
 
 #[derive(Clone, Copy)]
 enum HostKind<'a> {
-    Target(TargetView<'a>),
+    Surface(SurfaceView<'a>),
     Own(&'a dyn ParameterHost),
-    /// A Target whose definition isn't in the registry (validation refuses it): no parameters.
+    /// A Surface whose definition isn't in the registry (validation refuses it): no parameters.
     Missing,
 }
 
 impl<'a> DeviceHost<'a> {
     pub fn new(device: &'a Device, definitions: &'a Definitions) -> Self {
         let kind = match device.kind.parameters() {
-            KindParameters::Target(_) => device
-                .target_view(definitions)
-                .map_or(HostKind::Missing, HostKind::Target),
+            KindParameters::Surface(_) => device
+                .surface_view(definitions)
+                .map_or(HostKind::Missing, HostKind::Surface),
             KindParameters::Own(host) => HostKind::Own(host),
         };
         let events = match device.kind.event_host() {
             KindEvents::Own(host) => Some(host),
-            KindEvents::Target(_) | KindEvents::None => None,
+            KindEvents::Surface(_) | KindEvents::None => None,
         };
         Self {
             device,
@@ -163,10 +163,10 @@ impl<'a> DeviceHost<'a> {
         }
     }
 
-    /// The Target the device is, resolved; None for any other kind or a missing definition.
-    pub(in crate::model) fn target_view(self) -> Option<TargetView<'a>> {
+    /// The Surface the device is, resolved; None for any other kind or a missing definition.
+    pub(in crate::model) fn surface_view(self) -> Option<SurfaceView<'a>> {
         match self.kind {
-            HostKind::Target(target) => Some(target),
+            HostKind::Surface(surface) => Some(surface),
             HostKind::Own(_) | HostKind::Missing => None,
         }
     }
@@ -184,7 +184,7 @@ impl<'a> DeviceHost<'a> {
     /// Every parameter, in display order.
     pub fn parameters(self) -> Vec<ParameterInfo<'a>> {
         let parameters = match self.kind {
-            HostKind::Target(target) => target.parameter_infos(),
+            HostKind::Surface(surface) => surface.parameter_infos(),
             HostKind::Own(host) => host.parameters(),
             HostKind::Missing => Vec::new(),
         };
@@ -198,7 +198,7 @@ impl<'a> DeviceHost<'a> {
             return Some(self.device.device_on_parameter());
         }
         match self.kind {
-            HostKind::Target(target) => target.parameter_info(key),
+            HostKind::Surface(surface) => surface.parameter_info(key),
             HostKind::Own(host) => host.parameter(key),
             HostKind::Missing => None,
         }
@@ -208,7 +208,7 @@ impl<'a> DeviceHost<'a> {
     /// in one pass.
     pub fn addressed_parameters(self) -> Vec<(ParameterInfo<'a>, Option<OscAddress>)> {
         let parameters = match self.kind {
-            HostKind::Target(target) => target.addressed_parameter_infos(),
+            HostKind::Surface(surface) => surface.addressed_parameter_infos(),
             HostKind::Own(host) => host.addressed_parameters(),
             HostKind::Missing => Vec::new(),
         };
@@ -223,7 +223,7 @@ impl<'a> DeviceHost<'a> {
             return None;
         }
         match self.kind {
-            HostKind::Target(target) => target.address_piece(key),
+            HostKind::Surface(surface) => surface.address_piece(key),
             HostKind::Own(host) => host.address_piece(key),
             HostKind::Missing => None,
         }
@@ -392,7 +392,7 @@ impl Project {
             let DeviceRef::Chain(device) = target.parameter.device;
             return self
                 .track(target.parameter.track)?
-                .target_view(&self.definitions, device)?
+                .surface_view(&self.definitions, device)?
                 .path_field(&target.field);
         }
         self.parameter(&target.parameter)?

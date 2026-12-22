@@ -108,6 +108,7 @@ pub(crate) fn commit(
         ClipField::PointPosition | ClipField::PointValue | ClipField::PointCurve => {
             Message::PointText(track, slot, field, value)
         }
+        ClipField::HitChance { event } => Message::HitChance(track, slot, event, value),
         ClipField::EventArgument { event, argument } => {
             let Some(arg) = clip
                 .events
@@ -160,6 +161,7 @@ pub(crate) fn submitted(message: &Message) -> Option<DraftKey> {
                 place: field.place,
             },
         ),
+        Message::HitChance(t, s, e, _) => (t, s, ClipField::HitChance { event: *e }),
         Message::Argument(t, s, e, a, _, _) => (
             t,
             s,

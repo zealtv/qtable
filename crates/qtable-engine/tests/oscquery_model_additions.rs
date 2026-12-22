@@ -104,7 +104,7 @@ fn imported() -> Project {
     let mut track = Track::new(TrackId(1), "Receiver", 0);
     track.devices.push(Device::new(
         DeviceId(1),
-        DeviceKind::Target(TargetDevice::new(id)),
+        DeviceKind::Surface(SurfaceDevice::new(id)),
     ));
     project.tracks.push(track);
     project.seed_values();
@@ -119,7 +119,7 @@ fn every_addition_round_trips_through_a_set_file() {
     file::save(&path, &project).unwrap();
     let text = fs::read_to_string(&path).unwrap();
     for written in [
-        "version: 28,",
+        "version: 29,",
         "description: \"Receiver geometry\"",
         "trigger_encoding: Nil",
         "trigger_encoding: Impulse",
@@ -220,8 +220,8 @@ fn a_parameter_enum_may_hold_one_option_and_still_not_none_or_more_than_64() {
 fn a_singleton_enum_parameter_sends_its_one_value_and_plays_in_an_envelope() {
     let project = imported();
     let track = &project.tracks[0];
-    let target = track.devices[0].target_view(&project.definitions).unwrap();
-    let parameter = target
+    let surface = track.devices[0].surface_view(&project.definitions).unwrap();
+    let parameter = surface
         .parameters()
         .iter()
         .find(|p| p.key.0 == "mode")
@@ -377,7 +377,7 @@ fn a_copied_clip_keeps_its_events_trigger_instead_of_joining_a_bare_one() {
     assert_eq!(event.description, "Go now");
     // The other track's own bare `/go` stays, and is not the one the clip plays.
     let events: Vec<_> = p[TrackId(3)]
-        .targets(&p.definitions)
+        .surfaces(&p.definitions)
         .flat_map(|t| t.events())
         .map(|e| e.trigger_encoding)
         .collect();
@@ -385,7 +385,7 @@ fn a_copied_clip_keeps_its_events_trigger_instead_of_joining_a_bare_one() {
 }
 
 #[test]
-fn a_duplicated_target_carries_descriptions_sources_and_triggers_unchanged() {
+fn a_duplicated_surface_carries_descriptions_sources_and_triggers_unchanged() {
     let mut project = imported();
     edit::apply(
         &mut project,

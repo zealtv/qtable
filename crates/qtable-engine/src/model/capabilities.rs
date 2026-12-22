@@ -1,6 +1,6 @@
 //! What each kind of track can do, answered in one place. Widgets and edits ask a capability
 //! question instead of matching the kind, so a new kind breaks the build here and nowhere else.
-use super::{DeviceCategory, TrackKind};
+use super::{DeviceKind, TrackKind};
 
 /// Where a kind's columns sit: with the tracks, with the outputs on their right, or Main.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,31 +38,21 @@ pub struct Capabilities {
     pub recolourable: bool,
     /// Has a chain of devices.
     pub device_chain: bool,
-    /// Accepts Targets, whose events need clips on their own track.
-    pub target_devices: bool,
 }
 
 impl Capabilities {
-    /// Whether a device of `category` may sit on this kind of track: a Target needs a track that
-    /// accepts Targets, and a Generator one with clips, so Groups, Outputs and Main hold neither.
-    pub fn accepts_device(self, category: DeviceCategory) -> bool {
-        self.device_chain
-            && match category {
-                DeviceCategory::Target => self.target_devices,
-                DeviceCategory::Generator => self.holds_clips,
-                _ => true,
-            }
+    /// Whether a device of `kind` may sit on this kind of track: any track with a chain, and one
+    /// that holds clips for a kind that needs them (Surface, Triggers, Particles), so Groups,
+    /// Outputs and Main take only a Monitor. Placement is the kind's fact, not its role's.
+    pub fn accepts_device(self, kind: &DeviceKind) -> bool {
+        self.device_chain && (self.holds_clips || !kind.capabilities().needs_clips)
     }
 }
 
-/// What a track that refuses a device of `category` says.
-pub fn device_refusal(category: DeviceCategory) -> &'static str {
-    match category {
-        DeviceCategory::Generator => {
-            "Generators require a Track with clips; Groups, Outputs and Main cannot host them"
-        }
-        _ => "Targets require a Track with clips; Groups, Outputs and Main cannot host them",
-    }
+/// What a track that refuses a device of `kind` says, in the kind's own name: "Particles needs a
+/// track with clips".
+pub fn device_refusal(kind: &DeviceKind) -> String {
+    format!("{} needs a track with clips", kind.default_name())
 }
 
 impl TrackKind {
@@ -84,19 +74,16 @@ impl TrackKind {
             copyable: true,
             recolourable: true,
             device_chain: true,
-            target_devices: true,
         };
         match self {
             Self::Track => track,
             Self::Group => Capabilities {
-                target_devices: false,
                 holds_clips: false,
                 foldable: true,
                 ..track
             },
             Self::Output => Capabilities {
                 region: Region::Outputs,
-                target_devices: false,
                 holds_clips: false,
                 groupable: false,
                 routes: false,
@@ -110,7 +97,6 @@ impl TrackKind {
                 destination: true,
                 destination_optional: true,
                 switched: false,
-                target_devices: false,
                 holds_clips: false,
                 groupable: false,
                 routes: false,

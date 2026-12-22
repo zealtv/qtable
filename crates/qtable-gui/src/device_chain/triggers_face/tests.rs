@@ -39,7 +39,7 @@ fn app(port: u16) -> (App, DeviceId, Vec<EntryKey>) {
         Command::Edit(ProjectEdit::AddDevice {
             track: TRACK,
             kind: qtable_engine::model::NewDevice::Triggers,
-            before: None,
+            at: None,
         }),
     ));
     let id = app.project().track(TRACK).unwrap().devices[0].id;
@@ -184,17 +184,7 @@ impl Face {
     fn event(&mut self, app: &mut App, id: DeviceId, event: Event, point: Point) {
         let renderer = crate::grid::test_renderer();
         let (messages, captured) = {
-            // Wrapped as the window is, so a mapped key reaches Map Mode as it does in the app.
-            let device =
-                super::super::frame::device(app, app.project().device(id).unwrap().1, View::Track);
-            let mut element = crate::control::key_gate::key_gate(
-                device,
-                |key, modified_key, modifiers, pressed| {
-                    crate::map_mode::keys::captures(app, key, modified_key, modifiers, pressed)
-                },
-                Message::MappedKey,
-                app.header_gestures.pointer.clone(),
-            );
+            let mut element = Self::window(app, id);
             let tree = self.tree.get_or_insert_with(|| Tree::new(&element));
             tree.diff(&element);
             let node = element.as_widget_mut().layout(
@@ -218,7 +208,25 @@ impl Face {
             (messages, captured)
         };
         for message in messages {
-            let _ = crate::update::update(app, message);
+            // A line key's task moves the keyboard to a line, as the window runs it.
+            let line = match &message {
+                Message::Device(ChainAction::Triggers(Action::Lines(draft, _, line))) => {
+                    Some((*draft, *line))
+                }
+                _ => None,
+            };
+            let task = crate::update::update(app, message);
+            // A refused paste asks for no move.
+            if let Some((draft, line)) = line.filter(|_| task.units() > 0) {
+                let input = crate::block_lines::input_id(draft, line);
+                let mut focus =
+                    iced::advanced::widget::operation::focusable::focus::<Message>(input.clone());
+                self.operate(app, id, &mut focus);
+                let mut end = iced::advanced::widget::operation::text_input::move_cursor_to_end::<
+                    Message,
+                >(input);
+                self.operate(app, id, &mut end);
+            }
         }
         let status = if captured {
             iced::event::Status::Captured
@@ -229,6 +237,20 @@ impl Face {
             .is_some_and(|message| crate::update::update(app, message).units() > 0);
     }
 
+    /// The face wrapped as the window is, so a mapped key reaches Map Mode as it does in the app.
+    fn window(app: &App, id: DeviceId) -> iced::Element<'_, Message> {
+        let device =
+            super::super::frame::device(app, app.project().device(id).unwrap().1, View::Track);
+        crate::control::key_gate::key_gate(
+            device,
+            |key, modified_key, modifiers, pressed| {
+                crate::map_mode::keys::captures(app, key, modified_key, modifiers, pressed)
+            },
+            Message::MappedKey,
+            app.header_gestures.pointer.clone(),
+        )
+    }
+
     /// Runs `operation` over the face as last laid out, keeping the tree, as a task's would.
     fn operate(
         &mut self,
@@ -237,8 +259,7 @@ impl Face {
         operation: &mut dyn iced::advanced::widget::Operation<Message>,
     ) {
         let renderer = crate::grid::test_renderer();
-        let mut element =
-            super::super::frame::device(app, app.project().device(id).unwrap().1, View::Track);
+        let mut element = Self::window(app, id);
         let tree = self.tree.get_or_insert_with(|| Tree::new(&element));
         tree.diff(&element);
         let node =
@@ -300,6 +321,19 @@ impl Face {
 
     fn enter(&mut self, app: &mut App, id: DeviceId) {
         self.key(app, id, Key::Named(Named::Enter), None);
+    }
+
+    /// Shift-Return as a keyboard sends it.
+    fn shift_return(&mut self, app: &mut App, id: DeviceId) {
+        let enter = Key::Named(Named::Enter);
+        let press = key_event_with(enter.clone(), Some("\r"), Modifiers::SHIFT);
+        self.event(app, id, press, Point::ORIGIN);
+        self.event(
+            app,
+            id,
+            key_release_with(enter, Modifiers::SHIFT),
+            Point::ORIGIN,
+        );
     }
 
     /// Cmd+V as a keyboard sends it, with `clipboard` on the system clipboard: a focused field
@@ -720,7 +754,7 @@ fn a_row_selected_by_the_keyboard_or_a_clips_hit_scrolls_into_view() {
     // Row spans are where the face draws its rows.
     let first = Face::fire_rect(&app, id, 0);
     for index in [1, 2, 5] {
-        let (top, height) = row_span(index);
+        let (top, height) = row_span(&app, id, index);
         let fire = Face::fire_rect(&app, id, index);
         assert_eq!(
             (fire.y - first.y, fire.height),
@@ -744,7 +778,7 @@ fn a_row_selected_by_the_keyboard_or_a_clips_hit_scrolls_into_view() {
     }
     assert_eq!(selected(&app, id), Some(keys[12].clone()));
     // Down moved the list only as far as row 13 needed: its bottom at the viewport's.
-    let (top, height) = row_span(12);
+    let (top, height) = row_span(&app, id, 12);
     let (offset, room) = list_view(&mut face, &app, id);
     assert!(room < top, "the list shows fewer rows than it holds");
     assert_eq!(offset, top + height - room);
@@ -826,7 +860,7 @@ fn the_info_view_tells_a_row_s_message_addresses_and_what_fires_it() {
         )
     };
     assert_eq!(
-        crate::info::trigger_lines(app.project(), &row(0)),
+        crate::info::trigger_lines(app.project(), &[], &row(0), None),
         [
             "Sends /go 1",
             "Fired by its number and by clip hits; map a note or key in Map Mode"
@@ -857,7 +891,7 @@ fn the_info_view_tells_a_row_s_message_addresses_and_what_fires_it() {
         )),
     ));
     assert_eq!(
-        crate::info::trigger_lines(app.project(), &row(1)),
+        crate::info::trigger_lines(app.project(), &[], &row(1), None),
         [
             "Blackout",
             "Sends abs /lx/blackout 1",
@@ -920,7 +954,12 @@ fn a_row_with_expressions_fires_within_range_and_reads_as_a_message_lane() {
         "rand(0, 9): an Int from 0 to 9, chosen at each send",
     ];
     assert_eq!(
-        crate::info::trigger_lines(app.project(), &Subject::Trigger(TRACK, event.clone()))[..3],
+        crate::info::trigger_lines(
+            app.project(),
+            &[],
+            &Subject::Trigger(TRACK, event.clone()),
+            None
+        )[..3],
         [
             format!("Sends {text}").as_str(),
             expressions[0],
@@ -935,7 +974,7 @@ fn a_row_with_expressions_fires_within_range_and_reads_as_a_message_lane() {
         items: Vec::new(),
     };
     assert_eq!(
-        crate::info::expression_lines(app.project(), &lane),
+        crate::info::expression_lines(app.project(), &[], &lane, None),
         expressions
     );
     let mut face = Face::default();
@@ -1035,27 +1074,30 @@ fn a_quoted_brace_stays_in_the_row_typed_and_retyped() {
     let at = Face::text_point(&app, id, 3);
     face.click(&mut app, id, at);
     app.device_chain.entry_drag = None;
-    let retyped = r#"/say "{a, b}" {hello}"#;
+    let retyped = r#"/say "{a, b}" hello"#;
     let _ = crate::update::update(&mut app, msg(Action::Draft(message, retyped.into())));
     let _ = crate::update::update(&mut app, msg(Action::Submit(message)));
     assert_eq!(texts(&app, id)[3], r#"/say "{a, b}" hello"#);
     assert_eq!(texts(&app, id).len(), 4);
 }
 
-/// A selected row holds one message: a fill of one value retypes it, and a fill of several says
-/// to type it in the last row.
+/// A lone name stays for the row parser to refuse; a fill of several belongs in the new-row field.
 #[test]
-fn a_selected_row_takes_a_fill_of_one_and_refuses_several() {
+fn a_selected_row_refuses_lone_names_and_fills_of_several() {
     let (mut app, id, keys) = app(9000);
     let _ = update(&mut app, Action::Grab(id, keys[0].clone()));
     app.device_chain.entry_drag = None;
     let message = key(id, TriggersField::Message);
     let _ = update(&mut app, Action::Draft(message, "/go {intro}".into()));
     let _ = update(&mut app, Action::Submit(message));
-    assert_eq!(texts(&app, id)[0], "/go intro");
+    assert_eq!(texts(&app, id)[0], "/go 1");
+    assert_eq!(
+        app.status.message(),
+        Some("Message: a plain value needs no braces: intro")
+    );
     let _ = update(&mut app, Action::Draft(message, "/go {1..3}".into()));
     let _ = update(&mut app, Action::Submit(message));
-    assert_eq!(texts(&app, id)[0], "/go intro");
+    assert_eq!(texts(&app, id)[0], "/go 1");
     assert_eq!(texts(&app, id).len(), 3);
     assert_eq!(
         app.status.message(),
@@ -1064,12 +1106,126 @@ fn a_selected_row_takes_a_fill_of_one_and_refuses_several() {
     assert!(app.drafts.errors.contains_key(&message));
 }
 
-/// A reference typed or pasted into a row (what Copy Reference puts on the clipboard) is refused
-/// with the row's own reason, in the last row and in a selected one, and makes no row sending its
-/// text.
+/// Gives the track a Surface with one parameter, `cue`, an Int from 0 to 99.
+fn add_cue(app: &mut App) {
+    use qtable_engine::model::*;
+    let mut project = app.project().clone();
+    let mut field = FieldDef::new(FieldKey("n".into()), FieldType::Int, true);
+    field.range = Some([0.0, 99.0]);
+    project.tracks[0]
+        .first_surface_mut_or_insert(&mut project.definitions, || DeviceId(90))
+        .into_definition()
+        .parameters
+        .push(ParameterDef {
+            key: EntryKey("cue".into()),
+            name: "Cue".into(),
+            path: OscAddress::Relative("/cue".into()),
+            description: String::new(),
+            fields: vec![field],
+            send_mode: SendMode::Continuous,
+            source: None,
+        });
+    project.seed_values();
+    app.engine = Engine::new(project).unwrap();
+    app.snapshot = app.engine.snapshot();
+}
+
+/// A setter typed in the last row makes a row that shows it; a refused one keeps its text, says why
+/// and makes none.
 #[test]
-fn a_reference_typed_or_pasted_into_a_row_is_refused() {
-    let refusal = "Message: a Triggers row can't read a Target value: {target.opacity}";
+fn a_setter_typed_in_the_last_row_makes_a_row_that_shows_it() {
+    let (mut app, id, _) = app(9000);
+    add_cue(&mut app);
+    let mut face = Face::default();
+    let new = key(id, TriggersField::Message);
+    let at = Face::rect(&app, id, ControlId::field(View::Track, new)).center();
+    face.click(&mut app, id, at);
+    face.type_text(&mut app, id, "surface.cu += 1");
+    face.enter(&mut app, id);
+    assert_eq!(texts(&app, id).len(), 3);
+    assert_eq!(
+        app.status.message(),
+        Some("Message: no parameter 'cu' on this track's Surface: cue")
+    );
+    assert!(app.drafts.errors.contains_key(&new));
+    let _ = update(&mut app, Action::Draft(new, String::new()));
+    face.type_text(&mut app, id, "surface.cue += 1");
+    face.enter(&mut app, id);
+    assert_eq!(
+        texts(&app, id)[3],
+        "surface.cue += 1",
+        "{:?}",
+        app.status.message()
+    );
+    let list = app_list(&app, id);
+    assert_eq!(row_label(&list.entries[3]), "surface.cue += 1");
+}
+
+/// The Info View tells a row of a setter by what it does, and lists no address for it.
+#[test]
+fn the_info_view_tells_a_row_of_a_setter() {
+    let (mut app, id, keys) = app(9000);
+    add_cue(&mut app);
+    let change = |app: &mut App, text: &str| {
+        let row = keys[0].clone();
+        let text = text.into();
+        assert!(run(
+            app,
+            id,
+            TriggersEdit::Change { row, text },
+            None,
+            "test"
+        ));
+    };
+    let row = Subject::Trigger(
+        TRACK,
+        EventRef {
+            device: id,
+            key: keys[0].clone(),
+        },
+    );
+    let told = |app: &App, line| crate::info::trigger_lines(app.project(), &[], &row, line);
+    let fired = "Fired by its number and by clip hits; map a note or key in Map Mode";
+    let track = app.project()[TRACK].name.clone();
+    let setter = format!("surface.cue += 1: adds 1 to Cue on {track} at each hit; now 0");
+    change(&mut app, "surface.cue += 1");
+    assert_eq!(told(&app, None), [setter.as_str(), fired]);
+    assert_eq!(crate::info::addresses(app.project(), &row), None);
+    change(&mut app, "surface.cue += 1\n/cue/go {surface.cue}");
+    let read = format!("surface.cue: Cue on {track}, an Int, read at each send; now 0");
+    let summary = "2 lines: 1 message, 1 setter. Each hit runs them top to bottom.";
+    assert_eq!(
+        told(&app, None),
+        [summary, setter.as_str(), read.as_str(), fired]
+    );
+    // Under one line's field, that line and no other.
+    assert_eq!(
+        told(&app, Some(0)),
+        [
+            summary,
+            "Line 1 of 2: surface.cue += 1",
+            setter.as_str(),
+            fired
+        ]
+    );
+    assert_eq!(
+        told(&app, Some(1)),
+        [
+            summary,
+            "Line 2 of 2: /cue/go {surface.cue}",
+            read.as_str(),
+            fired
+        ]
+    );
+}
+
+/// A reference typed or pasted into a row (what Copy Reference puts on the clipboard) is checked
+/// against the Surface on the row's own track, as a message lane's is: here the track has none,
+/// so it is refused with the resolver's reason, in the last row and in a selected one, and makes
+/// no row sending its text.
+#[test]
+fn a_reference_typed_or_pasted_into_a_row_is_checked_against_its_track() {
+    let refusal = "Message: this track has no Surface";
     let (mut app, id, keys) = app(9000);
     let mut face = Face::default();
     let new = key(id, TriggersField::Message);
@@ -1156,7 +1312,7 @@ fn a_paste_of_several_lines_adds_a_row_for_each_in_one_step() {
     );
     face.backspace(&mut app, id, "/one 1".len());
 
-    // Over the cap, or into a selected row, the paste says why and adds nothing.
+    // Over the cap, the paste says why and adds nothing.
     let many = vec!["/x"; 126].join("\n");
     assert!(face.paste(&mut app, id, &many, new));
     assert_eq!(texts(&app, id).len(), 3);
@@ -1164,18 +1320,32 @@ fn a_paste_of_several_lines_adds_a_row_for_each_in_one_step() {
         app.status.message(),
         Some("Message: a Triggers device holds at most 128 rows; it has 3, and this adds 126")
     );
-    let at = Face::text_point(&app, id, 1);
+    // In a selected row the lines are the row's own (decided 2026-12-22): they wait in its stack,
+    // and Return retypes the row as one step.
+    let at = Face::text_point(&app, id, 2);
     face.click(&mut app, id, at);
     app.device_chain.entry_drag = None;
-    assert_eq!(selected(&app, id), Some(keys[1].clone()));
+    assert_eq!(selected(&app, id), Some(keys[2].clone()));
     let at = Face::rect(&app, id, ControlId::field(View::Track, new)).center();
     face.click(&mut app, id, at);
-    assert!(face.paste(&mut app, id, "/a\n/b", new));
-    assert_eq!(texts(&app, id).len(), 3);
+    face.key(&mut app, id, Key::Named(Named::End), None);
+    assert!(!face.paste(&mut app, id, " 1\n-- then\n/b 2", new));
+    assert_eq!(
+        app.drafts.values.get(&new).map(String::as_str),
+        Some("/bang 1\n-- then\n/b 2")
+    );
+    assert_eq!(texts(&app, id)[2], "/bang", "nothing commits before Return");
+    let many = vec!["/x"; 16].join("\n");
+    assert!(!face.paste(&mut app, id, &format!("\n{many}"), new));
     assert_eq!(
         app.status.message(),
-        Some("Message: a paste of several lines makes new rows; paste it in the last row")
+        Some("Message: a block takes at most 16 lines; this paste makes 19")
     );
+    face.enter(&mut app, id);
+    assert_eq!(texts(&app, id).len(), 3);
+    assert_eq!(texts(&app, id)[2], "/bang 1\n-- then\n/b 2");
+    undo(&mut app);
+    assert_eq!(texts(&app, id)[2], "/bang", "one undo takes the paste back");
     // A name takes a paste as text.
     let name = key(id, TriggersField::Name);
     let at = Face::rect(&app, id, ControlId::field(View::Track, name)).center();
@@ -1310,7 +1480,7 @@ fn a_note_range_learned_on_the_strip_fires_rows_by_position() {
         },
     );
     assert_eq!(
-        crate::info::trigger_lines(app.project(), &second)[2],
+        crate::info::trigger_lines(app.project(), &[], &second, None)[2],
         "Also fired by MIDI Ch 1 · Note C#1"
     );
 
@@ -1401,4 +1571,233 @@ fn a_rows_own_mapping_reads_before_its_place_in_the_range() {
         .map(readout)
         .collect();
     assert_eq!(shown, ["Key b", "C#1"]);
+}
+
+/// A selected row types a block in place: Shift-Return adds a line, the row grows a line for
+/// each, Return retypes the row whole as one step, and a press of its number sends every
+/// message line in order. Away from the field the row reads its first line and a count.
+#[test]
+fn a_selected_row_types_a_block_with_shift_return_and_fires_every_line() {
+    let receiver = TestReceiver::bind().unwrap();
+    let (mut app, id, keys) = app(receiver.addr().port());
+    let mut face = Face::default();
+    let at = Face::text_point(&app, id, 0);
+    face.click(&mut app, id, at);
+    assert_eq!(selected(&app, id), Some(keys[0].clone()));
+    let next_row = Face::fire_rect(&app, id, 1).y;
+    let message = ControlId::field(View::Track, key(id, TriggersField::Message));
+    let at = Face::rect(&app, id, message).center();
+    face.click(&mut app, id, at);
+    face.key(&mut app, id, Key::Named(Named::End), None);
+    face.shift_return(&mut app, id);
+    face.type_text(&mut app, id, "/go 2");
+    face.shift_return(&mut app, id);
+    face.type_text(&mut app, id, "-- both");
+    assert_eq!(
+        texts(&app, id)[0],
+        "/go 1",
+        "nothing commits while the block is typed"
+    );
+    assert_eq!(
+        app.drafts
+            .values
+            .get(&key(id, TriggersField::Message))
+            .map(String::as_str),
+        Some("/go 1\n/go 2\n-- both")
+    );
+    let grown = Face::fire_rect(&app, id, 1).y - next_row;
+    assert_eq!(
+        grown,
+        2.0 * (detail::DEVICE_LABEL_ROW + detail::BLOCK_LINE_GAP),
+        "the row grows a line for each further line"
+    );
+    face.enter(&mut app, id);
+    assert_eq!(texts(&app, id)[0], "/go 1\n/go 2\n-- both");
+    assert_eq!(app_list(&app, id).entries[0].key, keys[0], "the key stays");
+    assert!(app.drafts.values.is_empty(), "{:?}", app.status.message());
+
+    let at = Face::fire_rect(&app, id, 0);
+    face.click(&mut app, id, at.center());
+    let fired: Vec<_> = receiver
+        .wait_for_messages(2, Duration::from_secs(2))
+        .unwrap()
+        .into_iter()
+        .map(|(_, m)| (m.addr, m.args))
+        .collect();
+    assert_eq!(
+        fired,
+        [
+            ("/out/t/lx/go".to_owned(), vec![OscType::Int(1)]),
+            ("/out/t/lx/go".to_owned(), vec![OscType::Int(2)]),
+        ]
+    );
+
+    // Away from the field the row reads its first line and a count.
+    let row = &app_list(&app, id).entries[0];
+    assert_eq!(row_label(row), "/go 1  +2");
+    undo(&mut app);
+    assert_eq!(texts(&app, id)[0], "/go 1", "one step takes the block back");
+}
+
+/// A block of a row retyped with a fill group is refused in E.6's words, its line outlined, and
+/// a block keeps its comments and lines when retyped unchanged.
+#[test]
+fn a_fill_in_a_rows_block_is_refused_and_an_unchanged_block_settles() {
+    let (mut app, id, keys) = app(9000);
+    assert!(run(
+        &mut app,
+        id,
+        TriggersEdit::Change {
+            row: keys[0].clone(),
+            text: "/go 1\n-- note".into(),
+        },
+        None,
+        "test",
+    ));
+    let mut face = Face::default();
+    let at = Face::text_point(&app, id, 0);
+    face.click(&mut app, id, at);
+    let draft = key(id, TriggersField::Message);
+    // Unchanged, with a blank line added: nothing to retype.
+    let _ = update(&mut app, Action::Draft(draft, "/go 1\n\n-- note".into()));
+    let _ = update(&mut app, Action::Submit(draft));
+    assert!(app.drafts.errors.is_empty());
+    assert!(!app.drafts.values.contains_key(&draft));
+    let _ = update(
+        &mut app,
+        Action::Draft(draft, "/go 1\n/fan {1..3}\n-- note".into()),
+    );
+    let _ = update(&mut app, Action::Submit(draft));
+    let error = app.drafts.errors.get(&draft).expect("refused").clone();
+    assert_eq!(
+        error,
+        "Message: Line 2: a fill makes rows; type it in the new-row field"
+    );
+    assert_eq!(texts(&app, id)[0], "/go 1\n-- note");
+    assert!(crate::block_lines::refuses(Some(&error), 1));
+    assert!(!crate::block_lines::refuses(Some(&error), 0));
+}
+
+/// The Info View tells a row's block by its lines, and under one line's field, that line.
+#[test]
+fn the_info_view_tells_a_rows_block_and_the_line_under_the_pointer() {
+    let (mut app, id, keys) = app(9000);
+    assert!(run(
+        &mut app,
+        id,
+        TriggersEdit::Change {
+            row: keys[0].clone(),
+            text: "-- cue\n/go 1\n/go 2".into(),
+        },
+        None,
+        "test",
+    ));
+    let row = Subject::Trigger(
+        TRACK,
+        EventRef {
+            device: id,
+            key: keys[0].clone(),
+        },
+    );
+    assert_eq!(
+        crate::info::trigger_lines(app.project(), &[], &row, None)[0],
+        "3 lines: 2 messages, 1 comment. Each hit runs them top to bottom."
+    );
+    assert_eq!(
+        crate::info::trigger_lines(app.project(), &[], &row, Some(2))[..2],
+        [
+            "3 lines: 2 messages, 1 comment. Each hit runs them top to bottom.".to_owned(),
+            "Line 3 of 3: /go 2".to_owned(),
+        ]
+    );
+}
+
+/// A row's stack refuses a quote left open at a line's end, and gives a line nobody touched back
+/// as it is stored, a String's newline included, alone or in a block.
+#[test]
+fn a_rows_untouched_line_keeps_its_newline_and_an_open_quote_is_refused_on_its_line() {
+    let (mut app, id, keys) = app(9000);
+    assert!(run(
+        &mut app,
+        id,
+        TriggersEdit::Change {
+            row: keys[0].clone(),
+            text: "/say \"one\ntwo\"\n/go 1".into(),
+        },
+        None,
+        "test",
+    ));
+    let _ = update(&mut app, Action::Grab(id, keys[0].clone()));
+    app.device_chain.entry_drag = None;
+    let draft = key(id, TriggersField::Message);
+    let submit = |app: &mut App, text: &str| {
+        let _ = update(app, Action::Draft(draft, text.into()));
+        let _ = update(app, Action::Submit(draft));
+    };
+    submit(&mut app, "/say \"one␊two\"\n/go \"hello\nworld\" 3");
+    let error = "Message: Line 2: the quote before hello is never closed";
+    assert_eq!(app.status.message(), Some(error));
+    assert_eq!(
+        app.drafts.errors.get(&draft).map(String::as_str),
+        Some(error)
+    );
+    assert_eq!(texts(&app, id)[0], "/say \"one\ntwo\"\n/go 1");
+    submit(&mut app, "/say \"one␊two\"\n/go 2");
+    assert_eq!(texts(&app, id)[0], "/say \"one\ntwo\"\n/go 2");
+    // The other line removed: the one left is still the stored line, and fills nothing.
+    submit(&mut app, "/say \"one␊two\"");
+    assert_eq!(
+        texts(&app, id)[0],
+        "/say \"one\ntwo\"",
+        "{:?}",
+        app.status.message()
+    );
+    assert_eq!(texts(&app, id).len(), 3);
+}
+
+/// One hit of a row whose address holds an expression reads as typed: what it draws, or reads of
+/// its clip, is known only as it sends.
+#[test]
+fn a_rows_hit_reads_its_address_with_its_expression_as_typed() {
+    let (mut app, id, keys) = app(9000);
+    assert!(run(
+        &mut app,
+        id,
+        TriggersEdit::Change {
+            row: keys[0].clone(),
+            text: "/{pick(0..3)}/go".into(),
+        },
+        None,
+        "test",
+    ));
+    let mut project = app.project().clone();
+    let mut clip = qtable_engine::model::Clip::new(
+        qtable_engine::model::ClipId(1),
+        "Cues",
+        qtable_engine::model::BeatTime(960),
+        qtable_engine::model::LIVE_CLIP_PALETTE[0],
+    )
+    .unwrap();
+    clip.events.push(qtable_engine::model::Event {
+        position: qtable_engine::model::BeatTime(0),
+        definition: EventRef {
+            device: id,
+            key: keys[0].clone(),
+        }
+        .into(),
+        arguments: vec![],
+        variables: Default::default(),
+        chance: Default::default(),
+    });
+    project.track_mut(TRACK).unwrap().slots[0].clip = Some(clip);
+    let hit = Subject::Hit {
+        track: TRACK,
+        slot: 0,
+        hits: vec![0],
+        variable: qtable_engine::model::VariableKey(String::new()),
+    };
+    assert_eq!(
+        crate::info::addresses(&project, &hit),
+        Some(vec!["Out: /out/t/lx/{pick(0..3)}/go".to_owned()])
+    );
 }

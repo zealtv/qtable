@@ -167,10 +167,10 @@ fn a_move_past_the_scenes_onto_a_group_twice_or_from_an_empty_slot_is_refused_an
 }
 
 #[test]
-fn clips_playing_a_target_moved_onto_a_track_without_one_add_its_definition_once() {
+fn clips_playing_a_surface_moved_onto_a_track_without_one_add_its_definition_once() {
     let mut p = project();
     let cue = OscAddress::Relative("/cue".into());
-    // T1's A and B each play /cue (i) on T1's Target; T3 has no devices at all.
+    // T1's A and B each play /cue (i) on T1's Surface; T3 has no devices at all.
     for (slot, value) in [(0, 1), (1, 2)] {
         let hit = p
             .hit(
@@ -199,7 +199,7 @@ fn clips_playing_a_target_moved_onto_a_track_without_one_add_its_definition_once
     let p = engine.project();
     let right = p.track(T[2]).unwrap();
     let events: Vec<_> = right
-        .targets(&p.definitions)
+        .surfaces(&p.definitions)
         .flat_map(|t| t.events())
         .map(|e| e.path.clone())
         .collect();

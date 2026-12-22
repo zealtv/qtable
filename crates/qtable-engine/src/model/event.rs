@@ -3,14 +3,14 @@
 //! An event is a named thing that can be banged: a clip hit bangs it at a beat, a hand or a
 //! mapping bangs it now, and banged it gives one message.
 //!
-//! `DeviceKind::event_host` is the one exhaustive match a new kind must answer. A Target answers
+//! `DeviceKind::event_host` is the one exhaustive match a new kind must answer. A Surface answers
 //! from its definition in the project's registry, as it always has; any other kind that has events
 //! keeps them itself and implements [`EventHost`]. `DeviceHost` joins the two, and
 //! `Track::event` resolves an `EventRef` through it, so validation, labels, the mapping
 //! descriptor, the engine's fire guard and `PathLevel::Device` ask the device and never which
 //! kind it is. What a hit sends has one answer for every owner, a device's event or a clip's own
 //! message lane (`Track::hit_message`, a lean [`HitMessage`]): the planner, the fire queue, prune
-//! and dispatch build every hit's packet from it. `Track::event_def` stays for code that edits a Target's definition, as
+//! and dispatch build every hit's packet from it. `Track::event_def` stays for code that edits a Surface's definition, as
 //! `Track::argument` stayed for parameters.
 //!
 //! Stored identity doesn't change: a lane and a hit still name `EventRef { device, key }`.
@@ -20,6 +20,8 @@ use std::borrow::Cow;
 /// What an event's owner says about one event.
 #[derive(Clone, Debug)]
 pub struct EventInfo<'a> {
+    /// Ordered lines for an event whose owner holds a whole block.
+    pub block: Option<&'a MessageBlock>,
     pub key: &'a EntryKey,
     /// The event's own name, as its owner stores it: empty when it has none, in which case it
     /// shows its path (`display_name`). A kind that keeps its own events borrows it from what it
@@ -42,7 +44,7 @@ pub struct EventInfo<'a> {
 /// Where the values of an event's message live: the owner decides.
 #[derive(Clone, Copy, Debug)]
 pub enum HitValues<'a> {
-    /// On each hit, typed as these fields say (a Target's events: every hit holds its own).
+    /// On each hit, typed as these fields say (a Surface's events: every hit holds its own).
     OnHit(&'a [FieldDef]),
     /// On the event itself, the same for every hit, which holds none.
     OnEvent(&'a [OscArgument]),
@@ -53,12 +55,13 @@ pub enum HitValues<'a> {
 }
 
 impl<'a> EventInfo<'a> {
-    /// A Target event, as its definition declares it.
+    /// A Surface event, as its definition declares it.
     pub fn of_definition(event: &'a EventDef) -> Self {
         Self {
             key: &event.key,
             name: Cow::Borrowed(&event.name),
             description: &event.description,
+            block: None,
             path: &event.path,
             drawn: None,
             values: HitValues::OnHit(&event.fields),
@@ -80,7 +83,7 @@ impl<'a> EventInfo<'a> {
         match self.values {
             HitValues::OnHit(fields) => fields.iter().map(|f| f.value_type).collect(),
             HitValues::OnEvent(arguments) => arguments.iter().map(FieldType::of).collect(),
-            // A Triggers row holds no reference, the one argument whose type its track decides.
+            // A reference's type is its track's to decide, so a row's signature leaves it out.
             HitValues::OnLane(arguments) => arguments
                 .iter()
                 .filter_map(MessageArgument::field_type)
@@ -115,15 +118,15 @@ impl<'a> EventInfo<'a> {
         }
     }
 
-    /// Whether `other` is this same entry. Two Targets sharing one definition reach one entry
+    /// Whether `other` is this same entry. Two Surfaces sharing one definition reach one entry
     /// twice, and it is still one event for telling events apart.
     fn same_entry(&self, other: &EventInfo<'_>) -> bool {
         std::ptr::eq(self.key, other.key)
     }
 }
 
-/// One device kind's events, for a kind that keeps its own (every kind but the Target, whose
-/// `TargetView` answers the same questions through `DeviceHost`).
+/// One device kind's events, for a kind that keeps its own (every kind but the Surface, whose
+/// `SurfaceView` answers the same questions through `DeviceHost`).
 pub trait EventHost {
     /// Every event, in display order.
     fn events(&self) -> Vec<EventInfo<'_>>;
@@ -148,7 +151,7 @@ pub trait EventHost {
     }
 
     /// What a clip's lane and hits of this event become when the clip is moved or pasted to a
-    /// track without this device. A Target's events travel with their definition instead
+    /// track without this device. A Surface's events travel with their definition instead
     /// (`edit::Carried::Event`); a kind that keeps its own answers here, and by default its
     /// event's lane and hits go.
     fn carry(&self, _key: &EntryKey) -> EventCarry {
@@ -157,8 +160,8 @@ pub trait EventHost {
 }
 
 /// The kind's answer to "what does a clip's lane of your event become on a track without you?"
-/// (decided 2026-12-15, for every kind that keeps its own events). The Target's answer is not
-/// here: its events travel with their definition and are adopted into a Target on the new track.
+/// (decided 2026-12-15, for every kind that keeps its own events). The Surface's answer is not
+/// here: its events travel with their definition and are adopted into a Surface on the new track.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum EventCarry {
     /// The lane and its hits go, and the edit's report counts them, as a Device On lane goes.
@@ -179,6 +182,7 @@ pub enum EventCarry {
 /// path), so the path alone doesn't say it is the same event.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EventMessage {
+    pub block: Option<MessageBlock>,
     /// Its own address piece as stored, before the device's Path and the track's.
     pub path: OscAddress,
     pub values: EventValues,
@@ -197,6 +201,7 @@ impl EventInfo<'_> {
     /// What the event sends, held.
     pub fn message(&self) -> EventMessage {
         EventMessage {
+            block: self.block.cloned(),
             path: self.path.clone(),
             values: match self.values {
                 HitValues::OnHit(fields) => {
@@ -222,7 +227,14 @@ impl EventMessage {
             (EventValues::OnLane(held), HitValues::OnLane(arguments)) => held == arguments,
             _ => false,
         };
-        values && self.path == *event.path && self.trigger == event.trigger
+        values
+            && self.path == *event.path
+            && self.trigger == event.trigger
+            && match (&self.block, event.block) {
+                (Some(a), Some(b)) => a.same_message(b),
+                (None, None) => true,
+                _ => false,
+            }
     }
 }
 
@@ -243,16 +255,34 @@ fn piece_under(device_path: &Path, path: &OscAddress) -> OscAddress {
 pub struct HitMessage<'a> {
     /// The address piece before track and output resolution.
     pub piece: Cow<'a, OscAddress>,
-    /// Where the arguments live: on each hit (a Target's), or with the owner.
+    /// Where the arguments live: on each hit (a Surface's), or with the owner.
     pub values: HitValues<'a>,
     /// How a send that carries no arguments goes on the wire.
     pub trigger: TriggerEncoding,
     /// The device whose Device On gates the send; None for a clip's own message, which no
     /// device owns, so no Device On reaches it.
     pub switch: Option<DeviceId>,
-    /// The parameter holding the path variables the send takes from its Target, which playback
+    /// The parameter holding the path variables the send takes from its Surface, which playback
     /// samples again when the hit is sent; None for a send that takes none.
     pub follows: Option<ParameterRef>,
+    /// The stored line it was built from, for a whole message: what its Surface reads are asked of.
+    pub line: Option<&'a Message>,
+    /// The expression in its address that has no value on this send, so it goes nowhere
+    /// (`sender::hit_packet`) and `piece` is the address as typed.
+    pub unaddressed: Option<&'a Expression>,
+}
+
+/// The address `path` gives one send, or, where an expression in it has no value, the address as
+/// typed and that expression.
+fn drawn_piece<'a>(
+    path: &'a MessagePath,
+    draw: &Draw,
+    read: ReadReference,
+) -> (Cow<'a, OscAddress>, Option<&'a Expression>) {
+    match path.evaluate(draw, read) {
+        Ok(address) => (Cow::Owned(address), None),
+        Err(expression) => (Cow::Borrowed(path.address()), Some(expression)),
+    }
 }
 
 impl<'a> HitMessage<'a> {
@@ -281,32 +311,210 @@ impl<'a> HitMessage<'a> {
     }
 }
 
-impl MessageLane {
+impl Message {
     /// What a hit of this lane sends: its whole message, which the clip owns. No device gates
     /// it and nothing follows. A path that holds an expression is built for this send, with the
-    /// key `draw` works out; a constant path is borrowed and `draw` isn't called, so a constant
-    /// message does what it did before expressions. The arguments are drawn as the packet is
-    /// built (`sender::hit_packet`).
-    pub fn hit_message(&self, draw: impl FnOnce() -> Draw) -> HitMessage<'_> {
+    /// key `draw` works out and the Surface values `read` gives; a constant path is borrowed and
+    /// `draw` isn't called, so a constant message does what it did before expressions. The
+    /// arguments are drawn as the packet is built (`sender::hit_packet`).
+    pub fn hit_message(&self, draw: impl FnOnce() -> Draw, read: ReadReference) -> HitMessage<'_> {
+        let (piece, unaddressed) = if self.path.is_constant() {
+            (Cow::Borrowed(self.path.address()), None)
+        } else {
+            drawn_piece(&self.path, &draw(), read)
+        };
         HitMessage {
-            piece: if self.path.is_constant() {
-                Cow::Borrowed(self.path.address())
-            } else {
-                Cow::Owned(self.path.evaluate(&draw()))
-            },
+            piece,
             values: HitValues::OnLane(&self.arguments),
             trigger: TriggerEncoding::Bare,
             switch: None,
             follows: None,
+            line: Some(self),
+            unaddressed,
         }
     }
 }
 
+impl MessageLane {
+    pub fn hit_message(
+        &self,
+        draw: impl FnOnce() -> Draw,
+        read: ReadReference,
+    ) -> Option<HitMessage<'_>> {
+        Some(self.block.first_message()?.hit_message(draw, read))
+    }
+}
+
+/// The whole message block a hit sends, and the device that owns it, if one does.
+struct HitBlock<'a> {
+    block: &'a MessageBlock,
+    /// The device, whose Device On gates every line, and its Path, which a relative line sits
+    /// under; None for a clip's own message.
+    device: Option<(DeviceId, &'a Path)>,
+}
+
+impl<'a> HitBlock<'a> {
+    fn hit_message(
+        &self,
+        message: &'a Message,
+        draw: impl FnOnce() -> Draw,
+        read: ReadReference,
+    ) -> HitMessage<'a> {
+        let mut hit = message.hit_message(draw, read);
+        if let Some((device, path)) = self.device {
+            hit.piece = Cow::Owned(piece_under(path, &hit.piece));
+            hit.switch = Some(device);
+        }
+        hit
+    }
+}
+
 impl Track {
+    /// The block `hit` sends: a message lane's, or that of a device whose event holds a whole one.
+    /// None for a Surface's event, which has no lines.
+    fn hit_block<'a>(&'a self, clip: &'a Clip, hit: &HitRef) -> Option<HitBlock<'a>> {
+        match hit {
+            HitRef::Message(key) => clip
+                .lanes
+                .iter()
+                .filter_map(Lane::message)
+                .find(|l| l.key == *key)
+                .map(|lane| HitBlock {
+                    block: &lane.block,
+                    device: None,
+                }),
+            HitRef::Event(reference) => self.event_block(reference),
+        }
+    }
+
+    /// The lines a hit on `hit` in `clip` runs; None for a Surface's event, which has none.
+    pub fn hit_lines<'a>(&'a self, clip: &'a Clip, hit: &HitRef) -> Option<&'a MessageBlock> {
+        self.hit_block(clip, hit).map(|hit| hit.block)
+    }
+
+    /// The lines a Triggers row runs when it is fired; None for a Surface's event.
+    pub fn event_lines(&self, reference: &EventRef) -> Option<&MessageBlock> {
+        self.event_block(reference).map(|hit| hit.block)
+    }
+
+    /// The message line `line` (counted from 0) of a Triggers row, built as it is fired; None for a
+    /// line that is no message.
+    pub fn event_line<'a>(
+        &'a self,
+        reference: &EventRef,
+        line: usize,
+        draw: impl FnOnce() -> Draw,
+        read: ReadReference,
+    ) -> Option<HitMessage<'a>> {
+        let hit = self.event_block(reference)?;
+        Some(hit.hit_message(hit.block.message(line)?, draw, read))
+    }
+
+    /// [`Track::hit_block`] for a device's event.
+    fn event_block(&self, reference: &EventRef) -> Option<HitBlock<'_>> {
+        let device = self.device(reference.device)?;
+        let KindEvents::Own(host) = device.kind.event_host() else {
+            return None;
+        };
+        Some(HitBlock {
+            block: host.event(&reference.key)?.block?,
+            device: Some((device.id, host.path())),
+        })
+    }
+
+    /// Number of message lines a hit would send; used by bounded stale-send catch-up. A line that
+    /// is stranded on this track ([`Track::message_strands`]) sends nothing, so it isn't one.
+    pub fn hit_message_count(&self, definitions: &Definitions, clip: &Clip, hit: &HitRef) -> u64 {
+        self.hit_block(clip, hit).map_or(1, |hit| {
+            hit.block
+                .messages()
+                .filter(|(_, message)| self.message_strands(definitions, message).is_none())
+                .count() as u64
+        })
+    }
+
+    /// The one line `line` (counted from 0) of what a hit sends, built again as it goes out, once
+    /// its Surface values can be read at its beat.
+    pub fn hit_line<'a>(
+        &'a self,
+        clip: &'a Clip,
+        hit: &HitRef,
+        line: usize,
+        draw: impl FnOnce() -> Draw,
+        read: ReadReference,
+    ) -> Option<HitMessage<'a>> {
+        let hit = self.hit_block(clip, hit)?;
+        Some(hit.hit_message(hit.block.message(line)?, draw, read))
+    }
+
+    /// Hands `each` every message of one hit, in line order, with its line's place in the block.
+    /// Comments produce no send. The planner asks this for every hit it plans, so it builds no
+    /// list.
+    #[allow(clippy::too_many_arguments)]
+    pub fn each_hit_message<'a>(
+        &'a self,
+        definitions: &'a Definitions,
+        clip: &'a Clip,
+        hit: &HitRef,
+        pins: &PathValues,
+        draw: impl Fn() -> Draw,
+        read: ReadReference,
+        mut each: impl FnMut(usize, HitMessage<'a>),
+    ) {
+        match hit {
+            HitRef::Message(_) => {
+                if let Some(hit) = self.hit_block(clip, hit) {
+                    for (line, message) in hit.block.messages() {
+                        each(line, hit.hit_message(message, &draw, read));
+                    }
+                }
+            }
+            HitRef::Event(reference) => {
+                self.each_event_message(definitions, reference, pins, draw, read, each)
+            }
+        }
+    }
+
+    /// A device's whole event; its Path and Device On apply to every message line.
+    fn each_event_message<'a>(
+        &'a self,
+        definitions: &'a Definitions,
+        reference: &EventRef,
+        pins: &PathValues,
+        draw: impl Fn() -> Draw,
+        read: ReadReference,
+        mut each: impl FnMut(usize, HitMessage<'a>),
+    ) {
+        if let Some(hit) = self.event_block(reference) {
+            for (line, message) in hit.block.messages() {
+                each(line, hit.hit_message(message, &draw, read));
+            }
+        } else if let Some(message) = self.event_message(definitions, reference, pins, draw, read) {
+            each(0, message);
+        }
+    }
+
+    /// Every message a device's event sends, in line order, as a list.
+    pub fn event_messages<'a>(
+        &'a self,
+        definitions: &'a Definitions,
+        reference: &EventRef,
+        pins: &PathValues,
+        draw: impl Fn() -> Draw,
+        read: ReadReference,
+    ) -> Vec<(usize, HitMessage<'a>)> {
+        let mut messages = Vec::new();
+        self.each_event_message(definitions, reference, pins, draw, read, |line, message| {
+            messages.push((line, message));
+        });
+        messages
+    }
+
     /// What a hit in `clip` on this track sends, whichever owns its message: a device's event
     /// (`event_message`) or one of the clip's own message lanes. `pins` holds the path
     /// variables the send pins (the hit's own, or values playback sampled), and `draw` the key
-    /// a lane's or a Triggers row's expressions draw from, called only when its path holds one.
+    /// a lane's or a Triggers row's expressions draw from, called only when its path holds one;
+    /// `read` gives the Surface values the path reads.
     /// None for a hit
     /// that doesn't resolve.
     pub fn hit_message<'a>(
@@ -316,21 +524,24 @@ impl Track {
         hit: &HitRef,
         pins: &PathValues,
         draw: impl FnOnce() -> Draw,
+        read: ReadReference,
     ) -> Option<HitMessage<'a>> {
         match hit {
-            HitRef::Event(reference) => self.event_message(definitions, reference, pins, draw),
+            HitRef::Event(reference) => {
+                self.event_message(definitions, reference, pins, draw, read)
+            }
             HitRef::Message(key) => clip
                 .lanes
                 .iter()
                 .filter_map(Lane::message)
                 .find(|lane| lane.key == *key)
-                .map(|lane| lane.hit_message(draw)),
+                .and_then(|lane| lane.hit_message(draw, read)),
         }
     }
 
     /// What a send of a device's event sends, as its kind answers: one device lookup, one key
-    /// search and one piece. A Target's piece takes each path variable at the value `pins`
-    /// holds, else the Target's, and the send follows the Target for any variable it doesn't
+    /// search and one piece. A Surface's piece takes each path variable at the value `pins`
+    /// holds, else the Surface's, and the send follows the Surface for any variable it doesn't
     /// pin. Device On gates every device's event; it is sampled when the hit is sent
     /// (`scheduler::switch`), not here, since an envelope may switch the device in between.
     /// `draw` keys a Triggers row's expressions, called only when its path holds one.
@@ -340,35 +551,40 @@ impl Track {
         reference: &EventRef,
         pins: &PathValues,
         draw: impl FnOnce() -> Draw,
+        read: ReadReference,
     ) -> Option<HitMessage<'a>> {
         let device = self.device(reference.device)?;
         let switch = Some(device.id);
         match device.kind.event_host() {
-            KindEvents::Target(_) => {
-                let target = device.target_view(definitions)?;
-                let event = target.event(&reference.key)?;
+            KindEvents::Surface(_) => {
+                let surface = device.surface_view(definitions)?;
+                let event = surface.event(&reference.key)?;
                 Some(HitMessage {
-                    piece: Cow::Owned(target.piece_for(&event.path, pins)),
+                    piece: Cow::Owned(surface.piece_for(&event.path, pins)),
                     values: HitValues::OnHit(&event.fields),
                     trigger: event.trigger_encoding,
                     switch,
-                    follows: target
+                    follows: surface
                         .follows(&event.path, pins)
                         .then(|| ParameterRef::path_variables(self.id, device.id)),
+                    line: None,
+                    unaddressed: None,
                 })
             }
             KindEvents::Own(host) => {
                 let event = host.event(&reference.key)?;
-                let piece = match event.drawn {
-                    Some(path) => piece_under(host.path(), &path.evaluate(&draw())),
-                    None => piece_under(host.path(), event.path),
+                let (piece, unaddressed) = match event.drawn {
+                    Some(path) => drawn_piece(path, &draw(), read),
+                    None => (Cow::Borrowed(event.path), None),
                 };
                 Some(HitMessage {
-                    piece: Cow::Owned(piece),
+                    piece: Cow::Owned(piece_under(host.path(), &piece)),
                     values: event.values,
                     trigger: event.trigger,
                     switch,
                     follows: None,
+                    line: event.block.and_then(MessageBlock::first_message),
+                    unaddressed,
                 })
             }
             KindEvents::None => None,
@@ -377,7 +593,7 @@ impl Track {
 }
 
 impl ParameterRef {
-    /// The parameter under `TARGET_PATH` that holds the path variables of the Target `device`
+    /// The parameter under `TARGET_PATH` that holds the path variables of the Surface `device`
     /// on `track`. A following send carries it, so dispatch builds no key.
     pub fn path_variables(track: TrackId, device: DeviceId) -> Self {
         Self {
@@ -388,10 +604,10 @@ impl ParameterRef {
     }
 }
 
-/// How a kind answers for its events: a Target through its definition, another kind from what
+/// How a kind answers for its events: a Surface through its definition, another kind from what
 /// it stores itself, or not at all.
 pub enum KindEvents<'a> {
-    Target(&'a TargetDevice),
+    Surface(&'a SurfaceDevice),
     Own(&'a dyn EventHost),
     None,
 }
@@ -402,7 +618,7 @@ impl DeviceKind {
     /// addresses an event reaches a kind through here, by `DeviceHost`.
     pub fn event_host(&self) -> KindEvents<'_> {
         match self {
-            Self::Target(target) => KindEvents::Target(target),
+            Self::Surface(surface) => KindEvents::Surface(surface),
             Self::Monitor(_) | Self::Particles(_) => KindEvents::None,
             Self::Triggers(triggers) => KindEvents::Own(triggers),
             #[cfg(feature = "test-kinds")]
@@ -413,11 +629,11 @@ impl DeviceKind {
     }
 
     /// The events this kind answers for, in display order; none for a kind without events. A
-    /// Target's come from its definition.
+    /// Surface's come from its definition.
     pub fn events<'a>(&'a self, definitions: &'a Definitions) -> Vec<EventInfo<'a>> {
         match self.event_host() {
-            KindEvents::Target(target) => definitions
-                .get(target.definition)
+            KindEvents::Surface(surface) => definitions
+                .get(surface.definition)
                 .map_or_else(Vec::new, |d| {
                     d.events.iter().map(EventInfo::of_definition).collect()
                 }),
@@ -435,7 +651,7 @@ impl DeviceKind {
 impl<'a> DeviceHost<'a> {
     /// Every event the device answers for, in display order.
     pub fn events(self) -> Vec<EventInfo<'a>> {
-        match (self.target_view(), self.own_events()) {
+        match (self.surface_view(), self.own_events()) {
             (Some(target), _) => target
                 .events()
                 .iter()
@@ -447,17 +663,17 @@ impl<'a> DeviceHost<'a> {
     }
 
     pub fn event(self, key: &EntryKey) -> Option<EventInfo<'a>> {
-        match (self.target_view(), self.own_events()) {
-            (Some(target), _) => target.event(key).map(EventInfo::of_definition),
+        match (self.surface_view(), self.own_events()) {
+            (Some(surface), _) => surface.event(key).map(EventInfo::of_definition),
             (None, Some(host)) => host.event(key),
             (None, None) => None,
         }
     }
 
     /// The event's address piece before track and output resolution: under the device's own
-    /// Path, a Target's path variables at its values.
+    /// Path, a Surface's path variables at its values.
     pub fn event_piece(self, key: &EntryKey) -> Option<OscAddress> {
-        match (self.target_view(), self.own_events()) {
+        match (self.surface_view(), self.own_events()) {
             (Some(target), _) => Some(target.piece(&target.event(key)?.path)),
             (None, Some(host)) => host.piece(key),
             (None, None) => None,
@@ -465,7 +681,7 @@ impl<'a> DeviceHost<'a> {
     }
 
     /// What a clip's lane of this event becomes on a track without the device, as its kind
-    /// answers (`EventHost::carry`); None for a Target's event, which travels with its
+    /// answers (`EventHost::carry`); None for a Surface's event, which travels with its
     /// definition, and for a key the device doesn't answer for.
     pub fn event_carry(self, key: &EntryKey) -> Option<EventCarry> {
         let host = self.own_events()?;
@@ -474,9 +690,9 @@ impl<'a> DeviceHost<'a> {
     }
 
     /// The device's own Path, as read-outs show it before an event's piece (`PathLevel::Device`):
-    /// a Target's Target Path, another kind's own; None for a device that has no events.
+    /// a Surface's Target Path, another kind's own; None for a device that has no events.
     pub fn path(self) -> Option<&'a Path> {
-        match (self.target_view(), self.own_events()) {
+        match (self.surface_view(), self.own_events()) {
             (Some(target), _) => Some(target.path()),
             (None, Some(host)) => Some(host.path()),
             (None, None) => None,
@@ -513,7 +729,7 @@ impl Track {
         })
     }
 
-    /// The event's label in lane labels, Info lines and the Target face: its display name,
+    /// The event's label in lane labels, Info lines and the Surface face: its display name,
     /// with `abs ` before an unnamed absolute path that another event also shows, then its
     /// signature (` (i f)`) when another event on the track still reads the same. Every
     /// device's events count. Computed, never stored, so it follows every name and path edit.

@@ -17,7 +17,7 @@ mod duplicate;
 mod groups;
 pub use groups::grouping_plan;
 mod import;
-pub use import::{ImportOutput, ImportReceiver, ImportTarget};
+pub use import::{ImportOutput, ImportReceiver, ImportSurface};
 mod label;
 pub use label::imports;
 mod lane_list;
@@ -37,15 +37,15 @@ mod replace_range;
 mod report;
 mod routes;
 mod scenes;
-mod target;
+mod surface;
 mod triggers;
 use groups::get_group;
 
-pub use definition::{DefinitionEdit, NewTarget, PlacedDefinition};
+pub use definition::{DefinitionEdit, NewSurface, PlacedDefinition};
 pub use lanes::{LaneContent, LaneEdit, LaneKey, PointReplacement};
 pub use rehome::Carried;
 pub use report::EditReport;
-pub use target::TargetEdit;
+pub use surface::SurfaceEdit;
 pub use triggers::{NewTriggerRow, TriggersEdit};
 
 /// One clip of `ProjectEdit::MoveClipsAcross`: the (track, slot) it leaves and the one it
@@ -60,25 +60,28 @@ pub enum ProjectEdit {
         slot: usize,
         edit: EnvelopeEdit,
     },
-    /// Insert at the requested position, clamped to the kind's category run.
+    /// Insert in the gap `at` names, as given; with no gap chosen (None), where
+    /// `Track::default_index` places the kind's role.
     AddDevice {
         track: TrackId,
         kind: crate::model::NewDevice,
-        before: Option<crate::model::DeviceId>,
+        at: Option<crate::model::ChainGap>,
     },
-    /// Each pasted Target gets its own copy of its definition from `definitions` (what
+    /// Each pasted Surface gets its own copy of its definition from `definitions` (what
     /// `Definitions::used_by` gives for the copied devices), under a fresh id.
     PasteDevices {
         track: TrackId,
         devices: Vec<crate::model::Device>,
         definitions: crate::model::Definitions,
-        before: Option<crate::model::DeviceId>,
+        /// As `AddDevice`'s: all in this gap, or with none each where its role lands.
+        at: Option<crate::model::ChainGap>,
     },
-    /// Copies in chain order, directly after the last selected device. Each copied Target gets
+    /// Copies in chain order, directly after the last selected device. Each copied Surface gets
     /// its own copy of its definition (fresh id, same keys).
     DuplicateDevices {
         devices: Vec<crate::model::DeviceId>,
     },
+    /// Move into the gap before `before`, or the end when None, as given: any order is valid.
     MoveDevice {
         device: crate::model::DeviceId,
         before: Option<crate::model::DeviceId>,
@@ -87,6 +90,7 @@ pub enum ProjectEdit {
     RemoveDevices {
         devices: Vec<crate::model::DeviceId>,
     },
+    /// Also rewrites the messages on its track that name a Surface by the old name.
     RenameDevice {
         device: crate::model::DeviceId,
         name: String,
@@ -110,9 +114,9 @@ pub enum ProjectEdit {
         device: crate::model::DeviceId,
         settings: crate::model::ParticlesSettings,
     },
-    EditTarget {
+    EditSurface {
         device: crate::model::DeviceId,
-        edit: TargetEdit,
+        edit: SurfaceEdit,
     },
     /// Add, change, rename, move or remove a Triggers device's rows, or set its Path
     /// (`TriggersEdit`). Removing rows removes their lanes, hits and mappings too.
@@ -120,24 +124,24 @@ pub enum ProjectEdit {
         device: crate::model::DeviceId,
         edit: TriggersEdit,
     },
-    /// Change a definition's entries or arguments: every Target that uses it sees the change,
+    /// Change a definition's entries or arguments: every Surface that uses it sees the change,
     /// and each one's values, hits, lanes, envelopes and mappings conform in the same edit.
     EditDefinition {
         definition: crate::model::DefinitionId,
         edit: DefinitionEdit,
     },
-    /// Add definitions and Targets that use them in one step: what an import commits. Several
-    /// Targets may share one definition, each on its own track with its own Target Path.
-    PlaceTargets {
+    /// Add definitions and Surfaces that use them in one step: what an import commits. Several
+    /// Surfaces may share one definition, each on its own track with its own Target Path.
+    PlaceSurfaces {
         definitions: Vec<crate::model::DefinitionData>,
-        targets: Vec<NewTarget>,
+        surfaces: Vec<NewSurface>,
     },
-    /// Commit an OSCQuery import in one step: the receiver's definition and a Target using it on
+    /// Commit an OSCQuery import in one step: the receiver's definition and a Surface using it on
     /// each chosen track, optionally as a template, with the Output its `HOST_INFO` proposed and
     /// the tracks routed to it (`ImportReceiver`). Boxed: it carries a whole definition.
     ImportReceiver(Box<ImportReceiver>),
     /// Replace a whole definition in one step (an import's refresh, a pasted definition),
-    /// conforming every Target that uses it by entry and argument key: entries that went take
+    /// conforming every Surface that uses it by entry and argument key: entries that went take
     /// their lanes, hits, envelopes, values and mappings with them; entries in both carry their
     /// hits and values across, converted where an argument changed. The definition keeps its id.
     ReplaceDefinition {
@@ -233,7 +237,7 @@ pub enum ProjectEdit {
         group: Option<TrackId>,
     },
     /// Paste copies of `tracks` (one family, a group followed by its members) with fresh
-    /// ids, placed as `PlaceTrack` places a track. Each Target on them gets its own copy of its
+    /// ids, placed as `PlaceTrack` places a track. Each Surface on them gets its own copy of its
     /// definition from `definitions` (`Definitions::used_by` their devices).
     PasteTracks {
         tracks: Vec<Track>,
@@ -487,7 +491,7 @@ pub enum ProjectEdit {
         value: Event,
     },
     /// Pin one path variable's value on several hits of a clip at once, or clear it (`None`)
-    /// so they follow the Target: the hit row's multi-select. Each hit's Target must declare
+    /// so they follow the Surface: the hit row's multi-select. Each hit's Surface must declare
     /// the variable, and a value must be in its set; otherwise nothing changes.
     SetHitsVariable {
         track: TrackId,
@@ -553,7 +557,7 @@ pub fn apply(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, Mod
     let mut candidate = project.clone();
     let conform = matches!(
         edit,
-        ProjectEdit::EditTarget { .. }
+        ProjectEdit::EditSurface { .. }
             | ProjectEdit::EditTriggers { .. }
             | ProjectEdit::EditDefinition { .. }
             | ProjectEdit::ReplaceDefinition { .. }
@@ -592,7 +596,7 @@ pub fn apply(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, Mod
     mappings::remove_deleted_controls(project, &mut candidate, &mut report);
     report.shared_definition_users = shared_users_changed(project, &candidate);
     report.stranded_messages = stranded_messages(project, &candidate);
-    // A definition goes with its last Target: the registry keeps only definitions in use
+    // A definition goes with its last Surface: the registry keeps only definitions in use
     // (decided 2026-12-06).
     candidate.remove_unused_definitions();
     // `project` passed the same check when it was stored, so only what the edit changed is
@@ -604,13 +608,13 @@ pub fn apply(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, Mod
 
 /// What `edit` would do to `project`, without doing it: the report `apply` would give, or why
 /// it would be refused. A dry run for a client to show the consequences (lanes, hits and mappings
-/// that would go, values that would convert, how many Targets share the change) before the user
+/// that would go, values that would convert, how many Surfaces share the change) before the user
 /// confirms, as an import's refresh does before its `ReplaceDefinition`.
 pub fn preview(project: &Project, edit: ProjectEdit) -> Result<EditReport, ModelError> {
     apply(&mut project.clone(), edit)
 }
 
-/// The most Targets that use any one definition the edit changed, counting only definitions
+/// The most Surfaces that use any one definition the edit changed, counting only definitions
 /// that were already there and have more than one user; 0 when there is none.
 fn shared_users_changed(before: &Project, after: &Project) -> usize {
     after
@@ -628,9 +632,9 @@ fn shared_users_changed(before: &Project, after: &Project) -> usize {
         .unwrap_or(0)
 }
 
-/// How many message lanes read a reference that names nothing on their track after the edit and
-/// didn't before (a lane new to its track counts if it dangles there). Only the tracks the edit
-/// changed are read: a track the edit left shared, whose Targets' definitions it left shared too,
+/// How many message lanes and Triggers rows read a reference that names nothing on their track
+/// after the edit and didn't before (a lane or row new to its track counts if it dangles there). Only the tracks the edit
+/// changed are read: a track the edit left shared, whose Surfaces' definitions it left shared too,
 /// resolves as it did.
 pub(crate) fn stranded_messages(before: &Project, after: &Project) -> usize {
     let definitions_same = |track: &crate::model::Track| {
@@ -651,7 +655,7 @@ pub(crate) fn stranded_messages(before: &Project, after: &Project) -> usize {
             if old.is_some_and(|old| old.ptr_eq(track)) && definitions_same(track) {
                 return 0;
             }
-            track
+            let lanes = track
                 .dangling_lanes(&after.definitions)
                 .filter(|(clip, key)| {
                     !old.is_some_and(|old| {
@@ -659,7 +663,17 @@ pub(crate) fn stranded_messages(before: &Project, after: &Project) -> usize {
                             .any(|(c, k)| c == *clip && k == *key)
                     })
                 })
-                .count()
+                .count();
+            let rows = track
+                .dangling_rows(&after.definitions)
+                .filter(|(device, key)| {
+                    !old.is_some_and(|old| {
+                        old.dangling_rows(&before.definitions)
+                            .any(|(d, k)| d == *device && k == *key)
+                    })
+                })
+                .count();
+            lanes + rows
         })
         .sum()
 }
@@ -672,18 +686,14 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
         ProjectEdit::EditEnvelope { track, slot, edit } => {
             report = envelopes::apply(project, track, slot, edit)?
         }
-        ProjectEdit::AddDevice {
-            track,
-            kind,
-            before,
-        } => devices::add(project, track, kind, before)?,
+        ProjectEdit::AddDevice { track, kind, at } => devices::add(project, track, kind, at)?,
         ProjectEdit::PasteDevices {
             track,
             devices,
             definitions,
-            before,
+            at,
         } => {
-            devices::paste(project, track, devices, &definitions, before)?;
+            devices::paste(project, track, devices, &definitions, at)?;
         }
         ProjectEdit::DuplicateDevices { devices } => devices::duplicate(project, devices)?,
         ProjectEdit::MoveDevice { device, before } => {
@@ -691,10 +701,7 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
         }
         ProjectEdit::RemoveDevices { devices } => report = devices::remove(project, devices)?,
         ProjectEdit::RenameDevice { device, name } => {
-            project
-                .device_mut(device)
-                .ok_or_else(|| err("unknown device"))?
-                .name = name;
+            report = devices::rename(project, device, name)?;
         }
         ProjectEdit::SetDeviceExpanded { device, expanded } => {
             project
@@ -717,17 +724,19 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
         ProjectEdit::SetDevicesActive { devices, active } => {
             devices::set_active(project, devices, active)?;
         }
-        ProjectEdit::EditTarget { device, edit } => report = target::apply(project, device, edit)?,
+        ProjectEdit::EditSurface { device, edit } => {
+            report = surface::apply(project, device, edit)?
+        }
         ProjectEdit::EditTriggers { device, edit } => {
             report = triggers::apply(project, device, edit)?
         }
         ProjectEdit::EditDefinition { definition, edit } => {
             report = definition::edit(project, definition, edit)?
         }
-        ProjectEdit::PlaceTargets {
+        ProjectEdit::PlaceSurfaces {
             definitions,
-            targets,
-        } => report = definition::place(project, definitions, targets)?,
+            surfaces,
+        } => report = definition::place(project, definitions, surfaces)?,
         ProjectEdit::ImportReceiver(import) => report = import::apply(project, *import)?,
         ProjectEdit::ReplaceDefinition { definition, with } => {
             report = definition::replace(project, definition, with)?
@@ -867,7 +876,7 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
             length,
         } => clips::create(project, track, slot, length)?,
         ProjectEdit::CreateMessageClip { track, slot, text } => {
-            messages::create_clip(project, track, slot, &text)?
+            report = messages::create_clip(project, track, slot, &text)?
         }
         ProjectEdit::CaptureToClip {
             track,
@@ -1054,9 +1063,9 @@ mod incremental_validation_tests;
 mod tests;
 
 impl ProjectEdit {
-    /// `EditDefinition` for the definition that Target `device` uses in `project`: how a client
-    /// whose controls name a device (a Target's editor) addresses its definition. None when the
-    /// device isn't a Target.
+    /// `EditDefinition` for the definition that Surface `device` uses in `project`: how a client
+    /// whose controls name a device (a Surface's editor) addresses its definition. None when the
+    /// device isn't a Surface.
     pub fn edit_definition_of(
         project: &Project,
         device: crate::model::DeviceId,
@@ -1068,7 +1077,7 @@ impl ProjectEdit {
         })
     }
 
-    /// Convenience for a newly created Target's first field.
+    /// Convenience for a newly created Surface's first field.
     pub fn set_value(target: crate::model::ParameterRef, value: f64) -> Self {
         Self::SetParameter {
             target,

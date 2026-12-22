@@ -1,8 +1,8 @@
 //! Edits to a Triggers device: its rows and its Path. A row's key is fixed when it is made, so
 //! a change, a rename or a move re-points nothing: every hit and mapping of the row follows it.
 //! Removing rows removes their lanes and hits on the device's track, and their mappings, in the
-//! same step (the edit's report counts them), as removing a Target's event does.
-use super::{EditReport, lanes};
+//! same step (the edit's report counts them), as removing a Surface's event does.
+use super::{EditReport, lanes, messages};
 use crate::model::*;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -26,7 +26,7 @@ pub enum TriggersEdit {
     /// Remove rows, with their lanes, hits and mappings.
     Remove(Vec<EntryKey>),
     /// Set the device's Path, which its relative rows sit under. Typed without a leading slash,
-    /// it gains one; it holds no brace (path variables stay the Target's).
+    /// it gains one; it holds no brace (path variables stay the Surface's).
     SetPath(String),
 }
 
@@ -88,7 +88,16 @@ pub(super) fn apply(
             }
             let mut list = triggers.clone();
             for (offset, row) in rows.into_iter().enumerate() {
-                let parsed = TriggerRow::parse(list.fresh_key(), row.name, &row.text)?;
+                let parsed = TriggerRow::parse(list.fresh_key(), row.name, &row.text)
+                    .map_err(|e| messages::explain(project, track, &row.text, e))?;
+                messages::check_references(
+                    project,
+                    track,
+                    &row.text,
+                    &parsed.block,
+                    &Default::default(),
+                )?;
+                report.bare_reads.extend(bare_reads(&row.text));
                 list.entries.insert(at + offset, parsed);
             }
             *triggers_mut(project, device)? = list;
@@ -96,7 +105,14 @@ pub(super) fn apply(
         TriggersEdit::Change { row, text } => {
             let at = known(&row)?;
             let name = triggers.entries[at].name.clone();
-            let parsed = TriggerRow::parse(row, name, &text)?;
+            let parsed = TriggerRow::parse(row, name, &text)
+                .map_err(|e| messages::explain(project, track, &text, e))?;
+            // A row already reading what its track doesn't have may be retyped around it.
+            let kept = messages::Kept::of(project, track, &triggers.entries[at].block);
+            if messages::check_references(project, track, &text, &parsed.block, &kept)? {
+                report.still_dangling += 1;
+            }
+            report.bare_reads.extend(bare_reads(&text));
             triggers_mut(project, device)?.entries[at] = parsed;
         }
         TriggersEdit::Rename { row, name } => {

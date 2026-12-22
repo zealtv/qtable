@@ -1,0 +1,152 @@
+Argument "pik(1, 2)"
+    no function 'pik': pick, shuffle, step, rand, chance, min, max, clamp, scale, round, floor, ceil, int, float, abs, sin, cos, tan, sqrt, pow, exp, log, pi, mix, sign, not, ms, sec, beats, truepick, trueshuffle, truerand, truechance
+Argument "pick(a;b, c)"
+    a ; ends the items, before a draw name; quote a name that holds one: "a;b"
+Argument "pick()"
+    pick takes a set: pick(0..48)
+Argument "pick(1, , 2)"
+    pick takes a set: pick(0..48)
+Argument "rand(1)"
+    rand takes two numbers: rand(0.2, 0.8)
+Argument "rand(1, 2, 3)"
+    rand takes two numbers: rand(0.2, 0.8)
+Argument "rand(a, 2)"
+    rand takes two numbers: rand(0.2, 0.8)
+Argument "rand(0..2, 4)"
+    rand takes two numbers: rand(0.2, 0.8)
+Argument "rand(0.5, 0.5)"
+    rand(0.5, 0.5) holds no values
+Argument "pick(1, 1)"
+    pick(1, 1): 1 is there twice
+Argument "pick(3..0, 2)"
+    pick(3..0, 2): 2 is there twice
+Argument "pick(0..3, 5..2)"
+    pick(0..3, 5..2): 2 is there twice
+Argument "pick(a, b, a)"
+    pick(a, b, a): a is there twice
+Argument "pick(2, 2.0)"
+    pick(2, 2.0): 2.0 is there twice
+Argument "pick(0.5, 0.50)"
+    pick(0.5, 0.50): 0.50 is there twice
+Argument "shuffle(0..1024)"
+    shuffle takes up to 1024 values; use pick
+Argument "pick(1, a)"
+    pick from one type of value in an argument
+Argument "pick(0.5, a)"
+    pick from one type of value in an argument
+Argument "box"
+    a plain value needs no braces: box
+Argument "0..48"
+    braces in a message hold an expression: {pick(0..48)}
+Argument "a, b"
+    braces in a message hold an expression: {pick(a, b)}
+Argument "(0, 1)"
+    braces in a message hold an expression: {pick(0..48)}
+Argument "pick(0..48"
+    the bracket after pick is never closed
+Argument "pick(a b)"
+    quote a name with a space: "a b"
+Argument "pick(1) 2"
+    nothing may follow pick(…) inside its braces: 2
+Argument "pick(0..3) + 1"
+    accepted
+Argument "pick(1.5..3)"
+    1.5..3: a range takes whole numbers, as in 0..48
+Argument "pick(true, false)"
+    accepted
+Argument "pick(3000000000)"
+    3000000000 is too large for an Int
+Argument "pick(a..b)"
+    a..b: a range takes whole numbers, as in 0..48
+Argument "pick(1..2..3)"
+    1..2..3: a range takes whole numbers, as in 0..48
+Argument "pick(\"a)"
+    the bracket after pick is never closed
+Argument "pick(\"a\"b)"
+    put a comma after a quoted value: "a"b
+Argument "pick(\"a\\n\")"
+    inside quotes, escape only a quote or a backslash
+Argument "pick(a(b)"
+    the bracket after pick is never closed
+Argument "pick(a{b)"
+    one pair of braces holds the whole expression: {pick(ab)}
+Argument "pick(1e40)"
+    1e40 is too large for a Float
+Argument "pick(0, target.opacity)"
+    accepted
+Argument "pick(0, surface.opacity)"
+    accepted
+Argument "target.opacity; a"
+    a reference draws nothing, so it takes no name
+Argument "surface.opacity(1)"
+    a reference takes no brackets: {surface.opacity}
+Argument "surface.opacity, 1"
+    braces in a message hold an expression: {pick(surface.opacity, 1)}
+Argument "surface.opacity 2"
+    nothing may follow surface.opacity inside its braces
+Argument "surface.opacity + 1"
+    accepted
+Argument "surface.opacity+1"
+    accepted
+Argument "surface.opacity*2"
+    accepted
+Argument "surface."
+    a reference names a parameter by its key: {surface.opacity}, or one of its arguments: {surface.pos.y}
+Argument "surface.a.b.c"
+    a reference names a parameter by its key: {surface.opacity}, or one of its arguments: {surface.pos.y}
+Argument "surface..y"
+    a reference names a parameter by its key: {surface.opacity}, or one of its arguments: {surface.pos.y}
+Argument "surface.Opacity"
+    a key is lowercase: opacity
+Argument "Surface.opacity"
+    the scope is lowercase: surface.opacity
+Argument "surface. opacity"
+    a read has no spaces in it: surface.opacity
+Argument "surface .opacity"
+    a read has no spaces in it: surface.opacity
+Argument "surface.pos .y"
+    a read has no spaces in it: surface.pos.y
+Argument "surface.device_on"
+    Device On can't be read in a message
+Argument "surface.op*city"
+    text can't take part in arithmetic: city
+Argument "surface.pos[1]"
+    name an argument by its key: surface.pos.y
+Argument "surface"
+    surface needs a parameter's key: {surface.opacity}
+Argument "target(1)"
+    target(…) takes a Surface's name in quotes: target("1").opacity
+Argument ""
+    braces in a message hold an expression: {pick(0..48)}
+Argument "5"
+    a plain value needs no braces: 5
+Argument "intro"
+    a plain value needs no braces: intro
+Argument "1+2"
+    accepted
+Argument "{pick(0..3)}"
+    one pair of braces holds the whole expression: {pick(0..3)}
+Address "pick(a;b, c)"
+    a ; ends the items, before a draw name; quote a name that holds one: "a;b"
+Address "pick(0.5, 1)"
+    an address can't take 0.5
+Address "pick(-1, 1)"
+    an address can't take -1
+Address "pick(-4..4)"
+    an address can't take -4
+Address "rand(-1, 4)"
+    an address can't take -1
+Address "pick(0..-1)"
+    an address can't take -1
+Address "rand(0, 1.5)"
+    an address can't take 1.5
+Address "pick(\"a\", b)"
+    accepted
+Address "pick(a#b, c)"
+    an address can't take a#b: path part cannot contain '#'
+Address "pick(a*b, c)"
+    an address can't take a*b: path part cannot contain '*'
+Address "surface.opacity"
+    accepted
+Address "pick(target.box, b)"
+    accepted

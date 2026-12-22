@@ -1,22 +1,22 @@
-//! A Target parameter for the GUI's tests to drag, type into and map: one Slider "Level" over 0
+//! A Surface parameter for the GUI's tests to drag, type into and map: one Slider "Level" over 0
 //! to 1, resting at 1. It is what the strip's Volume was for every test that needed a parameter
 //! on every track, now that a parameter lives only on a device.
 use crate::app::App;
 use crate::device_chain::Action as DeviceAction;
-use crate::device_chain::target_face::{Action, FaceField};
+use crate::device_chain::surface_face::{Action, FaceField};
 use crate::messages::Message;
 use qtable_engine::model::{
     Control, DefinitionData, DefinitionId, Definitions, Device, DeviceId, DeviceKind, DeviceRef,
     EntryKey, FieldDef, FieldKey, FieldRef, FieldType, OscAddress, ParameterDef, ParameterKey,
-    ParameterRef, SendMode, TargetDevice, Track, TrackId,
+    ParameterRef, SendMode, SurfaceDevice, Track, TrackId,
 };
 
-/// The id of the Target `with_level` puts on `track`.
+/// The id of the Surface `with_level` puts on `track`.
 pub(crate) const fn device_id(track: TrackId) -> DeviceId {
     DeviceId(500 + track.0)
 }
 
-/// `track` with a Target on its chain holding the Level parameter, sending in `mode`, its
+/// `track` with a Surface on its chain holding the Level parameter, sending in `mode`, its
 /// definition added to `definitions`.
 pub(crate) fn with_level_in(
     mut track: Track,
@@ -38,8 +38,8 @@ pub(crate) fn with_level_in(
         description: String::new(),
         source: None,
     });
-    let mut target = TargetDevice::new(definitions.add(definition));
-    target
+    let mut surface = SurfaceDevice::new(definitions.add(definition));
+    surface
         .values
         .set_number(&EntryKey("level".into()), &FieldKey("value".into()), 1.0);
     track.devices.insert(
@@ -49,7 +49,7 @@ pub(crate) fn with_level_in(
             name: "Target".into(),
             active: true,
             expanded: false,
-            kind: DeviceKind::Target(target),
+            kind: DeviceKind::Surface(surface),
         },
     );
     track
@@ -71,7 +71,7 @@ pub(crate) fn field_ref(track: TrackId) -> FieldRef {
     }
 }
 
-/// Level's control on the Target face.
+/// Level's control on the Surface face.
 pub(crate) fn face(track: TrackId) -> FaceField {
     FaceField {
         device: device_id(track),
@@ -92,7 +92,7 @@ pub(crate) fn release(app: &mut App, track: TrackId, value: f64) {
 }
 
 pub(crate) fn act(app: &mut App, action: Action) {
-    let _ = crate::update::update(app, Message::Device(DeviceAction::Target(action)));
+    let _ = crate::update::update(app, Message::Device(DeviceAction::Surface(action)));
 }
 
 /// Level as the face shows it: a held On Release drag counts.

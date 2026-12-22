@@ -182,7 +182,7 @@ fn slash_then_typing_then_return_makes_one_clip_with_one_lane_and_one_hit_in_one
         panic!("one message lane, got {:?}", clip.lanes);
     };
     assert_eq!(
-        lane.arguments,
+        lane.block.arguments(),
         [
             OscArgument::Int(0),
             OscArgument::Int(1),
@@ -503,14 +503,17 @@ fn an_expression_typed_into_an_empty_slot_makes_a_clip_that_sends_to_a_picked_bo
         panic!("one message lane, got {:?}", clip.lanes);
     };
     assert_eq!(
-        lane.path
+        lane.block
+            .first_message()
+            .unwrap()
+            .path
             .expressions()
             .map(|e| e.text())
             .collect::<Vec<_>>(),
         ["pick(0..48)"],
         "the braces hold an expression, not text"
     );
-    assert_eq!(lane.arguments, [OscArgument::Int(1)]);
+    assert_eq!(lane.block.arguments(), [OscArgument::Int(1)]);
 
     app.engine
         .execute(Command::LaunchClip { track, slot: 1 })
@@ -536,6 +539,6 @@ fn a_bare_set_typed_into_a_slot_is_refused_with_a_hint_to_pick_from_it() {
     assert_eq!(app.clip_actions.draft, "/{0..49}/debug/id");
     assert_eq!(
         app.status.message(),
-        Some("Message: braces in a message hold a function: {pick(0..49)}")
+        Some("Message: braces in a message hold an expression: {pick(0..49)}")
     );
 }

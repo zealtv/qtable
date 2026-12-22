@@ -16,11 +16,11 @@ fn project(receiver: &TestReceiver) -> Project {
     let mut track = Track::new(TrackId(1), "Automated", 1);
     track.route = Route::single(TrackId(2));
     let mut definitions = Definitions::default();
-    let device = track.first_target_mut_or_insert(&mut definitions, || DeviceId(1));
-    let target = device.into_definition();
+    let device = track.first_surface_mut_or_insert(&mut definitions, || DeviceId(1));
+    let surface = device.into_definition();
     let mut y = FieldDef::new(FieldKey("y".into()), FieldType::Int, true);
     y.range = Some([0.0, 10.0]);
-    target.parameters.push(ParameterDef {
+    surface.parameters.push(ParameterDef {
         key: EntryKey("xy".into()),
         name: String::new(),
         path: OscAddress::Relative("/xy".into()),
@@ -74,7 +74,7 @@ fn project(receiver: &TestReceiver) -> Project {
         ..Project::default()
     };
     p.seed_values();
-    let values = &mut p.tracks[0].devices[0].target_mut().unwrap().values;
+    let values = &mut p.tracks[0].devices[0].surface_mut().unwrap().values;
     values.set_number(&EntryKey("xy".into()), &FieldKey("y".into()), 7.0);
     p
 }
@@ -139,7 +139,7 @@ fn worker_samples_complete_messages_in_on_release_and_holds_without_saving_value
 }
 
 #[test]
-fn curved_target_and_mapped_probe_level_share_the_same_frame_in_on_release() {
+fn curved_surface_and_mapped_probe_level_share_the_same_frame_in_on_release() {
     let receiver = TestReceiver::bind().unwrap();
     let mut p = project(&receiver);
     p.outputs[0].output.as_mut().unwrap().stage.bundle = true;
@@ -153,7 +153,7 @@ fn curved_target_and_mapped_probe_level_share_the_same_frame_in_on_release() {
     let Lane::Envelope(target) = &mut clip.lanes[0] else {
         unreachable!()
     };
-    // Independent oracle: Target x = phase²; Volume = sqrt(phase), then mapped
+    // Independent oracle: Surface x = phase²; Volume = sqrt(phase), then mapped
     // to 10..20. The two wire values must satisfy x = ((volume - 10) / 10)^4.
     target.points[0].curve = 0.25;
     let mut mixer = target.clone();
@@ -207,13 +207,13 @@ fn curved_target_and_mapped_probe_level_share_the_same_frame_in_on_release() {
 fn discrete_arguments_and_continuous_values_share_one_complete_message() {
     let receiver = TestReceiver::bind().unwrap();
     let mut p = project(&receiver);
-    let target = p.definition_of_mut(DeviceId(1)).unwrap();
-    target.parameters[0].fields.push(FieldDef::new(
+    let surface = p.definition_of_mut(DeviceId(1)).unwrap();
+    surface.parameters[0].fields.push(FieldDef::new(
         FieldKey("gate".into()),
         FieldType::Bool,
         true,
     ));
-    target.parameters[0].fields.push(FieldDef::new(
+    surface.parameters[0].fields.push(FieldDef::new(
         FieldKey("mode".into()),
         FieldType::String,
         true,
@@ -275,8 +275,8 @@ fn discrete_arguments_and_continuous_values_share_one_complete_message() {
 fn threshold_holds_ramp_samples_but_delivers_the_final_value() {
     let receiver = TestReceiver::bind().unwrap();
     let mut p = project(&receiver);
-    let target = p.definition_of_mut(DeviceId(1)).unwrap();
-    target.parameters[0].fields[0].threshold = 1.0;
+    let surface = p.definition_of_mut(DeviceId(1)).unwrap();
+    surface.parameters[0].fields[0].threshold = 1.0;
     let mut engine = Engine::new(seeded(p)).unwrap();
     engine
         .execute(Command::LaunchClip {
@@ -303,8 +303,8 @@ fn threshold_holds_ramp_samples_but_delivers_the_final_value() {
 fn off_grid_jump_project(receiver: &TestReceiver) -> Project {
     let mut p = project(receiver);
     p.outputs[0].output.as_mut().unwrap().stage.frame_rate = 1.0;
-    let target = p.definition_of_mut(DeviceId(1)).unwrap();
-    target.parameters[0].fields.push(FieldDef::new(
+    let surface = p.definition_of_mut(DeviceId(1)).unwrap();
+    surface.parameters[0].fields.push(FieldDef::new(
         FieldKey("gate".into()),
         FieldType::Bool,
         true,

@@ -18,8 +18,8 @@ pub(crate) fn focus_at_start(key: DraftKey) -> Task<Message> {
 
 pub(crate) fn changed_field(message: &Message) -> Option<DraftKey> {
     match message {
-        Message::Device(crate::device_chain::Action::Target(
-            crate::device_chain::target_face::Action::Draft(key, _),
+        Message::Device(crate::device_chain::Action::Surface(
+            crate::device_chain::surface_face::Action::Draft(key, _),
         )) => Some(*key),
         Message::Device(crate::device_chain::Action::Particles(
             crate::device_chain::particles_face::Action::Draft(key, _),
@@ -28,7 +28,8 @@ pub(crate) fn changed_field(message: &Message) -> Option<DraftKey> {
         // it must not commit that field as a click away would, before the rows are made.
         Message::Device(crate::device_chain::Action::Triggers(
             crate::device_chain::triggers_face::Action::Draft(key, _)
-            | crate::device_chain::triggers_face::Action::Paste(key, _),
+            | crate::device_chain::triggers_face::Action::Paste(key, _)
+            | crate::device_chain::triggers_face::Action::Lines(key, ..),
         )) => Some(*key),
         Message::TempoChanged(_) => Some(DraftKey::Tempo),
         Message::SignatureChanged(key, _) => Some(*key),
@@ -36,7 +37,9 @@ pub(crate) fn changed_field(message: &Message) -> Option<DraftKey> {
             Some(DraftKey::Track(*id, TrackField::Path))
         }
         Message::Inspector(
-            inspector::Message::Draft(key, _) | inspector::Message::SceneDraft(key, _),
+            inspector::Message::Draft(key, _)
+            | inspector::Message::SceneDraft(key, _)
+            | inspector::Message::Lines(key, ..),
         ) => Some(*key),
         Message::Outputs(message) => crate::update::outputs::changed(message),
         Message::Map(crate::map_mode::Action::FieldChanged(id, cell, _)) => {
@@ -50,11 +53,11 @@ pub(crate) fn changed_field(message: &Message) -> Option<DraftKey> {
 }
 
 /// The name of the number box `key` is, if it is one whose refused text is given up for the
-/// stored value (the Target editor's Min, Max, Default and Threshold; the Particles settings).
+/// stored value (the Surface editor's Min, Max, Default and Threshold; the Particles settings).
 pub(crate) fn number_box_name(app: &App, key: DraftKey) -> Option<String> {
     match key {
-        DraftKey::Target(..) => {
-            crate::device_chain::target_face::number_box_name(app, key).map(str::to_owned)
+        DraftKey::Surface(..) => {
+            crate::device_chain::surface_face::number_box_name(app, key).map(str::to_owned)
         }
         DraftKey::Particles(..) => crate::device_chain::particles_face::number_box_name(app, key),
         _ => None,
@@ -78,23 +81,32 @@ pub(crate) fn check(app: &App) -> Task<Message> {
         return Task::none();
     };
     let generation = app.project_generation;
-    check_widget_focus(key.input_id())
+    // A block's lines are one field: the keyboard moving between them is no blur.
+    check_any_focus(crate::block_lines::input_ids(key))
         .map(move |focused| Message::FieldFocusChecked(key, value.clone(), generation, focused))
 }
 
 pub(crate) fn check_widget_focus(id: iced::widget::Id) -> Task<bool> {
-    iced::advanced::widget::operate(FocusCheck { id, focused: false })
+    check_any_focus(vec![id])
+}
+
+/// Whether any of `ids` holds the keyboard.
+fn check_any_focus(ids: Vec<iced::widget::Id>) -> Task<bool> {
+    iced::advanced::widget::operate(FocusCheck {
+        ids,
+        focused: false,
+    })
 }
 
 struct FocusCheck {
-    id: Id,
+    ids: Vec<Id>,
     focused: bool,
 }
 impl Operation<bool> for FocusCheck {
     fn focusable(&mut self, id: Option<&Id>, _: Rectangle, state: &mut dyn Focusable) {
         // The same field can show twice (a track's name in its header and in Detail), so
         // any focused copy counts.
-        if id == Some(&self.id) {
+        if id.is_some_and(|id| self.ids.contains(id)) {
             self.focused |= state.is_focused();
         }
     }
@@ -148,7 +160,7 @@ pub(crate) fn commit(app: &mut App) {
         DraftKey::Scene { scene, field } => {
             crate::inspector::scene_update::commit(app, scene, field, value)
         }
-        DraftKey::Target(..) => crate::device_chain::target_face::submit(app, key),
+        DraftKey::Surface(..) => crate::device_chain::surface_face::submit(app, key),
         DraftKey::Particles(..) => crate::device_chain::particles_face::submit(app, key),
         DraftKey::Triggers(..) => {
             // A click away settles the typing; only Return keeps the keyboard in the field.
@@ -172,8 +184,8 @@ pub(crate) fn commit(app: &mut App) {
 
 pub(crate) fn submitted_field(message: &Message) -> Option<DraftKey> {
     match message {
-        Message::Device(crate::device_chain::Action::Target(
-            crate::device_chain::target_face::Action::Submit(key),
+        Message::Device(crate::device_chain::Action::Surface(
+            crate::device_chain::surface_face::Action::Submit(key),
         )) => Some(*key),
         Message::Device(crate::device_chain::Action::Particles(
             crate::device_chain::particles_face::Action::Submit(key),

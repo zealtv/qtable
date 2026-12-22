@@ -7,7 +7,7 @@ use qtable_remote::Endpoint;
 
 pub(super) fn app() -> App {
     let mut project = crate::files::new_project();
-    // A Target on the first track holds the parameter the tests map, as a strip's Volume once did.
+    // A Surface on the first track holds the parameter the tests map, as a strip's Volume once did.
     project.tracks[0] =
         crate::test_level::with_level(project.tracks[0].clone(), &mut project.definitions);
     project.tracks[0].slots[0].clip = Some(
@@ -343,7 +343,7 @@ fn a_note_cannot_be_made_relative() {
     assert!(app.status.message().is_some());
 }
 
-/// The Device On switch of track 1's Target, as the control a mapping names.
+/// The Device On switch of track 1's Surface, as the control a mapping names.
 fn device_on() -> ControlRef {
     let project = app().project().clone();
     let device = &project.tracks[0].devices[0];

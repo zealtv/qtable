@@ -13,11 +13,11 @@ use crate::model::{
 type NamedEdit = (&'static str, Box<dyn Fn(&mut Project)>);
 type NamedFnEdit = (&'static str, fn(&mut Project));
 
-/// Parameters on each track's Target.
+/// Parameters on each track's Surface.
 const PARAMETERS: usize = 6;
 const OUTPUT: TrackId = TrackId(100);
 
-/// Three tracks, each with a Target of its own under a path of its own, routed to one receiver.
+/// Three tracks, each with a Surface of its own under a path of its own, routed to one receiver.
 fn project() -> Project {
     let mut p = Project {
         outputs: vec![Track::new_output(OUTPUT, "out", "127.0.0.1", 9).with_path("/out")],
@@ -28,7 +28,7 @@ fn project() -> Project {
         track.path = Path::new(format!("/t{id}")).unwrap();
         track.route = Route::single(OUTPUT);
         let (instance, definition) = track
-            .first_target_mut_or_insert(&mut p.definitions, || DeviceId(id))
+            .first_surface_mut_or_insert(&mut p.definitions, || DeviceId(id))
             .into_split();
         instance.path = Path::new("/device").unwrap();
         for n in 0..PARAMETERS {
@@ -179,7 +179,7 @@ fn a_target_path_edit_resends_only_its_own_tracks_values() {
     parameter_controls::built::reset();
     output_stage::merged::reset();
     rig.edit(|p| {
-        p.tracks[1].devices[0].target_mut().unwrap().path = Path::new("/moved").unwrap();
+        p.tracks[1].devices[0].surface_mut().unwrap().path = Path::new("/moved").unwrap();
     });
     assert_eq!(parameter_controls::built::controls(), PARAMETERS);
     assert_eq!(output_stage::merged::slots(), PARAMETERS);
@@ -208,7 +208,7 @@ fn merging_only_changed_strips_leaves_the_slots_a_full_merge_would() {
             "a Target Path edited",
             Box::new(|p| {
                 p.track_mut(TrackId(1)).unwrap().devices[0]
-                    .target_mut()
+                    .surface_mut()
                     .unwrap()
                     .path = Path::new("/x").unwrap()
             }),
@@ -287,12 +287,12 @@ fn merging_only_changed_strips_leaves_the_slots_a_full_merge_would() {
     }
 }
 
-/// The fixture with every track's Target using track 1's definition.
+/// The fixture with every track's Surface using track 1's definition.
 fn shared() -> Project {
     let mut p = project();
     let used = p.tracks[0].devices[0].definition_id().unwrap();
     for track in &mut p.tracks[1..] {
-        track.devices[0].target_mut().unwrap().definition = used;
+        track.devices[0].surface_mut().unwrap().definition = used;
     }
     p.remove_unused_definitions();
     p.validate().unwrap();
@@ -358,7 +358,7 @@ fn a_shared_definitions_templates_are_prepared_once() {
     );
     let mut renamed = project.clone();
     renamed.tracks[1].name = "renamed".into();
-    renamed.tracks[1].devices[0].target_mut().unwrap().path = Path::new("/two").unwrap();
+    renamed.tracks[1].devices[0].surface_mut().unwrap().path = Path::new("/two").unwrap();
     lookup_counts::reset();
     let rebuilt = controls.rebuild(&renamed);
     assert_eq!(
@@ -380,7 +380,7 @@ fn an_engine_edit_builds_no_controls_on_the_scheduler_thread() {
     parameter_controls::built::reset();
     output_stage::merged::reset();
     let on_scheduler = rig.edit(|p| {
-        p.tracks[2].devices[0].target_mut().unwrap().path = Path::new("/moved").unwrap();
+        p.tracks[2].devices[0].surface_mut().unwrap().path = Path::new("/moved").unwrap();
     });
     assert_eq!(
         on_scheduler, 0,
@@ -503,7 +503,7 @@ fn a_pending_value_on_an_untouched_track_survives_an_edit_elsewhere() {
     let pending: [(&str, Edit); 2] = [
         ("track 2's Target Path moved", |rig| {
             rig.edit(|p| {
-                p.tracks[1].devices[0].target_mut().unwrap().path = Path::new("/moved").unwrap()
+                p.tracks[1].devices[0].surface_mut().unwrap().path = Path::new("/moved").unwrap()
             });
         }),
         ("a value set on track 2", |rig| rig.set(&p0(2), 0.73)),

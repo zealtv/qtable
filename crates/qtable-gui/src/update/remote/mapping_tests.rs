@@ -42,11 +42,11 @@ fn saved_project(port: u16) -> Project {
         })
         .collect();
     let mut definitions = Definitions::default();
-    let device = NewDevice::Target.build(DeviceId(5), &mut definitions);
-    let target = definitions
+    let device = NewDevice::Surface.build(DeviceId(5), &mut definitions);
+    let surface = definitions
         .get_mut(device.definition_id().unwrap())
         .unwrap();
-    target.parameters.push(ParameterDef {
+    surface.parameters.push(ParameterDef {
         key: EntryKey("values".into()),
         name: "Values".into(),
         path: OscAddress::Relative("/values".into()),
@@ -55,7 +55,7 @@ fn saved_project(port: u16) -> Project {
         description: String::new(),
         source: None,
     });
-    target.events.push(EventDef {
+    surface.events.push(EventDef {
         key: EntryKey("ping".into()),
         name: "Ping".into(),
         path: OscAddress::Relative("/ping".into()),

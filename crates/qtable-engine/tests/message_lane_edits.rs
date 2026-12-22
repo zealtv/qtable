@@ -1,10 +1,10 @@
 //! Editing clip-owned message lanes through the one command layer: typing, retyping, the
 //! mixed lane list, whole-clip and lane copies, hits pasted without their lane, the edits that
-//! walk Target refs, and one undo step per edit.
+//! walk Surface refs, and one undo step per edit.
 use qtable_engine::{
     edit::{
         self, Carried, DefinitionEdit, EditReport, LaneContent, LaneEdit, LaneKey,
-        PointReplacement, ProjectEdit, TargetEdit,
+        PointReplacement, ProjectEdit, SurfaceEdit,
     },
     engine::{Command, Engine},
     model::*,
@@ -22,6 +22,7 @@ fn bang(at: u64, k: &str) -> Event {
         definition: HitRef::Message(key(k)),
         arguments: vec![],
         variables: Default::default(),
+        chance: Default::default(),
     }
 }
 fn lane(k: &str, text: &str) -> MessageLane {
@@ -68,7 +69,7 @@ fn refused(p: &mut Project, edit: ProjectEdit, expected: &str) {
     assert_eq!(*p, before);
 }
 
-/// Track 1 holds a Target with `/cue`; track 2 holds no device. Track 1's slot 0 mixes a Target
+/// Track 1 holds a Surface with `/cue`; track 2 holds no device. Track 1's slot 0 mixes a Surface
 /// lane with two message lanes, m1 relative and m2 absolute; slot 1 holds only a message lane.
 fn project() -> Project {
     let mut p = Project::default();
@@ -345,7 +346,7 @@ fn a_clip_with_message_lanes_survives_duplicate_move_and_paste_to_another_track_
     assert_eq!(clip(&p, TWO, 0).lanes, typed.lanes);
     assert_eq!(clip(&p, TWO, 0).events, typed.events);
 
-    // The mixed clip: its Target lane is adopted there, its message lanes travel as they are.
+    // The mixed clip: its Surface lane is adopted there, its message lanes travel as they are.
     let carried = Carried::from_clip(&p.definitions, &p.tracks[0], &source);
     let report = run(
         &mut p,
@@ -451,7 +452,7 @@ fn a_track_with_message_lanes_survives_duplicate_and_paste() {
     p.validate().unwrap();
 }
 
-// Edits that walk Target refs leave message lanes alone.
+// Edits that walk Surface refs leave message lanes alone.
 
 #[test]
 fn removing_every_device_keeps_message_lanes_and_hits() {
@@ -467,7 +468,7 @@ fn removing_every_device_keeps_message_lanes_and_hits() {
 }
 
 #[test]
-fn definition_and_target_edits_leave_message_hits_alone() {
+fn definition_and_surface_edits_leave_message_hits_alone() {
     let mut p = project();
     let device = p.tracks[0].devices[0].id;
     let cue = clip(&p, ONE, 0).lane_refs()[0].key.clone();
@@ -485,22 +486,22 @@ fn definition_and_target_edits_leave_message_hits_alone() {
     assert_eq!(c.events[0].arguments.len(), 2);
     assert_eq!(bangs(c), bangs(clip(&project(), ONE, 0)));
     assert!(c.events[1..].iter().all(|e| e.arguments.is_empty()));
-    // Narrowing a path variable unpins the Target's hits only.
-    let target = |edit| ProjectEdit::EditTarget { device, edit };
+    // Narrowing a path variable unpins the Surface's hits only.
+    let surface = |edit| ProjectEdit::EditSurface { device, edit };
     run(
         &mut p,
-        target(TargetEdit::AddVariable {
+        surface(SurfaceEdit::AddVariable {
             name: "box".into(),
             values: VariableValues::range(0, 3),
         }),
     )
     .unwrap();
-    let variable = p.tracks[0].devices[0].target().unwrap().variables[0]
+    let variable = p.tracks[0].devices[0].surface().unwrap().variables[0]
         .key
         .clone();
     run(
         &mut p,
-        target(TargetEdit::SetVariableValues {
+        surface(SurfaceEdit::SetVariableValues {
             variable,
             values: VariableValues::range(0, 1),
         }),
@@ -616,7 +617,7 @@ fn a_pasted_message_lane_merges_with_its_message_or_takes_a_fresh_key() {
 fn a_pasted_message_hit_needs_its_lane_in_the_paste() {
     let mut p = project();
     // Slot 1 holds its own m1: a hit naming m1 must not land there beside a pasted m2, nor
-    // beside a pasted Target lane.
+    // beside a pasted Surface lane.
     for indices in [&[2][..], &[0][..]] {
         let LaneEdit::Paste {
             at, lanes, carried, ..

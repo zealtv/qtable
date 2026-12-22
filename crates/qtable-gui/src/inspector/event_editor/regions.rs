@@ -50,7 +50,7 @@ fn landing(clip: &Clip, carried: &[Carried], key: &LaneKey) -> Option<HitRef> {
         .find(|l| l.same_message(lane))
         .map(|l| HitRef::Message(l.key.clone()))
 }
-/// What the hits of a lane name: a Target's event or a message lane; `None` for an envelope.
+/// What the hits of a lane name: a Surface's event or a message lane; `None` for an envelope.
 fn hit_of(key: &LaneKey) -> Option<HitRef> {
     match key {
         LaneKey::Events(r) => Some(HitRef::Event(r.clone())),

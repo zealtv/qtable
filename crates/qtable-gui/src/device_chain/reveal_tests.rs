@@ -25,7 +25,7 @@ fn app() -> (App, EventRef) {
     let mut pad = Track::new(PAD, "Pad", 3);
     pad.route = Route::single(OUT);
     let mut definitions = qtable_engine::model::Definitions::default();
-    let device = pad.first_target_mut_or_insert(&mut definitions, || DEVICE);
+    let device = pad.first_surface_mut_or_insert(&mut definitions, || DEVICE);
     let mut cutoff = ParameterDef {
         key: EntryKey("cutoff".into()),
         name: "cutoff".into(),
@@ -109,9 +109,9 @@ fn revealing_a_parameter_selects_its_track_and_picks_out_its_control_in_the_devi
     assert!(app.chrome.detail_open);
     assert!(expanded(&app), "the device opens");
     assert_eq!(app.selection.devices, vec![DEVICE]);
-    // The control carries the Target face's own selection: the entry, and its argument tab.
+    // The control carries the Surface face's own selection: the entry, and its argument tab.
     assert_eq!(
-        target_face::edited_field(&app, DEVICE),
+        surface_face::edited_field(&app, DEVICE),
         Some((EntryKey("cutoff".into()), FieldKey("f".into())))
     );
     assert_eq!(shown_track(&app), Some(PAD));
@@ -128,7 +128,7 @@ fn revealing_a_bang_selects_its_track_and_its_event_in_the_device() {
     assert_eq!(app.selection.tracks, vec![PAD]);
     assert_eq!(app.selection.inspector_tab, Tab::Track);
     assert!(expanded(&app));
-    assert_eq!(target_face::selected(&app, DEVICE), Some(hit.key));
+    assert_eq!(surface_face::selected(&app, DEVICE), Some(hit.key));
 }
 
 #[test]

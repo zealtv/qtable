@@ -789,21 +789,22 @@ fn the_notice_counts_the_most_an_envelope_or_a_mapping_can_make_the_count() {
 // ---- The device kind itself. ----
 
 #[test]
-fn it_is_a_generator_with_parameters_and_no_events() {
+fn it_is_a_source_that_needs_clips_with_parameters_and_no_events() {
     let kind = DeviceKind::Particles(Box::new(device()));
     let capabilities = kind.capabilities();
-    assert_eq!(capabilities.category, DeviceCategory::Generator);
+    assert_eq!(capabilities.role, DeviceRole::Source);
+    assert!(capabilities.needs_clips);
     assert!(capabilities.has_parameters && !capabilities.has_events);
     assert!(kind.events(&Definitions::default()).is_empty());
-    assert!(kind.target().is_none());
+    assert!(kind.surface().is_none());
     assert_eq!(kind.default_name(), "Particles");
     assert!(NewDevice::ALL.contains(&NewDevice::Particles));
-    assert_eq!(NewDevice::Particles.category(), DeviceCategory::Generator);
+    assert_eq!(NewDevice::Particles.role(), DeviceRole::Source);
     assert_eq!(NewDevice::Particles.name(), "Particles");
 }
 
 #[test]
-fn a_generator_goes_before_a_target_and_only_on_a_track_with_clips() {
+fn particles_sit_either_side_of_a_surface_but_only_on_a_track_with_clips() {
     let mut project = Project::default();
     project.tracks.push(Track::new(TrackId(1), "Track", 0));
     project.tracks[0]
@@ -811,11 +812,11 @@ fn a_generator_goes_before_a_target_and_only_on_a_track_with_clips() {
         .push(NewDevice::Particles.build(DeviceId(1), &mut Definitions::default()));
     project.tracks[0]
         .devices
-        .push(NewDevice::Target.build(DeviceId(2), &mut project.definitions));
+        .push(NewDevice::Surface.build(DeviceId(2), &mut project.definitions));
     project.validate().unwrap();
-    // Out of category order.
+    // Any order is valid (decided 2026-12-21).
     project.tracks[0].devices.reverse();
-    assert!(project.validate().is_err());
+    project.validate().unwrap();
     project.tracks[0].devices.reverse();
 
     for host in 0..3 {
@@ -836,6 +837,6 @@ fn a_generator_goes_before_a_target_and_only_on_a_track_with_clips() {
             _ => &mut other.main,
         };
         place.devices.push(particles);
-        assert!(other.validate().is_err(), "host {host} refuses a Generator");
+        assert!(other.validate().is_err(), "host {host} refuses Particles");
     }
 }

@@ -4,11 +4,11 @@ fn relative(path: &str) -> OscAddress {
     OscAddress::Relative(path.into())
 }
 
-/// Two scenes; track 1 holds a Target (device 5) with a Cutoff parameter, a Mode enum and a
+/// Two scenes; track 1 holds a Surface (device 5) with a Cutoff parameter, a Mode enum and a
 /// Ping event; track 2 is a plain track; group 3 and output 9 test the kind limits.
 pub(super) fn project() -> Project {
-    let mut target = DefinitionData::new(DefinitionId(0), "Synth");
-    target.parameters.push(ParameterDef {
+    let mut surface = DefinitionData::new(DefinitionId(0), "Synth");
+    surface.parameters.push(ParameterDef {
         key: EntryKey("cutoff".into()),
         name: "Cutoff".into(),
         path: relative("/cutoff"),
@@ -32,7 +32,7 @@ pub(super) fn project() -> Project {
         })
         .collect();
     mode.default = OscArgument::Int(0);
-    target.parameters.push(ParameterDef {
+    surface.parameters.push(ParameterDef {
         key: EntryKey("mode".into()),
         name: "Mode".into(),
         path: relative("/mode"),
@@ -41,7 +41,7 @@ pub(super) fn project() -> Project {
         description: String::new(),
         source: None,
     });
-    target.events.push(EventDef {
+    surface.events.push(EventDef {
         key: EntryKey("ping".into()),
         name: "Ping".into(),
         path: relative("/ping"),
@@ -51,7 +51,7 @@ pub(super) fn project() -> Project {
         trigger_encoding: Default::default(),
     });
     let mut definitions = Definitions::default();
-    let mut instance = TargetDevice::new(definitions.add(target));
+    let mut instance = SurfaceDevice::new(definitions.add(surface));
     let f1 = FieldKey("f1".into());
     instance
         .values
@@ -60,7 +60,7 @@ pub(super) fn project() -> Project {
         .values
         .set_number(&EntryKey("mode".into()), &f1, 1.0);
     let mut first = Track::new(TrackId(1), "Lead", 2);
-    let mut device = Device::new(DeviceId(5), DeviceKind::Target(instance));
+    let mut device = Device::new(DeviceId(5), DeviceKind::Surface(instance));
     device.name = "Synth".into();
     first.devices.push(device);
     let mut project = Project {
@@ -295,7 +295,7 @@ fn project_with_hit_event() -> Project {
         });
     project.seed_values();
     let hit = EntryKey("hit".into());
-    let values = &mut project.tracks[0].devices[0].target_mut().unwrap().values;
+    let values = &mut project.tracks[0].devices[0].surface_mut().unwrap().values;
     for (field, value) in [
         ("ranged", 4.0),
         ("free", 0.5),
@@ -437,7 +437,7 @@ fn an_event_argument_follows_the_stored_value_and_validates_as_a_mapping_target(
     };
     project.mappings.push(bang);
     project.validate_mappings().unwrap();
-    let values = &mut project.tracks[0].devices[0].target_mut().unwrap().values;
+    let values = &mut project.tracks[0].devices[0].surface_mut().unwrap().values;
     values.set_number(&EntryKey("hit".into()), &FieldKey("ranged".into()), 9.0);
     assert_eq!(
         describe_value(&project, &event_argument("ranged"))
@@ -531,13 +531,13 @@ fn every_kind_of_control_round_trips_through_its_canonical_address() {
 #[test]
 fn label_free_facts_match_display_descriptors_for_each_control_kind() {
     let mut project = project_with_hit_event();
-    let target = project.definition_of_mut(DeviceId(5)).unwrap();
+    let surface = project.definition_of_mut(DeviceId(5)).unwrap();
     for (key, value_type, control) in [
         ("integer", FieldType::Int, Control::NumberBox),
         ("boolean", FieldType::Bool, Control::Toggle),
         ("text", FieldType::String, Control::Text),
     ] {
-        target.parameters[0].fields.push(FieldDef {
+        surface.parameters[0].fields.push(FieldDef {
             control,
             ..FieldDef::new(FieldKey(key.into()), value_type, true)
         });

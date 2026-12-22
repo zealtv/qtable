@@ -37,7 +37,7 @@ fn source(controls: &Controls, track: TrackId) -> &SourceControls {
         .unwrap_or_else(|| panic!("no strip {track:?}"))
 }
 
-/// The fixture with track 2's Target using track 1's definition.
+/// The fixture with track 2's Surface using track 1's definition.
 fn shared() -> Project {
     let mut p = project(12);
     let definition = p
@@ -50,14 +50,14 @@ fn shared() -> Project {
         .definition_id()
         .unwrap();
     assert!(definition.is_some_and(|own| own != used));
-    let target = p
+    let surface = p
         .track_mut(TrackId(2))
         .unwrap()
         .devices
         .iter_mut()
-        .find_map(|d| d.target_mut())
+        .find_map(|d| d.surface_mut())
         .unwrap();
-    target.definition = used;
+    surface.definition = used;
     p.remove_unused_definitions();
     p.validate().unwrap();
     p
@@ -127,7 +127,7 @@ fn a_rebuild_reuses_only_strips_whose_inputs_are_unchanged() {
             ),
             case("a Target Path edited", &[1], &[2, 3, 4], |p| {
                 p.track_mut(TrackId(1)).unwrap().devices[0]
-                    .target_mut()
+                    .surface_mut()
                     .unwrap()
                     .path = Path::new("/elsewhere").unwrap();
             }),
@@ -206,7 +206,7 @@ fn editing_a_shared_definition_rebuilds_its_users_only() {
                     .unwrap()
                     .devices
                     .iter_mut()
-                    .find_map(|d| d.target_mut())
+                    .find_map(|d| d.surface_mut())
                     .unwrap()
                     .path = Path::new("/two").unwrap();
             }),

@@ -4,7 +4,7 @@
 //! below match on every kind with no catch-all arm, so a new kind fails to compile here until
 //! the tests open it, and then fails unless the path commits it.
 use super::*;
-use crate::device_chain::target_face::{Action as Face, FaceField};
+use crate::device_chain::surface_face::{Action as Face, FaceField};
 use crate::drafts::DraftKey;
 use crate::messages::{EditMessage, Message};
 use crate::status::Severity;
@@ -22,7 +22,7 @@ struct Fixture {
     face: FaceField,
 }
 
-/// A set with one track holding a clip in slot 0 and a Target device with one parameter, whose
+/// A set with one track holding a clip in slot 0 and a Surface device with one parameter, whose
 /// face shows its number field.
 fn fixture() -> Fixture {
     let engine = Engine::new(crate::files::new_project()).expect("engine starts");
@@ -42,8 +42,8 @@ fn fixture() -> Fixture {
         &mut app,
         Command::Edit(ProjectEdit::AddDevice {
             track,
-            kind: NewDevice::Target,
-            before: None,
+            kind: NewDevice::Surface,
+            at: None,
         }),
     );
     crate::device_chain::reconcile(&mut app);
@@ -51,7 +51,7 @@ fn fixture() -> Fixture {
     let device_action = |app: &mut App, action: Face| {
         let _ = update(
             app,
-            Message::Device(crate::device_chain::Action::Target(action)),
+            Message::Device(crate::device_chain::Action::Surface(action)),
         );
     };
     device_action(&mut app, Face::Add(device, true));
@@ -85,9 +85,9 @@ fn fixture() -> Fixture {
 }
 
 fn parameter_value(fixture: &Fixture) -> Option<f64> {
-    let target = fixture.app.project().target_view(fixture.device)?;
-    let parameter = &target.parameters()[0];
-    target
+    let surface = fixture.app.project().surface_view(fixture.device)?;
+    let parameter = &surface.parameters()[0];
+    surface
         .current(&parameter.key, &parameter.fields.last()?.key)
         .and_then(qtable_engine::model::CurrentValue::number)
 }
@@ -101,11 +101,11 @@ fn open(fixture: &mut Fixture, kind: Draft, rejected: bool) {
             app.device_chain.renaming = Some(fixture.device);
             app.device_chain.draft = NEW_NAME.into();
         }
-        Draft::TargetFace => {
+        Draft::SurfaceFace => {
             let text = if rejected { "2.0" } else { "0.5" };
             let _ = crate::update::update(
                 app,
-                Message::Device(crate::device_chain::Action::Target(Face::Exact(
+                Message::Device(crate::device_chain::Action::Surface(Face::Exact(
                     fixture.face.clone(),
                     text.into(),
                 ))),
@@ -142,7 +142,7 @@ fn open(fixture: &mut Fixture, kind: Draft, rejected: bool) {
 fn rejects(kind: Draft) -> bool {
     match kind {
         Draft::DeviceRename | Draft::ClipRename => false,
-        Draft::TargetFace | Draft::Field | Draft::HeaderRename => true,
+        Draft::SurfaceFace | Draft::Field | Draft::HeaderRename => true,
     }
 }
 
@@ -154,7 +154,7 @@ fn landed(fixture: &Fixture, kind: Draft) -> bool {
             .project()
             .device(fixture.device)
             .is_some_and(|(_, device)| device.name == NEW_NAME),
-        Draft::TargetFace => parameter_value(fixture) == Some(0.5),
+        Draft::SurfaceFace => parameter_value(fixture) == Some(0.5),
         Draft::Field => app.project().tempo.bpm() == 93.0,
         Draft::ClipRename => {
             app.project().tracks[0].slots[0]
@@ -212,7 +212,7 @@ fn commit_all_commits_every_kind_at_once() {
     let mut fixture = fixture();
     // Typing in one place commits what is open elsewhere (a click elsewhere), so open the
     // kinds that go through `update` first and set the others as the editors would leave them.
-    open(&mut fixture, Draft::TargetFace, false);
+    open(&mut fixture, Draft::SurfaceFace, false);
     open(&mut fixture, Draft::DeviceRename, false);
     open(&mut fixture, Draft::ClipRename, false);
     let track = fixture.track;
@@ -342,8 +342,8 @@ fn the_save_shortcut_refuses_while_any_rejectable_kind_is_rejected() {
 }
 
 #[test]
-fn commit_field_commits_the_field_and_the_target_face_value() {
-    for kind in [Draft::Field, Draft::TargetFace] {
+fn commit_field_commits_the_field_and_the_surface_face_value() {
+    for kind in [Draft::Field, Draft::SurfaceFace] {
         let mut fixture = fixture();
         open(&mut fixture, kind, false);
         let _ = crate::update::update(&mut fixture.app, Message::CommitField);
@@ -353,8 +353,8 @@ fn commit_field_commits_the_field_and_the_target_face_value() {
 }
 
 #[test]
-fn a_click_elsewhere_commits_the_field_the_device_name_and_the_target_face_value() {
-    for kind in [Draft::Field, Draft::DeviceRename, Draft::TargetFace] {
+fn a_click_elsewhere_commits_the_field_the_device_name_and_the_surface_face_value() {
+    for kind in [Draft::Field, Draft::DeviceRename, Draft::SurfaceFace] {
         let mut fixture = fixture();
         open(&mut fixture, kind, false);
         let track = fixture.track;

@@ -20,9 +20,11 @@ control qtable itself.
   default). Follow actions chain clips and scenes, and group tracks launch a row of their members.
 - **Outputs.** Each output names a receiver: host, port, unicast or broadcast UDP, and an address
   prefix. A track routes to one output or several.
-- **Devices.** A track's Target device defines the messages its clips send: events and parameters,
-  each with a path and typed arguments (Float, Int, Bool, String). A Triggers device holds a list
-  of whole messages to hit from clips or fire with a note or a key.
+- **Devices.** A track's Control Surface is a set of controls for the messages its clips send:
+  events and parameters, each with a path and typed arguments (Float, Int, Bool, String), driven
+  by hand, by a mapping or by a clip. A Triggers device holds a list
+  of whole messages to hit from clips or fire with a note or a key, Particles sends a stream of its
+  own, and a Monitor shows what was sent. A track's chain takes them in any order, read left to right.
 - **Timing.** A dedicated scheduler thread sends the messages, and each track has a delay in
   milliseconds for lining up a slow receiver.
 - **Control.** MIDI Map Mode and Key Map Mode assign controller knobs, pads and computer keys to
@@ -92,7 +94,7 @@ The commands below run in the unzipped release folder, which holds the example s
 - Click a ■ to stop a track. Space stops and starts the transport.
 - Double-click a clip to see its events in the Detail View below the grid.
 
-The examples send to UDP ports 9000 and 9001 on this computer. To watch what arrives on port 9000,
+The examples send to UDP ports 9000 to 9002 on this computer. To watch what arrives on port 9000,
 run [tools/osc-monitor.py](tools/osc-monitor.py) in another terminal. It's a small Python 3 script
 in the source repository, not in the zip, so run it from a clone or save the file:
 
@@ -108,8 +110,8 @@ A new set starts empty. In the order that gets a first message out:
    field. Its Path field takes an optional prefix for every address sent there.
 2. **Add a track and a scene**: Insert Track (⌘T) and Insert Scene (⌘I). The same commands appear
    in the right-click menus.
-3. **Say what the track sends**: open the Browser (⌥⌘B) and drag a Target onto the track. In the
-   Target, press Add Event and give the event a path and its arguments.
+3. **Say what the track sends**: open the Browser (⌥⌘B) and drag a Control Surface onto the track.
+   In the Surface, press Add Event and give the event a path and its arguments.
 4. **Make a clip**: double-click an empty slot. In the clip's Events tab, double-click a row to
    place a hit where the event should fire.
 5. **Launch it**: click the clip's ▶. Save with ⌘S.
@@ -118,10 +120,10 @@ Off the Mac, the shortcuts use Ctrl in place of ⌘.
 
 ### Messages
 
-A clip can also send messages of its own, with no Target: type one into the **Message** field at
+A clip can also send messages of its own, with no Control Surface: type one into the **Message** field at
 the bottom of the clip's Events or Overview tab and press Return. The clip gains a message lane,
-shown after the Target's rows, and you place hits on it as on any row (double-click, Draw Mode).
-Every hit on the lane sends its message. With a Target event's lane or hits, or an envelope lane
+shown after the Surface's rows, and you place hits on it as on any row (double-click, Draw Mode).
+Every hit on the lane sends its message. With a Surface event's lane or hits, or an envelope lane
 or point, selected, the Message row reads out the message that lane sends instead, as text that
 takes no typing; Escape clears the selection and brings the field back.
 
@@ -138,19 +140,43 @@ sits under the Paths of the output, groups and track, which the field shows dim 
 `abs /bop/master 0.8` skips every Path. To change a message, select its lane (by its header or one
 of its hits), edit the field and press Return: every hit follows. To clear one, select its header
 and press Delete: the lane and its hits go, in one undo step. Message lanes copy, paste and drag
-to a new order by their headers, as envelope lanes do. [examples/messages.ron](examples/messages.ron)
+to a new order by their headers, as envelope lanes do. Hits on the same beat send top lane first.
+[examples/messages.ron](examples/messages.ron)
 has a few to try.
+
+Each hit has a **Chance**, as each note has in Live: a whole percentage in the strip under the
+lanes, after the hit's values. At 100 %, where a new hit starts, it sends every time. Lower, it sends
+that often, drawn again on each pass and each launch, and the same launches after loading draw the
+same hits. [A hit's chance](docs/expressions.md#a-hits-chance) tells how it draws.
 
 ### Triggers
 
 For many fixed messages that you pick by position, a track can hold a **Triggers** device: a list
 of messages, one per row (up to 128), that clips hit and a click, a note or a key fires. Drag
-Triggers from the Browser (⌥⌘B), where it sits under the Target, onto a clip track. Type a message in
-the last row and press Return to add a row. A brace group of values makes a row for each:
-`/{0..48}/debug/id` makes 49 rows. In MIDI Map Mode, click the list's title strip and press the pad
-for the first row, and each note above it fires the row that far down the list.
+Triggers from the Browser (⌥⌘B), where it sits under the Control Surface, onto a clip track. Type a message in
+the last row and press Return to add a row. A brace group with `..` or a comma outside brackets and
+quotes makes a row for each value: `/{0..48}/debug/id` makes 49 rows. Other groups stay for the row
+to read; `{intro}` alone is refused as a plain value that needs no braces. In MIDI Map Mode, click the list's title
+strip and press the pad for the first row, and each note above it fires the row that far down the list.
 [docs/triggers.md](docs/triggers.md) tells the rest, and
 [examples/triggers.ron](examples/triggers.ron) holds a list of 49 debug ids to try.
+
+### The device chain
+
+A track's devices sit in a chain, read left to right, and any device goes in any gap: drag it from
+the Browser or along the chain, and it lands where the insertion bar shows. The Browser lists them
+by what they do. **Sources** add messages: the Control Surface, Triggers and Particles, a generator
+that sends by itself. A source needs a track with clips; on a group, an output or Main the drop is
+refused and the status bar says why ("Particles needs a track with clips"). **Processors** work on
+what passes; today that is the Monitor, which goes on any chain.
+
+A device sees what sits to its left. On a track, a Monitor shows the clip's own messages and what
+the devices to its left send: put it straight after Particles and it shows Particles alone, put it
+last and it shows the whole track. Its Info View says what it shows and names the devices after it.
+On a group, an output or Main a Monitor shows everything that reaches it, wherever it sits. A device
+added without a gap (a double-click in the Browser, a drop on a track's header, an import) lands
+after the last source if it is a source itself, else at the end, so a Monitor added that way sees
+the whole track.
 
 ### Capture to a clip
 
@@ -168,8 +194,8 @@ the devices, so a second capture lands in the slot below the first. With several
 clip named after the track holds them all. The row is unavailable for a device with nothing beyond
 Device On (a Monitor) and on a track without clips (an Output or Group), where Info View says why.
 
-One control can be captured on its own: right-click a parameter's control (a Target's, a path
-variable's cell, a Particles control) for **Capture to Selected Clip**, shown when a clip is selected
+One control can be captured on its own: right-click a parameter's control (a Surface's, a
+path variable's cell, a Particles control) for **Capture to Selected Clip**, shown when a clip is selected
 on that control's track, else **Capture to New Clip**. A capture into a selected clip replaces that
 argument's envelope and leaves the rest of the clip alone, so three right-clicks build a clip that
 sets three values: the first makes the clip and selects it, the next two add to it. If you had turned
@@ -180,67 +206,69 @@ scene to launch and look at.
 
 ### Expressions in messages
 
-Braces in a message hold a function, worked out again at each send: `/{pick(0..48)}/debug/id`
-lights one of 49 boxes per hit, and `/trig/gain {rand(0.2, 0.8)}` sends a different gain each
-time. Type them in the Message field or straight into an empty slot after `/`, as any message.
+Braces in a message hold an expression, worked out again at each send: `/{pick(0..48)}/debug/id`
+lights one of 49 boxes per hit, `/trig/gain {rand(0.2, 0.8)}` sends a different gain each time, and
+`/cue/go {step(1..8)}` counts up. Expressions do arithmetic too: `/note {60 + pick(0, 3, 7, 10)}` sends
+a chord tone and `/{pick(0..3) + 1}/go` reaches boxes 1 to 4, and functions such as `clamp`, `scale` and
+`round` shape a number: `/vel {round(scale(rand(0, 1.0), 0, 1, 40, 127))}`, while `/strobe {chance(25)}` sends
+`true` about one hit in four and `/{hit.n % 8}/on` walks boxes 0 to 7, one per hit. Reads of time give
+waves: `/pos {cos(clip.phase)} {sin(clip.phase)}` goes once round a circle on each pass of the clip, and
+`/delay/time {ms(0.75)}` sends a dotted eighth in milliseconds at the tempo of the moment. Type them in the Message field or straight into an empty slot after
+`/`, as any message, or in a Triggers row. A message lane or row may hold a block of up to 16 messages,
+setters and comments, run top to bottom at each hit: Shift-Return adds a line and Return commits the block.
+The lane header shows the message as typed, Info View says what each expression draws from, and the
+Monitor shows what was sent.
 
-- `pick(set)` sends one value of the set, chosen evenly: `pick(0..48)`, `pick(intro, verse)`,
-  `pick(0..7, all, g1)`. A set lists whole numbers, ranges, names and (as an argument) Floats,
-  each value once. A range lists its values from the first number typed to the second, both
-  included, so `48..0` holds the same 49 values as `0..48`; no range holds nothing. It draws
-  from the same values, but as another spelling it draws on its own.
-- `shuffle(set)` sends each value of the set once in a random order, then a new order, never the
-  same value twice in a row: up to 1024 values, counted along the lane's hits.
-- `step(set)` sends the set's values in the order typed, one per hit of its lane, then starts
-  again from the first: `step(0..3)` sends 0, 1, 2, 3, 0… and `step(48..0)` walks down. Like
-  `shuffle` it counts its own lane's hits, from the launch and on through the loop, so a
-  four-value step on a three-hit loop drifts against it. It may list a value more than once,
-  which spells out a ping-pong (`step(0..3, 2..1)`) or a stride (`step(0, 4, 8, 12)`). It draws
-  nothing, so it has no `true` twin.
-- `rand(a, b)` sends a number from `a` to `b`: an Int from two whole numbers, both ends included,
-  else a Float from `a` up to just under `b`. Either may come first: `rand(5, 1)` sends 1 to 5,
-  and `rand(0.8, 0.2)` a Float from 0.2 up to just under 0.8 (`rand(0.5, 0.5)` holds nothing and is
-  refused).
-- `truepick`, `trueshuffle` and `truerand` do the same, but differently every session. The
-  others repeat: load the set and launch it the same way and the same values play, as follow
-  actions do.
-- An expression can be part of an address (`/box{pick(1..4)}/in`, every value it could give
-  checked as you press Return) or a whole argument, whose OSC type is fixed by what it holds.
-- The same expression, spelled the same, in the same clip on the same beat gives the same value,
-  so several messages can reach one random box: `/{pick(0..48)}/opacity 0.5` and
-  `/{pick(0..48)}/feedback 100` on one beat go to the same box. Another spelling draws on its
-  own, even over the same values (`pick(0, 1..48)`), as does another beat or another clip.
+[docs/expressions.md](docs/expressions.md) is the expression reference: the functions (`pick`,
+`shuffle`, `step`, `rand`, `chance` and the `true` form of each that draws; `min`, `max`, `clamp`, `scale`, `round`, `floor`,
+`ceil`, `int`, `float` and `abs`; and the maths, `sin`, `cos` and `tan` in cycles, `sqrt`, `pow`, `exp`,
+`log`, `pi()`, `mix`, `sign` and `not`; and `ms`, `sec` and `beats`, musical time to clock time and back), arithmetic, the types and addresses they can make, when a
+value is worked out and what it shares (draw names, `; name`, link or separate draws), a hit's Chance, several lines, and how Fill differs from
+expressions. [examples/random-debug-id.ron](examples/random-debug-id.ron) holds a random debug-id lane.
 
-The lane header shows the message as typed, an expression in the dimmer ink the values take, and
-pointing at the lane gives a line per expression in Info View ("pick(0..48): one of 49 values,
-chosen at each send"); the Monitor shows what was sent. Braces holding something else are refused
-in the status bar: `/{0..49}/debug/id` says "braces in a message hold a function: {pick(0..49)}".
-[examples/random-debug-id.ron](examples/random-debug-id.ron) holds a random debug-id lane.
+### Read a Surface value in a message
 
-### Read a Target value in a message
+A message can send what a parameter on its track's Control Surface holds:
+`/event 0.0 {surface.opacity} 3000` sends the opacity the Surface would send at the hit's beat, as
+its own type. Name the parameter by its key, and add an argument's key for a parameter of several
+arguments: `{surface.pos.y}`. Right-click a parameter's control on the Surface and choose **Copy
+Reference** to get the text, then paste it into the Message field. It works inside a larger
+expression too: `/filter {surface.cutoff * 0.5}` sends half of it, `{pick(0, surface.opacity)}` the
+value or 0. `{target.opacity}`, the word
+qtable 4.5 used when the device was called a Target, reads the same. A reference that comes to name
+nothing later stays as typed and sends nothing until it names something again; the status bar says so.
+Where two Surfaces on a track have the same key, `{surface("Layer B").opacity}` names the one you mean, Copy Reference
+writes it so, and renaming the Surface renames it there too.
+`{path.box}` reads the Surface's path variable `box`, by name, in an argument or an address:
+`/{path.box}/debug/id` goes to the box the Surface points at, and renaming the variable renames it there too.
+[References](docs/expressions.md#references) in the reference tells which value is read, its type,
+and where a reference can and can't stand.
 
-A message can send what a parameter on its track's Target holds: `/event 0.0 {target.opacity} 3000`
-sends the opacity the Target would send at the hit's beat. That's the stored value, or a hand's move
-made since, or the clip's envelope there. Name the parameter by its key, and add an argument's key
-for a parameter of several arguments: `{target.pos.y}`. Right-click a parameter's control on the
-Target and choose **Copy Reference** to get the text, then paste it into the Message field. The
-argument goes out as its parameter's own type, after its range and conversion, as the Target sends
-it. Info View tells what each reference reads on its track and the value it holds now ("target.opacity:
-Opacity on Layer, a Float, read at each send; now 0.80"). A reference stands alone as a whole
-argument: it can't be part of an address or a `pick` set yet.
+### Write a Surface value from a clip
 
-A message is checked as you type it, so it names a parameter the track has. One that later names
-nothing, because the parameter was deleted or the clip moved to a track without it, stays as typed.
-Its lane is drawn in the status bar's yellow, and its hits send nothing until undo or a parameter
-with that key brings it back. The status bar says so after the edit that caused it, when a set
-opens holding such a message, and when a launched clip first skips a hit for it ("Clip 'Fade'
-skipped /event: no target.opacity on this track"), once per launch. Such a message can still be
-retyped around the reference it holds (its address, its other values): the edit is taken, and the
-status bar says the message still refers to a parameter its track doesn't have.
+A line that starts with a Surface value and holds an `=` is a setter: `surface.gain += 0.1` in a message lane or a
+Triggers row nudges the control at each hit, `surface.blend = screen` chooses an option, and `path.box = 12`
+points the Surface at another box. The control moves as it does under your hand, and its parameter sends. With
+`/cue/go {surface.cue}` on the line below `surface.cue += 1`, each hit sends the next cue. What a clip writes is
+never saved with the set. See [Setters](docs/expressions.md#setters).
+
+[examples/surfaces.ron](examples/surfaces.ron) shows this in seven scenes, each with a track of its own. Launch them one at a
+time and watch the Monitors:
+
+- **Cue**: a setter between two messages, so each hit sends the old cue number and then the new. This track sends to three
+  outputs, one on time, one 100 ms late and one 100 ms early. So each hit makes nine messages: three to each output (the two
+  and the control's own), with the same numbers on all of them.
+- **Order**: the same in three lanes. Drag the setter's lane up or down while it plays to change what the others send.
+- **Setter over an envelope**: a setter takes Gain from the clip's ramp, until Re-Enable Automation or the next launch.
+- **Surface controls**: setters step an Enum, flip a Toggle and point a second Surface at box after box.
+- **Rows**: a Triggers row that counts up at each press, and a second that the clip hits.
+- **Time and maths**: a sine over the clip, a count of hits, a length in milliseconds, two draws linked by name and a
+  hit's Chance.
+- **Two Surfaces**: one message reads both by name, and a setter names the one it moves.
 
 ### Import a receiver
 
-If the receiver publishes an OSCQuery namespace, qtable can build its Targets for you:
+If the receiver publishes an OSCQuery namespace, qtable can build its Control Surfaces for you:
 
 1. Open the Browser (⌥⌘B). Under **Receivers**, a receiver that advertises itself on the network
    (OSCQuery's `_oscjson._tcp`) lists itself: click its row. Otherwise type its address
@@ -249,11 +277,11 @@ If the receiver publishes an OSCQuery namespace, qtable can build its Targets fo
 2. Rows that would make nothing read dim: point at one and Info View says why. Point at the
    receiver's own row for the notices about guesses qtable made.
 3. Drag a row onto a track (or select the track and press Return on the row, or double-click a
-   method's row) to import that part of the namespace as a Target. The track routes to an Output
+   method's row) to import that part of the namespace as a Surface. The track routes to an Output
    that already sends to the receiver, or to a new one made from it, and one undo takes it all
    back.
 4. For identical siblings (a mixer's `/ch/1`, `/ch/2`, …), shift- or cmd-click their rows and
-   drag them onto a track together: one Target per sibling on that track and the tracks after it,
+   drag them onto a track together: one Surface per sibling on that track and the tracks after it,
    sharing one definition, each with its sibling's address as its Target Path.
 
 An import sends nothing: not the import, its undo or redo, nor opening the set. A value goes out
@@ -264,17 +292,18 @@ If you write receivers, [docs/oscquery.md](docs/oscquery.md) says what qtable re
 
 ### Share a definition
 
-A Target's definition (its events and parameters) belongs to the Target unless you share it:
-duplicating or pasting a Target gives the copy a definition of its own. Importing a template, or
-**Use Definition…** in a Target's right-click menu, makes several Targets use one definition. The
-Target Path stays per Target. Once a definition is shared, the Target's editor shows a Definition row
-with its name and "used by 3 Targets", and an edit to the definition changes every Target that uses
-it, in one undo step. **Make Unique** in the same menu gives a Target a copy of its own.
+A Control Surface's definition (its events and parameters) belongs to the Surface unless you share
+it: duplicating or pasting a Surface gives the copy a definition of its own. Importing a template,
+or **Use Definition…** in a Surface's right-click menu, makes several Surfaces use one definition.
+The Target Path stays per Surface. Once a definition is shared, the Surface's editor shows a
+Definition row with its name and "used by 3 Surfaces", and an edit to the definition changes every
+Surface that uses it, in one undo step. **Make Unique** in the same menu gives a Surface a copy of
+its own.
 
 ### Path variables
 
-One Target can reach many receivers that differ in one part of their address, such as boxes
-`/0` to `/48`. In an expanded Target, press **+ Var**: it adds a path variable `var` with values
+One Control Surface can reach many receivers that differ in one part of their address, such as boxes
+`/0` to `/48`. In an expanded Surface, press **+ Var**: it adds a path variable `var` with values
 `0..3` and puts `/{var}` at the end of the Target Path. Select it on the face (its PATH cell) to
 rename it, which rewrites its braces in the Target Path, or to change its Values: ranges and
 names separated by commas, in order. `0..48` is a whole-number range, `strings, brass, all` three
@@ -288,7 +317,7 @@ Target Path (`/kites/{box}/in`, `/box{n}`), and nowhere else.
 Each hit then sends to the address its variable's value gives. In the clip editor, the hit row's
 **Path** field, before its arguments, pins a value for the selected hits (several at once if
 several are selected), and the lane labels each pinned hit with it. A hit left empty follows the
-Target: it takes the value of the variable's control on the face, which an envelope or a mapping
+Surface: it takes the value of the variable's control on the face, which an envelope or a mapping
 can move, so a stepped envelope from 0 to 48 walks 49 following hits across 49 boxes. With names
 among the values the control is a dropdown of every value in order, and an envelope steps through
 them in that order. Info View
@@ -300,7 +329,7 @@ together, as it does a hit. Moving the variable sends nothing by itself: a gain 
 `box` steps stays quiet, and its next change is heard at the box current then, so a gain envelope
 beside a stepped `box` envelope sets each box in turn. Sends that repeat a value (Play, Every
 Frame, Refresh) go only to the box current then; the others keep the last value they were sent.
-A Target still holds one value per parameter; to keep a different value at each box, give each
+A Surface still holds one value per parameter; to keep a different value at each box, give each
 box a track of its own.
 
 ### The command line

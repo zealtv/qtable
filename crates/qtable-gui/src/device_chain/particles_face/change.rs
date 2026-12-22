@@ -2,8 +2,8 @@
 //! builds one `SetParticles` from the result, and the model's validation has the last word (a
 //! rejected change shows its message in the status bar and leaves the device as it was).
 //!
-//! The template arguments reuse the Target's argument model (a type, then a value) and its text
-//! parsing (`target_face::argument`), so a constant reads and refuses what a Target's default
+//! The template arguments reuse the Surface's argument model (a type, then a value) and its text
+//! parsing (`surface_face::argument`), so a constant reads and refuses what a Surface's default
 //! does.
 use crate::drafts::ParticlesField;
 use qtable_engine::model::{
@@ -257,13 +257,13 @@ pub(crate) fn number_box_name(
     })
 }
 
-/// A text field's landed draft: the Target's number and argument parsing, then the field.
+/// A text field's landed draft: the Surface's number and argument parsing, then the field.
 pub(crate) fn apply_text(
     settings: &mut ParticlesSettings,
     field: ParticlesField,
     text: &str,
 ) -> Result<(), String> {
-    let number = || super::super::target_face::number(text);
+    let number = || super::super::surface_face::number(text);
     match field {
         ParticlesField::Parameter(_) => {}
         ParticlesField::Seed => {
@@ -282,7 +282,7 @@ pub(crate) fn apply_text(
                 .ok_or_else(|| "The seed is a whole number from 0".to_owned())?;
         }
         ParticlesField::IdOffset => {
-            settings.id_offset = super::super::target_face::whole_number(text)
+            settings.id_offset = super::super::surface_face::whole_number(text)
                 .map_err(|_| "The id offset is a whole number".to_owned())?;
         }
         // A typed bound lands, and the other one on its axis slides out of its way.
@@ -320,7 +320,7 @@ pub(crate) fn apply_text(
             let TemplateArgument::Constant(current) = argument else {
                 return Err("That argument is not a constant".into());
             };
-            *current = super::super::target_face::argument(FieldType::of(current), text)?;
+            *current = super::super::surface_face::argument(FieldType::of(current), text)?;
         }
     }
     Ok(())

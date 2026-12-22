@@ -6,7 +6,7 @@ use crate::{
     translate::{self, Effect},
 };
 use qtable_engine::{
-    edit::{ProjectEdit, TargetEdit},
+    edit::{ProjectEdit, SurfaceEdit},
     engine::{Command, Snapshot},
     model::*,
 };
@@ -251,9 +251,9 @@ impl Consumer for MappingResolver {
                         row.sent(value);
                         segment.set_event_field(
                             mapping.control.clone(),
-                            ProjectEdit::EditTarget {
+                            ProjectEdit::EditSurface {
                                 device,
-                                edit: TargetEdit::SetFieldValue {
+                                edit: SurfaceEdit::SetFieldValue {
                                     entry,
                                     field,
                                     value: argument,

@@ -39,22 +39,23 @@ fn clip_track(
             definition: definition.clone().into(),
             arguments: vec![],
             variables: Default::default(),
+            chance: Default::default(),
         })
         .collect();
     track.slots[0].clip = Some(clip);
     track
 }
 
-/// A Target track on A ramping 16 parameters from 0 to 1 over each bar.
+/// A Surface track on A ramping 16 parameters from 0 to 1 over each bar.
 fn ramp_track(definitions: &mut Definitions, slots: usize) -> Track {
     let mut track = Track::new(TrackId(500), "ramp", slots);
     track.route = Route::single(A);
-    let device = track.first_target_mut_or_insert(definitions, || DeviceId(500));
-    let target = device.into_definition();
+    let device = track.first_surface_mut_or_insert(definitions, || DeviceId(500));
+    let surface = device.into_definition();
     let mut clip = Clip::new(ClipId(500), "ramp", BeatTime(3840), LIVE_CLIP_PALETTE[0]).unwrap();
     for index in 0..16 {
         let key = format!("p{index}");
-        target.parameters.push(ParameterDef {
+        surface.parameters.push(ParameterDef {
             key: EntryKey(key.clone()),
             name: String::new(),
             path: OscAddress::Relative(format!("/parameter/{key}")),
@@ -208,10 +209,10 @@ fn run(bundle: bool, seconds: f64, fires: bool) -> Run {
     };
     let fire = {
         let track = project.track(TrackId(3)).unwrap();
-        let target = track.devices[0].target_view(&project.definitions).unwrap();
+        let surface = track.devices[0].surface_view(&project.definitions).unwrap();
         EventRef {
             device: track.devices[0].id,
-            key: target.events()[0].key.clone(),
+            key: surface.events()[0].key.clone(),
         }
     };
     let (mut reports, mut applied, mut sent, mut postings) = (vec![], vec![], vec![], vec![]);

@@ -10,6 +10,9 @@ use std::time::Instant;
 ///
 /// - The front goes if it's due and is a `Send` to an output that isn't sending, or an
 ///   `Automate` (its frame queues behind the sending one).
+/// - A `Run` has no output: it goes from the front, or past held-back `Send`s of other voices,
+///   which read their values as of their own beats. It waits for a held-back `Automate`, since an
+///   envelope's step comes before a write on the same beat.
 /// - Otherwise a later due `Send` to an output that isn't sending may pass the events before it,
 ///   but only if each of them is a `Send` or `Automate` held back solely because its own output
 ///   is sending. Lifecycle and state events (silence, stops, retirements, follow actions) are
@@ -24,6 +27,7 @@ pub(super) fn turn_index(
     // The voices of the events passed so far; their outputs are all sending, so a hit to an
     // output that isn't can't break its per-output order by passing them.
     let mut passed_voices = Vec::new();
+    let mut passed_jump = false;
     for (index, event) in pending.iter().enumerate() {
         if event.at > now {
             return None;
@@ -33,10 +37,15 @@ pub(super) fn turn_index(
                 return (!passed_voices.contains(&event.voice)).then_some(index);
             }
             PlannedAction::Automate { .. } if index == 0 => return Some(0),
+            PlannedAction::Run { .. } => {
+                let passes = !passed_jump && !passed_voices.contains(&event.voice);
+                return passes.then_some(index);
+            }
             PlannedAction::Send { output, .. } | PlannedAction::Automate { output, .. }
                 if sending_to(*output) =>
             {
                 passed_voices.push(event.voice);
+                passed_jump |= matches!(event.action, PlannedAction::Automate { .. });
             }
             _ => return None,
         }
@@ -173,6 +182,7 @@ mod tests {
                 packet: None,
                 follows: None,
                 refers: None,
+                rehearsed: false,
                 switch: None,
             },
             voice,

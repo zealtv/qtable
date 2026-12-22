@@ -51,7 +51,7 @@ fn current(sim: &Sim) -> Project {
 fn fire(sim: &Sim, track: u64) -> SchedulerCommand {
     let track = sim.planner.project.track(TrackId(track)).unwrap();
     let target = track.devices[0]
-        .target_view(&sim.planner.project.definitions)
+        .surface_view(&sim.planner.project.definitions)
         .unwrap();
     SchedulerCommand::FireEvent(
         track.id,

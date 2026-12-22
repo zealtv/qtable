@@ -1,6 +1,6 @@
 #![enable(implicit_some)]
 (
-    version: 28,
+    version: 29,
     project: (
         tempo: (96.0),
         time_signature: (
@@ -114,7 +114,7 @@
                         id: (1),
                         name: "Target",
                         expanded: true,
-                        kind: Target((
+                        kind: Surface((
                             definition: (1),
                             values: {
                                 ("hit"): {
@@ -203,7 +203,7 @@
                         id: (2),
                         name: "Target",
                         expanded: true,
-                        kind: Target((
+                        kind: Surface((
                             definition: (2),
                             values: {
                                 ("snap"): {
@@ -292,7 +292,7 @@
                         id: (3),
                         name: "Target",
                         expanded: true,
-                        kind: Target((
+                        kind: Surface((
                             definition: (3),
                             values: {
                                 ("loop"): {

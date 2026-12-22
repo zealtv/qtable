@@ -58,9 +58,9 @@ pub enum Message {
     Length(TrackId, usize, String),
     Marker(TrackId, usize, ClipField, String),
     SetMarker(TrackId, usize, ClipField),
-    /// Reveals the Target device that defines an event, and its entry, in the Track tab.
+    /// Reveals the Surface device that defines an event, and its entry, in the Track tab.
     GoToDevice(TrackId, qtable_engine::model::EventRef),
-    /// Reveals the Target device that defines a parameter, and its entry, in the Track
+    /// Reveals the Surface device that defines a parameter, and its entry, in the Track
     /// tab.
     GoToParameter(TrackId, qtable_engine::model::ArgumentRef),
     /// Opens the Device or the Control chooser at the cursor.
@@ -101,10 +101,15 @@ pub enum Message {
     FollowLinked(TrackId, usize, bool),
     Colour(TrackId, usize, qtable_engine::model::Colour),
     Argument(TrackId, usize, usize, usize, String, String),
+    /// The Chance field's text for one hit: a whole percentage from 0 to 100.
+    HitChance(TrackId, usize, usize, String),
     /// A Path field's text for the hits it edits: a value pins it on every one, empty clears it.
     HitPath(TrackId, usize, Vec<usize>, hit_path::FieldRef, String),
     /// The Message field's text: retypes the selected message lane, or adds one.
     TypedLane(TrackId, usize, String),
+    /// A line key in a block's stack: the field's whole new text, and the line the keyboard
+    /// goes to (`block_lines`).
+    Lines(DraftKey, String, usize),
 }
 
 pub(crate) fn scene_key(scene: SceneId, field: SceneField) -> DraftKey {

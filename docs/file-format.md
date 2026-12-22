@@ -4,7 +4,7 @@ A set (a project) saves as RON text, by convention with the `.ron` extension. Th
 
 ```ron
 (
-    version: 27,
+    version: 29,
     project: ( ... ),
 )
 ```
@@ -13,19 +13,19 @@ A set (a project) saves as RON text, by convention with the `.ron` extension. Th
 
 ## What a build reads and writes
 
-- A build reads the formats its release notes say it reads. Up to format 16 every release read every older format, through a frozen reader per format that walked a set forward one format at a time. Format 24 read only itself (formats 17 to 23 existed only in development builds, and no set in production use needed carrying forward, decided 2026-12-06). From 2026-12-15 a release carries a public format forward: format 25 read format 24 through a frozen reader, format 26 (release 4.3.0) read formats 24 and 25, format 27 (release 4.4.0) read formats 24, 25 and 26, and format 28 reads formats 24 to 27 through frozen readers (`file/v24.rs` to `file/v27.rs`) as well as its own format 28. It refuses a set from format 23 or earlier with "unsupported project format version N", and reads a set from format 24 to 27 as a set it then saves as format 28. A later format that must open older sets brings a frozen reader for each format it reads.
+- A build reads the formats its release notes say it reads. Up to format 16 every release read every older format, through a frozen reader per format that walked a set forward one format at a time. Format 24 read only itself (formats 17 to 23 existed only in development builds, and no set in production use needed carrying forward, decided 2026-12-06). From 2026-12-15 a release carries a public format forward: format 25 read format 24 through a frozen reader, format 26 (release 4.3.0) read formats 24 and 25, format 27 (release 4.4.0) read formats 24, 25 and 26, format 28 (release 4.5.0) read formats 24 to 27, and format 29 reads formats 24 to 28 through frozen readers (`file/v24.rs` to `file/v28.rs`) as well as its own format 29. It refuses a set from format 23 or earlier with "unsupported project format version N", and reads a set from format 24 to 28 as a set it then saves as format 29. A later format that must open older sets brings a frozen reader for each format it reads.
 - No build reads a newer format than its own `FORMAT_VERSION`.
 - No build writes an older format. Saving a set always writes the current one. Keep a copy first if you may want to open it with an older build.
 - Format 12 was the first public format.
 - A later format may add a device kind. Format 16 added the Particles device, and format 28 the Triggers device.
 - A later format may remove something a track stored. Format 15 removed the Mixer device.
 
-## Targets and their definitions
+## Control Surfaces and their definitions
 
-From format 17 a set keeps each Target's definition (its events and parameters, their paths, and the type, control, range, options and default of each argument) once, in the project's `definitions` list. Each definition has an `id` and a `name`. A Target device holds an instance of one:
+From format 17 a set keeps each Control Surface's definition (its events and parameters, their paths, and the type, control, range, options and default of each argument) once, in the project's `definitions` list. Each definition has an `id` and a `name`. A Control Surface holds an instance of one, stored as the device kind `Surface` from format 29 (formats 24 to 28 call it `Target`, the device's name until 2026-12-21):
 
 ```ron
-kind: Target((
+kind: Surface((
     definition: (1),
     path: "/strings",
     values: {
@@ -40,8 +40,8 @@ kind: Target((
 ```
 
 - `definition` names an entry of `definitions` by its `id`.
-- `path` is the Target Path, which the instance keeps, so two Targets on one definition may send to different places. An empty path isn't written.
-- `values` holds the current value of each argument, by entry key, then argument key: a number for every control but Text (an Enum's option index, a Toggle's 0 or 1), and a string for a Text argument. An argument with no value here reads as its default, and a Target holding no values doesn't write `values`. A value of the wrong kind for its argument's control, or one for an entry or argument the definition lacks, is an error.
+- `path` is the Target Path, which the instance keeps, so two Surfaces on one definition may send to different places. An empty path isn't written.
+- `values` holds the current value of each argument, by entry key, then argument key: a number for every control but Text (an Enum's option index, a Toggle's 0 or 1), and a string for a Text argument. An argument with no value here reads as its default, and a Surface holding no values doesn't write `values`. A value of the wrong kind for its argument's control, or one for an entry or argument the definition lacks, is an error.
 
 From format 18 a definition, each event and parameter, and each argument may also hold:
 
@@ -50,7 +50,7 @@ From format 18 a definition, each event and parameter, and each argument may als
 - on an entry imported from a receiver, `source`: `origin` (the receiver's full path and canonical type), `source_type` (the type as the receiver spelled it) and `category` (`Import`, the default and not written, or `User` when someone chose event or parameter).
 - on an imported argument, `source`: its `unit`, `extended_type` and `clipmode` when the receiver gave them, `synthetic_bounds` (`Min` and `Max` for the range ends qtable supplied) and `seed_source` (`Observed` when the receiver reported the starting value, `Synthesized` when qtable chose it).
 
-From format 19 a definition made a template (`MakeRelative`) also holds `source`, with `mount`: the receiver path its relative entries sit under (`/strings`). An entry with a relative path that came from a receiver holds its origin's `full_path` relative to that mount (`/p/gain`), so a refresh can read any sibling subtree of the same shape. A Target using such a definition holds the mount, or another subtree's path, as its own `path`. An empty mount isn't written, nor is a `source` that no one set.
+From format 19 a definition made a template (`MakeRelative`) also holds `source`, with `mount`: the receiver path its relative entries sit under (`/strings`). An entry with a relative path that came from a receiver holds its origin's `full_path` relative to that mount (`/p/gain`), so a refresh can read any sibling subtree of the same shape. A Surface using such a definition holds the mount, or another subtree's path, as its own `path`. An empty mount isn't written, nor is a `source` that no one set.
 
 From format 20 an imported definition's `source` may also hold `snapshot`, the record of what the receiver sent:
 
@@ -59,12 +59,12 @@ From format 20 an imported definition's `source` may also hold `snapshot`, the r
 - `tree`: the tree reply's text exactly as received. `host_info`: the `?HOST_INFO` reply's text exactly as received; not written when that request failed.
 - `fetched_at`: when the tree was fetched, in seconds since the Unix epoch; not written when the client didn't know.
 
-It is a record of one moment, not the receiver's present state, and nothing edits it. A set keeps it once per definition however many Targets share the definition.
+It is a record of one moment, not the receiver's present state, and nothing edits it. A set keeps it once per definition however many Surfaces share the definition.
 
-From format 21 a Target may declare path variables, and place each in its Target Path with braces:
+From format 21 a Surface may declare path variables, and place each in its Target Path with braces:
 
 ```ron
-kind: Target((
+kind: Surface((
     definition: (1),
     path: "/kites/{box}",
     variables: [
@@ -75,28 +75,28 @@ kind: Target((
 )),
 ```
 
-- `variables` belong to the instance, never to the definition, so Targets sharing a definition each choose their own. Each has a `key`, fixed when it was made, and a `name` (lower-case letters, digits, `_` and `-`); both differ from the Target's other variables'. A Target with none doesn't write `variables`.
+- `variables` belong to the instance, never to the definition, so Surfaces sharing a definition each choose their own. Each has a `key`, fixed when it was made, and a `name` (lower-case letters, digits, `_` and `-`); both differ from the Surface's other variables'. A Surface with none doesn't write `variables`.
 - `values` is a list of parts, in order: `Range(first, last)`, the whole numbers from `first` to `last`, both included, listed from `first` to `last` (from format 26 `last` may be below `first`: `Range(48, 0)` lists 48 down to 0, and nothing in the stored shape changes), and `Name("all")`, one name, a valid path part without `..`. The values are the parts' values in the order written: `[Range(0, 49), Name("all"), Name("g1")]` holds 0 to 49, then `all`, then `g1`. The first value is the default. A list holds at least one part and at most 256 names. A single `Range` may span any whole numbers; any other list holds at most 1024 values in all, since it is listed value by value. No two values send the same text: a range holding 5 and the name `5` collide, and are an error. Format 23 made this one shape; formats 21 and 22 stored `Range(first, last)` or `Names([...])`, and are refused.
-- `value` is the variable's own current value, one of its `values`: what its control on the Target's face holds. It isn't written at the first value. Hits that pin no value, the bang and parameters under the variable path take it, unless automation moves the variable. A parameter resolves its address each time it sends, at that send's beat; a change of `value` sends nothing by itself.
-- `path` may hold `{name}` for any variable the Target declares: `/{box}`, `/kites/{box}/in`, `/box{n}`. A brace that names no variable, or one left unclosed, is an error. No other path takes braces: from 2026-12-10 a set whose track, group or output Path, event or parameter path, or Particles message address holds a `{` or `}` is refused on load, with a message naming the path (before then such a set loaded and sent the brace as text). Format 21 is unchanged. When a message is sent, each brace is replaced by its variable's value as text (plain digits for a range), so no brace reaches the wire. An absolute entry path ignores the Target Path, and its variables with it.
+- `value` is the variable's own current value, one of its `values`: what its control on the Surface's face holds. It isn't written at the first value. Hits that pin no value, the bang and parameters under the variable path take it, unless automation moves the variable. A parameter resolves its address each time it sends, at that send's beat; a change of `value` sends nothing by itself.
+- `path` may hold `{name}` for any variable the Surface declares: `/{box}`, `/kites/{box}/in`, `/box{n}`. A brace that names no variable, or one left unclosed, is an error. No other path takes braces: from 2026-12-10 a set whose track, group or output Path, event or parameter path, or Particles message address holds a `{` or `}` is refused on load, with a message naming the path (before then such a set loaded and sent the brace as text). Format 21 is unchanged. When a message is sent, each brace is replaced by its variable's value as text (plain digits for a range), so no brace reaches the wire. An absolute entry path ignores the Target Path, and its variables with it.
 
-A hit may pin a value for each variable of its Target, by key:
+A hit may pin a value for each variable of its Surface, by key:
 
 ```ron
 (position: 0.5, definition: (device: (3), key: ("debug-id")), arguments: [], variables: {("box"): Int(2)}),
 ```
 
-`Int(n)` pins a number in any of the variable's ranges and `String("brass")` a name. A hit that pins none of a variable takes the Target's value: the variable's `value`, or the value an envelope gives it at the hit's beat; a hit that pins none at all doesn't write `variables`. A pinned key the Target doesn't declare, or a value outside its variable's set, is an error. A pinned value forms the address and is never sent as an argument.
+`Int(n)` pins a number in any of the variable's ranges and `String("brass")` a name. A hit that pins none of a variable takes the Surface's value: the variable's `value`, or the value an envelope gives it at the hit's beat; a hit that pins none at all doesn't write `variables`. A pinned key the Surface doesn't declare, or a value outside its variable's set, is an error. A pinned value forms the address and is never sent as an argument.
 
-A Target's variables also answer as one parameter, `target_path`, with one argument per variable named by its key, so an envelope lane or a mapping can move a variable: `target: (device: Chain((3)), parameter: "target_path", field: ("box"))`. Its values are a single range's numbers, or for any other variable each value's index in order (`[Range(0, 3), Name("all")]`: 0 to 3 for the numbers, 4 for `all`). No entry may take the key `target_path`.
+A Surface's variables also answer as one parameter, `target_path`, with one argument per variable named by its key, so an envelope lane or a mapping can move a variable: `target: (device: Chain((3)), parameter: "target_path", field: ("box"))`. Its values are a single range's numbers, or for any other variable each value's index in order (`[Range(0, 3), Name("all")]`: 0 to 3 for the numbers, 4 for `all`). No entry may take the key `target_path`.
 
-Every device's Device On (a Target's, a Monitor's or a generator's such as Particles) answers the same way, as the parameter `device_on` with one argument `value` (1 on, 0 off), so a lane or a mapping can switch the device: `target: (device: Chain((3)), parameter: "device_on", field: ("value"))`. The device's `active` holds its stored value. No entry may take the key `device_on`.
+Every device's Device On (a Surface's, a Monitor's or a generator's such as Particles) answers the same way, as the parameter `device_on` with one argument `value` (1 on, 0 off), so a lane or a mapping can switch the device: `target: (device: Chain((3)), parameter: "device_on", field: ("value"))`. The device's `active` holds its stored value. No entry may take the key `device_on`.
 
 An Enum argument holds 1 to 64 options, for an event and for a parameter alike.
 
 From format 27 an event's Float or Int argument with no `range` may take the Toggle or Enum control (decided 2026-12-19): neither shows nor uses a range. Formats up to 26 refused it, and so does the frozen reader of each: a set that says `version: 24`, `25` or `26` and holds one is refused with "control is not allowed for this argument type and range". The frozen format-27 reader takes one. Format 27 adds no stored field for it; the bump only makes a build that reads format 26 report the set as newer, by its header, rather than as invalid. A parameter's number argument still needs a range.
 
-Every definition must be used by at least one Target in the set: a set holding a definition no Target uses fails to load. A new Target, and each copy of a Target, gets a definition of its own.
+Every definition must be used by at least one Surface in the set: a set holding a definition no Surface uses fails to load. A new Surface, and each copy of a Surface, gets a definition of its own.
 
 ## Scene tempo and signature
 
@@ -128,10 +128,12 @@ Spellings the format has accepted stay accepted (for example `stop_button` for a
 A clip's mixed `lanes` list may hold `Message((key: ("m1"), path: Relative("/cue"), arguments: [Float(0.5)]))`.
 The key is local to the clip and stays fixed when the message changes. Relative paths inherit the destination,
 group and track paths; `Absolute` paths skip them. Message lanes hold at most 16 finite, typed values and no
-two lanes in a clip may hold the same message.
+two lanes in a clip may hold the same message. A clip's hits on one beat send in lane order: the events of
+the track's devices, in chain order, then the message lanes in the order `lanes` holds them. Hits stacked in
+one lane send in the order `events` holds them.
 
 A message hit uses `(position: 0.0, message: ("m1"))`, naming a lane in that clip, with no arguments or path
-variable pins. Target hits keep their `definition: (device: ..., key: ...)` spelling. Exactly one of
+variable pins. Surface hits keep their `definition: (device: ..., key: ...)` spelling. Exactly one of
 `definition` and `message` must be present. See `examples/messages.ron` for a set with no device.
 
 ## The Clip Activator (format 25)
@@ -141,7 +143,8 @@ A clip may hold `active: false`, Live's Clip Activator turned off (the Live Obje
 ## Expressions in messages (format 25)
 
 From format 25 a message lane may hold expressions, worked out at each send (decided 2026-12-15). Each is a
-function call in braces, stored as the text typed between them:
+function call in braces, stored as the text typed between them (what an expression means is in
+[Expressions](expressions.md)):
 
 - In the path, inside the address text: `path: Relative("/{pick(0..48)}/debug/id")`. The address part it
   fills must be a whole number of 0 or more or a name with no space or OSC-reserved character; every value
@@ -156,7 +159,7 @@ The functions are `pick(set)`, `shuffle(set)` and `rand(a, b)`, with `truepick`,
 spelling it draws apart from `0..48`. `rand(5, 1)` takes its bounds in either order too: an Int from 1 to 5, or for
 a Float `rand(0.8, 0.2)` from 0.2 up to just under 0.8; equal Float bounds hold nothing and are refused. An
 expression stores as its text and `Range` keeps its shape, so no format bump comes with it. The frozen format-25
-reader reads through the live types, so it takes a backwards range typed by hand into a `version: 25` file; no
+reader parses expressions by the live grammar, so it takes a backwards range typed by hand into a `version: 25` file; no
 format-25 writer saved one, because both parsers refused it then. A build older than format 26 refuses such a set. A lane without an expression stores exactly
 as in format 24. A String argument is never read as an expression: `String("{pick(a, b)}")` sends that
 text. The frozen format-24 reader refuses both spellings: `Expr` is unknown to it, and a brace in a path is
@@ -176,7 +179,7 @@ and nothing random: its k-th hit takes the k-th value of the set in the order ty
 `step(0..3, 2..1)` sends 0, 1, 2, 3, 2, 1, 0… The count starts again at each launch and runs on across the
 loop. Two lanes with the same `step` send the same value on a beat only if they hit on all the same beats.
 A `step` is text inside a stored String, no new field or variant, so no format bump comes with it. The frozen
-format-25 reader reads expressions through the live types, so it takes a `step` typed by hand into a
+format-25 reader parses expressions by the live grammar, so it takes a `step` typed by hand into a
 `version: 25` file; a build older than format 26 refuses one ("no function 'step'") unless the version line
 refuses it first. `truepick`, `trueshuffle`
 and `truerand` also mix in a seed the engine takes
@@ -202,7 +205,7 @@ From format 26 the project may hold `lane_label_width: 300`, the width in points
 
 ## The frozen format-25 reader
 
-`file/v25.rs` reads exactly what format 25 holds, on the same terms as the format-24 reader. Today its copies run from the file down to the track: the file, `Project` and `Track`, the types a stored width is likeliest to reshape, and a track's devices (the device and its kind). Everything else below a track (`Slot`, `Clip`, `Lane` and the message lane's expressions) it reads through the live model, so it accepts the same expression text the current reader does.
+`file/v25.rs` reads exactly what format 25 holds, on the same terms as the format-24 reader. Today its copies run from the file down to the track: the file, `Project` and `Track`, the types a stored width is likeliest to reshape, and a track's devices (the device and its kind). A track's clips it reads through format 28's copies (`Slot28` and the types under it), so it takes the expression text the format-28 reader takes, and quotes what that reader quotes; the rest below a track (an envelope, a hit's values) it reads through the live model.
 
 **The rule:** a field added to a live type later in format 26 must still be refused by the v25 reader, and by the v24 reader, which keeps its own copies. A set that says `version: 25` and holds a field only format 26 knows is refused with the field named. So before adding a field to a stored type, removing one or reshaping one, copy its present shape into `file/v25.rs` (and into `file/v24.rs` where that reader reads the type through the live model), with every type between it and the root that isn't copied yet, then change the live type.
 
@@ -210,7 +213,7 @@ From format 26 the project may hold `lane_label_width: 300`, the width in points
 
 ## The frozen format-26 reader
 
-`file/v26.rs` reads exactly what format 26 holds, on the same terms as the format-25 reader. Its copies run from the file down to the track, with format 26's own fields: the file, `Project` (with `lane_label_width`), `Track` (with `width`) and a track's devices (the device and its kind). Everything else below a track it reads through the live model.
+`file/v26.rs` reads exactly what format 26 holds, on the same terms as the format-25 reader. Its copies run from the file down to the track, with format 26's own fields: the file, `Project` (with `lane_label_width`), `Track` (with `width`) and a track's devices (the device and its kind). A track's clips it reads through format 28's copies, as the format-25 reader does, and the rest below a track through the live model.
 
 **The rule:** a field added to a live type later must still be refused by the v26 reader, and by the v25 and v24 readers. So before adding a field to a stored type, removing one or reshaping one, copy its present shape into `file/v26.rs` (and into `file/v25.rs` and `file/v24.rs` where those readers read the type through the live model), with every type between it and the root that isn't copied yet, then change the live type. A rule that lets a set hold what an older format refused (format 27's controls) is kept for the older formats too: `file.rs` applies the old rule to what each frozen reader reads.
 
@@ -218,13 +221,29 @@ From format 26 the project may hold `lane_label_width: 300`, the width in points
 
 ## The frozen format-27 reader
 
-`file/v27.rs` reads exactly what format 27 holds, on the same terms as the format-26 reader. Format 27 stores the same shapes as format 26, so its copies are the same: the file, `Project` (with `lane_label_width`), `Track` (with `width`) and a track's devices (the device and its kind). Everything else below a track it reads through the live model. It keeps format 27's controls: an unranged Toggle or Enum on a number loads.
+`file/v27.rs` reads exactly what format 27 holds, on the same terms as the format-26 reader. Format 27 stores the same shapes as format 26, so its copies are the same: the file, `Project` (with `lane_label_width`), `Track` (with `width`) and a track's devices (the device and its kind). A track's clips it reads through format 28's copies, as the format-25 reader does, and the rest below a track through the live model. It keeps format 27's controls: an unranged Toggle or Enum on a number loads.
 
 **The rule:** a field added to a live type later must still be refused by the v27 reader, and by the v26, v25 and v24 readers. So before adding a field to a stored type, removing one or reshaping one, copy its present shape into `file/v27.rs` (and into each older reader that reads the type through the live model), with every type between it and the root that isn't copied yet, then change the live type.
 
 `crates/qtable-engine/tests/fixtures/format-27/` holds sets the format-27 writer saved (the `version: 27` line stays as it is), among them `widths.ron` and `unranged-choices.ron`, which holds an unranged Toggle and Enum on a number. Tests load each through the frozen reader, compare it with the same text read as the current format, plant an unknown field in each copied struct, and plant one in the project and a track of each older format's `messages.ron`, which every frozen reader refuses.
 
 Format 28 is the format that Triggers and target references store into (decided 2026-12-20, so that both ship on one format). Its Triggers device kind is a variant of the stored device kind, so each frozen reader (formats 24 to 27) reads a track's devices through its own copies of the device and its kind, and refuses a Triggers device in a set whose header names its format.
+
+## The frozen format-28 reader
+
+`file/v28.rs` reads exactly what format 28 holds, on the same terms as the format-27 reader. Format 28 shipped in release 4.5.0 with the Triggers device kind, and takes a target reference as text inside a stored expression. Its copies run from the file to the device kind: the file, `Project`, `Track` and a track's devices (the device and its kind, Triggers included), so the next format can add to a track or a device, or to a device kind, with this reader refusing it. Format 29 brought copies of a clip's types and of a message lane and a Triggers row (below); what has no copy it reads through the live model, and the first change to one of those types brings its copy here.
+
+**The rule:** a field added to a live type later must still be refused by the v28 reader, and by the v27, v26, v25 and v24 readers. So before adding a field to a stored type, removing one or reshaping one, copy its present shape into `file/v28.rs` (and into each older reader that reads the type through the live model), with every type between it and the root that isn't copied yet, then change the live type.
+
+`crates/qtable-engine/tests/fixtures/format-28/` holds format-28 sets (the `version: 28` line stays as it is). The format-28 writer saved six of them, `triggers.ron` and `message-references.ron` among them; `path-variables.ron`, `unranged-choices.ron` and `widths.ron` are the format-27 fixtures with the header changed, since format 28 changed no shape they hold. Tests load each through the frozen reader, compare it with the same text read as the current format, plant an unknown field in each copied struct, and plant one in the project and a track of each older format's `messages.ron`, which every frozen reader refuses.
+
+Format 29 gave a hit its chance, so the copies now run down a clip too: `Slot28`, `Clip28`, `Lane28` and `Event28`, a hit without `chance`. The format-24 reader reads its hits through `Event28`, and formats 25 to 27 read clips through `Slot28`, so each of them refuses a hit that holds `chance`. The copies of a message lane and a Triggers row (`MessageLane28`, `TriggerRow28`) quote each bare set item that the grammar of 2026-12-21 would read as arithmetic or a reference (`pick(1/4, 1/8)`, `pick(hit.wav, a)`), then parse the text by the live grammar.
+
+Format 29 is the format that the next release stores into (decided 2026-12-21, so that its stored changes ship together). It opens with no stored shape of its own: each change adds its shape to it, and the frozen readers for formats 24 to 28 refuse what it adds.
+
+From format 29 the device that formats 24 to 28 stored as `kind: Target((…))` is stored as `kind: Surface((…))`: the Target device became the Control Surface (decided 2026-12-21). The fields inside are unchanged, and so are `target_path`, the parameter its path variables answer under, and an envelope lane's `target:`, which names what a lane drives on any device. The frozen readers turn `Target` into `Surface` on the way in, and a device or definition named "Target", the name a new one had, opens named "Control Surface"; a name the user typed stays. Format 29 takes no alias: a version-29 file holding `Target((` is refused, so each format has one spelling.
+
+From format 29 a track's `devices` may stand in any order (decided 2026-12-21). The stored shape is unchanged. Up to format 28 a chain had to keep its devices in category order (Particles, then Targets, as Control Surfaces were called then, and Triggers, then Monitors), which stays a valid order, so a format-24 to format-28 set opens with each chain as it was saved. Placement stays: a Control Surface, a Triggers device or Particles only on a track that holds clips, a Monitor on any chain. The order is the order a track's messages pass the chain in: a Monitor on a track shows the clip's own messages and what the devices stored before it send, so moving a device across it changes what it shows and nothing else.
 
 ## The Triggers device (format 28)
 
@@ -241,31 +260,43 @@ kind: Triggers((
 ```
 
 - `path` is the device's Path, which each relative row sits under after the track's: `/debug` and a row `/id 0` send `/debug/id 0` (under the output's and track's paths). It holds no brace: path variables belong to a Target Path. The writer leaves it out while empty.
-- `entries` holds the rows in list order, at most 128. Each has a `key`, lowercase letters, digits, `_` or `-`, fixed when the row is made and unique in the list; a hit names it as `definition: (device: ..., key: ...)`, as it names a Target's event, and so does a mapping's `Event` control. Reordering the rows re-points nothing.
+- `entries` holds the rows in list order, at most 128. Each has a `key`, lowercase letters, digits, `_` or `-`, fixed when the row is made and unique in the list; a hit names it as `definition: (device: ..., key: ...)`, as it names a Surface's event, and so does a mapping's `Event` control. Reordering the rows re-points nothing.
 - A row's `path` and `arguments` store as a clip's message lane's do (see "Clip-owned messages" above): `Relative` or `Absolute`, and at most 16 finite, typed values. A row with no `arguments` sends a bare address. A row may hold expressions, as a message lane does (`/{pick(0..3)}/go {rand(0, 9)}`); they store as typed.
 - `name` is optional, shown instead of the message when set, and left out while empty.
 - A hit of a row holds no `arguments` and no path-variable pins: the row holds the message, so a change to it changes what every hit sends.
 - Two rows may hold the same message.
 
+Fill expands a list in the new-row field before rows are stored: a brace group fills only when it
+holds `..` or a comma outside brackets and quotes. Other groups go to the message parser; lone names
+such as `{intro}` and `{box}` are refused as plain values that need no braces. Fill stores only the resulting
+messages, with no change to the stored shape. See [Expressions](expressions.md#other-braces).
+
 See `crates/qtable-engine/tests/fixtures/v28-triggers.ron`, which the current writer saves byte for byte.
 
-A Triggers row holds no reference (below): a row also fires by hand, by a note or by a key, with no clip's track behind it. A set whose row holds one is refused on load.
+A Triggers row may hold a Surface reference from format 29 (below): it reads the track its device sits on, at a clip hit's beat or at the moment of a press. A build before format 29 refused one, and calls a set that holds one newer.
 
-## Target references in messages (format 28)
+## Surface references in messages (format 28)
 
-From format 28 a message lane's argument may read a value instead of drawing one (decided 2026-12-20): `{target.opacity}` sends what the clip's track's Target would send for its parameter keyed `opacity`, and `{target.pos.y}` the argument keyed `y` of a parameter with several. It stores as the text between the braces, beside the other expressions:
+From format 28 a message lane's argument may read a value instead of drawing one (decided 2026-12-20). Format 28 spelled it `{target.opacity}`; from format 29 the word is `surface.` (decided 2026-12-21, with the device's new name), and `target.` still reads. `{surface.opacity}` sends what the clip's track's Control Surface would send for its parameter keyed `opacity`, and `{surface.pos.y}` the argument keyed `y` of a parameter with several ([References](expressions.md#references) tells what it reads). It stores as the text between the braces, beside the other expressions:
 
 ```ron
-arguments: [Float(0.0), Expr("target.opacity"), Int(3000)],
+arguments: [Float(0.0), Expr("surface.opacity"), Int(3000)],
 ```
 
-- The text is `target.`, a parameter's key, and for a parameter with several arguments `.` and the argument's key: lowercase letters, digits, `_` and `-`. A hyphen belongs to the key (`target.gain-2`). A key is the one `key:` a parameter or argument stores (see "Targets and their definitions"), which renaming or reordering leaves alone, so a reference survives both.
-- It stands alone as a whole argument. A set refuses one that holds it in a path, in a function's set (`pick(0, target.opacity)`; quoted, `"target.opacity"` is a name like any other), with a name after it, or malformed (`target.`, `target.a.b.c`, an uppercase key), with the message the Message field gives.
-- Its type is the argument's own, converted as the Target converts it: a Float sends a Float, a Toggle on an Int an Int 0 or 1, a Bool `T` or `F`, an Enum the chosen option's value. A Text argument can't be read.
-- It names a parameter of the Target on the clip's own track, looked up by key across the track's Targets. It resolves to nothing when no Target there has the key, when two do, or when a parameter with several arguments is named without one. Typing such a reference is refused; one that comes to name nothing later (its parameter or argument removed, its Target deleted, its clip moved or pasted to a track without the key) stays as typed and its hits send nothing; the lane can be retyped keeping it, while a reference the retyping adds is checked as any typed one. A set holding one opens as any other.
-- No new field or variant comes with it; format 28's bump covers it, so a build before format 28 calls the set newer rather than invalid. The frozen readers for formats 25 to 27 read expressions through the live types, so they take a reference typed by hand into a file of their format, as the format-25 reader takes a `step`; the format-24 reader keeps its own copy of the message lane, which holds no expression, and refuses one. No older writer saved a reference, because every older parser refused `{target.opacity}` ("braces in a message hold a function").
+- The text is `surface.` (or `target.`, the word format 28 shipped with, which every later format still reads and keeps as typed, decided 2026-12-21), a parameter's key, and for a parameter with several arguments `.` and the argument's key: lowercase letters, digits, `_` and `-`. A hyphen belongs to the key (`surface.gain-2`). A key is the one `key:` a parameter or argument stores (see "Control Surfaces and their definitions"), which renaming or reordering leaves alone, so a reference survives both.
+- In format 28 it stood alone as a whole argument. From format 29 it may sit anywhere in an expression that a number may, in an argument (`Expr("surface.cutoff * 0.5")`, `Expr("pick(0, surface.opacity)")`) or in an address (`/{clamp(round(surface.box), 0, 48)}/on`), and stores inside the expression's text as typed (decided 2026-12-22). Quoted, `"surface.opacity"` is a name like any other. A set refuses one malformed (`surface.`, `surface.a.b.c`, an uppercase key), with the message the Message field gives.
+- An expression round one is parsed when the set opens without asking its track what the parameter's type is; one the track can't work with (arithmetic on a parameter that sends text, an address part that could be negative) opens as a message that reads nothing does, counted and sending nothing.
+- Its type is the argument's own, converted as the Surface converts it: a Float sends a Float, a Toggle on an Int an Int 0 or 1, a Bool `T` or `F`, an Enum the chosen option's value. A Text argument can't be read.
+- It names a parameter of the Surface on the clip's own track, looked up by key across the track's Surfaces. It resolves to nothing when no Surface there has the key, when two do, or when a parameter with several arguments is named without one. Typing such a reference is refused; one that comes to name nothing later (its parameter or argument removed, its Surface deleted, its clip moved or pasted to a track without the key) stays as typed and only the message line reading it sends nothing; the lane can be retyped keeping it, while a reference the retyping adds is checked as any typed one. A set holding one opens as any other.
+- No new field or variant comes with it; format 28's bump covers it, so a build before format 28 calls the set newer rather than invalid. The frozen readers for formats 25 to 27 parse expressions by the live grammar, once they have quoted the bare set items an older set typed as names (see "The frozen format-28 reader"), so they take a reference typed by hand into a file of their format, as the format-25 reader takes a `step`; the format-24 reader keeps its own copy of the message lane, which holds no expression, and refuses one. No older writer saved a reference, because every older parser refused `{target.opacity}` ("braces in a message hold a function").
 
-See `crates/qtable-engine/tests/fixtures/v28-target-references.ron`, which the current writer saves byte for byte.
+From format 29 the text may name the Surface as well, by its device's name in quotes (`Expr("surface(\"Layer B\").opacity")` in the file, `\"` being RON's own escape; accepted 2026-12-21, built 2026-12-22): the device's `name` exactly, with a `\` before a quote or a backslash in it, and no space outside the quotes. It resolves on that Surface alone, and to nothing when no Surface on the track has the name or when two do. Renaming a Surface in qtable rewrites these texts on its track (decided 2026-12-22), so a file edited by hand needs the same change in both. No new field or variant comes with it, and no older writer saved one, since every older parser took `surface(…)` for a function it didn't have.
+
+From format 29 the text may also be `path.` and the **name** of a path variable of the Surface on the clip's own track (`Expr("path.box")`, `/{path.box}/debug/id`; decided 2026-12-22): the variable's `name`, not its `key`, as the Target Path's braces hold it. It is lowercase letters, digits, `_` and `-`. Renaming a variable in qtable rewrites these texts on its track, so a file edited by hand needs the same change in both. It resolves to nothing when no Surface there has the name or when two do, and a variable whose values mix numbers and names can't be read in an argument; such a message opens and sends nothing, as above. No new field or variant comes with it, and no older writer saved one, since every older parser refused `path.` in braces. A bare set item spelled that way in an older set (`pick(path.wav, a)`) opens quoted.
+
+From format 29 a Triggers row's arguments may hold one too, stored the same way (`arguments: [Expr("surface.opacity"), Int(2000)]`) and under the same rules; it reads the Surface on the track its device sits on, and a row is counted with the message lanes that read nothing. No new field or variant comes with it. The frozen format-28 reader (the one older format with Triggers) reads a row through its own copy, `StoredTriggerRow28`, but reads the expressions in it with the live parser, so it takes a row reference typed by hand into a format-28 file; no older writer saved one.
+
+See `crates/qtable-engine/tests/fixtures/v28-target-references.ron` and, for a row, `v29-row-references.ron`, which the current writer saves byte for byte.
 
 ## Changing the format
 
@@ -273,3 +304,92 @@ See `crates/qtable-engine/tests/fixtures/v28-target-references.ron`, which the c
 - Add the previous format's frozen reader and a fixture its writer saved in the same change, before the bump. A fixture written by the previous format's writer shows that old sets still load and save as they did. A bump changes only the `version:` line of each current fixture and example, and leaves the frozen fixtures alone.
 - Add every new stored type to `STORED_TYPES` in `crates/qtable-engine/tests/strict_stored_fields.rs`. That test plants an unknown field in each struct of every fixture and example and expects the load to refuse it.
 - Note the bump in CHANGELOG.md. A release's heading records its format (see [releasing.md](releasing.md)).
+
+## Message blocks (format 29)
+
+From format 29, a clip's message lane and a Triggers row may store up to 16 nonblank lines. A block
+holds a list of typed message parts, setter text or comment text:
+
+```ron
+Message((
+    key: ("m1"),
+    lines: [
+        Comment("-- cue and its light"),
+        Setter("surface.cue += 1"),
+        Message((path: Relative("/cue/go"), arguments: [Expr("step(1..8)")])),
+        Message((path: Absolute("/log"), arguments: [Float(1.0)])),
+    ],
+))
+```
+
+A Triggers entry uses the same `lines` field alongside its existing `key` and optional `name`.
+A lane or row of one message keeps its existing `path` and `arguments` fields and writes no `lines`; one of a
+single setter or comment writes `lines`.
+The two spellings are exclusive: a stored lane or row cannot hold both. Each message keeps its OSC
+types, including Floats and quoted Strings. Comments begin with `--`, hold at most 1024 characters, stay as typed and send nothing.
+A setter stores as its text, as it reads in the field; what it writes while a clip plays is never stored.
+Blank lines are dropped while parsing text. A set with invalid lines or more than 16 lines is refused.
+
+Every message line sends in order on each hit, under its own relative or absolute address. Draws
+and counts are shared across the hit's lines. A reference that cannot be read skips only its line.
+See [Expressions](expressions.md#several-lines) and `crates/qtable-engine/tests/fixtures/v29-message-blocks.ron`.
+The frozen format-28 reader retains the former lane and row shapes and refuses `lines`; formats 25
+through 27 also keep the single-message lane shape. Their existing expressions still read as before.
+
+## Arithmetic in expressions (format 29)
+
+From format 29 an expression may do arithmetic (decided 2026-12-21): `+`, `-`, `*`, `/` and `%` over
+numbers and calls, with brackets, calls inside calls and set items that are expressions:
+`Expr("60 + pick(0, 3, 7, 10)")`, `path: Relative("/{pick(0..3) + 1}/go")`. Bools may form a set
+(`pick(true, false)`). It stores as the text typed, as every expression does, so no field or variant comes
+with it. What it means, and what an address may hold, is in [Expressions](expressions.md#arithmetic).
+
+Some text that read as a name before reads as arithmetic now: `pick(1/4, 1/8)` was two names and is now two
+Floats. In an address, format 28 read `pick(1-2, 5)` as the text 1-2 or 5; format 29 reads `1-2` as
+arithmetic and refuses it there, since it reaches -1. The readers for formats 25 to 28 quote
+each bare set item whose reading changed, as the set opens, so it sends what it sent: `pick(1/4, 1/8)` opens
+as `pick("1/4", "1/8")` and saves so in format 29. A bare item that starts with a scope word and a dot
+(`hit.wav`), kept now for reads, is quoted the same way. Text that reads alike in both grammars keeps its
+bytes, so the format-25 and format-28 fixtures still save byte for byte; a quoted pick draws anew once, since
+a draw follows its spelling. A format-29 file is read by the new grammar alone, so `pick(1/4, 1/8)` in it is
+arithmetic, and a build before format 29 refuses such a set as newer.
+
+Format 29 also brings the functions of numbers (decided 2026-12-14, built 2026-12-22): `min`, `max`, `clamp`,
+`scale`, `round`, `floor`, `ceil`, `int`, `float` and `abs`, and the maths, `sin`, `cos`, `tan`, `sqrt`,
+`pow`, `exp`, `log`, `pi()`, `mix` and `sign` (built the same day), as in `Expr("round(scale(rand(0, 1.0), 0, 1, 40,
+127))")`, and `rand` taking any two numbers as its bounds (`Expr("rand(0, pick(1, 10))")`). They store as the
+text typed too, so they add no field or variant. No set from format 28 or earlier holds them: that grammar
+refused a function it didn't know and read no bracket inside a call's items.
+
+So does `chance(percent)` (decided 2026-12-21, built 2026-12-22), a Bool, and its `true` form `truechance`:
+`Expr("chance(25)")`, or `/{chance(50)}/x` in an address. Every function that draws has a `true` form, made by
+the prefix; `step` and the functions of numbers have none, and a set holding `truestep` is refused when it
+loads ("step draws nothing, so it has no true form").
+
+`hit.n` (decided 2026-12-21, built 2026-12-22), the count of hits, stores as typed too: `Expr("hit.n + 1")`,
+`/{hit.n % 8}/on`. A build before format 29 read no `hit.n` between braces, and a set item spelled
+so in format 28 or earlier (`pick(hit.n, a)`) opens quoted, `pick("hit.n", a)`, so it still sends the name.
+
+The time reads `clip.phase`, `clip.beat`, `set.beat` and `set.tempo` (decided 2026-12-21, built 2026-12-22)
+store as typed too: `Expr("sin(clip.phase)")`, `/{round(clip.beat) % 16}/on`. A set item spelled so in format 28
+or earlier (`pick(clip.phase, a)`) opens quoted, as `hit.n` does.
+
+So do `ms(beats)`, `sec(beats)` and `beats(ms)` (decided 2026-12-21, built 2026-12-22), musical time to clock
+time and back at the send's tempo: `Expr("ms(0.75)")`. The set holds the beats typed, never the milliseconds.
+
+A draw name (decided 2026-12-16, built 2026-12-22) stores as typed too: `Expr("pick(0..3; a)")`. Format 28
+read a `;` as part of a bare name, so the readers for formats 25 to 28 quote a bare set item that holds one,
+as they quote the items above: `pick(a;b, c)` opens as `pick("a;b", c)`.
+
+## A hit's chance (format 29)
+
+From format 29 any hit, a Surface event's, a message lane's or a Triggers row's, may hold `chance`: a
+whole percentage from 0 to 100, how likely the hit is to fire each time its turn comes:
+
+```ron
+(position: 1.0, message: ("m1"), chance: 25)
+```
+
+A hit without it fires every time, as every hit did up to format 28, and the writer leaves it out at
+100. A value above 100 is refused. The frozen readers for formats 24 to 28 refuse the field. See
+[A hit's chance](expressions.md#a-hits-chance) for how a hit draws.

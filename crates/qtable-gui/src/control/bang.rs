@@ -5,7 +5,7 @@ use iced::widget::canvas::{Frame, Path};
 use iced::{Point, Rectangle};
 
 pub(crate) struct Bang {
-    /// An inactive Target keeps its controls editable, but dims their faces.
+    /// An inactive Surface keeps its controls editable, but dims their faces.
     pub active: bool,
     /// Text drawn instead of the starburst, at the right with the compact padding.
     pub label: Option<String>,

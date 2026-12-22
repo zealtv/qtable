@@ -1,10 +1,10 @@
-//! Path variables as a control (the second of four builds, 2026-12-09): a Target's variables
+//! Path variables as a control (the second of four builds, 2026-12-09): a Surface's variables
 //! answer in the parameter seam as one address-less parameter under the reserved key
 //! `target_path`, one argument per variable. A hit that pins no value, and the bang, take the
 //! control's value: the stored one, or the one automation gives at the hit's own beat, sampled on
 //! the scheduler when the hit is sent. A change of the variable sends nothing; parameters under a
 //! variable path follow it too (`path_variable_routing.rs`).
-use qtable_engine::edit::{self, EditReport, ProjectEdit, TargetEdit};
+use qtable_engine::edit::{self, EditReport, ProjectEdit, SurfaceEdit};
 use qtable_engine::engine::{Command, Engine};
 use qtable_engine::file;
 use qtable_engine::model::*;
@@ -23,13 +23,13 @@ fn apply(p: &mut Project, edit: ProjectEdit) -> EditReport {
     edit::apply(p, edit).unwrap()
 }
 
-fn edit_target(device: DeviceId, edit: TargetEdit) -> ProjectEdit {
-    ProjectEdit::EditTarget { device, edit }
+fn edit_surface(device: DeviceId, edit: SurfaceEdit) -> ProjectEdit {
+    ProjectEdit::EditSurface { device, edit }
 }
 
 /// A set with one Output on `port` and one track routed to it, whose slot 0 holds an unlooped
-/// clip of `hits` hits of `/debug/id`, `spacing` ticks apart and none pinned, on a Target whose
-/// path is `/{box}`, `box` = `values`. Returns the set and the Target's device.
+/// clip of `hits` hits of `/debug/id`, `spacing` ticks apart and none pinned, on a Surface whose
+/// path is `/{box}`, `box` = `values`. Returns the set and the Surface's device.
 fn following_hits(port: u16, hits: u64, spacing: u64, values: &str) -> (Project, DeviceId) {
     let mut p = Project {
         tempo: Tempo::new(120.0).unwrap(),
@@ -68,9 +68,9 @@ fn following_hits(port: u16, hits: u64, spacing: u64, values: &str) -> (Project,
     p.validate().unwrap();
     apply(
         &mut p,
-        edit_target(
+        edit_surface(
             device,
-            TargetEdit::AddVariable {
+            SurfaceEdit::AddVariable {
                 name: "box".into(),
                 values: VariableValues::parse(values).unwrap(),
             },
@@ -268,9 +268,9 @@ fn a_pinned_hit_keeps_its_value_under_the_envelope() {
     let (mut p, device) = following_hits(receiver.addr().port(), 2, 960, "0..3");
     apply(
         &mut p,
-        edit_target(
+        edit_surface(
             device,
-            TargetEdit::AddVariable {
+            SurfaceEdit::AddVariable {
                 name: "row".into(),
                 values: VariableValues::parse("0..3").unwrap(),
             },
@@ -298,7 +298,7 @@ fn the_bang_takes_the_stored_value_or_the_envelope_s() {
     let (mut p, device) = following_hits(receiver.addr().port(), 0, 960, "0..3");
     let event = EventRef {
         device,
-        key: p.target_view(device).unwrap().events()[0].key.clone(),
+        key: p.surface_view(device).unwrap().events()[0].key.clone(),
     };
     let fire = |engine: &mut Engine| {
         engine
@@ -327,7 +327,7 @@ fn a_change_of_the_variable_sends_nothing() {
     // next change goes where the variable then points.
     let receiver = TestReceiver::bind().unwrap();
     let (mut p, device) = following_hits(receiver.addr().port(), 0, 960, "0..3");
-    let definition = p.target_view(device).unwrap().instance.definition;
+    let definition = p.surface_view(device).unwrap().instance.definition;
     apply(
         &mut p,
         ProjectEdit::EditDefinition {
@@ -380,7 +380,7 @@ fn a_parameter_s_first_send_goes_where_the_stored_value_points() {
     // box 2, not to the variable's first value.
     let receiver = TestReceiver::bind().unwrap();
     let (mut p, device) = following_hits(receiver.addr().port(), 0, 960, "0..3");
-    let definition = p.target_view(device).unwrap().instance.definition;
+    let definition = p.surface_view(device).unwrap().instance.definition;
     apply(
         &mut p,
         ProjectEdit::EditDefinition {
@@ -402,9 +402,9 @@ fn the_variables_answer_in_the_parameter_seam_with_no_address() {
     let (mut p, device) = following_hits(9000, 1, 960, "0..48");
     apply(
         &mut p,
-        edit_target(
+        edit_surface(
             device,
-            TargetEdit::AddVariable {
+            SurfaceEdit::AddVariable {
                 name: "group".into(),
                 values: VariableValues::parse("strings, brass").unwrap(),
             },
@@ -444,18 +444,18 @@ fn the_variables_answer_in_the_parameter_seam_with_no_address() {
     // One variable names its lane itself.
     apply(
         &mut p,
-        edit_target(
+        edit_surface(
             device,
-            TargetEdit::RemoveVariable(VariableKey("group".into())),
+            SurfaceEdit::RemoveVariable(VariableKey("group".into())),
         ),
     );
     assert_eq!(p.parameter(&target).unwrap().name, "box");
     // With no variable, no parameter.
     apply(
         &mut p,
-        edit_target(
+        edit_surface(
             device,
-            TargetEdit::RemoveVariable(VariableKey("box".into())),
+            SurfaceEdit::RemoveVariable(VariableKey("box".into())),
         ),
     );
     assert!(p.parameter(&target).is_none());
@@ -464,7 +464,7 @@ fn the_variables_answer_in_the_parameter_seam_with_no_address() {
 #[test]
 fn the_control_value_is_stored_none_at_the_first_value() {
     let (mut p, device) = following_hits(9000, 1, 960, "2..9");
-    let stored = |p: &Project| p.target_view(device).unwrap().variables()[0].value.clone();
+    let stored = |p: &Project| p.surface_view(device).unwrap().variables()[0].value.clone();
     apply(&mut p, set_control(device, 7.0));
     assert_eq!(stored(&p), Some(PathValue::Int(7)));
     apply(&mut p, set_control(device, 2.0));
@@ -476,9 +476,9 @@ fn the_control_value_is_stored_none_at_the_first_value() {
     // Names store the name.
     apply(
         &mut p,
-        edit_target(
+        edit_surface(
             device,
-            TargetEdit::SetVariableValues {
+            SurfaceEdit::SetVariableValues {
                 variable: VariableKey("box".into()),
                 values: VariableValues::parse("a, b, c").unwrap(),
             },
@@ -506,9 +506,9 @@ fn a_lane_on_the_variable_follows_its_set_of_values() {
     };
     let report = apply(
         &mut p,
-        edit_target(
+        edit_surface(
             device,
-            TargetEdit::SetVariableValues {
+            SurfaceEdit::SetVariableValues {
                 variable: VariableKey("box".into()),
                 values: VariableValues::range(0, 1),
             },
@@ -522,9 +522,9 @@ fn a_lane_on_the_variable_follows_its_set_of_values() {
     assert_eq!(report.converted_points, 1);
     apply(
         &mut p,
-        edit_target(
+        edit_surface(
             device,
-            TargetEdit::SetVariableValues {
+            SurfaceEdit::SetVariableValues {
                 variable: VariableKey("box".into()),
                 values: VariableValues::range(1, 5),
             },
@@ -537,11 +537,11 @@ fn a_lane_on_the_variable_follows_its_set_of_values() {
     );
     // Names keep their name where the new list holds it: a, b, c becoming c, a turns a into 1
     // and c into 0; b, gone, takes the nearest index.
-    let names = |values: &str| TargetEdit::SetVariableValues {
+    let names = |values: &str| SurfaceEdit::SetVariableValues {
         variable: VariableKey("box".into()),
         values: VariableValues::parse(values).unwrap(),
     };
-    apply(&mut p, edit_target(device, names("a, b, c")));
+    apply(&mut p, edit_surface(device, names("a, b, c")));
     if let Some(Lane::Envelope(envelope)) =
         p[CHASE].slots[0].clip.as_mut().unwrap().lanes.last_mut()
     {
@@ -554,13 +554,13 @@ fn a_lane_on_the_variable_follows_its_set_of_values() {
             .to_vec();
     }
     p.validate().unwrap();
-    apply(&mut p, edit_target(device, names("c, a")));
+    apply(&mut p, edit_surface(device, names("c, a")));
     assert_eq!(points(&p), [1.0, 1.0, 0.0]);
     let report = apply(
         &mut p,
-        edit_target(
+        edit_surface(
             device,
-            TargetEdit::RemoveVariable(VariableKey("box".into())),
+            SurfaceEdit::RemoveVariable(VariableKey("box".into())),
         ),
     );
     assert!(points(&p).is_empty(), "the lane goes with its variable");
@@ -572,7 +572,7 @@ fn target_path_is_reserved_and_no_entry_takes_it() {
     let error = EntryKey(TARGET_PATH.into()).validate().unwrap_err().0;
     assert!(error.contains("target_path"), "{error}");
     let (mut p, device) = following_hits(9000, 0, 960, "0..3");
-    let definition = p.target_view(device).unwrap().instance.definition;
+    let definition = p.surface_view(device).unwrap().instance.definition;
     apply(
         &mut p,
         ProjectEdit::EditDefinition {
@@ -584,7 +584,7 @@ fn target_path_is_reserved_and_no_entry_takes_it() {
         },
     );
     let keys: Vec<_> = p
-        .target_view(device)
+        .surface_view(device)
         .unwrap()
         .parameters()
         .iter()
@@ -617,14 +617,14 @@ fn the_example_set_s_stepped_clip_sends_four_following_hits_to_four_addresses() 
 }
 
 #[test]
-fn a_target_takes_at_most_16_path_variables() {
+fn a_surface_takes_at_most_16_path_variables() {
     let (mut p, device) = following_hits(9000, 1, 960, "0..3");
     let add = |p: &mut Project, i: usize| {
         edit::apply(
             p,
-            edit_target(
+            edit_surface(
                 device,
-                TargetEdit::AddVariable {
+                SurfaceEdit::AddVariable {
                     name: format!("v{i}"),
                     values: VariableValues::range(0, 1),
                 },
@@ -634,14 +634,14 @@ fn a_target_takes_at_most_16_path_variables() {
     for i in 1..16 {
         add(&mut p, i).unwrap();
     }
-    assert_eq!(p.target_view(device).unwrap().variables().len(), 16);
+    assert_eq!(p.surface_view(device).unwrap().variables().len(), 16);
     let error = add(&mut p, 16).unwrap_err();
     assert!(error.to_string().contains("at most 16"), "{error}");
 }
 
 #[test]
 fn a_lane_on_a_variable_goes_when_its_clip_moves_to_another_track() {
-    // The variable belongs to the Target instance, which no definition carries: on another
+    // The variable belongs to the Surface instance, which no definition carries: on another
     // track the lane has nothing to automate and goes, counted, as a pin does.
     let (mut p, device) = following_hits(9000, 2, 960, "0..3");
     automate(&mut p, device, &[(0, 0.0), (960, 3.0)]);
@@ -672,9 +672,9 @@ fn a_lane_on_a_variable_pasted_on_its_own_track_fits_the_set_there() {
     let carried = edit::Carried::from_clip(&p.definitions, &p[CHASE], &clip);
     apply(
         &mut p,
-        edit_target(
+        edit_surface(
             device,
-            TargetEdit::SetVariableValues {
+            SurfaceEdit::SetVariableValues {
                 variable: VariableKey("box".into()),
                 values: VariableValues::range(0, 3),
             },
@@ -731,9 +731,9 @@ fn a_variable_s_argument_reads_alike_alone_and_with_its_parameter() {
     let (mut p, device) = following_hits(9000, 1, 960, "0..3");
     apply(
         &mut p,
-        edit_target(
+        edit_surface(
             device,
-            TargetEdit::AddVariable {
+            SurfaceEdit::AddVariable {
                 name: "group".into(),
                 values: VariableValues::parse("strings, brass, all").unwrap(),
             },

@@ -38,9 +38,11 @@
 # with --select-first-clip, which keeps that clip selected after the launch).
 # QTABLE_CAPTURE_CONTENT=1 with QTABLE_CAPTURE_REGION=delete|paste|duplicate|sawtooth runs a region edit
 # at startup; with --show-one-lane, sawtooth duplicates a 16th of the Opacity ramp three times.
-# QTABLE_CAPTURE_LINE=header|point (with --select-first-clip, --show-tab-events or --show-tab-overview) selects the clip's first
-# row by its header, or its first envelope row with that envelope's second point, so the Message row reads out that lane's
+# QTABLE_CAPTURE_LINE=header|message|point (with --select-first-clip, --show-tab-events or --show-tab-overview) selects the clip's first
+# row by its header (message: its first message lane's), or its first envelope row with that envelope's second point, so the Message row reads out that lane's
 # message; a selected hit is the startup selection (crates/qtable-gui/tests/fixtures/paths.ron shows two outputs).
+# QTABLE_CAPTURE_MESSAGE_TEXT=<text>, with QTABLE_CAPTURE_LINE=message, types that into the Message field and presses Return
+# (try 'surface.opacity += 0.2' or 'surface.nope = 1' on crates/qtable-gui/tests/fixtures/setters.ron).
 # QTABLE_CAPTURE_ZOOM=<start>,<visible> zooms the shown clip's editor to that window in ticks, through the
 # ordinary zoom action (try 960,1920 with --show-tab-events, --show-one-lane or --show-tab-overview).
 # QTABLE_CAPTURE_OPEN_GROUPS=1 opens the shown clip's Triggers groups into their rows' lanes, as their triangles do
@@ -50,6 +52,9 @@
 # QTABLE_CAPTURE_SCROLL=<points> scrolls the Events/Overview lane list down that far (clamped to its end),
 # to show the ruler header staying put (try 400 with --show-tab-overview and QTABLE_CAPTURE_WINDOW=1400x600).
 # QTABLE_CAPTURE_CHAIN=drag-monitor[-drop] holds a Browser Monitor at the chain's right edge, then optionally drops it.
+# QTABLE_CAPTURE_CHAIN=order-drag puts Particles before the shown track's Target and an open Monitor after both, then
+# holds the Monitor over the gap before the Target; order-drop moves it there and shows its Info View text (try
+# examples/grid-demo.ron with --select-first-clip, QTABLE_CAPTURE_LAUNCH_SCENE=1 and QTABLE_CAPTURE_DETAIL_VIEW=both).
 # QTABLE_CAPTURE_CHAIN=drag-right[-drop] holds a Browser Monitor far right of a Target in a wide window (try QTABLE_CAPTURE_WINDOW=1600x800), then optionally drops it.
 # QTABLE_CAPTURE_OTHER_ENVELOPES=off hides the Envelopes tab's other envelopes, as the Control chooser's
 # Show other envelopes does, without saving the choice (try --show-one-lane or --show-control-chooser).
@@ -60,7 +65,8 @@
 # QTABLE_CAPTURE_WINDOW=<width>x<height> opens the window at that size in points (short-window checks).
 # QTABLE_CAPTURE_CHAIN=triggers adds a Triggers device of sixteen rows to the shown track (with --select-first-track),
 # a key and a note mapped to two of them; triggers-expanded expands it, triggers-selected also selects a row to type
-# in place, and triggers-map shows it collapsed in MIDI Map Mode; triggers-range adds a note range from C2 over the
+# in place, triggers-block makes the third row a block of three lines and selects it (triggers-block-refused then
+# submits it with a fill group on its second line), and triggers-map shows it collapsed in MIDI Map Mode; triggers-range adds a note range from C2 over the
 # list, and triggers-range-map shows that in MIDI Map Mode.
 # QTABLE_CAPTURE_CHAIN=monitor-table or monitor-log adds an expanded Monitor to the shown track's chain, plays and
 # launches the first scene (with --select-first-track, --select-first-group or --select-first-output and

@@ -9,7 +9,7 @@ use qtable_engine::generator::{
 };
 use qtable_engine::model::{
     DefinitionId, Definitions, Device, DeviceHost, DeviceId, DeviceKind, MonitorDevice, OscAddress,
-    OscArgument, ProbeDevice, PulseDevice, StreamClass, StreamDecl, StreamOutput, TargetDevice,
+    OscArgument, ProbeDevice, PulseDevice, StreamClass, StreamDecl, StreamOutput, SurfaceDevice,
     TrackId,
 };
 use std::time::{Duration, Instant};
@@ -22,7 +22,7 @@ const STREAM: StreamId = StreamId {
 #[test]
 fn only_a_generating_kind_declares_a_stream() {
     assert_eq!(
-        DeviceKind::Target(TargetDevice::new(DefinitionId(1))).stream(),
+        DeviceKind::Surface(SurfaceDevice::new(DefinitionId(1))).stream(),
         None
     );
     assert_eq!(DeviceKind::Monitor(MonitorDevice::default()).stream(), None);

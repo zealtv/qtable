@@ -10,9 +10,9 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
 
-use crate::edit::{ImportOutput, ImportReceiver, ImportTarget, ProjectEdit};
+use crate::edit::{ImportOutput, ImportReceiver, ImportSurface, ProjectEdit};
 use crate::model::{
-    CurrentValue, DefinitionData, DefinitionSource, DeviceId, EntryKey, EntrySource, FieldDef,
+    ChainGap, CurrentValue, DefinitionData, DefinitionSource, EntryKey, EntrySource, FieldDef,
     FieldKey, ModelError, Path, Project, SeedSource, SourceSnapshot, TrackId, validate_address,
 };
 
@@ -21,24 +21,24 @@ use super::map::{
 };
 use super::{Fetched, HostInfo, SourceNode, SourceTree};
 
-/// One track the import places a Target on.
+/// One track the import places a Surface on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ImportTrack {
     pub track: TrackId,
     /// The Target Path this track drives (`/strings`), or None for the default: empty for an
     /// absolute import, the picked subtree for a template.
     pub path: Option<String>,
-    /// The device to insert before; last when None.
-    pub before: Option<DeviceId>,
+    /// The chain gap the Surface goes in, or none chosen: then after the track's last source.
+    pub gap: Option<ChainGap>,
 }
 
 impl ImportTrack {
-    /// `track`, with the default path, after its other devices.
+    /// `track`, with the default path, where an unplaced source lands.
     pub fn new(track: TrackId) -> Self {
         ImportTrack {
             track,
             path: None,
-            before: None,
+            gap: None,
         }
     }
 
@@ -67,7 +67,7 @@ pub enum OutputChoice {
 /// What the user chose.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ImportRequest {
-    /// The tracks to place a Target on; at least one.
+    /// The tracks to place a Surface on; at least one.
     pub tracks: Vec<ImportTrack>,
     /// The subtree to import, as its address (`/strings`); None imports the tree whole.
     pub pick: Option<String>,
@@ -140,7 +140,7 @@ pub enum ImportError {
 impl fmt::Display for ImportError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ImportError::NoTracks => write!(f, "choose a track to place the Target on"),
+            ImportError::NoTracks => write!(f, "choose a track to place the Surface on"),
             ImportError::UnknownTrack(track) => write!(f, "unknown track with id {}", track.0),
             ImportError::UnknownOutput(output) => write!(f, "unknown output with id {}", output.0),
             ImportError::TemplateNeedsSubtree => {
@@ -281,8 +281,8 @@ pub fn plan(
         .validate()
         .map_err(ImportError::Invalid)?;
 
-    // A template's Targets share what lies under the pick, so a pick with nothing under it (a
-    // single method) would make Targets that all send to the picked address.
+    // A template's Surfaces share what lies under the pick, so a pick with nothing under it (a
+    // single method) would make Surfaces that all send to the picked address.
     let others = |mount: &Path| {
         (request.tracks.iter())
             .filter_map(|t| t.path.clone())
@@ -300,7 +300,7 @@ pub fn plan(
         .as_ref()
         .map(|mount| shape(&mapping.definition, mount.as_str()));
 
-    let targets = request
+    let surfaces = request
         .tracks
         .iter()
         .map(|t| {
@@ -308,7 +308,7 @@ pub fn plan(
                 Some(path) => bad_path(path)?,
                 None => Path::default(),
             };
-            // A template Target that drives another of the receiver's targets starts from that
+            // A template Surface that drives another of the receiver's targets starts from that
             // target's own values, not the picked one's (which the definition's defaults hold).
             // A sibling the tree lacks has nothing to compare or start from: it keeps the
             // definition's defaults.
@@ -338,10 +338,10 @@ pub fn plan(
                 }
                 _ => Vec::new(),
             };
-            Ok(ImportTarget {
+            Ok(ImportSurface {
                 track: t.track,
                 path,
-                before: t.before,
+                at: t.gap,
                 values,
             })
         })
@@ -360,7 +360,7 @@ pub fn plan(
     let edit = ProjectEdit::ImportReceiver(Box::new(ImportReceiver {
         output,
         definition: mapping.definition.clone(),
-        targets,
+        surfaces,
         template: mount,
     }));
     Ok(ImportPlan { edit, mapping })
@@ -464,11 +464,11 @@ impl Sibling<'_> {
     }
 }
 
-/// What a template's Targets would share of `definition`: each entry that came from under `mount`,
+/// What a template's Surfaces would share of `definition`: each entry that came from under `mount`,
 /// as its address below the mount and its form. A node's own method (at `mount` itself) stays
 /// absolute, so it is no part of it. Whether an entry is an event or a parameter is left out: a
 /// sibling that reports no value for a parameter infers an event there, yet takes the same message,
-/// and its Target keeps the picked subtree's default.
+/// and its Surface keeps the picked subtree's default.
 fn shape(definition: &DefinitionData, mount: &str) -> HashSet<(String, String)> {
     entries(definition)
         .filter_map(|(_, source, _)| {

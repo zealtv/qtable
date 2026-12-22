@@ -28,12 +28,10 @@ impl MessageKey {
 
 /// One message, played by every bang that names its key. Values live here, so a
 /// later per-hit-value rule can use Event's existing arguments without changing identity.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct MessageLane {
     pub key: MessageKey,
-    pub path: MessagePath,
-    pub arguments: Vec<MessageArgument>,
+    pub block: MessageBlock,
 }
 
 /// A message lane's address: its text as typed and stored, with any expressions in their
@@ -68,9 +66,8 @@ impl MessagePath {
             if open > at {
                 parts.push(PathPart::Text(at..open));
             }
-            let close = text[open..]
-                .find('}')
-                .map(|i| open + i)
+            let close = expression_end(&text[open + 1..])
+                .map(|i| open + 1 + i)
                 .ok_or_else(|| unclosed(&text[open + 1..]))?;
             parts.push(PathPart::Expression(Expression::parse(
                 &text[open + 1..close],
@@ -82,6 +79,38 @@ impl MessagePath {
             parts.push(PathPart::Text(at..text.len()));
         }
         Ok(Self { address, parts })
+    }
+
+    /// The same path with each expression `change` gives another for replaced, the text between
+    /// them as typed; None where it changes none.
+    pub(crate) fn with_expressions(
+        &self,
+        change: &dyn Fn(&Expression) -> ModelResult<Option<Expression>>,
+    ) -> ModelResult<Option<Self>> {
+        let text = self.address.text();
+        let mut address = String::with_capacity(text.len() + 8);
+        let mut changed = false;
+        for part in &self.parts {
+            match part {
+                PathPart::Text(range) => address.push_str(&text[range.clone()]),
+                PathPart::Expression(expression) => {
+                    let new = change(expression)?;
+                    changed |= new.is_some();
+                    let expression = new.as_ref().unwrap_or(expression);
+                    address.push('{');
+                    address.push_str(expression.text());
+                    address.push('}');
+                }
+            }
+        }
+        if !changed {
+            return Ok(None);
+        }
+        Self::parse(match self.address {
+            OscAddress::Relative(_) => OscAddress::Relative(address),
+            OscAddress::Absolute(_) => OscAddress::Absolute(address),
+        })
+        .map(Some)
     }
 
     /// `address` as literal text: a brace in it stays text, which validation refuses. The
@@ -123,20 +152,23 @@ impl MessagePath {
             }))
     }
 
-    /// The address one send goes to, each expression drawn by `draw`.
-    pub fn evaluate(&self, draw: &Draw) -> OscAddress {
+    /// The address one send goes to, each expression drawn by `draw` and its Surface values read by
+    /// `read`; the expression that has no value an address can take, where one hasn't.
+    pub fn evaluate(&self, draw: &Draw, read: ReadReference) -> Result<OscAddress, &Expression> {
         let text = self.address.text();
         let mut address = String::with_capacity(text.len() + 8);
         for part in &self.parts {
             match part {
                 PathPart::Text(range) => address.push_str(&text[range.clone()]),
-                PathPart::Expression(expression) => expression.write_to(&mut address, draw),
+                PathPart::Expression(expression) => expression
+                    .write_to(&mut address, draw, read)
+                    .ok_or(expression)?,
             }
         }
-        match self.address {
+        Ok(match self.address {
             OscAddress::Relative(_) => OscAddress::Relative(address),
             OscAddress::Absolute(_) => OscAddress::Absolute(address),
-        }
+        })
     }
 
     pub fn validate(&self) -> ModelResult {
@@ -194,15 +226,14 @@ fn unclosed(after: &str) -> ModelError {
     })
 }
 
-/// What a message's references read as its send is built ([`MessageArgument::evaluate`]): the
-/// argument the track's Target sends for the one named then, None where it sends nothing (the
-/// reference dangles, or its Enum value selects no option). The planner reads stored values
-/// (`Track::reference_value`).
-pub type ReadReference<'a> = &'a dyn Fn(&Reference) -> Option<OscArgument>;
+/// What a message's references read as its send is built ([`MessageArgument::evaluate`]): the type
+/// of the argument named and what the track's Surface sends for it then, None where it names
+/// nothing. The planner reads stored values (`Track::reference_value`).
+pub type ReadReference<'a> = &'a dyn Fn(&Reference) -> Option<ReadValue>;
 
-/// The reader for a message that can hold no reference (a Triggers row, which no track's Target
-/// stands behind): it reads nothing.
-pub fn no_references(_: &Reference) -> Option<OscArgument> {
+/// The reader for a message that has no track to read (a send built outside any track's hits): it
+/// reads nothing.
+pub fn no_references(_: &Reference) -> Option<ReadValue> {
     None
 }
 
@@ -230,19 +261,24 @@ impl MessageArgument {
         })
     }
 
-    /// The value one send carries: a reference's from `read`, an expression's drawn by `draw`.
-    /// None where a reference reads nothing, so the send has nothing to carry.
+    /// The value one send carries: an expression's drawn by `draw`, its Surface values from
+    /// `read`. None where it has none, so the send has nothing to carry.
     pub fn evaluate(&self, draw: &Draw, read: ReadReference) -> Option<OscArgument> {
         match self {
-            Self::Expr(expression) => match expression.reference() {
-                Some(reference) => read(reference),
-                None => expression.evaluate(draw),
-            },
+            Self::Expr(expression) => expression.evaluate_with(draw, read),
             other => other.value(),
         }
     }
 
-    /// What it reads, when it is a reference.
+    /// The expression it is, when it is one.
+    pub fn expression(&self) -> Option<&Expression> {
+        match self {
+            Self::Expr(expression) => Some(expression),
+            _ => None,
+        }
+    }
+
+    /// What it reads, when it is a reference and nothing more.
     pub fn reference(&self) -> Option<&Reference> {
         match self {
             Self::Expr(expression) => expression.reference(),
@@ -250,8 +286,8 @@ impl MessageArgument {
         }
     }
 
-    /// The type it sends, fixed when typed. None for a reference, whose type its track decides
-    /// (`ResolvedReference::field_type`).
+    /// The type it sends, fixed when typed. None for an expression that hangs on a Surface value,
+    /// whose type its track decides ([`Expression::typed_on`]).
     pub fn field_type(&self) -> Option<FieldType> {
         Some(match self {
             Self::Int(_) => FieldType::Int,
@@ -291,75 +327,34 @@ impl PartialEq<OscArgument> for MessageArgument {
 
 impl MessageLane {
     pub fn parse(key: MessageKey, text: &str) -> ModelResult<Self> {
-        let (path, arguments) = parse_message(text)?;
         Ok(Self {
             key,
-            path,
-            arguments,
+            block: MessageBlock::parse(text)?,
         })
     }
-
-    /// Whether the lane draws anything at each send.
     pub fn has_expressions(&self) -> bool {
-        !self.path.is_constant()
-            || self
-                .arguments
-                .iter()
-                .any(|a| matches!(a, MessageArgument::Expr(_)))
+        self.block.has_expressions()
     }
-
-    /// The Target values the lane reads, in the order its arguments sit.
+    /// Every Surface value its messages read, addresses included.
     pub fn references(&self) -> impl Iterator<Item = &Reference> {
-        self.arguments.iter().filter_map(MessageArgument::reference)
+        self.block.references()
     }
-
-    /// Whether an expression in the lane shuffles or steps, so its hits count their place in
-    /// the lane ([`Draw::count`]).
     pub fn counts_hits(&self) -> bool {
-        message_counts_hits(&self.path, &self.arguments)
+        self.block.counts_hits()
     }
-
-    /// Whether two lanes send the same message. Floats compare by their bits: `0.0` and
-    /// `-0.0` differ on the wire and in the lane's text, so they are two messages. Two
-    /// expressions are the same when typed the same.
     pub fn same_message(&self, other: &Self) -> bool {
-        self.path.address() == other.path.address()
-            && self.arguments.len() == other.arguments.len()
-            && self
-                .arguments
-                .iter()
-                .zip(&other.arguments)
-                .all(|pair| match pair {
-                    (MessageArgument::Float(a), MessageArgument::Float(b)) => {
-                        a.to_bits() == b.to_bits()
-                    }
-                    (MessageArgument::Expr(a), MessageArgument::Expr(b)) => a.text() == b.text(),
-                    (a, b) => a == b,
-                })
+        self.block.same_message(&other.block)
     }
-
     pub fn validate(&self) -> ModelResult {
         require(
             !self.key.0.is_empty(),
             "a message lane key must not be empty",
         )?;
-        validate_message(&self.path, &self.arguments)
+        self.block.validate()
     }
-
-    /// Rust's f32 Debug formatter emits the shortest round-tripping decimal,
-    /// including a point or exponent: 2000.0 stays Float rather than becoming Int.
     pub fn text(&self) -> String {
-        message_text(&self.path, &self.arguments)
+        self.block.text()
     }
-}
-
-/// Whether a whole message, wherever it is kept (a clip's message lane, a Triggers row), shuffles
-/// or steps in its path or an argument, so its sends count their place ([`Draw::count`]).
-pub(crate) fn message_counts_hits(path: &MessagePath, arguments: &[MessageArgument]) -> bool {
-    path.expressions().any(Expression::counts_hits)
-        || arguments
-            .iter()
-            .any(|a| matches!(a, MessageArgument::Expr(e) if e.counts_hits()))
 }
 
 /// The checks every whole message passes, wherever it is kept (a clip's message lane, a
@@ -414,20 +409,22 @@ pub fn canonical_argument(argument: &OscArgument) -> String {
                     .chars()
                     .any(|c| c.is_whitespace() || matches!(c, '"' | '\\' | '{' | '}'))
                 && matches!(infer(value), Ok(OscArgument::String(_)));
-            if bare {
-                return value.clone();
-            }
-            let mut text = String::from('"');
-            for c in value.chars() {
-                if matches!(c, '"' | '\\') {
-                    text.push('\\');
-                }
-                text.push(c);
-            }
-            text.push('"');
-            text
+            if bare { value.clone() } else { quoted(value) }
         }
     }
+}
+
+/// `value` in quotes, as a String is written where its bare text would read as something else.
+pub(super) fn quoted(value: &str) -> String {
+    let mut text = String::from('"');
+    for c in value.chars() {
+        if matches!(c, '"' | '\\') {
+            text.push('\\');
+        }
+        text.push(c);
+    }
+    text.push('"');
+    text
 }
 
 /// Parse an address followed by inferred values. Quotes force a String; OSC
@@ -525,11 +522,136 @@ pub fn parse_message(text: &str) -> ModelResult<(MessagePath, Vec<MessageArgumen
     Ok((path, arguments))
 }
 
+/// The arguments of a message line that are spelled like a read but sit outside braces
+/// (`/a surface.opacity`), which send the text as it is: each as typed. A quoted one is
+/// meant as text and isn't listed.
+pub(crate) fn bare_reads_in_line(line: &str) -> Vec<String> {
+    let mut rest = line.trim_start();
+    let Ok(mut first) = address_word(&mut rest) else {
+        return Vec::new();
+    };
+    if first == "abs" {
+        match address_word(&mut rest) {
+            Ok(word) => first = word,
+            Err(_) => return Vec::new(),
+        }
+    }
+    if !first.starts_with('/') {
+        return Vec::new();
+    }
+    let (mut found, mut token, mut in_quotes, mut in_braces, mut escaped) =
+        (Vec::new(), String::new(), false, false, false);
+    let mut quoted_token = false;
+    let mut finish = |token: &mut String, quoted: &mut bool| {
+        if !*quoted && super::expression::spelled_as_read(token) {
+            found.push(token.clone());
+        }
+        token.clear();
+        *quoted = false;
+    };
+    for c in rest.chars() {
+        if escaped {
+            escaped = false;
+        } else if in_quotes {
+            match c {
+                '\\' => escaped = true,
+                '"' => in_quotes = false,
+                _ => {}
+            }
+        } else if c == '"' {
+            in_quotes = true;
+            quoted_token = true;
+        } else if c == '{' {
+            in_braces = true;
+            token.push(c);
+        } else if c == '}' {
+            in_braces = false;
+            token.push(c);
+        } else if c.is_whitespace() && !in_braces {
+            finish(&mut token, &mut quoted_token);
+        } else {
+            token.push(c);
+        }
+    }
+    finish(&mut token, &mut quoted_token);
+    found
+}
+
+/// What a refused message line's first refused expression could say better, where `explain` knows
+/// the track the message is typed for: given where the first expression that fails to parse sits
+/// and the text between its braces, `explain`'s reason for it, when the line's own refusal is that
+/// expression's. None when the line's refusal stands as it is.
+pub(crate) fn explain_refusal(
+    line: &str,
+    refusal: &ModelError,
+    explain: &dyn Fn(Place, &str) -> Option<String>,
+) -> Option<ModelError> {
+    let mut rest = line.trim_start();
+    let mut first = address_word(&mut rest).ok()?;
+    if first == "abs" {
+        first = address_word(&mut rest).ok()?;
+    }
+    if !first.starts_with('/') {
+        return None;
+    }
+    let better = |place: Place, inner: &str| {
+        let error = Expression::parse(inner, place).err()?;
+        Some(
+            (error.0 == refusal.0)
+                .then(|| explain(place, inner).map(ModelError))
+                .flatten(),
+        )
+    };
+    let mut at = 0;
+    while let Some(open) = first[at..].find('{').map(|i| at + i) {
+        let close = open + 1 + expression_end(&first[open + 1..])?;
+        if let Some(answer) = better(Place::Address, &first[open + 1..close]) {
+            return answer;
+        }
+        at = close + 1;
+    }
+    let mut in_quotes = false;
+    let mut at = 0;
+    while at < rest.len() {
+        let tail = &rest[at..];
+        let c = tail.chars().next()?;
+        match c {
+            '"' => in_quotes = !in_quotes,
+            '\\' if in_quotes => at += 1,
+            '{' if !in_quotes => {
+                let group = &tail[1..];
+                let close = expression_end(group)?;
+                if let Some(answer) = better(Place::Argument, &group[..close]) {
+                    return answer;
+                }
+                at += 1 + close;
+            }
+            _ => {}
+        }
+        at += c.len_utf8();
+    }
+    None
+}
+
 /// The byte index of the brace that closes an expression whose text starts after its `{`:
-/// the first `}` outside quotes.
+/// the `}` outside quotes that matches it, so braces typed inside one
+/// (`{{surface.cutoff} * 0.5}`) reach the expression, which refuses them with the spelling that
+/// works.
 fn expression_end(group: &str) -> Option<usize> {
+    let mut depth = 0usize;
     unquoted(group)
-        .find(|&(_, c)| c == '}')
+        .find(|&(_, c)| match c {
+            '{' => {
+                depth += 1;
+                false
+            }
+            '}' if depth == 0 => true,
+            '}' => {
+                depth -= 1;
+                false
+            }
+            _ => false,
+        })
         .map(|(index, _)| index)
 }
 
@@ -571,11 +693,31 @@ fn word<'a>(rest: &mut &'a str) -> &'a str {
 fn address_word<'a>(rest: &mut &'a str) -> ModelResult<&'a str> {
     *rest = rest.trim_start();
     let mut braced = None;
+    let mut depth = 0usize;
     let mut end = rest.len();
+    // Inside an expression's quotes a brace or a space is part of the name.
+    let (mut quoted, mut escaped) = (false, false);
     for (index, c) in rest.char_indices() {
+        if quoted {
+            match c {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '"' => quoted = false,
+                _ => {}
+            }
+            continue;
+        }
         match c {
-            '{' if braced.is_none() => braced = Some(index),
-            '}' => braced = None,
+            '"' if braced.is_some() => quoted = true,
+            '{' => {
+                braced.get_or_insert(index);
+                depth += 1;
+            }
+            '}' if depth > 1 => depth -= 1,
+            '}' => {
+                braced = None;
+                depth = 0;
+            }
             c if c.is_whitespace() && braced.is_none() => {
                 end = index;
                 break;

@@ -1,7 +1,7 @@
 use super::*;
 use crate::Endpoint;
 use qtable_engine::{
-    edit::{DefinitionEdit, TargetEdit},
+    edit::{DefinitionEdit, SurfaceEdit},
     engine::{Engine, Receipt},
 };
 use std::time::Instant;
@@ -28,7 +28,7 @@ fn project() -> Project {
     let mut track = Track::new(TrackId(1), "First", 1);
     track
         .devices
-        .push(NewDevice::Target.build(DeviceId(5), &mut definitions));
+        .push(NewDevice::Surface.build(DeviceId(5), &mut definitions));
     let mut track = track.with_probe();
     track.set_probe_on(true);
     let mut project = Project {
@@ -43,7 +43,7 @@ fn project() -> Project {
         definitions,
         ..Project::default()
     };
-    target(&mut project).events.push(EventDef {
+    surface(&mut project).events.push(EventDef {
         key: EntryKey("ping".into()),
         name: "Ping".into(),
         path: OscAddress::Relative("/ping".into()),
@@ -55,15 +55,15 @@ fn project() -> Project {
     project
 }
 
-/// The definition of the Target (device 5) on track 1.
-fn target(project: &mut Project) -> &mut DefinitionData {
+/// The definition of the Surface (device 5) on track 1.
+fn surface(project: &mut Project) -> &mut DefinitionData {
     project.definition_of_mut(DeviceId(5)).unwrap()
 }
 
-/// Set the Target's current value for a "Ping" argument.
+/// Set the Surface's current value for a "Ping" argument.
 fn set_argument(project: &mut Project, key: &str, value: f64) {
     project.tracks[0].devices[0]
-        .target_mut()
+        .surface_mut()
         .unwrap()
         .values
         .set_number(&EntryKey("ping".into()), &FieldKey(key.into()), value);
@@ -764,7 +764,7 @@ fn gate() -> FieldRef {
 
 fn pad_project() -> Project {
     let mut project = project();
-    target(&mut project).parameters.push(ParameterDef {
+    surface(&mut project).parameters.push(ParameterDef {
         key: EntryKey("gate".into()),
         name: "Gate".into(),
         path: OscAddress::Relative("/gate".into()),
@@ -1148,31 +1148,31 @@ fn project_with_arguments() -> Project {
         choice,
         field("text", FieldType::String, Control::Text, None),
     ];
-    target(&mut project).events[0].fields = fields;
+    surface(&mut project).events[0].fields = fields;
     // Each argument starts at its default.
     project.seed_values();
     project
 }
 
 fn argument_value(project: &Project, key: &str) -> f64 {
-    let target = project.target_view(DeviceId(5)).unwrap();
+    let surface = project.surface_view(DeviceId(5)).unwrap();
     let ping = ping();
-    let field = target
+    let field = surface
         .event(&ping.key)
         .unwrap()
         .fields
         .iter()
         .find(|f| f.key.0 == key)
         .unwrap();
-    target.number(&ping.key, field)
+    surface.number(&ping.key, field)
 }
 
-/// The value an `EditTarget` command sets, with its device, entry and field.
+/// The value an `EditSurface` command sets, with its device, entry and field.
 fn field_edit(command: &Command) -> (DeviceId, String, String, OscArgument) {
-    let Command::Edit(ProjectEdit::EditTarget {
+    let Command::Edit(ProjectEdit::EditSurface {
         device,
         edit:
-            TargetEdit::SetFieldValue {
+            SurfaceEdit::SetFieldValue {
                 entry,
                 field,
                 value,
@@ -1893,7 +1893,10 @@ fn a_gate_event_argument_takes_max_down_and_min_up_and_sends_no_osc() {
                 );
                 for command in commands {
                     assert!(
-                        matches!(command.value, Command::Edit(ProjectEdit::EditTarget { .. })),
+                        matches!(
+                            command.value,
+                            Command::Edit(ProjectEdit::EditSurface { .. })
+                        ),
                         "{key}: only a face edit goes out, never a send: {:?}",
                         command.value
                     );
@@ -3463,7 +3466,7 @@ fn a_stored_gate_on_a_trigger_acts_as_latch() {
 fn a_float_argument_with_inexact_range_ends_reaches_both_ends() {
     for (low, high) in [(0.0, 0.1), (0.3, 0.7), (0.1, 0.9)] {
         let mut project = project_with_arguments();
-        let field = &mut target(&mut project).events[0].fields[1];
+        let field = &mut surface(&mut project).events[0].fields[1];
         field.range = Some([low, high]);
         field.default = OscArgument::Float(((low + high) / 2.0) as f32);
         set_argument(&mut project, "free", f64::from(((low + high) / 2.0) as f32));
@@ -3495,7 +3498,7 @@ fn a_range_fires_rows_by_position_as_the_list_stands_at_each_drain() {
         let row = TriggerRow::parse(list.fresh_key(), "", text).unwrap();
         list.entries.push(row);
     }
-    // Beside the Target, ahead of the track's probe: the chain keeps category order.
+    // Beside the Surface, ahead of the track's probe.
     project.tracks[0]
         .devices
         .insert(1, Device::new(DeviceId(9), DeviceKind::Triggers(list)));

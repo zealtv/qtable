@@ -111,8 +111,8 @@ pub fn describe_value(project: &Project, control: &ControlRef) -> Option<Control
         } => {
             let (device, def) = project.event_def(*track, event)?;
             let argument = def.fields.iter().find(|f| f.key == *field)?;
-            let target = device.target_view(&project.definitions)?;
-            event_argument_value(argument, target.number(&event.key, argument))
+            let surface = device.surface_view(&project.definitions)?;
+            event_argument_value(argument, surface.number(&event.key, argument))
         }
         ControlRef::ClipSlot { track, scene } => {
             let row = project.scenes.iter().position(|s| s.id == *scene)?;

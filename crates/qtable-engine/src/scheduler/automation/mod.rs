@@ -13,7 +13,19 @@ use crate::model::*;
 pub enum AutomationState {
     Following,
     Held,
+    /// A hand's move took the control from its envelope. The stored value is the hand's.
     Overridden,
+    /// A clip or a Triggers row wrote the control over its envelope. Nothing stored the value:
+    /// only the published one carries it.
+    Written,
+}
+
+impl AutomationState {
+    /// Whether something took the control from its envelope, until Re-Enable Automation or the
+    /// next launch.
+    pub fn overridden(self) -> bool {
+        matches!(self, Self::Overridden | Self::Written)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -110,12 +122,16 @@ pub fn value_in_force(
 
 /// The one rule for the value in force, given an argument's stored value and what the published
 /// automation reports for it: the value an envelope drives it to while its clip plays, or holds
-/// after the clip stopped; else the stored value. An argument a hand has overridden reads as
-/// its stored value: the override sets it, and the stored value is current at once, while the
-/// published one waits for the next publication.
+/// after the clip stopped, or one a clip or a row wrote; else the stored value. An argument a
+/// hand has overridden reads as its stored value: the override sets it, and the stored value is
+/// current at once, while the published one waits for the next publication. A written one stored
+/// nothing, so its published value is the only one there is.
 pub fn in_force(stored: f64, published: Option<(f64, AutomationState)>) -> f64 {
     match published {
-        Some((value, AutomationState::Following | AutomationState::Held)) => value,
+        Some((
+            value,
+            AutomationState::Following | AutomationState::Held | AutomationState::Written,
+        )) => value,
         Some((_, AutomationState::Overridden)) | None => stored,
     }
 }
@@ -180,6 +196,8 @@ pub(super) struct Position {
     pub key: FieldRef,
     /// Whether an envelope, a held value or an override sets it in this state.
     pub driven: bool,
+    /// Its number in the write log, where a setter line may write it.
+    target: Option<u32>,
 }
 
 /// What sets each argument of one parameter at one musical instant, before modulation.
@@ -209,6 +227,8 @@ struct State {
     /// The Device On parameters among `parameters` (`DEVICE_ON`), found by device without
     /// building a key: almost always none or a few.
     switches: Arc<[ParameterRef]>,
+    /// The first write in the log this state doesn't hold.
+    folded: u64,
 }
 impl State {
     fn held_value(&self, field: &FieldRef, at: Instant) -> Option<f64> {
@@ -302,6 +322,8 @@ pub(super) struct Automation {
     history_delay: Duration,
     /// Parameters indexed whether or not anything drives them, because an offset may move them.
     also: Arc<[ParameterRef]>,
+    /// What setter lines wrote, never an edit.
+    log: Log,
 }
 
 impl Automation {
@@ -337,6 +359,24 @@ impl Automation {
     }
     /// Rebuild at a command or voice transition, never on a frame or spin iteration.
     pub fn sync(&mut self, planner: &Planner, clock: &InternalClock, at: Instant) {
+        // After a stall that takes in a scene's tempo change, the clock has moved on to the change
+        // while events from before it are still to be handled, and it places no instant before the
+        // change. The last state's clock still has the change to come, so it places both sides:
+        // keep it, or the next late event would find nothing to carry over.
+        let before = self.history.last().map(|state| state.clock.clone());
+        let clock = before
+            .as_ref()
+            .filter(|before| {
+                clock.fractional_ticks_at(at).is_none() && before.fractional_ticks_at(at).is_some()
+            })
+            .unwrap_or(clock);
+        // A command can overtake a late event: a hand's tempo change then leaves both clocks
+        // starting after it. What the last state holds already takes in that time, so sync at its
+        // instant: earlier, there would be nothing to carry over, and history would go back.
+        let at = match self.history.last() {
+            Some(last) if clock.fractional_ticks_at(at).is_none() => at.max(last.at),
+            _ => at,
+        };
         let project = &planner.project;
         // With the same project (most syncs: launches and lifecycle changes), nothing was edited,
         // no identity was removed and every parameter keeps its place.
@@ -345,7 +385,9 @@ impl Automation {
             .as_ref()
             .is_some_and(|previous| Arc::ptr_eq(previous, project));
         let mut fields = HashMap::new();
-        if let Some(old) = self.history.last() {
+        let old = self.history.last().map(|state| self.folded(state, at));
+        let folded = old.as_ref().map_or(self.write_mark(), |old| old.folded);
+        if let Some(old) = &old {
             for key in old.fields.keys() {
                 let Some(current) = project.field(key) else {
                     continue;
@@ -451,6 +493,8 @@ impl Automation {
         // therefore supersede a state published a little later during that drain.
         let keep = self.history.partition_point(|state| state.at < at);
         self.history.truncate(keep);
+        let targets: Option<HashMap<&FieldRef, u32>> =
+            (!self.log.targets().is_empty()).then(|| self.log.targets().iter().zip(0..).collect());
         let mut parameters: HashMap<ParameterRef, Arc<Driven>> = HashMap::new();
         let index = |target: &ParameterRef| {
             let parameter = project.parameter(target)?;
@@ -468,6 +512,7 @@ impl Automation {
                         };
                         Position {
                             driven: fields.contains_key(&key),
+                            target: targets.as_ref().and_then(|t| t.get(&key).copied()),
                             key,
                         }
                     })
@@ -483,7 +528,8 @@ impl Automation {
             .fields
             .push(key.clone());
         }
-        for target in self.also.iter() {
+        let written = self.log.targets().iter().map(|field| &field.parameter);
+        for target in self.also.iter().chain(written) {
             if !parameters.contains_key(target)
                 && let Some(driven) = index(target)
             {
@@ -502,7 +548,9 @@ impl Automation {
             fields,
             parameters,
             switches,
+            folded,
         }));
+        self.restate();
         let largest = project
             .tracks
             .iter()
@@ -523,6 +571,9 @@ impl Automation {
             .partition_point(|s| s.at <= oldest)
             .saturating_sub(1);
         self.history.drain(..keep);
+        if let Some(oldest) = self.history.first() {
+            self.log.forget_before(oldest.folded);
+        }
     }
 
     /// A value-only command retains every prepared driver, clock and conversion template.
@@ -532,7 +583,7 @@ impl Automation {
         let Some(previous) = self.history.last() else {
             return;
         };
-        let mut state = (**previous).clone();
+        let mut state = Arc::unwrap_or_clone(self.folded(previous, at));
         state.at = at;
         state.project = Arc::clone(project);
         for key in manual {
@@ -548,6 +599,7 @@ impl Automation {
         self.history.truncate(keep);
         self.history.push(Arc::new(state));
         self.control(at, manual, None);
+        self.restate();
         self.prune(at);
     }
 
@@ -574,7 +626,12 @@ impl Automation {
                 continue;
             };
             match field.value(ticks) {
-                Some((_, AutomationState::Following | AutomationState::Overridden)) => {
+                Some((
+                    _,
+                    AutomationState::Following
+                    | AutomationState::Overridden
+                    | AutomationState::Written,
+                )) => {
                     field.overridden = Some(Override {
                         value: base.value,
                         state: AutomationState::Overridden,
@@ -608,7 +665,7 @@ impl Automation {
                     && field
                         .overridden
                         .as_ref()
-                        .is_some_and(|o| o.state == AutomationState::Overridden)
+                        .is_some_and(|o| o.state.overridden())
                 {
                     Arc::make_mut(field).overridden = None;
                 }
@@ -627,11 +684,17 @@ impl Automation {
         let Some(state) = self.state(at) else {
             return vec![];
         };
+        // A write to a control no state drives stands in the log alone.
+        let written = self.log.written_targets().iter().filter(|field| {
+            !state.fields.contains_key(field)
+                && self.log.newest_of(field, state.folded, at).is_some()
+        });
         state
             .fields
             .keys()
+            .chain(written)
             .filter_map(|field| {
-                let (value, status) = state.value(field, at)?;
+                let (value, status) = self.standing(state, field, at)?;
                 Some(AutomationValue {
                     field: field.clone(),
                     value,
@@ -648,13 +711,30 @@ impl Automation {
         let Some(state) = self.state(musical) else {
             return false;
         };
-        state
-            .value(field, musical)
-            .is_some_and(|(_, status)| status != AutomationState::Overridden)
+        self.standing(state, field, musical)
+            .is_some_and(|(_, status)| !status.overridden())
     }
 
-    /// What sets each of `target`'s arguments at the musical instant `musical`: the override,
-    /// else the envelope, else the held value (each checked against its spec), else the stored
+    /// What sets `field` at `at`, in `state`, the state in force then: the newest write, unless
+    /// an envelope launched after it, else what the state holds.
+    fn standing(
+        &self,
+        state: &State,
+        field: &FieldRef,
+        at: Instant,
+    ) -> Option<(f64, AutomationState)> {
+        // A set nothing writes to pays for no log: the state alone answers.
+        if self.log.is_empty() {
+            return state.value(field, at);
+        }
+        let ticks = state.clock.fractional_ticks_at(at)?;
+        let write = self.log.newest_of(field, state.folded, at);
+        Field::standing(state.fields.get(field).map(|f| &**f), write, ticks)
+    }
+
+    /// What sets each of `target`'s arguments at the musical instant `musical`: the newest write
+    /// since the state in force, unless an envelope launched after it; else the override, else
+    /// the envelope, else the held value (each checked against its spec), else the stored
     /// base. Fills `values`; None where nothing indexes `target` or a value fails its spec.
     pub fn setters<'a>(
         &'a self,
@@ -665,12 +745,24 @@ impl Automation {
         let state = self.state(musical)?;
         let indexed = state.parameters.get(target)?;
         let mut driven = false;
+        let logged = !self.log.is_empty();
         for (i, base) in indexed.base.iter().enumerate() {
             values[i] = *base;
             let position = &indexed.positions[i];
-            if position.driven
-                && let Some((value, _)) = state.value(&position.key, musical)
-            {
+            let write = position
+                .target
+                .filter(|_| logged)
+                .and_then(|target| self.log.newest(target, state.folded, musical));
+            let set = match write {
+                Some(write) => Field::standing(
+                    state.fields.get(&position.key).map(|f| &**f),
+                    Some(write),
+                    state.clock.fractional_ticks_at(musical)?,
+                ),
+                None if position.driven => state.value(&position.key, musical),
+                None => None,
+            };
+            if let Some((value, _)) = set {
                 values[i] = indexed.template.checked(i, value)?;
                 driven = true;
             }
@@ -759,5 +851,11 @@ impl Automation {
 }
 
 #[cfg(test)]
+mod cost_tests;
+#[cfg(test)]
 mod tests;
 mod wake;
+mod writes;
+#[cfg(test)]
+mod writes_tests;
+use writes::Log;

@@ -153,7 +153,7 @@ fn fields(id: StreamId, kind: &DeviceKind) -> Vec<FieldRef> {
 
 /// Each value slot's stored value, in `value_slots` order.
 fn stored(kind: &DeviceKind) -> Vec<f64> {
-    // A generating kind keeps its own parameters; a Target generates nothing.
+    // A generating kind keeps its own parameters; a Surface generates nothing.
     let KindParameters::Own(host) = kind.parameters() else {
         return Vec::new();
     };

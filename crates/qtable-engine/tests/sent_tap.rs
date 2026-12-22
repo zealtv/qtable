@@ -26,6 +26,7 @@ fn sixteenths(definitions: &mut Definitions, id: u64, output: TrackId) -> Track 
             definition: definition.clone().into(),
             arguments: vec![],
             variables: Default::default(),
+            chance: Default::default(),
         })
         .collect();
     track.slots[0].clip = Some(clip);

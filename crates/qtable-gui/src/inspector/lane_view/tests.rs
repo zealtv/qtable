@@ -638,10 +638,10 @@ fn show_envelope_entry(
     })
 }
 
-/// The subject of the Target face's first argument, Opacity.
+/// The subject of the Surface face's first argument, Opacity.
 fn face_subject() -> crate::info::Subject {
     let field = field_of(&argument("opacity", "value"));
-    crate::info::Subject::TargetField(
+    crate::info::Subject::SurfaceField(
         crate::info::EntryRef::Parameter(field.parameter),
         field.field,
     )
@@ -746,7 +746,7 @@ fn show_envelope_is_disabled_with_a_reason_without_the_selected_clip_on_the_trac
 fn tracks_without_clip_slots_do_not_offer_show_envelope() {
     let app = app_with(mixed_project());
     let main = app.project().main.id;
-    let subject = crate::info::Subject::TargetField(
+    let subject = crate::info::Subject::SurfaceField(
         crate::info::EntryRef::Parameter(qtable_engine::model::ParameterRef::probe_level(main)),
         qtable_engine::model::FieldKey("value".into()),
     );
@@ -810,13 +810,13 @@ fn envelopes_without_any_envelope_shows_the_first_devices_first_control_device_o
     );
     assert_eq!(app.clip_view.editor.envelope_for(key(&app)), None);
 
-    // A Target with no parameters of its own still has Device On to automate.
+    // A Surface with no parameters of its own still has Device On to automate.
     let id = project.tracks[0].devices[0].id;
     project.definition_of_mut(id).unwrap().parameters.clear();
     // Values held for the removed parameters go with them.
     let definition = project.definition_of(id).unwrap().clone();
     project.tracks[0].devices[0]
-        .target_mut()
+        .surface_mut()
         .unwrap()
         .values
         .conform(&definition);

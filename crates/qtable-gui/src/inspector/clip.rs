@@ -279,16 +279,16 @@ pub fn view(
 }
 
 /// What an empty Events or Overview says: why it is empty and how to fill it, in one sentence.
-/// Event rows come from the track's Target devices and message lanes from the Message field
+/// Event rows come from the track's Surface devices and message lanes from the Message field
 /// below, so the ways in are typing a message, the device, or for Overview also an envelope drawn
 /// on the Envelopes tab.
 pub(super) fn empty_hint(tab: EditorTab) -> &'static str {
     match tab {
         EditorTab::Events => {
-            "No events yet. Type a message below, or add an event to a Target device on this track."
+            "No events yet. Type a message below, or add an event to a Control Surface on this track."
         }
         _ => {
-            "No events or envelopes yet. Type a message below, add events to a Target device, or draw an envelope on the Envelopes tab."
+            "No events or envelopes yet. Type a message below, add events to a Control Surface, or draw an envelope on the Envelopes tab."
         }
     }
 }

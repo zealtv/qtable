@@ -99,7 +99,7 @@ pub fn clamp_period(asked: Duration) -> Duration {
 #[cfg_attr(not(feature = "test-kinds"), allow(unused_variables))]
 pub fn build(kind: &DeviceKind, carry: Option<Box<dyn Generator>>) -> Option<Box<dyn Generator>> {
     match kind {
-        DeviceKind::Target(_) | DeviceKind::Monitor(_) | DeviceKind::Triggers(_) => None,
+        DeviceKind::Surface(_) | DeviceKind::Monitor(_) | DeviceKind::Triggers(_) => None,
         DeviceKind::Particles(device) => Some(Box::new(Particles::build(device, carry))),
         #[cfg(feature = "test-kinds")]
         DeviceKind::Probe(_) => None,
@@ -112,7 +112,7 @@ pub fn build(kind: &DeviceKind, carry: Option<Box<dyn Generator>>) -> Option<Box
 /// the kind lists, in display order. A one-argument parameter takes one index. The host resolves
 /// this once when it builds a generator, so no key is looked up per tick.
 pub fn value_slots(kind: &DeviceKind) -> Vec<(ParameterKey, FieldKey)> {
-    // A generating kind keeps its own parameters; a Target generates nothing.
+    // A generating kind keeps its own parameters; a Surface generates nothing.
     let KindParameters::Own(host) = kind.parameters() else {
         return Vec::new();
     };

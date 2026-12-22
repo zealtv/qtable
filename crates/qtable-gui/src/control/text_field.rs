@@ -9,6 +9,14 @@
 //! from the key and modifiers, so it keeps working. The press stays uncaptured unless the input
 //! handled it as one of those, so it reaches the window's shortcut path (`shortcuts.rs`).
 //!
+//! A field that is one line of a stack (a block of message lines, 2026-12-21) also answers
+//! four keys itself while it holds the keyboard (`LineKeys`): Shift-Return adds a line, where
+//! iced's input would submit as for Return; Up and Down, which the input ignores, move to the
+//! line above or below; Backspace in an empty line removes it. A key with no message given
+//! goes on as before. It answers a paste of several lines too, which iced's input would join
+//! into one (decided 2026-12-22): the stack takes them as lines. A paste of one line is the
+//! input's own.
+//!
 //! `withhold_text` is the place for a later per-field input filter (2026-11-15, wants
 //! Live's quiet rejection of invalid characters "at the level of the interface object"): it
 //! sees each press before the input does. That filter is not built yet.
@@ -23,6 +31,95 @@ pub(crate) struct TextField<'a, M> {
     on_enter: Option<M>,
     height: f32,
     padding: iced::Padding,
+    lines: Option<LineKeys<M>>,
+    value: text_input::Value,
+}
+
+/// What a line of a stack publishes for the keys it answers itself (module docs). `None`
+/// leaves that key to the input and the window, as in any field.
+#[derive(Clone)]
+pub(crate) struct LineKeys<M> {
+    /// Shift-Return.
+    pub(crate) add: Option<M>,
+    /// Up: the line above.
+    pub(crate) up: Option<M>,
+    /// Down: the line below.
+    pub(crate) down: Option<M>,
+    /// Backspace in an empty line.
+    pub(crate) remove: Option<M>,
+    /// Cmd-V.
+    pub(crate) paste: Option<LinePaste<M>>,
+}
+
+/// What a paste publishes, given the line's text before the caret (or the selection it replaces),
+/// the clipboard's text, and the line's text after; None leaves the paste to the input.
+pub(crate) type LinePaste<M> = std::rc::Rc<dyn Fn(&str, &str, &str) -> Option<M>>;
+
+impl<M> Default for LineKeys<M> {
+    fn default() -> Self {
+        Self {
+            add: None,
+            up: None,
+            down: None,
+            remove: None,
+            paste: None,
+        }
+    }
+}
+
+impl<M: Clone> LineKeys<M> {
+    /// The message `event` asks for, while the field holds the keyboard.
+    fn answer(&self, event: &Event, empty: bool) -> Option<M> {
+        use keyboard::key::Named;
+        let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event else {
+            return None;
+        };
+        let keyboard::Key::Named(named) = key.as_ref() else {
+            return None;
+        };
+        let plain = !modifiers.shift() && !modifiers.command() && !modifiers.alt();
+        match named {
+            Named::Enter if modifiers.shift() && !modifiers.command() && !modifiers.alt() => {
+                self.add.clone()
+            }
+            Named::ArrowUp if plain => self.up.clone(),
+            Named::ArrowDown if plain => self.down.clone(),
+            Named::Backspace if plain && empty => self.remove.clone(),
+            _ => None,
+        }
+    }
+
+    /// The message a paste into a line holding `value` asks for, its caret or selection `cursor`.
+    fn pasted(
+        &self,
+        event: &Event,
+        value: &text_input::Value,
+        cursor: text_input::Cursor,
+        clipboard: &dyn Clipboard,
+    ) -> Option<M> {
+        let Event::Keyboard(keyboard::Event::KeyPressed {
+            key,
+            physical_key,
+            modifiers,
+            ..
+        }) = event
+        else {
+            return None;
+        };
+        // The press iced's input pastes for.
+        if key.to_latin(*physical_key) != Some('v') || !modifiers.command() || modifiers.alt() {
+            return None;
+        }
+        let paste = self.paste.as_ref()?;
+        let text = clipboard.read(iced::advanced::clipboard::Kind::Standard)?;
+        let (start, end) = match cursor.state(value) {
+            text_input::cursor::State::Index(at) => (at, at),
+            text_input::cursor::State::Selection { start, end } => (start.min(end), start.max(end)),
+        };
+        let before = value.until(start).to_string();
+        let after = value.select(end, value.len()).to_string();
+        paste(&before, &text, &after)
+    }
 }
 
 impl<'a, M: Clone + 'a> TextField<'a, M> {
@@ -32,6 +129,8 @@ impl<'a, M: Clone + 'a> TextField<'a, M> {
             on_enter: None,
             height: crate::style::detail::CONTROL_HEIGHT,
             padding: [2, 4].into(),
+            lines: None,
+            value: text_input::Value::new(value),
         }
         .padding([2, 4])
     }
@@ -52,6 +151,11 @@ impl<'a, M: Clone + 'a> TextField<'a, M> {
     /// to release the field"). A field with no `on_submit` never publishes it.
     pub(crate) fn on_enter(mut self, message: M) -> Self {
         self.on_enter = Some(message);
+        self
+    }
+    /// Makes the field a line of a stack, answering `keys` itself while focused.
+    pub(crate) fn lines(mut self, keys: LineKeys<M>) -> Self {
+        self.lines = Some(keys);
         self
     }
     pub(crate) fn font(mut self, font: iced::Font) -> Self {
@@ -186,6 +290,22 @@ impl<M: Clone> Widget<M, Theme, Renderer> for TextField<'_, M> {
         shell: &mut Shell<'_, M>,
         viewport: &Rectangle,
     ) {
+        if let Some(keys) = &self.lines
+            && !shell.is_event_captured()
+        {
+            let state = tree
+                .state
+                .downcast_ref::<text_input::State<<Renderer as iced::advanced::text::Renderer>::Paragraph>>();
+            if state.is_focused()
+                && let Some(message) = keys
+                    .answer(event, self.value.is_empty())
+                    .or_else(|| keys.pasted(event, &self.value, state.cursor(), clipboard))
+            {
+                shell.publish(message);
+                shell.capture_event();
+                return;
+            }
+        }
         let withheld = withhold_text(event);
         let captured = shell.is_event_captured();
         Widget::<M, Theme, Renderer>::update(

@@ -16,7 +16,7 @@ pub const TEXT_SIZE: u32 = 11;
 pub const MESSAGE_POPUP_MAX_WIDTH: f32 = 520.0;
 pub const MESSAGE_POPUP_ROWS: usize = 16;
 pub const HEADER_SIZE: u32 = 12;
-/// The one compact size: Session strip labels and values, the Mixer Solo and Target face compact
+/// The one compact size: Session strip labels and values, the Mixer Solo and Surface face compact
 /// fields (the mixer live layout, 2026-10-12). Popup lists use `TEXT_SIZE` (the popup menu work, 2026-11-02).
 pub const COMPACT_TEXT_SIZE: u32 = 10;
 /// A device section heading's dim text, drawn in its `DEVICE_HEADING_ROW`.
@@ -99,6 +99,9 @@ pub const DEVICE_DETAIL_HEIGHT: f32 = DEVICE_TITLE_HEIGHT
     + 2.0 * DETAIL_INSET;
 pub const LABEL_GAP: f32 = 2.0;
 pub const CONTROL_GAP: f32 = 4.0;
+/// Between the line fields of a block's stack (a message lane's or a Triggers row's lines),
+/// as a list's rows sit apart.
+pub const BLOCK_LINE_GAP: f32 = 2.0;
 pub const DEPENDENCY_RULE_WIDTH: f32 = 1.0;
 pub const DEPENDENCY_DIM_ALPHA: f32 = 0.35;
 /// Live insertion line: two logical pixels (four native pixels on Retina).
@@ -124,7 +127,7 @@ pub const DEVICE_CHOICE_WIDTH: f32 = 72.0;
 pub const DEVICE_HEADING_ROW: f32 = 12.0;
 pub const DEVICE_HEADING_GAP: f32 = 3.0;
 pub const DEVICE_HEADING: f32 = DEVICE_HEADING_ROW + DEVICE_CELL_EDGE + DEVICE_HEADING_GAP;
-/// A device body's edge to its outermost cell, after Live's CC Control. The Target face and
+/// A device body's edge to its outermost cell, after Live's CC Control. The Surface face and
 /// the Mixer device share it.
 pub const DEVICE_BODY_INSET: f32 = CONTROL_GAP;
 /// The Triggers face (the accepted mockup of 2026-12-16, "the table"): one cell as wide as the
@@ -140,7 +143,7 @@ pub const TRIGGERS_NAME_WIDTH: f32 = 96.0;
 pub const TRIGGERS_NOTE_WIDTH: f32 = 30.0;
 /// The device Path's field in the expanded strip.
 pub const TRIGGERS_PATH_WIDTH: f32 = 160.0;
-/// The Monitor's expanded face: one cell as wide as a Target's face plus its editor, and the
+/// The Monitor's expanded face: one cell as wide as a Surface's face plus its editor, and the
 /// source column.
 pub const MONITOR_WIDTH: f32 = 640.0;
 /// The Monitor's collapsed face, which shows only the message rate.
@@ -201,7 +204,7 @@ pub const MENU_FRAME: f32 = 1.0;
 /// Room for a mark and its gap before a row's label (a route pip, a chooser's LED), so labels line up
 /// whether or not a row shows one. qtable choice.
 pub const MENU_LEAD_WIDTH: f32 = 14.0;
-/// One row of the Target editor's inline fields (`Controls::inline`).
+/// One row of the Surface editor's inline fields (`Controls::inline`).
 pub const INLINE_ROW_HEIGHT: f32 = 22.0;
 /// The stroke around a region (`focus::border`). iced draws a container's border over its own
 /// bounds and lays its content out against them, so a region whose content paints its own

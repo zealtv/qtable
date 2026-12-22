@@ -5,7 +5,7 @@ use super::*;
 const PIN_GAP: f32 = 3.0;
 
 /// One hit as the pinned-value labels see it: its lane row, its marker's x, and the values it
-/// pins as text (None when it follows the Target, and so carries no label).
+/// pins as text (None when it follows the Surface, and so carries no label).
 pub(super) struct Pinned {
     pub(super) row: usize,
     pub(super) x: f32,
@@ -58,8 +58,8 @@ pub(super) fn pin_labels(
 const MIN_LABEL: f32 = 4.0 + PIN_GAP;
 
 /// Each hit's label in `clip` on `track`: the values it pins for the variables its path places,
-/// in the order the Path group lists its fields (the Target's declaration order). A hit that follows
-/// the Target, or pins only variables its path no longer places, has none.
+/// in the order the Path group lists its fields (the Surface's declaration order). A hit that follows
+/// the Surface, or pins only variables its path no longer places, has none.
 pub(crate) fn pin_texts(
     project: &qtable_engine::model::Project,
     track: qtable_engine::model::TrackId,

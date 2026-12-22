@@ -1,6 +1,6 @@
 #![enable(implicit_some)]
 (
-    version: 28,
+    version: 29,
     project: (
         tempo: (120.0),
         time_signature: (
@@ -33,7 +33,7 @@
                     (
                         id: (1),
                         name: "Target",
-                        kind: Target((
+                        kind: Surface((
                             definition: (1),
                             values: {
                                 ("e_bool_toggle"): {

@@ -35,8 +35,8 @@ macro_rules! draft_kinds {
 draft_kinds! {
     /// A device's name being edited in the Detail View.
     DeviceRename,
-    /// A value typed on a Target face.
-    TargetFace,
+    /// A value typed on a Surface face.
+    SurfaceFace,
     /// The pending field: any text field that has typing the set doesn't hold yet.
     Field,
     /// A clip's name being edited in the grid.
@@ -50,7 +50,7 @@ impl Draft {
     pub(crate) fn is_open(self, app: &App) -> bool {
         match self {
             Self::DeviceRename => app.device_chain.renaming.is_some(),
-            Self::TargetFace => app.device_chain.face.exact.is_some(),
+            Self::SurfaceFace => app.device_chain.face.exact.is_some(),
             Self::Field => app.pending_field.is_some(),
             Self::ClipRename => app.clip_actions.renaming.is_some(),
             Self::HeaderRename => app.header_actions.renaming.is_some(),
@@ -62,7 +62,7 @@ impl Draft {
     fn commit(self, app: &mut App) {
         match self {
             Self::DeviceRename => crate::device_chain::commit_rename(app),
-            Self::TargetFace => crate::device_chain::target_face::commit_exact(app),
+            Self::SurfaceFace => crate::device_chain::surface_face::commit_exact(app),
             Self::Field => crate::field_focus::commit(app),
             Self::ClipRename => crate::clip_actions::commit_draft(app),
             Self::HeaderRename => crate::header_actions::commit_draft(app),
@@ -71,7 +71,7 @@ impl Draft {
 }
 
 /// Whether any draft is open: a pending field, a rename in progress or a value typed on a
-/// Target face.
+/// Surface face.
 pub(crate) fn unsaved(app: &App) -> bool {
     Draft::ALL.iter().any(|kind| kind.is_open(app))
 }

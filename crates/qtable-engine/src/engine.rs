@@ -299,6 +299,7 @@ impl Engine {
         // Resolution happens on the scheduler's resolver thread; unresolved
         // outputs never block or reject an edit.
         let command = if fields.is_empty() {
+            self.forget_reissued(&project);
             // The send controls are built here, from those of the last project sent, so the
             // scheduler only merges the changed strips' slots.
             self.scheduler
@@ -311,6 +312,29 @@ impl Engine {
             .map_err(EngineError::Scheduler)?;
         self.commit(project, step, gesture);
         Ok(())
+    }
+    /// Clear the sent log of every device id `after` holds and the set doesn't yet: a new device
+    /// may be given a deleted one's id (`Project::next_device_id`), and would take over its rows
+    /// in a Monitor. An undo or redo that brings a device back clears its id too, since another
+    /// device may have held it meanwhile. Called before the scheduler has the change, so nothing
+    /// the new device sends is lost.
+    fn forget_reissued(&self, after: &Project) {
+        let ids = |project: &Project| -> Vec<crate::model::DeviceId> {
+            project
+                .tracks
+                .iter()
+                .chain(&project.outputs)
+                .chain([&project.main])
+                .flat_map(|track| &track.devices)
+                .map(|device| device.id)
+                .collect()
+        };
+        let held: std::collections::HashSet<_> = ids(&self.project).into_iter().collect();
+        let mut new = ids(after);
+        new.retain(|id| !held.contains(id));
+        if !new.is_empty() {
+            self.scheduler.forget_sent(&new);
+        }
     }
     /// Make `after` the owned project. A change to the content takes a fresh identity, and a
     /// `step` label also records the set as it was before; an `after` equal to the current
@@ -619,8 +643,8 @@ impl Engine {
         self.scheduler.with_sent(|log| log.recent(scope, limit))
     }
 
-    /// What the Monitor `device` shows in its table: its scope's rows (`Project::monitor_scope`)
-    /// whose address passes its filter. None when `device` is not a Monitor. This and
+    /// What the Monitor `device` shows in its table: its scope's rows from where it sits
+    /// (`Project::monitor_scope_of`) whose address passes its filter. None when `device` is not a Monitor. This and
     /// `monitor_recent` are the only reads a Monitor's face makes, so where its messages come
     /// from can change behind them.
     pub fn monitor_table(

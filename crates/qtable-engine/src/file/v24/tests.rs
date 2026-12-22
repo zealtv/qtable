@@ -51,14 +51,8 @@ fn format_24_fixtures_load_and_save_as_the_current_format() {
 
         // The same text read as the live format gives the same project while the two shapes
         // agree. A later change to a stored shape updates the upgrade step, and this test with it.
-        let live = load_text(
-            "live",
-            &text.replace(
-                "version: 24,",
-                &format!("version: {},", file::FORMAT_VERSION),
-            ),
-        )
-        .unwrap_or_else(|e| panic!("{shown} as the current format: {e}"));
+        let live = load_text("live", &file::as_current(&text, 24))
+            .unwrap_or_else(|e| panic!("{shown} as the current format: {e}"));
         assert_eq!(project, live, "{shown}");
 
         let saved = scratch("saved");
@@ -145,10 +139,7 @@ fn the_frozen_reader_refuses_an_expression_and_the_live_reader_takes_it() {
             .expect_err(anchor)
             .to_string();
         assert!(error.contains(refusal), "{anchor}: {error}");
-        let live = planted.replace(
-            "version: 24,",
-            &format!("version: {},", file::FORMAT_VERSION),
-        );
+        let live = file::as_current(&planted, 24);
         load_text("expression-live", &live)
             .unwrap_or_else(|e| panic!("{anchor} as the current format: {e}"));
     }

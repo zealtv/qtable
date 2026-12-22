@@ -61,9 +61,18 @@ fn absolute(text: &str) -> bool {
     text.split_whitespace().next() == Some("abs")
 }
 
+/// The Paths that stand dim before `line`, a line of the field as it is typed.
+fn prefix(project: &Project, track: TrackId, line: &str) -> Prefix {
+    if crate::block_lines::takes_paths(line) {
+        Prefix::of(project, track, PathLevel::Under, absolute(line))
+    } else {
+        Prefix::default()
+    }
+}
+
 /// The bar: "Message", then what `line` says to show there, as wide as
 /// `detail::MESSAGE_FIELD_WIDTH` at most (design of 2026-12-14). Nothing or a message
-/// lane selected: the field. A Target event or envelope lane, its hits or points: the same
+/// lane selected: the field. A Surface event or envelope lane, its hits or points: the same
 /// message read out, which takes no typing. Several lanes (no line): nothing, and no typing.
 /// The row keeps its height in every state.
 pub(super) fn bar(
@@ -85,7 +94,10 @@ pub(super) fn bar(
         None => Space::new().into(),
     };
     row![
-        text("Message").size(detail::TEXT_SIZE),
+        // The label sits by the first line; a block's further lines stack below it.
+        container(text("Message").size(detail::TEXT_SIZE))
+            .height(detail::CONTROL_HEIGHT)
+            .align_y(iced::alignment::Vertical::Center),
         // A row gives its fill child an exact width; the outer container loosens it so the field
         // stops at its own width and the rest of the bar stays empty.
         container(
@@ -96,13 +108,14 @@ pub(super) fn bar(
         .width(Length::Fill),
     ]
     .spacing(detail::CONTROL_GAP)
-    .align_y(iced::alignment::Vertical::Center)
-    .height(detail::CONTROL_HEIGHT)
+    .align_y(iced::alignment::Vertical::Top)
     .width(Length::Fill)
     .into()
 }
 
-/// The Message field: the selected message lane's text, or empty to add one.
+/// The Message field: the selected message lane's text, or empty to add one. A block shows
+/// as a stack of line fields, one per line (`block_lines`), each message with the Paths it
+/// inherits; the field is one control round them all.
 fn field(
     project: &Project,
     key: ClipKey,
@@ -113,33 +126,59 @@ fn field(
     let draft = self::key(track, slot);
     let value = value(project, fields, selected);
     let error = crate::drafts::field_error(fields.drafts, fields.errors, draft, Ok(()));
-    let subject = lane(project, (track, slot), selected).map(|lane| {
-        Subject::Line(super::message_line::Source {
-            track,
-            slot,
-            lane: Identity::Message(lane.key.clone()),
-            items: Vec::new(),
-        })
+    let source = lane(project, (track, slot), selected).map(|lane| super::message_line::Source {
+        track,
+        slot,
+        lane: Identity::Message(lane.key.clone()),
+        items: Vec::new(),
     });
-    fields.controls.path(
-        Control::new(
-            ControlId::field(View::Clip, draft),
-            Id::MessageField,
-            PathField {
-                placeholder: "/path",
-                prefix: Prefix::of(project, track, PathLevel::Under, absolute(&value)),
-                absolute: None,
-                subject,
-            },
-        )
-        .role(SizeRole::Fill)
-        .invalid(error.is_some()),
-        &value,
-        move |text| Message::Draft(draft, text),
-        Message::TypedLane(track, slot, value.clone()),
-        Message::ControlFocused(ControlId::field(View::Clip, draft)),
-        None,
-    )
+    let id = ControlId::field(View::Clip, draft);
+    let lines = crate::block_lines::lines(&value);
+    let stacked = lines.len() > 1;
+    let faces = lines
+        .iter()
+        .enumerate()
+        .map(|(at, line)| {
+            let whole = value.clone();
+            let subject = source.clone().map(|source| {
+                let subject = Subject::Line(source);
+                if stacked {
+                    Subject::BlockLine(Box::new(subject), at)
+                } else {
+                    subject
+                }
+            });
+            let on_focus = if at == 0 {
+                Message::ControlFocused(id)
+            } else {
+                Message::Lines(draft, value.clone(), at)
+            };
+            fields.controls.path_line(
+                Control::new(
+                    id,
+                    Id::MessageField,
+                    PathField {
+                        placeholder: if at == 0 { "/path" } else { "" },
+                        prefix: prefix(project, track, line),
+                        absolute: None,
+                        subject,
+                    },
+                )
+                .role(SizeRole::Fill)
+                .input_id(Some(crate::block_lines::input_id(draft, at)))
+                .invalid(crate::block_lines::refuses(error.as_deref(), at)),
+                line,
+                move |typed| {
+                    Message::Draft(draft, crate::block_lines::replaced(&whole, at, &typed))
+                },
+                (Message::TypedLane(track, slot, value.clone()), on_focus),
+                crate::block_lines::keys(&value, at, move |text, line| {
+                    Message::Lines(draft, text, line)
+                }),
+            )
+        })
+        .collect();
+    fields.controls.stack(id, true, error.is_some(), faces)
 }
 
 /// Return in the field (or a click outside it): an unchanged or empty text settles the draft
@@ -154,19 +193,22 @@ pub(crate) fn submit(app: &mut App, (track, slot): (TrackId, usize), text: &str)
     }
     let draft = key(track, slot);
     let selected = selected(app, track, slot);
-    let current =
-        lane(app.project(), (track, slot), selected.as_ref()).map(super::lane_model::message_text);
-    if text.trim().is_empty() || current.as_deref() == Some(text) {
+    let stored = lane(app.project(), (track, slot), selected.as_ref());
+    let current = stored.map(super::lane_model::message_text);
+    // Blank lines are dropped as the block is read, so a stack that only gained one is unchanged.
+    let kept = crate::block_lines::without_blanks(text);
+    if kept.trim().is_empty() || current.as_deref() == Some(kept.as_str()) {
         app.drafts.values.remove(&draft);
         app.drafts.errors.remove(&draft);
         return;
     }
+    let text = match crate::block_lines::typed(text, stored.map(|lane| &lane.block)) {
+        Ok(text) => text,
+        Err(error) => return crate::block_lines::refuse(app, Some(draft), error),
+    };
     let edit = match selected {
-        Some(lane) => LaneEdit::SetMessage {
-            lane,
-            text: text.to_owned(),
-        },
-        None => LaneEdit::AddMessage(text.to_owned()),
+        Some(lane) => LaneEdit::SetMessage { lane, text },
+        None => LaneEdit::AddMessage(text),
     };
     let adding = matches!(edit, LaneEdit::AddMessage(_));
     let accepted = crate::edit_actions::run_edit_report_said(
@@ -241,8 +283,9 @@ pub(crate) fn selected(app: &App, track: TrackId, slot: usize) -> Option<Message
 }
 
 /// Capture setup for the message line (`QTABLE_CAPTURE_LINE`), on the clip the capture opened:
-/// `header` selects the first row's header; `point` selects the first envelope row's header and
+/// `header` selects the first row's header, `message` the first message lane's; `point` selects the first envelope row's header and
 /// its second point, as a press on each would. A hit is the capture's startup selection.
+/// `QTABLE_CAPTURE_MESSAGE_TEXT` then types that text into the Message field and presses Return.
 #[cfg(any(test, feature = "dev-hooks"))]
 pub(crate) fn capture(app: &mut App, scenario: &str) {
     let Some((track, slot, _)) = app.clip_view.editor.owner else {
@@ -256,6 +299,15 @@ pub(crate) fn capture(app: &mut App, scenario: &str) {
     };
     match scenario {
         "header" => super::event_editor::lanes::select(app, key, 0, false),
+        // The header of the clip's first message lane.
+        "message" => {
+            if let Some(row) = super::event_editor::lanes::displayed_in(app, key, &clip)
+                .iter()
+                .position(|lane| matches!(lane, Identity::Message(_)))
+            {
+                super::event_editor::lanes::select(app, key, row, false);
+            }
+        }
         "point" => {
             let model = super::lane_model::LaneModel::build(app.project(), track, &clip);
             let Some((row, target)) = model.rows.iter().enumerate().find_map(|(i, row)| match row
@@ -280,6 +332,12 @@ pub(crate) fn capture(app: &mut App, scenario: &str) {
         _ => {}
     }
     super::event_editor::reconcile(app);
+    if let Ok(typed) = std::env::var("QTABLE_CAPTURE_MESSAGE_TEXT") {
+        app.drafts
+            .values
+            .insert(self::key(track, slot), typed.clone());
+        submit(app, (track, slot), &typed);
+    }
 }
 
 #[cfg(test)]

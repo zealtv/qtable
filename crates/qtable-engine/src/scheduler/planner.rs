@@ -19,14 +19,22 @@ pub enum PlannedAction {
         /// (`Values::device_on`): while the device is off the hit is consumed and sends nothing.
         /// None sends regardless.
         switch: Option<(TrackId, crate::model::DeviceId)>,
-        /// The hit takes a path variable from its Target: its address is resolved again when it
+        /// The hit takes a path variable from its Surface: its address is resolved again when it
         /// is sent, at the variable's value at the hit's own beat (`Planner::following_packet`).
-        /// Holds the Target's `TARGET_PATH` parameter, built here so dispatch builds no key.
+        /// Holds the Surface's `TARGET_PATH` parameter, built here so dispatch builds no key.
         follows: Option<ParameterRef>,
-        /// The hit's message reads Target values: each is read again at the hit's own beat when
+        /// The hit's message reads Surface values: each is read again at the hit's own beat when
         /// it is sent (`Planner::referring_packet`), or, where one names nothing, the hit sends
         /// nothing and reports it once per launch. None for a message that reads none.
         refers: Option<super::references::Refers>,
+        /// It leaves before its beat and reads what a clip on its track may write by then, so the
+        /// beats still to run are rehearsed for it (`carry::rehearse`).
+        rehearsed: bool,
+    },
+    /// The hits of one beat that hold a setter line, for no output: `cursor` holds the beat.
+    /// Carried out once, on the beat (`runs`); after an exact jump there, before its sends.
+    Run {
+        hits: Arc<[super::runs::RunHit]>,
     },
     TrackSilent(TrackId),
     /// Retire a cut-off voice after its positively delayed tail, including dummy clips.
@@ -97,13 +105,15 @@ pub(super) struct Voice {
     /// in `order`'s order: its count of hits before a beat is a shuffle's or step's k. Empty
     /// for a clip that counts nothing.
     pub(super) lane_orders: Vec<(crate::model::HitRef, Vec<usize>)>,
+    /// Its hits that write, and how far it has run them.
+    pub(super) runs: runs::Runs,
     pub(super) follow_done: bool,
     /// Follow choice drawn at launch; `None` only for voices armed after the fact.
     pub(super) queued: Option<follow_choice::QueuedFollow>,
     pub(super) silent: bool,
-    /// Whether a hit of this launch was skipped for a reference that names nothing, and said so:
-    /// the report goes once per launch (`SkippedSend`).
-    pub(super) reported_skip: bool,
+    /// The lines of this launch's hits that were skipped and have said so, each by its lane or
+    /// row (`lane_hash`) and its place from 1: the report goes once per launch (`SkippedSend`).
+    pub(super) reported_skip: Vec<(u64, usize)>,
     pub(super) silent_deadline: Option<Instant>,
 }
 
@@ -199,6 +209,7 @@ impl Candidates {
             consumed.action,
             PlannedAction::Send { .. }
                 | PlannedAction::Automate { .. }
+                | PlannedAction::Run { .. }
                 | PlannedAction::TrackSilent(_)
         ) {
             *self = Self::new(planner, clock, now);
@@ -232,6 +243,8 @@ pub struct Planner {
     pub(super) lookahead: Duration,
     pub(super) jump_deadlines: HashMap<(u64, u64, TrackId), Instant>,
     pub(super) deadlines: HashMap<(u64, u64, TrackId), Instant>,
+    /// The instants of runs whose beats the clock can no longer map, by voice and beat.
+    pub(super) run_deadlines: HashMap<(u64, BeatTime), Instant>,
     pub(super) stops: HashMap<TrackId, PendingStop>,
     pub(super) last_triggered_scene: Option<SceneId>,
     /// Voices the last scene launch created or reused, so Cancel Scene Launch drops
@@ -301,6 +314,7 @@ impl Planner {
             lookahead,
             deadlines: HashMap::new(),
             jump_deadlines: HashMap::new(),
+            run_deadlines: HashMap::new(),
             stops: HashMap::new(),
             last_triggered_scene: None,
             scene_voices: Vec::new(),
@@ -325,7 +339,14 @@ impl Planner {
             .next_packet(voice, clock)
             .into_iter()
             .chain(self.next_jump(voice, clock))
-            .min_by_key(|event| (event.at, scene_follow::priority(event)));
+            .chain(self.next_run(voice, clock))
+            .min_by_key(|event| (event.at, scene_follow::priority(event)))
+            .map(|mut event| {
+                if let PlannedAction::Run { hits } = &mut event.action {
+                    *hits = self.run_hits(voice, BeatTime(event.cursor), clock);
+                }
+                event
+            });
         let retirement = voice
             .cutoff
             .and_then(|beat| voice.cutoff_deadline.or_else(|| due_at(clock, beat, now)))
@@ -491,6 +512,13 @@ impl Planner {
             let Some(voice) = self.voices.iter().find(|v| v.id == event.voice) else {
                 continue;
             };
+            if let PlannedAction::Run { .. } = event.action {
+                if event.at <= now {
+                    self.run_deadlines
+                        .insert((event.voice, BeatTime(event.cursor)), event.at);
+                }
+                continue;
+            }
             let delay = if let PlannedAction::Send { output, .. }
             | PlannedAction::Automate { output, .. } = event.action
             {
@@ -557,6 +585,10 @@ impl Planner {
                 self.voices.retain(|v| v.id != event.voice);
                 Ok(())
             }
+            PlannedAction::Run { .. } => {
+                self.consume_run(event.voice, BeatTime(event.cursor));
+                Ok(())
+            }
             _ => {
                 if let Some(v) = self.voices.iter_mut().find(|v| v.id == event.voice) {
                     match &event.action {
@@ -608,6 +640,7 @@ impl Planner {
                         .is_none_or(|clip| v.cursor >= v.event_limit(clip))
                     && v.follow_done
                     && self.jumps_finished(v)
+                    && self.runs_finished(v)
             })
             .map(|v| v.id)
             .collect();

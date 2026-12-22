@@ -13,7 +13,7 @@ use qtable_engine::source::{KeyId, Source};
 /// What a source reads as when what it names is no longer in the project.
 pub(crate) const GONE: &str = "gone";
 
-/// The words for a control, as the Target's Control dropdown offers them.
+/// The words for a control, as the Surface's Control dropdown offers them.
 fn control_word(control: Control) -> &'static str {
     match control {
         Control::Slider => "Slider",
@@ -98,7 +98,7 @@ impl<'a> Namer<'a> {
                     .into_iter()
                     .find(|parameter| KeyId::of(&parameter.key.0) == key)?;
                 let word = Self::device_of(track, source)
-                    .and_then(|device| device.target_view(&self.project.definitions))
+                    .and_then(|device| device.surface_view(&self.project.definitions))
                     .and_then(|target| {
                         target
                             .parameters()

@@ -6,7 +6,7 @@
 //!
 //! With `ping` set it also answers for one event, Ping, a fixed message (`/probe/ping 1`) that its
 //! hits carry no values for: the tests show that validation, lane labels, the mapping
-//! descriptor, clip playback and a fire by hand work from `EventHost` alone, with no Target in
+//! descriptor, clip playback and a fire by hand work from `EventHost` alone, with no Surface in
 //! reach. It may also hold events of its own after Ping (`events`), each a whole message, and a
 //! Path of its own that its relative events sit under (`path`): an owner that holds the whole
 //! message, as the Triggers device does, with a device Path, an absolute event, or as many rows
@@ -14,7 +14,7 @@
 //!
 //! Level also keeps a stored output (enabled, send mode, rate, address, mapping, threshold), so
 //! it stands in for a parameter that holds its own, on any kind of track: a Processor sits on
-//! Groups, Outputs and Main, where a Target cannot. [`Track::with_probe`] adds one that lists
+//! Groups, Outputs and Main, where a Surface cannot. [`Track::with_probe`] adds one that lists
 //! Level alone, and [`ParameterRef::probe_level`] names its Level.
 use super::*;
 use std::borrow::Cow;
@@ -111,6 +111,7 @@ impl ProbeEvent {
 
     fn info(&self) -> EventInfo<'_> {
         EventInfo {
+            block: None,
             key: &self.key,
             name: Cow::Borrowed(&self.name),
             description: "",
@@ -147,7 +148,7 @@ pub const fn probe_id(track: TrackId) -> DeviceId {
 }
 
 impl Track {
-    /// This track with a Probe on its chain, after any Target (the chain's category order). The
+    /// This track with a Probe at the end of its chain, after any Surface. The
     /// Probe starts switched off, as the Volume it stands in for did: `set_probe_on(true)` opens
     /// it.
     pub fn with_probe(mut self) -> Self {
@@ -349,6 +350,7 @@ impl ProbeDevice {
     fn ping_info(&self) -> Option<EventInfo<'static>> {
         let ping = ping();
         self.ping.then_some(EventInfo {
+            block: None,
             key: &ping.key,
             name: Cow::Borrowed("Ping"),
             description: "A fixed message for tests.",

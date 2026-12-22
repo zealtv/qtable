@@ -5,10 +5,10 @@
 //! stream goes out (the form, how often it sends and repeats, and under which ids). The template
 //! editor is one wide cell, two columns and their gap: its title strip carries a tab for each
 //! message (Update, Start, End) and the On switch of the chosen one; below it, the address as a
-//! path field (relative to the track's path, or absolute, as a Target's paths are) beside + Arg,
+//! path field (relative to the track's path, or absolute, as a Surface's paths are) beside + Arg,
 //! and one row for each argument: where its value comes from (one of the point's fields, or a
-//! constant), its type on the wire, and for a constant its value. The Type picks the Target's four argument types, and a constant's text is
-//! read the way a Target's argument default is (`target_face::argument`), so both refuse the same
+//! constant), its type on the wire, and for a constant its value. The Type picks the Surface's four argument types, and a constant's text is
+//! read the way a Surface's argument default is (`surface_face::argument`), so both refuse the same
 //! things.
 use super::change::{Change, Source};
 use super::{Action, msg};

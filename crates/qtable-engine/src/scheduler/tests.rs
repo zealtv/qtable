@@ -207,7 +207,7 @@ fn tempo_replans_future_but_keeps_elapsed_delayed_events() {
 }
 
 #[test]
-fn hits_on_an_inactive_target_are_planned_with_their_switch_and_still_advance_the_voice() {
+fn hits_on_an_inactive_surface_are_planned_with_their_switch_and_still_advance_the_voice() {
     let start = Instant::now();
     let clock = clock(start);
     let mut project = project(0.0, true);
@@ -219,7 +219,7 @@ fn hits_on_an_inactive_target_are_planned_with_their_switch_and_still_advance_th
         .iter()
         .filter(|e| matches!(e.action, PlannedAction::Send { .. }))
         .collect();
-    // The same six deadlines as an active Target (`order_wrap_and_consumption`), each planned
+    // The same six deadlines as an active Surface (`order_wrap_and_consumption`), each planned
     // with its packet and the device whose Device On dispatch samples at the hit's beat: an
     // envelope may switch the device on before it is due.
     assert_eq!(sends.len(), 6);
@@ -259,6 +259,7 @@ fn retained_hits_outside_markers_do_not_enter_the_zero_based_playback_order() {
             definition: definition.clone(),
             arguments: vec![],
             variables: Default::default(),
+            chance: Default::default(),
         });
     }
     project.validate().unwrap();

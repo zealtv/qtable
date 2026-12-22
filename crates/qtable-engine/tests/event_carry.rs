@@ -1,4 +1,4 @@
-//! A clip moved or pasted to another track brings what it plays. A Target's events travel with
+//! A clip moved or pasted to another track brings what it plays. A Surface's events travel with
 //! their definition and are adopted there; an event a device answers for itself has none to
 //! adopt, so its kind says what its lane becomes on a track without the device, and by default
 //! the lane and its hits go, counted in the edit's report (decided 2026-12-15). The test-only
@@ -36,6 +36,7 @@ fn hit(position: u64, reference: &EventRef, arguments: Vec<OscArgument>) -> Even
         definition: reference.clone().into(),
         arguments,
         variables: Default::default(),
+        chance: Default::default(),
     }
 }
 
@@ -49,8 +50,8 @@ fn scene(id: u64) -> Scene {
     }
 }
 
-/// Track 1 holds a Target with one event, `/cue` (i), then a Probe answering Ping, and a clip in
-/// slot 0 with one Target hit and three Ping hits. Track 2 has an empty chain. Two scenes.
+/// Track 1 holds a Surface with one event, `/cue` (i), then a Probe answering Ping, and a clip in
+/// slot 0 with one Surface hit and three Ping hits. Track 2 has an empty chain. Two scenes.
 fn project() -> (Project, EventRef) {
     let mut definitions = Definitions::default();
     let mut one = Track::new(ONE, "One", 2);
@@ -120,7 +121,7 @@ fn a_probe_clip_moved_to_a_track_without_the_probe_drops_its_lane_and_hits_and_c
     );
     let moved = p.clip(TWO, 1).unwrap();
     assert_eq!(plays(moved, &ping()), (false, 0));
-    // The Target's event came along, adopted into a Target on the new track, with its hit.
+    // The Surface's event came along, adopted into a Surface on the new track, with its hit.
     assert_eq!(report.adopted_lanes, 1);
     assert_eq!(moved.events.len(), 1);
     assert_eq!(moved.events[0].arguments, [OscArgument::Int(7)]);
@@ -130,7 +131,7 @@ fn a_probe_clip_moved_to_a_track_without_the_probe_drops_its_lane_and_hits_and_c
         .unwrap()
         .event_def(&p.definitions, adopted)
         .unwrap();
-    assert!(device.is_target());
+    assert!(device.is_surface());
     assert!(p.clip(ONE, 0).is_none());
     p.validate().unwrap();
 }
@@ -189,12 +190,12 @@ fn on_a_track_whose_probe_answers_it_the_lane_and_its_hits_stay() {
 }
 
 #[test]
-fn a_carried_probe_event_is_not_taken_for_a_target_entry_under_the_same_ids() {
+fn a_carried_probe_event_is_not_taken_for_a_surface_entry_under_the_same_ids() {
     let (source, _) = project();
     let track = source.track(ONE).unwrap();
     let clip = track.clip(0).unwrap().clone();
     let carried = Carried::from_clip(&source.definitions, track, &clip);
-    // Another set, where the Probe's device id names a Target holding an entry under Ping's key
+    // Another set, where the Probe's device id names a Surface holding an entry under Ping's key
     // and path: ids repeat across sets, so the ref resolves there to another kind's event.
     let mut definitions = Definitions::default();
     let mut other = Track::new(ONE, "Other", 1);

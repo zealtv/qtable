@@ -30,6 +30,7 @@ fn sixteenths(definitions: &mut Definitions, id: u64, output: TrackId) -> Track 
             definition: definition.clone().into(),
             arguments: vec![],
             variables: Default::default(),
+            chance: Default::default(),
         })
         .collect();
     track.slots[0].clip = Some(clip);
@@ -80,7 +81,7 @@ fn add_monitor(engine: &mut Engine, track: TrackId) -> DeviceId {
         .execute(Command::Edit(ProjectEdit::AddDevice {
             track,
             kind: NewDevice::Monitor,
-            before: None,
+            at: None,
         }))
         .unwrap();
     let new: Vec<_> = known(engine)
@@ -389,8 +390,8 @@ fn only_a_monitor_answers_the_monitor_queries_and_the_edit() {
     engine
         .execute(Command::Edit(ProjectEdit::AddDevice {
             track: TrackId(1),
-            kind: NewDevice::Target,
-            before: None,
+            kind: NewDevice::Surface,
+            at: None,
         }))
         .unwrap();
     let target = engine.project().track(TrackId(1)).unwrap().devices[0].id;
@@ -412,7 +413,7 @@ fn only_a_monitor_answers_the_monitor_queries_and_the_edit() {
     );
     assert_eq!(engine.project(), &before);
 
-    // A Monitor goes after the Target (Processors follow Targets), and undo removes it.
+    // A Monitor goes after the Surface (Processors follow Surfaces), and undo removes it.
     let monitor = add_monitor(&mut engine, TrackId(1));
     let chain: Vec<_> = engine
         .project()

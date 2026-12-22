@@ -30,7 +30,7 @@ fn app_with_particles() -> (App, DeviceId) {
         Command::Edit(ProjectEdit::AddDevice {
             track,
             kind: NewDevice::Particles,
-            before: None,
+            at: None,
         }),
     );
     let device = app.project().track(track).unwrap().devices[0].id;
@@ -744,7 +744,7 @@ fn arguments_add_with_an_unused_field_and_remove_by_place() {
 }
 
 #[test]
-fn a_constant_reads_its_text_as_a_targets_argument_does() {
+fn a_constant_reads_its_text_as_a_surfaces_argument_does() {
     let mut s = ParticlesSettings::default();
     let field = ParticlesField::Constant(ParticleOutput::Update, 4);
     apply_text(&mut s, field, "7").unwrap();
@@ -1341,7 +1341,7 @@ fn the_picture_of_a_device_that_is_gone_is_forgotten_while_another_remains() {
         Command::Edit(ProjectEdit::AddDevice {
             track,
             kind: NewDevice::Particles,
-            before: None,
+            at: None,
         }),
     );
     let second = app.project().track(track).unwrap().devices[1].id;

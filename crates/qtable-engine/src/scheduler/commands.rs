@@ -249,13 +249,26 @@ pub(super) fn apply(
         }
         SchedulerCommand::ReEnableAutomation(field) => reenable = Some(field),
         SchedulerCommand::FireEvent(track, event) => {
-            oneshots.fire(
-                (&planner.project, planner.session),
-                stages.values(),
-                track,
-                &event,
-                effective,
-            );
+            let time = planner.fired_time(clock, track, effective);
+            let set = (&*planner.project, planner.session);
+            let writes = planner
+                .project
+                .track(track)
+                .and_then(|track| track.event_lines(&event))
+                .is_some_and(crate::model::MessageBlock::writes);
+            let mut skipped = Vec::new();
+            if writes {
+                let previous = stages.write(effective, |values, now| {
+                    skipped = oneshots.fire_writing(set, values, (track, &event), now, time);
+                });
+                reaper.retire(previous);
+            } else {
+                let values = stages.values();
+                skipped = oneshots.fire(set, values, (track, &event), effective, time);
+            }
+            for skipped in skipped {
+                tx.send(SchedulerEvent::SkippedSend(skipped));
+            }
         }
         SchedulerCommand::Play => {
             if !clock.is_playing() {

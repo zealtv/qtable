@@ -11,6 +11,7 @@ use qtable_engine::engine::Engine;
 use std::sync::{Arc, Mutex};
 
 mod app;
+mod block_lines;
 mod browser;
 mod capture;
 mod chrome;
@@ -71,7 +72,7 @@ mod state_capture;
 mod status;
 mod strip_rows;
 mod style;
-mod target_reference;
+mod surface_reference;
 #[cfg(test)]
 mod test_level;
 mod throughput;
@@ -209,9 +210,7 @@ fn window_event(event: iced::Event, status: iced::event::Status) -> Option<Messa
         iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
             Some(Message::CursorMoved(position))
         }
-        iced::Event::Mouse(iced::mouse::Event::CursorLeft) => {
-            Some(Message::Browser(browser::Action::Cancel))
-        }
+        iced::Event::Mouse(iced::mouse::Event::CursorLeft) => Some(Message::PointerLeft),
         iced::Event::Keyboard(iced::keyboard::Event::KeyReleased { key, .. }) => {
             Some(Message::KeyReleased(key))
         }

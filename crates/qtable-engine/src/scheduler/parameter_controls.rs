@@ -3,7 +3,7 @@
 use super::output_stage::slot::Settings;
 use super::variable_address::VariableAddress;
 use super::*;
-use crate::model::{Definition, DefinitionId, DeviceRef, ParameterKey, Track};
+use crate::model::{Definition, DefinitionId, DeviceRef, FieldRef, ParameterKey, Track};
 use crate::model::{OscArgument, ParameterRef, wire_input};
 use crate::source::Source;
 use std::collections::HashMap;
@@ -35,9 +35,11 @@ pub(super) struct Controls {
     /// while any Solo is on. A change here builds every strip again.
     solo: Vec<Track>,
     templates: Templates,
+    /// Every control a setter line of the set may write (`Project::setter_targets`).
+    targets: Arc<[FieldRef]>,
 }
 
-/// What a send needs from one definition entry, whichever Target uses it. It depends on the
+/// What a send needs from one definition entry, whichever Surface uses it. It depends on the
 /// definition alone, so it is prepared once per definition version and shared by every user;
 /// each control then adds only its own address, value and delay.
 struct Prepared {
@@ -70,7 +72,7 @@ impl Templates {
         )
     }
 
-    /// The prepared entries of `definition`, which `host` (a Target) uses; prepared now if need
+    /// The prepared entries of `definition`, which `host` (a Surface) uses; prepared now if need
     /// be. Every held entry is current: `kept` dropped those of changed definitions.
     fn of(
         &mut self,
@@ -233,7 +235,30 @@ impl Controls {
             sources,
             solo,
             templates,
+            targets: self.rebuilt_targets(project),
         }
+    }
+
+    /// The controls `project`'s setter lines write; the same list where they are the same ones.
+    fn rebuilt_targets(&self, project: &Project) -> Arc<[FieldRef]> {
+        let targets = project.setter_targets();
+        if *self.targets == *targets {
+            return Arc::clone(&self.targets);
+        }
+        targets.into()
+    }
+
+    /// These controls, for a set whose setter lines write `targets`.
+    #[cfg(test)]
+    pub fn writing(self, targets: &[FieldRef]) -> Self {
+        Self {
+            targets: targets.into(),
+            ..self
+        }
+    }
+
+    pub fn targets(&self) -> &Arc<[FieldRef]> {
+        &self.targets
     }
 
     /// `project` with its controls, which become these: what the engine sends for an edit it
@@ -329,7 +354,7 @@ pub(super) fn controls(project: &Project) -> Controls {
 
 /// One strip's controls, in device, parameter, then receiver order. Each parameter is read once,
 /// from the pass over its device; its recipients' addresses and delays come from the strip's
-/// routes, so nothing is found again by key. A Target's entries take their definition's prepared
+/// routes, so nothing is found again by key. A Surface's entries take their definition's prepared
 /// templates.
 fn track_controls(project: &Project, track: &Track, templates: &mut Templates) -> Vec<Control> {
     let mut controls = Vec::new();
@@ -347,10 +372,10 @@ fn track_controls(project: &Project, track: &Track, templates: &mut Templates) -
             device: id,
             key: key.clone(),
         };
-        if let Some(view) = device.target_view(&project.definitions) {
+        if let Some(view) = device.surface_view(&project.definitions) {
             // Device On doesn't decide the controls: each send samples it at its beat
             // (`OutputStage::frame`), so an envelope can switch the device during playback.
-            // A Target's view resolves only through its definition, so this holds it.
+            // A Surface's view resolves only through its definition, so this holds it.
             let Some(definition) = device
                 .definition_id()
                 .and_then(|id| project.definitions.get(id))
@@ -358,7 +383,7 @@ fn track_controls(project: &Project, track: &Track, templates: &mut Templates) -
                 continue;
             };
             let prepared = templates.of(definition, host);
-            // Built once per Target, shared by every control under its variable path.
+            // Built once per Surface, shared by every control under its variable path.
             let mut variables: Option<(ParameterRef, Arc<[crate::model::PathVariable]>)> = None;
             for (entry, prepared) in view.parameters().iter().zip(prepared.iter()) {
                 let values = entry.fields.iter().map(|f| view.number(&entry.key, f));
@@ -414,7 +439,7 @@ fn track_controls(project: &Project, track: &Track, templates: &mut Templates) -
 }
 
 /// One parameter's control for each of the strip's routes. Under a variable path, `variables`
-/// holds the piece with its braces, the Target's `TARGET_PATH` parameter and its variables: each
+/// holds the piece with its braces, the Surface's `TARGET_PATH` parameter and its variables: each
 /// control then carries the address its slot resolves at every send, else the stored value's.
 #[allow(clippy::too_many_arguments)]
 fn push(
@@ -739,7 +764,7 @@ mod tests {
     fn project() -> (Project, ParameterRef) {
         let mut track = Track::new(TrackId(1), "Track", 0);
         let mut definitions = crate::model::Definitions::default();
-        let device = track.first_target_mut_or_insert(&mut definitions, || DeviceId(1));
+        let device = track.first_surface_mut_or_insert(&mut definitions, || DeviceId(1));
         let fields = [
             ("f", FieldType::Float),
             ("i", FieldType::Int),
@@ -809,14 +834,14 @@ mod tests {
     }
 
     #[test]
-    fn a_target_value_passes_the_pipeline_untouched_whatever_its_range() {
+    fn a_surface_value_passes_the_pipeline_untouched_whatever_its_range() {
         let (mut project, target) = project();
         // A range wider than a default Mapping's [0, 1] input must not squeeze the value.
         let field = &mut project.definition_of_mut(DeviceId(1)).unwrap().parameters[0].fields[0];
         field.range = Some([0.0, 127.0]);
         let key = field.key.clone();
         project.tracks[0].devices[0]
-            .target_mut()
+            .surface_mut()
             .unwrap()
             .values
             .set_number(&EntryKey("p".into()), &key, 100.5);

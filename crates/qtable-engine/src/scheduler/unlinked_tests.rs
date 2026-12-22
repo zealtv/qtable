@@ -362,10 +362,10 @@ fn unlinked_flat_stretch_wakes_at_own_wrap_and_delayed_samples_keep_their_phase(
 fn unlinked_and_linked_jumps_coalesce_but_each_samples_its_own_time() {
     let mut project = fixture(Some(region(2, 8, 2, 5, true)), &[(0, 0.0), (10, 1.0)], 0.0);
     let track = &mut project.tracks[0];
-    let device = track.first_target_mut_or_insert(&mut project.definitions, || DeviceId(99));
+    let device = track.first_surface_mut_or_insert(&mut project.definitions, || DeviceId(99));
     let id = device.id();
-    let target = device.into_definition();
-    target.parameters.push(ParameterDef {
+    let surface = device.into_definition();
+    surface.parameters.push(ParameterDef {
         key: EntryKey("other".into()),
         name: String::new(),
         path: OscAddress::Relative("/other".into()),

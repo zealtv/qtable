@@ -14,33 +14,85 @@
 //! 2026-12-16): `48..0` holds the values of `0..48`, and `rand(5, 1)` takes its bounds as
 //! `rand(1, 5)` does. Another spelling draws apart, so `pick(48..0)` and `pick(0..48)` differ.
 //!
+//! From format 29 (decided 2026-12-21) an expression may do arithmetic: `+ - * / %` with the usual
+//! precedence, brackets, calls inside calls and set items that are expressions
+//! (`{60 + pick(0, 3, 7, 10)}`, `{pick(0, pick(1..3) * 10)}`). [`grammar`] holds the reader, the
+//! tree and its evaluator. An operator splits the text only beside a number, a call or a read; a
+//! bare name is taken whole (`kick-1`, `a/b`), so a name typed before stays a name, and a set item
+//! made only of numbers and operators (`1/4`) is arithmetic. A set saved by format 28 or earlier
+//! has such items quoted as it opens ([`quote_older`]), so it sends what it sent.
+//!
+//! The functions of numbers (decided 2026-12-14, built 2026-12-22) draw nothing: `min`, `max`,
+//! `clamp`, `scale`, `round`, `floor`, `ceil`, `int`, `float` and `abs` work a number out of
+//! numbers, each typed by its arguments and bounded by theirs, so an address may hold them. `rand`
+//! takes any two numbers as its bounds, worked out at each send where one of them draws. The maths
+//! (built 2026-12-22) gives Floats: `sin`, `cos` and `tan` counting cycles, `sqrt`, `pow`, `exp`,
+//! `log`, `pi()` and `mix`, with `sign` an Int and `not` a Bool; each comes from `libm`, so every platform sends the
+//! same bits. A call that draws may end with a draw name (decided 2026-12-16, built 2026-12-22),
+//! `pick(0..48; box)`, which keys its draw in place of its spelling, so calls with one name share
+//! a draw and calls spelled alike with two names draw apart.
+//!
+//! `hit.n` (decided 2026-12-21, built 2026-12-22) reads the count `shuffle` and `step` use: an Int,
+//! this lane's hits since the launch from 0, or a fired row's fires. It is worked out from the
+//! [`Draw`] alone, so it may sit in arithmetic and in an address (`/{hit.n % 8}/on`), and a lane
+//! that reads it counts its hits as a lane that steps does. `hit` has no other read.
+//!
+//! `chance(percent)` (decided 2026-12-21, built 2026-12-22) gives a Bool, `true` that often: the
+//! percentage is any number, held between 0 and 100, and the Bool counts as 1 or 0 in arithmetic
+//! (`{chance(25) * 127}`). Every function that draws has a `true` form, made by the prefix, as a
+//! rule: `truechance` is one, and `step` and the functions of numbers, which draw nothing, have
+//! none.
+//!
 //! An expression's type is fixed when it is parsed. In an argument a set is all whole numbers
-//! (an Int), Floats and whole numbers (a Float), or names (a String), and `rand` follows its
-//! bounds. In an address every value the expression could give is checked against the address
-//! part rules when it is parsed, so no send can build a bad address.
+//! (an Int), Floats and whole numbers (a Float), names (a String) or Bools, and `rand` follows its
+//! bounds. Arithmetic gives an Int from two Ints and a Float otherwise, `/` always a Float, and
+//! `%` takes the sign of its right side; a Bool counts as 1 or 0, text is refused, and an Int
+//! stops at the ends of its range. A result that isn't a finite number has no value: typed
+//! outright it is refused, and drawn it skips its send ([`Expression::evaluate`] gives `None`).
+//! In an address every value the expression could give is checked against the address part rules
+//! when it is parsed, arithmetic by the range it can reach ([`Expression::reach`]), so no send can
+//! build a bad address.
 //!
 //! The evaluator is pure: a value is a function of the expression and a [`Draw`], the key of
 //! one send (the set's seed, the voice, the hit's beat and the hit's rank among hits of its lane
 //! on the same beat; for `shuffle`, the lane's own count of hits before this one in place of the
 //! beat; `step` reads only that count). The expression adds its own key ([`Expression::key`]): its spelling, not the lane or
-//! where it sits in its message. So the same expression in the same clip
+//! where it sits in its message. Each call inside arithmetic keys on its own spelling, so
+//! `{rand(0, 1.0)}` and `{100 + rand(0, 1.0) * 100}` on one beat move together. So the same expression in the same clip
 //! on the same beat sends the same value, on every lane and twice in one message (decided
 //! 2026-12-16, before v4.2 shipped expressions): `/{pick(0..48)}/opacity 0.5` and
 //! `/{pick(0..48)}/feedback 100` reach one box. The planner may build a packet again in
 //! look-ahead, or once per output, and gets the same value each time.
 //!
-//! A **reference** (decided 2026-12-20) reads a value instead of drawing one: `{target.opacity}`
-//! sends what the clip's track's Target would send for its parameter keyed `opacity`, and
-//! `{target.pos.y}` the argument keyed `y` of a parameter with several. It names the parameter by
+//! A **reference** (decided 2026-12-20) reads a value instead of drawing one: `{surface.opacity}`
+//! sends what the clip's track's Control Surface would send for its parameter keyed `opacity`, and
+//! `{surface.pos.y}` the argument keyed `y` of a parameter with several. `target.`, the scope
+//! release 4.5.0 shipped, reads the same and stays as typed (decided 2026-12-21). It names the parameter by
 //! its key, which renames and reorders leave alone, and its type is the parameter's own, which only
 //! the track can say, so it is checked against the track where it is typed
-//! (`Track::resolve_reference`) and read when its send is built. It stands alone as a whole
-//! argument: never in an address, in a set or with anything after it. Inside a reference a hyphen
-//! belongs to the key (`target.gain-2`), so a later minus needs a space before it.
+//! (`Track::resolve_reference`) and read when its send is built. It may stand wherever a number
+//! may (built 2026-12-22): alone as a whole argument, in arithmetic, as a function's argument or a
+//! set's item, and in an address where the arithmetic round it keeps the part a whole number of 0
+//! or more. What an expression round it sends is the track's to say too ([`Expression::typed_on`]).
+//! Inside a reference a hyphen belongs to the key (`surface.gain-2`), so a later minus needs a
+//! space before it.
+//!
+//! `{path.box}` (decided 2026-12-22) reads the path variable that its track's Surface shows as
+//! `box`: by **name**, as the Target Path's braces do, and a rename rewrites the messages that read
+//! it ([`Expression::renaming_reads`]). It gives a whole number where all the variable's values are
+//! numbers and text where all are names; one that mixes them may only stand in an address. Its
+//! numbers are bounded by the variable's values ([`ReadType`]), so arithmetic on it can be shown safe
+//! in an address.
+//!
+//! `{surface("Layer B").opacity}` (accepted 2026-12-21, built 2026-12-22) names the Surface too, by the
+//! name its title bar shows, for a track where two have the key. A rename of that Surface rewrites the
+//! messages on its track that name it, as a path variable's does (decided 2026-12-22).
 use super::*;
 use std::fmt::Write as _;
 
+mod grammar;
 mod summary;
+use grammar::{Body, Call, Function, Node, Reader, Reading, Type, Value, scale};
 pub use summary::Summary;
 
 /// The most values `shuffle` takes; `pick` takes any number.
@@ -55,96 +107,246 @@ pub enum Place {
     Argument,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Function {
-    Pick,
-    Shuffle,
-    Step,
-    Rand,
-    /// `target.` and a key: reads, draws nothing.
-    Reference,
-}
-
 /// What an expression sends. In an address everything is text, so numbers and names mix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gives {
     Int,
     Float,
     String,
+    /// `true` or `false`: a set of them (`pick(true, false)`).
+    Bool,
     /// Address text: whole numbers and names.
     Text,
-    /// A reference's: the type of the Target argument it reads, which its track decides
-    /// (`ResolvedReference::field_type`).
-    Target,
+    /// What hangs on a Surface value (`surface.x`, `surface.x * 2`): its track decides
+    /// ([`Expression::typed_on`]).
+    Surface,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-enum Item {
-    /// Whole numbers from the first typed to the second, both included, listed in that
-    /// order: `0..48` counts up and `48..0` counts down over the same values; one number is
-    /// `n..n`.
-    Whole(i32, i32),
-    Float(f32),
-    Name(String),
-}
-
-impl Item {
-    fn count(&self) -> u64 {
-        match self {
-            Self::Whole(first, last) => (i64::from(*last) - i64::from(*first)).unsigned_abs() + 1,
-            Self::Float(_) | Self::Name(_) => 1,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-enum Body {
-    /// `pick`, `shuffle` or `step`: the items in the order typed, and how many values they hold.
-    Set { items: Vec<Item>, count: u64 },
-    /// `rand` of two whole numbers: both ends included.
-    WholeRange(i32, i32),
-    /// `rand` with either end a Float: low ≤ x < high.
-    FloatRange(f32, f32),
-    /// `target.` and a key: the value its track's Target sends.
-    Reference(Reference),
-}
-
-/// What a reference names (`target.pos.y`): a parameter of its track's Target by key, and, for a
-/// parameter with several arguments, one of them by key. Which Target is the track's business
-/// (`Track::resolve_reference`).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+/// What a reference names (`surface.pos.y`): a parameter of its track's Surface by key, and, for a
+/// parameter with several arguments, one of them by key. Which Surface is the track's business
+/// (`Track::resolve_reference`), unless the reference names one.
+#[derive(Clone, Debug)]
 pub struct Reference {
     pub parameter: EntryKey,
     /// The argument; None names a parameter's only one.
     pub field: Option<FieldKey>,
+    /// The scope word it was typed with, [`Reference::SCOPE`] or [`Reference::OLD_SCOPE`], so
+    /// what qtable says about it spells it as the message does. Spelling only: two references
+    /// that name the same argument are equal whichever word each was typed with.
+    pub scope: &'static str,
+    /// The Surface it names, by its shown name (`surface("Layer B").opacity`); None takes the one
+    /// that has the key. A path variable's never has one.
+    pub surface: Option<String>,
 }
 
-impl Reference {
-    /// The first word of every reference: the scope, the track's Target.
-    pub const SCOPE: &str = "target";
+/// What a rename makes of each read: the read by its new name, or None for one it leaves alone.
+pub type RenamedRead<'a> = &'a dyn Fn(&Reference) -> Option<Reference>;
 
-    /// The reference as it is spelled: `target.opacity`, `target.pos.y`.
-    pub fn text(&self) -> String {
-        match &self.field {
-            Some(field) => format!("{}.{}.{}", Self::SCOPE, self.parameter.0, field.0),
-            None => format!("{}.{}", Self::SCOPE, self.parameter.0),
+/// What a reference gives one send: the type of the Surface argument it names, and the value it
+/// sends then, None where it sends nothing (an Enum past its options).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReadValue {
+    pub ty: FieldType,
+    pub value: Option<OscArgument>,
+}
+
+/// What a reference is on its track, whatever its value: what the expression round it is checked
+/// with ([`Expression::typed_on`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadType {
+    /// A parameter's argument, of its own type. Its range may be edited later, so nothing but the
+    /// type bounds it.
+    Argument(FieldType),
+    /// A path variable whose values are all whole numbers, from the first to the second.
+    Whole(u32, u32),
+    /// A path variable whose values are all names.
+    Names,
+    /// A path variable with numbers and names among its values: text in an address, and refused
+    /// in an argument, which has one type.
+    Mixed,
+}
+
+impl ReadType {
+    /// The type its value has: text for a mix, whose numbers go into an address as text.
+    pub fn field_type(self) -> FieldType {
+        match self {
+            Self::Argument(ty) => ty,
+            Self::Whole(..) => FieldType::Int,
+            Self::Names | Self::Mixed => FieldType::String,
         }
     }
 
-    /// Whether the text between a pair of braces is spelled as a reference: `target` then a dot,
-    /// as [`Expression::parse`] reads it, so a group that a fill would otherwise take as a name
-    /// (`{target.opacity}`) is left for the message parser to read or refuse.
-    pub fn spelled(inner: &str) -> bool {
-        inner
-            .trim_start()
-            .strip_prefix(Self::SCOPE)
-            .is_some_and(|rest| rest.starts_with('.'))
+    /// Whether a read of it may be an address part as it stands. A parameter's hangs on more than
+    /// its type, which the reader checks.
+    fn is_address_part(self) -> bool {
+        match self {
+            Self::Argument(_) => false,
+            Self::Whole(_, high) => i32::try_from(high).is_ok(),
+            Self::Names | Self::Mixed => true,
+        }
+    }
+}
+
+impl From<FieldType> for ReadType {
+    fn from(ty: FieldType) -> Self {
+        Self::Argument(ty)
+    }
+}
+
+/// Why an argument can't read a path variable that mixes numbers and names.
+fn mixed_refusal(text: &str) -> String {
+    format!("{text} has numbers and names among its values, so it reads only in an address")
+}
+
+impl PartialEq for Reference {
+    fn eq(&self, other: &Self) -> bool {
+        (
+            self.is_variable(),
+            &self.surface,
+            &self.parameter,
+            &self.field,
+        ) == (
+            other.is_variable(),
+            &other.surface,
+            &other.parameter,
+            &other.field,
+        )
+    }
+}
+
+impl Eq for Reference {}
+
+impl std::hash::Hash for Reference {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        (
+            self.is_variable(),
+            &self.surface,
+            &self.parameter,
+            &self.field,
+        )
+            .hash(state);
+    }
+}
+
+impl Reference {
+    /// The first word of every reference: the scope, the track's Control Surfaces (decided
+    /// 2026-12-21, when the device took that name).
+    pub const SCOPE: &str = "surface";
+
+    /// The scope word release 4.5.0 shipped, from when the device was called a Target. It stays
+    /// accepted for good, and a reference keeps it as typed (decided 2026-12-21).
+    pub const OLD_SCOPE: &str = "target";
+
+    /// The scope word of a path variable, which `parameter` then names by its shown name.
+    pub const PATH: &str = "path";
+
+    /// Every scope word a reference may open with.
+    const SCOPES: [&str; 3] = [Self::SCOPE, Self::OLD_SCOPE, Self::PATH];
+
+    /// The scope `word` is, when a reference may open with it.
+    fn scope_of(word: &str) -> Option<&'static str> {
+        Self::SCOPES.into_iter().find(|scope| *scope == word)
     }
 
-    /// Read a reference from `rest`, the text after `target.`.
-    fn parse(rest: &str) -> ModelResult<Self> {
-        let usage = "a reference names a parameter by its key: {target.opacity}, or one of its \
-                     arguments: {target.pos.y}";
+    /// A reference to the path variable shown as `name`, as Copy Reference writes it.
+    pub fn variable(name: &str) -> Self {
+        Self {
+            parameter: EntryKey(name.to_owned()),
+            field: None,
+            scope: Self::PATH,
+            surface: None,
+        }
+    }
+
+    /// Whether it names a path variable, by its shown name, rather than a parameter by its key.
+    pub fn is_variable(&self) -> bool {
+        self.scope == Self::PATH
+    }
+
+    /// A reference to `parameter`, and to `field` of a parameter with several, in the current
+    /// word, as Copy Reference writes it.
+    pub fn new(parameter: EntryKey, field: Option<FieldKey>) -> Self {
+        Self {
+            parameter,
+            field,
+            scope: Self::SCOPE,
+            surface: None,
+        }
+    }
+
+    /// The same reference to the Surface shown as `name`: `surface("Layer B").opacity`.
+    pub fn on_surface(&self, name: &str) -> Self {
+        Self {
+            surface: Some(name.to_owned()),
+            ..self.clone()
+        }
+    }
+
+    /// Whether a reference can name a Surface shown as `name`: any text a message line can hold
+    /// between quotes.
+    pub fn can_name(name: &str) -> bool {
+        !name.is_empty() && !name.contains(char::is_control)
+    }
+
+    /// The same reference spelled with `self`'s scope word, and the Surface it names: how a
+    /// suggestion for it reads.
+    pub fn spelled_as(&self, parameter: EntryKey, field: Option<FieldKey>) -> Self {
+        Self {
+            parameter,
+            field,
+            scope: self.scope,
+            surface: self.surface.clone(),
+        }
+    }
+
+    /// The text after a scope and its dot, when `text` opens with one: `opacity` from
+    /// `surface.opacity` or `target.opacity`, with the scope as typed.
+    fn after_scope(text: &str) -> Option<(&'static str, &str)> {
+        Self::SCOPES.into_iter().find_map(|scope| {
+            text.strip_prefix(scope)
+                .and_then(|rest| rest.strip_prefix('.'))
+                .map(|rest| (scope, rest))
+        })
+    }
+
+    /// The reference as it is spelled: `surface.opacity`, `surface.pos.y`, or with the scope word
+    /// it was typed with (`target.opacity`).
+    pub fn text(&self) -> String {
+        let opening = self.opening();
+        match &self.field {
+            Some(field) => format!("{opening}.{}.{}", self.parameter.0, field.0),
+            None => format!("{opening}.{}", self.parameter.0),
+        }
+    }
+
+    /// What comes before the key's dot: the scope word, and the Surface where it names one.
+    pub(crate) fn opening(&self) -> String {
+        opening(self.scope, self.surface.as_deref())
+    }
+
+    /// Whether the text between a pair of braces is spelled as a reference: `surface`, `target` or
+    /// `path` then a dot, as [`Expression::parse`] reads it, so a group that a fill would
+    /// otherwise take as a name (`{surface.opacity}`) is left for the message parser to read or
+    /// refuse.
+    pub fn spelled(inner: &str) -> bool {
+        Self::after_scope(inner.trim_start()).is_some()
+    }
+
+    /// Read a reference from `rest`, the text after `scope` (and the Surface it names, `surface`)
+    /// and its dot; the refusals spell what comes before the dot as typed.
+    fn parse(scope: &'static str, surface: Option<&str>, rest: &str) -> ModelResult<Self> {
+        let variable = scope == Self::PATH;
+        let word = scope;
+        let scope = opening(word, surface);
+        let scope = scope.as_str();
+        let usage = if variable {
+            "a path variable is read by its name: {path.box}".to_owned()
+        } else {
+            format!(
+                "a reference names a parameter by its key: {{{scope}.opacity}}, or one of its \
+                 arguments: {{{scope}.pos.y}}"
+            )
+        };
         let keys: Vec<&str> = rest.split('.').collect();
         if let Some(stray) =
             rest.find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')))
@@ -152,21 +354,41 @@ impl Reference {
             let c = rest[stray..].chars().next().unwrap_or(' ');
             return Err(ModelError(match c {
                 ';' => "a reference draws nothing, so it takes no name".to_owned(),
-                ',' => "a Target value can't sit in a set yet".to_owned(),
+                ',' => grammar::bare(&format!("{scope}.{rest}")),
                 '(' | ')' => format!(
-                    "a reference takes no brackets: {{target.{}}}",
+                    "a reference takes no brackets: {{{scope}.{}}}",
                     &rest[..stray]
                 ),
+                '[' if variable => usage,
+                '[' => format!(
+                    "name an argument by its key: {scope}.{}.y",
+                    rest[..stray].split('.').next().unwrap_or_default()
+                ),
+                c if c.is_whitespace() && spaced_inside(rest, stray) => {
+                    return Err(spaces_in_a_read(scope, rest));
+                }
                 c if c.is_whitespace() => format!(
-                    "nothing may follow target.{} inside its braces",
+                    "nothing may follow {scope}.{} inside its braces",
                     rest[..stray].trim_end()
                 ),
-                c => format!("a key can't hold '{c}': target.{rest}"),
+                c if variable => format!("a name can't hold '{c}': {scope}.{rest}"),
+                c => format!("a key can't hold '{c}': {scope}.{rest}"),
             }));
+        }
+        if variable {
+            require(keys.len() == 1 && !rest.is_empty(), &usage)?;
+            if rest.bytes().any(|c| c.is_ascii_uppercase()) {
+                return Err(ModelError(format!(
+                    "a path variable's name is lowercase: {scope}.{}",
+                    rest.to_ascii_lowercase()
+                )));
+            }
+            validate_variable_name(rest)?;
+            return Ok(Self::variable(rest));
         }
         require(
             keys.len() <= 2 && keys.iter().all(|key| !key.is_empty()),
-            usage,
+            &usage,
         )?;
         let parameter = EntryKey(keys[0].to_owned());
         parameter.validate().map_err(|_| key_error(keys[0]))?;
@@ -178,24 +400,69 @@ impl Reference {
             }
             None => None,
         };
-        Ok(Self { parameter, field })
+        Ok(Self {
+            parameter,
+            field,
+            scope: word,
+            surface: surface.map(str::to_owned),
+        })
     }
 }
 
+/// A read as far as its key's dot: the scope word, and the Surface's name in quotes where it names
+/// one, with the escapes a quoted name takes: `surface("Layer B")`.
+fn opening(scope: &str, surface: Option<&str>) -> String {
+    match surface {
+        Some(name) => format!(
+            "{scope}(\"{}\")",
+            name.replace('\\', "\\\\").replace('"', "\\\"")
+        ),
+        None => scope.to_owned(),
+    }
+}
+
+/// Whether the space at byte `at` of `rest` (the text after a scope and its dot) sits inside the
+/// dotted name, beside a dot (`surface. opacity`, `surface.pos .y`), rather than after a whole
+/// read (`surface.opacity + 1`).
+fn spaced_inside(rest: &str, at: usize) -> bool {
+    let before = rest[..at].trim_end();
+    let after = rest[at..].trim_start();
+    before.is_empty() || before.ends_with('.') || after.starts_with('.')
+}
+
+/// The refusal for a space inside a read, with the spelling that works: the same text with its
+/// spaces closed up.
+fn spaces_in_a_read(scope: &str, rest: &str) -> ModelError {
+    let closed: String = rest.split_whitespace().collect();
+    ModelError(format!("a read has no spaces in it: {scope}.{closed}"))
+}
+
 fn key_error(key: &str) -> ModelError {
-    ModelError(if key.bytes().any(|c| c.is_ascii_uppercase()) {
+    ModelError(if key == DEVICE_ON {
+        "Device On can't be read in a message".to_owned()
+    } else if key.bytes().any(|c| c.is_ascii_uppercase()) {
         format!("a key is lowercase: {}", key.to_ascii_lowercase())
     } else {
         format!("'{key}' isn't a key a parameter can have")
     })
 }
 
-/// Whether a bare name in a set is spelled as a reference (`target.opacity`), which a set refuses
-/// rather than send as text.
-fn spelled_as_reference(name: &str) -> bool {
-    name.strip_prefix(Reference::SCOPE)
-        .and_then(|rest| rest.strip_prefix('.'))
-        .is_some_and(|rest| Reference::parse(rest).is_ok())
+/// Whether a bare word is spelled as a read that braces round it would make one: a reference
+/// (`surface.opacity`, `target.opacity`, `path.box`), the count of hits or a time read (`hit.n`,
+/// `clip.phase`).
+pub(crate) fn spelled_as_read(name: &str) -> bool {
+    Reference::after_scope(name)
+        .is_some_and(|(scope, rest)| Reference::parse(scope, None, rest).is_ok())
+        || grammar::hit_read(name).is_some()
+}
+
+/// Whether a bare set item was a reference to the grammar formats 25 to 28 stored
+/// (`target.opacity`), which refused it in a set, so no such set holds one. `target` was the only
+/// scope then: `surface.wav` was a name like any other.
+fn spelled_as_older_reference(name: &str) -> bool {
+    Reference::after_scope(name).is_some_and(|(scope, rest)| {
+        scope == Reference::OLD_SCOPE && Reference::parse(scope, None, rest).is_ok()
+    })
 }
 
 /// One expression, as typed between its braces and as parsed. Only [`Expression::parse`]
@@ -204,118 +471,316 @@ fn spelled_as_reference(name: &str) -> bool {
 #[serde(try_from = "String", into = "String")]
 pub struct Expression {
     text: String,
-    function: Function,
-    /// Drawn from the session's seed as well as the set's: different every engine start.
-    fresh: bool,
-    body: Body,
+    root: Root,
     gives: Gives,
-    /// What its draws are keyed on in place of a lane: its spelling ([`expression_key`]).
+    /// Its own draw key: the whole call's for a call, else its spelling ([`expression_key`]).
     key: u64,
+    /// Whether any call in it draws from the session's seed too.
+    fresh: bool,
+    /// Whether anything in it reads its lane's count of hits.
+    counts: bool,
+    /// Whether anything in it reads the clip that plays the hit.
+    clip: bool,
+    /// The Surface values it reads among other things, once each; empty for a read that stands
+    /// alone, which its root holds.
+    reads: Box<[Reference]>,
 }
 
-const FUNCTIONS: &str = "pick, shuffle, step, rand, truepick, trueshuffle, truerand";
+#[derive(Clone, Debug, PartialEq)]
+enum Root {
+    /// One call, the commonest expression, kept out of a box so a send reaches its items at once.
+    Call(Call),
+    Node(Node),
+    /// `surface.` (or `target.`) and a key, alone as a whole argument: kept apart so its send
+    /// fills one argument and works nothing out.
+    Reference(Reference),
+}
+
+/// What an expression that isn't one call can give, for a reader to put into words (Info View):
+/// worked out from the expression itself when it is typed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Reach {
+    /// Whole numbers from `low` to `high`, both included.
+    Int {
+        low: i32,
+        high: i32,
+    },
+    /// Floats from `low` to `high`.
+    Float {
+        low: f32,
+        high: f32,
+    },
+    /// A Float nothing bounds (a division by something that may be near 0).
+    AnyFloat,
+    Bool,
+    Text,
+}
 
 impl Expression {
     /// Parse the text between an expression's braces, for `place`.
     pub fn parse(text: &str, place: Place) -> ModelResult<Self> {
         let inner = text.trim();
+        if let Some(fixed) = nested_braces(inner) {
+            return Err(ModelError(format!(
+                "one pair of braces holds the whole expression: {{{fixed}}}"
+            )));
+        }
+        if let Some(refusal) = setter::inside_braces(inner) {
+            return Err(refusal);
+        }
         let name_end = inner
             .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
             .unwrap_or(inner.len());
         let name = &inner[..name_end];
         let after = inner[name_end..].trim_start();
-        if name == Reference::SCOPE
+        let scope = Reference::scope_of(name);
+        if let Some(scope) = scope
             && let Some(rest) = inner[name_end..].strip_prefix('.')
         {
-            return Self::parse_reference(text, rest.trim_end(), place);
-        }
-        if name == Reference::SCOPE && after.is_empty() {
-            return Err(ModelError(
-                "target needs a parameter's key: {target.opacity}".into(),
-            ));
-        }
-        let Some(call) = after.strip_prefix('(') else {
-            return Err(bare(inner));
-        };
-        if name.is_empty() {
-            return Err(bare("0..48"));
-        }
-        let (function, fresh) = match name {
-            "pick" => (Function::Pick, false),
-            "shuffle" => (Function::Shuffle, false),
-            "step" => (Function::Step, false),
-            "rand" => (Function::Rand, false),
-            "truepick" => (Function::Pick, true),
-            "trueshuffle" => (Function::Shuffle, true),
-            "truerand" => (Function::Rand, true),
-            _ => {
-                return Err(ModelError(format!("no function '{name}': {FUNCTIONS}")));
+            // Read here first wherever it stands alone, so a misspelt key is told what is wrong.
+            if !in_arithmetic(rest) {
+                let reference = Reference::parse(scope, None, rest.trim_end())?;
+                if place == Place::Argument {
+                    return Ok(Self::lone(text, reference));
+                }
             }
-        };
-        let close = closing_bracket(call)
-            .ok_or_else(|| ModelError(format!("the bracket after {name} is never closed")))?;
-        let trailing = call[close + 1..].trim();
-        require(
-            trailing.is_empty(),
-            &format!("nothing may follow {name}(…) inside its braces: {trailing}"),
-        )?;
-        let items = split_items(&call[..close])
-            .ok_or_else(|| ModelError(format!("the quote inside {name}(…) is never closed")))?;
-        let usage = match function {
-            Function::Rand => format!("{name} takes two numbers: {name}(0.2, 0.8)"),
-            _ => format!("{name} takes a set: {name}(0..48)"),
-        };
-        require(
-            !items.is_empty() && items.iter().all(|item| !item.is_empty()),
-            &usage,
-        )?;
-        let (body, gives) = match function {
-            Function::Rand => rand_body(name, &items, place, &usage)?,
-            Function::Pick | Function::Shuffle => set_body(inner, &items, place, false)?,
-            Function::Step => set_body(inner, &items, place, true)?,
-            Function::Reference => unreachable!("no function name is a reference"),
-        };
-        if function == Function::Shuffle
-            && let Body::Set { count, .. } = body
-        {
-            require(
-                count <= SHUFFLE_MAX,
-                &format!("{name} takes up to {SHUFFLE_MAX} values; use pick"),
-            )?;
         }
-        let key = expression_key(inner);
+        if scope.is_some()
+            && let Some(rest) = after.strip_prefix('.')
+            && inner[name_end..].starts_with(char::is_whitespace)
+        {
+            // `{surface .opacity}`: a space before the first dot.
+            return Err(spaces_in_a_read(name, rest.trim_end()));
+        }
+        if let Some(scope) = Reference::SCOPES
+            .into_iter()
+            .find(|scope| name != *scope && name.eq_ignore_ascii_case(scope))
+            && after.starts_with('.')
+        {
+            return Err(ModelError(format!(
+                "the scope is lowercase: {scope}.{}",
+                after[1..].trim()
+            )));
+        }
+        if let Some(scope) = Reference::SCOPES
+            .into_iter()
+            .find(|scope| name != *scope && name.eq_ignore_ascii_case(scope))
+            && after.starts_with("(\"")
+        {
+            return Err(ModelError(format!(
+                "the scope is lowercase: {scope}{after}"
+            )));
+        }
+        if let Some(scope) = scope
+            && after.is_empty()
+        {
+            return Err(ModelError(if scope == Reference::PATH {
+                "path needs a path variable's name: {path.box}".to_owned()
+            } else {
+                format!("{scope} needs a parameter's key: {{{scope}.opacity}}")
+            }));
+        }
+        if inner.is_empty()
+            || (!inner.contains('(') && (inner.contains("..") || inner.contains(',')))
+        {
+            // A set with no function round it, as Fill spells one.
+            return Err(ModelError(grammar::bare(inner)));
+        }
+        let (node, ty, reads) = Reader::new(inner, place).expression()?;
+        if let (Node::Read { index, .. }, Place::Argument) = (&node, place) {
+            // `{(surface.opacity)}`: a read alone, in brackets.
+            return Ok(Self::lone(text, reads[*index].clone()));
+        }
+        let gives = match (place, ty) {
+            (Place::Address, _) => Gives::Text,
+            (Place::Argument, Type::Int) => Gives::Int,
+            (Place::Argument, Type::Float) => Gives::Float,
+            (Place::Argument, Type::Bool) => Gives::Bool,
+            (Place::Argument, Type::String | Type::Text) => Gives::String,
+            (Place::Argument, Type::Open) => Gives::Surface,
+        };
+        let needs = node.needs();
+        let key = match &node {
+            Node::Call(call) => call.key,
+            _ => expression_key(inner),
+        };
         Ok(Self {
             text: text.to_owned(),
-            function,
-            fresh,
-            body,
+            fresh: needs.fresh,
+            counts: needs.count,
+            clip: needs.clip,
+            root: match node {
+                Node::Call(call) => Root::Call(*call),
+                node => Root::Node(node),
+            },
             gives,
             key,
+            reads: reads.into(),
         })
     }
 
-    /// A reference, from the text after `target.` (`rest`), for `place`.
-    fn parse_reference(text: &str, rest: &str, place: Place) -> ModelResult<Self> {
-        let reference = Reference::parse(rest)?;
-        require(
-            place == Place::Argument,
-            "a Target value can't sit in an address",
-        )?;
-        Ok(Self {
+    /// The scope, the Surface's name and what follows the dot, where `inner` opens with a read that
+    /// names its Surface: what a better refusal is worked out from.
+    pub(crate) fn named_scope(inner: &str) -> Option<(&'static str, String, &str)> {
+        grammar::named_scope(inner)
+    }
+
+    /// A reference that is a whole argument.
+    fn lone(text: &str, reference: Reference) -> Self {
+        Self {
             text: text.to_owned(),
-            function: Function::Reference,
             fresh: false,
+            counts: false,
+            clip: false,
             key: expression_key(text.trim()),
-            body: Body::Reference(reference),
-            gives: Gives::Target,
-        })
+            root: Root::Reference(reference),
+            gives: Gives::Surface,
+            reads: Box::default(),
+        }
     }
 
-    /// What it reads, when it is a reference (`{target.opacity}`).
+    /// What it reads, when it is a reference and nothing more (`{surface.opacity}`).
     pub fn reference(&self) -> Option<&Reference> {
-        match &self.body {
-            Body::Reference(reference) => Some(reference),
-            _ => None,
+        match &self.root {
+            Root::Reference(reference) => Some(reference),
+            Root::Call(_) | Root::Node(_) => None,
+        }
+    }
+
+    /// What it reads, when its braces hold a reference and nothing more, in an address too, where
+    /// [`Expression::reference`] is None since the part is worked out as text.
+    pub fn lone_read(&self) -> Option<&Reference> {
+        match &self.root {
+            Root::Reference(reference) => Some(reference),
+            Root::Node(Node::Read { index, .. }) => self.reads.get(*index),
+            Root::Call(_) | Root::Node(_) => None,
+        }
+    }
+
+    /// The same expression with each read that `renamed` gives another for replaced, everything else
+    /// as typed; None where it gives none: what a rename does to the messages that go by the name.
+    /// Only whole reads change: a quoted `"path.box"` and `path.box-2` stay. Each keeps the scope
+    /// word it was typed with.
+    pub fn renaming_reads(&self, renamed: RenamedRead) -> Option<ModelResult<Self>> {
+        if !self.references().iter().any(|read| renamed(read).is_some()) {
+            return None;
+        }
+        let rewritten = || {
+            let inner = self.text.trim();
+            let lead = self.text.len() - self.text.trim_start().len();
+            let mut text = self.text.clone();
+            for spot in Reader::new(inner, self.place()).read_spots()?.iter().rev() {
+                // Read on its own: `references` holds one spelling of each.
+                let read = Self::parse(&inner[spot.clone()], Place::Argument)?;
+                if let Some(new) = read.reference().and_then(renamed) {
+                    text.replace_range(lead + spot.start..lead + spot.end, &new.text());
+                }
+            }
+            Self::parse(&text, self.place())
+        };
+        Some(rewritten())
+    }
+
+    /// Every Surface value it reads, once each in the order typed.
+    pub fn references(&self) -> &[Reference] {
+        match &self.root {
+            Root::Reference(reference) => std::slice::from_ref(reference),
+            Root::Call(_) | Root::Node(_) => &self.reads,
+        }
+    }
+
+    /// Where it sits: an address's expression gives text.
+    fn place(&self) -> Place {
+        if self.gives == Gives::Text {
+            Place::Address
+        } else {
+            Place::Argument
+        }
+    }
+
+    /// The expression read again where `types` says what each of its [`references`] is, in their
+    /// order: the check its track makes.
+    ///
+    /// [`references`]: Self::references
+    fn read_on(&self, types: &[impl Copy + Into<ReadType>]) -> ModelResult<(Node, Type)> {
+        let types = |reference: &Reference| {
+            self.references()
+                .iter()
+                .position(|read| read == reference)
+                .and_then(|index| types.get(index))
+                .map(|ty| -> ReadType { (*ty).into() })
+        };
+        let (node, ty, _) = Reader::typed(self.text.trim(), self.place(), &types).expression()?;
+        Ok((node, ty))
+    }
+
+    /// The type it sends where `types` says what each of its [`Expression::references`] is, in
+    /// their order, or why it makes no sense there (text in arithmetic, an address part that could
+    /// go below 0). An address's is a String.
+    pub fn typed_on(&self, types: &[impl Copy + Into<ReadType>]) -> ModelResult<FieldType> {
+        if let Some(ty) = self.field_type()
+            && self.references().is_empty()
+        {
+            return Ok(ty);
+        }
+        if let (Root::Reference(reference), Some(ty)) = (&self.root, types.first()) {
+            let ty: ReadType = (*ty).into();
+            return match ty {
+                ReadType::Mixed => Err(ModelError(mixed_refusal(&reference.text()))),
+                ty => Ok(ty.field_type()),
+            };
+        }
+        if self.place() == Place::Address {
+            return self.read_on(types).map(|_| FieldType::String);
+        }
+        self.read_on(types).map(|(_, ty)| ty.field())
+    }
+
+    /// Whether it makes sense where `types` says what each of its [`Expression::references`] is:
+    /// what a send asks. An argument's types are walked in the tree; an address is read again in
+    /// full, since what it may take hangs on its range too.
+    pub fn fits(&self, types: &[impl Copy + Into<ReadType>]) -> bool {
+        let read_type = |index: usize| types.get(index).map(|ty| -> ReadType { (*ty).into() });
+        let read =
+            |index: usize| read_type(index).map_or(Type::Int, |ty| Type::of(ty.field_type()));
+        let mixed = || (0..types.len()).any(|index| read_type(index) == Some(ReadType::Mixed));
+        match &self.root {
+            _ if self.place() == Place::Argument && mixed() => false,
+            Root::Reference(_) => true,
+            _ if self.reads.is_empty() => true,
+            // `/{path.box}`, the commonest, needs no reading again.
+            Root::Node(Node::Read { index, .. })
+                if read_type(*index).is_some_and(ReadType::is_address_part) =>
+            {
+                true
+            }
+            _ if self.place() == Place::Address => self.read_on(types).is_ok(),
+            Root::Call(call) => call.type_with(&read).is_some(),
+            Root::Node(node) => node.type_with(&read).is_some(),
+        }
+    }
+
+    /// What it can give where `types` says what each of its [`Expression::references`] is; None
+    /// for a read that stands alone, which nothing bounds, and where it makes no sense.
+    pub fn reach_on(&self, types: &[impl Copy + Into<ReadType>]) -> Option<Reach> {
+        if matches!(self.root, Root::Reference(_)) {
+            return None;
+        }
+        let (node, ty) = self.read_on(types).ok()?;
+        let span = match &node {
+            Node::Call(call) => call.body_span(),
+            node => node.span(),
+        };
+        Some(reach(ty, span))
+    }
+
+    /// Whether the Surface values it reads settle what it sends, so there is one value to show now:
+    /// nothing in it draws, counts hits or reads the time.
+    pub fn only_reads(&self) -> bool {
+        match &self.root {
+            Root::Reference(_) => true,
+            Root::Node(node) => !self.reads.is_empty() && node.reads_alone(),
+            Root::Call(_) => false,
         }
     }
 
@@ -324,10 +789,18 @@ impl Expression {
         &self.text
     }
 
-    /// What its draws are keyed on: its text, spaces outside quotes aside, so two expressions
-    /// spelled alike draw alike and any other spelling draws apart.
+    /// What its draws are keyed on: for one call, its text, spaces outside quotes aside, so two
+    /// expressions spelled alike draw alike and any other spelling draws apart. Each call inside a
+    /// larger expression draws on its own spelling in the same way.
     pub fn key(&self) -> u64 {
         self.key
+    }
+
+    /// The draw name an expression that is one call ends with (`pick(0..48; box)` gives `box`),
+    /// which keys its draw in place of its spelling.
+    pub fn draw_name(&self) -> Option<&str> {
+        self.call()?;
+        grammar::draw_name(&self.text)
     }
 
     /// What it sends.
@@ -335,96 +808,151 @@ impl Expression {
         self.gives
     }
 
-    /// Whether it draws from the session's seed too (`truepick`, `truerand`, `trueshuffle`).
+    /// Whether it draws from the session's seed too (any `true` form: `truepick`, `truechance`…).
     pub fn is_fresh(&self) -> bool {
         self.fresh
     }
 
-    /// Whether it is `shuffle` or `trueshuffle`.
-    pub fn is_shuffle(&self) -> bool {
-        self.function == Function::Shuffle
+    /// The call it is, when it is one.
+    fn call(&self) -> Option<&Call> {
+        match &self.root {
+            Root::Call(call) => Some(call),
+            _ => None,
+        }
     }
 
-    /// Whether it reads its lane's count of hits ([`Draw::count`]): `shuffle`, `trueshuffle`
-    /// and `step`.
+    /// Whether it is `shuffle` or `trueshuffle`.
+    pub fn is_shuffle(&self) -> bool {
+        self.call()
+            .is_some_and(|call| call.function == Function::Shuffle)
+    }
+
+    /// Whether it reads its lane's count of hits ([`Draw::count`]): any `shuffle`,
+    /// `trueshuffle`, `step` or `hit.n` in it.
     pub fn counts_hits(&self) -> bool {
-        matches!(self.function, Function::Shuffle | Function::Step)
+        self.counts
+    }
+
+    /// Whether it reads the clip that plays the hit: `clip.phase` or `clip.beat` in it, which have
+    /// no value for a fired row with no clip playing on its track.
+    pub fn reads_clip(&self) -> bool {
+        self.clip
     }
 
     /// The type an argument expression sends: Text (an address's) reads as a String. None for a
-    /// reference, whose type its track decides (`ResolvedReference::field_type`).
+    /// one that hangs on a Surface value, whose type its track decides ([`Self::typed_on`]).
     pub fn field_type(&self) -> Option<FieldType> {
         Some(match self.gives {
             Gives::Int => FieldType::Int,
             Gives::Float => FieldType::Float,
+            Gives::Bool => FieldType::Bool,
             Gives::String | Gives::Text => FieldType::String,
-            Gives::Target => return None,
+            Gives::Surface => return None,
         })
     }
 
-    /// How many values a set holds; None for `rand`.
+    /// How many values a set holds, when it is one; None for `rand` and anything else.
     pub fn count(&self) -> Option<u64> {
-        match self.body {
+        match self.call()?.body {
             Body::Set { count, .. } => Some(count),
             _ => None,
         }
     }
 
-    /// The value one send draws, as an argument. None for a reference, which reads its track's
-    /// Target instead (`MessageArgument::evaluate`).
+    /// What an expression that isn't one call can give; None for a call and a reference, which
+    /// [`Expression::summary`] describes.
+    pub fn reach(&self) -> Option<Reach> {
+        let Root::Node(node) = &self.root else {
+            return None;
+        };
+        if matches!(node, Node::Call(_)) {
+            return None;
+        }
+        Some(reach(node.ty(), node.span()))
+    }
+
+    /// The value one send draws, as an argument, for an expression that reads no Surface value.
+    /// None where it has no value on this send (a division by 0, a Float that isn't finite), which
+    /// sends nothing, and for one that reads the Surface ([`Expression::evaluate_with`]).
     pub fn evaluate(&self, draw: &Draw) -> Option<OscArgument> {
-        Some(match &self.body {
-            Body::WholeRange(low, high) => {
-                OscArgument::Int(whole_in(draw.raw(self.key, self.fresh), *low, *high))
-            }
-            Body::FloatRange(low, high) => {
-                OscArgument::Float(float_in(draw.raw(self.key, self.fresh), *low, *high))
-            }
-            Body::Set { items, count } => match nth(items, self.place(draw, *count)) {
-                Value::Whole(value) if self.gives == Gives::Float => {
-                    OscArgument::Float(value as f32)
+        self.argument(self.value(&Reading::drawing(draw))?)
+    }
+
+    /// The value one send draws, each Surface value it reads given by `read`. None where it has
+    /// none on this send: a read that names nothing, a Surface value that is nothing where the
+    /// draw reaches it, a division by 0.
+    pub fn evaluate_with(&self, draw: &Draw, read: ReadReference) -> Option<OscArgument> {
+        if let Root::Reference(reference) = &self.root {
+            return read(reference)?.value;
+        }
+        if self.reads.is_empty() {
+            return self.evaluate(draw);
+        }
+        let reads = self.read(read)?;
+        self.argument(self.value(&Reading {
+            draw,
+            reads: &reads,
+        })?)
+    }
+
+    /// What each of its reads gives one send; None where one names nothing.
+    fn read(&self, read: ReadReference) -> Option<Vec<ReadValue>> {
+        self.reads.iter().map(read).collect()
+    }
+
+    fn argument(&self, value: Value) -> Option<OscArgument> {
+        Some(match value {
+            Value::Int(value) if self.gives == Gives::Float => OscArgument::Float(value as f32),
+            Value::Int(value) => OscArgument::Int(value),
+            Value::Float(value) => {
+                let value = value as f32;
+                if !value.is_finite() {
+                    return None;
                 }
-                Value::Whole(value) => OscArgument::Int(value),
-                Value::Float(value) => OscArgument::Float(value),
-                Value::Name(name) => OscArgument::String(name.to_owned()),
-            },
-            Body::Reference(_) => return None,
+                OscArgument::Float(value)
+            }
+            Value::Bool(value) => OscArgument::Bool(value),
+            Value::Name(name) => OscArgument::String(name.to_owned()),
         })
     }
 
-    /// Append the value one send takes to `address`, as address text.
-    pub fn write_to(&self, address: &mut String, draw: &Draw) {
-        let raw = || draw.raw(self.key, self.fresh);
-        let _ = match &self.body {
-            Body::WholeRange(low, high) => write!(address, "{}", whole_in(raw(), *low, *high)),
-            // Refused in an address when parsed; kept total for the type.
-            Body::FloatRange(low, high) => write!(address, "{:?}", float_in(raw(), *low, *high)),
-            Body::Set { items, count } => match nth(items, self.place(draw, *count)) {
-                Value::Whole(value) => write!(address, "{value}"),
-                Value::Float(value) => write!(address, "{value:?}"),
-                Value::Name(name) => {
-                    address.push_str(name);
-                    Ok(())
-                }
-            },
-            // Refused in an address when parsed.
-            Body::Reference(_) => Ok(()),
-        };
-    }
-}
-
-impl Expression {
-    /// Which of a set's `count` values one send takes: `pick` any, evenly; `shuffle` the
-    /// value its lane's count of hits reaches in the round's order; `step` the value its
-    /// lane's count of hits reaches in the order typed, wrapping at the end.
-    fn place(&self, draw: &Draw, count: u64) -> u64 {
-        match self.function {
-            Function::Shuffle => draw.shuffled(self.key, self.fresh, count),
-            Function::Step => draw.count % count.max(1),
-            Function::Pick | Function::Rand | Function::Reference => {
-                scale(draw.raw(self.key, self.fresh), count)
-            }
+    /// The value one send works out; None for a reference alone, which its sender reads, and where
+    /// it has no value.
+    fn value<'a>(&'a self, at: &Reading<'a>) -> Option<Value<'a>> {
+        match &self.root {
+            Root::Call(call) => call.eval(at),
+            Root::Node(node) => node.eval(at),
+            Root::Reference(_) => None,
         }
+    }
+
+    /// Append the value one send takes to `address`, as address text. What draws alone always has
+    /// one: what could have none is refused when typed. With a Surface value in it, None where the
+    /// value can't stand in an address (below 0, a Float, text that is no address part), so no
+    /// send goes to a bad one whatever became of the Surface since the message was typed.
+    pub fn write_to(&self, address: &mut String, draw: &Draw, read: ReadReference) -> Option<()> {
+        let reads = if self.reads.is_empty() {
+            Vec::new()
+        } else {
+            self.read(read)?
+        };
+        let value = self.value(&Reading {
+            draw,
+            reads: &reads,
+        });
+        let _ = match value? {
+            Value::Int(value) if value >= 0 => write!(address, "{value}"),
+            Value::Bool(value) => write!(address, "{value}"),
+            Value::Int(_) | Value::Float(_) => return None,
+            Value::Name(name) => {
+                if !reads.is_empty() && grammar::address_name(name).is_err() {
+                    return None;
+                }
+                address.push_str(name);
+                Ok(())
+            }
+        };
+        Some(())
     }
 }
 
@@ -441,389 +969,228 @@ impl From<Expression> for String {
     }
 }
 
-/// Braces that hold no function call. A set (a range or a list, as Fill spells one) is offered
-/// back inside `pick`, so `{0..49}` hints `{pick(0..49)}`; anything else gets the example.
-fn bare(inner: &str) -> ModelError {
-    let set =
-        (inner.contains("..") || inner.contains(',')) && !inner.contains(['(', ')', '{', '}']);
-    let example = if set { inner } else { "0..48" };
-    ModelError(format!(
-        "braces in a message hold a function: {{pick({example})}}"
-    ))
-}
+/// A Float end past this stands for none: a beat or a Surface value has no end worth saying, and
+/// the largest Float stands for it, scaled or not.
+pub const NO_END: f64 = 1.0e18;
 
-enum Value<'a> {
-    Whole(i32),
-    Float(f32),
-    Name(&'a str),
-}
-
-/// The `index`-th value of a set, counting through its items in the order typed.
-fn nth(items: &[Item], mut index: u64) -> Value<'_> {
-    for item in items {
-        let count = item.count();
-        if index < count {
-            return match item {
-                Item::Whole(first, last) => {
-                    let offset = index as i64;
-                    let offset = if last < first { -offset } else { offset };
-                    Value::Whole((i64::from(*first) + offset) as i32)
-                }
-                Item::Float(value) => Value::Float(*value),
-                Item::Name(name) => Value::Name(name),
-            };
-        }
-        index -= count;
-    }
-    unreachable!("a draw is scaled below the set's count")
-}
-
-/// Maps a raw draw onto `0..bound` (multiply-shift, as follow actions scale theirs).
-fn scale(raw: u64, bound: u64) -> u64 {
-    ((u128::from(raw) * u128::from(bound)) >> 64) as u64
-}
-
-fn whole_in(raw: u64, low: i32, high: i32) -> i32 {
-    let span = (i64::from(high) - i64::from(low) + 1) as u64;
-    (i64::from(low) + scale(raw, span) as i64) as i32
-}
-
-/// A Float with low ≤ x < high, from the draw's top 53 bits.
-fn float_in(raw: u64, low: f32, high: f32) -> f32 {
-    let unit = (raw >> 11) as f64 / (1u64 << 53) as f64;
-    let value = (f64::from(low) + (f64::from(high) - f64::from(low)) * unit) as f32;
-    if value >= high {
-        high.next_down().max(low)
-    } else {
-        value.max(low)
-    }
-}
-
-/// The byte index of the bracket that closes a call whose text starts after its `(`, skipping
-/// quoted text.
-fn closing_bracket(call: &str) -> Option<usize> {
-    let mut quoted = false;
-    let mut escaped = false;
-    for (index, c) in call.char_indices() {
-        match c {
-            _ if escaped => escaped = false,
-            '\\' if quoted => escaped = true,
-            '"' => quoted = !quoted,
-            ')' if !quoted => return Some(index),
-            _ => {}
-        }
-    }
-    None
-}
-
-/// Split a call's arguments at the commas outside quotes, each trimmed. None if a quote is
-/// never closed.
-fn split_items(arguments: &str) -> Option<Vec<&str>> {
-    if arguments.trim().is_empty() {
-        return Some(Vec::new());
-    }
-    let mut items = Vec::new();
-    let mut start = 0;
-    let mut quoted = false;
-    let mut escaped = false;
-    for (index, c) in arguments.char_indices() {
-        match c {
-            _ if escaped => escaped = false,
-            '\\' if quoted => escaped = true,
-            '"' => quoted = !quoted,
-            ',' if !quoted => {
-                items.push(arguments[start..index].trim());
-                start = index + 1;
+/// What a node of type `ty` reaching `span` can give, for a reader.
+fn reach(ty: Type, span: grammar::Span) -> Reach {
+    match (ty, span) {
+        // Its track says whether it is a Float ([`Expression::reach_on`]).
+        (Type::Open, _) => Reach::AnyFloat,
+        (Type::Bool, _) => Reach::Bool,
+        (Type::String | Type::Text, _) => Reach::Text,
+        (_, grammar::Span::Int(low, high)) => Reach::Int {
+            low: low as i32,
+            high: high as i32,
+        },
+        // Ends that only the largest Floats set (a Surface value's, and what is worked out from
+        // it) are none worth saying.
+        (_, grammar::Span::Float(low, high)) if low < -NO_END && high > NO_END => Reach::AnyFloat,
+        // Narrowed first: a value past the largest f32 has none as it is sent.
+        (_, grammar::Span::Float(low, high))
+            if (low as f32).is_finite() && (high as f32).is_finite() =>
+        {
+            Reach::Float {
+                low: low as f32,
+                high: high as f32,
             }
-            _ => {}
         }
+        _ => Reach::AnyFloat,
     }
-    if quoted {
+}
+
+/// The text with its inner braces taken out, where braces sit inside the expression's own
+/// (`{surface.cutoff} * 0.5`): what to type instead. None where there are none outside quotes.
+fn nested_braces(inner: &str) -> Option<String> {
+    if !super::message::unquoted(inner).any(|(_, c)| matches!(c, '{' | '}')) {
         return None;
     }
-    items.push(arguments[start..].trim());
-    Some(items)
-}
-
-/// One item of a call as typed: a quoted name, a range, a number or a bare name.
-enum Typed {
-    Whole(i32, i32),
-    Float(f32),
-    Name(String),
-    Quoted(String),
-    Bool(bool),
-}
-
-fn item(text: &str) -> ModelResult<Typed> {
-    if let Some(quoted) = text.strip_prefix('"') {
-        let mut value = String::new();
-        let mut chars = quoted.chars();
-        loop {
-            match chars.next() {
-                Some('"') => break,
-                Some('\\') => match chars.next() {
-                    Some(c @ ('"' | '\\')) => value.push(c),
-                    _ => {
-                        return Err(ModelError(
-                            "inside quotes, escape only a quote or a backslash".into(),
-                        ));
-                    }
-                },
-                Some(c) => value.push(c),
-                None => return Err(ModelError(format!("the quote in {text} is never closed"))),
-            }
+    let braces: Vec<usize> = super::message::unquoted(inner)
+        .filter(|&(_, c)| matches!(c, '{' | '}'))
+        .map(|(index, _)| index)
+        .collect();
+    let mut fixed = String::with_capacity(inner.len());
+    for (index, c) in inner.char_indices() {
+        if !braces.contains(&index) {
+            fixed.push(c);
         }
-        require(
-            chars.as_str().is_empty(),
-            &format!("put a comma after a quoted value: {text}"),
-        )?;
-        require(!value.contains('\0'), "OSC string must not contain NUL")?;
-        return Ok(Typed::Quoted(value));
     }
-    if let Some((low, high)) = text.split_once("..") {
-        let bound = |end: &str| -> ModelResult<i32> {
-            let end = end.trim();
-            match infer_number(end)? {
-                Some(Typed::Whole(value, _)) => Ok(value),
-                _ => Err(ModelError(format!(
-                    "{text}: a range takes whole numbers, as in 0..48"
-                ))),
-            }
+    Some(fixed.trim().to_owned())
+}
+
+/// Whether `rest`, the text after a read's scope and its dot, goes on past the read's key into
+/// arithmetic: an operator straight after the key, or a minus after a space (a hyphen straight
+/// after a key belongs to it).
+fn in_arithmetic(rest: &str) -> bool {
+    let key = rest
+        .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')))
+        .unwrap_or(rest.len());
+    let after = &rest[key..];
+    let next = after.trim_start();
+    match next.chars().next() {
+        Some('+' | '*' | '/' | '%') => true,
+        Some('-') => next.len() < after.len(),
+        _ => false,
+    }
+}
+
+/// An expression typed under the one-call grammar that formats 25 to 28 stored, with each bare
+/// set item the widened grammar would read otherwise quoted (`pick(1/4, 1/8)` becomes
+/// `pick("1/4", "1/8")`), so a set opened from them sends what it sent. None where nothing
+/// changes. Address text is read group by group: `/{pick(1-2, 5)}/x`.
+pub(crate) fn quote_older(inner: &str) -> Option<String> {
+    grammar::quote_older(inner)
+}
+
+/// [`quote_older`] over each brace group of an address's text.
+pub(crate) fn quote_older_address(text: &str) -> Option<String> {
+    if !text.contains('{') {
+        return None;
+    }
+    let mut out = String::with_capacity(text.len() + 8);
+    let mut changed = false;
+    let mut at = 0;
+    while let Some(open) = text[at..].find('{').map(|i| at + i) {
+        let Some(close) = text[open..].find('}').map(|i| open + i) else {
+            break;
         };
-        // Typed order is kept: `48..0` lists the values of `0..48` downwards.
-        return Ok(Typed::Whole(bound(low)?, bound(high)?));
+        out.push_str(&text[at..=open]);
+        match grammar::quote_older(&text[open + 1..close]) {
+            Some(quoted) => {
+                out.push_str(&quoted);
+                changed = true;
+            }
+            None => out.push_str(&text[open + 1..close]),
+        }
+        out.push('}');
+        at = close + 1;
     }
-    if let Some(number) = infer_number(text)? {
-        return Ok(number);
+    out.push_str(&text[at..]);
+    changed.then_some(out)
+}
+
+/// Where one send falls in time, as the time reads give it (decided 2026-12-21, built
+/// 2026-12-22): `set.beat`, `set.tempo`, and `clip.phase` and `clip.beat` from the clip that plays
+/// the hit. A clip's hit works it out when the send is planned, from where the hit sits on the
+/// timeline and the clock's tempo at its beat, so it is pure; a fired row reads the transport at
+/// the press, and the clip playing on its track then.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SendTime {
+    /// `set.beat`: the set's own beat at this send, in beats.
+    pub set_beat: f64,
+    /// `set.tempo`: the tempo at this send's beat, in beats per minute.
+    pub tempo: f64,
+    /// The clip that plays the hit; None for a fired row with no clip playing on its track, where
+    /// `clip.phase` and `clip.beat` have no value.
+    pub clip: Option<ClipTime>,
+}
+
+/// `clip.phase` and `clip.beat` at one send.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ClipTime {
+    /// How far through the clip's loop the content position sits, from 0 up to 1.
+    pub phase: f64,
+    /// Beats of the clip's own time since it was launched.
+    pub beat: f64,
+}
+
+impl SendTime {
+    /// At the set's beat `beat`, with the tempo `bpm`, played by `clip`.
+    pub fn at(beat: BeatTime, bpm: f64, clip: Option<ClipTime>) -> Self {
+        Self {
+            set_beat: beats(beat.0),
+            tempo: bpm,
+            clip,
+        }
     }
-    if text == "true" || text == "false" {
-        return Ok(Typed::Bool(text == "true"));
-    }
-    if let Some(c) = text
-        .chars()
-        .find(|c| c.is_whitespace() || matches!(c, '(' | ')' | '{' | '}' | '"'))
-    {
-        return Err(ModelError(if c.is_whitespace() {
-            format!("quote a name with a space: \"{text}\"")
+}
+
+impl ClipTime {
+    /// At the content position `position` of a clip with the region `region`, `elapsed` ticks of
+    /// the clip's time after its launch. With Loop on, the phase counts over the loop brace and is
+    /// the same on every pass: a position before the brace (an intro from Start) takes its place
+    /// in the loop's cycle, so the wave runs on unbroken into the first loop. With Loop off it
+    /// counts from Start to End.
+    pub fn at(region: region::Region, position: BeatTime, elapsed: u64) -> Self {
+        let (from, length) = if region.looping {
+            (
+                region.loop_start.0,
+                region.loop_end.0.saturating_sub(region.loop_start.0),
+            )
         } else {
-            format!("a name can't hold '{c}': {text}")
-        }));
-    }
-    Ok(Typed::Name(text.to_owned()))
-}
-
-/// A number as a message infers one: digits an Int, digits with a point or exponent a Float.
-fn infer_number(text: &str) -> ModelResult<Option<Typed>> {
-    let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
-    if !unsigned.is_empty() && unsigned.bytes().all(|c| c.is_ascii_digit()) {
-        let value = text.parse::<i32>().map_err(|_| {
-            let size = if text.starts_with('-') {
-                "small"
-            } else {
-                "large"
-            };
-            ModelError(format!("{text} is too {size} for an Int"))
-        })?;
-        return Ok(Some(Typed::Whole(value, value)));
-    }
-    if unsigned.bytes().any(|c| c.is_ascii_digit())
-        && unsigned.contains(['.', 'e', 'E'])
-        && unsigned
-            .bytes()
-            .all(|c| c.is_ascii_digit() || matches!(c, b'.' | b'e' | b'E' | b'+' | b'-'))
-        && let Ok(value) = text.parse::<f32>()
-    {
-        require(
-            value.is_finite(),
-            &format!("{text} is too large for a Float"),
-        )?;
-        return Ok(Some(Typed::Float(value)));
-    }
-    Ok(None)
-}
-
-fn rand_body(name: &str, items: &[&str], place: Place, usage: &str) -> ModelResult<(Body, Gives)> {
-    let [low_text, high_text] = items else {
-        return Err(ModelError(usage.into()));
-    };
-    let number = |text: &str| match item(text)? {
-        Typed::Whole(low, high) if low == high && !text.contains("..") => {
-            Ok(Typed::Whole(low, high))
-        }
-        Typed::Float(value) => Ok(Typed::Float(value)),
-        _ => Err(ModelError(usage.into())),
-    };
-    let empty = || ModelError(format!("{name}({low_text}, {high_text}) holds no values"));
-    match (number(low_text)?, number(high_text)?) {
-        (Typed::Whole(low, _), Typed::Whole(high, _)) => {
-            if place == Place::Address {
-                for (value, text) in [(low, low_text), (high, high_text)] {
-                    require(value >= 0, &format!("an address can't take {text}"))?;
-                }
-            }
-            // Either order draws from the same values; the body keeps them low to high.
-            let (low, high) = (low.min(high), low.max(high));
-            let gives = match place {
-                Place::Address => Gives::Text,
-                Place::Argument => Gives::Int,
-            };
-            Ok((Body::WholeRange(low, high), gives))
-        }
-        (low, high) => {
-            if place == Place::Address {
-                let text = if matches!(low, Typed::Float(_)) {
-                    low_text
-                } else {
-                    high_text
-                };
-                return Err(ModelError(format!("an address can't take {text}")));
-            }
-            let float = |typed: Typed| match typed {
-                Typed::Whole(value, _) => value as f32,
-                Typed::Float(value) => value,
-                _ => unreachable!("rand's bounds are numbers"),
-            };
-            let (low, high) = (float(low), float(high));
-            // Either order spans the same values: the lower bound up to just under the higher.
-            // Equal bounds span no width and hold nothing.
-            require(low != high, &empty().0)?;
-            let (low, high) = (low.min(high), low.max(high));
-            Ok((Body::FloatRange(low, high), Gives::Float))
-        }
-    }
-}
-
-/// A set's body; `repeats` lets it list a value more than once (`step` only).
-fn set_body(call: &str, items: &[&str], place: Place, repeats: bool) -> ModelResult<(Body, Gives)> {
-    let mut parsed = Vec::with_capacity(items.len());
-    for text in items {
-        let typed = item(text)?;
-        let item = match (place, typed) {
-            (_, Typed::Name(name)) if spelled_as_reference(&name) => {
-                return Err(ModelError("a Target value can't sit in a set yet".into()));
-            }
-            (Place::Address, Typed::Whole(first, last)) if first.min(last) < 0 => {
-                // The end that is negative: the first typed when both are.
-                let mut ends = text.split("..").map(str::trim);
-                let (first_text, last_text) = (ends.next().unwrap_or(text), ends.next());
-                let shown = match last_text {
-                    Some(last_text) if first >= 0 => last_text,
-                    _ => first_text,
-                };
-                return Err(ModelError(format!("an address can't take {shown}")));
-            }
-            (Place::Address, Typed::Float(_)) => {
-                return Err(ModelError(format!("an address can't take {text}")));
-            }
-            (Place::Address, Typed::Quoted(_)) => {
-                return Err(ModelError(format!(
-                    "an address can't take a quoted name: {text}"
-                )));
-            }
-            (Place::Address, Typed::Bool(value)) => Item::Name(value.to_string()),
-            (Place::Address, Typed::Name(name)) => {
-                validate_address_part(&name)
-                    .map_err(|e| ModelError(format!("an address can't take {name}: {e}")))?;
-                Item::Name(name)
-            }
-            (Place::Argument, Typed::Bool(value)) => {
-                return Err(ModelError(format!(
-                    "a set can't send {value} as a Bool; quote it to send text: \"{value}\""
-                )));
-            }
-            (_, Typed::Whole(low, high)) => Item::Whole(low, high),
-            (_, Typed::Float(value)) => Item::Float(value),
-            (_, Typed::Name(name) | Typed::Quoted(name)) => Item::Name(name),
+            (region.start.0, region.end.0.saturating_sub(region.start.0))
         };
-        parsed.push(item);
-    }
-    let gives = match place {
-        Place::Address => Gives::Text,
-        Place::Argument => {
-            let names = parsed.iter().filter(|i| matches!(i, Item::Name(_))).count();
-            let floats = parsed
-                .iter()
-                .filter(|i| matches!(i, Item::Float(_)))
-                .count();
-            if names == parsed.len() {
-                Gives::String
-            } else if names > 0 {
-                return Err(ModelError(
-                    "pick from one type of value in an argument".into(),
-                ));
-            } else if floats > 0 {
-                Gives::Float
-            } else {
-                Gives::Int
-            }
+        let phase = if length == 0 {
+            0.0
+        } else {
+            let offset = i128::from(position.0) - i128::from(from);
+            offset.rem_euclid(i128::from(length)) as f64 / length as f64
+        };
+        Self {
+            phase,
+            beat: beats(elapsed),
         }
-    };
-    if !repeats && let Some(twice) = repeated(&parsed, items) {
-        return Err(ModelError(format!("{call}: {twice} is there twice")));
     }
-    let count = parsed.iter().map(Item::count).sum();
-    Ok((
-        Body::Set {
-            items: parsed,
-            count,
-        },
-        gives,
-    ))
 }
 
-/// A value the set holds twice, as text, if any. A whole number and a Float of the same value
-/// are one value: a Float set sends both as the same Float.
-fn repeated(items: &[Item], texts: &[&str]) -> Option<String> {
-    let mut wholes: Vec<(i32, i32)> = items
-        .iter()
-        .filter_map(|item| match item {
-            Item::Whole(first, last) => Some(((*first).min(*last), (*first).max(*last))),
-            _ => None,
-        })
-        .collect();
-    // Ranges compare by their lower end, whichever way they were typed.
-    wholes.sort_unstable();
-    if let Some(pair) = wholes.windows(2).find(|pair| pair[1].0 <= pair[0].1) {
-        return Some(pair[1].0.to_string());
-    }
-    let mut floats: Vec<(f32, &str)> = items
-        .iter()
-        .zip(texts)
-        .filter_map(|(item, text)| match item {
-            Item::Float(value) => Some((*value, *text)),
-            _ => None,
-        })
-        .collect();
-    for (value, text) in &floats {
-        if value.fract() == 0.0
-            && wholes
-                .iter()
-                .any(|(low, high)| (*low as f32..=*high as f32).contains(value))
-        {
-            return Some((*text).to_owned());
+/// One of the time reads (decided 2026-12-21, built 2026-12-22): each a Float, worked out at
+/// each send from its [`SendTime`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimeRead {
+    /// `clip.phase`: how far through the clip's loop the hit sits, from 0 up to 1.
+    ClipPhase,
+    /// `clip.beat`: beats since the clip was launched, at the hit.
+    ClipBeat,
+    /// `set.beat`: the set's own beat at the hit.
+    SetBeat,
+    /// `set.tempo`: the tempo at the hit's beat, in beats per minute.
+    SetTempo,
+}
+
+impl TimeRead {
+    /// Every time read, in the order the reference lists them.
+    pub const ALL: [Self; 4] = [
+        Self::ClipPhase,
+        Self::ClipBeat,
+        Self::SetBeat,
+        Self::SetTempo,
+    ];
+
+    /// How it is typed.
+    pub const fn text(self) -> &'static str {
+        match self {
+            Self::ClipPhase => "clip.phase",
+            Self::ClipBeat => "clip.beat",
+            Self::SetBeat => "set.beat",
+            Self::SetTempo => "set.tempo",
         }
     }
-    floats.sort_by(|a, b| a.0.total_cmp(&b.0));
-    if let Some(pair) = floats.windows(2).find(|pair| pair[0].0 == pair[1].0) {
-        return Some(pair[1].1.to_owned());
+
+    /// Whether it reads the clip that plays the hit, so has no value where none plays.
+    pub const fn reads_clip(self) -> bool {
+        matches!(self, Self::ClipPhase | Self::ClipBeat)
     }
-    let mut names: Vec<&str> = items
-        .iter()
-        .filter_map(|item| match item {
-            Item::Name(name) => Some(name.as_str()),
-            _ => None,
-        })
-        .collect();
-    names.sort_unstable();
-    names
-        .windows(2)
-        .find(|pair| pair[0] == pair[1])
-        .map(|pair| pair[0].to_owned())
+
+    /// Its value at `time`; None for a clip read where no clip plays.
+    pub fn value(self, time: &SendTime) -> Option<f64> {
+        match self {
+            Self::ClipPhase => time.clip.map(|clip| clip.phase),
+            Self::ClipBeat => time.clip.map(|clip| clip.beat),
+            Self::SetBeat => Some(time.set_beat),
+            Self::SetTempo => Some(time.tempo),
+        }
+    }
+}
+
+/// Ticks as beats.
+fn beats(ticks: u64) -> f64 {
+    ticks as f64 / TICKS_PER_BEAT as f64
 }
 
 /// The key of one send's draws: pure, so a packet built again (in look-ahead, or for another
 /// output) draws the same values.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Draw {
     /// The set's seed (`Project::random_seed`): the same launches after loading draw the same.
     pub seed: u64,
@@ -841,6 +1208,8 @@ pub struct Draw {
     /// worked out only for a lane that holds one ([`MessageLane::counts_hits`]), and is 0
     /// elsewhere.
     pub count: u64,
+    /// Where the send falls in time, for the time reads; no part of any draw's key.
+    pub time: SendTime,
 }
 
 impl Draw {
@@ -858,7 +1227,13 @@ impl Draw {
             beat: BeatTime(count),
             tie: 0,
             count,
+            time: SendTime::default(),
         }
+    }
+
+    /// This draw, falling at `time`.
+    pub fn at(self, time: SendTime) -> Self {
+        Self { time, ..self }
     }
 
     /// The raw draw of the expression keyed `expression` ([`Expression::key`]); `fresh` mixes
@@ -868,6 +1243,21 @@ impl Draw {
             self.seed(fresh),
             [self.voice, self.beat.0, expression, self.tie],
         )
+    }
+
+    /// Whether a hit of `lane` with `chance` fires on this send (decided 2026-12-21: per-hit
+    /// chance draws as a `pick` does). The draw is keyed on the set's seed, the voice, the beat
+    /// and the tie rank, as a `pick` is, and on the hit's lane in the expression's place, so it
+    /// is pure: a packet built again in look-ahead, or once per output, gets the same answer.
+    /// Each pass and each launch draws afresh, two lanes hitting on one beat draw apart, as
+    /// Live's notes do, and the session's seed stays out, so a set opened again fires the same
+    /// hits on the same launches. 100 and 0 draw nothing.
+    pub fn fires(&self, chance: Chance, lane: &HitRef) -> bool {
+        match chance.percent() {
+            100.. => true,
+            0 => false,
+            percent => scale(self.raw(chance_key(lane), false), 100) < u64::from(percent),
+        }
     }
 
     fn seed(&self, fresh: bool) -> u64 {
@@ -941,6 +1331,60 @@ fn expression_key(text: &str) -> u64 {
     hash
 }
 
+/// The draw key of a call spelled `text` that reads the Surface at `reads`, in the order typed:
+/// [`expression_key`] over its text with each read closed by a byte no message can hold. So
+/// `rand(0, surface.gain - 2)` and `rand(0, surface.gain-2)`, which read apart, draw apart, while
+/// spaces elsewhere still don't count; and with the scope written the one way, `target.` and
+/// `surface.` draw alike.
+fn reading_key(text: &str, reads: impl Iterator<Item = std::ops::Range<usize>>) -> u64 {
+    let mut parts = String::with_capacity(text.len() + 8);
+    let mut at = 0;
+    for read in reads {
+        parts.push_str(&text[at..read.start]);
+        let spelled = &text[read.clone()];
+        // `target` is `surface` by its old word; a path variable is another thing.
+        let _ = match spelled.strip_prefix(Reference::OLD_SCOPE) {
+            Some(rest) => write!(parts, "{}{rest}\0", Reference::SCOPE),
+            None => write!(parts, "{spelled}\0"),
+        };
+        at = read.end;
+    }
+    parts.push_str(&text[at..]);
+    expression_key(&parts)
+}
+
+/// Keeps a hit's chance draw apart from every expression's.
+const CHANCE_TAG: u64 = 0x6869_7420_6368_616e;
+
+/// What a hit's chance draw is keyed on in an expression's place ([`Draw::fires`]): its lane's
+/// [`lane_hash`], mixed with [`CHANCE_TAG`].
+fn chance_key(lane: &HitRef) -> u64 {
+    mix(lane_hash(lane) ^ CHANCE_TAG)
+}
+
+/// One number for a lane, or a device's event: FNV-1a over its key, a device's event by its
+/// device and key, a message lane by its key.
+pub(crate) fn lane_hash(lane: &HitRef) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    let mut eat = |bytes: &[u8]| {
+        for &byte in bytes {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    match lane {
+        HitRef::Event(event) => {
+            eat(b"e");
+            eat(&event.device.0.to_le_bytes());
+            eat(event.key.0.as_bytes());
+        }
+        HitRef::Message(key) => {
+            eat(b"m");
+            eat(key.0.as_bytes());
+        }
+    }
+    hash
+}
+
 /// Keeps a fired row's draws apart from a clip voice's.
 const FIRE_TAG: u64 = 0x6669_7265_6420_726f;
 
@@ -1007,6 +1451,8 @@ pub struct SendAt<'a> {
     /// How many of the lane's hits the voice's timeline puts before this hit's beat; worked out
     /// only for a lane that shuffles or steps ([`MessageLane::counts_hits`]), else 0.
     pub lane_before: u64,
+    /// Where the send falls in time, for the time reads.
+    pub time: SendTime,
 }
 
 impl SendAt<'_> {
@@ -1035,6 +1481,7 @@ impl SendAt<'_> {
             beat: self.beat,
             tie,
             count: self.lane_before.saturating_add(tie),
+            time: self.time,
         }
     }
 }
@@ -1062,5 +1509,7 @@ pub fn session_seed() -> u64 {
     mix(hasher.finish())
 }
 
+#[cfg(test)]
+mod read_tests;
 #[cfg(test)]
 mod tests;

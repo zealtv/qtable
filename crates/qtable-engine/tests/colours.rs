@@ -264,6 +264,7 @@ fn shipped_examples_load_without_black() {
         "path-variable",
         "path-variable-routed",
         "random-debug-id",
+        "surfaces",
     ] {
         let path = format!("{}/../../examples/{file}.ron", env!("CARGO_MANIFEST_DIR"));
         assert_no_black(&qtable_engine::file::load(path).unwrap());

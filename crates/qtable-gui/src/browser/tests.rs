@@ -17,7 +17,7 @@ fn send(app: &mut App, message: Message) {
 fn press(app: &mut App) {
     send(
         app,
-        Message::Browser(Action::Press(NewDevice::Target.into())),
+        Message::Browser(Action::Press(NewDevice::Surface.into())),
     );
 }
 fn draw<M>(
@@ -64,7 +64,7 @@ fn drag(app: &mut App, target: DropTarget) {
 }
 
 #[test]
-fn double_click_loads_one_empty_target_and_reveals_it() {
+fn double_click_loads_one_empty_surface_and_reveals_it() {
     let clock = crate::gesture_clock::test::Clock::new();
     let mut app = app();
     let track = app.project().tracks[0].id;
@@ -83,11 +83,11 @@ fn double_click_loads_one_empty_target_and_reveals_it() {
     send(&mut app, Message::Browser(Action::Release));
     assert_eq!(app.project_revision(), revision + 1);
     let device = &app.project().track(track).unwrap().devices[0];
-    assert_eq!(device.name, "Target");
-    // A fresh Target: no entries, no Target Path and no values.
-    let target = device.target_view(&app.project().definitions).unwrap();
-    assert!(target.events().is_empty() && target.parameters().is_empty());
-    assert!(target.path().is_empty() && target.instance.values.is_empty());
+    assert_eq!(device.name, "Control Surface");
+    // A fresh Surface: no entries, no Target Path and no values.
+    let surface = device.surface_view(&app.project().definitions).unwrap();
+    assert!(surface.events().is_empty() && surface.parameters().is_empty());
+    assert!(surface.path().is_empty() && surface.instance.values.is_empty());
     assert_eq!(app.selection.devices, [device.id]);
     assert_eq!(app.selection.anchor, Some(track));
     assert_eq!(app.selection.inspector_tab, Tab::Track);
@@ -121,11 +121,8 @@ fn no_track_reports_notice_and_browser_keys_respect_text_focus() {
     send(&mut app, Message::SetFocus(Focus::Browser));
     app.browser.selected = None;
     send(&mut app, key(Named::ArrowDown, true));
-    // The list opens on its first kind, a Generator's.
-    assert_eq!(
-        app.browser.selected,
-        Some(Item::Device(NewDevice::Particles))
-    );
+    // The list opens on its first kind, the Surface, at the head of the Sources.
+    assert_eq!(app.browser.selected, Some(Item::Device(NewDevice::Surface)));
     send(&mut app, key(Named::Enter, false));
     assert_eq!(app.project_revision(), revision);
     send(&mut app, key(Named::Enter, true));
@@ -167,7 +164,7 @@ fn drops_load_only_on_tracks_with_clips() {
             send(&mut app, Message::CursorMoved(Point::new(120.0, 120.0)));
             assert!(app.device_drag.as_ref().unwrap().over.is_none());
             assert!(app.device_drag.as_ref().unwrap().refused.is_some());
-            assert!(refusal(&app, &NewDevice::Target.into(), target).is_some());
+            assert!(refusal(&app, &NewDevice::Surface.into(), target).is_some());
             send(&mut app, Message::Browser(Action::Release));
             assert_eq!(app.project_revision(), revision);
             assert!(app.project().track(id).unwrap().devices.is_empty());
@@ -188,12 +185,12 @@ fn drops_load_only_on_tracks_with_clips() {
             app.status
                 .message()
                 .unwrap()
-                .contains("Targets require a Track")
+                .contains("Control Surface needs a track with clips")
         );
     }
 }
 
-/// Hold a Target from the Browser over `at`, with no zone under it, and let go.
+/// Hold a Surface from the Browser over `at`, with no zone under it, and let go.
 fn drop_at(app: &mut App, at: Point) {
     app.cursor = Point::ORIGIN;
     press(app);
@@ -222,7 +219,7 @@ fn a_refused_drop_says_why_in_the_status_bar() {
     assert_eq!(app.project_revision(), revision);
     assert_eq!(
         app.status.message(),
-        Some("Targets require a Track with clips")
+        Some("Control Surface needs a track with clips")
     );
     assert_eq!(app.status.severity(), crate::status::Severity::Error);
 }
@@ -395,8 +392,8 @@ fn rendered_empty_and_populated_chains_exclude_the_mixer() {
                 &mut app,
                 Command::Edit(ProjectEdit::AddDevice {
                     track,
-                    kind: NewDevice::Target,
-                    before: None,
+                    kind: NewDevice::Surface,
+                    at: None,
                 }),
             );
         }
@@ -444,8 +441,8 @@ fn a_chain_drop_far_right_of_the_last_device_appends_and_a_left_half_inserts_bef
             &mut app,
             Command::Edit(ProjectEdit::AddDevice {
                 track,
-                kind: NewDevice::Target,
-                before: None,
+                kind: NewDevice::Surface,
+                at: None,
             }),
         );
     }
@@ -490,6 +487,112 @@ fn a_chain_drop_far_right_of_the_last_device_appends_and_a_left_half_inserts_bef
     for x in [content + 20.0, content + 100.0, 1500.0] {
         assert_eq!(hit(&geometry, Point::new(x, 50.0)), chain(None), "x = {x}");
     }
+}
+
+/// Drag `kind` from the Browser onto `target` and let go.
+fn drag_kind(app: &mut App, kind: NewDevice, target: DropTarget) {
+    app.cursor = Point::ORIGIN;
+    app.browser.last_press = None;
+    send(app, Message::Browser(Action::Press(kind.into())));
+    zone(app, target);
+    send(app, Message::CursorMoved(Point::new(120.0, 120.0)));
+    assert_eq!(app.device_drag.as_ref().unwrap().over, Some(target));
+    send(app, Message::Browser(Action::Release));
+}
+
+fn kinds(app: &App, track: TrackId) -> Vec<&'static str> {
+    app.project()
+        .track(track)
+        .unwrap()
+        .devices
+        .iter()
+        .map(|d| d.kind.default_name())
+        .collect()
+}
+
+#[test]
+fn a_chain_drop_lands_in_its_gap_and_a_header_drop_where_its_role_lands() {
+    // Any gap takes any device (decided 2026-12-21): the end gap past a Monitor is the end, and a
+    // Monitor may go ahead of a Surface. A drop on the header picks no gap: a source then lands
+    // after the last source.
+    let mut app = app();
+    let track = app.project().tracks[0].id;
+    drag_kind(&mut app, NewDevice::Surface, DropTarget::Column(track));
+    drag_kind(&mut app, NewDevice::Monitor, DropTarget::Column(track));
+    assert_eq!(kinds(&app, track), ["Control Surface", "Monitor"]);
+    drag_kind(&mut app, NewDevice::Particles, DropTarget::Column(track));
+    assert_eq!(
+        kinds(&app, track),
+        ["Control Surface", "Particles", "Monitor"]
+    );
+    let end = DropTarget::Chain {
+        track,
+        before: None,
+    };
+    drag_kind(&mut app, NewDevice::Triggers, end);
+    assert_eq!(
+        kinds(&app, track),
+        ["Control Surface", "Particles", "Monitor", "Triggers"]
+    );
+    let first = app.project().track(track).unwrap().devices[0].id;
+    drag_kind(
+        &mut app,
+        NewDevice::Monitor,
+        DropTarget::Chain {
+            track,
+            before: Some(first),
+        },
+    );
+    assert_eq!(
+        kinds(&app, track),
+        [
+            "Monitor",
+            "Control Surface",
+            "Particles",
+            "Monitor",
+            "Triggers"
+        ]
+    );
+    app.project().validate().unwrap();
+}
+
+#[test]
+fn a_rendered_chain_offers_every_gap_to_every_kind() {
+    // A Monitor dragged over the Surface's left half goes before it, where the category rule
+    // moved it past the Surface.
+    let mut app = app();
+    let track = app.project().tracks[0].id;
+    drag_kind(&mut app, NewDevice::Surface, DropTarget::Column(track));
+    drag_kind(&mut app, NewDevice::Monitor, DropTarget::Column(track));
+    let target = app.project().track(track).unwrap().devices[0].id;
+    app.cursor = Point::ORIGIN;
+    app.browser.last_press = None;
+    send(
+        &mut app,
+        Message::Browser(Action::Press(NewDevice::Monitor.into())),
+    );
+    send(&mut app, Message::CursorMoved(Point::new(120.0, 120.0)));
+    assert!(app.device_drag.as_ref().unwrap().moved);
+    let geometry = app.browser.geometry.clone();
+    let element = crate::device_chain::view(
+        &app,
+        app.project().track(track).unwrap(),
+        crate::control_focus::View::Track,
+    );
+    draw(
+        element,
+        &geometry,
+        Size::new(1600.0, 300.0),
+        Point::ORIGIN,
+        Rectangle::new(Point::ORIGIN, Size::new(1600.0, 300.0)),
+    );
+    assert_eq!(
+        hit(&geometry, Point::new(20.0, 50.0)),
+        Some(DropTarget::Chain {
+            track,
+            before: Some(target)
+        })
+    );
 }
 
 #[test]
@@ -579,43 +682,50 @@ fn no_track_double_click_and_project_replacement_cannot_load_a_stale_drag() {
 }
 
 #[test]
-fn list_groups_kinds_by_category_in_chain_order_one_divider_each() {
-    // Particles (a Generator), the Target and Triggers, and the Monitor (a Processor) make the
-    // three categories, in chain order: each arrival took one line in `NewDevice::ALL` and no
-    // edit in the view.
-    let real = groups(NewDevice::ALL.iter().map(|&item| (category(item), item)));
+fn list_groups_kinds_by_role_sources_then_processors_one_divider_each() {
+    // The Surface, Triggers and Particles send (Sources) and the Monitor looks (a Processor): two
+    // roles, Sources first, each keeping `NewDevice::ALL`'s order, so the Surface leads. Each
+    // arrival took one line in `NewDevice::ALL` and no edit in the view.
+    let real = groups(NewDevice::ALL.iter().map(|&item| (role(item), item)));
     assert_eq!(
         real,
         [
-            (DeviceCategory::Generator, vec![NewDevice::Particles]),
             (
-                DeviceCategory::Target,
-                vec![NewDevice::Target, NewDevice::Triggers]
+                DeviceRole::Source,
+                vec![
+                    NewDevice::Surface,
+                    NewDevice::Triggers,
+                    NewDevice::Particles
+                ]
             ),
-            (DeviceCategory::Processor, vec![NewDevice::Monitor]),
+            (DeviceRole::Processor, vec![NewDevice::Monitor]),
         ]
+    );
+    assert_eq!(
+        real.iter().map(|(role, _)| role.name()).collect::<Vec<_>>(),
+        ["Sources", "Processors"]
     );
     assert_eq!(
         listed(),
         [
-            NewDevice::Particles,
-            NewDevice::Target,
+            NewDevice::Surface,
             NewDevice::Triggers,
+            NewDevice::Particles,
             NewDevice::Monitor
         ]
     );
-    // Kinds in two categories, given out of order, give two groups in chain order, each keeping
-    // its members' order.
+    // Kinds in two roles, given out of order, give two groups in `DeviceRole::ALL`'s order, each
+    // keeping its members' order.
     let two = groups([
-        (DeviceCategory::Processor, NewDevice::Target),
-        (DeviceCategory::Target, NewDevice::Target),
-        (DeviceCategory::Processor, NewDevice::Target),
+        (DeviceRole::Processor, NewDevice::Surface),
+        (DeviceRole::Source, NewDevice::Surface),
+        (DeviceRole::Processor, NewDevice::Surface),
     ]);
     assert_eq!(
         two.iter()
             .map(|(c, items)| (*c, items.len()))
             .collect::<Vec<_>>(),
-        [(DeviceCategory::Target, 1), (DeviceCategory::Processor, 2)]
+        [(DeviceRole::Source, 1), (DeviceRole::Processor, 2)]
     );
     assert!(groups([]).is_empty());
 }
@@ -632,22 +742,22 @@ fn arrow_keys_step_through_the_flat_list_and_stop_at_its_ends() {
     };
     app.browser.selected = None;
     send(&mut app, key(Named::ArrowUp));
-    assert_eq!(
-        app.browser.selected,
-        Some(Item::Device(NewDevice::Particles))
-    );
+    assert_eq!(app.browser.selected, Some(Item::Device(NewDevice::Surface)));
     send(&mut app, key(Named::ArrowUp));
     assert_eq!(
         app.browser.selected,
-        Some(Item::Device(NewDevice::Particles)),
+        Some(Item::Device(NewDevice::Surface)),
         "stops at the top"
     );
-    send(&mut app, key(Named::ArrowDown));
-    assert_eq!(app.browser.selected, Some(Item::Device(NewDevice::Target)));
     send(&mut app, key(Named::ArrowDown));
     assert_eq!(
         app.browser.selected,
         Some(Item::Device(NewDevice::Triggers))
+    );
+    send(&mut app, key(Named::ArrowDown));
+    assert_eq!(
+        app.browser.selected,
+        Some(Item::Device(NewDevice::Particles))
     );
     send(&mut app, key(Named::ArrowDown));
     assert_eq!(app.browser.selected, Some(Item::Device(NewDevice::Monitor)));
@@ -660,7 +770,7 @@ fn arrow_keys_step_through_the_flat_list_and_stop_at_its_ends() {
     send(&mut app, key(Named::ArrowUp));
     assert_eq!(
         app.browser.selected,
-        Some(Item::Device(NewDevice::Triggers))
+        Some(Item::Device(NewDevice::Particles))
     );
 }
 
@@ -701,9 +811,13 @@ fn rendered_list_has_no_sidebar_or_name_header() {
     let app = app();
     let texts = rendered_texts(view(&app));
     assert!(texts.iter().any(|t| t == "Browser"));
-    assert!(texts.iter().any(|t| t == "Targets"), "{texts:?}");
-    assert!(texts.iter().any(|t| t.ends_with("Target")), "{texts:?}");
-    // The Monitor brings its own category's divider, with no edit to the view.
+    assert!(texts.iter().any(|t| t == "Sources"), "{texts:?}");
+    assert!(!texts.iter().any(|t| t == "Targets"), "{texts:?}");
+    assert!(
+        texts.iter().any(|t| t.ends_with("Control Surface")),
+        "{texts:?}"
+    );
+    // The Monitor brings its own role's divider, with no edit to the view.
     assert!(texts.iter().any(|t| t == "Processors"), "{texts:?}");
     assert!(texts.iter().any(|t| t.ends_with("Monitor")), "{texts:?}");
     assert!(

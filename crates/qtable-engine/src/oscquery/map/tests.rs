@@ -8,7 +8,7 @@ use rosc::{OscMessage, OscPacket};
 use super::*;
 use crate::model::{
     BeatTime, Control, DeviceId, Event, EventRef, FieldType, OscArgument, RangeEnd, SeedSource,
-    TargetValues,
+    SurfaceValues,
 };
 use crate::sender::{event_packet, osc_type};
 
@@ -144,6 +144,7 @@ fn hit_bytes(mapping: &Mapping, key: &str) -> Vec<u8> {
         .into(),
         arguments: Vec::new(),
         variables: Default::default(),
+        chance: Default::default(),
     };
     encode(&event_packet(
         &hit,
@@ -156,7 +157,7 @@ fn hit_bytes(mapping: &Mapping, key: &str) -> Vec<u8> {
 /// What an imported parameter sends from its seeded current values, as streams build it.
 fn parameter_bytes(mapping: &Mapping, key: &str) -> Vec<u8> {
     let parameter = parameter(mapping, key);
-    let mut values = TargetValues::default();
+    let mut values = SurfaceValues::default();
     values.seed_all(&mapping.definition);
     let args = parameter
         .fields
@@ -452,7 +453,7 @@ fn every_mapped_definition_validates_across_generated_forms() {
         let entries = mapping.definition.events.len() + mapping.definition.parameters.len();
         assert_eq!(entries + mapping.skipped.len(), borrowed.len());
         assert!(entries > borrowed.len() / 10, "{entries} entries");
-        let mut values = TargetValues::default();
+        let mut values = SurfaceValues::default();
         values.seed_all(&mapping.definition);
         for (entry, fields) in mapping.definition.entries() {
             for field in fields {

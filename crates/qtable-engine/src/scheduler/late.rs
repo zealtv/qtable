@@ -73,9 +73,19 @@ impl LateSends {
         };
         planner.consume(event);
         if has_packet {
-            self.dropped = self.dropped.saturating_add(1);
-            if let Some((track, output)) = strip {
-                planner.note_late_drop(track, output, 1);
+            let count = match &event.action {
+                PlannedAction::Send {
+                    packet: Some(packet),
+                    refers,
+                    ..
+                } => super::references::sent_messages(packet, refers.as_ref()),
+                _ => 1,
+            };
+            self.dropped = self.dropped.saturating_add(count);
+            if let Some((track, output)) = strip
+                && count > 0
+            {
+                planner.note_late_drop(track, output, count);
             }
         }
         true
@@ -229,7 +239,7 @@ mod tests {
     // A hit whose device is off at its beat (the worker samples Device On and passes `sends`
     // false) would have sent nothing, so a late one is no drop.
     #[test]
-    fn a_hit_on_an_inactive_target_is_consumed_without_a_drop_to_attribute() {
+    fn a_hit_on_an_inactive_surface_is_consumed_without_a_drop_to_attribute() {
         let (start, clock, mut planner, mut late) = setup(0.0, true);
         let cached = planner.plan(&clock, start).remove(0);
         let now = start + Duration::from_millis(100);
@@ -238,7 +248,7 @@ mod tests {
     }
 
     #[test]
-    fn stale_hits_on_an_inactive_target_advance_without_a_drop_notice() {
+    fn stale_hits_on_an_inactive_surface_advance_without_a_drop_notice() {
         let (start, clock, mut planner, mut late) = setup(0.0, true);
         let mut project = (*planner.project).clone();
         project.tracks[0].devices[0].active = false;
@@ -338,5 +348,164 @@ mod tests {
         status.record(SchedulerEvent::DroppedLateSends { count: 3 });
         assert_eq!(status.status(None).dropped_late_sends, 7);
         assert_eq!(status.status(None).error_count, 0);
+    }
+}
+
+#[cfg(test)]
+mod block_tests {
+    use super::*;
+    use crate::{
+        clock::{InternalClock, TempoClock},
+        model::*,
+    };
+
+    fn blocks(start: BeatTime, loop_start: BeatTime) -> (Instant, InternalClock, Planner) {
+        playing("/a\n/b\n/c", Chance::ALWAYS, start, loop_start)
+    }
+
+    /// The fixture's looping clip with every hit on one lane typed as `text`, at `chance`.
+    fn playing(
+        text: &str,
+        chance: Chance,
+        start: BeatTime,
+        loop_start: BeatTime,
+    ) -> (Instant, InternalClock, Planner) {
+        let mut p = crate::scheduler::tests::project(0.0, true);
+        let clip = p[TrackId(1)].slots[0].clip.as_mut().unwrap();
+        clip.start = start;
+        clip.loop_start = loop_start;
+        clip.lanes = vec![Lane::Message(
+            MessageLane::parse(MessageKey("m1".into()), text).unwrap(),
+        )];
+        for event in &mut clip.events {
+            event.chance = chance;
+            event.definition = HitRef::Message(MessageKey("m1".into()));
+        }
+        let mut planner = Planner::new(p, Duration::from_millis(12)).unwrap();
+        let began = Instant::now();
+        let mut clock = InternalClock::default();
+        clock.play(began);
+        planner.launch_at(TrackId(1), 0, BeatTime::ZERO).unwrap();
+        (began, clock, planner)
+    }
+
+    #[test]
+    fn late_blocks_count_each_message_for_discard_and_bounded_catch_up() {
+        let (began, clock, mut planner) = blocks(BeatTime::ZERO, BeatTime::ZERO);
+        let mut late = LateSends::new(&planner.project);
+        let cached = planner
+            .plan(&clock, began)
+            .into_iter()
+            .find(|event| matches!(event.action, PlannedAction::Send { .. }))
+            .unwrap();
+        assert!(late.discard(&mut planner, &cached, Duration::from_millis(750), true));
+        assert_eq!(late.dropped, 3);
+        late.skip_stale(&mut planner, &clock, began + Duration::from_millis(750));
+        assert_eq!(late.dropped, 12);
+    }
+
+    #[test]
+    fn weighted_catch_up_matches_each_stale_block_across_intro_and_repeats() {
+        for (start, repeat) in [(0, 0), (0, 480), (240, 0)] {
+            for stall in [750, 61_234] {
+                let (began, clock, planner) = blocks(BeatTime(start), BeatTime(repeat));
+                let mut fast = planner.clone();
+                let mut slow = planner;
+                let now = began + Duration::from_millis(stall);
+                let mut expected = 0;
+                for event in slow.plan(&clock, now) {
+                    if now.saturating_duration_since(event.at) > LATE_SEND_MARGIN
+                        && matches!(event.action, PlannedAction::Send { .. })
+                    {
+                        expected += 3;
+                        slow.consume(&event);
+                    }
+                }
+                assert_eq!(
+                    fast.skip_stale_sends(&clock, now, LATE_SEND_MARGIN),
+                    expected,
+                    "start {start}, repeat {repeat}, stall {stall}"
+                );
+                assert_eq!(
+                    fast.plan(&clock, now)
+                        .iter()
+                        .map(|e| e.at)
+                        .collect::<Vec<_>>(),
+                    slow.plan(&clock, now)
+                        .iter()
+                        .map(|e| e.at)
+                        .collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+
+    /// Plan everything `stall` made late, one packet at a time: what the skip must count.
+    fn planned_late(planner: &Planner, clock: &InternalClock, now: Instant) -> u64 {
+        let mut late = LateSends::new(&planner.project);
+        let mut slow = planner.clone();
+        for event in slow.plan(clock, now) {
+            let lateness = now.saturating_duration_since(event.at);
+            let sends = matches!(
+                event.action,
+                PlannedAction::Send {
+                    packet: Some(_),
+                    ..
+                }
+            );
+            late.discard(&mut slow, &event, lateness, sends);
+        }
+        late.dropped
+    }
+
+    #[test]
+    fn a_hit_its_chance_passes_over_is_no_drop() {
+        let half = Chance::new(50).unwrap();
+        for (chance, stall) in [
+            (Chance::NEVER, 750),
+            (Chance::NEVER, 61_234),
+            (half, 750),
+            (half, 61_234),
+        ] {
+            let (began, clock, mut planner) =
+                playing("/a\n/b", chance, BeatTime::ZERO, BeatTime::ZERO);
+            let now = began + Duration::from_millis(stall);
+            let expected = planned_late(&planner, &clock, now);
+            let skipped = planner.skip_stale_sends(&clock, now, LATE_SEND_MARGIN);
+            assert_eq!(skipped, expected, "{chance:?}, stall {stall}");
+            assert_eq!(skipped == 0, chance == Chance::NEVER, "{chance:?}");
+            if skipped == 0 {
+                assert!(planner.late_drops.is_empty(), "nothing to tell a meter");
+            }
+        }
+        // A stall of hours is counted by the percentage, without a draw for each hit.
+        let count = |chance| {
+            let (began, clock, mut planner) =
+                playing("/a\n/b", chance, BeatTime::ZERO, BeatTime::ZERO);
+            let now = began + Duration::from_secs(4 * 3600);
+            planner.skip_stale_sends(&clock, now, LATE_SEND_MARGIN)
+        };
+        assert!(count(Chance::ALWAYS) > 2 * 4096);
+        assert_eq!(count(half), count(Chance::ALWAYS) / 2);
+    }
+
+    #[test]
+    fn a_line_that_names_nothing_is_no_drop() {
+        let (began, clock, mut planner) = playing(
+            "/a\n/b {surface.gone}\n/c",
+            Chance::ALWAYS,
+            BeatTime::ZERO,
+            BeatTime::ZERO,
+        );
+        let mut late = LateSends::new(&planner.project);
+        let cached = planner.plan(&clock, began).remove(0);
+        assert!(late.discard(&mut planner, &cached, Duration::from_millis(750), true));
+        assert_eq!(late.dropped, 2, "the two lines that would have gone");
+        let now = began + Duration::from_millis(750);
+        let expected = planned_late(&planner, &clock, now);
+        assert_eq!(
+            planner.skip_stale_sends(&clock, now, LATE_SEND_MARGIN),
+            expected
+        );
     }
 }

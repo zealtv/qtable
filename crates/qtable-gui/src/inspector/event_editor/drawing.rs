@@ -87,6 +87,7 @@ pub(super) fn commit(app: &mut App, draw: Draw) {
                     arguments: new_arguments(app.project(), key.track, &known, &lane, position),
                     definition: lane.clone(),
                     variables: Default::default(),
+                    chance: qtable_engine::model::Chance::ALWAYS,
                 };
                 known.push(event.clone());
                 hits.push(event);
@@ -122,7 +123,7 @@ pub(super) fn commit(app: &mut App, draw: Draw) {
     }
 }
 
-/// The lane a hit edit addresses: a Target's event, or a message lane by its key.
+/// The lane a hit edit addresses: a Surface's event, or a message lane by its key.
 pub(super) fn lane_key(lane: HitRef) -> LaneKey {
     match lane {
         HitRef::Event(event) => LaneKey::Events(event),

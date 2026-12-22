@@ -1,6 +1,6 @@
 //! The Particles device: a Generator that moves a fixed number of points generatively and sends a
 //! stream of its own, through its track's routes, in a form the user defines. It sets no
-//! parameter on a Target.
+//! parameter on a Surface.
 //!
 //! What the device stores falls in two halves:
 //!

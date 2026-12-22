@@ -448,12 +448,17 @@ fn a_drop_imports_that_one_node_on_that_track_in_one_undo_step() {
     assert_eq!(app.project_revision(), revision + 1, "one edit");
     let devices = &app.project().track(strings).unwrap().devices;
     assert_eq!(devices.len(), 1);
-    let target = devices[0].target_view(&app.project().definitions).unwrap();
-    let addresses: Vec<String> = target
+    let surface = devices[0].surface_view(&app.project().definitions).unwrap();
+    let addresses: Vec<String> = surface
         .events()
         .iter()
         .map(|e| e.path.text().to_owned())
-        .chain(target.parameters().iter().map(|p| p.path.text().to_owned()))
+        .chain(
+            surface
+                .parameters()
+                .iter()
+                .map(|p| p.path.text().to_owned()),
+        )
         .collect();
     assert!(!addresses.is_empty());
     assert!(
@@ -479,7 +484,7 @@ fn a_drop_imports_that_one_node_on_that_track_in_one_undo_step() {
             && message.contains(" on Strings, sending to bopOS (127.0.0.1:9000)"),
         "{message}"
     );
-    // One undo takes it all back: the Target and the Output.
+    // One undo takes it all back: the Surface and the Output.
     let _ = crate::undo::update(&mut app, crate::undo::Step::Undo);
     assert!(app.project().track(strings).unwrap().devices.is_empty());
     assert_eq!(app.project().outputs.len(), outputs);

@@ -1,5 +1,5 @@
 //! The OSCQuery mapping against every paired fixture case: each case's tree and `HOST_INFO`
-//! (`tests/fixtures/oscquery/<case>.json`) map to the Target definition, skipped forms, notices
+//! (`tests/fixtures/oscquery/<case>.json`) map to the Surface definition, skipped forms, notices
 //! and proposed Output its stored expectation (`tests/fixtures/oscquery/mapping/<case>.json`)
 //! states.
 //!
@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use qtable_engine::model::{
     CategorySource, Control, CurrentValue, DefinitionData, EnumOption, FieldDef, FieldType,
-    OscAddress, OscArgument, RangeEnd, SeedSource, TargetValues, TriggerEncoding, UdpMode,
+    OscAddress, OscArgument, RangeEnd, SeedSource, SurfaceValues, TriggerEncoding, UdpMode,
 };
 use qtable_engine::oscquery::json::{self, Json};
 use qtable_engine::oscquery::{
@@ -442,7 +442,7 @@ fn entry_json(
     path: &OscAddress,
     source: &qtable_engine::model::EntrySource,
     fields: &[FieldDef],
-    values: &TargetValues,
+    values: &SurfaceValues,
     last: (&str, Json),
 ) -> Json {
     let OscAddress::Absolute(path) = path else {
@@ -483,8 +483,8 @@ fn entry_json(
     ])
 }
 
-fn target_json(definition: &DefinitionData) -> Json {
-    let mut values = TargetValues::default();
+fn surface_json(definition: &DefinitionData) -> Json {
+    let mut values = SurfaceValues::default();
     values.seed_all(definition);
     let parameters = definition
         .parameters
@@ -526,7 +526,7 @@ fn target_json(definition: &DefinitionData) -> Json {
         })
         .collect();
     Json::Object(vec![
-        // A definition has no Target Path: an imported Target's starts empty (decided 2026-12-06).
+        // A definition has no Target Path: an imported Surface's starts empty (decided 2026-12-06).
         ("path".into(), string("")),
         ("description".into(), string(&definition.description)),
         ("parameters".into(), Json::Array(parameters)),
@@ -568,7 +568,7 @@ fn mapping_json(mapping: &Mapping) -> Json {
         ])
     });
     Json::Object(vec![
-        ("target".into(), target_json(&mapping.definition)),
+        ("target".into(), surface_json(&mapping.definition)),
         ("skipped".into(), Json::Array(skipped)),
         ("notices".into(), Json::Array(notices)),
         ("output".into(), output),

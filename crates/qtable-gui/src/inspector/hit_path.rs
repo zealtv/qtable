@@ -1,5 +1,5 @@
 //! The hit row's Path group: one field per path variable in the selected hits' path, before
-//! Hit arguments. An empty field means the hits follow the Target, and shows the Target's
+//! Hit arguments. An empty field means the hits follow the Surface, and shows the Surface's
 //! value dim as its placeholder; typing a value pins it, clearing it unpins. With several hits
 //! selected, a field sets or clears the variable on every one of them, as one edit (decided
 //! 2026-12-09: no Fill; a value is typed here, or the hits follow the variable's control).
@@ -13,7 +13,7 @@ use iced::Element;
 use iced::widget::text;
 use qtable_engine::edit::ProjectEdit;
 use qtable_engine::model::{
-    Clip, DeviceId, Event, PathValue, PathVariable, Project, TargetView, TrackId, ValuePart,
+    Clip, DeviceId, Event, PathValue, PathVariable, Project, SurfaceView, TrackId, ValuePart,
     VariableKey, VariableValues,
 };
 
@@ -23,8 +23,8 @@ pub(crate) const MIXED: &str = "mixed";
 /// One variable's field in the Path group.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PathField {
-    /// The Target declaring the variable: each Target keys its variables apart from the others',
-    /// so two Targets on a track can both have `var`.
+    /// The Surface declaring the variable: each Surface keys its variables apart from the others',
+    /// so two Surfaces on a track can both have `var`.
     pub(crate) device: DeviceId,
     pub(crate) key: VariableKey,
     pub(crate) name: String,
@@ -33,7 +33,7 @@ pub(crate) struct PathField {
     pub(crate) hits: Vec<usize>,
     /// The value every one of those hits pins, when they all pin the same one.
     pub(crate) pinned: Option<PathValue>,
-    /// What the empty field shows: the Target's value while every hit follows, else `MIXED`.
+    /// What the empty field shows: the Surface's value while every hit follows, else `MIXED`.
     pub(crate) placeholder: String,
 }
 
@@ -47,20 +47,20 @@ impl PathField {
     }
 }
 
-/// The Target, and the variables its relative path holds, of one hit on `track`.
+/// The Surface, and the variables its relative path holds, of one hit on `track`.
 pub(crate) fn hit_variables<'a>(
     project: &'a Project,
     track: TrackId,
     hit: &Event,
-) -> Option<(TargetView<'a>, Vec<&'a PathVariable>)> {
-    // Path variables are a Target's own: another owner's hit has none.
+) -> Option<(SurfaceView<'a>, Vec<&'a PathVariable>)> {
+    // Path variables are a Surface's own: another owner's hit has none.
     let (device, event) = project.event(track, hit.definition.event()?)?;
-    let target = device.target_view(&project.definitions)?;
-    let variables = target.entry_variables(event.path);
-    Some((target, variables))
+    let surface = device.surface_view(&project.definitions)?;
+    let variables = surface.entry_variables(event.path);
+    Some((surface, variables))
 }
 
-/// The value `clip`'s own envelope on `variable` of the Target `device` gives at `at`, read to
+/// The value `clip`'s own envelope on `variable` of the Surface `device` gives at `at`, read to
 /// the nearest step, as the scheduler reads it for a following hit. Only an envelope that follows
 /// the clip counts: one on its own timeline, another clip's, a mapping or a hand move isn't seen
 /// here.
@@ -89,7 +89,7 @@ pub(crate) fn envelope_value(
 
 /// The values `hit` of `clip` sends with, as far as the clip shows: its pins, and for each
 /// variable it follows, what the clip's envelope gives at its beat (else nothing, and the
-/// Target's value stands).
+/// Surface's value stands).
 pub(crate) fn sounding_pins(
     project: &Project,
     track: TrackId,
@@ -111,7 +111,7 @@ pub(crate) fn sounding_pins(
 }
 
 /// The field a Path edit comes from: its place in the group, which keys its draft, and the
-/// variable it edits, by its Target and key.
+/// variable it edits, by its Surface and key.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FieldRef {
     pub(crate) place: usize,
@@ -133,7 +133,7 @@ pub(crate) fn fields(
         let Some(hit) = clip.events.get(index) else {
             continue;
         };
-        let Some((target, variables)) = hit_variables(project, track, hit) else {
+        let Some((surface, variables)) = hit_variables(project, track, hit) else {
             continue;
         };
         for variable in variables {
@@ -142,7 +142,7 @@ pub(crate) fn fields(
                 .get(&variable.key)
                 .filter(|v| variable.values.contains(v))
                 .cloned();
-            let device = target.id();
+            let device = surface.id();
             match found
                 .iter_mut()
                 .find(|(f, _)| f.device == device && f.key == variable.key)
@@ -159,7 +159,7 @@ pub(crate) fn fields(
                         values: variable.values.clone(),
                         hits: vec![index],
                         pinned: None,
-                        placeholder: target.target_value(variable).text().into_owned(),
+                        placeholder: surface.surface_value(variable).text().into_owned(),
                     },
                     vec![pin],
                 )),
@@ -381,7 +381,7 @@ pub(super) fn group(
         } else {
             SizeRole::HitNumber.width()
         };
-        // Two Targets' variables may share a name: their Target's name tells them apart.
+        // Two Surfaces' variables may share a name: their Surface's name tells them apart.
         let shared = found
             .iter()
             .any(|f| f.name == field.name && f.device != field.device);

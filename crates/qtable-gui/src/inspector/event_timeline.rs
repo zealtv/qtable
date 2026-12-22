@@ -777,7 +777,7 @@ impl Timeline {
     }
 
     /// Each pinned hit's value in dim ink beside its marker, where the gap to the next hit fits
-    /// it; a hit that follows the Target shows none (design of 2026-12-09, What a hit shows).
+    /// it; a hit that follows the Surface shows none (design of 2026-12-09, What a hit shows).
     fn paint_pin_labels(
         &self,
         state: &State,

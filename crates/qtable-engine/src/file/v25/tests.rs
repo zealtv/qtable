@@ -70,14 +70,8 @@ fn format_25_fixtures_load_and_save_as_the_current_format() {
 
         // The same text read as the live format gives the same project while the two shapes
         // agree. A later change to a stored shape updates the upgrade step, and this test with it.
-        let live = load_text(
-            "live",
-            &text.replace(
-                "version: 25,",
-                &format!("version: {},", file::FORMAT_VERSION),
-            ),
-        )
-        .unwrap_or_else(|e| panic!("{shown} as the current format: {e}"));
+        let live = load_text("live", &file::as_current(&text, 25))
+            .unwrap_or_else(|e| panic!("{shown} as the current format: {e}"));
         assert_eq!(project, live, "{shown}");
 
         let saved = scratch("saved");
@@ -210,14 +204,7 @@ fn the_frozen_reader_takes_the_expression_text_the_live_reader_takes() {
     // the same project.
     let text = fixture("message-expressions.ron");
     let frozen = load_text("expressions", &text).unwrap();
-    let live = load_text(
-        "expressions-live",
-        &text.replace(
-            "version: 25,",
-            &format!("version: {},", file::FORMAT_VERSION),
-        ),
-    )
-    .unwrap();
+    let live = load_text("expressions-live", &file::as_current(&text, 25)).unwrap();
     assert_eq!(frozen, live);
 }
 
@@ -239,14 +226,7 @@ fn the_frozen_reader_takes_a_backwards_range_typed_by_hand() {
         assert!(original.contains(from), "{name} holds no {from}");
         let text = original.replace(from, to);
         let frozen = load_text("backwards", &text).unwrap();
-        let live = load_text(
-            "backwards-live",
-            &text.replace(
-                "version: 25,",
-                &format!("version: {},", file::FORMAT_VERSION),
-            ),
-        )
-        .unwrap();
+        let live = load_text("backwards-live", &file::as_current(&text, 25)).unwrap();
         assert_eq!(frozen, live, "{to}");
     }
 }
@@ -260,13 +240,6 @@ fn the_frozen_reader_takes_a_step_typed_by_hand() {
     let typed = text.replacen("pick(0..48)", "step(0..3, 2..1)", 1);
     assert_ne!(typed, text, "the fixture holds pick(0..48)");
     let frozen = load_text("step", &typed).unwrap();
-    let live = load_text(
-        "step-live",
-        &typed.replace(
-            "version: 25,",
-            &format!("version: {},", file::FORMAT_VERSION),
-        ),
-    )
-    .unwrap();
+    let live = load_text("step-live", &file::as_current(&typed, 25)).unwrap();
     assert_eq!(frozen, live);
 }

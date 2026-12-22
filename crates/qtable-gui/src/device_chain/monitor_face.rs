@@ -591,6 +591,15 @@ pub(crate) fn log_heads(output: bool) -> Vec<&'static str> {
 
 // The face.
 
+/// The Monitor's body, hovered: the Info View says what its place in the chain shows.
+fn shows<'a>(id: DeviceId, body: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    crate::info::region_about(
+        body,
+        move |_, _| Some((Id::MonitorShows, Some(crate::info::Subject::Monitor(id)))),
+        Message::Info,
+    )
+}
+
 pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Element<'a, Message> {
     let DeviceKind::Monitor(settings) = &device.kind else {
         return Space::new().into();
@@ -610,13 +619,15 @@ pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Elem
         settings.paused,
     );
     if !device.expanded {
-        return container(theme_text(
-            app,
-            rate_text(rate),
-            super::shown_on(app, device),
-        ))
-        .center(Length::Fill)
-        .into();
+        return shows(
+            device.id,
+            container(theme_text(
+                app,
+                rate_text(rate),
+                super::shown_on(app, device),
+            ))
+            .center(Length::Fill),
+        );
     }
     let strip = strip(
         app,
@@ -643,6 +654,7 @@ pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Elem
             log_body(app, device, lines, output)
         }
     };
+    let body = shows(device.id, body);
     // The cell sits inside the body inset every device face keeps, so the device's width
     // stays `MONITOR_WIDTH`.
     container(device_layout::cell_with(

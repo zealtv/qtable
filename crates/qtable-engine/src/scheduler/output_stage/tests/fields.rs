@@ -1,7 +1,7 @@
 use super::*;
 use crate::model::{
     DefinitionData, DefinitionId, Device, DeviceId, DeviceKind, EntryKey, FieldDef, FieldKey,
-    FieldType, OscAddress, ParameterDef, TargetDevice,
+    FieldType, OscAddress, ParameterDef, SurfaceDevice,
 };
 
 fn point(mode: SendMode) -> Project {
@@ -32,7 +32,7 @@ fn point(mode: SendMode) -> Project {
         name: "Target".into(),
         active: true,
         expanded: false,
-        kind: DeviceKind::Target(TargetDevice::new(definition)),
+        kind: DeviceKind::Surface(SurfaceDevice::new(definition)),
     });
     for (index, value) in [0.1, 0.2, 10.0].into_iter().enumerate() {
         field(&mut p, index, value);
@@ -44,7 +44,7 @@ fn field(p: &mut Project, index: usize, value: f64) {
     let key = p.definition_of(DeviceId(1)).unwrap().parameters[0].fields[index]
         .key
         .clone();
-    let t = p.tracks[0].devices[0].target_mut().unwrap();
+    let t = p.tracks[0].devices[0].surface_mut().unwrap();
     t.values.set_number(&EntryKey("point".into()), &key, value);
 }
 fn args(rig: &mut Rig, p: &Project, at: u64) -> Vec<Vec<OscType>> {
@@ -153,7 +153,7 @@ fn one_argument(mut field: FieldDef, threshold: f64) -> Project {
         name: "Target".into(),
         active: true,
         expanded: false,
-        kind: DeviceKind::Target(TargetDevice::new(DefinitionId(0))),
+        kind: DeviceKind::Surface(SurfaceDevice::new(DefinitionId(0))),
     });
     let definition = p.definitions.add(DefinitionData {
         parameters: vec![ParameterDef {
@@ -167,7 +167,7 @@ fn one_argument(mut field: FieldDef, threshold: f64) -> Project {
         }],
         ..DefinitionData::new(DefinitionId(0), "Target")
     });
-    p.tracks[0].devices[0].target_mut().unwrap().definition = definition;
+    p.tracks[0].devices[0].surface_mut().unwrap().definition = definition;
     p.seed_values();
     p.validate().unwrap();
     p

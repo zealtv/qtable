@@ -690,7 +690,7 @@ fn select_event_lane(app: &mut App, key: ClipKey, index: usize) {
 }
 
 /// Test support: add and select a fresh event lane through the engine edit path: an event at a
-/// fresh path (`/event`, `/event2`, ...) in the track's first Target (`test_event`), then its lane.
+/// fresh path (`/event`, `/event2`, ...) in the track's first Surface (`test_event`), then its lane.
 #[cfg(test)]
 pub(crate) fn add_lane(app: &mut App, track: TrackId, slot: usize) {
     let Some(clip) = clip(app.project(), track, slot) else {
@@ -733,7 +733,7 @@ pub(crate) fn add_lane(app: &mut App, track: TrackId, slot: usize) {
 }
 
 /// Test support: the track's event at this relative path, added (with no arguments) to the
-/// definition of the track's first Target when no Target has it, and that Target added first
+/// definition of the track's first Surface when no Surface has it, and that Surface added first
 /// when the track has none. A clip adds no event of its own, so tests make one as the device
 /// would: by editing the definition.
 #[cfg(test)]
@@ -756,7 +756,7 @@ pub(crate) fn test_event(
             .track(track)?
             .devices
             .iter()
-            .find(|d| d.is_target())
+            .find(|d| d.is_surface())
             .map(|d| d.id)
     };
     if target(app).is_none() {
@@ -764,8 +764,8 @@ pub(crate) fn test_event(
             app,
             Command::Edit(ProjectEdit::AddDevice {
                 track,
-                kind: qtable_engine::model::NewDevice::Target,
-                before: None,
+                kind: qtable_engine::model::NewDevice::Surface,
+                at: None,
             }),
         );
     }
@@ -827,6 +827,7 @@ fn add(app: &mut App, key: ClipKey, position: BeatTime, lane: HitRef) {
                 definition: lane,
                 arguments,
                 variables: Default::default(),
+                chance: qtable_engine::model::Chance::ALWAYS,
             },
             carried: None,
         }),
@@ -911,7 +912,7 @@ pub(crate) fn add_hit(app: &mut App, track: TrackId, slot: usize, position: Beat
 }
 
 /// Test support: give the event a clip lane plays this signature, conforming every hit on
-/// its track, as the Target device's argument edits will (the Target device edits).
+/// its track, as the Surface device's argument edits will (the Surface device edits).
 #[cfg(test)]
 pub(crate) fn sign_lane(
     app: &mut App,

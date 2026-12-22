@@ -17,8 +17,8 @@ use super::parse::{Selector, parse_selector, resolve_track};
 pub(super) const USAGE: &str = "\
 usage: qtable import <project.ron> <url> --track <track>[=<path>] [options]
 
-  --track <track>[=<path>]  a clip track (name or position) to place the Target on, with the
-                            Target Path it drives; repeat for more tracks
+  --track <track>[=<path>]  a clip track (name or position) to place a Control Surface on,
+                            with the Target Path it drives; repeat for more tracks
   --pick <path>             import only the subtree at this address (/strings)
   --template                use the picked subtree as a template: the definition is relative to
                             it, shared by every track, and each track's path picks its target

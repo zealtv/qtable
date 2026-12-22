@@ -21,6 +21,10 @@ pub(crate) enum ClipField {
         event: usize,
         argument: usize,
     },
+    /// The selected hit's Chance, by the hit it edits.
+    HitChance {
+        event: usize,
+    },
     /// The selected envelope point's position, value and curve. The point is the editor's
     /// selection, so its drafts are dropped whenever that selection changes.
     PointPosition,
@@ -38,11 +42,11 @@ pub(crate) enum ClipField {
     Message,
 }
 
-/// A field of the selected entry of a Target device, or of the Target itself (`Path`).
+/// A field of the selected entry of a Surface device, or of the Surface itself (`Path`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum TargetField {
+pub(crate) enum SurfaceField {
     Path,
-    /// The name of the definition the Target uses.
+    /// The name of the definition the Surface uses.
     DefinitionName,
     Name,
     EntryPath,
@@ -85,7 +89,7 @@ pub(crate) enum TriggersField {
     Fire(usize),
 }
 
-/// A property of one ordered field in the selected Target entry.
+/// A property of one ordered field in the selected Surface entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum DefinitionField {
     Name,
@@ -145,7 +149,7 @@ pub(crate) enum DraftKey {
         scene: SceneId,
         field: SceneField,
     },
-    Target(DeviceId, TargetField),
+    Surface(DeviceId, SurfaceField),
     Particles(DeviceId, ParticlesField),
     Triggers(DeviceId, TriggersField),
     /// A Monitor's address filter while it is typed. The face filters by the draft at once, and

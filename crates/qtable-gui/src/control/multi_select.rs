@@ -90,7 +90,7 @@ impl ControlKind for MultiFace {
 pub(crate) enum Mark {
     Ticked,
     Off,
-    /// Targets disagree.
+    /// Surfaces disagree.
     Mixed,
     /// Chosen through a parent; greyed, ticked when the parent sends there.
     Via {

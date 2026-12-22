@@ -482,10 +482,10 @@ fn the_browser_keeps_its_keys_when_map_mode_is_off() {
     act(&mut column.app, Action::Toggle);
     column.app.focus = crate::focus::Focus::Browser;
     column.press(Named::ArrowDown);
-    // The Browser's first row, not the first of `NewDevice::ALL`: the list runs in chain order.
+    // The Browser's first row: the Surface, which leads the Sources.
     assert_eq!(
         column.app.browser.selected,
-        Some(qtable_engine::model::NewDevice::Particles.into())
+        Some(qtable_engine::model::NewDevice::Surface.into())
     );
 }
 

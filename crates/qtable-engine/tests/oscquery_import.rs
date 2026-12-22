@@ -120,9 +120,9 @@ fn an_import_of_a_fixture_is_one_undo_step_and_its_snapshot_survives_save_and_lo
         after.track(lead).unwrap().route,
         Route::Outputs(vec![after.main.id, output.id])
     );
-    // The Target uses the one new definition, with the receiver's entries.
+    // The Surface uses the one new definition, with the receiver's entries.
     let device = after.track(lead).unwrap().devices.last().unwrap();
-    let definition = after.target_view(device.id).unwrap().definition;
+    let definition = after.surface_view(device.id).unwrap().definition;
     assert_eq!(definition.name, "Dashboard");
     // What the mapping's stored expectation for this case lists, as adjusted: the value form
     // alone, since nobody ticked an overload.
@@ -170,7 +170,7 @@ fn an_import_of_a_fixture_is_one_undo_step_and_its_snapshot_survives_save_and_lo
     assert_eq!(&loaded, &after);
     let device = loaded.track(lead).unwrap().devices.last().unwrap();
     let kept = loaded
-        .target_view(device.id)
+        .surface_view(device.id)
         .unwrap()
         .definition
         .source
@@ -180,12 +180,12 @@ fn an_import_of_a_fixture_is_one_undo_step_and_its_snapshot_survives_save_and_lo
     assert_eq!(kept.tree, fetched.tree_text);
 }
 
-/// Every address `definition`'s entries resolve to, for each Target that uses it and each
+/// Every address `definition`'s entries resolve to, for each Surface that uses it and each
 /// recipient of its track, found through the resolvers playback uses.
 fn addresses(p: &Project, definition: DefinitionId) -> BTreeMap<(String, String), String> {
     let mut all = BTreeMap::new();
     for (track, device) in p.users_of(definition) {
-        let view = p.target_view(device).unwrap();
+        let view = p.surface_view(device).unwrap();
         let name = p.track(track).unwrap().name.clone();
         for destination in p.path_destinations(track) {
             for event in view.events() {
@@ -395,7 +395,7 @@ fn a_refused_import_leaves_no_output_no_definition_and_no_undo_step() {
     edit::apply(&mut direct, plan.edit).unwrap_err();
     assert_eq!(direct, before);
     // Everything the edit would have added is gone with it: the Output (added first), the
-    // definition and the Targets, and no step was recorded.
+    // definition and the Surfaces, and no step was recorded.
     assert_eq!(engine.project(), &before);
     assert!(before.outputs.is_empty() && before.definitions.is_empty());
     assert_eq!(engine.undo_label().map(str::to_owned), steps);
@@ -642,7 +642,7 @@ fn a_request_the_tree_cannot_serve_is_refused_before_any_edit() {
 #[test]
 fn a_template_of_unlike_siblings_or_of_one_method_is_refused_naming_the_first_that_differs() {
     // Review 2 (2026-12-09): `/all/trig`, `/all/tilt` and `/all/bg` dropped together made three
-    // Targets with trig's entries, so tilt's Target sent `/all/tilt/play`, which bopOS doesn't
+    // Surfaces with trig's entries, so tilt's Surface sent `/all/tilt/play`, which bopOS doesn't
     // have, and lacked tilt's own `slope` and `angle`. Several nodes chosen together are taken
     // as like ones (seats), and unlike ones are refused before any edit.
     let (_stub, fetched) = serve("import/bopos-all");
@@ -705,7 +705,7 @@ fn an_import_of_a_subtree_without_a_template_keeps_the_whole_address() {
     edit::apply(&mut project, plan.edit).unwrap();
     let id = project.definitions.iter().next().unwrap().id;
     let device = project.users_of(id)[0].1;
-    assert!(project.target_view(device).unwrap().path().is_empty());
+    assert!(project.surface_view(device).unwrap().path().is_empty());
     let definition = project.definitions.get(id).unwrap();
     assert!(definition.source.as_ref().unwrap().mount.is_empty());
     assert_eq!(
@@ -730,13 +730,13 @@ fn formats_before_24_are_refused_by_their_header() {
     // the format 24 tests in `file/v24/tests.rs` cover that.
     let kept = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v19-template.ron");
     let text = fs::read_to_string(&kept).unwrap();
-    assert!(text.contains("version: 28,"));
+    assert!(text.contains("version: 29,"));
     assert!(file::load(&kept).is_ok());
     for version in [23, 22, 21, 20, 19, 18] {
         let path = temp(&format!("v{version}"));
         fs::write(
             &path,
-            text.replace("version: 28,", &format!("version: {version},")),
+            text.replace("version: 29,", &format!("version: {version},")),
         )
         .unwrap();
         let loaded = file::load(&path);
@@ -751,7 +751,7 @@ fn formats_before_24_are_refused_by_their_header() {
 #[test]
 fn an_entry_typed_in_later_has_no_source_so_a_refresh_can_tell_it_from_an_imported_one() {
     // An event added to the imported, shared definition (what typing a new lane path does)
-    // reaches every user Target, and holds no `source`: a refresh that replaces the definition
+    // reaches every user Surface, and holds no `source`: a refresh that replaces the definition
     // from a new fetch has to carry such entries across rather than drop them.
     let (_stub, fetched) = serve("import/bopos-like");
     let mut project = fleet();
@@ -792,7 +792,7 @@ fn the_format_20_fixture_of_an_import_keeps_what_the_receiver_sent() {
     assert!(
         fs::read_to_string(&file_path)
             .unwrap()
-            .contains("version: 28,")
+            .contains("version: 29,")
     );
     let project = file::load(&file_path).unwrap();
     let definition = project.definitions.iter().next().unwrap();
@@ -866,7 +866,7 @@ fn seats() -> (Stub, Fetched) {
 }
 
 #[test]
-fn each_target_a_template_places_starts_from_its_own_seats_values() {
+fn each_surface_a_template_places_starts_from_its_own_seats_values() {
     let (_stub, fetched) = seats();
     let mut project = fleet();
     let ids = names(&project, &["Strings", "Brass", "All"]);
@@ -878,7 +878,7 @@ fn each_target_a_template_places_starts_from_its_own_seats_values() {
 
     let held = |track: TrackId| {
         let device = project.track(track).unwrap().devices.last().unwrap().id;
-        let view = project.target_view(device).unwrap();
+        let view = project.surface_view(device).unwrap();
         let get = |entry: &str| {
             view.instance
                 .values
@@ -954,9 +954,9 @@ fn a_template_is_refused_when_the_route_the_import_adds_would_move_an_address() 
     assert!(error.contains("/x"), "{error}");
 }
 
-/// Each entry's argument names, as the Target editor and the face label them ("Arg 2" when
+/// Each entry's argument names, as the Surface editor and the face label them ("Arg 2" when
 /// unnamed), by the entry's source TYPE.
-fn argument_labels(view: &TargetView<'_>) -> BTreeMap<String, Vec<String>> {
+fn argument_labels(view: &SurfaceView<'_>) -> BTreeMap<String, Vec<String>> {
     let labels = |fields: &[FieldDef]| -> Vec<String> {
         (fields.iter().enumerate())
             .map(|(position, f)| f.display_name(position).into_owned())
@@ -1011,7 +1011,7 @@ fn an_import_names_each_argument_as_the_receivers_argument_names_do() {
     edit::apply(&mut project, plan.edit).unwrap();
     let id = project.definitions.iter().next().unwrap().id;
     let (track, device) = project.users_of(id)[0];
-    let view = project.target_view(device).unwrap();
+    let view = project.surface_view(device).unwrap();
     let strings = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
     let expected: BTreeMap<String, Vec<String>> = [
         (

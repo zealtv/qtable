@@ -84,7 +84,7 @@ fn read(source: &Source, mode: SourceMode, target: usize) -> String {
     cell(&mapping.facets(control, value))
 }
 
-/// Target order: number, choice, switch, activator, scene select, trigger.
+/// Surface order: number, choice, switch, activator, scene select, trigger.
 fn assert_column(source: Source, mode: SourceMode, expected: [&str; 6]) {
     for (index, expected) in expected.into_iter().enumerate() {
         let name = targets()[index].0;

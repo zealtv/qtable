@@ -15,7 +15,7 @@ const TALL: Size = Size::new(1200.0, 1000.0);
 /// Too short for both views above the grid's minimum, tall enough for one.
 const SHORT: Size = Size::new(1200.0, 640.0);
 
-/// Two tracks, each with a clip in slot 0 and a Target, in a tall window, the first clip selected.
+/// Two tracks, each with a clip in slot 0 and a Surface, in a tall window, the first clip selected.
 fn app() -> App {
     let mut app = App::new(
         Engine::new(crate::files::new_project()).unwrap(),
@@ -41,8 +41,8 @@ fn app() -> App {
             &mut app,
             Command::Edit(ProjectEdit::AddDevice {
                 track,
-                kind: NewDevice::Target,
-                before: None,
+                kind: NewDevice::Surface,
+                at: None,
             }),
         );
     }

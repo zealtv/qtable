@@ -132,7 +132,7 @@ fn stationary_reorder_scrolls_to_both_ends_and_drops_at_the_translated_target() 
         Command::Edit(ProjectEdit::AddDevice {
             track: TRACK,
             kind: NewDevice::Monitor,
-            before: None,
+            at: None,
         }),
     );
     let last = h.app.project().track(TRACK).unwrap().devices[2].id;
@@ -148,7 +148,10 @@ fn stationary_reorder_scrolls_to_both_ends_and_drops_at_the_translated_target() 
     h.move_to(Point::new(SIZE.width - 5.0, 10.0));
     h.hold(240);
     assert_eq!(h.offset(), h.max());
-    assert_eq!(h.app.device_chain.drag.as_ref().unwrap().over, Some(None));
+    assert_eq!(
+        h.app.device_chain.drag.as_ref().unwrap().over,
+        Some(ChainGap::End)
+    );
     h.move_to(Point::new(5.0, 10.0));
     h.hold(240);
     assert_eq!(h.offset(), 0.0);

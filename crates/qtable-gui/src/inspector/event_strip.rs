@@ -1,6 +1,7 @@
-//! The selected hit's argument values, beneath the timeline.
+//! The selected hit's argument values and its Chance, beneath the timeline.
 //! There is no position field: a hit's position is where it sits on the grid. Argument types
-//! and Absolute belong to the event's definition on its device (the design for Target devices).
+//! and Absolute belong to the event's definition on its device (the design for Surface devices).
+//! Every kind of hit has a Chance, as Live's notes do, so a message hit's row holds it too.
 use super::{ArgKind, Message, field_key};
 use crate::control::argument_text;
 use crate::control::{Dropdown, Nudge, Number, SizeRole, State, Text, TimeField, Toggle};
@@ -76,28 +77,60 @@ pub(super) fn view(
         .and_then(|i| clip.events.get(i).map(|e| (i, e)))
         .filter(|(_, e)| match e.definition.event() {
             Some(r) => lane.and_then(|l| lanes.get(l)) == Some(r),
-            // A message hit has no Target lane to agree with.
+            // A message hit has no Surface lane to agree with.
             None => lane.is_none(),
         });
     hit.map_or_else(
         || iced::widget::Space::new().into(),
         |(index, event)| match event.definition {
-            HitRef::Message(_) => message_hit(fields, index),
+            HitRef::Message(_) => message_hit(fields, index, event),
             HitRef::Event(_) => hit_panel(project, fields, index, event),
         },
     )
 }
 
 /// A message hit holds no values of its own: its lane's message says what it sends, so its row
-/// offers only Remove hit.
-fn message_hit(fields: &Fields, index: usize) -> Element<'static, Message> {
+/// offers its Chance and Remove hit.
+fn message_hit(fields: &Fields, index: usize, event: &Event) -> Element<'static, Message> {
     detail::panel(
-        iced::widget::row![remove_hit(fields, index)]
+        iced::widget::row![chance(fields, index, event), remove_hit(fields, index)]
+            .spacing(detail::CONTROL_GAP)
             .width(Length::Fill)
-            .height(detail::CONTROL_HEIGHT)
-            .align_y(iced::Alignment::Center),
+            .align_y(iced::alignment::Vertical::Bottom),
     )
     .into()
+}
+
+/// The hit's Chance: how likely it is to fire each time its turn comes, a whole percentage, as
+/// Live's per-note chance reads. Arrow keys step it as the follow action's percentages step.
+fn chance(fields: &Fields, index: usize, event: &Event) -> Element<'static, Message> {
+    let (track, slot) = (fields.track, fields.slot);
+    let field = ClipField::HitChance { event: index };
+    let key = field_key(track, slot, field);
+    let value = fields.value(field, format!("{} %", event.chance.percent()));
+    let error = crate::drafts::field_error(fields.drafts, fields.errors, key, Ok(()));
+    fields
+        .controls
+        .labelled(
+            "Chance",
+            State::default(),
+            fields.controls.number(
+                Control::new(
+                    ControlId::field(View::Clip, key),
+                    Id::HitChance,
+                    Number::new("").adjust_text(crate::control::adjustment::percent),
+                )
+                .role(SizeRole::HitNumber)
+                .default_to(100.0)
+                .invalid(error.is_some()),
+                &value,
+                move |s| Message::Draft(key, s),
+                Message::HitChance(track, slot, index, value.clone()),
+                None,
+            ),
+        )
+        .width(SizeRole::HitNumber.width())
+        .into()
 }
 
 fn remove_hit(fields: &Fields, index: usize) -> Element<'static, Message> {
@@ -120,7 +153,7 @@ pub(super) fn hit_panel(
     detail::panel(hit_row(fields, index, event, definitions, path)).into()
 }
 
-/// The arguments a hit holds, as its event's owner declares them: a Target's fields, which
+/// The arguments a hit holds, as its event's owner declares them: a Surface's fields, which
 /// name the hit row's arguments. None for a hit whose owner holds the message itself, or one
 /// that no longer resolves.
 pub(super) fn hit_fields<'a>(
@@ -410,8 +443,8 @@ fn argument_label(definitions: &[FieldDef], position: usize) -> String {
         .unwrap_or_else(|| FieldDef::position_label(position))
 }
 
-/// The hit's Path group (`hit_path`), when its path holds a variable, then its arguments and
-/// Remove hit, wrapping onto further lines as the width runs out. The argument names label the
+/// The hit's Path group (`hit_path`), when its path holds a variable, then its arguments, its
+/// Chance and Remove hit, wrapping onto further lines as the width runs out. The argument names label the
 /// fields and the message line above says whose they are, so the row carries no label of its
 /// own, nor a hint when there are none (decided 2026-12-14).
 fn hit_row(
@@ -439,8 +472,9 @@ fn hit_row(
                 .width(width),
         );
     }
-    // Remove hit follows the last argument onto its line.
-    args.push(remove_hit(fields, index))
+    // Chance, then Remove hit, follow the last argument onto its line.
+    args.push(chance(fields, index, event))
+        .push(remove_hit(fields, index))
         .wrap()
         .vertical_spacing(detail::CONTROL_GAP)
         .into()
@@ -564,7 +598,7 @@ mod tests {
     }
 
     #[test]
-    fn a_message_hit_row_holds_only_remove_hit() {
+    fn a_message_hit_row_holds_its_chance_and_remove_hit() {
         let project = qtable_engine::file::load(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/messages.ron"),
         )
@@ -593,9 +627,13 @@ mod tests {
             .unwrap();
         let row = view(&project, clip, &fields, (None, Some(message), None, None));
         let tree = Tree::new(&row);
-        assert_eq!(count(&tree, button_tag), 1, "Remove hit alone");
-        assert_eq!(count(&tree, input_tag), 0, "no values of its own");
-        // A Target hit of the same clip keeps its own row, Remove hit after its values.
+        assert_eq!(count(&tree, button_tag), 1, "Remove hit");
+        assert_eq!(
+            count(&tree, input_tag),
+            1,
+            "its Chance, and no values of its own"
+        );
+        // A Surface hit of the same clip keeps its own row, Remove hit after its values.
         let target = clip
             .events
             .iter()
@@ -757,8 +795,8 @@ mod tests {
                 &layout::Limits::new(Size::ZERO, Size::new(width, 600.0)),
             );
             let items = node.children();
-            // Seven argument groups, then Remove hit: no label of the row's own.
-            assert_eq!(items.len(), 8);
+            // Seven argument groups, Chance, then Remove hit: no label of the row's own.
+            assert_eq!(items.len(), 9);
             for item in items {
                 assert!(
                     item.bounds().x + item.bounds().width <= width + 0.5,

@@ -1,9 +1,9 @@
-//! Format 17's definition registry (decided 2026-12-06): a Target
+//! Format 17's definition registry (decided 2026-12-06): a Surface
 //! device is an instance (`definition`, Target Path, current values) of a definition the project
-//! keeps once in `Project.definitions`. A new Target gets a definition of its own, a copied
-//! Target's definition is its own copy (copies are unique, decided 2026-12-06), and a definition
-//! no Target uses any longer leaves the registry.
-use qtable_engine::edit::{self, DefinitionEdit, ProjectEdit, TargetEdit};
+//! keeps once in `Project.definitions`. A new Surface gets a definition of its own, a copied
+//! Surface's definition is its own copy (copies are unique, decided 2026-12-06), and a definition
+//! no Surface uses any longer leaves the registry.
+use qtable_engine::edit::{self, DefinitionEdit, ProjectEdit, SurfaceEdit};
 use qtable_engine::engine::{Command, Engine};
 use qtable_engine::file;
 use qtable_engine::model::*;
@@ -16,15 +16,15 @@ fn scratch(name: &str) -> PathBuf {
     dir.join(name)
 }
 
-fn target_on_new_track(p: &mut Project, name: &str) -> (TrackId, DeviceId) {
+fn surface_on_new_track(p: &mut Project, name: &str) -> (TrackId, DeviceId) {
     edit::apply(p, ProjectEdit::AddTrack { name: name.into() }).unwrap();
     let track = p.tracks.last().unwrap().id;
     edit::apply(
         p,
         ProjectEdit::AddDevice {
             track,
-            kind: NewDevice::Target,
-            before: None,
+            kind: NewDevice::Surface,
+            at: None,
         },
     )
     .unwrap();
@@ -36,16 +36,16 @@ fn change(p: &mut Project, device: DeviceId, edit: DefinitionEdit) {
     let edit = ProjectEdit::edit_definition_of(p, device, edit).unwrap();
     edit::apply(p, edit).unwrap();
 }
-fn instance_edit(p: &mut Project, device: DeviceId, edit: TargetEdit) {
-    edit::apply(p, ProjectEdit::EditTarget { device, edit }).unwrap();
+fn instance_edit(p: &mut Project, device: DeviceId, edit: SurfaceEdit) {
+    edit::apply(p, ProjectEdit::EditSurface { device, edit }).unwrap();
 }
 
-/// One Target with a parameter and an event, its Target Path set and its values moved off the
+/// One Surface with a parameter and an event, its Target Path set and its values moved off the
 /// defaults.
 fn fixture() -> (Project, TrackId, DeviceId) {
     let mut p = Project::default();
-    let (track, device) = target_on_new_track(&mut p, "Strings");
-    instance_edit(&mut p, device, TargetEdit::SetPath("/strings".into()));
+    let (track, device) = surface_on_new_track(&mut p, "Strings");
+    instance_edit(&mut p, device, SurfaceEdit::SetPath("/strings".into()));
     change(
         &mut p,
         device,
@@ -85,7 +85,7 @@ fn fixture() -> (Project, TrackId, DeviceId) {
     instance_edit(
         &mut p,
         device,
-        TargetEdit::SetFieldValue {
+        SurfaceEdit::SetFieldValue {
             entry: EntryKey("note".into()),
             field: FieldKey("f1".into()),
             value: OscArgument::Float(60.0),
@@ -95,18 +95,18 @@ fn fixture() -> (Project, TrackId, DeviceId) {
 }
 
 #[test]
-fn a_target_round_trips_as_a_definition_and_an_instance_with_its_values() {
+fn a_surface_round_trips_as_a_definition_and_an_instance_with_its_values() {
     let (p, _, device) = fixture();
     let path = scratch("round-trip.ron");
     file::save(&path, &p).unwrap();
     let text = fs::read_to_string(&path).unwrap();
-    assert!(text.contains("version: 28,"), "{text}");
+    assert!(text.contains("version: 29,"), "{text}");
     assert!(text.contains("definitions: ["), "{text}");
 
     let loaded = file::load(&path).unwrap();
     assert_eq!(loaded, p);
     assert_eq!(loaded.definitions.len(), 1);
-    let view = loaded.target_view(device).unwrap();
+    let view = loaded.surface_view(device).unwrap();
     // The instance keeps the Target Path and the current values...
     assert_eq!(view.instance.path.as_str(), "/strings");
     assert_eq!(
@@ -119,7 +119,7 @@ fn a_target_round_trips_as_a_definition_and_an_instance_with_its_values() {
     );
     // ...and the registry the entries, without values.
     let definition = loaded.definitions.get(view.instance.definition).unwrap();
-    assert_eq!(definition.name, "Target");
+    assert_eq!(definition.name, "Control Surface");
     assert_eq!(
         definition
             .parameters
@@ -153,13 +153,13 @@ fn project() -> Project {
     p
 }
 
-fn add_target(p: &mut Project, track: TrackId) -> DeviceId {
+fn add_surface(p: &mut Project, track: TrackId) -> DeviceId {
     edit::apply(
         p,
         ProjectEdit::AddDevice {
             track,
-            kind: NewDevice::Target,
-            before: None,
+            kind: NewDevice::Surface,
+            at: None,
         },
     )
     .unwrap();
@@ -171,27 +171,27 @@ fn definition(p: &Project, device: DeviceId) -> DefinitionId {
 }
 
 #[test]
-fn adding_a_target_creates_a_definition_of_its_own() {
+fn adding_a_surface_creates_a_definition_of_its_own() {
     let mut p = project();
     assert!(p.definitions.is_empty());
-    let first = add_target(&mut p, TrackId(1));
-    let second = add_target(&mut p, TrackId(2));
-    let third = add_target(&mut p, TrackId(2));
+    let first = add_surface(&mut p, TrackId(1));
+    let second = add_surface(&mut p, TrackId(2));
+    let third = add_surface(&mut p, TrackId(2));
     let ids = [first, second, third].map(|device| definition(&p, device));
     assert!(ids[0] != ids[1] && ids[1] != ids[2] && ids[0] != ids[2]);
     assert_eq!(p.definitions.len(), 3);
     for id in ids {
         let data = p.definitions.get(id).unwrap();
-        assert_eq!(data.name, "Target");
+        assert_eq!(data.name, "Control Surface");
         assert!(data.events.is_empty() && data.parameters.is_empty());
     }
     p.validate().unwrap();
 }
 
 #[test]
-fn editing_a_copied_target_leaves_its_source_unchanged() {
+fn editing_a_copied_surface_leaves_its_source_unchanged() {
     let mut p = project();
-    let source = add_target(&mut p, TrackId(1));
+    let source = add_surface(&mut p, TrackId(1));
     change(
         &mut p,
         source,
@@ -217,7 +217,7 @@ fn editing_a_copied_target_leaves_its_source_unchanged() {
                 track: TrackId(2),
                 definitions,
                 devices: vec![device],
-                before: None,
+                at: None,
             },
         )
         .unwrap();
@@ -244,8 +244,8 @@ fn editing_a_copied_target_leaves_its_source_unchanged() {
 #[test]
 fn removing_the_last_user_removes_the_definition_and_undo_brings_it_back() {
     let mut p = project();
-    let kept = add_target(&mut p, TrackId(1));
-    let removed = add_target(&mut p, TrackId(2));
+    let kept = add_surface(&mut p, TrackId(1));
+    let removed = add_surface(&mut p, TrackId(2));
     let gone = definition(&p, removed);
     let mut engine = Engine::new(p).unwrap();
     let before = engine.project().clone();
@@ -258,7 +258,7 @@ fn removing_the_last_user_removes_the_definition_and_undo_brings_it_back() {
     assert!(p.definitions.get(gone).is_none());
     assert!(p.definitions.get(definition(p, kept)).is_some());
     assert_eq!(p.definitions.len(), 1);
-    // Removing the track that holds the other Target empties the registry.
+    // Removing the track that holds the other Surface empties the registry.
     engine
         .execute(Command::Edit(ProjectEdit::RemoveTracks {
             tracks: vec![TrackId(1)],
@@ -271,9 +271,9 @@ fn removing_the_last_user_removes_the_definition_and_undo_brings_it_back() {
 }
 
 #[test]
-fn a_pasted_track_gives_its_target_a_definition_of_its_own() {
+fn a_pasted_track_gives_its_surface_a_definition_of_its_own() {
     let mut p = project();
-    let source = add_target(&mut p, TrackId(1));
+    let source = add_surface(&mut p, TrackId(1));
     change(
         &mut p,
         source,
@@ -305,7 +305,7 @@ fn a_pasted_track_gives_its_target_a_definition_of_its_own() {
     p.validate().unwrap();
 }
 
-/// Two tracks of one slot each, the first with a Target holding an event `cue` (one Float,
+/// Two tracks of one slot each, the first with a Surface holding an event `cue` (one Float,
 /// current 3) and a parameter `gain` (current 0.75), and a clip playing `cue` and automating
 /// `gain`.
 fn clip_with_values() -> (Project, EventRef) {
@@ -338,7 +338,7 @@ fn clip_with_values() -> (Project, EventRef) {
             name: "Gain".into(),
         },
     );
-    let values = &mut p.tracks[0].devices[0].target_mut().unwrap().values;
+    let values = &mut p.tracks[0].devices[0].surface_mut().unwrap().values;
     values.set_number(
         &hit.definition.event().unwrap().key,
         &FieldKey("f1".into()),
@@ -368,7 +368,7 @@ fn clip_with_values() -> (Project, EventRef) {
 }
 
 #[test]
-fn a_clip_moved_to_another_track_brings_its_targets_current_values() {
+fn a_clip_moved_to_another_track_brings_its_surfaces_current_values() {
     let (mut p, _) = clip_with_values();
     edit::apply(
         &mut p,
@@ -381,25 +381,25 @@ fn a_clip_moved_to_another_track_brings_its_targets_current_values() {
     let track = p.track(TrackId(2)).unwrap();
     let clip = track.slots[0].clip.as_ref().unwrap();
     let event = clip.lane_refs()[0].clone();
-    let target = p.target_view(event.device).unwrap();
-    assert_eq!(target.value(&event.key, &FieldKey("f1".into())), Some(3.0));
+    let surface = p.surface_view(event.device).unwrap();
+    assert_eq!(surface.value(&event.key, &FieldKey("f1".into())), Some(3.0));
     let parameter = &clip.lanes.iter().find_map(Lane::envelope).unwrap().target;
     assert_eq!(parameter.device, DeviceRef::Chain(event.device));
     assert_eq!(
-        target.value(&EntryKey(parameter.parameter.0.clone()), &parameter.field),
+        surface.value(&EntryKey(parameter.parameter.0.clone()), &parameter.field),
         Some(0.75)
     );
 }
 
-/// An edit to a Target's instance (its Target Path, an event's current value) writes the track
+/// An edit to a Surface's instance (its Target Path, an event's current value) writes the track
 /// and leaves the definition shared with the snapshot before it: nothing copies it.
 #[test]
 fn an_instance_edit_copies_no_definition() {
     let (mut p, _, device) = fixture();
     let id = definition(&p, device);
     for edit in [
-        TargetEdit::SetPath("/violas".into()),
-        TargetEdit::SetFieldValue {
+        SurfaceEdit::SetPath("/violas".into()),
+        SurfaceEdit::SetFieldValue {
             entry: EntryKey("note".into()),
             field: FieldKey("f1".into()),
             value: OscArgument::Float(62.0),
@@ -419,13 +419,13 @@ fn an_instance_edit_copies_no_definition() {
 }
 
 /// An edit that changes only a definition's entries (names, paths, send mode, an argument's
-/// name, default or threshold) copies the definition alone: the track holding the Target, whose
+/// name, default or threshold) copies the definition alone: the track holding the Surface, whose
 /// values don't change, and every other track, clips with envelopes included, stay shared.
-/// Removing a Target copies only its own track.
+/// Removing a Surface copies only its own track.
 #[test]
 fn a_definition_edit_copies_no_track_it_leaves_unchanged() {
     let (mut p, _) = clip_with_values();
-    let device = add_target(&mut p, TrackId(2));
+    let device = add_surface(&mut p, TrackId(2));
     change(
         &mut p,
         device,
@@ -486,12 +486,12 @@ fn a_definition_edit_copies_no_track_it_leaves_unchanged() {
 }
 
 /// A definition's id is never given to another: removing the newest definition and adding a
-/// Target gives the new one a fresh id, not the removed one's.
+/// Surface gives the new one a fresh id, not the removed one's.
 #[test]
 fn a_removed_definitions_id_is_not_reused() {
     let mut p = project();
-    add_target(&mut p, TrackId(1));
-    let removed = add_target(&mut p, TrackId(2));
+    add_surface(&mut p, TrackId(1));
+    let removed = add_surface(&mut p, TrackId(2));
     let gone = definition(&p, removed);
     edit::apply(
         &mut p,
@@ -501,12 +501,12 @@ fn a_removed_definitions_id_is_not_reused() {
     )
     .unwrap();
     assert!(p.definitions.get(gone).is_none());
-    let added = add_target(&mut p, TrackId(2));
+    let added = add_surface(&mut p, TrackId(2));
     assert_ne!(definition(&p, added), gone);
     assert!(definition(&p, added).0 > gone.0);
 }
 
-/// One track whose Target uses a definition with a Float event `cue` and a Text event `say`,
+/// One track whose Surface uses a definition with a Float event `cue` and a Text event `say`,
 /// its values held as the definition's controls use them.
 fn valid_registry() -> Project {
     let mut float = FieldDef::new(FieldKey("f1".into()), FieldType::Float, false);
@@ -525,7 +525,7 @@ fn valid_registry() -> Project {
     let mut definition = DefinitionData::new(DefinitionId(0), "Target");
     definition.events = vec![event("cue", float), event("say", text)];
     let mut definitions = Definitions::default();
-    let mut instance = TargetDevice::new(definitions.add(definition));
+    let mut instance = SurfaceDevice::new(definitions.add(definition));
     instance
         .values
         .set_number(&EntryKey("cue".into()), &FieldKey("f1".into()), 3.0);
@@ -537,7 +537,7 @@ fn valid_registry() -> Project {
     let mut track = Track::new(TrackId(1), "One", 0);
     track
         .devices
-        .push(Device::new(DeviceId(1), DeviceKind::Target(instance)));
+        .push(Device::new(DeviceId(1), DeviceKind::Surface(instance)));
     let p = Project {
         tracks: vec![track],
         definitions,
@@ -555,33 +555,33 @@ fn refused(p: &Project, message: &str) {
     );
 }
 
-fn instance(p: &mut Project) -> &mut TargetDevice {
-    p.tracks[0].devices[0].target_mut().unwrap()
+fn instance(p: &mut Project) -> &mut SurfaceDevice {
+    p.tracks[0].devices[0].surface_mut().unwrap()
 }
 
 #[test]
-fn the_registry_refuses_a_definition_no_target_uses() {
+fn the_registry_refuses_a_definition_no_surface_uses() {
     let mut p = valid_registry();
     p.definitions
         .add(DefinitionData::new(DefinitionId(0), "Orphan"));
-    refused(&p, "every definition must be used by a Target");
+    refused(&p, "every definition must be used by a Surface");
 }
 
 #[test]
-fn the_registry_refuses_a_target_whose_definition_is_missing() {
+fn the_registry_refuses_a_surface_whose_definition_is_missing() {
     let mut p = valid_registry();
     p.definitions = Definitions::default();
-    refused(&p, "a Target uses a definition the set doesn't have");
+    refused(&p, "a Surface uses a definition the set doesn't have");
 }
 
 #[test]
 fn the_registry_refuses_duplicate_or_out_of_order_ids() {
-    // A second Target on a second definition, so neither definition is an orphan.
+    // A second Surface on a second definition, so neither definition is an orphan.
     let mut p = valid_registry();
     let second = p
         .definitions
         .add(DefinitionData::new(DefinitionId(0), "Second"));
-    let device = Device::new(DeviceId(2), DeviceKind::Target(TargetDevice::new(second)));
+    let device = Device::new(DeviceId(2), DeviceKind::Surface(SurfaceDevice::new(second)));
     p.tracks[0].devices.push(device);
     p.validate().unwrap();
     for ids in [[1, 1], [3, 2]] {
@@ -594,7 +594,7 @@ fn the_registry_refuses_duplicate_or_out_of_order_ids() {
 }
 
 #[test]
-fn a_target_refuses_a_value_its_definition_has_no_place_for() {
+fn a_surface_refuses_a_value_its_definition_has_no_place_for() {
     let mut p = valid_registry();
     instance(&mut p)
         .values
@@ -609,7 +609,7 @@ fn a_target_refuses_a_value_its_definition_has_no_place_for() {
 }
 
 #[test]
-fn a_target_refuses_a_value_of_the_wrong_kind_for_its_control() {
+fn a_surface_refuses_a_value_of_the_wrong_kind_for_its_control() {
     let mut p = valid_registry();
     instance(&mut p).values.set(
         &EntryKey("cue".into()),
@@ -632,18 +632,18 @@ fn an_argument_with_no_value_reads_as_its_default() {
         .values
         .remove(&EntryKey("cue".into()), &FieldKey("f1".into()));
     p.validate().unwrap();
-    let target = p.target_view(DeviceId(1)).unwrap();
-    let cue = target.event(&EntryKey("cue".into())).unwrap();
+    let surface = p.surface_view(DeviceId(1)).unwrap();
+    let cue = surface.event(&EntryKey("cue".into())).unwrap();
     assert_eq!(
-        target.current_argument(&cue.key, &cue.fields[0]),
+        surface.current_argument(&cue.key, &cue.fields[0]),
         OscArgument::Float(0.0)
     );
 }
 
-/// Duplicating a Target copies its instance whole: the copy keeps the Target Path and the
+/// Duplicating a Surface copies its instance whole: the copy keeps the Target Path and the
 /// current values, on a definition of its own.
 #[test]
-fn a_duplicated_target_keeps_its_path_and_values() {
+fn a_duplicated_surface_keeps_its_path_and_values() {
     let (mut p, track, device) = fixture();
     edit::apply(
         &mut p,
@@ -655,7 +655,10 @@ fn a_duplicated_target_keeps_its_path_and_values() {
     let copy = p.track(track).unwrap().devices.last().unwrap().id;
     assert_ne!(copy, device);
     assert_ne!(definition(&p, copy), definition(&p, device));
-    let (source, duplicate) = (p.target_view(device).unwrap(), p.target_view(copy).unwrap());
+    let (source, duplicate) = (
+        p.surface_view(device).unwrap(),
+        p.surface_view(copy).unwrap(),
+    );
     assert_eq!(duplicate.instance.path, source.instance.path);
     assert_eq!(duplicate.instance.values, source.instance.values);
     assert_eq!(

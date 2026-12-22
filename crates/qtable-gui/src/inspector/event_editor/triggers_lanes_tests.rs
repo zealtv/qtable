@@ -1,6 +1,6 @@
-//! A clip on a track with a Target, a Triggers list and a message lane of its own. The message
-//! line's set (track `/point` to output A `/all`, the Target's Path `/one`, the clip's message
-//! lane `/trig/gain lfo 0.2`) gains, after the Target, a list under `/lx` of three rows: `t1`
+//! A clip on a track with a Surface, a Triggers list and a message lane of its own. The message
+//! line's set (track `/point` to output A `/all`, the Surface's Path `/one`, the clip's message
+//! lane `/trig/gain lfo 0.2`) gains, after the Surface, a list under `/lx` of three rows: `t1`
 //! `/par/1/flash`, `t2` "Blackout" `abs /lx/blackout 1` and `t3` `/preset/load intro`, hit
 //! between the clip's own hits. The lanes come in chain order and then the clip's; the clip
 //! plays every hit in time order; the Message row and the Info View read each row as it sends.
@@ -26,6 +26,7 @@ fn hit(at: u64, reference: EventRef) -> Event {
         definition: reference.into(),
         arguments: Vec::new(),
         variables: Default::default(),
+        chance: Default::default(),
     }
 }
 
@@ -69,7 +70,7 @@ fn lane(reference: EventRef, items: Vec<usize>) -> Source {
 }
 
 #[test]
-fn the_lists_grouped_lane_follows_the_targets_before_the_clips_own() {
+fn the_lists_grouped_lane_follows_the_surfaces_before_the_clips_own() {
     let project = set(9000);
     let clip = project.clip(TRACK, 0).unwrap();
     let model = LaneModel::build(&project, TRACK, clip);
@@ -102,13 +103,13 @@ fn the_lists_grouped_lane_follows_the_targets_before_the_clips_own() {
     assert_eq!(
         rows,
         [
-            ("start".to_owned(), "Target", "/start"),
-            ("go".to_owned(), "Target", "/abs/go"),
-            ("bang".to_owned(), "Target", "/bang"),
+            ("start".to_owned(), "Control Surface", "/start"),
+            ("go".to_owned(), "Control Surface", "/abs/go"),
+            ("bang".to_owned(), "Control Surface", "/bang"),
             ("group t1 t2 t3".to_owned(), "", ""),
             ("message m1".to_owned(), "lfo 0.2", "/trig/gain"),
-            ("envelope opacity".to_owned(), "Target", "opacity"),
-            ("envelope pos".to_owned(), "Target", "pos x"),
+            ("envelope opacity".to_owned(), "Control Surface", "opacity"),
+            ("envelope pos".to_owned(), "Control Surface", "pos x"),
         ]
     );
     // Every row's hits sit on the group, and it stands for its rows in the complete list.
@@ -301,10 +302,10 @@ fn wire_argument(argument: &qtable_engine::sent::OscType) -> OscArgument {
     }
 }
 
-/// Played, the clip sends every hit in time order, Target, row and message lane alike, each as
+/// Played, the clip sends every hit in time order, Surface, row and message lane alike, each as
 /// the Message row reads it for that hit. Loopback UDP: run unsandboxed.
 #[test]
-fn the_clip_plays_target_row_and_message_hits_in_time_order_as_the_message_row_reads_them() {
+fn the_clip_plays_surface_row_and_message_hits_in_time_order_as_the_message_row_reads_them() {
     use qtable_engine::engine::{Command, Engine};
     let receiver = qtable_test_support::TestReceiver::bind().unwrap();
     let mut project = set(receiver.addr().port());
@@ -360,7 +361,7 @@ fn the_clip_plays_target_row_and_message_hits_in_time_order_as_the_message_row_r
         && let Some(left) = until.checked_duration_since(std::time::Instant::now())
     {
         if let Ok(batch) = receiver.wait_for_messages(1, left) {
-            // A launch also sends the Target's parameters their values; only hits are wanted.
+            // A launch also sends the Surface's parameters their values; only hits are wanted.
             heard.extend(
                 batch
                     .into_iter()
@@ -390,7 +391,7 @@ fn the_clip_plays_target_row_and_message_hits_in_time_order_as_the_message_row_r
 }
 
 /// The capture fixture (`tests/fixtures/triggers-lanes.ron`, the messages fixture with the same
-/// list after its Target) loads, and its first hit, the one the capture selects, is a row's.
+/// list after its Surface) loads, and its first hit, the one the capture selects, is a row's.
 #[test]
 fn the_capture_fixture_loads_with_a_row_hit_first() {
     let project = qtable_engine::file::load(

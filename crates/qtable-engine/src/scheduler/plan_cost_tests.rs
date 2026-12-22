@@ -29,8 +29,8 @@ fn large_project() -> Project {
                     )
                 })
                 .collect();
-            let target = track.devices[0].target_mut().unwrap();
-            target.path = Path::new("/target").unwrap();
+            let surface = track.devices[0].surface_mut().unwrap();
+            surface.path = Path::new("/target").unwrap();
             for slot in &mut track.slots {
                 let mut clip = template.clone();
                 clip.id = ClipId(next_clip);
@@ -46,7 +46,7 @@ fn large_project() -> Project {
     let mut group = Track::new_group(TrackId(100), "group", 16).with_path("/group");
     group.route = Route::single(TrackId(201));
     base.tracks.insert(0, group);
-    // The template's own Target went with its track.
+    // The template's own Surface went with its track.
     base.remove_unused_definitions();
     base.outputs[0].path = Path::new("/out").unwrap();
     base.scenes = (1..=16)
@@ -68,7 +68,7 @@ fn median_max(samples: &mut [f64]) -> (f64, f64) {
 }
 
 #[test]
-fn plan_cost_probe_composes_relative_target_and_group_paths() {
+fn plan_cost_probe_composes_relative_surface_and_group_paths() {
     let project = large_project();
     let tracks: Vec<_> = project.tracks.iter().filter(|t| !t.is_group()).collect();
     assert_eq!(tracks.len(), 8);
@@ -321,6 +321,7 @@ fn message_project(outputs: u64, text: impl Fn(usize) -> String) -> Project {
                 definition: HitRef::Message(MessageKey(format!("m{}", i % 4))),
                 arguments: vec![],
                 variables: Default::default(),
+                chance: Default::default(),
             })
             .collect();
     }
@@ -371,8 +372,8 @@ fn expression_message_plan_cost() {
 }
 
 /// `message_project` with a parameter `/opacity` (key `opacity`, holding its default) on the
-/// track's Target, the four lanes typed `/event/{k} 0.0 <argument> 3000`: a plain value, a
-/// reference to `opacity`, or one to a key the Target doesn't have.
+/// track's Surface, the four lanes typed `/event/{k} 0.0 <argument> 3000`: a plain value, a
+/// reference to `opacity`, or one to a key the Surface doesn't have.
 fn reference_project(outputs: u64, argument: &str) -> Project {
     let mut project = message_project(outputs, |k| format!("/event/{k} 0.0 {argument} 3000"));
     let definition = project.track(TrackId(1)).unwrap().devices[0]
@@ -393,7 +394,7 @@ fn reference_project(outputs: u64, argument: &str) -> Project {
 }
 
 /// A referring lane's and a dangling lane's sends against a plain lane's, the same hits and
-/// outputs, each the best median of three turns: the plan of a lane that reads a Target value
+/// outputs, each the best median of three turns: the plan of a lane that reads a Surface value
 /// costs about what a plain lane's does (the review of 2026-12-21 asked for the measurement).
 /// Printed for reference.
 #[test]
@@ -448,7 +449,114 @@ fn reference_plan_cost() {
     }
 }
 
-/// `fanout_project` with the clip's 32 hits moved from its Target's events to a Probe holding 128
+/// What planning the clip's first hit allocates, and how often it works out what the hit draws
+/// from.
+fn first_hit_cost(project: Project) -> (usize, usize) {
+    let mut planner = Planner::new(project, Duration::from_millis(12)).unwrap();
+    planner.launch_at(TrackId(1), 0, BeatTime(0)).unwrap();
+    let start = Instant::now();
+    let mut clock = InternalClock::default();
+    clock.play(start);
+    let voice = &planner.voices[0];
+    super::packets::DRAWS.set(0);
+    let allocated = allocations(|| {
+        let event = planner.next_packet(voice, &clock).unwrap();
+        assert!(
+            matches!(
+                event.action,
+                PlannedAction::Send {
+                    packet: Some(_),
+                    ..
+                }
+            ),
+            "{event:?}"
+        );
+    });
+    (allocated, super::packets::DRAWS.get())
+}
+
+/// What building the packet of the clip's first hit allocates, with no planner round it: its one
+/// message, its address through the first output, and the packet.
+fn first_packet_cost(project: &Project) -> usize {
+    let track = project.track(TrackId(1)).unwrap();
+    let clip = track.clip(0).unwrap();
+    let event = &clip.events[0];
+    let output = project.routed_outputs(track.id).next().unwrap().id;
+    let draw = || -> Draw { panic!("a constant hit draws nothing") };
+    allocations(|| {
+        let message = track
+            .hit_message(
+                &project.definitions,
+                clip,
+                &event.definition,
+                &event.variables,
+                draw,
+                &no_references,
+            )
+            .unwrap();
+        let address = project
+            .resolve_event_address(track.id, output, &message.piece)
+            .unwrap();
+        let packet = crate::sender::hit_packet(
+            &message,
+            &event.arguments,
+            &address,
+            draw,
+            &no_references,
+            &std::cell::Cell::new(None),
+        );
+        assert!(packet.is_some());
+    })
+}
+
+/// A hit that draws nothing and reads nothing plans its packet and nothing else: no draw, no list
+/// of lines, no name for a report.
+#[test]
+fn a_constant_hits_plan_allocates_only_its_packet() {
+    for (kind, project) in [
+        (
+            "lane",
+            message_project(1, |k| format!("/event/{k} {k} 0.5")),
+        ),
+        ("Surface", fanout_project(1)),
+        ("own kind", own_kind_project(1)),
+    ] {
+        let packet = first_packet_cost(&project);
+        assert_eq!(first_hit_cost(project), (packet, 0), "{kind}");
+    }
+}
+
+/// A hit with a chance, an expression in its address and two among its arguments works out what
+/// they draw from once.
+#[test]
+fn a_hits_draw_is_worked_out_once() {
+    let mut project = message_project(1, |k| {
+        format!("/event/{{pick(0..48)}}/{k} {{rand(0, 1.0)}} {{hit.n}}\n/b {{set.beat}}")
+    });
+    for slot in &mut project.track_mut(TrackId(1)).unwrap().slots {
+        for event in &mut slot.clip.as_mut().unwrap().events {
+            event.chance = Chance::new(99).unwrap();
+        }
+    }
+    assert_eq!(first_hit_cost(project).1, 1);
+}
+
+/// A hit that reads a Surface value builds no report of a skip that may never come: planning one
+/// in a clip with no name, whose report would spell the whole block, allocates as much as in a
+/// named one.
+#[test]
+fn a_referring_hits_plan_builds_no_report() {
+    let cost = |name: &str| {
+        let mut project = reference_project(1, "{surface.opacity}");
+        for slot in &mut project.track_mut(TrackId(1)).unwrap().slots {
+            slot.clip.as_mut().unwrap().name = name.into();
+        }
+        first_hit_cost(project).0
+    };
+    assert_eq!(cost(""), cost("A clip"));
+}
+
+/// `fanout_project` with the clip's 32 hits moved from its Surface's events to a Probe holding 128
 /// events of its own (`/event/000` to `/event/127`, each with one Int), the hits on every fourth one,
 /// so a send looks its event up among 128 as a 128-row Triggers device's will.
 fn own_kind_project(outputs: u64) -> Project {
@@ -506,18 +614,18 @@ fn per_send(project: Project) -> (f64, f64, usize) {
     (median, max, planned_len)
 }
 
-/// An own kind's hits against a Target's, the same 32 hits and outputs, measured in turn: a send
-/// of an event among 128 that its device keeps itself costs what a Target's does. Printed for
+/// An own kind's hits against a Surface's, the same 32 hits and outputs, measured in turn: a send
+/// of an event among 128 that its device keeps itself costs what a Surface's does. Printed for
 /// reference.
 #[test]
 fn own_kind_plan_cost() {
     for outputs in [1, 8, 32] {
-        let (target, _, target_sends) = per_send(fanout_project(outputs));
+        let (surface, _, surface_sends) = per_send(fanout_project(outputs));
         let (own, own_max, own_sends) = per_send(own_kind_project(outputs));
         println!(
-            "plan_cost own kind {outputs} outputs ({own_sends} sends): median {own:.2} us/send, max {own_max:.2} us/send; Target {target:.2} us/send"
+            "plan_cost own kind {outputs} outputs ({own_sends} sends): median {own:.2} us/send, max {own_max:.2} us/send; Surface {surface:.2} us/send"
         );
-        assert_eq!(own_sends, target_sends);
+        assert_eq!(own_sends, surface_sends);
         assert!(own_sends >= outputs as usize, "planned {own_sends}");
     }
 }
@@ -548,7 +656,8 @@ fn an_own_kinds_send_looks_its_event_up_without_listing_the_others() {
                                 &project.definitions,
                                 &reference,
                                 &pins,
-                                crate::model::Draw::default
+                                crate::model::Draw::default,
+                                &no_references
                             )
                             .is_some()
                     )
@@ -611,6 +720,7 @@ fn shuffle_project(outputs: u64, on_row: bool) -> Project {
                 definition: hit.clone(),
                 arguments: vec![],
                 variables: Default::default(),
+                chance: Default::default(),
             })
             .collect();
     }

@@ -12,6 +12,7 @@ use super::slot::{Run, Slot, Want};
 use super::throughput::Counts;
 use crate::model::{Destination, DeviceRef, OutputStage, ParameterRef, Track, TrackId};
 use crate::scheduler::SchedulerEvent;
+use crate::scheduler::delay;
 use crate::scheduler::events::EventSink;
 use crate::scheduler::marks;
 use crate::sender::OscSender;
@@ -154,6 +155,28 @@ impl Stage {
 
     pub(super) fn jump_due(&mut self, at: Instant) {
         self.start_due = Some(self.start_due.map_or(at, |due| due.min(at)));
+    }
+
+    /// A setter line wrote an argument of `parameter` at the musical instant `written`.
+    pub(super) fn write(&mut self, parameter: &ParameterRef, written: Instant) {
+        let Some(&index) = self.slot_index.get(parameter) else {
+            // Muted, soloed away or unrouted: the write stands and nothing sends. Or it was a
+            // path variable, which sends nothing itself: the strip's next sends resolve it.
+            for (target, slot) in &mut self.slots {
+                if target.track == parameter.track {
+                    slot.forget_sample();
+                }
+            }
+            return;
+        };
+        let (target, slot) = &mut self.slots[index];
+        let delay_ms = slot.settings.delay_ms;
+        let eligible = delay::shift(written, delay_ms).map_or(written, |at| at.max(written));
+        if let Some(value) = self.values.sample(target, eligible, delay_ms)
+            && slot.write(value, eligible, written)
+        {
+            self.jump_due(eligible);
+        }
     }
 
     /// Cache the deadlines; only edits, transport changes and frames move them.

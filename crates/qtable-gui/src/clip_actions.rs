@@ -24,13 +24,13 @@ pub(crate) enum GridClipboard {
         carried: Vec<qtable_engine::edit::Carried>,
     },
     /// Copied columns of one family, in project order: a group track precedes its members,
-    /// with the definitions their Targets use, so each pasted Target gets its own copy.
+    /// with the definitions their Surfaces use, so each pasted Surface gets its own copy.
     Tracks {
         generation: u64,
         tracks: Vec<Track>,
         definitions: qtable_engine::model::Definitions,
     },
-    /// Copied devices of one chain, with the definitions their Targets use.
+    /// Copied devices of one chain, with the definitions their Surfaces use.
     Devices {
         devices: Vec<qtable_engine::model::Device>,
         definitions: qtable_engine::model::Definitions,

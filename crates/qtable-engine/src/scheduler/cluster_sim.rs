@@ -52,31 +52,31 @@ pub(super) const CLIP_DELAYS_MS: [f64; 4] = [0.137, 0.251, 0.373, 0.419];
 pub(super) const B_CLIP_DELAYS_MS: [f64; 4] = [0.2, 0.3, 0.4, 0.5];
 
 thread_local! {
-    /// The definitions of the Targets this module's track builders made on this thread, by id
+    /// The definitions of the Surfaces this module's track builders made on this thread, by id
     /// (each the id of its device). Built tracks stand alone until a project holds them, so
-    /// `project` and `Sim::new` adopt the definitions their Targets use from here.
+    /// `project` and `Sim::new` adopt the definitions their Surfaces use from here.
     static BUILT: RefCell<BTreeMap<u64, DefinitionData>> =
         const { RefCell::new(BTreeMap::new()) };
 }
 
-/// A Target numbered `id` on `track`, using `definition` (registered under the same id).
-fn add_target(track: &mut Track, id: u64, mut definition: DefinitionData) {
+/// A Surface numbered `id` on `track`, using `definition` (registered under the same id).
+fn add_surface(track: &mut Track, id: u64, mut definition: DefinitionData) {
     definition.id = DefinitionId(id);
     BUILT.with(|built| built.borrow_mut().insert(id, definition));
     let device = Device::new(
         DeviceId(id),
-        DeviceKind::Target(TargetDevice::new(DefinitionId(id))),
+        DeviceKind::Surface(SurfaceDevice::new(DefinitionId(id))),
     );
-    let index = track.insert_index(DeviceCategory::Target, None);
+    let index = track.default_index(DeviceRole::Source);
     track.devices.insert(index, device);
 }
 
-/// Edit the definition a built Target uses, before a project adopts it.
+/// Edit the definition a built Surface uses, before a project adopts it.
 pub(super) fn edit_built(id: u64, edit: impl FnOnce(&mut DefinitionData)) {
-    BUILT.with(|built| edit(built.borrow_mut().get_mut(&id).expect("a built Target")));
+    BUILT.with(|built| edit(built.borrow_mut().get_mut(&id).expect("a built Surface")));
 }
 
-/// Give `project` the definitions its built Targets use and it lacks, then seed their values.
+/// Give `project` the definitions its built Surfaces use and it lacks, then seed their values.
 pub(super) fn adopt_built(project: &mut Project) {
     let missing: Vec<DefinitionData> = BUILT.with(|built| {
         let built = built.borrow();
@@ -121,7 +121,7 @@ pub(super) fn clip_track(
     track.route = Route::single(output);
     track.delay_ms = delay_ms;
     let key = EntryKey(format!("t{id}"));
-    add_target(
+    add_surface(
         &mut track,
         id,
         DefinitionData {
@@ -149,6 +149,7 @@ pub(super) fn clip_track(
             definition: definition.clone().into(),
             arguments: vec![],
             variables: Default::default(),
+            chance: Default::default(),
         })
         .collect();
     track.slots[0].clip = Some(clip);
@@ -160,7 +161,7 @@ pub(super) fn sixteenths() -> Vec<u64> {
     (0..16).map(|step| step * 240).collect()
 }
 
-/// A Target track on A whose `length`-tick clip ramps 16 continuous parameters from 0 to 1, so
+/// A Surface track on A whose `length`-tick clip ramps 16 continuous parameters from 0 to 1, so
 /// every frame carries 16 changes and the clip's wrap is an exact jump.
 pub(super) fn ramp_track(length: u64) -> Track {
     ramp_track_on(A, 500, length)
@@ -170,7 +171,7 @@ pub(super) fn ramp_track(length: u64) -> Track {
 pub(super) fn ramp_track_on(output: TrackId, id: u64, length: u64) -> Track {
     let mut track = Track::new(TrackId(id), "envelopes", 1);
     track.route = Route::single(output);
-    let mut target = DefinitionData::new(DefinitionId(id), "Target");
+    let mut surface = DefinitionData::new(DefinitionId(id), "Target");
     let mut clip = Clip::new(
         ClipId(id),
         "automation",
@@ -180,7 +181,7 @@ pub(super) fn ramp_track_on(output: TrackId, id: u64, length: u64) -> Track {
     .unwrap();
     for index in 0..16 {
         let key = format!("p{index}");
-        target.parameters.push(ParameterDef {
+        surface.parameters.push(ParameterDef {
             key: EntryKey(key.clone()),
             name: String::new(),
             path: OscAddress::Relative(format!("/parameter/{key}")),
@@ -214,7 +215,7 @@ pub(super) fn ramp_track_on(output: TrackId, id: u64, length: u64) -> Track {
             ],
         }));
     }
-    add_target(&mut track, id, target);
+    add_surface(&mut track, id, surface);
     track.slots[0].clip = Some(clip);
     track
 }
@@ -303,6 +304,14 @@ pub(super) struct Sent {
     pub(super) due: Instant,
     pub(super) at: Instant,
     pub(super) manual: bool,
+}
+
+/// One line a clip hit sent: its output, its send's due time and the message.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Heard {
+    pub(super) output: TrackId,
+    pub(super) due: Instant,
+    pub(super) message: rosc::OscMessage,
 }
 
 /// A frame the stages built, from its `FrameSent` report.
@@ -394,6 +403,16 @@ pub(super) struct Sim {
     pub(super) blocks: mpsc::SyncSender<crate::generator::Block>,
     /// The horizon of the latest empty plan, until a command clears it, as the worker keeps it.
     quiet_until: Option<Instant>,
+    /// What the beats that wrote read, for their sends, as the worker holds it.
+    pub(super) carries: carry::Carries,
+    /// Work out what each clip hit sends, through the worker's own `Planner::sent_line`, into
+    /// `heard`.
+    pub(super) record_sends: bool,
+    pub(super) heard: Vec<Heard>,
+    /// Every beat that ran, by voice.
+    pub(super) ran: Vec<(u64, BeatTime)>,
+    /// Hits that read, on a beat that ran, and found nothing carried.
+    pub(super) uncarried: Vec<(u64, BeatTime)>,
     /// Every stream packet sent: when it began, its output and how many messages it carried.
     pub(super) stream_sent: Vec<(Instant, TrackId, usize)>,
 }
@@ -470,6 +489,11 @@ impl Sim {
             blocks,
             quiet_until: None,
             stream_sent: Vec::new(),
+            carries: Default::default(),
+            record_sends: false,
+            heard: Vec::new(),
+            ran: Vec::new(),
+            uncarried: Vec::new(),
         }
     }
 
@@ -531,7 +555,8 @@ impl Sim {
         let effective = self.effective_floor.advance(&envelope, arrived);
         let admission = envelope.admitted.map(|decision| decision.outcome);
         let command = envelope.command;
-        if commands::policy(&command) != commands::Policy::Values {
+        let values_only = commands::policy(&command) == commands::Policy::Values;
+        if !values_only {
             self.pending.clear();
             self.backlogs.clear();
             self.quiet_until = None;
@@ -563,6 +588,10 @@ impl Sim {
             &mut self.stages,
             io,
         ));
+        if !values_only {
+            self.carries.release(&self.planner);
+        }
+        self.carries.forget_rehearsals();
         self.now += PASS;
     }
 
@@ -682,6 +711,9 @@ impl Sim {
                         });
                         self.now += DATAGRAM;
                     }
+                    if self.record_sends {
+                        self.hear(&event);
+                    }
                 }
                 PlannedAction::Automate { output, fields } => {
                     self.sent.push(Sent {
@@ -695,13 +727,20 @@ impl Sim {
                         self.dispatch();
                     }
                 }
-                _ => {}
+                _ => {
+                    self.run(&event);
+                }
             }
             let lifecycle = !matches!(
                 event.action,
-                PlannedAction::Send { .. } | PlannedAction::Automate { .. }
+                PlannedAction::Send { .. }
+                    | PlannedAction::Automate { .. }
+                    | PlannedAction::Run { .. }
             );
             self.planner.consume_with_error(&event);
+            if lifecycle {
+                self.carries.release(&self.planner);
+            }
             if lifecycle
                 && self
                     .stages
@@ -797,6 +836,9 @@ impl Sim {
                             });
                             self.now += DATAGRAM;
                         }
+                        if self.record_sends {
+                            self.hear(&event);
+                        }
                     }
                     PlannedAction::Automate { output, fields } => {
                         self.sent.push(Sent {
@@ -808,7 +850,9 @@ impl Sim {
                         self.stages.jump(*output, fields, event.at);
                         self.dispatch();
                     }
-                    _ => {}
+                    _ => {
+                        self.run(&event);
+                    }
                 }
                 self.planner.consume_with_error(&event);
             }
@@ -824,6 +868,82 @@ impl Sim {
             }
         }
         self.now += PASS;
+    }
+
+    /// Carry out a run as the worker does; false for any other event.
+    fn run(&mut self, event: &DueEvent) -> bool {
+        let PlannedAction::Run { hits } = &event.action else {
+            return false;
+        };
+        if !hits.is_empty() {
+            self.ran.push((event.voice, BeatTime(event.cursor)));
+            carry::run(
+                &self.planner,
+                &mut self.stages,
+                &mut self.carries,
+                event,
+                hits,
+            );
+            for (voice, beat) in self.carries.beats() {
+                assert!(
+                    self.planner.awaits_sends(voice, beat),
+                    "a beat held past its sends"
+                );
+            }
+        }
+        true
+    }
+
+    /// Record what each line of a due hit sends.
+    fn hear(&mut self, event: &DueEvent) {
+        let PlannedAction::Send {
+            output,
+            packet: Some(packet),
+            follows,
+            refers,
+            rehearsed,
+            ..
+        } = &event.action
+        else {
+            return;
+        };
+        if *rehearsed {
+            let (values, carries) = (self.stages.values(), &mut self.carries);
+            carry::rehearse(&self.planner, &self.clock, values, carries, event);
+        }
+        let (one, none) = (std::slice::from_ref(packet), [refers.clone()]);
+        let (lines, refers) = match (packet, refers) {
+            (rosc::OscPacket::Bundle(bundle), Some(Refers::Block(refers))) => {
+                (&bundle.content[..], &refers[..])
+            }
+            _ => (one, &none[..]),
+        };
+        let reads = follows.is_some() || refers.iter().any(Option::is_some);
+        if reads
+            && let Some(beat) = self.planner.planned_hit(event).map(|hit| hit.beat)
+            && self.ran.contains(&(event.voice, beat))
+            && self.carries.of(&self.planner, event).is_none()
+        {
+            self.uncarried.push((event.voice, beat));
+        }
+        for (planned, refers) in lines.iter().zip(refers) {
+            if matches!(refers, Some(Refers::Dangling(_))) {
+                continue;
+            }
+            let from = (&**self.stages.values(), &self.carries);
+            let line = (follows.as_ref(), refers.as_ref());
+            let Ok(sent) = self.planner.sent_line(from, event, *output, planned, line) else {
+                continue;
+            };
+            let rosc::OscPacket::Message(message) = sent.unwrap_or_else(|| planned.clone()) else {
+                unreachable!("a line sends one message");
+            };
+            self.heard.push(Heard {
+                output: *output,
+                due: event.at,
+                message,
+            });
+        }
     }
 
     /// The stages' dispatch with the worker's chain, then each frame's cost.

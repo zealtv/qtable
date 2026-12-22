@@ -3,7 +3,7 @@
 A Triggers device holds a list of whole OSC messages, one per row, for a clip track. A clip plays
 a row by a hit on it, and you fire a row by hand, with a note or with a key. Use it where a track
 sends many fixed messages that you want to pick by position: a list of cues, 49 boxes to light by
-number, a bank of presets. A Target defines typed events and parameters you control; Triggers
+number, a bank of presets. A Control Surface defines typed events and parameters you control; Triggers
 holds the message as you type it, with nothing to define first.
 
 The set [examples/triggers.ron](../examples/triggers.ron) holds one: 49 debug-id rows with a range
@@ -12,8 +12,9 @@ or play it headless with `./qtable play examples/triggers.ron`.
 
 ## Adding one and typing rows
 
-Open the Browser (⌥⌘B). **Triggers** sits under the Target. Drag it onto a clip track; a group or
-an output takes none.
+Open the Browser (⌥⌘B). **Triggers** sits under **Sources**, after the Control Surface. Drag it onto a clip
+track, into any gap of its chain; a group, an output or Main takes none ("Triggers needs a track with clips").
+A Monitor to its right shows what its rows send; one to its left doesn't.
 
 A row's message is what a clip's message lane takes (see "Messages" in the README): an address, then
 its values, separated by spaces, `/preset/load intro`, and `abs` at the start to skip every Path.
@@ -31,12 +32,13 @@ At most 128 rows sit in a list. Two rows may hold the same message.
 
 The device's Path goes between the track's and the row's, so under a track `/lights` a list with
 Path `/debug` and a row `/id 3` sends `/lights/debug/id 3`, to the output after its own prefix. A
-Path holds no `{variable}`: path variables belong to a Target. A row that starts with `abs` ignores
+Path holds no `{variable}`: path variables belong to a Control Surface. A row that starts with `abs` ignores
 every Path, the output's, the track's and the device's.
 
 ## Filling many rows at once
 
-A line with one brace group of values makes a row for each value, in the syntax path variables use:
+In the new-row field, a line with one brace group of values makes a row for each value, in the syntax
+path variables use. A group fills only when it holds `..` or a comma outside brackets and quotes:
 
 | Typed | Makes |
 | --- | --- |
@@ -46,9 +48,11 @@ A line with one brace group of values makes a row for each value, in the syntax 
 
 A range may run downwards (`{48..0}`). Pasting several lines into the new-row field makes a row of
 each line, and each line may fill. A fill is one undo step. One that can't make its rows says why in
-the status bar: two groups on a line, empty braces, values that don't read, or more rows than the list
-holds ("this makes 129 rows; a Triggers device holds at most 128"). A group that holds a parenthesis,
-`{rand(0, 9)}`, is an expression, not a fill, and stays in the row. A value to fill reads as a path
+the status bar: two fill groups on a line, values that don't read, or more rows than the list
+holds ("this makes 129 rows; a Triggers device holds at most 128"). Other groups stay for the row to
+read: `{rand(0, 9)}` and `{pick(0..3) + 1}` stay as expressions, while a lone name (`{intro}`, `{box}`)
+or a lone number is refused as a plain value that needs no braces, and empty braces with the expression
+hint. A value to fill reads as a path
 part does, even where the braces stand in an argument, so it can't hold `#`, `/`, `*`, `?`, `[`, `]`
 or a space: type a row like `/color #f00` by itself.
 
@@ -79,24 +83,73 @@ use yet get a lane too, so a new clip's first hits can be drawn there.
 
 A double-click in the list's lane adds a hit of the row selected on the device, or else of the
 selected hit's row. Selecting a hit selects its row on the device. A hit holds no values of its
-own: the row holds the message, so changing the row changes what each of its hits sends.
+own: the row holds the message, so changing the row changes what each of its hits sends. Each hit
+has its own Chance, a percentage in the strip under the lanes, as every hit does (see
+[A hit's chance](expressions.md#a-hits-chance)). A hit that doesn't fire sends none of the row's
+lines. A row fired by hand, by a note or by a key always fires.
 
 A clip moved or pasted to a track with no such list keeps what it sent:
 each row it used becomes a message lane of its own, holding the message as the list's Path made it.
 
+## Several lines in a row
+
+A row may hold a block of up to 16 nonblank lines: messages, setters and comments (see
+[Expressions](expressions.md#several-lines)). Each clip hit or manual fire runs its lines in order,
+each seeing what the [setters](expressions.md#setters) above it wrote, with one shared draw and step count
+across them. A comment starts with `--` and sends nothing.
+Each message gets the device's Path unless it starts with `abs`. Device On gates the whole row.
+
+A [setter](expressions.md#setters) writes a value on the track's Control Surface: `surface.cue += 1`
+above `/cue/go {surface.cue}` makes a pad that sends the next cue at each press, as the row "Press me" does in the
+scene Rows of [examples/surfaces.ron](../examples/surfaces.ron). A press runs it once,
+whatever the track's outputs, and on a muted track too, where the row's messages stay silent.
+
+To type a block, select the row and type in its message field: Shift-Return adds a line under the
+one being typed, Up and Down move between lines, Backspace in an empty line removes it, and Return
+retypes the row whole, as one undo step. The row grows a line for each of its lines while it is
+selected; elsewhere it reads its first line that isn't a comment and how many others it holds
+(`/cue/go 14  +2`), or its name when it has one. The new-row field types one row per line:
+Shift-Return there adds the row, as Return does. See [Typing a
+block](expressions.md#typing-a-block).
+
+Several lines pasted into a selected row become lines of that row, up to 16, and Return keeps them.
+A pasted list in the new-row field still makes separate rows. Fill is for that field: a fill group
+inside a row's block is refused with “a fill makes rows; type it in the new-row field”. A comment
+in the new-row field makes one row, as typed, whatever braces it holds.
+
 ## Expressions in rows
 
-A row takes expressions as a clip's message lane does (see "Expressions in messages" in the
-README): `/{pick(0..3)}/go {rand(0, 9)}`. Info View tells each one. A hit in a clip draws from where
+A row takes expressions as a clip's message lane does (see [Expressions](expressions.md)):
+`/{pick(0..3)}/go {rand(0, 9)}`, arithmetic, the functions of numbers and the maths included:
+`/{pick(0..3) + 1}/go {60 + pick(0..12)}`, `/{clamp(pick(0..9) - 2, 0, 7)}/go {round(rand(0, 9.0))}`,
+`/strobe {chance(25)}`. A row's own Chance always fires when pressed; a `chance` in its message draws at
+every fire, so `/strobe {chance(25)}` sends `true` on about one press in four. `hit.n` reads the row's count of
+fires: `/cue/go {hit.n + 1}` sends 1 on the first press after a set opens, then 2, 3 and on. A row's hits in
+a clip count that clip's hits of the row instead. The time reads read the transport at the press: `set.beat` and
+`set.tempo` always have a value, `ms`, `sec` and `beats` work from that tempo (`/delay/time {ms(0.75)}`), and
+`clip.phase` and `clip.beat` read the clip playing on the row's track, at its playhead, so
+`/pos {sin(clip.phase)}` sends where the loop is. With no clip playing there, a row that reads one sends
+nothing and says so ("Row 'Go' skipped /pos: sin(clip.phase) reads the clip, and no clip plays on this track").
+Info View tells each one. A send whose expression has no value at the press (`{1 / pick(0, 1)}` drawing 0)
+sends nothing and says so, as a row that reads nothing on its track does. A hit in a clip draws from where
 it falls, as a message lane's hit does; a press, a note or a key draws from the row's own count of
 fires, so a row that shuffles or steps goes through its values one fire at a time. The count starts
-again when a set is opened, and a clip's hits and hand fires count apart.
-`{target.…}` references are not for rows, which hold no reference.
+again when a set is opened, and a clip's hits and hand fires count apart. A draw name
+(`{pick(0..3; a)}`) links the calls of one row's fire; two rows fired by hand draw apart, named alike or
+not.
+A row may read a value of the Control Surface on its own track: `/fade {surface.opacity} 2000`, or
+`{target.…}`, alone or inside a larger expression (`/filter {surface.cutoff * 0.5}`), its address
+included. `{path.box}` reads a path variable of that Surface, so `/{path.box}/flash` fires at the box
+the Surface points at. A hit in a clip reads it at the hit's beat, a press, a note or a key at the
+moment of the press. Where two Surfaces on the track have the key, `{surface("Layer B").opacity}` names
+one. A row that names nothing on its track sends nothing and says so. See
+[References](expressions.md#references). [Expressions](expressions.md) is the whole reference.
 
 ## Info View
 
 Point at a row for its message, the addresses it reaches, and what else fires it: its own mappings and
-the range of notes that reaches it. Point at the device's Path
+the range of notes that reaches it. A row of setters alone reaches no address, so it says what each one does
+instead: "surface.cue += 1: adds 1 to Cue on Lights at each hit; now 4". Point at the device's Path
 for the addresses it reaches.
 
 ## In the set file

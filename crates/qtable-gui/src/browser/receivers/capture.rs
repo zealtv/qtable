@@ -18,10 +18,10 @@
 //!   place in the list, default 0);
 //! - `imported`: on a set of three tracks with an Output already sending to 127.0.0.1:9000
 //!   (its own, when no project is given), `/strings` dropped on the first track: the status bar
-//!   reports the import and the Output it reused, and the new Target shows;
+//!   reports the import and the Output it reused, and the new Surface shows;
 //! - `siblings-drag`: on a set of four tracks, `/brass` and `/all` (alike: `/strings` holds more)
 //!   chosen together and held mid-drag over the second track;
-//! - `siblings`: as `siblings-drag`, dropped there: two Targets sharing one definition on the second
+//! - `siblings`: as `siblings-drag`, dropped there: two Surfaces sharing one definition on the second
 //!   and third tracks, each with its node's address as Target Path.
 //!
 //! To capture a real receiver instead of the stub, `QTABLE_CAPTURE_RECEIVER_ADDRESS=<host:port>`

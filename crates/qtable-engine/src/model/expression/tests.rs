@@ -1,3 +1,4 @@
+use super::grammar::{Item, Reading, float_in, nth};
 use super::*;
 use std::collections::BTreeSet;
 
@@ -25,6 +26,7 @@ fn draws(count: u64) -> impl Iterator<Item = Draw> {
         beat: BeatTime(beat * 480),
         tie: 0,
         count: 0,
+        time: Default::default(),
     })
 }
 
@@ -81,7 +83,7 @@ fn the_syntax_errors_read_as_written() {
         (
             "pik(1, 2)",
             Argument,
-            "no function 'pik': pick, shuffle, step, rand, truepick, trueshuffle, truerand",
+            "no function 'pik': pick, shuffle, step, rand, chance, min, max, clamp, scale, round, floor, ceil, int, float, abs, sin, cos, tan, sqrt, pow, exp, log, pi, mix, sign, not, ms, sec, beats, truepick, trueshuffle, truerand, truechance",
         ),
         ("pick()", Argument, "pick takes a set: pick(0..48)"),
         ("pick(1, , 2)", Argument, "pick takes a set: pick(0..48)"),
@@ -145,11 +147,6 @@ fn the_syntax_errors_read_as_written() {
         ("rand(4, -1)", Address, "an address can't take -1"),
         ("rand(0, 1.5)", Address, "an address can't take 1.5"),
         (
-            "pick(\"a\", b)",
-            Address,
-            "an address can't take a quoted name: \"a\"",
-        ),
-        (
             "pick(a#b, c)",
             Address,
             "an address can't take a#b: path part cannot contain '#'",
@@ -164,25 +161,21 @@ fn the_syntax_errors_read_as_written() {
             Argument,
             "pick from one type of value in an argument",
         ),
-        (
-            "box",
-            Argument,
-            "braces in a message hold a function: {pick(0..48)}",
-        ),
+        ("box", Argument, "a plain value needs no braces: box"),
         (
             "0..48",
             Argument,
-            "braces in a message hold a function: {pick(0..48)}",
+            "braces in a message hold an expression: {pick(0..48)}",
         ),
         (
             "a, b",
             Argument,
-            "braces in a message hold a function: {pick(a, b)}",
+            "braces in a message hold an expression: {pick(a, b)}",
         ),
         (
             "(0, 1)",
             Argument,
-            "braces in a message hold a function: {pick(0..48)}",
+            "braces in a message hold an expression: {pick(0..48)}",
         ),
         (
             "pick(0..48",
@@ -199,11 +192,6 @@ fn the_syntax_errors_read_as_written() {
             "pick(1.5..3)",
             Argument,
             "1.5..3: a range takes whole numbers, as in 0..48",
-        ),
-        (
-            "pick(true, false)",
-            Argument,
-            "a set can't send true as a Bool; quote it to send text: \"true\"",
         ),
         (
             "pick(3000000000)",
@@ -508,17 +496,19 @@ fn a_range_typed_high_to_low_holds_the_same_values() {
 
     // The listing order is the typed order: `nth` walks from the first typed value.
     let items = [Item::Whole(3, 0), Item::Name("all".into())];
+    let draw = Draw::default();
+    let at = Reading::drawing(&draw);
     let listed: Vec<String> = (0..5)
-        .map(|index| match nth(&items, index) {
-            Value::Whole(value) => value.to_string(),
-            Value::Name(name) => name.to_owned(),
-            Value::Float(_) => unreachable!(),
+        .map(|index| match nth(&items, index, &at) {
+            Some(Value::Int(value)) => value.to_string(),
+            Some(Value::Name(name)) => name.to_owned(),
+            _ => unreachable!(),
         })
         .collect();
     assert_eq!(listed, ["3", "2", "1", "0", "all"]);
     let up = [Item::Whole(-1, 1)];
-    assert!(matches!(nth(&up, 0), Value::Whole(-1)));
-    assert!(matches!(nth(&up, 2), Value::Whole(1)));
+    assert!(matches!(nth(&up, 0, &at), Some(Value::Int(-1))));
+    assert!(matches!(nth(&up, 2, &at), Some(Value::Int(1))));
 }
 
 /// Another spelling draws apart (decided 2026-12-16: `pick(0..48)` and `pick(48..0)` give
@@ -595,7 +585,7 @@ fn an_address_expression_writes_numbers_and_names_as_text() {
     let mut seen = BTreeSet::new();
     for draw in draws(200) {
         let mut text = String::from("/");
-        set.write_to(&mut text, &draw);
+        set.write_to(&mut text, &draw, &crate::model::no_references);
         seen.insert(text);
     }
     assert_eq!(
@@ -604,7 +594,11 @@ fn an_address_expression_writes_numbers_and_names_as_text() {
     );
     let rand = address("rand(3, 3)");
     let mut text = String::new();
-    rand.write_to(&mut text, &draws(1).next().unwrap());
+    rand.write_to(
+        &mut text,
+        &draws(1).next().unwrap(),
+        &crate::model::no_references,
+    );
     assert_eq!(text, "3");
 }
 
@@ -723,6 +717,7 @@ fn a_step_sends_its_set_in_the_order_typed_and_wraps() {
                     count,
                     ..Draw::default()
                 },
+                &crate::model::no_references,
             );
             text
         })
@@ -772,14 +767,14 @@ fn a_step_parses_as_pick_does_but_may_repeat_and_has_no_limit() {
         (
             "truestep(0..3)",
             Place::Argument,
-            "no function 'truestep': pick, shuffle, step, rand, truepick, trueshuffle, truerand",
+            "step draws nothing, so it has no true form",
         ),
         ("step()", Place::Argument, "step takes a set: step(0..48)"),
         ("step(-1..3)", Place::Address, "an address can't take -1"),
         (
             "step(a, 1)",
             Place::Argument,
-            "pick from one type of value in an argument",
+            "step from one type of value in an argument",
         ),
     ] {
         assert_eq!(refused(text, place), error, "{text}");
@@ -790,26 +785,44 @@ fn a_step_parses_as_pick_does_but_may_repeat_and_has_no_limit() {
     );
 }
 
+/// `text` and `error` with the scope word `target` spelled as `scope`: release 4.5.0's word reads
+/// as the current one does (decided 2026-12-21). A key that holds the word stays as it is.
+fn in_scope(text: &str, scope: &str) -> String {
+    if text == "target" {
+        return scope.to_owned();
+    }
+    text.replace("target.", &format!("{scope}."))
+        .replace("target needs", &format!("{scope} needs"))
+        .replace("'target'", &format!("'{scope}'"))
+        .replace("target(", &format!("{scope}("))
+        .replace(" target ", &format!(" {scope} "))
+}
+
 #[test]
 fn a_reference_parses_by_key_and_reads_back_as_typed() {
-    for (text, parameter, field) in [
+    for (typed, parameter, field) in [
         ("target.opacity", "opacity", None),
         ("target.pos.y", "pos", Some("y")),
         ("target.pos.f2", "pos", Some("f2")),
         (" target.gain-2 ", "gain-2", None),
         ("target.cut_off.q-2", "cut_off", Some("q-2")),
-    ] {
+    ]
+    .into_iter()
+    .flat_map(|(text, parameter, field)| {
+        ["surface", "target"].map(|scope| (in_scope(text, scope), parameter, field))
+    }) {
+        let text = typed.as_str();
         let expression = argument(text);
         assert_eq!(expression.text(), text, "kept as typed");
         assert_eq!(
             expression.reference(),
-            Some(&Reference {
-                parameter: EntryKey(parameter.into()),
-                field: field.map(|f| FieldKey(f.into())),
-            }),
+            Some(&Reference::new(
+                EntryKey(parameter.into()),
+                field.map(|f| FieldKey(f.into()))
+            )),
             "{text}"
         );
-        assert_eq!(expression.gives(), Gives::Target, "{text}");
+        assert_eq!(expression.gives(), Gives::Surface, "{text}");
         assert_eq!(expression.field_type(), None, "its track decides: {text}");
         assert_eq!(expression.summary(), Summary::Reference, "{text}");
         assert!(!expression.counts_hits() && !expression.is_fresh());
@@ -821,41 +834,16 @@ fn a_reference_parses_by_key_and_reads_back_as_typed() {
         assert_eq!(
             expression.reference().unwrap().text(),
             text.trim(),
-            "spelled back"
+            "spelled back with the word it was typed with"
         );
     }
     assert_eq!(argument("pick(0..3)").reference(), None);
 }
 
 #[test]
-fn a_reference_is_refused_where_it_cant_stand_alone_or_is_malformed() {
+fn a_malformed_reference_is_refused_with_what_is_wrong() {
     use Place::*;
     for (text, place, error) in [
-        (
-            "target.opacity",
-            Address,
-            "a Target value can't sit in an address",
-        ),
-        (
-            "pick(0, target.opacity)",
-            Argument,
-            "a Target value can't sit in a set yet",
-        ),
-        (
-            "pick(target.opacity, 1)",
-            Argument,
-            "a Target value can't sit in a set yet",
-        ),
-        (
-            "shuffle(a, target.pos.y)",
-            Argument,
-            "a Target value can't sit in a set yet",
-        ),
-        (
-            "pick(target.box, b)",
-            Address,
-            "a Target value can't sit in a set yet",
-        ),
         (
             "target.opacity; a",
             Argument,
@@ -869,7 +857,7 @@ fn a_reference_is_refused_where_it_cant_stand_alone_or_is_malformed() {
         (
             "target.opacity, 1",
             Argument,
-            "a Target value can't sit in a set yet",
+            "braces in a message hold an expression: {pick(target.opacity, 1)}",
         ),
         (
             "target.opacity 2",
@@ -895,7 +883,7 @@ fn a_reference_is_refused_where_it_cant_stand_alone_or_is_malformed() {
         (
             "target.device_on",
             Argument,
-            "'device_on' isn't a key a parameter can have",
+            "Device On can't be read in a message",
         ),
         (
             "target.target_path",
@@ -905,7 +893,7 @@ fn a_reference_is_refused_where_it_cant_stand_alone_or_is_malformed() {
         (
             "target.op*city",
             Argument,
-            "a key can't hold '*': target.op*city",
+            "text can't take part in arithmetic: city",
         ),
         (
             "target",
@@ -915,14 +903,198 @@ fn a_reference_is_refused_where_it_cant_stand_alone_or_is_malformed() {
         (
             "target(1)",
             Argument,
-            "no function 'target': pick, shuffle, step, rand, truepick, trueshuffle, truerand",
+            "target(…) takes a Surface's name in quotes: target(\"1\").opacity",
         ),
     ] {
-        assert_eq!(refused(text, place), error, "{text}");
+        // Each refusal spells the scope as it was typed.
+        for scope in ["surface", "target"] {
+            let text = in_scope(text, scope);
+            assert_eq!(refused(&text, place), in_scope(error, scope), "{text}");
+        }
     }
     // Quoted, the spelling is a name like any other.
     assert_eq!(
         argument("pick(\"target.opacity\", b)").gives(),
         Gives::String
     );
+}
+
+#[test]
+fn a_hits_chance_draws_by_lane_and_stack_rank_and_ignores_the_session() {
+    let lane = HitRef::Message(MessageKey("m1".into()));
+    let other = HitRef::Message(MessageKey("m2".into()));
+    let event = HitRef::Event(EventRef {
+        device: DeviceId(1),
+        key: EntryKey("m1".into()),
+    });
+    let half = Chance::new(50).unwrap();
+    let pattern = |lane: &HitRef, tie: u64, session: u64| -> Vec<bool> {
+        (0..256)
+            .map(|beat| {
+                Draw {
+                    seed: 7,
+                    session,
+                    voice: 3,
+                    beat: BeatTime(beat * 240),
+                    tie,
+                    count: 0,
+                    time: Default::default(),
+                }
+                .fires(half, lane)
+            })
+            .collect()
+    };
+    let base = pattern(&lane, 0, 1);
+    let fired = base.iter().filter(|&&f| f).count();
+    assert!((96..160).contains(&fired), "{fired} of 256");
+    // The session's seed stays out: a set opened again fires the same hits.
+    assert_eq!(pattern(&lane, 0, 99), base);
+    // Another lane, a device's event of the same key, and the next hit of a stack draw apart.
+    assert_ne!(pattern(&other, 0, 1), base);
+    assert_ne!(pattern(&event, 0, 1), base);
+    assert_ne!(pattern(&lane, 1, 1), base);
+    // 100 and 0 draw nothing.
+    let draw = Draw::default();
+    assert!(draw.fires(Chance::ALWAYS, &lane));
+    assert!(!draw.fires(Chance::NEVER, &lane));
+}
+
+#[test]
+fn a_read_spelled_wrongly_is_refused_with_the_spelling_that_works() {
+    use Place::*;
+    // The refusals that need no track (decided 2026-12-21): the scope's case, spaces inside a
+    // read, brackets after a key, Device On.
+    for (text, error) in [
+        ("Surface.opacity", "the scope is lowercase: surface.opacity"),
+        ("Target.opacity", "the scope is lowercase: target.opacity"),
+        ("SURFACE.pos.y", "the scope is lowercase: surface.pos.y"),
+        (
+            " Surface.opacity ",
+            "the scope is lowercase: surface.opacity",
+        ),
+        (
+            "surface. opacity",
+            "a read has no spaces in it: surface.opacity",
+        ),
+        (
+            "surface.pos .y",
+            "a read has no spaces in it: surface.pos.y",
+        ),
+        (
+            "surface.pos. y",
+            "a read has no spaces in it: surface.pos.y",
+        ),
+        (
+            "target . opacity",
+            "a read has no spaces in it: target.opacity",
+        ),
+        (
+            "surface .opacity",
+            "a read has no spaces in it: surface.opacity",
+        ),
+        (
+            "surface.pos[1]",
+            "name an argument by its key: surface.pos.y",
+        ),
+        ("target.pos[1]", "name an argument by its key: target.pos.y"),
+        ("surface.device_on", "Device On can't be read in a message"),
+    ] {
+        assert_eq!(refused(text, Argument), error, "{text}");
+    }
+    // What parsed before parses still, and so does a refusal of what follows a whole read.
+    for text in [
+        "surface.opacity",
+        " surface.opacity ",
+        "surface.pos.y",
+        "target.gain-2",
+    ] {
+        argument(text);
+    }
+    assert_eq!(
+        refused("surface.opacity 2", Argument),
+        "nothing may follow surface.opacity inside its braces"
+    );
+    // A name in a set, or a function's case, is not a read and keeps its own wording.
+    assert_eq!(
+        refused("Pick(0..3)", Argument),
+        "no function 'Pick': pick, shuffle, step, rand, chance, min, max, clamp, scale, round, floor, ceil, int, float, abs, sin, cos, tan, sqrt, pow, exp, log, pi, mix, sign, not, ms, sec, beats, truepick, trueshuffle, truerand, truechance"
+    );
+    assert_eq!(argument("pick(Surface.opacity, b)").gives(), Gives::String);
+}
+
+/// An older set's `hit.n` in a set was a name, and opens quoted so it stays one now that `hit.n`
+/// reads the count.
+#[test]
+fn an_older_sets_hit_n_item_opens_quoted() {
+    assert_eq!(
+        quote_older("pick(hit.n, a)").as_deref(),
+        Some("pick(\"hit.n\", a)")
+    );
+}
+
+/// An older set's bare `clip.phase` or `set.tempo` item was a name, and stays one.
+#[test]
+fn an_older_sets_time_read_item_opens_quoted() {
+    for read in ["clip.phase", "clip.beat", "set.beat", "set.tempo"] {
+        assert_eq!(
+            quote_older(&format!("pick({read}, a)")).as_deref(),
+            Some(format!("pick(\"{read}\", a)").as_str()),
+            "{read}"
+        );
+    }
+}
+
+/// What an expression takes from its send is found wherever it sits: in arithmetic, a set, a bound,
+/// a percentage, a function's argument, and one inside another.
+#[test]
+fn what_an_expression_reads_is_found_however_deep_it_sits() {
+    let holders = [
+        "{} + 1",
+        "2 * ({} - 1)",
+        "pick(0.5, {} * 1)",
+        "rand(0, {})",
+        "rand({}, 9)",
+        "chance({})",
+        "min(1, {})",
+        "round({})",
+        "scale(1, 0, {}, 0, 1)",
+        "ms({})",
+    ];
+    // A leaf, and whether it reads the clip, counts its lane's hits or draws from the session.
+    let leaves = [
+        ("clip.phase", [true, false, false]),
+        ("set.beat", [false, false, false]),
+        ("hit.n", [false, true, false]),
+        ("shuffle(1..3)", [false, true, false]),
+        ("step(1..3)", [false, true, false]),
+        ("truepick(1..3)", [false, false, true]),
+        ("pick(1..3)", [false, false, false]),
+    ];
+    let fill = |holder: &str, inner: &str| holder.replace("{}", inner);
+    for (leaf, expected) in leaves {
+        let mut texts = vec![leaf.to_owned()];
+        for outer in holders {
+            texts.push(fill(outer, leaf));
+            texts.extend(holders.map(|inner| fill(outer, &fill(inner, leaf))));
+        }
+        for text in texts {
+            let read = argument(&text);
+            assert_eq!(
+                [read.reads_clip(), read.counts_hits(), read.is_fresh()],
+                expected,
+                "{text}"
+            );
+        }
+    }
+    // The tempo is no read of its own, but it keeps an expression from being worked out as typed.
+    for holder in ["{} + 1", "min(1e6, {})", "round({})", "2 * ({} - 1)"] {
+        let text = fill(holder, "ms(1)");
+        let at = |tempo| {
+            argument(&text).evaluate(&Draw::default().at(SendTime {
+                tempo,
+                ..SendTime::default()
+            }))
+        };
+        assert_ne!(at(120.0), at(60.0), "{text}");
+    }
 }

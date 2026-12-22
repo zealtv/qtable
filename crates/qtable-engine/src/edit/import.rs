@@ -1,15 +1,15 @@
 //! `ProjectEdit::ImportReceiver`: what an OSCQuery import commits, as one edit and so one undo
-//! step (decided 2026-12-08: `AddOutput` then `PlaceTargets` sent as two edits leaves an Output
+//! step (decided 2026-12-08: `AddOutput` then `PlaceSurfaces` sent as two edits leaves an Output
 //! behind when the placing is refused, and costs two history steps).
 //!
 //! The edit adds or updates the Output the receiver's `HOST_INFO` proposed, adds the receiver's
-//! definition and a Target using it on each chosen track (`definition::place_targets`), routes
+//! definition and a Surface using it on each chosen track (`definition::place_surfaces`), routes
 //! the tracks to the Output, and optionally makes the definition a template relative to the
-//! picked subtree (`relative::make_relative`) and gives each Target the path its track drives.
+//! picked subtree (`relative::make_relative`) and gives each Surface the path its track drives.
 //! Routing comes before the template, so the template's proof that no address moves sees every
 //! destination the tracks will send to. `edit::apply` works on a copy of the set and keeps it
 //! only if all of that and the final validation pass.
-use super::definition::{NewTarget, PlacedDefinition, instance_mut, place_targets};
+use super::definition::{NewSurface, PlacedDefinition, instance_mut, place_surfaces};
 use super::{EditReport, relative, routes};
 use crate::model::*;
 
@@ -34,25 +34,25 @@ pub enum ImportOutput {
     Existing(TrackId),
 }
 
-/// One Target the import places.
+/// One Surface the import places.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ImportTarget {
+pub struct ImportSurface {
     pub track: TrackId,
     /// The Target Path: which of the receiver's targets this track drives (`/strings`). Empty
     /// for an absolute import, whose entries ignore it. For a template, the path each track
     /// drives, applied after the template's mount (which the placing would otherwise give them).
     pub path: Path,
-    /// The device to insert before; last when None, as `NewTarget`.
-    pub before: Option<DeviceId>,
+    /// The gap it goes in, or none chosen, as `NewSurface`'s.
+    pub at: Option<ChainGap>,
     /// Current values by entry and argument key that replace the definition's defaults on this
-    /// Target: for a template, what the receiver reports at the target this Target drives, where
+    /// Surface: for a template, what the receiver reports at the target this Surface drives, where
     /// that differs from the picked one whose values the defaults hold. Empty otherwise.
     pub values: Vec<(EntryKey, FieldKey, CurrentValue)>,
 }
 
 /// An import's commit. Its `definition` carries its own source record, snapshot included.
 ///
-/// An entry the user types into a clip later joins the definition of the track's first Target
+/// An entry the user types into a clip later joins the definition of the track's first Surface
 /// (`Track::ensure_event`), so on an imported, shared definition it joins every user, as for any
 /// shared definition (decided 2026-12-06); it holds no `source`, which is how a refresh built on
 /// the snapshot can tell it from an imported entry and carry it across.
@@ -60,10 +60,10 @@ pub struct ImportTarget {
 pub struct ImportReceiver {
     pub output: ImportOutput,
     pub definition: DefinitionData,
-    /// At least one: a definition no Target uses doesn't stay.
-    pub targets: Vec<ImportTarget>,
+    /// At least one: a definition no Surface uses doesn't stay.
+    pub surfaces: Vec<ImportSurface>,
     /// "Use as template": the subtree the definition's entries are made relative to, which every
-    /// Target takes as its Path until `ImportTarget::path` says otherwise. The definition's
+    /// Surface takes as its Path until `ImportSurface::path` says otherwise. The definition's
     /// entries must lie under it, and no track, group or destination Path may change an address
     /// by it (`MakeRelative`'s refusal, which names the addresses).
     pub template: Option<Path>,
@@ -76,11 +76,11 @@ pub(super) fn apply(
     let ImportReceiver {
         output,
         definition,
-        targets,
+        surfaces,
         template,
     } = import;
-    if targets.is_empty() {
-        return Err(err("choose a track to place the Target on"));
+    if surfaces.is_empty() {
+        return Err(err("choose a track to place the Surface on"));
     }
     definition.validate()?;
     let id = project.definitions.next_id();
@@ -96,47 +96,47 @@ pub(super) fn apply(
         }
     };
 
-    let at_mount = |target: &ImportTarget| match &template {
+    let at_mount = |surface: &ImportSurface| match &template {
         Some(mount) => mount.clone(),
-        None => target.path.clone(),
+        None => surface.path.clone(),
     };
-    let placing = targets
+    let placing = surfaces
         .iter()
-        .map(|target| NewTarget {
-            track: target.track,
+        .map(|surface| NewSurface {
+            track: surface.track,
             definition: PlacedDefinition::New(0),
-            path: at_mount(target),
-            before: target.before,
+            path: at_mount(surface),
+            at: surface.at,
         })
         .collect();
-    let devices = place_targets(project, vec![definition], placing)?;
-    // An imported Target opens collapsed: its face is the receiver's controls, and the editor
+    let devices = place_surfaces(project, vec![definition], placing)?;
+    // An imported Surface opens collapsed: its face is the receiver's controls, and the editor
     // beside it isn't needed to use them (decided 2026-12-09).
     for device in &devices {
         if let Some(device) = project.device_mut(*device) {
             device.expanded = false;
         }
     }
-    for (target, device) in targets.iter().zip(&devices) {
-        if target.values.is_empty() {
+    for (surface, device) in surfaces.iter().zip(&devices) {
+        if surface.values.is_empty() {
             continue;
         }
         let (track, definitions) = project
-            .track_and_definitions_mut(target.track)
+            .track_and_definitions_mut(surface.track)
             .expect("just placed");
         let values = &mut instance_mut(track, definitions, *device).values;
-        for (entry, field, value) in &target.values {
+        for (entry, field, value) in &surface.values {
             values.set(entry, field, value.clone());
         }
     }
 
-    // Each of the Targets' tracks routes to the Output, as ticking it in the track's route does
+    // Each of the Surfaces' tracks routes to the Output, as ticking it in the track's route does
     // (decided 2026-12-08: choosing an Output routes, choosing none doesn't).
     if let Some(output) = output {
         let mut tracks: Vec<TrackId> = Vec::new();
-        for target in &targets {
-            if !tracks.contains(&target.track) {
-                tracks.push(target.track);
+        for surface in &surfaces {
+            if !tracks.contains(&surface.track) {
+                tracks.push(surface.track);
             }
         }
         add_to_routes(project, tracks, output)?;
@@ -146,21 +146,21 @@ pub(super) fn apply(
     if let Some(mount) = template {
         // Absolute at first, so the picked subtree addresses what it did; `make_relative` then
         // proves no address moved, and refuses (naming them) if one would.
-        for (target, device) in targets.iter().zip(&devices) {
+        for (surface, device) in surfaces.iter().zip(&devices) {
             let (track, definitions) = project
-                .track_and_definitions_mut(target.track)
+                .track_and_definitions_mut(surface.track)
                 .expect("just placed");
             instance_mut(track, definitions, *device).path = Path::default();
         }
         report = relative::make_relative(project, id, mount.clone())?;
-        // Each Target now drives the path its track chose, which moves the addresses by exactly
+        // Each Surface now drives the path its track chose, which moves the addresses by exactly
         // what the user asked for.
-        for (target, device) in targets.iter().zip(&devices) {
-            if target.path != mount && !target.path.is_empty() {
+        for (surface, device) in surfaces.iter().zip(&devices) {
+            if surface.path != mount && !surface.path.is_empty() {
                 let (track, definitions) = project
-                    .track_and_definitions_mut(target.track)
+                    .track_and_definitions_mut(surface.track)
                     .expect("just placed");
-                instance_mut(track, definitions, *device).path = target.path.clone();
+                instance_mut(track, definitions, *device).path = surface.path.clone();
             }
         }
     }

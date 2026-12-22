@@ -1,6 +1,6 @@
 #![enable(implicit_some)]
 (
-    version: 28,
+    version: 29,
     project: (
         tempo: (120.0),
         time_signature: (
@@ -58,7 +58,7 @@
                         id: (11),
                         name: "Layer",
                         expanded: true,
-                        kind: Target((
+                        kind: Surface((
                             definition: (1),
                             values: {
                                 ("blend"): {
@@ -174,7 +174,7 @@
                         id: (12),
                         name: "Layer",
                         expanded: true,
-                        kind: Target((
+                        kind: Surface((
                             definition: (1),
                             values: {
                                 ("blend"): {
@@ -257,7 +257,7 @@
                         id: (13),
                         name: "Layer",
                         expanded: true,
-                        kind: Target((
+                        kind: Surface((
                             definition: (1),
                             values: {
                                 ("blend"): {
@@ -284,7 +284,7 @@
                         id: (14),
                         name: "Layer",
                         expanded: true,
-                        kind: Target((
+                        kind: Surface((
                             definition: (1),
                             values: {
                                 ("blend"): {

@@ -1,5 +1,5 @@
-//! Tab inside a hit's boxes: the Path variable fields, then the arguments, in the order they
-//! are drawn. Tab commits the box (the caller does that first) and moves to the next one,
+//! Tab inside a hit's boxes: the Path variable fields, then the arguments, then its Chance, in
+//! the order they are drawn. Tab commits the box (the caller does that first) and moves to the next one,
 //! Shift+Tab to the previous, and each wraps from the last box to the first and back, so the
 //! keys cycle among the hit's boxes and the hit stays selected. A box iced cannot focus (a
 //! Bool toggle, a listed Path variable's dropdown) is not in the cycle. From anywhere else,
@@ -17,7 +17,7 @@ use iced::advanced::widget::{
 use std::collections::HashSet;
 
 /// The keys of the boxes the strip under the timeline can draw for what is selected: its Path
-/// fields, and, for a single hit, its arguments. Whether they are drawn (and so focusable) is
+/// fields, and, for a single hit, its arguments and its Chance. Whether they are drawn (and so focusable) is
 /// the widget tree's to say.
 fn strip_keys(app: &App) -> Vec<DraftKey> {
     let Some(selection) = crate::detail_switch::shown_clip(app) else {
@@ -39,6 +39,11 @@ fn strip_keys(app: &App) -> Vec<DraftKey> {
         keys.extend((0..hit.arguments.len()).map(|argument| {
             super::field_key(track, slot, ClipField::EventArgument { event, argument })
         }));
+        keys.push(super::field_key(
+            track,
+            slot,
+            ClipField::HitChance { event },
+        ));
     }
     keys
 }

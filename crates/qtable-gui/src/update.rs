@@ -130,9 +130,10 @@ fn update_received(app: &mut App, message: Message) -> Task<Message> {
         || matches!(
             message,
             Message::Browser(crate::browser::Action::Release | crate::browser::Action::Cancel)
+                | Message::PointerLeft
                 | Message::Device(crate::device_chain::Action::RenameFocusChecked(..))
-                | Message::Device(crate::device_chain::Action::Target(
-                    crate::device_chain::target_face::Action::ExactFocusChecked(..)
+                | Message::Device(crate::device_chain::Action::Surface(
+                    crate::device_chain::surface_face::Action::ExactFocusChecked(..)
                 ))
                 | Message::Inspector(
                     crate::inspector::Message::Info(_)
@@ -192,16 +193,16 @@ fn update_received(app: &mut App, message: Message) -> Task<Message> {
     if !passive
         && !matches!(
             message,
-            Message::Device(crate::device_chain::Action::Target(
-                crate::device_chain::target_face::Action::Exact(..)
-                    | crate::device_chain::target_face::Action::CommitExact(..)
-                    | crate::device_chain::target_face::Action::Reset(..)
+            Message::Device(crate::device_chain::Action::Surface(
+                crate::device_chain::surface_face::Action::Exact(..)
+                    | crate::device_chain::surface_face::Action::CommitExact(..)
+                    | crate::device_chain::surface_face::Action::Reset(..)
             ))
         )
     {
         // A click that changes the view may remove the input before the release's
         // focus query runs. Commit its draft before applying that selection.
-        commits.push(Draft::TargetFace);
+        commits.push(Draft::SurfaceFace);
     }
     if let Some(key) = app.pending_field {
         if submitted == Some(key) {
@@ -265,7 +266,7 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
                     dropped,
                     crate::field_focus::check(app),
                     crate::device_chain::check_rename(app),
-                    crate::device_chain::target_face::check_exact(app),
+                    crate::device_chain::surface_face::check_exact(app),
                 ]);
             }
             return crate::browser::update(app, action);
@@ -278,7 +279,7 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             app.device_chain.drag = None;
             app.device_chain.entry_drag = None;
             crate::browser::cancel(app);
-            crate::typing::commit(app, &[Draft::Field, Draft::TargetFace]);
+            crate::typing::commit(app, &[Draft::Field, Draft::SurfaceFace]);
             app.info.update(crate::info::Hover::Clear);
         }
         Message::FieldEntered => {
@@ -294,7 +295,7 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             // One step of a number box's drag, nudge or reset. It joins the span it belongs to:
             // `isolated` here would make every drag step an undo step of its own.
             crate::field_focus::commit(app);
-            crate::device_chain::target_face::commit_exact(app);
+            crate::device_chain::surface_face::commit_exact(app);
         }
         Message::CheckFieldFocus => {
             // Any mouse release ends a divider drag.
@@ -311,7 +312,7 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
                 ),
                 crate::field_focus::check(app),
                 crate::device_chain::check_rename(app),
-                crate::device_chain::target_face::check_exact(app),
+                crate::device_chain::surface_face::check_exact(app),
             ]);
         }
         Message::FieldFocusChecked(key, value, generation, focused) => {
@@ -341,7 +342,7 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
         Message::CloseOverlay => app.close_overlay(),
         Message::CancelField => {
             app.close_overlay();
-            crate::device_chain::target_face::reset_face(app);
+            crate::device_chain::surface_face::reset_face(app);
             app.device_chain.renaming = None;
             app.device_chain.drag = None;
             app.device_chain.entry_drag = None;
@@ -351,15 +352,15 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             crate::field_focus::cancel(app)
         }
         Message::ControlFocused(id) | Message::Grid(grid::Action::ControlFocused(id)) => {
-            if let Some(crate::drafts::DraftKey::Target(
+            if let Some(crate::drafts::DraftKey::Surface(
                 device,
-                crate::drafts::TargetField::Face(parameter, index, position),
+                crate::drafts::SurfaceField::Face(parameter, index, position),
             )) = id.field_key()
             {
                 app.selection.devices = vec![device];
                 app.selection.device_anchor = Some(device);
                 crate::detail_switch::focus(app, crate::detail_switch::View::Devices);
-                crate::device_chain::target_face::select_face_control(
+                crate::device_chain::surface_face::select_face_control(
                     app, device, parameter, index, position,
                 );
             }
@@ -404,7 +405,7 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             if let Some(task) = crate::menu_keys::keyboard(app, &key, modifiers, ignored) {
                 return task;
             }
-            // A Triggers message field fills from the lines of a paste (`triggers_face.rs`).
+            // The Triggers new-row field fills from the lines of a paste (`triggers_face.rs`).
             if !repeat
                 && let Some(task) =
                     crate::device_chain::triggers_face::paste_key(app, &key, modifiers, ignored)
@@ -454,7 +455,7 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
                 return Task::none();
             }
             if let Some(task) =
-                crate::device_chain::target_face::keyboard(app, &key, modifiers, ignored)
+                crate::device_chain::surface_face::keyboard(app, &key, modifiers, ignored)
             {
                 return task;
             }
@@ -500,6 +501,12 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
                 return update(app, Message::DrawKeyReleased);
             }
         }
+        Message::PointerLeft => {
+            // As a blur does, but committing no field: a drag left armed after the pointer leaves
+            // would move a device on a later release, now that every gap takes a drop.
+            crate::device_chain::released(app);
+            crate::browser::cancel(app);
+        }
         Message::ReleaseKeys => {
             crate::map_mode::keys::release_all(app);
             // A press and this blur in one batch leave a device drag armed that no widget saw
@@ -517,6 +524,9 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             return crate::inspector::lane_view::open_chooser(app, track, slot, which);
         }
         Message::ClipShortcut(shortcut) => return crate::clip_shortcuts::update(app, shortcut),
+        Message::Inspector(crate::inspector::Message::Lines(key, text, line)) => {
+            return crate::block_lines::update(app, key, text, line);
+        }
         Message::Inspector(crate::inspector::Message::ControlFocused(id)) => {
             app.control_focus.claim(id)
         }
@@ -637,7 +647,7 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
                 ),
                 crate::field_focus::check(app),
                 crate::device_chain::check_rename(app),
-                crate::device_chain::target_face::check_exact(app),
+                crate::device_chain::surface_face::check_exact(app),
             ]);
         }
         Message::ToggleDrawMode => {

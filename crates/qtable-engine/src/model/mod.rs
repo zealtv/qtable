@@ -92,11 +92,17 @@ pub use event::{
     EventCarry, EventHost, EventInfo, EventMessage, EventValues, HitMessage, HitValues, KindEvents,
 };
 pub use expression::{
-    Draw, Expression, Gives, Place, Reference, SHUFFLE_MAX, SendAt, Summary, fire_key, session_seed,
+    ClipTime, Draw, Expression, Gives, NO_END, Place, Reach, ReadType, ReadValue, Reference,
+    RenamedRead, SHUFFLE_MAX, SendAt, SendTime, Summary, TimeRead, fire_key, session_seed,
 };
+pub(crate) use expression::{lane_hash, quote_older, quote_older_address};
 mod grouping;
 mod main_track;
 mod message;
+mod message_block;
+pub use message_block::*;
+mod setter;
+pub use setter::{Assign, ResolvedSetter, Setter};
 mod mixer;
 mod osc;
 pub use message::*;
@@ -111,7 +117,7 @@ mod remote;
 mod shape;
 mod simplify;
 mod strip_ids;
-mod target;
+mod surface;
 mod time;
 mod topology;
 mod track_facts;
@@ -145,7 +151,7 @@ pub use remote::{
 };
 pub use shape::{Link, MIN_SHAPE_SPAN, Shape, shape_points};
 pub use simplify::{simplify_points, simplify_tolerance, thin};
-pub use target::*;
+pub use surface::*;
 pub use time::{
     BeatTime, Meter, SCENE_SIGNATURE_DENOMINATORS, SCENE_SIGNATURE_NUMERATORS, Tempo, TimeSignature,
 };

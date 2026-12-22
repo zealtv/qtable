@@ -217,12 +217,13 @@ fn selected_event_survives_an_earlier_definition_removal_and_keeps_its_hits() {
             position: BeatTime(480),
             arguments: vec![],
             variables: Default::default(),
+            chance: Default::default(),
         });
     let (mut app, key) = setup_project(project);
     select(&mut app, key, 2, false);
     let selected = app.clip_view.editor.lanes.clone().unwrap();
     let target = app.project().tracks[0].devices[0]
-        .target_view(&app.project().definitions)
+        .surface_view(&app.project().definitions)
         .unwrap();
     let removed = target.events()[1].key.clone();
     app.engine
@@ -425,6 +426,7 @@ fn identities_borrow_declared_and_implicit_refs_without_copying_envelopes() {
         position: BeatTime::ZERO,
         arguments: vec![],
         variables: Default::default(),
+        chance: Default::default(),
     });
     clip.events.push(clip.events.last().unwrap().clone());
     let ids = identities(&clip);
@@ -474,9 +476,9 @@ fn entry_labels(entries: &[crate::context_menu::Entry]) -> Vec<&'static str> {
         .collect()
 }
 
-/// The first Target device's events, copied onto a second Target device, so two devices on
+/// The first Surface device's events, copied onto a second Surface device, so two devices on
 /// the track define events with the same names.
-fn two_targets_defining_the_same_names() -> (
+fn two_surfaces_defining_the_same_names() -> (
     App,
     ClipKey,
     qtable_engine::model::DeviceId,
@@ -524,7 +526,7 @@ fn press_go_to_device(app: &mut App, target: Target) {
 
 #[test]
 fn go_to_device_on_an_event_header_reveals_the_definition_on_its_own_device() {
-    let (mut app, key, first, second) = two_targets_defining_the_same_names();
+    let (mut app, key, first, second) = two_surfaces_defining_the_same_names();
     for (device, other) in [(second, first), (first, second)] {
         let row = row_of(&app, key, device, "snare");
         let target = Target {
@@ -559,9 +561,9 @@ fn envelope_row(app: &App, key: ClipKey, device: DeviceRef, parameter: &str) -> 
         .unwrap_or_else(|| panic!("no envelope row for {parameter}"))
 }
 
-/// The fixture's Target copied onto a second device, so both define `opacity`, and the clip
+/// The fixture's Surface copied onto a second device, so both define `opacity`, and the clip
 /// automates `opacity` on each.
-fn two_targets_defining_the_same_parameter() -> (App, ClipKey, DeviceId, DeviceId) {
+fn two_surfaces_defining_the_same_parameter() -> (App, ClipKey, DeviceId, DeviceId) {
     let (app, key) = setup();
     let mut project = app.project().clone();
     let owner = project.track_mut(key.track).unwrap();
@@ -603,7 +605,7 @@ fn press_go_to_device_on_row(app: &mut App, key: ClipKey, row: usize) {
 
 #[test]
 fn go_to_device_on_a_parameter_header_reveals_the_definition_on_its_own_device() {
-    let (mut app, key, first, second) = two_targets_defining_the_same_parameter();
+    let (mut app, key, first, second) = two_surfaces_defining_the_same_parameter();
     for (device, other) in [(second, first), (first, second)] {
         let row = envelope_row(&app, key, DeviceRef::Chain(device), "opacity");
         app.selection.inspector_tab = crate::inspector_panel::Tab::Clip;
@@ -687,7 +689,7 @@ fn go_to_device_goes_nowhere_when_the_definition_is_gone() {
 }
 
 #[test]
-fn go_to_device_reveals_a_device_that_is_not_a_target() {
+fn go_to_device_reveals_a_device_that_is_not_a_surface() {
     use qtable_engine::edit::ProjectEdit;
     use qtable_engine::engine::Command;
     use qtable_engine::model::{Device, DeviceKind, FieldKey, ParameterKey, ProbeDevice};
@@ -701,7 +703,7 @@ fn go_to_device_reveals_a_device_that_is_not_a_target() {
                 DeviceId(9),
                 DeviceKind::Probe(ProbeDevice::default())
             )],
-            before: None,
+            at: None,
         }),
     ));
     // The paste gives the device its own id.
@@ -711,7 +713,7 @@ fn go_to_device_reveals_a_device_that_is_not_a_target() {
         .unwrap()
         .devices
         .iter()
-        .find(|d| d.target().is_none())
+        .find(|d| d.surface().is_none())
         .unwrap()
         .id;
     app.selection.inspector_tab = crate::inspector_panel::Tab::Clip;
@@ -849,6 +851,7 @@ fn messages_among_envelopes() -> (App, ClipKey) {
         definition: HitRef::Message(MessageKey("m2".into())),
         arguments: vec![],
         variables: Default::default(),
+        chance: Default::default(),
     });
     setup_project(project)
 }

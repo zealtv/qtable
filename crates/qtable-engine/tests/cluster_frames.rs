@@ -57,6 +57,7 @@ fn project(port: u16, bundle: bool) -> Project {
                 definition: definition.clone().into(),
                 arguments: vec![],
                 variables: Default::default(),
+                chance: Default::default(),
             })
             .collect();
         track.slots[0].clip = Some(clip);

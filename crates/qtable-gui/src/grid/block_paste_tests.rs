@@ -161,7 +161,7 @@ fn one_copied_clip_pasted_onto_several_selected_slots_lands_once_at_their_top_le
 }
 
 #[test]
-fn a_column_playing_a_target_pasted_onto_a_track_without_one_brings_the_definition_once() {
+fn a_column_playing_a_surface_pasted_onto_a_track_without_one_brings_the_definition_once() {
     let mut project = placed(false, &[(NARROW, 0, "A"), (NARROW, 1, "B")]);
     let cue = OscAddress::Relative("/cue".into());
     for row in [0, 1] {
@@ -186,7 +186,7 @@ fn a_column_playing_a_target_pasted_onto_a_track_without_one_brings_the_definiti
     let events: Vec<_> = p
         .track(PLAIN)
         .unwrap()
-        .targets(&p.definitions)
+        .surfaces(&p.definitions)
         .flat_map(|t| t.events())
         .map(|e| e.path.clone())
         .collect();

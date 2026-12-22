@@ -2,7 +2,7 @@
 // Each track has a Receiver device that names the events it sends and the arguments they carry.
 #![enable(implicit_some)]
 (
-    version: 28,
+    version: 29,
     project: (
         tempo: (120.0),
         time_signature: (
@@ -83,7 +83,7 @@
                     (
                         id: (1),
                         name: "Receiver",
-                        kind: Target((
+                        kind: Surface((
                             definition: (1),
                             values: {
                                 ("level"): {
@@ -192,7 +192,7 @@
                     (
                         id: (2),
                         name: "Receiver",
-                        kind: Target((
+                        kind: Surface((
                             definition: (2),
                             values: {
                                 ("cue"): {

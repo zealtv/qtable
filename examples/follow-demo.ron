@@ -5,7 +5,7 @@
 // Scene 7 "Scene chain" has a scene Follow Action: Jump to scene 1 after one bar.
 #![enable(implicit_some)]
 (
-    version: 28,
+    version: 29,
     project: (
         tempo: (120.0),
         time_signature: (
@@ -157,7 +157,7 @@
                     (
                         id: (1),
                         name: "Receiver",
-                        kind: Target((
+                        kind: Surface((
                             definition: (1),
                             values: {
                                 ("clip"): {
@@ -547,7 +547,7 @@
                     (
                         id: (2),
                         name: "Receiver",
-                        kind: Target((
+                        kind: Surface((
                             definition: (2),
                             values: {
                                 ("clip"): {
@@ -807,7 +807,7 @@
                     (
                         id: (3),
                         name: "Receiver",
-                        kind: Target((
+                        kind: Surface((
                             definition: (3),
                             values: {
                                 ("clip"): {

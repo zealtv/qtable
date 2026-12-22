@@ -48,10 +48,7 @@ fn load_text(name: &str, text: &str) -> Result<Project, FileError> {
 }
 
 fn as_current(text: &str) -> String {
-    text.replace(
-        "version: 27,",
-        &format!("version: {},", file::FORMAT_VERSION),
-    )
+    file::as_current(text, 27)
 }
 
 #[test]
@@ -104,34 +101,6 @@ fn the_frozen_reader_refuses_an_unknown_field_in_any_copied_type() {
 }
 
 #[test]
-fn every_frozen_reader_refuses_a_field_only_a_later_format_knows() {
-    // Each older format's own `messages.ron`, as its writer saved it, with a field no format has
-    // yet planted in the project and in a track: the stand-in for what the current format adds.
-    // Every frozen reader refuses it with the field named.
-    for (version, count) in [(24, 4), (25, 5), (26, 6), (27, 7)] {
-        let format = format!("format-{version}");
-        let path = fixtures_in(&format, count)
-            .into_iter()
-            .find(|path| path.ends_with("messages.ron"))
-            .unwrap();
-        let text = fs::read_to_string(path).unwrap();
-        assert!(text.contains(&format!("version: {version},")), "{format}");
-        assert!(load_text("frozen", &text).is_ok(), "{format}");
-        for (place, anchor) in [
-            ("project", "next_colour_index: 1,"),
-            ("track", "name: \"Messages\","),
-        ] {
-            assert!(text.contains(anchor), "{format} {place}: no {anchor}");
-            let planted = text.replacen(anchor, &format!("{anchor} zz_unknown: 0,"), 1);
-            let error = load_text("frozen-planted", &planted)
-                .expect_err(place)
-                .to_string();
-            assert!(error.contains("zz_unknown"), "{format} {place}: {error}");
-        }
-    }
-}
-
-#[test]
 fn the_frozen_reader_takes_an_unranged_toggle_or_enum_on_a_number() {
     // Format 27 first allowed them; the readers for formats 24 to 26 keep the older rule.
     let text = fixture("unranged-choices.ron");
@@ -169,11 +138,7 @@ fn every_frozen_reader_refuses_a_triggers_device() {
         let anchor = "name: \"Messages\",";
         assert!(text.contains(anchor), "{format}: no {anchor}");
         let planted = text.replacen(anchor, &format!("{anchor} {device}"), 1);
-        let current = planted.replacen(
-            &format!("version: {version},"),
-            &format!("version: {},", file::FORMAT_VERSION),
-            1,
-        );
+        let current = file::as_current(&planted, version);
         let loaded = load_text("triggers-current", &current)
             .unwrap_or_else(|e| panic!("{format} as the current format: {e}"));
         assert!(loaded.tracks[0].devices[0].triggers().is_some(), "{format}");
@@ -199,11 +164,7 @@ fn readers_from_format_25_take_a_reference_typed_by_hand_and_format_24_refuses_o
         let text = fs::read_to_string(path).unwrap();
         let typed = text.replacen("Int(2000),", "Expr(\"target.opacity\"),", 1);
         assert_ne!(typed, text, "{format} holds Int(2000)");
-        let current = typed.replacen(
-            &format!("version: {version},"),
-            &format!("version: {},", file::FORMAT_VERSION),
-            1,
-        );
+        let current = file::as_current(&typed, version);
         let live = load_text("reference-current", &current)
             .unwrap_or_else(|e| panic!("{format} as the current format: {e}"));
         let frozen = load_text("reference-frozen", &typed);

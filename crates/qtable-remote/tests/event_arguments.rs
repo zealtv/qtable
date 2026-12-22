@@ -27,7 +27,7 @@ fn project(receiver: &TestReceiver) -> (Project, EventRef) {
     }
     definition.fields[0].control = Control::Slider;
     definition.fields[0].range = Some([0.0, 1.0]);
-    track.devices[0].target_mut().unwrap().path = Path::new("/target").unwrap();
+    track.devices[0].surface_mut().unwrap().path = Path::new("/target").unwrap();
     let mut output = Track::new_output(TrackId(2), "Out", "127.0.0.1", receiver.addr().port());
     output.path = Path::new("/out").unwrap();
     let event = hit.definition;
@@ -66,8 +66,8 @@ fn project(receiver: &TestReceiver) -> (Project, EventRef) {
             1.0,
         ),
     ];
-    // The Target's values start at the defaults just set.
-    track.devices[0].target_mut().unwrap().values = TargetValues::default();
+    // The Surface's values start at the defaults just set.
+    track.devices[0].surface_mut().unwrap().values = SurfaceValues::default();
     let mut project = Project {
         tracks: vec![track],
         outputs: vec![output],
@@ -119,13 +119,13 @@ fn turning_a_mapped_argument_sends_nothing_and_the_bang_sends_the_new_values() {
             .is_err(),
         "a mapped argument sent OSC"
     );
-    let target = engine.project().target_view(event.device).unwrap();
-    let current: Vec<_> = target
+    let surface = engine.project().surface_view(event.device).unwrap();
+    let current: Vec<_> = surface
         .event(&event.key)
         .unwrap()
         .fields
         .iter()
-        .map(|field| target.current_argument(&event.key, field))
+        .map(|field| surface.current_argument(&event.key, field))
         .collect();
     assert_eq!(current, [OscArgument::Float(1.0), OscArgument::Int(42)]);
 

@@ -14,7 +14,7 @@ fn setup() -> (Project, ArgumentRef) {
     });
     p.tracks.push(Track::new(TrackId(1), "Source", 1));
     p.tracks.push(Track::new(TrackId(2), "Destination", 1));
-    let device = p.tracks[0].first_target_mut_or_insert(&mut p.definitions, || DeviceId(1));
+    let device = p.tracks[0].first_surface_mut_or_insert(&mut p.definitions, || DeviceId(1));
     let t = device.into_definition();
     let mut field = FieldDef::new(FieldKey("x".into()), FieldType::Float, true);
     field.range = Some([0.0, 100.0]);
@@ -181,7 +181,7 @@ fn cross_track_copy_adopts_the_parameter_without_duplicate_definitions() {
     }
     let dest = &p.tracks[1];
     assert_eq!(
-        dest.targets(&p.definitions)
+        dest.surfaces(&p.definitions)
             .flat_map(|t| t.parameters())
             .count(),
         1
@@ -195,8 +195,8 @@ fn cross_track_copy_adopts_the_parameter_without_duplicate_definitions() {
     assert_eq!(lanes[0].envelope().unwrap().points, env(&p).points);
 }
 
-/// A lane on track 1's first clip for the event at `path` in the track's first Target, added to
-/// that Target's definition when it has none.
+/// A lane on track 1's first clip for the event at `path` in the track's first Surface, added to
+/// that Surface's definition when it has none.
 fn add_lane(p: &mut Project, path: &str) {
     let reference = p
         .ensure_event(TrackId(1), OscAddress::Relative(path.into()), &[])
@@ -339,7 +339,7 @@ fn enum_options_follow_wire_values_and_removed_options_use_default() {
 #[test]
 fn cross_track_matching_conforms_and_move_renews_target() {
     let (mut p, target) = setup();
-    let device = p.tracks[1].first_target_mut_or_insert(&mut p.definitions, || DeviceId(2));
+    let device = p.tracks[1].first_surface_mut_or_insert(&mut p.definitions, || DeviceId(2));
     let t = device.into_definition();
     let mut field = FieldDef::new(target.field.clone(), FieldType::Int, true);
     field.range = Some([0.0, 40.0]);

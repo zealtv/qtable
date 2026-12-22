@@ -180,8 +180,7 @@ pub(crate) fn capture_control(app: &mut App, field: &FieldRef) {
         CaptureDestination::Clip { slot } => Some(slot),
         CaptureDestination::NewClip { .. } => None,
     };
-    let overridden = crate::parameter_gesture::automation_state(app, field)
-        == crate::parameter_gesture::AutomationState::Overridden;
+    let overridden = crate::parameter_gesture::automation_state(app, field).overridden();
     let Some(report) = run(app, track, vec![argument.clone()], destination) else {
         return;
     };

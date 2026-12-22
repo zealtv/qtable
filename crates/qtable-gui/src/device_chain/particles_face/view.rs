@@ -262,8 +262,8 @@ pub(super) fn parameter_view<'a>(
     let control_id = ControlId::field(location, key);
     let inactive = !device.active;
     let label = short_name(parameter, cell);
-    let subject = Subject::TargetField(
-        EntryRef::target(true, track, id, &EntryKey(parameter.key().into())),
+    let subject = Subject::SurfaceField(
+        EntryRef::surface(true, track, id, &EntryKey(parameter.key().into())),
         FieldKey(super::VALUE.into()),
     );
     let controls = app.controls().about(&subject);

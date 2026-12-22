@@ -107,8 +107,8 @@ pub(crate) fn run_edit_report_said(
     run_edit_reporting(app, command, Some(draft_key), true, Some(what))
 }
 
-/// `run_edit_report` for an edit made in the Target editor, beside the Definition row, which
-/// already says "used by 3 Targets": its status notice leaves out the shared-definition line.
+/// `run_edit_report` for an edit made in the Surface editor, beside the Definition row, which
+/// already says "used by 3 Surfaces": its status notice leaves out the shared-definition line.
 pub(crate) fn run_edit_beside_definition(
     app: &mut App,
     command: Command,
@@ -274,8 +274,11 @@ pub(crate) fn conversions_text(report: &EditReport, say_shared: bool) -> Option<
         if shared_users > 1 {
             parts.push(shared_notice(shared_users));
         }
+        parts.extend(renamed_text(report.renamed_messages));
         parts.extend(stranded_text(report.stranded_messages, true));
         parts.extend(stranded_text(report.still_dangling, false));
+        parts.extend(bare_read_text(&report.bare_reads));
+        parts.extend(envelope_text(&report.overridden_envelopes));
         return (!parts.is_empty()).then(|| parts.join("; "));
     }
     let hits = format!(
@@ -358,10 +361,52 @@ pub(crate) fn conversions_text(report: &EditReport, say_shared: bool) -> Option<
     }
     parts.extend(stranded_text(report.stranded_messages, true));
     parts.extend(stranded_text(report.still_dangling, false));
+    parts.extend(bare_read_text(&report.bare_reads));
+    parts.extend(envelope_text(&report.overridden_envelopes));
     Some(parts.join("; "))
 }
 
-/// How the status bar says that `count` message lanes read a Target value their track doesn't
+/// How the status bar says that arguments typed in a message are spelled like a read but sit
+/// outside braces, so they send as text (`surface.opacity`): a notice, not a refusal.
+pub(crate) fn bare_read_text(reads: &[String]) -> Option<String> {
+    match reads {
+        [] => None,
+        [read] => Some(format!(
+            "{read} outside braces sends as text; {{{read}}} reads the value"
+        )),
+        reads => Some(format!(
+            "{} arguments spelled like reads send as text; in braces they read the value",
+            reads.len()
+        )),
+    }
+}
+
+/// How the status bar says that a setter typed in a clip writes a value (`surface.gain`) that an
+/// envelope of the same clip drives, and so takes it over at its first hit: a notice, not a refusal.
+fn envelope_text(targets: &[String]) -> Option<String> {
+    match targets {
+        [] => None,
+        [target] => Some(format!(
+            "This clip's envelope drives {target}; the setter overrides it"
+        )),
+        targets => Some(format!(
+            "This clip's envelopes drive {}; the setters override them",
+            targets.join(", ")
+        )),
+    }
+}
+
+/// How the status bar says that the rename of a path variable or a Surface rewrote the messages that
+/// read it by name.
+fn renamed_text(count: usize) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some("1 message now reads it by the new name".to_owned()),
+        n => Some(format!("{n} messages now read it by the new name")),
+    }
+}
+
+/// How the status bar says that `count` message lanes read a Surface value their track doesn't
 /// have, so their hits send nothing (decided 2026-12-20): after an edit that left them so
 /// (`now`), or when a set opens holding them, or after retyping a lane that still reads one
 /// (decided 2026-12-21). None for none.
@@ -370,16 +415,16 @@ pub(crate) fn stranded_text(count: usize, now: bool) -> Option<String> {
     match count {
         0 => None,
         1 => Some(format!(
-            "1 message {now}refers to a parameter its track doesn't have"
+            "1 message {now}refers to a parameter or path variable its track doesn't have"
         )),
         n => Some(format!(
-            "{n} messages {now}refer to parameters their tracks don't have"
+            "{n} messages {now}refer to parameters or path variables their tracks don't have"
         )),
     }
 }
 
 /// What a range edit moved to keep the Default and the held values legal: "Default moved to
-/// 0.70; 2 Targets' values moved".
+/// 0.70; 2 Surfaces' values moved".
 fn moved_text(report: &EditReport) -> Option<String> {
     let default = report
         .default_moved_to
@@ -390,9 +435,9 @@ fn moved_text(report: &EditReport) -> Option<String> {
             "{} {} moved",
             report.moved_values,
             if report.moved_values == 1 {
-                "Target's value"
+                "Surface's value"
             } else {
-                "Targets' values"
+                "Surfaces' values"
             }
         )
     });
@@ -409,10 +454,10 @@ fn moved_text(report: &EditReport) -> Option<String> {
 
 /// What an edit to a shared definition says it reached.
 fn shared_notice(users: usize) -> String {
-    format!("Edited the definition shared by {users} Targets")
+    format!("Edited the definition shared by {users} Surfaces")
 }
 
-/// Reports the lanes and clips affected by removing a device or Target entry.
+/// Reports the lanes and clips affected by removing a device or Surface entry.
 pub(crate) fn notify_removal(app: &mut App, report: &EditReport, name: &str) {
     let suffix = if report.removed_lanes + report.removed_hits > 0 {
         format!(

@@ -1,8 +1,8 @@
-//! Path variables (format 21, the first of four builds): a Target declares variables and places
+//! Path variables (format 21, the first of four builds): a Surface declares variables and places
 //! them in its Target Path with braces; a hit may pin a value for each; one resolution rule (a
-//! pinned value, else the Target's, which is the first value in this build) gives the address
+//! pinned value, else the Surface's, which is the first value in this build) gives the address
 //! for hits, the bang and parameters, and no brace reaches the wire.
-use qtable_engine::edit::{self, Carried, EditReport, ProjectEdit, TargetEdit};
+use qtable_engine::edit::{self, Carried, EditReport, ProjectEdit, SurfaceEdit};
 use qtable_engine::engine::{Command, Engine};
 use qtable_engine::file;
 use qtable_engine::model::*;
@@ -36,8 +36,8 @@ fn refused(p: &Project, edit: ProjectEdit) -> String {
     error
 }
 
-fn edit_target(device: DeviceId, edit: TargetEdit) -> ProjectEdit {
-    ProjectEdit::EditTarget { device, edit }
+fn edit_surface(device: DeviceId, edit: SurfaceEdit) -> ProjectEdit {
+    ProjectEdit::EditSurface { device, edit }
 }
 
 fn pin(slot: usize, events: Vec<usize>, variable: &str, value: Option<PathValue>) -> ProjectEdit {
@@ -51,8 +51,8 @@ fn pin(slot: usize, events: Vec<usize>, variable: &str, value: Option<PathValue>
 }
 
 /// A set with one Output on `port` and one track routed to it, whose slot 0 holds a one-bar,
-/// unlooped clip of `hits` hits of `/debug/id`, a beat apart, on a Target with no Target Path
-/// and no variables yet. Returns the set and the Target's device.
+/// unlooped clip of `hits` hits of `/debug/id`, a beat apart, on a Surface with no Target Path
+/// and no variables yet. Returns the set and the Surface's device.
 fn set_with_hits(port: u16, hits: u64) -> (Project, DeviceId) {
     let mut p = Project {
         tempo: Tempo::new(120.0).unwrap(),
@@ -85,15 +85,15 @@ fn set_with_hits(port: u16, hits: u64) -> (Project, DeviceId) {
     (p, device)
 }
 
-/// The acceptance case decided 2026-12-09: one track, one Target (`/{box}`, `box` = `0..3`), one event
+/// The acceptance case decided 2026-12-09: one track, one Surface (`/{box}`, `box` = `0..3`), one event
 /// `/debug/id`, one lane, four hits pinning box 0 to 3.
 fn four_box_chase(port: u16) -> (Project, DeviceId) {
     let (mut p, device) = set_with_hits(port, 4);
     apply(
         &mut p,
-        edit_target(
+        edit_surface(
             device,
-            TargetEdit::AddVariable {
+            SurfaceEdit::AddVariable {
                 name: "box".into(),
                 values: range(0, 3),
             },
@@ -134,7 +134,7 @@ fn addresses(receiver: &TestReceiver, count: usize) -> Vec<String> {
 fn four_pinned_hits_reach_four_addresses() {
     let receiver = TestReceiver::bind().unwrap();
     let (p, device) = four_box_chase(receiver.addr().port());
-    assert_eq!(p.target_view(device).unwrap().path().as_str(), "/{box}");
+    assert_eq!(p.surface_view(device).unwrap().path().as_str(), "/{box}");
     let mut engine = Engine::new(p).unwrap();
     launch(&mut engine);
     assert_eq!(
@@ -155,9 +155,9 @@ fn no_brace_reaches_the_wire() {
     ] {
         apply(
             &mut p,
-            edit_target(
+            edit_surface(
                 device,
-                TargetEdit::AddVariable {
+                SurfaceEdit::AddVariable {
                     name: name.into(),
                     values,
                 },
@@ -166,9 +166,9 @@ fn no_brace_reaches_the_wire() {
     }
     apply(
         &mut p,
-        edit_target(device, TargetEdit::SetPath("/kites/{box}/x{n}".into())),
+        edit_surface(device, SurfaceEdit::SetPath("/kites/{box}/x{n}".into())),
     );
-    let definition = p.target_view(device).unwrap().instance.definition;
+    let definition = p.surface_view(device).unwrap().instance.definition;
     apply(
         &mut p,
         ProjectEdit::EditDefinition {
@@ -237,17 +237,17 @@ fn braces_go_in_the_target_path_only_and_name_a_declared_variable() {
     let (mut p, device) = set_with_hits(9000, 1);
     let error = refused(
         &p,
-        edit_target(device, TargetEdit::SetPath("/{box}".into())),
+        edit_surface(device, SurfaceEdit::SetPath("/{box}".into())),
     );
     assert!(
-        error.contains("no path variable named box on this Target"),
+        error.contains("no path variable named box on this Surface"),
         "{error}"
     );
     apply(
         &mut p,
-        edit_target(
+        edit_surface(
             device,
-            TargetEdit::AddVariable {
+            SurfaceEdit::AddVariable {
                 name: "box".into(),
                 values: range(0, 3),
             },
@@ -255,14 +255,14 @@ fn braces_go_in_the_target_path_only_and_name_a_declared_variable() {
     );
     apply(
         &mut p,
-        edit_target(device, TargetEdit::SetPath("kites/{box}/in".into())),
+        edit_surface(device, SurfaceEdit::SetPath("kites/{box}/in".into())),
     );
     assert_eq!(
-        p.target_view(device).unwrap().path().as_str(),
+        p.surface_view(device).unwrap().path().as_str(),
         "/kites/{box}/in"
     );
     for bad in ["/{boxx}", "/{box", "/box}", "/{box}/", "/{box} x"] {
-        refused(&p, edit_target(device, TargetEdit::SetPath(bad.into())));
+        refused(&p, edit_surface(device, SurfaceEdit::SetPath(bad.into())));
     }
     let error = refused(
         &p,
@@ -275,7 +275,7 @@ fn braces_go_in_the_target_path_only_and_name_a_declared_variable() {
         error.contains("a path variable goes in the Target Path"),
         "{error}"
     );
-    let definition = p.target_view(device).unwrap().instance.definition;
+    let definition = p.surface_view(device).unwrap().instance.definition;
     let error = refused(
         &p,
         ProjectEdit::EditDefinition {
@@ -297,19 +297,19 @@ fn adding_a_variable_places_it_and_it_works_at_once() {
     let (mut p, device) = set_with_hits(9000, 1);
     apply(
         &mut p,
-        edit_target(device, TargetEdit::SetPath("/kites".into())),
+        edit_surface(device, SurfaceEdit::SetPath("/kites".into())),
     );
     let add = |name: &str| {
-        edit_target(
+        edit_surface(
             device,
-            TargetEdit::AddVariable {
+            SurfaceEdit::AddVariable {
                 name: name.into(),
                 values: range(0, 3),
             },
         )
     };
     apply(&mut p, add("box"));
-    let view = p.target_view(device).unwrap();
+    let view = p.surface_view(device).unwrap();
     assert_eq!(view.path().as_str(), "/kites/{box}");
     assert_eq!(view.variables()[0].key, key("box"));
     assert_eq!(
@@ -333,20 +333,20 @@ fn a_rename_rewrites_the_braces_and_hits_keep_their_values() {
     let (mut p, device) = four_box_chase(9000);
     apply(
         &mut p,
-        edit_target(device, TargetEdit::SetPath("/{box}/b{box}".into())),
+        edit_surface(device, SurfaceEdit::SetPath("/{box}/b{box}".into())),
     );
     let report = apply(
         &mut p,
-        edit_target(
+        edit_surface(
             device,
-            TargetEdit::RenameVariable {
+            SurfaceEdit::RenameVariable {
                 variable: key("box"),
                 name: "seat".into(),
             },
         ),
     );
     assert_eq!(report.unpinned_hits, 0);
-    let view = p.target_view(device).unwrap();
+    let view = p.surface_view(device).unwrap();
     assert_eq!(view.path().as_str(), "/{seat}/b{seat}");
     assert_eq!(view.variables()[0].key, key("box"));
     let hit = &p[CHASE].slots[0].clip.as_ref().unwrap().events[3];
@@ -357,9 +357,9 @@ fn a_rename_rewrites_the_braces_and_hits_keep_their_values() {
     );
     refused(
         &p,
-        edit_target(
+        edit_surface(
             device,
-            TargetEdit::RenameVariable {
+            SurfaceEdit::RenameVariable {
                 variable: key("missing"),
                 name: "x".into(),
             },
@@ -372,14 +372,14 @@ fn removing_a_variable_takes_its_braces_and_unpins_its_hits() {
     let (mut p, device) = four_box_chase(9000);
     apply(
         &mut p,
-        edit_target(device, TargetEdit::SetPath("/kites/{box}/in".into())),
+        edit_surface(device, SurfaceEdit::SetPath("/kites/{box}/in".into())),
     );
     let report = apply(
         &mut p,
-        edit_target(device, TargetEdit::RemoveVariable(key("box"))),
+        edit_surface(device, SurfaceEdit::RemoveVariable(key("box"))),
     );
     assert_eq!(report.unpinned_hits, 4);
-    let view = p.target_view(device).unwrap();
+    let view = p.surface_view(device).unwrap();
     assert_eq!(view.path().as_str(), "/kites/in");
     assert!(view.variables().is_empty());
     let clip = p[CHASE].slots[0].clip.as_ref().unwrap();
@@ -390,12 +390,12 @@ fn removing_a_variable_takes_its_braces_and_unpins_its_hits() {
 fn new_values_unpin_the_hits_outside_them_and_reset_the_control_value() {
     let (mut p, device) = four_box_chase(9000);
     // The control's value, as a later build sets it: here by hand, as a set file may hold it.
-    p.target_view_mut(device).unwrap().instance_mut().variables[0].value = Some(PathValue::Int(3));
+    p.surface_view_mut(device).unwrap().instance_mut().variables[0].value = Some(PathValue::Int(3));
     p.validate().unwrap();
     let set = |values| {
-        edit_target(
+        edit_surface(
             device,
-            TargetEdit::SetVariableValues {
+            SurfaceEdit::SetVariableValues {
                 variable: key("box"),
                 values,
             },
@@ -415,7 +415,7 @@ fn new_values_unpin_the_hits_outside_them_and_reset_the_control_value() {
         pins,
         [None, Some(PathValue::Int(1)), Some(PathValue::Int(2)), None]
     );
-    let variable = &p.target_view(device).unwrap().variables()[0];
+    let variable = &p.surface_view(device).unwrap().variables()[0];
     assert_eq!(variable.value, None);
     // A following hit takes the new first value.
     let hit = &p[CHASE].slots[0].clip.as_ref().unwrap().events[0];
@@ -430,9 +430,9 @@ fn many_hits_are_pinned_or_cleared_in_one_edit_or_none_are() {
     let (mut p, device) = set_with_hits(9000, 4);
     apply(
         &mut p,
-        edit_target(
+        edit_surface(
             device,
-            TargetEdit::AddVariable {
+            SurfaceEdit::AddVariable {
                 name: "box".into(),
                 values: range(0, 48),
             },
@@ -468,7 +468,7 @@ fn many_hits_are_pinned_or_cleared_in_one_edit_or_none_are() {
 }
 
 #[test]
-fn a_set_holding_a_pin_its_target_does_not_allow_fails_to_validate() {
+fn a_set_holding_a_pin_its_surface_does_not_allow_fails_to_validate() {
     let (mut p, _) = four_box_chase(9000);
     p.validate().unwrap();
     let hit = &mut p[CHASE].slots[0].clip.as_mut().unwrap().events[0];
@@ -483,7 +483,7 @@ fn a_set_holding_a_pin_its_target_does_not_allow_fails_to_validate() {
 #[test]
 fn a_clip_pasted_across_tracks_keeps_a_value_only_where_it_fits() {
     let (mut p, _) = four_box_chase(9000);
-    // Track 3's Target declares `box` with two values; track 4's declares nothing.
+    // Track 3's Surface declares `box` with two values; track 4's declares nothing.
     for (id, values) in [(TrackId(3), Some(range(0, 1))), (TrackId(4), None)] {
         let mut track = Track::new(id, "Other", 1);
         track.route = Route::single(BOXES);
@@ -494,9 +494,9 @@ fn a_clip_pasted_across_tracks_keeps_a_value_only_where_it_fits() {
         if let Some(values) = values {
             apply(
                 &mut p,
-                edit_target(
+                edit_surface(
                     hit.definition.event().unwrap().device,
-                    TargetEdit::AddVariable {
+                    SurfaceEdit::AddVariable {
                         name: "box".into(),
                         values,
                     },
@@ -538,7 +538,7 @@ fn a_clip_pasted_across_tracks_keeps_a_value_only_where_it_fits() {
 #[test]
 fn variables_live_on_the_instance_and_copies_carry_them() {
     let (mut p, device) = four_box_chase(9000);
-    let definition = p.target_view(device).unwrap().instance.definition;
+    let definition = p.surface_view(device).unwrap().instance.definition;
     let before = p.definitions.get(definition).unwrap().clone();
     apply(
         &mut p,
@@ -549,7 +549,7 @@ fn variables_live_on_the_instance_and_copies_carry_them() {
     // The definition never learns of the variable.
     assert_eq!(p.definitions.get(definition).unwrap(), &before);
     let copies: Vec<_> = p[CHASE]
-        .targets(&p.definitions)
+        .surfaces(&p.definitions)
         .map(|t| (t.path().as_str().to_owned(), t.variables().to_vec()))
         .collect();
     assert_eq!(copies.len(), 2);
@@ -561,15 +561,15 @@ fn a_set_round_trips_its_variables_pins_and_control_value() {
     let (mut p, device) = four_box_chase(9000);
     apply(
         &mut p,
-        edit_target(
+        edit_surface(
             device,
-            TargetEdit::AddVariable {
+            SurfaceEdit::AddVariable {
                 name: "group".into(),
                 values: VariableValues::parse("strings, brass").unwrap(),
             },
         ),
     );
-    p.target_view_mut(device).unwrap().instance_mut().variables[1].value =
+    p.surface_view_mut(device).unwrap().instance_mut().variables[1].value =
         Some(PathValue::String("brass".into()));
     let dir = std::env::temp_dir().join(format!("qtable-path-variables-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -586,7 +586,7 @@ fn a_set_round_trips_its_variables_pins_and_control_value() {
     let outside = file::load(&path);
     std::fs::remove_dir_all(&dir).unwrap();
     for written in [
-        "version: 28,",
+        "version: 29,",
         "path: \"/{box}/{group}\"",
         "values: [Range(0, 3),]",
         "values: [Name(\"strings\"), Name(\"brass\")",
@@ -608,13 +608,13 @@ fn removing_a_variable_placed_twice_in_one_segment_takes_the_segment() {
     let (mut p, device) = four_box_chase(9000);
     apply(
         &mut p,
-        edit_target(device, TargetEdit::SetPath("/k/{box}{box}/in".into())),
+        edit_surface(device, SurfaceEdit::SetPath("/k/{box}{box}/in".into())),
     );
     apply(
         &mut p,
-        edit_target(device, TargetEdit::RemoveVariable(key("box"))),
+        edit_surface(device, SurfaceEdit::RemoveVariable(key("box"))),
     );
-    assert_eq!(p.target_view(device).unwrap().path().as_str(), "/k/in");
+    assert_eq!(p.surface_view(device).unwrap().path().as_str(), "/k/in");
 }
 
 #[test]
@@ -622,9 +622,9 @@ fn a_definition_is_not_made_relative_while_a_target_path_holds_braces() {
     let (mut p, device) = four_box_chase(9000);
     apply(
         &mut p,
-        edit_target(device, TargetEdit::SetPath("/kites/{box}".into())),
+        edit_surface(device, SurfaceEdit::SetPath("/kites/{box}".into())),
     );
-    let definition = p.target_view(device).unwrap().instance.definition;
+    let definition = p.surface_view(device).unwrap().instance.definition;
     let make_relative = ProjectEdit::EditDefinition {
         definition,
         edit: edit::DefinitionEdit::MakeRelative {
@@ -637,7 +637,7 @@ fn a_definition_is_not_made_relative_while_a_target_path_holds_braces() {
     // already relative.
     apply(
         &mut p,
-        edit_target(device, TargetEdit::SetPath("/kites".into())),
+        edit_surface(device, SurfaceEdit::SetPath("/kites".into())),
     );
     let error = refused(&p, make_relative);
     assert!(!error.contains("path variable"), "{error}");
@@ -723,7 +723,7 @@ fn every_other_path_that_reaches_an_address_refuses_a_brace_naming_itself() {
     .unwrap();
     engine.execute(Command::Edit(add)).unwrap();
     let mut p = engine.project().clone();
-    let definition = p.tracks[0].devices[0].kind.target().unwrap().definition;
+    let definition = p.tracks[0].devices[0].kind.surface().unwrap().definition;
     p.definitions.get_mut(definition).unwrap().parameters[0].path =
         OscAddress::Relative("/gain{box}".into());
     let saved = std::env::temp_dir().join(format!("qtable-braces-{}.ron", std::process::id()));
@@ -731,7 +731,7 @@ fn every_other_path_that_reaches_an_address_refuses_a_brace_naming_itself() {
         .expect_err("a brace in a parameter path")
         .to_string();
     assert!(
-        parameter.contains("the path of parameter \"Gain\" on Target \"Boxes\""),
+        parameter.contains("the path of parameter \"Gain\" on Surface \"Boxes\""),
         "{parameter}"
     );
     // A stored parameter output (only the test kinds keep one, a Probe's Level).

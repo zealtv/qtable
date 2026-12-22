@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use qtable_engine::edit::{DefinitionEdit, ProjectEdit, TargetEdit};
+use qtable_engine::edit::{DefinitionEdit, ProjectEdit, SurfaceEdit};
 use qtable_engine::engine::{Command, Engine, EngineError};
 use qtable_engine::model::*;
 use qtable_test_support::TestReceiver;
@@ -29,10 +29,10 @@ fn project(receiver: &TestReceiver) -> (Project, EventRef) {
     for (field, value) in definition.fields.iter_mut().zip(hit.arguments) {
         field.default = value;
     }
-    let target = track.devices[0].target_mut().unwrap();
-    target.path = Path::new("/target").unwrap();
+    let surface = track.devices[0].surface_mut().unwrap();
+    surface.path = Path::new("/target").unwrap();
     // The current values start at the new defaults.
-    target.values = TargetValues::default();
+    surface.values = SurfaceValues::default();
     let mut output = Track::new_output(TrackId(2), "Out", "127.0.0.1", receiver.addr().port());
     output.path = Path::new("/out").unwrap();
     (
@@ -190,9 +190,9 @@ fn absolute_zero_field_event_uses_event_budget_and_bundle_while_stopped() {
     let definition = p.event_def_mut(TrackId(1), &event).unwrap();
     definition.path = OscAddress::Absolute("/bang".into());
     definition.fields.clear();
-    // The event has no arguments now, so the Target holds no values for it.
-    let mut target = p.target_view_mut(event.device).unwrap();
-    target.instance_mut().values = TargetValues::default();
+    // The event has no arguments now, so the Surface holds no values for it.
+    let mut surface = p.surface_view_mut(event.device).unwrap();
+    surface.instance_mut().values = SurfaceValues::default();
     p.seed_values();
     let settings = &mut p.outputs[0].output.as_mut().unwrap().stage;
     settings.frame_rate = 1.0;
@@ -310,9 +310,9 @@ fn queued_values_survive_edits_and_transport_stop() {
 
 fn set_value(engine: &mut Engine, event: &EventRef, field: &str, value: OscArgument) {
     engine
-        .execute(Command::Edit(ProjectEdit::EditTarget {
+        .execute(Command::Edit(ProjectEdit::EditSurface {
             device: event.device,
-            edit: TargetEdit::SetFieldValue {
+            edit: SurfaceEdit::SetFieldValue {
                 entry: event.key.clone(),
                 field: FieldKey(field.into()),
                 value,
@@ -378,9 +378,9 @@ fn a_value_edit_is_checked_against_the_field() {
     ] {
         assert!(
             engine
-                .execute(Command::Edit(ProjectEdit::EditTarget {
+                .execute(Command::Edit(ProjectEdit::EditSurface {
                     device: event.device,
-                    edit: TargetEdit::SetFieldValue {
+                    edit: SurfaceEdit::SetFieldValue {
                         entry: event.key.clone(),
                         field: FieldKey(field.into()),
                         value,
@@ -462,7 +462,7 @@ fn replacing_device_with_reused_id_cancels_delayed_hit() {
             track: TrackId(1),
             devices: vec![device],
             definitions,
-            before: None,
+            at: None,
         }))
         .unwrap();
     assert!(engine.project().event_def(TrackId(1), &event).is_some());
@@ -521,20 +521,20 @@ fn replacing_output_with_reused_id_cancels_delayed_hit() {
 fn a_set_saved_without_event_values_loads_with_them_seeded_from_the_defaults() {
     let receiver = TestReceiver::bind().unwrap();
     let (mut p, event) = project(&receiver);
-    let view = p.target_view(event.device).unwrap();
+    let view = p.surface_view(event.device).unwrap();
     assert_eq!(view.value(&event.key, &FieldKey("f1".into())), Some(7.0));
     let dir = std::env::temp_dir().join(format!("qtable-seed-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("set.qtable");
     p.event_def_mut(TrackId(1), &event).unwrap().fields[2].default = OscArgument::Bool(false);
-    // A hand-written set may leave a Target's values out.
-    p.tracks[0].devices[0].target_mut().unwrap().values = TargetValues::default();
+    // A hand-written set may leave a Surface's values out.
+    p.tracks[0].devices[0].surface_mut().unwrap().values = SurfaceValues::default();
     qtable_engine::file::save(&path, &p).unwrap();
     let stored = std::fs::read_to_string(&path).unwrap();
     assert!(!stored.contains("values:"), "{stored}");
     let loaded = qtable_engine::file::load(&path).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
-    let view = loaded.target_view(event.device).unwrap();
+    let view = loaded.surface_view(event.device).unwrap();
     let current: Vec<_> = view
         .event(&event.key)
         .unwrap()

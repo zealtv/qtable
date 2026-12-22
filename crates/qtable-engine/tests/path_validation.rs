@@ -156,6 +156,7 @@ fn a_set_holding_forbidden_characters_loads_round_trips_and_can_be_repaired_inde
             definition: play.clone().into(),
             arguments: vec![],
             variables: Default::default(),
+            chance: Default::default(),
         });
         clip.lanes
             .push(Lane::Events(EventLane { definition: play }));

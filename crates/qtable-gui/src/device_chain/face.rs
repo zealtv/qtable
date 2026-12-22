@@ -1,10 +1,10 @@
 //! One dispatch for the closed set of stored device kinds.
-use super::{monitor_face, particles_face, target_face, triggers_face};
+use super::{monitor_face, particles_face, surface_face, triggers_face};
 use crate::{app::App, control_focus::View, messages::Message};
 use iced::Element;
 use qtable_engine::model::{Definitions, Device, DeviceKind};
 
-/// The body of a device. A Target has the generated face, a Monitor, the Particles and the
+/// The body of a device. A Surface has the generated face, a Monitor, the Particles and the
 /// Triggers devices their own; a kind with no
 /// face of its own (the test kind) shows an empty body, so a kind gets its parameters through
 /// the seam alone.
@@ -18,8 +18,8 @@ pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Elem
     if device.particles().is_some() {
         return particles_face::view(app, device, location);
     }
-    match device.target_view(&app.project().definitions) {
-        Some(_) => target_face::view(app, device, location),
+    match device.surface_view(&app.project().definitions) {
+        Some(_) => surface_face::view(app, device, location),
         None => iced::widget::Space::new().into(),
     }
 }
@@ -34,12 +34,12 @@ pub(crate) fn width(device: &Device, definitions: &Definitions) -> f32 {
     if device.particles().is_some() {
         return particles_face::width(device);
     }
-    match device.target_view(definitions) {
+    match device.surface_view(definitions) {
         // Expanding adds the entry editor and the argument inspector left of the face.
-        Some(target) if device.expanded => {
-            target_face::width(target) + 1.0 + target_face::EDITOR_WIDTH
+        Some(surface) if device.expanded => {
+            surface_face::width(surface) + 1.0 + surface_face::EDITOR_WIDTH
         }
-        Some(target) => target_face::width(target),
+        Some(surface) => surface_face::width(surface),
         None => FACELESS_WIDTH,
     }
 }

@@ -8,12 +8,13 @@
 //! Expanded, the cell widens: a Name column joins, the device Path sits in the title strip, and
 //! the selected row's name and message are typed in place. The last row takes a new message;
 //! Return adds it at the end and leaves the keyboard there, so a list types in line by line.
-//! Rows drag to reorder while expanded, with the Target face's reorder widgets; collapsed,
+//! Rows drag to reorder while expanded, with the Surface face's reorder widgets; collapsed,
 //! nothing selects or drags.
 use super::Action as ChainAction;
 use super::monitor_face::{column_text, heading, scrolled_rows};
-use super::target_face::reorder::{self, Landing, SlotDrag};
+use super::surface_face::reorder::{self, Landing, SlotDrag};
 use crate::app::App;
+use crate::block_lines::refuse;
 use crate::control::help::Help as _;
 use crate::control::path_field::Prefix;
 use crate::control::{self, PathField, SizeRole, Text as TextKind, device_layout};
@@ -52,8 +53,11 @@ pub(crate) enum Action {
     /// A press on the last row while a row is selected: clear the selection and type a new row.
     New(DeviceId),
     Draft(DraftKey, String),
+    /// A line key in the selected row's stack: its whole new text, and the line the keyboard
+    /// goes to (`block_lines`).
+    Lines(DraftKey, String, usize),
     Submit(DraftKey),
-    /// The clipboard's text, read whole after Cmd+V in a message field (`paste_key`).
+    /// The clipboard's text, read whole after Cmd+V in the new-row field (`paste_key`).
     Paste(DraftKey, Option<String>),
     /// Where the dragged row would land now.
     ReorderOver(Option<Landing>),
@@ -200,13 +204,27 @@ pub(super) fn move_selection(app: &mut App, delta: isize) -> bool {
     true
 }
 
-/// Where row `index` sits in the list's scrolled content: its top and its height. Every row is
-/// one label row tall, a row gap apart.
-fn row_span(index: usize) -> (f32, f32) {
-    (
-        index as f32 * (detail::DEVICE_LABEL_ROW + detail::DEVICE_ROW_GAP),
-        detail::DEVICE_LABEL_ROW,
-    )
+/// Where row `index` sits in the list's scrolled content: its top and its height. A row is one
+/// label row tall, a row gap apart, and the selected row a line taller for each further line of
+/// its stack.
+fn row_span(app: &App, id: DeviceId, index: usize) -> (f32, f32) {
+    let chosen = selected(app, id);
+    let height =
+        |row: &TriggerRow| row_height(lines_shown(app, id, row, chosen.as_ref() == Some(&row.key)));
+    let Some((_, list, _)) = list(app, id) else {
+        return (0.0, detail::DEVICE_LABEL_ROW);
+    };
+    let top = list
+        .entries
+        .iter()
+        .take(index)
+        .map(|row| height(row) + detail::DEVICE_ROW_GAP)
+        .sum();
+    let own = list
+        .entries
+        .get(index)
+        .map_or(detail::DEVICE_LABEL_ROW, height);
+    (top, own)
 }
 
 /// After an update: scroll the list a row was just selected in (by an arrow key or a clip's
@@ -219,7 +237,7 @@ pub(crate) fn reveal(app: &mut App) -> Task<Message> {
 fn revealing(app: &mut App) -> Option<impl iced::advanced::widget::Operation<Message> + use<>> {
     let (id, key) = app.device_chain.triggers.reveal.take()?;
     let index = list(app, id).and_then(|(_, list, _)| list.position(&key))?;
-    let (top, height) = row_span(index);
+    let (top, height) = row_span(app, id, index);
     Some(crate::control::viewport::reveal_vertical(
         scroll_id(id),
         top,
@@ -259,6 +277,7 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
             app.drafts.values.insert(key, value);
             app.drafts.errors.remove(&key);
         }
+        Action::Lines(key, text, line) => return crate::block_lines::update(app, key, text, line),
         Action::Submit(key) => return submit(app, key),
         Action::Paste(key, Some(text)) => return paste(app, key, &text),
         Action::Paste(_, None) => {}
@@ -380,10 +399,36 @@ pub(crate) fn submit(app: &mut App, draft: DraftKey) -> Task<Message> {
             );
         }
         (TriggersField::Message, Some(row)) => {
-            if text == row.text() || text.trim().is_empty() {
+            let kept = crate::block_lines::without_blanks(&text);
+            if kept == crate::block_lines::text(&row.block) || kept.is_empty() {
                 return settle(app);
             }
-            // A row holds one message: a fill of several goes in the last row, as new rows.
+            let text = match crate::block_lines::typed(&text, Some(&row.block)) {
+                Ok(text) => text,
+                Err(error) => {
+                    refuse(app, Some(draft), error);
+                    return Task::none();
+                }
+            };
+            // A block of several lines retypes the row whole; the engine refuses a fill group
+            // in it ("a fill makes rows; type it in the new-row field"). So does the one line
+            // left of a block, unchanged: it was a line of the row, so it holds no fill.
+            let left = row
+                .block
+                .lines
+                .iter()
+                .any(|line| crate::block_lines::line_text(line) == kept);
+            if left || crate::block_lines::lines(&kept).len() > 1 {
+                run(
+                    app,
+                    id,
+                    TriggersEdit::Change { row: row.key, text },
+                    Some(draft),
+                    "Message",
+                );
+                return Task::none();
+            }
+            // One line may fill: a fill of several goes in the last row, as new rows.
             let text = match fill_messages(&text) {
                 Ok(messages) if messages.len() > 1 => {
                     let said = format!(
@@ -442,18 +487,9 @@ fn add(app: &mut App, id: DeviceId, text: &str, draft: Option<DraftKey>) -> bool
     }
 }
 
-/// A message refused before any edit: the status bar says why, after "Message:", and the field
-/// keeps its text, outlined.
-fn refuse(app: &mut App, draft: Option<DraftKey>, error: impl std::fmt::Display) {
-    let said = format!("Message: {error}");
-    app.status.show_error(said.clone());
-    if let Some(draft) = draft {
-        app.drafts.errors.insert(draft, said);
-    }
-}
-
-/// Cmd+V in a Triggers message field. The field pastes the clipboard itself, as one line with its
-/// line breaks dropped; this reads the clipboard too, so `paste` can fill from its lines.
+/// Cmd+V in the new-row field. The field pastes the clipboard itself, as one line with its
+/// line breaks dropped; this reads the clipboard too, so `paste` can fill from its lines. A
+/// selected row's field takes a paste of several lines as its own lines (`block_lines::pasted`).
 ///
 /// Only while the field holds the keyboard: a focused field takes the key (`ignored` is false)
 /// and its own paste has just made it the pending field. The click outline outlasts the
@@ -469,13 +505,16 @@ pub(crate) fn paste_key(
         && !modifiers.shift()
         && matches!(key.as_ref(), iced::keyboard::Key::Character("v" | "V"));
     let draft = app.pending_field?;
-    if !paste || ignored || !matches!(draft, DraftKey::Triggers(_, TriggersField::Message)) {
+    let DraftKey::Triggers(id, TriggersField::Message) = draft else {
+        return None;
+    };
+    if !paste || ignored || selected(app, id).is_some() {
         return None;
     }
     Some(iced::clipboard::read().map(move |text| msg(Action::Paste(draft, text))))
 }
 
-/// A paste of several lines into a message field makes a row of each, at the end, as one step,
+/// A paste of several lines into the new-row field makes a row of each, at the end, as one step,
 /// and takes back the one line the field made of them. A paste of one line is the field's own.
 fn paste(app: &mut App, draft: DraftKey, text: &str) -> Task<Message> {
     let DraftKey::Triggers(id, TriggersField::Message) = draft else {
@@ -492,14 +531,6 @@ fn paste(app: &mut App, draft: DraftKey, text: &str) -> Task<Message> {
                 app.drafts.values.insert(draft, kept);
             }
         }
-    }
-    if selected(app, id).is_some() {
-        refuse(
-            app,
-            None,
-            "a paste of several lines makes new rows; paste it in the last row",
-        );
-        return Task::none();
     }
     if add(app, id, text, None) {
         return focus_new(id);
@@ -574,6 +605,16 @@ pub(crate) fn readout(source: &Source) -> String {
         }
         Source::Key(_) => crate::map_mode::labels::control_cell(source),
         Source::Midi(_) => crate::map_mode::labels::short(source),
+    }
+}
+
+/// What a row reads where it has one line of room: its name, else its message, a block's
+/// first line that isn't a comment and the count of the others (`/cue/go 1  +2`).
+pub(crate) fn row_label(row: &TriggerRow) -> String {
+    if row.name.is_empty() {
+        crate::block_lines::compact_text(&row.block)
+    } else {
+        row.name.clone()
     }
 }
 
@@ -729,7 +770,7 @@ fn table<'a>(
             }
             let slot = drag.map(|drag| {
                 if drag.key == row.key {
-                    dragged_title = Some(row.display_name().into_owned());
+                    dragged_title = Some(row_label(row));
                 }
                 let at = drag.over.as_ref().filter(|l| l.beside == row.key);
                 SlotDrag {
@@ -823,15 +864,7 @@ fn line<'a>(
         row![
             field(app, id, TriggersField::Name, &row.name, location, &subject)
                 .width(detail::TRIGGERS_NAME_WIDTH),
-            field(
-                app,
-                id,
-                TriggersField::Message,
-                &row.text(),
-                location,
-                &subject
-            )
-            .width(Length::Fill),
+            container(message_stack(app, id, row, location, &subject)).width(Length::Fill),
         ]
         .spacing(detail::CONTROL_GAP)
         .into()
@@ -846,17 +879,17 @@ fn line<'a>(
                     Length::Fixed(detail::TRIGGERS_NAME_WIDTH),
                     false
                 ),
-                column_text(row.text(), text_ink, Length::Fill, false),
+                column_text(
+                    crate::block_lines::compact_text(&row.block),
+                    text_ink,
+                    Length::Fill,
+                    false,
+                ),
             ]
             .spacing(detail::CONTROL_GAP)
             .into()
         } else {
-            column_text(
-                row.display_name().into_owned(),
-                text_ink,
-                Length::Fill,
-                false,
-            )
+            column_text(row_label(row), text_ink, Length::Fill, false)
         };
         let words = words.info_about(Id::TriggersRow, subject.clone(), Message::Info);
         if device.expanded {
@@ -867,11 +900,92 @@ fn line<'a>(
             words
         }
     };
+    // The selected row grows a line for each further line of its block; the number and the
+    // note stay by its first.
     row![fire, container(middle).width(Length::Fill), note]
         .spacing(detail::CONTROL_GAP)
-        .align_y(iced::Alignment::Center)
-        .height(detail::DEVICE_LABEL_ROW)
+        .align_y(iced::Alignment::Start)
+        .height(row_height(lines_shown(app, id, row, chosen)))
         .into()
+}
+
+/// How many lines row `row` shows: the selected row its stack's, every other row one.
+fn lines_shown(app: &App, id: DeviceId, row: &TriggerRow, chosen: bool) -> usize {
+    if !chosen {
+        return 1;
+    }
+    crate::block_lines::lines(&stack_text(app, id, row)).len()
+}
+
+/// A row's height for `lines` lines.
+fn row_height(lines: usize) -> f32 {
+    let lines = lines.max(1) as f32;
+    lines * detail::DEVICE_LABEL_ROW + (lines - 1.0) * detail::BLOCK_LINE_GAP
+}
+
+/// The selected row's message stack text: its draft, else its block's lines.
+fn stack_text(app: &App, id: DeviceId, row: &TriggerRow) -> String {
+    app.drafts
+        .values
+        .get(&key(id, TriggersField::Message))
+        .cloned()
+        .unwrap_or_else(|| crate::block_lines::text(&row.block))
+}
+
+/// The selected row's message, typed in place as a stack of line fields (`block_lines`): one
+/// field for one line, a line each for a block, the field one control round them all.
+fn message_stack<'a>(
+    app: &'a App,
+    id: DeviceId,
+    row: &TriggerRow,
+    location: View,
+    subject: &Subject,
+) -> Element<'a, Message> {
+    let draft = key(id, TriggersField::Message);
+    let value = stack_text(app, id, row);
+    let error = app.drafts.errors.get(&draft).map(String::as_str);
+    let controls = crate::control::widgets::Controls::new(app.theme, &app.control_focus);
+    let lines = crate::block_lines::lines(&value);
+    let stacked = lines.len() > 1;
+    let control_id = ControlId::field(location, draft);
+    let faces = lines
+        .iter()
+        .enumerate()
+        .map(|(at, line)| {
+            let whole = value.clone();
+            let line_subject = if stacked {
+                Subject::BlockLine(Box::new(subject.clone()), at)
+            } else {
+                subject.clone()
+            };
+            controls.about(&line_subject).text_line(
+                Control::new(
+                    control_id,
+                    Id::TriggersMessage,
+                    TextKind {
+                        placeholder: if at == 0 { "/path" } else { "" }.into(),
+                    },
+                )
+                .role(SizeRole::Row {
+                    height: detail::DEVICE_LABEL_ROW,
+                })
+                .input_id(Some(crate::block_lines::input_id(draft, at)))
+                .invalid(crate::block_lines::refuses(error, at)),
+                line,
+                move |typed| {
+                    msg(Action::Draft(
+                        draft,
+                        crate::block_lines::replaced(&whole, at, &typed),
+                    ))
+                },
+                msg(Action::Submit(draft)),
+                crate::block_lines::keys(&value, at, move |text, line| {
+                    msg(Action::Lines(draft, text, line))
+                }),
+            )
+        })
+        .collect();
+    controls.stack(control_id, true, error.is_some(), faces)
 }
 
 /// A field typed in place: its draft, else `stored`.

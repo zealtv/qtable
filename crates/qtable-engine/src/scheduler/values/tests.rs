@@ -55,7 +55,7 @@ fn value_in(rng: &mut Rng, spec: &ParameterSpec) -> f64 {
     spec.check(value).unwrap()
 }
 
-/// One random set: a five-argument Target parameter (Float, Int, Bool, an Enum and an
+/// One random set: a five-argument Surface parameter (Float, Int, Bool, an Enum and an
 /// unenveloped Float) and the Probe's mapped Level, some arguments enveloped in a playing clip,
 /// some moved by ramps, with a random track delay.
 struct Case {
@@ -80,7 +80,7 @@ impl Case {
             crate::scheduler::tests::project([-300.0, 0.0, 250.0][rng.below(3)], rng.chance(0.5));
         project.tracks[0].set_probe_on(true);
         let track = &mut project.tracks[0];
-        let device = track.first_target_mut_or_insert(&mut project.definitions, || DeviceId(99));
+        let device = track.first_surface_mut_or_insert(&mut project.definitions, || DeviceId(99));
         let device_id = device.id();
         let definition = device.into_definition();
         let kinds = [

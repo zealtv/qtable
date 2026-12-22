@@ -55,7 +55,7 @@ pub(in crate::scheduler) fn add_parameters(
     path: &str,
 ) {
     let (instance, target) = track
-        .first_target_mut_or_insert(definitions, || DeviceId(device))
+        .first_surface_mut_or_insert(definitions, || DeviceId(device))
         .into_split();
     instance.path = Path::new(path).unwrap();
     for n in 0..count {
@@ -103,7 +103,7 @@ pub(in crate::scheduler) fn add_parameters(
     instance.values.conform(target);
 }
 
-/// Two receivers (one with latency), a group with its own path and delay, Targets under paths of
+/// Two receivers (one with latency), a group with its own path and delay, Surfaces under paths of
 /// their own, a Particles device (whose parameters have no address) and a Probe.
 pub(in crate::scheduler) fn project(count: usize) -> Project {
     let mut p = Project {
@@ -155,9 +155,9 @@ fn controls_resolve_each_parameter_once() {
     assert_eq!(
         lookup_counts::searches(),
         0,
-        "a keyed search through a Target's parameters"
+        "a keyed search through a Surface's parameters"
     );
-    // Three Targets send to two receivers, one to one, but each parameter is read once.
+    // Three Surfaces send to two receivers, one to one, but each parameter is read once.
     assert_eq!(lookup_counts::infos(), 4 * 40, "ParameterInfos built");
 }
 
@@ -252,7 +252,7 @@ fn the_rebuild_returns_what_the_keyed_version_did() {
     // Device On no longer decides the controls (each send samples it at its beat), so a device
     // that is off keeps every control it had.
     cases.push((
-        "a Target's Device On off (its controls kept for the send to gate)",
+        "a Surface's Device On off (its controls kept for the send to gate)",
         inactive,
         Box::new(|controls| {
             assert!(controls.iter().any(from_track(1)));
@@ -262,7 +262,7 @@ fn the_rebuild_returns_what_the_keyed_version_did() {
     let mut probe_off = base.clone();
     probe_off.track_mut(TrackId(4)).unwrap().set_probe_on(false);
     cases.push((
-        "a Probe switched off beside an active Target (its controls kept too)",
+        "a Probe switched off beside an active Surface (its controls kept too)",
         probe_off,
         Box::new(move |controls| {
             assert!(controls.iter().any(from_track(4)));
@@ -300,7 +300,7 @@ fn the_rebuild_returns_what_the_keyed_version_did() {
     let mut to_self = base.clone();
     to_self.outputs[1]
         .devices
-        .push(NewDevice::Target.build(DeviceId(90), &mut to_self.definitions));
+        .push(NewDevice::Surface.build(DeviceId(90), &mut to_self.definitions));
     add_parameters(
         &mut to_self.outputs[1],
         &mut to_self.definitions,
@@ -309,7 +309,7 @@ fn the_rebuild_returns_what_the_keyed_version_did() {
         "/self",
     );
     cases.push((
-        "a Target on a receiver",
+        "a Surface on a receiver",
         to_self,
         Box::new(|controls| assert!(controls.iter().any(from_track(1001)))),
     ));
@@ -317,10 +317,10 @@ fn the_rebuild_returns_what_the_keyed_version_did() {
     main.main = Track::new_output(TrackId(0), "main", "127.0.0.1", 11).with_path("/main");
     main.main
         .devices
-        .push(NewDevice::Target.build(DeviceId(91), &mut main.definitions));
+        .push(NewDevice::Surface.build(DeviceId(91), &mut main.definitions));
     add_parameters(&mut main.main, &mut main.definitions, 91, 6, "/m");
     cases.push((
-        "a Target on Main",
+        "a Surface on Main",
         main,
         Box::new(|controls| assert!(controls.iter().any(from_track(0)))),
     ));

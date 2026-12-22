@@ -2,7 +2,7 @@ use super::*;
 
 /// The parameter pipeline every parameter takes: base, modulation, clamp to the spec, mapping,
 /// processors. `offset` is the sum of the runtime modulation offsets on this argument, in control
-/// units (0.0 where nothing modulates it). `mapping` is None where a kind has none (a Target's
+/// units (0.0 where nothing modulates it). `mapping` is None where a kind has none (a Surface's
 /// values already sit in the receiver's units), which passes the clamped value through untouched.
 /// The result is the value in the receiver's units; the argument's `Conversion` turns it into the
 /// sent OSC type (the "send" step). Processors acquire implementations later.

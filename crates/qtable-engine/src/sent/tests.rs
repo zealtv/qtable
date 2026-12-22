@@ -522,3 +522,194 @@ fn probe_tap_cost_per_message() {
         );
     }
 }
+
+// ---- What a Track Monitor sees from its place (decided 2026-12-21). ----
+
+mod upstream {
+    use super::*;
+    use crate::model::{ClipId, DeviceId, DeviceRef, EventRef, ParameterKey, ParameterRef};
+
+    const TRACK: TrackId = TrackId(1);
+    const TRIGGERS: DeviceId = DeviceId(1);
+    const PARTICLES: DeviceId = DeviceId(2);
+    const MONITOR: DeviceId = DeviceId(3);
+    const TARGET: DeviceId = DeviceId(4);
+
+    fn own() -> Source {
+        Source::clip(TRACK, ClipId(1), 0)
+    }
+
+    fn hit(device: DeviceId) -> Source {
+        Source::hit(TRACK, ClipId(1), 0, Some(device))
+    }
+
+    fn parameter(device: DeviceId) -> Source {
+        ParameterRef {
+            track: TRACK,
+            device: DeviceRef::Chain(device),
+            key: ParameterKey("level".into()),
+        }
+        .source()
+    }
+
+    fn control(device: DeviceId) -> Source {
+        Source::control(
+            TRACK,
+            &EventRef {
+                device,
+                key: crate::model::EntryKey("bang".into()),
+            },
+        )
+    }
+
+    /// A log fed `messages` (source, address, milliseconds after the start), all to `OUT`.
+    fn log(messages: &[(Source, &str, u64)]) -> (SentLog, Instant) {
+        let (tap, mut log) = channel(QUEUE);
+        log.switch().set(true);
+        let start = Instant::now();
+        for &(source, address, ms) in messages {
+            tap.queue
+                .try_send(SentMessage {
+                    at: start + Duration::from_millis(ms),
+                    output: OUT,
+                    track: source.track(),
+                    source,
+                    kind: MessageKind::Event,
+                    address: address.into(),
+                    args: vec![OscType::Float(ms as f32)],
+                })
+                .unwrap();
+        }
+        log.drain();
+        (log, start)
+    }
+
+    /// A Monitor at `MONITOR`'s place in the chain Triggers, Particles, Monitor, Surface.
+    fn between() -> SentScope {
+        SentScope::Upstream {
+            track: TRACK,
+            leave_out: vec![MONITOR, TARGET],
+        }
+    }
+
+    fn recent(log: &SentLog, scope: &SentScope) -> Vec<String> {
+        let mut seen: Vec<_> = log
+            .recent(scope, usize::MAX)
+            .into_iter()
+            .map(|sent| sent.address)
+            .collect();
+        seen.sort();
+        seen
+    }
+
+    fn table(log: &SentLog, scope: &SentScope, now: Instant) -> Vec<(String, u64)> {
+        log.table(scope, now)
+            .into_iter()
+            .map(|row| (row.address, row.count))
+            .collect()
+    }
+
+    #[test]
+    fn a_track_monitor_shows_the_clip_and_its_left_and_none_of_a_surface_to_its_right() {
+        // Every cause of a Surface's sends (a clip's hit, a bang by hand, a parameter value) is
+        // left out alike; the clip's own message, Triggers' rows and Particles' stream show.
+        let (log, start) = log(&[
+            (own(), "/own", 0),
+            (hit(TRIGGERS), "/row", 1),
+            (control(TRIGGERS), "/row/by-hand", 1),
+            (Source::generator(TRACK, PARTICLES, "update"), "/points", 2),
+            (hit(TARGET), "/target/hit", 3),
+            (control(TARGET), "/target/bang", 4),
+            (parameter(TARGET), "/target/level", 5),
+        ]);
+        assert_eq!(
+            recent(&log, &between()),
+            ["/own", "/points", "/row", "/row/by-hand"]
+        );
+        assert_eq!(
+            table(&log, &between(), start),
+            [
+                ("/own".to_owned(), 1),
+                ("/points".to_owned(), 1),
+                ("/row".to_owned(), 1),
+                ("/row/by-hand".to_owned(), 1)
+            ]
+        );
+        // At the far right it leaves out only itself: the whole track, as before.
+        let last = SentScope::Upstream {
+            track: TRACK,
+            leave_out: vec![MONITOR],
+        };
+        assert_eq!(recent(&log, &last).len(), 7);
+        assert_eq!(table(&log, &last, start).len(), 7);
+        // At the far left, every device is at or after it: the clip's own messages only.
+        let first = SentScope::Upstream {
+            track: TRACK,
+            leave_out: vec![MONITOR, TRIGGERS, PARTICLES, TARGET],
+        };
+        assert_eq!(recent(&log, &first), ["/own"]);
+        assert_eq!(table(&log, &first, start), [("/own".to_owned(), 1)]);
+    }
+
+    #[test]
+    fn two_devices_on_one_address_keep_a_row_each_and_a_monitor_adds_up_those_it_sees() {
+        let (log, start) = log(&[
+            (hit(TRIGGERS), "/x", 0),
+            (hit(TRIGGERS), "/x", 1),
+            (hit(TARGET), "/x", 2),
+            (own(), "/x", 3),
+        ]);
+        let [row] = log.table(&between(), start).try_into().unwrap();
+        assert_eq!(row.count, 3, "Triggers twice and the clip, not the Target");
+        // The latest message it sees, not the Surface's later one.
+        assert_eq!(
+            (row.source, row.last_args.clone()),
+            (own(), vec![OscType::Float(3.0)])
+        );
+        let [all] = log.table(&SentScope::All, start).try_into().unwrap();
+        assert_eq!(all.count, 4);
+        let (log, start) =
+            super::upstream::log(&[(hit(TRIGGERS), "/x", 0), (hit(TARGET), "/x", 9)]);
+        let [row] = log.table(&between(), start).try_into().unwrap();
+        assert_eq!(
+            (row.count, row.source, row.last_args),
+            (1, hit(TRIGGERS), vec![OscType::Float(0.0)])
+        );
+    }
+
+    #[test]
+    fn what_a_device_since_deleted_sent_still_shows_and_other_tracks_never_do() {
+        // A Particles device deleted while playing sends each point's End as it goes: it no
+        // longer sits to anyone's right, so it isn't left out.
+        let gone = DeviceId(99);
+        let other = Source::hit(TrackId(2), ClipId(2), 0, Some(TRIGGERS));
+        let (log, _) = log(&[
+            (Source::generator(TRACK, gone, "end"), "/end", 0),
+            (other, "/other", 1),
+            (Source::Output(OUT), "/output", 2),
+        ]);
+        assert_eq!(recent(&log, &between()), ["/end"]);
+        assert!(
+            between().admits(OUT, Some(TRACK), None),
+            "a clip's own message"
+        );
+        assert!(!between().admits(OUT, Some(TRACK), Some(TARGET)));
+        assert!(!between().admits(OUT, Some(TrackId(2)), None));
+        assert!(!between().admits(OUT, None, None), "an Output's own send");
+    }
+
+    #[test]
+    fn a_device_moved_across_the_monitor_takes_its_rows_and_its_earlier_messages_at_once() {
+        // The filter applies when the view is read, so a move changes what shows straight away,
+        // earlier messages included.
+        let (log, start) = log(&[(hit(TARGET), "/target", 0), (own(), "/own", 1)]);
+        assert_eq!(recent(&log, &between()), ["/own"]);
+        let moved_left = SentScope::Upstream {
+            track: TRACK,
+            leave_out: vec![MONITOR],
+        };
+        assert_eq!(recent(&log, &moved_left), ["/own", "/target"]);
+        assert_eq!(table(&log, &moved_left, start).len(), 2);
+        assert_eq!(table(&log, &between(), start).len(), 1);
+    }
+}

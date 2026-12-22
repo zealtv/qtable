@@ -402,8 +402,8 @@ mod tests {
             project.tracks[0].mixer.active = false;
         }
         let device = project.tracks[0].devices[0].id;
-        let target = project.definition_of_mut(device).unwrap();
-        target.parameters.push(ParameterDef {
+        let surface = project.definition_of_mut(device).unwrap();
+        surface.parameters.push(ParameterDef {
             key: EntryKey("gate".into()),
             name: String::new(),
             path: OscAddress::Relative("/gate".into()),
@@ -524,7 +524,7 @@ mod tests {
         }
     }
 
-    /// The base project with a Particles device ahead of the Target, and an envelope on each of
+    /// The base project with a Particles device ahead of the Surface, and an envelope on each of
     /// its Clear (a toggle: it jumps at launch, at its step and at the wrap) and its Rate.
     fn particles_project() -> Project {
         let mut project = project(false);
@@ -562,7 +562,7 @@ mod tests {
     }
 
     #[test]
-    fn a_parameter_with_no_address_plans_no_jump_but_the_target_beside_it_still_does() {
+    fn a_parameter_with_no_address_plans_no_jump_but_the_surface_beside_it_still_does() {
         let start = Instant::now();
         let mut clock = InternalClock::default();
         clock.play(start);
@@ -577,7 +577,7 @@ mod tests {
             })
             .flatten()
             .collect();
-        // The Target's gate jumps at launch and at its step (the control that proves the rig).
+        // The Surface's gate jumps at launch and at its step (the control that proves the rig).
         assert!(
             jumped.iter().any(|field| field.parameter.key.0 == "gate"),
             "{jumped:?}"
@@ -626,7 +626,7 @@ mod tests {
             sim.run_until(sim.start + MS(ms));
             clear.push(value(&sim, ms, "clear"));
         }
-        // The same steps the Target's gate takes, so the snapshot follows the envelope.
+        // The same steps the Surface's gate takes, so the snapshot follows the envelope.
         assert_eq!(clear, [Some(0.0), Some(1.0), Some(0.0), Some(1.0)]);
         assert!(value(&sim, 650, "rate").is_some());
         let jump_frames = sim
@@ -634,7 +634,7 @@ mod tests {
             .iter()
             .filter(|frame| frame.profile.jump.is_some())
             .count();
-        // Only the Target's gate jumps (launch, step, wrap, step); the Particles lanes add none.
+        // Only the Surface's gate jumps (launch, step, wrap, step); the Particles lanes add none.
         assert_eq!(jump_frames, 4, "{:?}", sim.frames);
     }
 

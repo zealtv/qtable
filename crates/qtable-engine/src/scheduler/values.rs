@@ -2,8 +2,9 @@
 //!
 //! `Values` answers four reads for the stages (`sample`, `next_frame`, `follows`, `values`) and one
 //! for code off the scheduler thread (`read`). Two kinds of contributor feed it. The envelope
-//! index (`Automation`) gives each argument's **setter**: the override if a hand has taken the
-//! argument, else the live envelope's value, else the held value, else the stored value. An
+//! index (`Automation`) gives each argument's **setter**: the newest of a setter line's write and
+//! the override if a hand has taken the argument, else the live envelope's value, else the held
+//! value, else the stored value. An
 //! `Offset` contributor gives **offsets**: modulation in control units, added to the setter
 //! before the one clamp in `parameter_value_flow`, so that
 //!
@@ -108,6 +109,47 @@ impl Values {
         self.envelopes.control(at, manual, reenable);
     }
 
+    /// What setter lines may write from the next sync on: see `Automation::set_targets`.
+    pub fn set_targets(&mut self, targets: &Arc<[FieldRef]>) {
+        self.envelopes.set_targets(targets);
+    }
+
+    /// One setter line's write at the musical instant `at`: see `Automation::write`. A later line
+    /// of the same hit reads it at once.
+    pub fn write(&mut self, target: &FieldRef, value: f64, at: Instant) -> bool {
+        self.envelopes.write(target, value, at)
+    }
+
+    /// The instant a write at `at` is stamped with: later where something newer already stands. A
+    /// line that writes reads there too, so it sees the lines above it.
+    pub fn write_instant(&self, at: Instant) -> Instant {
+        self.envelopes.write_instant(at)
+    }
+
+    /// `field`'s own value at the musical instant `at`, in control units, with no offset: what
+    /// `x op= e` starts from. None where nothing indexes it.
+    pub fn own(&self, field: &FieldRef, at: Instant) -> Option<f64> {
+        let mut values = [0.0; FieldDef::MAX_ARGUMENTS];
+        let setters = self.envelopes.setters(&field.parameter, at, &mut values)?;
+        let index = setters.positions.iter().position(|p| p.key == *field)?;
+        Some(values[index])
+    }
+
+    /// Where the write log ends now, for `written_since`.
+    pub fn write_mark(&self) -> u64 {
+        self.envelopes.write_mark()
+    }
+
+    #[cfg(test)]
+    pub fn write_log_len(&self) -> usize {
+        self.envelopes.write_log_len()
+    }
+
+    /// Each control written since `mark`, with the stamp of its last write.
+    pub fn written_since(&self, mark: u64) -> impl Iterator<Item = (&FieldRef, Instant)> {
+        self.envelopes.written_since(mark)
+    }
+
     /// The setter of every driven argument at `at`, with its automation state, for the
     /// Snapshot. Offsets are left out, so a control shows what sets it, not its modulation.
     pub fn values(&self, at: Instant) -> Vec<AutomationValue> {
@@ -147,9 +189,9 @@ impl Values {
 
     /// Each argument of `parameter` as it stands at the musical instant `musical`, in control
     /// units: where a state indexes the parameter there, `values` holds what sets each argument
-    /// (the override, else the envelope, else the held value, else the stored base then) plus
+    /// (a write or the override, else the envelope, else the held value, else the stored base then) plus
     /// any offset, in the order of the positions returned. Where none does, the project whose
-    /// stored values were in force then. A following hit reads its Target's path variables
+    /// stored values were in force then. A following hit reads its Surface's path variables
     /// through this when it is sent, so a hand move made after its beat doesn't reach it.
     pub(super) fn in_force<'a>(
         &'a self,
@@ -194,7 +236,7 @@ impl Values {
     }
 
     /// The next output time at or after `from` that `target` needs a frame for, through an output
-    /// `delay_ms` late: an envelope's next changing segment or boundary, or a moving offset.
+    /// `delay_ms` late: an envelope's next changing segment or boundary, a write, or a moving offset.
     pub fn next_frame(
         &self,
         target: &ParameterRef,

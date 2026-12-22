@@ -26,6 +26,7 @@ fn clip_track(definitions: &mut Definitions, id: u64, output: TrackId, delay_ms:
         definition: definition.into(),
         arguments: vec![],
         variables: Default::default(),
+        chance: Default::default(),
     }];
     track.slots[0].clip = Some(clip);
     track
@@ -33,7 +34,7 @@ fn clip_track(definitions: &mut Definitions, id: u64, output: TrackId, delay_ms:
 
 /// A launch from stopped: output A owes 200 parameter values (200 datagrams with Bundle Off); a
 /// hit on B is due 0.1 ms in, and one on A 0.2 ms in. Plain: 200 volumes, sent as transport-start
-/// values. `automated`: two Target tracks whose clips drive 100 parameters each, as in the
+/// values. `automated`: two Surface tracks whose clips drive 100 parameters each, as in the
 /// measurement harness's arm i, so the launch is also two exact jumps due at once. Returns
 /// addresses in arrival order.
 fn launch_order(automated: bool) -> Vec<String> {
@@ -79,8 +80,8 @@ fn launch_order_with(automated: bool, b_delay: f64, a_delay: f64, shared: bool) 
             let device_id = DeviceId(500 + n);
             let mut track = Track::new(TrackId(500 + n), "envelopes", 1);
             track.route = Route::single(A);
-            let device = track.first_target_mut_or_insert(&mut project.definitions, || device_id);
-            let target = device.into_definition();
+            let device = track.first_surface_mut_or_insert(&mut project.definitions, || device_id);
+            let surface = device.into_definition();
             let mut clip = Clip::new(
                 ClipId(500 + n),
                 "automation",
@@ -90,7 +91,7 @@ fn launch_order_with(automated: bool, b_delay: f64, a_delay: f64, shared: bool) 
             .unwrap();
             for i in keys {
                 let key = format!("p{i}");
-                target.parameters.push(ParameterDef {
+                surface.parameters.push(ParameterDef {
                     key: EntryKey(key.clone()),
                     name: String::new(),
                     path: OscAddress::Relative(format!("/parameter/{key}")),
@@ -286,12 +287,12 @@ fn backlog_project(port: u16, bundle: bool) -> Project {
     let device_id = DeviceId(500);
     let mut track = Track::new(TrackId(500), "envelopes", 1);
     track.route = Route::single(A);
-    let device = track.first_target_mut_or_insert(&mut project.definitions, || device_id);
-    let target = device.into_definition();
+    let device = track.first_surface_mut_or_insert(&mut project.definitions, || device_id);
+    let surface = device.into_definition();
     let mut clip = Clip::new(ClipId(500), "ramp", BeatTime(WRAP), LIVE_CLIP_PALETTE[0]).unwrap();
     for i in 0..16 {
         let key = format!("p{i}");
-        target.parameters.push(ParameterDef {
+        surface.parameters.push(ParameterDef {
             key: EntryKey(key.clone()),
             name: String::new(),
             path: OscAddress::Relative(format!("/parameter/{key}")),

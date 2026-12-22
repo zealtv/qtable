@@ -79,7 +79,7 @@ pub(crate) struct Control<K, Key: ControlKey> {
     pub role: SizeRole,
     pub state: State,
     /// The id of a field's text input when it is not the one its `ControlId` names: a draft
-    /// that a focus operation must find under another id (the Target face's exact draft).
+    /// that a focus operation must find under another id (the Surface face's exact draft).
     pub input_id: Option<iced::widget::Id>,
     /// Where a double click returns the control, in the units the widget publishes (a fraction
     /// for Slider and Dial). `None` leaves a double click alone.
@@ -320,10 +320,10 @@ pub(crate) enum ValueFormat {
     Parameter(&'static ParameterSpec),
     /// Two to four decimals, for floats without a `ParameterSpec` yet (tempo, mapping).
     Float,
-    /// A Target field's value by its type: Int rounds to a whole number, the rest read as
+    /// A Surface field's value by its type: Int rounds to a whole number, the rest read as
     /// `Float`. How the face's controls show a value.
     Field(FieldType),
-    /// A Target field's Min or Max by its type, as stored: an Int bound as written, a Float
+    /// A Surface field's Min or Max by its type, as stored: an Int bound as written, a Float
     /// bound to its shortest decimals (two at least). How the definition editor shows a range.
     FieldBound(FieldType),
 }

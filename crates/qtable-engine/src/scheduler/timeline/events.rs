@@ -91,6 +91,49 @@ impl Timeline {
                 .saturating_mul(self.passes.saturating_sub(1)),
         )
     }
+    /// Sum per-hit message weights before a sequential cursor without walking missed loops.
+    pub fn weight_before(
+        self,
+        clip: &Clip,
+        order: &[usize],
+        cursor: u64,
+        weight: &impl Fn(usize) -> u64,
+    ) -> u64 {
+        let sum = |range: std::ops::Range<usize>, count: u64| {
+            order[range]
+                .iter()
+                .take(usize::try_from(count).unwrap_or(usize::MAX))
+                .map(|&i| weight(i))
+                .sum::<u64>()
+        };
+        if let Some(c) = self.continuation {
+            let old = self.previous(c);
+            let prefix = old.dispatched_events(clip, order, c.at);
+            if cursor <= prefix {
+                return old.weight_before(clip, order, cursor, weight);
+            }
+            return old
+                .weight_before(clip, order, prefix, weight)
+                .saturating_add(sum(
+                    self.range(clip, order, c.position, self.region.end),
+                    cursor - prefix,
+                ));
+        }
+        let first = self.first_range(clip, order);
+        if cursor <= first.len() as u64 {
+            return sum(first, cursor);
+        }
+        let first_count = first.len() as u64;
+        let repeat = self.repeat_range(clip, order);
+        let count = repeat.len() as u64;
+        let remaining = cursor - first_count;
+        let cycles = remaining.checked_div(count).unwrap_or(0);
+        let tail = remaining.checked_rem(count).unwrap_or(0);
+        sum(first, first_count)
+            .saturating_add(sum(repeat.clone(), count).saturating_mul(cycles))
+            .saturating_add(sum(repeat, tail))
+    }
+
     /// Hits strictly before `beat` have gone; boundary hits remain pending.
     pub fn dispatched_events(self, clip: &Clip, order: &[usize], beat: BeatTime) -> u64 {
         if let Some(c) = self.continuation {

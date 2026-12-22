@@ -95,7 +95,7 @@ pub(crate) fn reset_after_history(app: &mut App) {
     app.pending_field = None;
     app.tempo_input = crate::fields::format_tempo(app.project().tempo.bpm());
     app.parameter_gesture.clear_held();
-    crate::device_chain::target_face::reset_face(app);
+    crate::device_chain::surface_face::reset_face(app);
     app.close_overlay();
     crate::clip_actions::cancel_rename(app);
     app.header_actions.renaming = None;

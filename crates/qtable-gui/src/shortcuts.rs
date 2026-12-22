@@ -130,7 +130,7 @@ fn open_settings(app: &mut App) -> Task<Message> {
 }
 
 /// Commits what a click elsewhere would commit (`typing::commit_all`): the pending field, a
-/// rename in the grid or the Detail View and a value typed on a Target face. Returns false if
+/// rename in the grid or the Detail View and a value typed on a Surface face. Returns false if
 /// the engine rejected one. A rejected field is put back as the pending field, as Enter does. A
 /// text field keeps its draft, so it still shows what the next save would commit and the next
 /// save refuses again until Escape drops it; a number box has given up the typed text

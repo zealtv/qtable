@@ -2,7 +2,7 @@
 //!
 //! This is the input side only. [`fetch`] asks an OSCQuery server for its tree and for
 //! `?HOST_INFO`; [`SourceTree`] and [`HostInfo`] hold what came back with every raw attribute, so
-//! a later step can map it onto Targets and a snapshot stored with a set can keep the server's
+//! a later step can map it onto Surfaces and a snapshot stored with a set can keep the server's
 //! own words. Nothing here touches the project model, and nothing sends OSC.
 //!
 //! The reader follows the OSCQuery proposal as the import mapping rules read it on 2026-12-06 (commit

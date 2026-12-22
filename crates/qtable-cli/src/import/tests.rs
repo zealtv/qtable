@@ -169,9 +169,9 @@ fn an_import_reads_the_receiver_adds_it_in_one_edit_and_saves_the_set() {
     assert!(snapshot.fetched_at.is_some());
     assert_eq!(saved.outputs.len(), 1);
     let brass = &saved.tracks[1];
-    let target = brass.devices.last().unwrap();
+    let surface = brass.devices.last().unwrap();
     assert_eq!(
-        saved.target_view(target.id).unwrap().path().as_str(),
+        saved.surface_view(surface.id).unwrap().path().as_str(),
         "/brass"
     );
     // The track nobody chose is as it was.

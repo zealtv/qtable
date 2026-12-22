@@ -1,4 +1,4 @@
-//! Envelopes on a set with mixed event and envelope lanes on a Target's arguments: each lane reads
+//! Envelopes on a set with mixed event and envelope lanes on a Surface's arguments: each lane reads
 //! its axis from its argument's control, and clip and envelope markers round-trip, with a bad
 //! region refused. The set was first written by the format-8 writer; its file keeps that name.
 use qtable_engine::{file, model::*};
@@ -14,8 +14,8 @@ fn an_envelope_lane_takes_its_axis_from_its_arguments_control() {
     project.validate().unwrap();
     let track = &project.tracks[1];
     let clip = track.slots[0].clip.as_ref().unwrap();
-    let target = track.devices[0].target_view(&project.definitions).unwrap();
-    let fields = &target.parameters()[0].fields;
+    let surface = track.devices[0].surface_view(&project.definitions).unwrap();
+    let fields = &surface.parameters()[0].fields;
     let axes: Vec<_> = clip
         .lanes
         .iter()

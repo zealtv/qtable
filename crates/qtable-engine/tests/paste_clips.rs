@@ -191,6 +191,7 @@ fn a_paste_naming_no_clip_a_slot_twice_or_a_track_without_clips_is_refused_and_c
         .into(),
         arguments: Vec::new(),
         variables: Default::default(),
+        chance: Default::default(),
     });
     for clips in [
         Vec::new(),
@@ -219,10 +220,10 @@ fn a_paste_naming_no_clip_a_slot_twice_or_a_track_without_clips_is_refused_and_c
 }
 
 #[test]
-fn a_column_playing_a_target_pasted_onto_a_track_without_one_adds_its_definition_once() {
+fn a_column_playing_a_surface_pasted_onto_a_track_without_one_adds_its_definition_once() {
     let mut p = project();
     let cue = OscAddress::Relative("/cue".into());
-    // T1's A and B each play /cue (i) on T1's Target; T2 has no devices at all.
+    // T1's A and B each play /cue (i) on T1's Surface; T2 has no devices at all.
     for (slot, value) in [(4, 1), (5, 2)] {
         let hit = p
             .hit(
@@ -262,7 +263,7 @@ fn a_column_playing_a_target_pasted_onto_a_track_without_one_adds_its_definition
     let p = engine.project();
     let right = p.track(RIGHT).unwrap();
     let events: Vec<_> = right
-        .targets(&p.definitions)
+        .surfaces(&p.definitions)
         .flat_map(|t| t.events())
         .map(|e| e.path.clone())
         .collect();
@@ -278,6 +279,6 @@ fn a_column_playing_a_target_pasted_onto_a_track_without_one_adds_its_definition
     }
     // The two clips' reports are summed: each adopted its one lane.
     assert_eq!(report.adopted_lanes, 2);
-    // T1 keeps its own Target and clips.
+    // T1 keeps its own Surface and clips.
     assert_eq!(names(p, LEFT)[4..6], ["A", "B"]);
 }

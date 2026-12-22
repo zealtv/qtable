@@ -1,7 +1,7 @@
 use super::*;
 use crate::model::{
     DefinitionId, DeviceId, MonitorDevice, PULSE_BEAT_OUTPUT, PULSE_LEVEL_OUTPUT, PulseDevice,
-    TargetDevice, TrackId,
+    SurfaceDevice, TrackId,
 };
 use driver::{Driver, Timeline};
 use std::time::Instant;
@@ -179,7 +179,7 @@ fn periods_are_clamped_to_sixty_hertz_and_one_second() {
 fn only_generating_kinds_build_a_generator() {
     assert!(
         build(
-            &DeviceKind::Target(TargetDevice::new(DefinitionId(1))),
+            &DeviceKind::Surface(SurfaceDevice::new(DefinitionId(1))),
             None
         )
         .is_none()

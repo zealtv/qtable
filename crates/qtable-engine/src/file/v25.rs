@@ -125,7 +125,7 @@ struct Track25 {
     path: model::Path,
     #[serde(default)]
     fold_state: bool,
-    slots: Vec<Slot>,
+    slots: Vec<super::v28::Slot28>,
     #[serde(default)]
     output: Option<Output>,
 }
@@ -166,7 +166,11 @@ impl Track25 {
             group: self.group,
             path: self.path,
             fold_state: self.fold_state,
-            slots: self.slots,
+            slots: self
+                .slots
+                .into_iter()
+                .map(super::v28::Slot28::upgrade)
+                .collect(),
             output: self.output,
             width: None,
         }
@@ -195,7 +199,7 @@ fn yes_by_default() -> bool {
 /// The device kinds format 25 holds.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 enum DeviceKind25 {
-    Target(TargetDevice),
+    Target(SurfaceDevice),
     Monitor(MonitorDevice),
     Particles(Box<ParticlesDevice>),
     #[cfg(feature = "test-kinds")]
@@ -212,7 +216,7 @@ impl Device25 {
             active: self.active,
             expanded: self.expanded,
             kind: match self.kind {
-                DeviceKind25::Target(target) => DeviceKind::Target(target),
+                DeviceKind25::Target(target) => DeviceKind::Surface(target),
                 DeviceKind25::Monitor(monitor) => DeviceKind::Monitor(monitor),
                 DeviceKind25::Particles(particles) => DeviceKind::Particles(particles),
                 #[cfg(feature = "test-kinds")]

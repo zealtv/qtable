@@ -1,0 +1,624 @@
+Argument "pick(0..48)"
+    gives=Int field=Some(Int) key=1b4290970e2c945b count=Some(49) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 49 }
+    i22 i35 i48 i37 i40 i27 i4 i2 i15 i30 i37 i9 i33 i21 i37 i30 
+Argument "pick( 0..48 )"
+    gives=Int field=Some(Int) key=1b4290970e2c945b count=Some(49) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 49 }
+    i22 i35 i48 i37 i40 i27 i4 i2 i15 i30 i37 i9 i33 i21 i37 i30 
+Argument "pick (0..48)"
+    gives=Int field=Some(Int) key=1b4290970e2c945b count=Some(49) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 49 }
+    i22 i35 i48 i37 i40 i27 i4 i2 i15 i30 i37 i9 i33 i21 i37 i30 
+Argument " pick(0..48) "
+    gives=Int field=Some(Int) key=1b4290970e2c945b count=Some(49) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 49 }
+    i22 i35 i48 i37 i40 i27 i4 i2 i15 i30 i37 i9 i33 i21 i37 i30 
+Argument "pick(0 .. 48)"
+    gives=Int field=Some(Int) key=1b4290970e2c945b count=Some(49) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 49 }
+    i22 i35 i48 i37 i40 i27 i4 i2 i15 i30 i37 i9 i33 i21 i37 i30 
+Argument "pick(48..0)"
+    gives=Int field=Some(Int) key=95eeae2df81f0453 count=Some(49) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 49 }
+    i32 i41 i38 i26 i39 i36 i24 i41 i33 i40 i39 i40 i22 i42 i25 i43 
+Argument "pick(0..47, 48)"
+    gives=Int field=Some(Int) key=9578b050a516928a count=Some(49) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 49 }
+    i42 i36 i1 i11 i0 i16 i30 i17 i20 i28 i13 i7 i46 i35 i11 i10 
+Argument "pick(0..7, 12, 20..23)"
+    gives=Int field=Some(Int) key=b1791509dcbe3bc0 count=Some(13) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 13 }
+    i0 i12 i1 i3 i1 i12 i2 i0 i1 i22 i3 i1 i4 i21 i21 i3 
+Argument "pick(5..5)"
+    gives=Int field=Some(Int) key=3aa2430266720e3d count=Some(1) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 1 }
+    i5 i5 i5 i5 i5 i5 i5 i5 i5 i5 i5 i5 i5 i5 i5 i5 
+Argument "pick(1)"
+    gives=Int field=Some(Int) key=75d8ff7a8e68014e count=Some(1) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 1 }
+    i1 i1 i1 i1 i1 i1 i1 i1 i1 i1 i1 i1 i1 i1 i1 i1 
+Argument "pick(-1, 0, 1)"
+    gives=Int field=Some(Int) key=3fa4ca1f48a8c1d4 count=Some(3) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 3 }
+    i-1 i0 i0 i0 i-1 i1 i0 i1 i0 i1 i1 i1 i1 i-1 i-1 i0 
+Argument "pick(+1, 2)"
+    gives=Int field=Some(Int) key=827a059af93fc2a1 count=Some(2) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 2 }
+    i1 i2 i2 i2 i2 i1 i2 i2 i1 i2 i1 i1 i1 i1 i1 i1 
+Argument "pick(-3..3)"
+    gives=Int field=Some(Int) key=6012e6fba750c858 count=Some(7) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 7 }
+    i0 i3 i3 i-3 i-2 i-1 i-3 i3 i-1 i1 i-1 i3 i2 i3 i3 i2 
+Argument "pick(+1..+4)"
+    gives=Int field=Some(Int) key=9b6fc70328823aee count=Some(4) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 4 }
+    i3 i1 i1 i3 i2 i4 i1 i2 i1 i3 i1 i4 i4 i1 i4 i4 
+Argument "pick(-2147483648..2147483647)"
+    gives=Int field=Some(Int) key=c4e9bc9dd47e9951 count=Some(4294967296) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 4294967296 }
+    i-155681354 i-1721048803 i1568344863 i-830001069 i1770336812 i1823553964 i-386200118 i1461941184 i-747180694 i-380341844 i494354642 i1737811531 i629798622 i106849186 i2033713400 i-1548122459 
+Argument "pick(0..2147483647)"
+    gives=Int field=Some(Int) key=73d979af950bbcbb count=Some(2147483648) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 2147483648 }
+    i1182277245 i1538851187 i1879840319 i848028584 i877881477 i1133609437 i2126053006 i1116971757 i162036466 i775391878 i1571485514 i853041699 i1715295595 i528045408 i1112762640 i884696619 
+Argument "pick(0.25, 0.5, 1)"
+    gives=Float field=Some(Float) key=989fa731d025a92c count=Some(3) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 3 }
+    f1.0#3f800000 f0.25#3e800000 f0.5#3f000000 f0.25#3e800000 f0.5#3f000000 f0.25#3e800000 f0.25#3e800000 f0.5#3f000000 f0.25#3e800000 f0.5#3f000000 f0.25#3e800000 f1.0#3f800000 f0.5#3f000000 f0.25#3e800000 f0.5#3f000000 f1.0#3f800000 
+Argument "pick(.5, 5., 1e3)"
+    gives=Float field=Some(Float) key=987561bdff2c1596 count=Some(3) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 3 }
+    f1000.0#447a0000 f5.0#40a00000 f1000.0#447a0000 f1000.0#447a0000 f0.5#3f000000 f0.5#3f000000 f1000.0#447a0000 f0.5#3f000000 f0.5#3f000000 f1000.0#447a0000 f5.0#40a00000 f5.0#40a00000 f5.0#40a00000 f1000.0#447a0000 f0.5#3f000000 f0.5#3f000000 
+Argument "pick(-0.25, 2)"
+    gives=Float field=Some(Float) key=96c20b7e4f652ee5 count=Some(2) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 2 }
+    f-0.25#be800000 f-0.25#be800000 f-0.25#be800000 f2.0#40000000 f-0.25#be800000 f2.0#40000000 f-0.25#be800000 f2.0#40000000 f2.0#40000000 f-0.25#be800000 f-0.25#be800000 f2.0#40000000 f-0.25#be800000 f2.0#40000000 f-0.25#be800000 f2.0#40000000 
+Argument "pick(1.0)"
+    gives=Float field=Some(Float) key=d774ffb718f66b34 count=Some(1) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 1 }
+    f1.0#3f800000 f1.0#3f800000 f1.0#3f800000 f1.0#3f800000 f1.0#3f800000 f1.0#3f800000 f1.0#3f800000 f1.0#3f800000 f1.0#3f800000 f1.0#3f800000 f1.0#3f800000 f1.0#3f800000 f1.0#3f800000 f1.0#3f800000 f1.0#3f800000 f1.0#3f800000 
+Argument "pick(0..3, 2.5)"
+    gives=Float field=Some(Float) key=8b6e2ffe5015fc6d count=Some(5) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 5 }
+    f3.0#40400000 f1.0#3f800000 f3.0#40400000 f0.0#00000000 f2.5#40200000 f2.0#40000000 f2.0#40000000 f1.0#3f800000 f3.0#40400000 f3.0#40400000 f2.0#40000000 f2.5#40200000 f0.0#00000000 f0.0#00000000 f3.0#40400000 f2.5#40200000 
+Argument "pick(1e-3, 2E2, -1.5e+1)"
+    gives=Float field=Some(Float) key=f3c6fc90f5d7f808 count=Some(3) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 3 }
+    f-15.0#c1700000 f-15.0#c1700000 f200.0#43480000 f200.0#43480000 f-15.0#c1700000 f200.0#43480000 f0.001#3a83126f f200.0#43480000 f0.001#3a83126f f0.001#3a83126f f0.001#3a83126f f0.001#3a83126f f200.0#43480000 f200.0#43480000 f-15.0#c1700000 f-15.0#c1700000 
+Argument "pick(intro, verse)"
+    gives=String field=Some(String) key=0c95ca3d58434842 count=Some(2) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 2 }
+    s"intro" s"verse" s"intro" s"verse" s"verse" s"intro" s"verse" s"verse" s"verse" s"intro" s"intro" s"intro" s"intro" s"intro" s"intro" s"verse" 
+Argument "pick(intro, verse, chorus)"
+    gives=String field=Some(String) key=6c207cc80ea8853a count=Some(3) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 3 }
+    s"intro" s"chorus" s"intro" s"intro" s"verse" s"chorus" s"chorus" s"verse" s"chorus" s"verse" s"intro" s"intro" s"verse" s"verse" s"intro" s"intro" 
+Argument "pick(a)"
+    gives=String field=Some(String) key=7535df7a8ddd699e count=Some(1) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 1 }
+    s"a" s"a" s"a" s"a" s"a" s"a" s"a" s"a" s"a" s"a" s"a" s"a" s"a" s"a" s"a" s"a" 
+Argument "pick(intro, \"two words\")"
+    gives=String field=Some(String) key=aacbd2509dea241e count=Some(2) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 2 }
+    s"intro" s"intro" s"two words" s"intro" s"intro" s"two words" s"intro" s"two words" s"two words" s"two words" s"two words" s"intro" s"two words" s"two words" s"two words" s"two words" 
+Argument "pick(\"1\", a)"
+    gives=String field=Some(String) key=e8ec408893596035 count=Some(2) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 2 }
+    s"a" s"a" s"a" s"a" s"a" s"1" s"a" s"1" s"1" s"a" s"1" s"1" s"a" s"1" s"a" s"a" 
+Argument "pick(\"1/4\", \"1/8\")"
+    gives=String field=Some(String) key=f9b99af0bd35f403 count=Some(2) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 2 }
+    s"1/8" s"1/8" s"1/4" s"1/4" s"1/4" s"1/4" s"1/4" s"1/8" s"1/8" s"1/8" s"1/4" s"1/8" s"1/8" s"1/4" s"1/8" s"1/8" 
+Argument "pick(\"true\", \"false\")"
+    gives=String field=Some(String) key=0bc94481732d6bb0 count=Some(2) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 2 }
+    s"true" s"false" s"false" s"true" s"false" s"false" s"false" s"false" s"false" s"false" s"false" s"false" s"false" s"false" s"false" s"false" 
+Argument "pick(\"target.opacity\", b)"
+    gives=String field=Some(String) key=54912bd5ff0802a7 count=Some(2) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 2 }
+    s"b" s"target.opacity" s"b" s"target.opacity" s"target.opacity" s"b" s"target.opacity" s"b" s"b" s"target.opacity" s"target.opacity" s"b" s"target.opacity" s"b" s"b" s"target.opacity" 
+Argument "pick(\"hit.wav\", b)"
+    gives=String field=Some(String) key=11fc907c5765bd94 count=Some(2) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 2 }
+    s"hit.wav" s"b" s"b" s"hit.wav" s"b" s"hit.wav" s"b" s"hit.wav" s"b" s"b" s"hit.wav" s"b" s"hit.wav" s"b" s"hit.wav" s"hit.wav" 
+Argument "pick(\"a\\\"b\", \"a\\\\b\")"
+    gives=String field=Some(String) key=119f620ac9497d1b count=Some(2) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 2 }
+    s"a\\b" s"a\\b" s"a\\b" s"a\\b" s"a\"b" s"a\\b" s"a\\b" s"a\\b" s"a\\b" s"a\\b" s"a\"b" s"a\\b" s"a\\b" s"a\"b" s"a\\b" s"a\\b" 
+Argument "pick(\"\", x)"
+    gives=String field=Some(String) key=76fc66779a0daac3 count=Some(2) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 2 }
+    s"x" s"x" s"x" s"" s"x" s"x" s"" s"x" s"x" s"x" s"" s"x" s"" s"x" s"" s"x" 
+Argument "pick(\"a,b\", \"c)d\")"
+    gives=String field=Some(String) key=1ed7fa4b949d16fa count=Some(2) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 2 }
+    s"a,b" s"c)d" s"a,b" s"c)d" s"a,b" s"c)d" s"c)d" s"a,b" s"c)d" s"c)d" s"a,b" s"a,b" s"a,b" s"c)d" s"c)d" s"a,b" 
+Argument "pick(kick-1, a/b)"
+    gives=String field=Some(String) key=151a90f23a1e8e75 count=Some(2) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 2 }
+    s"kick-1" s"a/b" s"a/b" s"a/b" s"kick-1" s"a/b" s"kick-1" s"a/b" s"kick-1" s"a/b" s"kick-1" s"kick-1" s"a/b" s"kick-1" s"a/b" s"kick-1" 
+Argument "pick(4x4, 1-a, 50%)"
+    gives=String field=Some(String) key=070e758ddef3be40 count=Some(3) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 3 }
+    s"4x4" s"4x4" s"50%" s"4x4" s"50%" s"4x4" s"1-a" s"1-a" s"50%" s"1-a" s"50%" s"4x4" s"50%" s"1-a" s"4x4" s"1-a" 
+Argument "pick(-a, b)"
+    gives=String field=Some(String) key=73c7bf3e3b0f0853 count=Some(2) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 2 }
+    s"b" s"b" s"-a" s"-a" s"-a" s"b" s"b" s"b" s"b" s"-a" s"-a" s"-a" s"-a" s"b" s"-a" s"b" 
+Argument "pick(n, s, e, w)"
+    gives=String field=Some(String) key=0ccceec822adc3b8 count=Some(4) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 4 }
+    s"n" s"s" s"w" s"e" s"n" s"s" s"e" s"e" s"e" s"e" s"n" s"w" s"s" s"s" s"n" s"e" 
+Argument "pick(file.wav, take.2)"
+    gives=String field=Some(String) key=90ccb4c395678a00 count=Some(2) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 2 }
+    s"take.2" s"file.wav" s"take.2" s"take.2" s"take.2" s"take.2" s"file.wav" s"take.2" s"file.wav" s"take.2" s"take.2" s"file.wav" s"file.wav" s"take.2" s"take.2" s"take.2" 
+Argument "pick(a^b, c==d, e=f)"
+    gives=String field=Some(String) key=b3458cad7242b34f count=Some(3) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 3 }
+    s"a^b" s"c==d" s"e=f" s"c==d" s"c==d" s"e=f" s"a^b" s"c==d" s"e=f" s"e=f" s"c==d" s"a^b" s"c==d" s"a^b" s"e=f" s"a^b" 
+Argument "pick(\"a;b\", c)"
+    gives=String field=Some(String) key=523449f57e9f0a82 count=Some(2) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 2 }
+    s"c" s"a;b" s"a;b" s"a;b" s"c" s"c" s"c" s"a;b" s"a;b" s"a;b" s"c" s"c" s"c" s"a;b" s"c" s"c" 
+Argument "pick(x*, *y, a+b)"
+    gives=String field=Some(String) key=f135cb903343c4b8 count=Some(3) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 3 }
+    s"a+b" s"*y" s"x*" s"x*" s"x*" s"*y" s"a+b" s"*y" s"*y" s"a+b" s"*y" s"a+b" s"*y" s"*y" s"x*" s"a+b" 
+Argument "pick(_, __a, A, Z9)"
+    gives=String field=Some(String) key=a72b3690ccfcd5eb count=Some(4) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 4 }
+    s"_" s"A" s"Z9" s"A" s"_" s"A" s"Z9" s"__a" s"Z9" s"Z9" s"Z9" s"__a" s"_" s"A" s"Z9" s"Z9" 
+Argument "pick(é, ü)"
+    gives=String field=Some(String) key=6136e45883c32ef6 count=Some(2) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 2 }
+    s"é" s"é" s"é" s"é" s"ü" s"ü" s"é" s"ü" s"é" s"ü" s"é" s"ü" s"ü" s"ü" s"é" s"é" 
+Argument "pick(nan, inf, NaN)"
+    gives=String field=Some(String) key=f2fff508aca93bd6 count=Some(3) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 3 }
+    s"NaN" s"nan" s"inf" s"nan" s"NaN" s"NaN" s"nan" s"nan" s"nan" s"nan" s"inf" s"NaN" s"NaN" s"nan" s"NaN" s"NaN" 
+Argument "pick(1.2.3, x)"
+    gives=String field=Some(String) key=6d66eb87f95491c7 count=Some(2) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 2 }
+    s"x" s"1.2.3" s"x" s"x" s"1.2.3" s"x" s"1.2.3" s"1.2.3" s"1.2.3" s"x" s"x" s"x" s"1.2.3" s"1.2.3" s"x" s"1.2.3" 
+Argument "shuffle(0..48)"
+    gives=Int field=Some(Int) key=b8c373a43651dd85 count=Some(49) counts=true fresh=false shuffle=true reference=None summary=Shuffle { count: 49 }
+    i4 i44 i5 i5 i43 i17 i30 i20 i2 i26 i3 i32 i10 i28 i18 i39 
+Argument "shuffle(a, b, c, d)"
+    gives=String field=Some(String) key=6a040e8bd6c10f35 count=Some(4) counts=true fresh=false shuffle=true reference=None summary=Shuffle { count: 4 }
+    s"a" s"b" s"b" s"b" s"a" s"d" s"d" s"a" s"a" s"b" s"b" s"c" s"d" s"a" s"b" s"b" 
+Argument "shuffle(0..1023)"
+    gives=Int field=Some(Int) key=57573e41df123133 count=Some(1024) counts=true fresh=false shuffle=true reference=None summary=Shuffle { count: 1024 }
+    i28 i610 i197 i481 i937 i531 i103 i423 i775 i470 i702 i985 i449 i406 i333 i533 
+Argument "shuffle(1, 2)"
+    gives=Int field=Some(Int) key=2d9fc19f6814b4ca count=Some(2) counts=true fresh=false shuffle=true reference=None summary=Shuffle { count: 2 }
+    i1 i2 i2 i2 i2 i1 i2 i1 i2 i1 i2 i1 i1 i2 i2 i2 
+Argument "shuffle(7)"
+    gives=Int field=Some(Int) key=efb63cbbe8fe6ba2 count=Some(1) counts=true fresh=false shuffle=true reference=None summary=Shuffle { count: 1 }
+    i7 i7 i7 i7 i7 i7 i7 i7 i7 i7 i7 i7 i7 i7 i7 i7 
+Argument "shuffle(0.5, 1.5, 2)"
+    gives=Float field=Some(Float) key=c7d27bd13f96aabe count=Some(3) counts=true fresh=false shuffle=true reference=None summary=Shuffle { count: 3 }
+    f1.5#3fc00000 f2.0#40000000 f0.5#3f000000 f0.5#3f000000 f1.5#3fc00000 f0.5#3f000000 f2.0#40000000 f2.0#40000000 f1.5#3fc00000 f2.0#40000000 f1.5#3fc00000 f2.0#40000000 f1.5#3fc00000 f1.5#3fc00000 f0.5#3f000000 f2.0#40000000 
+Argument "shuffle(3..0, 7)"
+    gives=Int field=Some(Int) key=86fa8a8704bf668b count=Some(5) counts=true fresh=false shuffle=true reference=None summary=Shuffle { count: 5 }
+    i0 i1 i7 i3 i1 i1 i3 i1 i3 i3 i7 i3 i1 i1 i2 i0 
+Argument "step(1..8)"
+    gives=Int field=Some(Int) key=24b1569360c121bb count=Some(8) counts=true fresh=false shuffle=false reference=None summary=Step { count: 8 }
+    i1 i2 i3 i4 i5 i6 i7 i8 i1 i2 i3 i4 i5 i6 i7 i8 
+Argument "step(48..0)"
+    gives=Int field=Some(Int) key=1a0a9fc768761136 count=Some(49) counts=true fresh=false shuffle=false reference=None summary=Step { count: 49 }
+    i48 i47 i46 i45 i44 i43 i42 i41 i40 i39 i38 i37 i36 i35 i34 i33 
+Argument "step(0..3, 2..1)"
+    gives=Int field=Some(Int) key=5b58ff4e885a37e0 count=Some(6) counts=true fresh=false shuffle=false reference=None summary=Step { count: 6 }
+    i0 i1 i2 i3 i2 i1 i0 i1 i2 i3 i2 i1 i0 i1 i2 i3 
+Argument "step(0, 4, 8, 12)"
+    gives=Int field=Some(Int) key=2ab0ecf13ec824c9 count=Some(4) counts=true fresh=false shuffle=false reference=None summary=Step { count: 4 }
+    i0 i4 i8 i12 i0 i4 i8 i12 i0 i4 i8 i12 i0 i4 i8 i12 
+Argument "step(1, 1, 2)"
+    gives=Int field=Some(Int) key=858dfb753a46838c count=Some(3) counts=true fresh=false shuffle=false reference=None summary=Step { count: 3 }
+    i1 i1 i2 i1 i1 i2 i1 i1 i2 i1 i1 i2 i1 i1 i2 i1 
+Argument "step(a, b, a)"
+    gives=String field=Some(String) key=69c7dc1930e0678c count=Some(3) counts=true fresh=false shuffle=false reference=None summary=Step { count: 3 }
+    s"a" s"b" s"a" s"a" s"b" s"a" s"a" s"b" s"a" s"a" s"b" s"a" s"a" s"b" s"a" s"a" 
+Argument "step(0..5000)"
+    gives=Int field=Some(Int) key=a59a4846c7ce0831 count=Some(5001) counts=true fresh=false shuffle=false reference=None summary=Step { count: 5001 }
+    i0 i1 i2 i3 i4 i5 i6 i7 i8 i9 i10 i11 i12 i13 i14 i15 
+Argument "step(0.5, 1)"
+    gives=Float field=Some(Float) key=884bdb63d9a5c108 count=Some(2) counts=true fresh=false shuffle=false reference=None summary=Step { count: 2 }
+    f0.5#3f000000 f1.0#3f800000 f0.5#3f000000 f1.0#3f800000 f0.5#3f000000 f1.0#3f800000 f0.5#3f000000 f1.0#3f800000 f0.5#3f000000 f1.0#3f800000 f0.5#3f000000 f1.0#3f800000 f0.5#3f000000 f1.0#3f800000 f0.5#3f000000 f1.0#3f800000 
+Argument "rand(0.2, 0.8)"
+    gives=Float field=Some(Float) key=3766cfbe8a68610f count=None counts=false fresh=false shuffle=false reference=None summary=Float { low: 0.2, high: 0.8 }
+    f0.6507456#3f269743 f0.47504538#3ef33926 f0.65887916#3f28ac4e f0.6496016#3f264c4a f0.43898863#3ee0c31e f0.30430686#3e9bce1c f0.59628767#3f18a64f f0.43707383#3edfc824 f0.29953346#3e995c73 f0.23439133#3e700448 f0.30229643#3e9ac699 f0.5279353#3f0726c5 f0.23977579#3e7587c9 f0.64285785#3f249255 f0.23991378#3e75abf5 f0.57801443#3f13f8c1 
+Argument "rand(0.8, 0.2)"
+    gives=Float field=Some(Float) key=39d1fae78c29b857 count=None counts=false fresh=false shuffle=false reference=None summary=Float { low: 0.2, high: 0.8 }
+    f0.3297344#3ea8d2f3 f0.47363803#3ef280af f0.4447014#3ee3afe7 f0.28798893#3e937349 f0.50773215#3f01fabc f0.76858693#3f44c21d f0.49968806#3effd71d f0.24891718#3e7ee425 f0.65056807#3f268ba1 f0.7636785#3f43806f f0.35869724#3eb7a72a f0.6368864#3f230afd f0.53247756#3f085073 f0.25899836#3e849b6f f0.5380454#3f09bd58 f0.48174223#3ef6a6eb 
+Argument "rand(0, 127)"
+    gives=Int field=Some(Int) key=99df449143a21b9d count=None counts=false fresh=false shuffle=false reference=None summary=Whole { low: 0, high: 127 }
+    i108 i28 i87 i10 i79 i2 i72 i1 i2 i113 i61 i25 i101 i29 i59 i24 
+Argument "rand(5, 1)"
+    gives=Int field=Some(Int) key=f0eef8136c422f2d count=None counts=false fresh=false shuffle=false reference=None summary=Whole { low: 1, high: 5 }
+    i1 i4 i4 i3 i5 i4 i3 i4 i3 i5 i4 i5 i2 i1 i5 i1 
+Argument "rand(-1, 1)"
+    gives=Int field=Some(Int) key=05608f151e14bc3e count=None counts=false fresh=false shuffle=false reference=None summary=Whole { low: -1, high: 1 }
+    i-1 i0 i-1 i1 i-1 i0 i1 i1 i-1 i0 i0 i1 i1 i-1 i1 i-1 
+Argument "rand(0, 1.0)"
+    gives=Float field=Some(Float) key=311df09108119aae count=None counts=false fresh=false shuffle=false reference=None summary=Float { low: 0.0, high: 1.0 }
+    f0.87030464#3f5ecc49 f0.17352766#3e31b13c f0.06479043#3d84b0d8 f0.5534045#3f0dabeb f0.64744645#3f25bf0d f0.68932104#3f307758 f0.92861575#3f6db9c3 f0.35928568#3eb7f44b f0.13622203#3e0b7dca f0.10003925#3dcce161 f0.73422366#3f3bf615 f0.14083965#3e103845 f0.8339366#3f557cde f0.34967726#3eb308e6 f0.16343513#3e275b8a f0.55977327#3f0f4d4d 
+Argument "rand(1e-3, 2)"
+    gives=Float field=Some(Float) key=ed9e8ed671990221 count=None counts=false fresh=false shuffle=false reference=None summary=Float { low: 0.001, high: 2.0 }
+    f0.106274925#3dd9a6ab f1.5909373#3fcba3d5 f1.484059#3fbdf5a5 f1.4271878#3fb6ae17 f1.2310781#3f9d93f8 f1.8941782#3ff2746e f0.21379498#3e5aed12 f0.78416973#3f48bf59 f0.21142235#3e587f1a f1.6566523#3fd40d2f f1.621932#3fcf9b78 f1.2623179#3fa193a2 f1.5520256#3fc6a8c6 f0.37154004#3ebe3a7f f1.2378019#3f9e704b f1.3326914#3faa95a2 
+Argument "rand(-0.5, -0.25)"
+    gives=Float field=Some(Float) key=f59446da02e7fa01 count=None counts=false fresh=false shuffle=false reference=None summary=Float { low: -0.5, high: -0.25 }
+    f-0.28496072#be91e65f f-0.4462779#bee47e89 f-0.3364315#beac40c0 f-0.26827827#be895bc5 f-0.45157796#bee7353a f-0.2947706#be96ec2c f-0.4921837#befbff80 f-0.33466354#beab5905 f-0.32797778#bea7ecb4 f-0.2759894#be8d4e7c f-0.48310125#bef7590c f-0.40159303#becd9d9a f-0.46797502#beef9a6c f-0.25798923#be84172a f-0.31210858#be9fccb2 f-0.2626987#be868072 
+Argument "rand( 0 , 10 )"
+    gives=Int field=Some(Int) key=3ab0bd2ab4cd8332 count=None counts=false fresh=false shuffle=false reference=None summary=Whole { low: 0, high: 10 }
+    i4 i2 i6 i7 i8 i3 i3 i5 i10 i3 i5 i6 i7 i4 i10 i1 
+Argument "rand(3, 3)"
+    gives=Int field=Some(Int) key=4b2953e0538d0a71 count=None counts=false fresh=false shuffle=false reference=None summary=Whole { low: 3, high: 3 }
+    i3 i3 i3 i3 i3 i3 i3 i3 i3 i3 i3 i3 i3 i3 i3 i3 
+Argument "rand(-2147483648, 2147483647)"
+    gives=Int field=Some(Int) key=8003152be0a9b3bf count=None counts=false fresh=false shuffle=false reference=None summary=Whole { low: -2147483648, high: 2147483647 }
+    i1099855514 i1591939345 i-1481156006 i-1887470633 i-351977997 i1857287223 i1143014777 i-1412052870 i1762296315 i-854367262 i-733636762 i419434179 i671151587 i-328633312 i-380501290 i-2009047650 
+Argument "rand(+2, -2)"
+    gives=Int field=Some(Int) key=e7c4143dc65fa09d count=None counts=false fresh=false shuffle=false reference=None summary=Whole { low: -2, high: 2 }
+    i1 i1 i-2 i-2 i-1 i2 i-1 i0 i0 i-1 i-1 i2 i-2 i2 i-2 i0 
+Argument "truepick(0..48)"
+    gives=Int field=Some(Int) key=b70f92474a654ddb count=Some(49) counts=false fresh=true shuffle=false reference=None summary=Pick { count: 49 }
+    i22 i3 i4 i22 i11 i36 i26 i13 i20 i45 i42 i6 i6 i39 i3 i25 
+Argument "truepick(a, b)"
+    gives=String field=Some(String) key=96462352419bb7ec count=Some(2) counts=false fresh=true shuffle=false reference=None summary=Pick { count: 2 }
+    s"a" s"b" s"b" s"b" s"a" s"a" s"b" s"b" s"b" s"a" s"a" s"b" s"b" s"a" s"b" s"a" 
+Argument "trueshuffle(0..3)"
+    gives=Int field=Some(Int) key=4c2c18e0ec95809e count=Some(4) counts=true fresh=true shuffle=true reference=None summary=Shuffle { count: 4 }
+    i0 i3 i0 i3 i1 i0 i2 i1 i1 i0 i2 i0 i3 i1 i2 i1 
+Argument "truerand(0.2, 0.8)"
+    gives=Float field=Some(Float) key=bd84d2cfeefa968f count=None counts=false fresh=true shuffle=false reference=None summary=Float { low: 0.2, high: 0.8 }
+    f0.4803881#3ef5f56e f0.7955557#3f4ba98a f0.54987085#3f0cc456 f0.7637008#3f4381e5 f0.2585856#3e846555 f0.56281734#3f1014cc f0.42218766#3ed828fb f0.67748135#3f2d6f6b f0.60835993#3f1bbd7a f0.28123206#3e8ffda6 f0.32208022#3ea4e7b3 f0.6777054#3f2d7e1a f0.5725757#3f129452 f0.52194387#3f059e1d f0.79584616#3f4bbc93 f0.57861173#3f141fe6 
+Argument "truerand(0, 9)"
+    gives=Int field=Some(Int) key=7ae0591503dcaf7c count=None counts=false fresh=true shuffle=false reference=None summary=Whole { low: 0, high: 9 }
+    i4 i0 i5 i0 i5 i0 i5 i0 i5 i0 i9 i8 i5 i2 i9 i3 
+Argument "surface.opacity"
+    gives=Surface field=None key=c8a6c86f2c693a7f count=None counts=false fresh=false shuffle=false reference=Some("surface.opacity") summary=Reference
+    - - - - - - - - - - - - - - - - 
+Argument "target.opacity"
+    gives=Surface field=None key=34efeabf9a7d84e3 count=None counts=false fresh=false shuffle=false reference=Some("target.opacity") summary=Reference
+    - - - - - - - - - - - - - - - - 
+Argument " surface.opacity "
+    gives=Surface field=None key=c8a6c86f2c693a7f count=None counts=false fresh=false shuffle=false reference=Some("surface.opacity") summary=Reference
+    - - - - - - - - - - - - - - - - 
+Argument "surface.pos.y"
+    gives=Surface field=None key=b2af6961b4d7ca7d count=None counts=false fresh=false shuffle=false reference=Some("surface.pos.y") summary=Reference
+    - - - - - - - - - - - - - - - - 
+Argument "target.pos.y"
+    gives=Surface field=None key=898202a13be3e771 count=None counts=false fresh=false shuffle=false reference=Some("target.pos.y") summary=Reference
+    - - - - - - - - - - - - - - - - 
+Argument "surface.gain-2"
+    gives=Surface field=None key=33bd289588f5f73a count=None counts=false fresh=false shuffle=false reference=Some("surface.gain-2") summary=Reference
+    - - - - - - - - - - - - - - - - 
+Argument "surface.a_b"
+    gives=Surface field=None key=4b79ad067bd67254 count=None counts=false fresh=false shuffle=false reference=Some("surface.a_b") summary=Reference
+    - - - - - - - - - - - - - - - - 
+Argument "target.x-1.y"
+    gives=Surface field=None key=69a06b9740adb6f1 count=None counts=false fresh=false shuffle=false reference=Some("target.x-1.y") summary=Reference
+    - - - - - - - - - - - - - - - - 
+Argument "surface.f1"
+    gives=Surface field=None key=76c86cf69936f233 count=None counts=false fresh=false shuffle=false reference=Some("surface.f1") summary=Reference
+    - - - - - - - - - - - - - - - - 
+Address "pick(0..48)"
+    gives=Text field=Some(String) key=1b4290970e2c945b count=Some(49) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 49 }
+    "22" "35" "48" "37" "40" "27" "4" "2" "15" "30" "37" "9" "33" "21" "37" "30" 
+Address "pick( 0..48 )"
+    gives=Text field=Some(String) key=1b4290970e2c945b count=Some(49) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 49 }
+    "22" "35" "48" "37" "40" "27" "4" "2" "15" "30" "37" "9" "33" "21" "37" "30" 
+Address "pick(48..0)"
+    gives=Text field=Some(String) key=95eeae2df81f0453 count=Some(49) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 49 }
+    "32" "41" "38" "26" "39" "36" "24" "41" "33" "40" "39" "40" "22" "42" "25" "43" 
+Address "pick(1..4)"
+    gives=Text field=Some(String) key=9921431f262dec2c count=Some(4) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 4 }
+    "3" "1" "1" "4" "4" "3" "2" "4" "2" "1" "1" "4" "4" "2" "2" "1" 
+Address "pick(a, b)"
+    gives=Text field=Some(String) key=eb4b1026f9fc1a6c count=Some(2) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 2 }
+    "a" "a" "a" "b" "a" "b" "b" "b" "b" "b" "b" "b" "a" "b" "b" "b" 
+Address "pick(0..7, all)"
+    gives=Text field=Some(String) key=4a9fd7e9a86319e1 count=Some(9) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 9 }
+    "2" "2" "1" "4" "5" "6" "4" "7" "all" "5" "3" "3" "4" "3" "7" "3" 
+Address "pick(true, false)"
+    gives=Text field=Some(String) key=39f3814f56c35f02 count=Some(2) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 2 }
+    "true" "true" "true" "false" "false" "true" "false" "false" "false" "true" "true" "false" "false" "true" "false" "false" 
+Address "pick(kick-1, a_b)"
+    gives=Text field=Some(String) key=72c6c0f14c7402e5 count=Some(2) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 2 }
+    "a_b" "a_b" "a_b" "kick-1" "a_b" "kick-1" "kick-1" "kick-1" "kick-1" "kick-1" "kick-1" "kick-1" "kick-1" "kick-1" "kick-1" "a_b" 
+Address "pick(4x4, 1-a)"
+    gives=Text field=Some(String) key=f86fc31fa91b5bbc count=Some(2) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 2 }
+    "4x4" "1-a" "1-a" "4x4" "4x4" "1-a" "4x4" "1-a" "4x4" "1-a" "1-a" "1-a" "4x4" "4x4" "4x4" "1-a" 
+Address "pick(\"a;b\", c)"
+    gives=Text field=Some(String) key=523449f57e9f0a82 count=Some(2) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 2 }
+    "c" "a;b" "a;b" "a;b" "c" "c" "c" "a;b" "a;b" "a;b" "c" "c" "c" "a;b" "c" "c" 
+Address "pick(x.y, z)"
+    gives=Text field=Some(String) key=6f6559cd9d58c87a count=Some(2) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 2 }
+    "z" "x.y" "z" "z" "x.y" "z" "z" "x.y" "z" "z" "x.y" "z" "z" "x.y" "x.y" "x.y" 
+Address "pick(0..2147483647)"
+    gives=Text field=Some(String) key=73d979af950bbcbb count=Some(2147483648) counts=false fresh=false shuffle=false reference=None summary=Pick { count: 2147483648 }
+    "1182277245" "1538851187" "1879840319" "848028584" "877881477" "1133609437" "2126053006" "1116971757" "162036466" "775391878" "1571485514" "853041699" "1715295595" "528045408" "1112762640" "884696619" 
+Address "shuffle(0..3)"
+    gives=Text field=Some(String) key=c60e15cf88034b1e count=Some(4) counts=true fresh=false shuffle=true reference=None summary=Shuffle { count: 4 }
+    "2" "2" "0" "3" "3" "3" "1" "0" "2" "0" "3" "2" "0" "3" "0" "3" 
+Address "shuffle(a, b, 2)"
+    gives=Text field=Some(String) key=aefc874accba7090 count=Some(3) counts=true fresh=false shuffle=true reference=None summary=Shuffle { count: 3 }
+    "2" "b" "a" "b" "b" "a" "a" "2" "2" "b" "b" "2" "b" "b" "b" "a" 
+Address "step(48..0)"
+    gives=Text field=Some(String) key=1a0a9fc768761136 count=Some(49) counts=true fresh=false shuffle=false reference=None summary=Step { count: 49 }
+    "48" "47" "46" "45" "44" "43" "42" "41" "40" "39" "38" "37" "36" "35" "34" "33" 
+Address "step(1, 1, all)"
+    gives=Text field=Some(String) key=4cddee4af66e238f count=Some(3) counts=true fresh=false shuffle=false reference=None summary=Step { count: 3 }
+    "1" "1" "all" "1" "1" "all" "1" "1" "all" "1" "1" "all" "1" "1" "all" "1" 
+Address "rand(0, 10)"
+    gives=Text field=Some(String) key=3ab0bd2ab4cd8332 count=None counts=false fresh=false shuffle=false reference=None summary=Whole { low: 0, high: 10 }
+    "4" "2" "6" "7" "8" "3" "3" "5" "10" "3" "5" "6" "7" "4" "10" "1" 
+Address "rand(10, 0)"
+    gives=Text field=Some(String) key=dc8d39359876678a count=None counts=false fresh=false shuffle=false reference=None summary=Whole { low: 0, high: 10 }
+    "9" "8" "3" "5" "6" "9" "1" "9" "0" "9" "2" "6" "8" "2" "1" "3" 
+Address "rand(0, 0)"
+    gives=Text field=Some(String) key=cfc6c1e9bc233421 count=None counts=false fresh=false shuffle=false reference=None summary=Whole { low: 0, high: 0 }
+    "0" "0" "0" "0" "0" "0" "0" "0" "0" "0" "0" "0" "0" "0" "0" "0" 
+Address "truepick(0..48)"
+    gives=Text field=Some(String) key=b70f92474a654ddb count=Some(49) counts=false fresh=true shuffle=false reference=None summary=Pick { count: 49 }
+    "22" "3" "4" "22" "11" "36" "26" "13" "20" "45" "42" "6" "6" "39" "3" "25" 
+Address "trueshuffle(a, b, c)"
+    gives=Text field=Some(String) key=273dc9d8b20f914d count=Some(3) counts=true fresh=true shuffle=true reference=None summary=Shuffle { count: 3 }
+    "b" "a" "b" "a" "a" "a" "a" "c" "a" "a" "a" "a" "b" "c" "a" "a" 
+Address "truerand(1, 4)"
+    gives=Text field=Some(String) key=eaff5f1dd00994e0 count=None counts=false fresh=true shuffle=false reference=None summary=Whole { low: 1, high: 4 }
+    "2" "1" "1" "4" "1" "2" "4" "4" "3" "1" "1" "3" "3" "4" "4" "3" 
+Message "/{pick(0..48)}/debug/id" constant=false
+    path "pick(0..48)" key=1b4290970e2c945b
+    text "/{pick(0..48)}/debug/id"
+    "/22/debug/id" 
+    "/35/debug/id" 
+    "/48/debug/id" 
+    "/37/debug/id" 
+    "/40/debug/id" 
+    "/27/debug/id" 
+    "/4/debug/id" 
+    "/2/debug/id" 
+    "/15/debug/id" 
+    "/30/debug/id" 
+    "/37/debug/id" 
+    "/9/debug/id" 
+    "/33/debug/id" 
+    "/21/debug/id" 
+    "/37/debug/id" 
+    "/30/debug/id" 
+Message "/box{pick(1..4)}/in" constant=false
+    path "pick(1..4)" key=9921431f262dec2c
+    text "/box{pick(1..4)}/in"
+    "/box3/in" 
+    "/box1/in" 
+    "/box1/in" 
+    "/box4/in" 
+    "/box4/in" 
+    "/box3/in" 
+    "/box2/in" 
+    "/box4/in" 
+    "/box2/in" 
+    "/box1/in" 
+    "/box1/in" 
+    "/box4/in" 
+    "/box4/in" 
+    "/box2/in" 
+    "/box2/in" 
+    "/box1/in" 
+Message "/{pick(a, b)}/{pick(1..4)}/go" constant=false
+    path "pick(a, b)" key=eb4b1026f9fc1a6c
+    path "pick(1..4)" key=9921431f262dec2c
+    text "/{pick(a, b)}/{pick(1..4)}/go"
+    "/a/3/go" 
+    "/a/1/go" 
+    "/a/1/go" 
+    "/b/4/go" 
+    "/a/4/go" 
+    "/b/3/go" 
+    "/b/2/go" 
+    "/b/4/go" 
+    "/b/2/go" 
+    "/b/1/go" 
+    "/b/1/go" 
+    "/b/4/go" 
+    "/a/4/go" 
+    "/b/2/go" 
+    "/b/2/go" 
+    "/b/1/go" 
+Message "/{pick(0..48)}/opacity 0.5" constant=false
+    path "pick(0..48)" key=1b4290970e2c945b
+    argument "0.5" Some(Float)
+    text "/{pick(0..48)}/opacity 0.5"
+    "/22/opacity" f0.5#3f000000
+    "/35/opacity" f0.5#3f000000
+    "/48/opacity" f0.5#3f000000
+    "/37/opacity" f0.5#3f000000
+    "/40/opacity" f0.5#3f000000
+    "/27/opacity" f0.5#3f000000
+    "/4/opacity" f0.5#3f000000
+    "/2/opacity" f0.5#3f000000
+    "/15/opacity" f0.5#3f000000
+    "/30/opacity" f0.5#3f000000
+    "/37/opacity" f0.5#3f000000
+    "/9/opacity" f0.5#3f000000
+    "/33/opacity" f0.5#3f000000
+    "/21/opacity" f0.5#3f000000
+    "/37/opacity" f0.5#3f000000
+    "/30/opacity" f0.5#3f000000
+Message "/{pick(0..48)}/feedback 100" constant=false
+    path "pick(0..48)" key=1b4290970e2c945b
+    argument "100" Some(Int)
+    text "/{pick(0..48)}/feedback 100"
+    "/22/feedback" i100
+    "/35/feedback" i100
+    "/48/feedback" i100
+    "/37/feedback" i100
+    "/40/feedback" i100
+    "/27/feedback" i100
+    "/4/feedback" i100
+    "/2/feedback" i100
+    "/15/feedback" i100
+    "/30/feedback" i100
+    "/37/feedback" i100
+    "/9/feedback" i100
+    "/33/feedback" i100
+    "/21/feedback" i100
+    "/37/feedback" i100
+    "/30/feedback" i100
+Message "/trig/gain {rand(0.2, 0.8)}" constant=true
+    argument "{rand(0.2, 0.8)}" Some(Float)
+    text "/trig/gain {rand(0.2, 0.8)}"
+    "" f0.6507456#3f269743
+    "" f0.47504538#3ef33926
+    "" f0.65887916#3f28ac4e
+    "" f0.6496016#3f264c4a
+    "" f0.43898863#3ee0c31e
+    "" f0.30430686#3e9bce1c
+    "" f0.59628767#3f18a64f
+    "" f0.43707383#3edfc824
+    "" f0.29953346#3e995c73
+    "" f0.23439133#3e700448
+    "" f0.30229643#3e9ac699
+    "" f0.5279353#3f0726c5
+    "" f0.23977579#3e7587c9
+    "" f0.64285785#3f249255
+    "" f0.23991378#3e75abf5
+    "" f0.57801443#3f13f8c1
+Message "/x {pick(0..3)} {pick(0..3)} {pick( 0..3 )}" constant=true
+    argument "{pick(0..3)}" Some(Int)
+    argument "{pick(0..3)}" Some(Int)
+    argument "{pick( 0..3 )}" Some(Int)
+    text "/x {pick(0..3)} {pick(0..3)} {pick( 0..3 )}"
+    "" i0 i0 i0
+    "" i3 i3 i3
+    "" i1 i1 i1
+    "" i0 i0 i0
+    "" i2 i2 i2
+    "" i2 i2 i2
+    "" i2 i2 i2
+    "" i0 i0 i0
+    "" i2 i2 i2
+    "" i2 i2 i2
+    "" i0 i0 i0
+    "" i1 i1 i1
+    "" i2 i2 i2
+    "" i2 i2 i2
+    "" i3 i3 i3
+    "" i0 i0 i0
+Message "/cue/go {step(1..8)}" constant=true
+    argument "{step(1..8)}" Some(Int)
+    text "/cue/go {step(1..8)}"
+    "" i1
+    "" i2
+    "" i3
+    "" i4
+    "" i5
+    "" i6
+    "" i7
+    "" i8
+    "" i1
+    "" i2
+    "" i3
+    "" i4
+    "" i5
+    "" i6
+    "" i7
+    "" i8
+Message "abs /log cue {step(1..8)}" constant=true
+    argument "cue" Some(String)
+    argument "{step(1..8)}" Some(Int)
+    text "abs /log cue {step(1..8)}"
+    "" s"cue" i1
+    "" s"cue" i2
+    "" s"cue" i3
+    "" s"cue" i4
+    "" s"cue" i5
+    "" s"cue" i6
+    "" s"cue" i7
+    "" s"cue" i8
+    "" s"cue" i1
+    "" s"cue" i2
+    "" s"cue" i3
+    "" s"cue" i4
+    "" s"cue" i5
+    "" s"cue" i6
+    "" s"cue" i7
+    "" s"cue" i8
+Message "/preset/load {shuffle(intro, verse, chorus)}" constant=true
+    argument "{shuffle(intro, verse, chorus)}" Some(String)
+    text "/preset/load {shuffle(intro, verse, chorus)}"
+    "" s"chorus"
+    "" s"verse"
+    "" s"chorus"
+    "" s"chorus"
+    "" s"verse"
+    "" s"chorus"
+    "" s"intro"
+    "" s"intro"
+    "" s"verse"
+    "" s"intro"
+    "" s"verse"
+    "" s"verse"
+    "" s"intro"
+    "" s"intro"
+    "" s"intro"
+    "" s"chorus"
+Message "/a \"{pick(a, b)}\" {pick(a, b)}" constant=true
+    argument "\"{pick(a, b)}\"" Some(String)
+    argument "{pick(a, b)}" Some(String)
+    text "/a \"{pick(a, b)}\" {pick(a, b)}"
+    "" s"{pick(a, b)}" s"a"
+    "" s"{pick(a, b)}" s"a"
+    "" s"{pick(a, b)}" s"a"
+    "" s"{pick(a, b)}" s"b"
+    "" s"{pick(a, b)}" s"a"
+    "" s"{pick(a, b)}" s"b"
+    "" s"{pick(a, b)}" s"b"
+    "" s"{pick(a, b)}" s"b"
+    "" s"{pick(a, b)}" s"b"
+    "" s"{pick(a, b)}" s"b"
+    "" s"{pick(a, b)}" s"b"
+    "" s"{pick(a, b)}" s"b"
+    "" s"{pick(a, b)}" s"a"
+    "" s"{pick(a, b)}" s"b"
+    "" s"{pick(a, b)}" s"b"
+    "" s"{pick(a, b)}" s"b"
+Message "/{pick(0..3)}/x {pick(0..3)}" constant=false
+    path "pick(0..3)" key=f1e7d0018649eb0c
+    argument "{pick(0..3)}" Some(Int)
+    text "/{pick(0..3)}/x {pick(0..3)}"
+    "/0/x" i0
+    "/3/x" i3
+    "/1/x" i1
+    "/0/x" i0
+    "/2/x" i2
+    "/2/x" i2
+    "/2/x" i2
+    "/0/x" i0
+    "/2/x" i2
+    "/2/x" i2
+    "/0/x" i0
+    "/1/x" i1
+    "/2/x" i2
+    "/2/x" i2
+    "/3/x" i3
+    "/0/x" i0
+Message "/event 0.0 {surface.opacity} 3000" constant=true
+    argument "0.0" Some(Float)
+    argument "{surface.opacity}" None
+    argument "3000" Some(Int)
+    text "/event 0.0 {surface.opacity} 3000"
+    "" f0.0#00000000 - i3000
+    "" f0.0#00000000 - i3000
+    "" f0.0#00000000 - i3000
+    "" f0.0#00000000 - i3000
+    "" f0.0#00000000 - i3000
+    "" f0.0#00000000 - i3000
+    "" f0.0#00000000 - i3000
+    "" f0.0#00000000 - i3000
+    "" f0.0#00000000 - i3000
+    "" f0.0#00000000 - i3000
+    "" f0.0#00000000 - i3000
+    "" f0.0#00000000 - i3000
+    "" f0.0#00000000 - i3000
+    "" f0.0#00000000 - i3000
+    "" f0.0#00000000 - i3000
+    "" f0.0#00000000 - i3000
+Message "/x 1/4 kick-1 {pick(1, 2)}" constant=true
+    argument "1/4" Some(String)
+    argument "kick-1" Some(String)
+    argument "{pick(1, 2)}" Some(Int)
+    text "/x 1/4 kick-1 {pick(1, 2)}"
+    "" s"1/4" s"kick-1" i1
+    "" s"1/4" s"kick-1" i2
+    "" s"1/4" s"kick-1" i1
+    "" s"1/4" s"kick-1" i1
+    "" s"1/4" s"kick-1" i1
+    "" s"1/4" s"kick-1" i1
+    "" s"1/4" s"kick-1" i2
+    "" s"1/4" s"kick-1" i1
+    "" s"1/4" s"kick-1" i2
+    "" s"1/4" s"kick-1" i2
+    "" s"1/4" s"kick-1" i1
+    "" s"1/4" s"kick-1" i1
+    "" s"1/4" s"kick-1" i1
+    "" s"1/4" s"kick-1" i2
+    "" s"1/4" s"kick-1" i1
+    "" s"1/4" s"kick-1" i1
+Message "/{ pick(a, b) }/c" constant=false
+    path " pick(a, b) " key=eb4b1026f9fc1a6c
+    text "/{ pick(a, b) }/c"
+    "/a/c" 
+    "/a/c" 
+    "/a/c" 
+    "/b/c" 
+    "/a/c" 
+    "/b/c" 
+    "/b/c" 
+    "/b/c" 
+    "/b/c" 
+    "/b/c" 
+    "/b/c" 
+    "/b/c" 
+    "/a/c" 
+    "/b/c" 
+    "/b/c" 
+    "/b/c" 

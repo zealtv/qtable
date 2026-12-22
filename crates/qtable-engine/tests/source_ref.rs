@@ -1,6 +1,7 @@
-//! Every sent message names what sent it: a parameter its control, a clip event its clip, an
-//! event pressed by hand its control. The Monitor's copy (`SentMessage::source`) and each band
-//! of the meter feed carry it, through the real worker and a real socket.
+//! Every sent message names what sent it: a parameter its control, a clip event its clip and the
+//! device whose event it hit, an event pressed by hand its control. The Monitor's copy
+//! (`SentMessage::source`) and each band of the meter feed carry it, through the real worker and
+//! a real socket.
 use qtable_engine::edit::ProjectEdit;
 use qtable_engine::engine::{Command, Engine};
 use qtable_engine::meter::{Band, MeterKind};
@@ -91,7 +92,7 @@ fn band(engine: &Engine, strip: TrackId, address: &str) -> Option<Band> {
 #[test]
 fn a_clip_event_names_its_clip_in_the_log_and_the_meter_feed() {
     let receiver = TestReceiver::bind().unwrap();
-    let (p, _) = project(&receiver);
+    let (p, event) = project(&receiver);
     let mut engine = Engine::new(p).unwrap();
     engine.set_meter_kind(MeterKind::AddressBands);
     let _watch = engine.watch_sent();
@@ -102,7 +103,10 @@ fn a_clip_event_names_its_clip_in_the_log_and_the_meter_feed() {
         })
         .unwrap();
     engine.execute(Command::Play).unwrap();
-    let clip = Source::clip(TRACK, ClipId(7), 0);
+    // The hit plays the Surface's event, so its source names the Surface too: a track Monitor
+    // leaves out what a device to its right sends (decided 2026-12-21).
+    let clip = Source::hit(TRACK, ClipId(7), 0, Some(event.device));
+    assert!(clip.is_device(TRACK, event.device));
     let message = logged(&mut engine, "/out/track/cue").expect("the clip's event was logged");
     assert_eq!(message.source, clip);
     assert_eq!(message.track, Some(TRACK));

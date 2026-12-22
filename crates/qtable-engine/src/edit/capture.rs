@@ -32,7 +32,7 @@ pub fn new_clip_slot(track: &Track, from: Option<usize>) -> Option<usize> {
 }
 
 /// Every argument of `device` on `track`, in display order: Device On, its parameters' arguments
-/// and, on a Target, its path variables. What a capture of the whole device passes. Empty when
+/// and, on a Surface, its path variables. What a capture of the whole device passes. Empty when
 /// the track doesn't hold the device.
 pub fn device_arguments(project: &Project, track: TrackId, device: DeviceId) -> Vec<ArgumentRef> {
     let Some(found) = project.track(track) else {

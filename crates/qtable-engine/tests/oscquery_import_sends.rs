@@ -83,7 +83,7 @@ fn import(engine: &mut Engine, fetched: &oscquery::Fetched, track: TrackId, outp
     engine.execute(Command::Edit(plan.edit)).unwrap();
 }
 
-/// The last Target's parameter at `key` on `track`.
+/// The last Surface's parameter at `key` on `track`.
 fn parameter(project: &Project, track: TrackId, key: &str) -> ParameterRef {
     let device = project.track(track).unwrap().devices.last().unwrap().id;
     ParameterRef {
@@ -157,7 +157,7 @@ fn an_import_its_undo_and_redo_and_loading_its_set_send_nothing_until_a_value_ch
     drop(opened);
 }
 
-/// A hand-made Target with one parameter, `/point`, on a new track routed as `route` says.
+/// A hand-made Surface with one parameter, `/point`, on a new track routed as `route` says.
 fn hand_made(project: &mut Project, name: &str, route: impl Fn(&Project) -> Route) -> TrackId {
     edit::apply(project, ProjectEdit::AddTrack { name: name.into() }).unwrap();
     let track = project.tracks.last().unwrap().id;
@@ -165,7 +165,7 @@ fn hand_made(project: &mut Project, name: &str, route: impl Fn(&Project) -> Rout
     let entry = EntryKey("point".into());
     let mut field = FieldDef::new(FieldKey("arg_1".into()), FieldType::Float, true);
     field.range = Some([0.0, 1.0]);
-    let mut instance = TargetDevice::new(DefinitionId(0));
+    let mut instance = SurfaceDevice::new(DefinitionId(0));
     instance.values.set_number(&entry, &field.key, 0.3);
     instance.definition = project.definitions.add(DefinitionData {
         parameters: vec![ParameterDef {
@@ -187,17 +187,17 @@ fn hand_made(project: &mut Project, name: &str, route: impl Fn(&Project) -> Rout
         name: name.into(),
         active: true,
         expanded: false,
-        kind: DeviceKind::Target(instance),
+        kind: DeviceKind::Surface(instance),
     });
     track
 }
 
-/// The case found on 2026-12-08: a track already sending a Target of its own gains the imported
+/// The case found on 2026-12-08: a track already sending a Surface of its own gains the imported
 /// receiver as a recipient, so a send keyed on the imported definition alone would still give
-/// that Target's values to the new receiver; and an import into an Output already in the set
+/// that Surface's values to the new receiver; and an import into an Output already in the set
 /// routes a track to it that didn't send there.
 #[test]
-fn an_import_sends_nothing_of_a_target_already_on_the_track_to_a_new_or_an_existing_output() {
+fn an_import_sends_nothing_of_a_surface_already_on_the_track_to_a_new_or_an_existing_output() {
     let [old, new, main] = [(); 3].map(|_| TestReceiver::bind().unwrap());
     let (_stub, fetched) = serve(&new);
     let mut project = Project::default();
@@ -230,7 +230,7 @@ fn an_import_sends_nothing_of_a_target_already_on_the_track_to_a_new_or_an_exist
     silent(&receivers, "an import into an existing Output");
     undo_and_redo(&mut engine, &receivers, "an import into an existing Output");
 
-    // The hand-made Target on Pad now reaches the old Output: its value goes once it changes.
+    // The hand-made Surface on Pad now reaches the old Output: its value goes once it changes.
     let device = engine.project().track(pad).unwrap().devices[0].id;
     set(
         &mut engine,

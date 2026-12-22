@@ -529,7 +529,7 @@ fn the_tempo_field_follows_a_scene_tempo_that_a_command_took_before_the_tick() {
 }
 
 /// Track 1 holds a test-only Probe answering its one event, Ping (a device's own event, with no
-/// Target definition), and a clip in slot 0 with two Ping hits; track 2 has an empty chain.
+/// Surface definition), and a clip in slot 0 with two Ping hits; track 2 has an empty chain.
 fn app_with_a_probe_clip() -> App {
     use qtable_engine::model::*;
     let ping = EventRef::probe_ping(TrackId(1));
@@ -548,6 +548,7 @@ fn app_with_a_probe_clip() -> App {
             definition: ping.clone().into(),
             arguments: Vec::new(),
             variables: Default::default(),
+            chance: Default::default(),
         })
         .collect();
     one.slots[0].clip = Some(clip);

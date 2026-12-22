@@ -579,7 +579,7 @@ fn the_popup_closes_when_its_strip_goes_away() {
 }
 
 #[test]
-fn the_view_builds_for_every_target_with_nothing_to_read() {
+fn the_view_builds_for_every_surface_with_nothing_to_read() {
     let app = app();
     for target in [
         Target::Overview,

@@ -1,7 +1,7 @@
 //! Atomic device-chain edits; selection and clipboards belong to clients.
 use super::{EditReport, lanes};
 use crate::model::{
-    Definitions, Device, DeviceId, DeviceKind, DeviceRef, Lane, ModelError, NewDevice,
+    ChainGap, Definitions, Device, DeviceId, DeviceKind, DeviceRef, Lane, ModelError, NewDevice,
     ParticleParameter, ParticlesSettings, Project, Track, TrackId,
 };
 
@@ -10,19 +10,16 @@ fn err(message: &str) -> ModelError {
 }
 
 fn check_device(track: &Track, device: &Device) -> Result<(), ModelError> {
-    if !track
-        .capabilities()
-        .accepts_device(device.kind.capabilities().category)
-    {
-        return Err(err(crate::model::device_refusal(
-            device.kind.capabilities().category,
-        )));
+    if !track.capabilities().accepts_device(&device.kind) {
+        return Err(ModelError(crate::model::device_refusal(&device.kind)));
     }
     Ok(())
 }
 
-fn check_before(track: &Track, before: Option<DeviceId>) -> Result<(), ModelError> {
-    if before.is_some_and(|id| track.device(id).is_none()) {
+fn check_gap(track: &Track, gap: Option<ChainGap>) -> Result<(), ModelError> {
+    if let Some(ChainGap::Before(id)) = gap
+        && track.device(id).is_none()
+    {
         return Err(err("insertion device must be on the same track"));
     }
     Ok(())
@@ -43,19 +40,19 @@ fn owner(project: &Project, devices: &[DeviceId]) -> Result<TrackId, ModelError>
     Ok(track.id)
 }
 
-/// A new device from the Browser. A Target gets a fresh, empty definition of its own, named
+/// A new device from the Browser. A Surface gets a fresh, empty definition of its own, named
 /// after the device.
 pub(super) fn add(
     project: &mut Project,
     track: TrackId,
     kind: NewDevice,
-    before: Option<DeviceId>,
+    at: Option<ChainGap>,
 ) -> Result<(), ModelError> {
     let device = kind.build(project.next_device_id(), &mut project.definitions);
-    insert(project, track, vec![device], before)
+    insert(project, track, vec![device], at)
 }
 
-/// Copies of `devices` with fresh ids. Each Target gets its own definition: a copy of the one
+/// Copies of `devices` with fresh ids. Each Surface gets its own definition: a copy of the one
 /// `carried` holds for it. Copies are unique, so editing one never changes its source (decided
 /// 2026-12-06).
 pub(super) fn paste(
@@ -63,21 +60,49 @@ pub(super) fn paste(
     track: TrackId,
     mut devices: Vec<Device>,
     carried: &Definitions,
-    before: Option<DeviceId>,
+    at: Option<ChainGap>,
 ) -> Result<(), ModelError> {
     for device in &mut devices {
         project.definitions.adopt(carried, device)?;
     }
-    insert(project, track, devices, before)
+    insert(project, track, devices, at)
 }
 
-/// Insert `devices` on `track` under fresh ids, before `before` (clamped to each kind's run),
-/// keeping their order.
+/// Give `device` another name. A Surface's is what a message may read it by
+/// (`surface("Layer B").opacity`), so the messages on its track that name it are rewritten in the same
+/// edit (decided 2026-12-22), where the old name meant this Surface alone and the new one does. Else
+/// they stay as typed, and the report counts those left reading nothing.
+pub(super) fn rename(
+    project: &mut Project,
+    device: DeviceId,
+    name: String,
+) -> Result<EditReport, ModelError> {
+    let (track, definitions) = project
+        .device_owner_mut(device)
+        .ok_or_else(|| err("unknown device"))?;
+    let named = |track: &Track| track.surface_name(definitions, device).map(str::to_owned);
+    let old = named(track);
+    track
+        .device_mut(device)
+        .ok_or_else(|| err("unknown device"))?
+        .name = name;
+    match (old, named(track)) {
+        (Some(old), Some(new)) if old != new => {
+            super::messages::rename_reads(track, &old, &new, &|read| {
+                (read.surface.as_ref() == Some(&old)).then(|| read.on_surface(&new))
+            })
+        }
+        _ => Ok(EditReport::default()),
+    }
+}
+
+/// Insert `devices` on `track` under fresh ids: all of them in the gap `at` names, in their order,
+/// or with no gap chosen each where `Track::default_index` places its role.
 pub(super) fn insert(
     project: &mut Project,
     track: TrackId,
     devices: Vec<Device>,
-    before: Option<DeviceId>,
+    at: Option<ChainGap>,
 ) -> Result<(), ModelError> {
     if devices.is_empty() {
         return Err(err("nothing to paste"));
@@ -86,7 +111,7 @@ pub(super) fn insert(
     let track = project
         .track_mut(track)
         .ok_or_else(|| err("unknown track"))?;
-    check_before(track, before)?;
+    check_gap(track, at)?;
     for device in &devices {
         check_device(track, device)?;
     }
@@ -97,17 +122,19 @@ pub(super) fn insert(
             device
         })
         .collect();
-    let mut before = before;
-    // Work back from the insertion point, preserving order even when it is clamped.
-    for device in copies.into_iter().rev() {
-        let index = track.insert_index(device.kind.capabilities().category, before);
-        before = Some(device.id);
+    // In a gap, each copy goes after the one before it. With none, each lands where its role
+    // does, after any of its role placed before it.
+    let mut following = None;
+    for device in copies {
+        let index =
+            following.unwrap_or_else(|| track.insert_index(device.kind.capabilities().role, at));
         track.devices.insert(index, device);
+        following = at.map(|_| index + 1);
     }
     Ok(())
 }
 
-/// Copies of `devices` directly after the last of them. Each copied Target gets its own copy of
+/// Copies of `devices` directly after the last of them. Each copied Surface gets its own copy of
 /// its definition (copies are unique, decided 2026-12-06).
 pub(super) fn duplicate(project: &mut Project, devices: Vec<DeviceId>) -> Result<(), ModelError> {
     let track = owner(project, &devices)?;
@@ -117,7 +144,7 @@ pub(super) fn duplicate(project: &mut Project, devices: Vec<DeviceId>) -> Result
         .iter()
         .rposition(|d| devices.contains(&d.id))
         .unwrap();
-    let before = source.devices.get(last + 1).map(|d| d.id);
+    let at = ChainGap::before(source.devices.get(last + 1).map(|d| d.id));
     let copies: Vec<Device> = source
         .devices
         .iter()
@@ -125,7 +152,7 @@ pub(super) fn duplicate(project: &mut Project, devices: Vec<DeviceId>) -> Result
         .cloned()
         .collect();
     let carried = project.definitions.used_by(&copies);
-    paste(project, track, copies, &carried, before)
+    paste(project, track, copies, &carried, Some(at))
 }
 
 pub(super) fn move_device(
@@ -135,14 +162,15 @@ pub(super) fn move_device(
 ) -> Result<(), ModelError> {
     let track = owner(project, &[device])?;
     let track = project.track_mut(track).expect("resolved above");
-    check_before(track, before)?;
+    let gap = ChainGap::before(before);
+    check_gap(track, Some(gap))?;
     check_device(track, track.device(device).expect("resolved above"))?;
     if before == Some(device) {
         return Ok(());
     }
     let index = track.device_index(device).expect("resolved above");
     let device = track.devices.remove(index);
-    let index = track.insert_index(device.kind.capabilities().category, before);
+    let index = track.gap_index(gap);
     track.devices.insert(index, device);
     Ok(())
 }
@@ -178,7 +206,7 @@ pub(super) fn set_active(
 
 /// Replace a Particles device's settings. Lengths and positions are stored in the device's units
 /// and their ranges follow its bounds, so a change of bounds brings the stored values and the
-/// envelope points on the device inside the new ranges, as a Target's definition edit does for
+/// envelope points on the device inside the new ranges, as a Surface's definition edit does for
 /// its own (`EditReport::converted_points` counts the envelope points that moved).
 pub(super) fn set_particles(
     project: &mut Project,

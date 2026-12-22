@@ -1,4 +1,4 @@
-//! The hit row's Path group, against the example set of path variables: one Target (`/{box}`,
+//! The hit row's Path group, against the example set of path variables: one Surface (`/{box}`,
 //! `box` = `0..3`), one event `/debug/id`, four hits pinned to 0 to 3 in the first clip and four
 //! following hits in the second.
 use super::*;
@@ -73,7 +73,7 @@ fn a_hit_row_shows_a_path_field_before_the_arguments() {
     // The row carries no label of its own: the argument names label the fields.
     assert!(!words.iter().any(|w| w == "Hit arguments"), "{words:?}");
     // The field holds the hit's pinned value; a following hit's field is empty, its placeholder
-    // the Target's value.
+    // the Surface's value.
     let track = project.tracks[0].id;
     let pinned = fields(&project, track, project.clip(track, 0).unwrap(), &[2]);
     assert_eq!(pinned.len(), 1);
@@ -90,7 +90,7 @@ fn a_hit_of_an_absolute_event_or_a_path_without_braces_has_no_path_group() {
     let track = project.tracks[0].id;
     let definition = project.tracks[0].devices[0]
         .kind
-        .target()
+        .surface()
         .unwrap()
         .definition;
     let event = &mut project.definitions.get_mut(definition).unwrap().events[0];
@@ -98,7 +98,7 @@ fn a_hit_of_an_absolute_event_or_a_path_without_braces_has_no_path_group() {
     assert!(!strip(&project, 0, 0).iter().any(|w| w == "Path"));
     assert!(fields(&project, track, project.clip(track, 0).unwrap(), &[0]).is_empty());
     let mut project = example();
-    let device = project.tracks[0].devices[0].kind.target_mut().unwrap();
+    let device = project.tracks[0].devices[0].kind.surface_mut().unwrap();
     device.path = qtable_engine::model::Path::new("/boxes").unwrap();
     let words = strip(&project, 0, 0);
     assert!(!words.iter().any(|w| w == "Path"), "{words:?}");
@@ -191,9 +191,9 @@ fn a_mixed_variable_s_field_lists_its_values_in_order_and_pins_by_value() {
     let key = boxes(&app);
     crate::edit_actions::run_edit(
         &mut app,
-        Command::Edit(qtable_engine::edit::ProjectEdit::EditTarget {
+        Command::Edit(qtable_engine::edit::ProjectEdit::EditSurface {
             device: key.device,
-            edit: qtable_engine::edit::TargetEdit::SetVariableValues {
+            edit: qtable_engine::edit::SurfaceEdit::SetVariableValues {
                 variable: key.key.clone(),
                 values: VariableValues::parse("0..3, all, g1").unwrap(),
             },
@@ -345,11 +345,11 @@ fn several_selected_hits_show_their_summary_beside_one_path_group() {
     assert!(words.iter().any(|w| w == "Path") && words.iter().any(|w| w == "4 hits"));
 }
 
-/// The example with a second Target on the track, "Kites": its own variable keyed `box` too (each
-/// Target keys its variables apart from the others'), holding names, under `/{box}`, with an event
+/// The example with a second Surface on the track, "Kites": its own variable keyed `box` too (each
+/// Surface keys its variables apart from the others'), holding names, under `/{box}`, with an event
 /// `/debug/id` and one hit at the end of the first clip (index 4).
-pub(crate) fn two_targets() -> (Project, TrackId, qtable_engine::model::DeviceId) {
-    use qtable_engine::edit::{DefinitionEdit, TargetEdit};
+pub(crate) fn two_surfaces() -> (Project, TrackId, qtable_engine::model::DeviceId) {
+    use qtable_engine::edit::{DefinitionEdit, SurfaceEdit};
     use qtable_engine::model::{BeatTime, EventRef, NewDevice};
     let mut engine = Engine::new(example()).unwrap();
     let track = engine.project().tracks[0].id;
@@ -360,16 +360,16 @@ pub(crate) fn two_targets() -> (Project, TrackId, qtable_engine::model::DeviceId
         &mut engine,
         ProjectEdit::AddDevice {
             track,
-            kind: NewDevice::Target,
-            before: None,
+            kind: NewDevice::Surface,
+            at: None,
         },
     );
     let device = engine.project().tracks[0].devices.last().unwrap().id;
     run(
         &mut engine,
-        ProjectEdit::EditTarget {
+        ProjectEdit::EditSurface {
             device,
-            edit: TargetEdit::AddVariable {
+            edit: SurfaceEdit::AddVariable {
                 name: "box".into(),
                 values: VariableValues::names(["x", "y"]),
             },
@@ -392,7 +392,7 @@ pub(crate) fn two_targets() -> (Project, TrackId, qtable_engine::model::DeviceId
         .last()
         .unwrap()
         .kind
-        .target()
+        .surface()
         .unwrap()
         .definition;
     let key = project.definitions.get(key).unwrap().events[0].key.clone();
@@ -402,14 +402,15 @@ pub(crate) fn two_targets() -> (Project, TrackId, qtable_engine::model::DeviceId
         definition: EventRef { device, key }.into(),
         arguments: vec![],
         variables: Default::default(),
+        chance: Default::default(),
     });
     project.validate().unwrap();
     (project, track, device)
 }
 
 #[test]
-fn variables_of_two_targets_get_a_field_each_and_pin_only_their_own_hits() {
-    let (project, track, kites) = two_targets();
+fn variables_of_two_surfaces_get_a_field_each_and_pin_only_their_own_hits() {
+    let (project, track, kites) = two_surfaces();
     let clip = project.clip(track, 0).unwrap();
     let found = fields(&project, track, clip, &[0, 4]);
     assert_eq!(found.len(), 2, "{found:?}");
@@ -421,7 +422,7 @@ fn variables_of_two_targets_get_a_field_each_and_pin_only_their_own_hits() {
         (found[0].device, found[1].device.0),
         (project.tracks[0].devices[0].id, kites.0)
     );
-    // Each field pins its own Target's hit, by what the strip sends.
+    // Each field pins its own Surface's hit, by what the strip sends.
     let mut app = App::new(Engine::new(project).unwrap(), "120".into(), None);
     for (place, text) in [(1, "y"), (0, "2")] {
         let field = &found[place];
@@ -448,7 +449,7 @@ fn variables_of_two_targets_get_a_field_each_and_pin_only_their_own_hits() {
         events[4].variables.get(&key),
         Some(&PathValue::String("y".into()))
     );
-    // Fields that share a name are told apart by their Target's name.
+    // Fields that share a name are told apart by their Surface's name.
     let project = app.project().clone();
     let words = strip_hits(&project, 0, &[0, 4]);
     assert!(words.iter().any(|w| w == "Kites box"), "{words:?}");

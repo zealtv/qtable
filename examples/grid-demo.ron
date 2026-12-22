@@ -2,7 +2,7 @@
 // Each track has a Receiver device that defines the events its clips send; "Level" events carry a Float.
 #![enable(implicit_some)]
 (
-    version: 28,
+    version: 29,
     project: (
         tempo: (112.0),
         time_signature: (
@@ -136,7 +136,7 @@
                     (
                         id: (1),
                         name: "Receiver",
-                        kind: Target((
+                        kind: Surface((
                             definition: (1),
                             values: {
                                 ("kick"): {
@@ -595,7 +595,7 @@
                     (
                         id: (2),
                         name: "Receiver",
-                        kind: Target((
+                        kind: Surface((
                             definition: (2),
                             values: {
                                 ("level"): {
@@ -1054,7 +1054,7 @@
                     (
                         id: (3),
                         name: "Receiver",
-                        kind: Target((
+                        kind: Surface((
                             definition: (3),
                             values: {
                                 ("level"): {
@@ -1513,7 +1513,7 @@
                     (
                         id: (4),
                         name: "Receiver",
-                        kind: Target((
+                        kind: Surface((
                             definition: (4),
                             values: {
                                 ("bass"): {
@@ -1971,7 +1971,7 @@
                     (
                         id: (5),
                         name: "Receiver",
-                        kind: Target((
+                        kind: Surface((
                             definition: (5),
                             values: {
                                 ("level"): {
@@ -2546,7 +2546,7 @@
                     (
                         id: (6),
                         name: "Receiver",
-                        kind: Target((
+                        kind: Surface((
                             definition: (6),
                             values: {
                                 ("lead"): {
@@ -3005,7 +3005,7 @@
                     (
                         id: (7),
                         name: "Receiver",
-                        kind: Target((
+                        kind: Surface((
                             definition: (7),
                             values: {
                                 ("level"): {
@@ -3464,7 +3464,7 @@
                     (
                         id: (8),
                         name: "Receiver",
-                        kind: Target((
+                        kind: Surface((
                             definition: (8),
                             values: {
                                 ("level"): {
@@ -3923,7 +3923,7 @@
                     (
                         id: (9),
                         name: "Receiver",
-                        kind: Target((
+                        kind: Surface((
                             definition: (9),
                             values: {
                                 ("level"): {
@@ -4381,7 +4381,7 @@
                     (
                         id: (10),
                         name: "Receiver",
-                        kind: Target((
+                        kind: Surface((
                             definition: (10),
                             values: {
                                 ("aux"): {

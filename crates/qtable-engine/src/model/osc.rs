@@ -152,7 +152,7 @@ impl PartialEq<HitRef> for EventRef {
     }
 }
 
-/// One timed hit. Message hits are bangs; Target hits hold values and optional pins.
+/// One timed hit. Message hits are bangs; Surface hits hold values and optional pins.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "StoredEvent", into = "StoredEvent")]
 pub struct Event {
@@ -160,9 +160,65 @@ pub struct Event {
     pub definition: HitRef,
     pub arguments: Vec<OscArgument>,
     pub variables: PathValues,
+    /// How likely the hit is to fire each time its turn comes (`Draw::fires`).
+    pub chance: Chance,
 }
 
-// Keep Target hits' established `definition:` text without flattening a tagged enum:
+/// How likely a hit is to fire each time its turn comes, as a whole percentage from 0 to 100,
+/// as Live's per-note chance is (Live 12's manual, "Editing Probabilities", read 2026-12-21:
+/// "the likelihood of a MIDI note being triggered during clip playback", set "between 0-100%").
+/// Every kind of hit has one. 100 fires every time, as a hit did before chance; 0 never fires.
+/// Format 29; the writer leaves it out at 100.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "u8", into = "u8")]
+pub struct Chance(u8);
+
+impl Chance {
+    /// Fires every time: a new hit's chance, and every hit's before chance existed.
+    pub const ALWAYS: Self = Self(100);
+    /// Never fires.
+    pub const NEVER: Self = Self(0);
+
+    /// A chance of `percent`, refused above 100.
+    pub fn new(percent: u8) -> ModelResult<Self> {
+        require(
+            percent <= 100,
+            "a hit's chance is a percentage from 0 to 100",
+        )?;
+        Ok(Self(percent))
+    }
+
+    /// The chance as a whole percentage.
+    pub fn percent(self) -> u8 {
+        self.0
+    }
+
+    /// Whether the hit fires every time, so no draw is needed.
+    pub fn is_always(&self) -> bool {
+        *self == Self::ALWAYS
+    }
+}
+
+impl Default for Chance {
+    fn default() -> Self {
+        Self::ALWAYS
+    }
+}
+
+impl TryFrom<u8> for Chance {
+    type Error = ModelError;
+    fn try_from(percent: u8) -> ModelResult<Self> {
+        Self::new(percent)
+    }
+}
+
+impl From<Chance> for u8 {
+    fn from(chance: Chance) -> Self {
+        chance.0
+    }
+}
+
+// Keep Surface hits' established `definition:` text without flattening a tagged enum:
 // serde cannot combine flatten with deny_unknown_fields. Exactly one source is required.
 #[derive(Serialize, Deserialize)]
 #[serde(rename = "Event", deny_unknown_fields)]
@@ -176,6 +232,9 @@ struct StoredEvent {
     arguments: Vec<OscArgument>,
     #[serde(default, skip_serializing_if = "PathValues::is_empty")]
     variables: PathValues,
+    /// Format 29: left out at 100, so a hit that always fires is stored as before.
+    #[serde(default, skip_serializing_if = "Chance::is_always")]
+    chance: Chance,
 }
 impl TryFrom<StoredEvent> for Event {
     type Error = ModelError;
@@ -194,6 +253,7 @@ impl TryFrom<StoredEvent> for Event {
             definition,
             arguments: event.arguments,
             variables: event.variables,
+            chance: event.chance,
         })
     }
 }
@@ -209,6 +269,7 @@ impl From<Event> for StoredEvent {
             message,
             arguments: event.arguments,
             variables: event.variables,
+            chance: event.chance,
         }
     }
 }

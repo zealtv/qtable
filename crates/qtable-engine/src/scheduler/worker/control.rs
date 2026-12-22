@@ -128,7 +128,10 @@ impl Worker {
         if let Some(sounding) = sounding {
             silence::report(self.planner.silenced_since(sounding), &mut self.io.tx);
             self.late_sends.update_bound(&self.planner.project);
+            self.carries.release(&self.planner);
         }
+        // A knob's move too: the next early send starts from what stands now.
+        self.carries.forget_rehearsals();
         marks::mark("command.end");
         #[cfg(feature = "dev-hooks")]
         if let Some((started, cpu)) = start {

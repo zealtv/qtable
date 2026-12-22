@@ -438,11 +438,11 @@ fn a_test_kinds_parameters_map_and_translate_through_the_seam_alone() {
     }
 }
 
-/// Device On is every Target's first parameter (decided 2026-12-10): Map Mode maps it as a
+/// Device On is every Surface's first parameter (decided 2026-12-10): Map Mode maps it as a
 /// toggle, a note flips it and a CC sets it by its half, and the effect switches the device.
 #[test]
-fn a_mapping_toggles_a_targets_device_on() {
-    toggles_device_on(NewDevice::Target);
+fn a_mapping_toggles_a_surfaces_device_on() {
+    toggles_device_on(NewDevice::Surface);
 }
 
 /// A generator's Device On is a parameter too (decided 2026-12-11): a mapping toggles a
@@ -463,7 +463,7 @@ fn toggles_device_on(kind: NewDevice) {
         ProjectEdit::AddDevice {
             track: TrackId(1),
             kind,
-            before: None,
+            at: None,
         },
     )
     .unwrap();

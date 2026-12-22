@@ -58,39 +58,90 @@ fn key(key: Key, text: Option<&str>) -> Event {
     })
 }
 
-/// The bar as the clip editor builds it, kept across events like a window's widget tree.
+/// The bar as the clip editor builds it.
+fn view(app: &App) -> iced::Element<'static, crate::inspector::Message> {
+    let (track, slot) = (TrackId(1), 0);
+    let open = open_key(app, track, slot).unwrap();
+    let selected = selected(app, track, slot);
+    let fields = Fields {
+        track,
+        slot,
+        drafts: &app.drafts.values,
+        errors: &app.drafts.errors,
+        controls: app.controls(),
+    };
+    let line = crate::inspector::message_line::of_selection(
+        app.project(),
+        &app.clip_view.editor,
+        open,
+        app.project().clip(track, slot).unwrap(),
+    );
+    bar(
+        app.project(),
+        open,
+        &fields,
+        line.as_ref(),
+        selected.as_ref(),
+    )
+}
+
+/// The bar, kept across events like a window's widget tree.
 #[derive(Default)]
 struct Field {
     tree: Option<Tree>,
+    /// What the system clipboard holds.
+    clipboard: String,
 }
-const SIZE: Size = Size::new(600.0, 20.0);
+/// A clipboard that holds text; nothing here writes to it.
+struct TextClipboard(String);
+impl iced::advanced::Clipboard for TextClipboard {
+    fn read(&self, _: iced::advanced::clipboard::Kind) -> Option<String> {
+        Some(self.0.clone())
+    }
+    fn write(&mut self, _: iced::advanced::clipboard::Kind, _: String) {}
+}
+/// Room for a block's stack of lines under the bar's first.
+const SIZE: Size = Size::new(600.0, 400.0);
+/// Where line `line` of a stack sits: a control's height and a line gap apart.
+fn line_y(line: usize) -> f32 {
+    line as f32 * (crate::style::detail::CONTROL_HEIGHT + crate::style::detail::BLOCK_LINE_GAP)
+        + 10.0
+}
 impl Field {
+    /// Runs `operation` over the bar as the window would run an app task's.
+    fn operate(&mut self, app: &App, operation: &mut dyn iced::advanced::widget::Operation) {
+        let renderer = crate::grid::test_renderer();
+        let mut element = view(app);
+        let tree = self.tree.get_or_insert_with(|| Tree::new(&element));
+        tree.diff(&element);
+        let node =
+            element
+                .as_widget_mut()
+                .layout(tree, &renderer, &layout::Limits::new(Size::ZERO, SIZE));
+        element
+            .as_widget_mut()
+            .operate(tree, Layout::new(&node), &renderer, operation);
+    }
+    /// The line of the stack that holds the keyboard.
+    fn focused_line(&mut self, app: &App) -> Option<usize> {
+        use iced::advanced::widget::Operation as _;
+        use iced::advanced::widget::operation::{Outcome, focusable};
+        let mut find = focusable::find_focused();
+        self.operate(
+            app,
+            &mut iced::advanced::widget::operation::black_box(&mut find),
+        );
+        let Outcome::Some(id) = find.finish() else {
+            return None;
+        };
+        let draft = super::key(TrackId(1), 0);
+        (0..qtable_engine::model::MAX_MESSAGE_LINES)
+            .find(|&line| crate::block_lines::input_id(draft, line) == id)
+    }
     fn event(&mut self, app: &mut App, event: Event, point: Point) {
         let renderer = crate::grid::test_renderer();
         let (messages, captured) = {
-            let (track, slot) = (TrackId(1), 0);
-            let open = open_key(app, track, slot).unwrap();
-            let selected = selected(app, track, slot);
-            let fields = Fields {
-                track,
-                slot,
-                drafts: &app.drafts.values,
-                errors: &app.drafts.errors,
-                controls: app.controls(),
-            };
-            let line = crate::inspector::message_line::of_selection(
-                app.project(),
-                &app.clip_view.editor,
-                open,
-                app.project().clip(track, slot).unwrap(),
-            );
-            let mut element = bar(
-                app.project(),
-                open,
-                &fields,
-                line.as_ref(),
-                selected.as_ref(),
-            );
+            let mut element = view(app);
             let tree = self.tree.get_or_insert_with(|| Tree::new(&element));
             tree.diff(&element);
             let node = element.as_widget_mut().layout(
@@ -106,7 +157,7 @@ impl Field {
                 Layout::new(&node),
                 mouse::Cursor::Available(point),
                 &renderer,
-                &mut iced::advanced::clipboard::Null,
+                &mut TextClipboard(self.clipboard.clone()),
                 &mut shell,
                 &Rectangle::with_size(SIZE),
             );
@@ -114,7 +165,22 @@ impl Field {
             (messages, captured)
         };
         for message in messages {
-            let _ = crate::update::update(app, crate::messages::Message::Inspector(message));
+            // A line key's task moves the keyboard to a line, as the window runs it.
+            let line = match &message {
+                crate::inspector::Message::Lines(_, _, line) => Some(*line),
+                _ => None,
+            };
+            let task = crate::update::update(app, crate::messages::Message::Inspector(message));
+            // A refused paste asks for no move.
+            if let Some(line) = line.filter(|_| task.units() > 0) {
+                let id = crate::block_lines::input_id(super::key(TrackId(1), 0), line);
+                let mut focus =
+                    iced::advanced::widget::operation::focusable::focus::<()>(id.clone());
+                self.operate(app, &mut focus);
+                let mut end =
+                    iced::advanced::widget::operation::text_input::move_cursor_to_end::<()>(id);
+                self.operate(app, &mut end);
+            }
         }
         if matches!(event, Event::Keyboard(_)) {
             let status = if captured {
@@ -126,6 +192,61 @@ impl Field {
                 let _ = crate::update::update(app, message);
             }
         }
+    }
+    /// Click into line `line` of the field, past its label and any dim Path.
+    fn click_line(&mut self, app: &mut App, line: usize) {
+        let at = Point::new(400.0, line_y(line));
+        for event in [
+            mouse::Event::ButtonPressed(mouse::Button::Left),
+            mouse::Event::ButtonReleased(mouse::Button::Left),
+        ] {
+            self.event(app, Event::Mouse(event), at);
+        }
+    }
+    /// Shift-Return, as the window sends it.
+    fn shift_return(&mut self, app: &mut App) {
+        let event = Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Named(Named::Enter),
+            modified_key: Key::Named(Named::Enter),
+            physical_key: keyboard::key::Physical::Unidentified(
+                keyboard::key::NativeCode::Unidentified,
+            ),
+            location: keyboard::Location::Standard,
+            modifiers: Modifiers::SHIFT,
+            text: Some("\r".into()),
+            repeat: false,
+        });
+        self.event(app, event, Point::ORIGIN);
+    }
+    /// Cmd-V with `text` on the clipboard, as the window sends it.
+    fn paste(&mut self, app: &mut App, text: &str) {
+        self.clipboard = text.to_owned();
+        let held = |modifiers| Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers));
+        self.event(app, held(Modifiers::COMMAND), Point::ORIGIN);
+        let v = Key::Character("v".into());
+        let (physical_key, location) = (
+            keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified),
+            keyboard::Location::Standard,
+        );
+        let press = keyboard::Event::KeyPressed {
+            key: v.clone(),
+            modified_key: v.clone(),
+            physical_key,
+            location,
+            modifiers: Modifiers::COMMAND,
+            text: Some("v".into()),
+            repeat: false,
+        };
+        let release = keyboard::Event::KeyReleased {
+            key: v.clone(),
+            modified_key: v,
+            physical_key,
+            location,
+            modifiers: Modifiers::COMMAND,
+        };
+        self.event(app, Event::Keyboard(press), Point::ORIGIN);
+        self.event(app, Event::Keyboard(release), Point::ORIGIN);
+        self.event(app, held(Modifiers::NONE), Point::ORIGIN);
     }
     /// Click into the field, past its label and any dim Path.
     fn click(&mut self, app: &mut App) {
@@ -346,15 +467,15 @@ fn the_message_field_stops_at_its_width_in_a_wide_editor() {
     }
 }
 
-/// Decided 2026-12-14: with a Target lane selected the row reads that lane's message out and
+/// Decided 2026-12-14: with a Surface lane selected the row reads that lane's message out and
 /// takes no typing, so Return adds no message lane; Escape clears the selection, and the field
 /// is back to add one.
 #[test]
-fn return_adds_no_lane_while_a_target_lane_is_selected_and_adds_one_after_escape() {
+fn return_adds_no_lane_while_a_surface_lane_is_selected_and_adds_one_after_escape() {
     let (mut app, key) = app();
     let mut field = Field::default();
     let before = messages(&app);
-    // The Target's play lane, by its header (row 0; the message lanes follow its two events).
+    // The Surface's play lane, by its header (row 0; the message lanes follow its two events).
     lanes::select(&mut app, key, 0, false);
     event_editor::reconcile(&mut app);
     let target = app
@@ -415,7 +536,7 @@ fn return_adds_no_lane_while_a_target_lane_is_selected_and_adds_one_after_escape
 }
 
 /// Row 1 in each state of the design of 2026-12-14: the field (one text input) with nothing or
-/// a message lane selected; a read-out (none) for a Target lane or hit; nothing (none) for
+/// a message lane selected; a read-out (none) for a Surface lane or hit; nothing (none) for
 /// several lanes; the same height every time.
 #[test]
 fn the_row_is_the_field_a_readout_or_nothing_at_one_height() {
@@ -469,7 +590,7 @@ fn the_row_is_the_field_a_readout_or_nothing_at_one_height() {
     };
     let height = crate::style::detail::CONTROL_HEIGHT;
     let mut states = Vec::new();
-    // Nothing; the Target's play lane; its first hit; m2's header; play and stop together.
+    // Nothing; the Surface's play lane; its first hit; m2's header; play and stop together.
     states.push(row(&app));
     lanes::select(&mut app, key, 0, false);
     states.push(row(&app));
@@ -601,17 +722,14 @@ fn a_refused_expression_says_why_in_the_status_bar() {
     let (mut app, _) = app();
     let draft = super::key(TrackId(1), 0);
     for (typed, error) in [
-        (
-            "/{box}/cue",
-            "Message: braces in a message hold a function: {pick(0..48)}",
-        ),
+        ("/{box}/cue", "Message: a plain value needs no braces: box"),
         (
             "/{0..49}/debug/id",
-            "Message: braces in a message hold a function: {pick(0..49)}",
+            "Message: braces in a message hold an expression: {pick(0..49)}",
         ),
         (
             "/cue {pik(1, 2)}",
-            "Message: no function 'pik': pick, shuffle, step, rand, truepick, trueshuffle, truerand",
+            "Message: no function 'pik': pick, shuffle, step, rand, chance, min, max, clamp, scale, round, floor, ceil, int, float, abs, sin, cos, tan, sqrt, pow, exp, log, pi, mix, sign, not, ms, sec, beats, truepick, trueshuffle, truerand, truechance",
         ),
         ("/{pick(0.5, 1)}/id", "Message: an address can't take 0.5"),
     ] {
@@ -632,5 +750,424 @@ fn a_refused_expression_says_why_in_the_status_bar() {
             Some(error)
         );
         assert_eq!(app.status.message(), Some(error));
+    }
+}
+
+/// A block typed through the real field: Shift-Return adds a line under the caret's and takes
+/// the keyboard there, Up and Down move between lines, Backspace in an empty line removes it,
+/// and nothing commits until Return, which retypes the lane whole as one undo step.
+#[test]
+fn shift_return_types_a_block_line_by_line_and_return_commits_it_as_one_step() {
+    let (mut app, key) = app();
+    let mut field = Field::default();
+    lanes::select(&mut app, key, 3, false);
+    event_editor::reconcile(&mut app);
+    let before = messages(&app);
+    assert_eq!(before[1], ("/trig/gain lfo sine 0.2 1.0 4s".to_owned(), 2));
+    field.click(&mut app);
+    field.named(&mut app, Named::End, 1);
+    field.shift_return(&mut app);
+    assert_eq!(
+        field.focused_line(&app),
+        Some(1),
+        "the new line takes the keyboard"
+    );
+    field.type_text(&mut app, "/trig/note 1");
+    field.shift_return(&mut app);
+    field.type_text(&mut app, "-- then the fade");
+    let block = "/trig/gain lfo sine 0.2 1.0 4s\n/trig/note 1\n-- then the fade";
+    assert_eq!(shown(&app), block);
+    field.named(&mut app, Named::ArrowUp, 1);
+    assert_eq!(field.focused_line(&app), Some(1), "Up: the line above");
+    field.shift_return(&mut app);
+    assert_eq!(shown(&app).lines().count(), 4);
+    assert_eq!(field.focused_line(&app), Some(2));
+    field.named(&mut app, Named::Backspace, 1);
+    assert_eq!(shown(&app), block, "Backspace in the empty line removed it");
+    assert_eq!(field.focused_line(&app), Some(1));
+    field.named(&mut app, Named::ArrowDown, 1);
+    assert_eq!(field.focused_line(&app), Some(2), "Down: the line below");
+    assert_eq!(
+        messages(&app),
+        before,
+        "nothing commits while the block is typed"
+    );
+
+    field.named(&mut app, Named::Enter, 1);
+    let after = messages(&app);
+    assert_eq!(
+        after[1],
+        (block.to_owned(), 2),
+        "the lane holds the block; its hits follow"
+    );
+    assert_eq!(after.len(), before.len());
+    assert!(app.drafts.values.is_empty() && app.drafts.errors.is_empty());
+    assert_eq!(shown(&app), block);
+
+    app.engine
+        .execute(qtable_engine::engine::Command::Undo)
+        .unwrap();
+    assert_eq!(
+        messages(&app),
+        before,
+        "one undo step takes the whole block back"
+    );
+}
+
+/// A paste of several lines into the Message field stays lines (decided 2026-12-22): they wait in
+/// the stack as typed ones do, and Return makes a lane of them, or retypes the selected one, as one
+/// undo step. Over a block's 16 lines nothing changes and the status bar says so.
+#[test]
+fn a_paste_of_several_lines_stays_lines_and_commits_as_one_step() {
+    let (mut app, key) = app();
+    let mut field = Field::default();
+    let before = messages(&app);
+    field.click(&mut app);
+    field.paste(&mut app, "-- cue\r\n/cue/go 1\r\n\r\n/lights 2\r\n");
+    let block = "-- cue\n/cue/go 1\n/lights 2";
+    assert_eq!(shown(&app), block);
+    assert_eq!(
+        field.focused_line(&app),
+        Some(2),
+        "the caret ends the paste"
+    );
+    assert_eq!(messages(&app), before, "nothing commits before Return");
+    field.named(&mut app, Named::Enter, 1);
+    let after = messages(&app);
+    assert_eq!(after.len(), before.len() + 1);
+    assert_eq!(after.last().unwrap().0, block);
+    app.engine
+        .execute(qtable_engine::engine::Command::Undo)
+        .unwrap();
+    assert_eq!(messages(&app), before, "one step takes the lane back");
+    event_editor::reconcile(&mut app);
+
+    // Into a selected lane, at the caret.
+    lanes::select(&mut app, key, 3, false);
+    event_editor::reconcile(&mut app);
+    let mut field = Field::default();
+    field.click(&mut app);
+    field.named(&mut app, Named::End, 1);
+    field.paste(&mut app, "\n/b 1\n/c 2");
+    let block = format!("{}\n/b 1\n/c 2", before[1].0);
+    assert_eq!(shown(&app), block);
+
+    // The 14 lines there is no room for change nothing, and say so.
+    let many = vec!["/x"; 14].join("\n");
+    field.shift_return(&mut app);
+    let open = shown(&app);
+    field.paste(&mut app, &many);
+    assert_eq!(shown(&app), open);
+    assert_eq!(
+        app.status.message(),
+        Some("Message: a block takes at most 16 lines; this paste makes 17")
+    );
+    assert_eq!(messages(&app), before);
+    // Thirteen fill it.
+    field.paste(&mut app, &many[3..]);
+    assert_eq!(shown(&app).lines().count(), 16);
+    field.named(&mut app, Named::Enter, 1);
+    assert_eq!(
+        messages(&app)[1].0,
+        format!("{block}\n{}", &many[3..]),
+        "{:?}",
+        app.status.message()
+    );
+    app.engine
+        .execute(qtable_engine::engine::Command::Undo)
+        .unwrap();
+    assert_eq!(messages(&app), before, "one step takes the paste back");
+    // One line pastes into its line, as in any field.
+    event_editor::reconcile(&mut app);
+    lanes::select(&mut app, key, 3, false);
+    event_editor::reconcile(&mut app);
+    let mut field = Field::default();
+    field.click(&mut app);
+    field.named(&mut app, Named::End, 1);
+    field.paste(&mut app, " 5\n");
+    assert_eq!(shown(&app), format!("{} 5", before[1].0));
+}
+
+/// A refused line keeps the block's draft, the status bar names the line, and only that line's
+/// field is outlined. A fill group gets the hint a one-line message gets: a clip has no field
+/// for new rows.
+#[test]
+fn a_refused_line_of_a_block_is_named_and_outlined_alone() {
+    let (mut app, key) = app();
+    let mut field = Field::default();
+    lanes::select(&mut app, key, 3, false);
+    event_editor::reconcile(&mut app);
+    let before = messages(&app);
+    field.click(&mut app);
+    field.named(&mut app, Named::End, 1);
+    field.shift_return(&mut app);
+    field.type_text(&mut app, "/fan {1..3}");
+    field.named(&mut app, Named::Enter, 1);
+    assert_eq!(messages(&app), before, "nothing changed");
+    let draft = super::key(TrackId(1), 0);
+    let error = app.drafts.errors.get(&draft).expect("refused").clone();
+    assert_eq!(
+        error,
+        "Message: Line 2: braces in a message hold an expression: {pick(1..3)}"
+    );
+    assert_eq!(app.status.message(), Some(error.as_str()));
+    assert_eq!(
+        shown(&app),
+        "/trig/gain lfo sine 0.2 1.0 4s\n/fan {1..3}",
+        "the draft stays to be put right"
+    );
+    let outlined: Vec<bool> = (0..2)
+        .map(|line| crate::block_lines::refuses(Some(&error), line))
+        .collect();
+    assert_eq!(outlined, [false, true]);
+    // Put right in place, on its own line, the block goes through.
+    field.click_line(&mut app, 1);
+    field.named(&mut app, Named::End, 1);
+    field.named(&mut app, Named::Backspace, "{1..3}".len());
+    field.type_text(&mut app, "2");
+    field.named(&mut app, Named::Enter, 1);
+    assert_eq!(
+        messages(&app)[1].0,
+        "/trig/gain lfo sine 0.2 1.0 4s\n/fan 2",
+        "{:?}",
+        app.status.message()
+    );
+}
+
+/// A quote left open at a line's end is refused on that line, so two lines never become one
+/// message, and a line nobody touched keeps the newline its String is stored with.
+#[test]
+fn an_open_quote_is_refused_on_its_line_and_an_untouched_line_keeps_its_newline() {
+    let stored = "/say \"one\ntwo\"\n/b 1";
+    let (mut app, key) = app_with(|project| {
+        let clip = project.tracks[0].slots[0].clip.as_mut().unwrap();
+        let lane = clip
+            .lanes
+            .iter_mut()
+            .filter_map(|lane| match lane {
+                Lane::Message(message) => Some(message),
+                _ => None,
+            })
+            .nth(1)
+            .unwrap();
+        lane.block = qtable_engine::model::MessageBlock::parse(stored).unwrap();
+    });
+    let held = |app: &App| {
+        app.project()
+            .clip(TrackId(1), 0)
+            .unwrap()
+            .lanes
+            .iter()
+            .filter_map(Lane::message)
+            .nth(1)
+            .unwrap()
+            .text()
+    };
+    let mut field = Field::default();
+    lanes::select(&mut app, key, 3, false);
+    event_editor::reconcile(&mut app);
+    assert_eq!(shown(&app), "/say \"one␊two\"\n/b 1");
+    field.click_line(&mut app, 1);
+    field.named(&mut app, Named::End, 1);
+    field.named(&mut app, Named::Backspace, 1);
+    field.type_text(&mut app, "\"hello");
+    field.shift_return(&mut app);
+    field.type_text(&mut app, "world\" 3");
+    field.named(&mut app, Named::Enter, 1);
+    assert_eq!(held(&app), stored, "nothing changed");
+    let error = "Message: Line 2: the quote before hello is never closed";
+    assert_eq!(app.status.message(), Some(error));
+    let draft = super::key(TrackId(1), 0);
+    assert_eq!(
+        app.drafts.errors.get(&draft).map(String::as_str),
+        Some(error)
+    );
+    assert_eq!(shown(&app), "/say \"one␊two\"\n/b \"hello\nworld\" 3");
+    // The two lines put right, the first goes back as it was stored.
+    field.click_line(&mut app, 2);
+    field.named(&mut app, Named::End, 1);
+    field.named(&mut app, Named::Backspace, "world\" 3".len() + 1);
+    field.type_text(&mut app, "\"");
+    field.named(&mut app, Named::Enter, 1);
+    assert_eq!(
+        held(&app),
+        "/say \"one\ntwo\"\n/b hello",
+        "{:?}",
+        app.status.message()
+    );
+}
+
+/// The bar grows a line for each further line of a block, and the Message label stays by the
+/// first.
+#[test]
+fn the_bar_grows_a_line_for_each_line_of_a_block() {
+    let (mut app, key) = app();
+    lanes::select(&mut app, key, 3, false);
+    event_editor::reconcile(&mut app);
+    let renderer = crate::grid::test_renderer();
+    let height = |app: &App| {
+        let mut element = view(app);
+        let mut tree = Tree::new(&element);
+        element
+            .as_widget_mut()
+            .layout(&mut tree, &renderer, &layout::Limits::new(Size::ZERO, SIZE))
+            .size()
+            .height
+    };
+    let one = height(&app);
+    assert_eq!(one, crate::style::detail::CONTROL_HEIGHT);
+    app.drafts
+        .values
+        .insert(super::key(TrackId(1), 0), "/a 1\n/b 2\n-- three".to_owned());
+    assert_eq!(height(&app), line_y(2) - 10.0 + one);
+}
+
+/// Gives track 1's Surface a parameter `gain`, a Float from 0 to 1, for a setter to write.
+fn with_gain(project: &mut qtable_engine::model::Project) {
+    use qtable_engine::model::*;
+    let mut field = FieldDef::new(FieldKey("f1".into()), FieldType::Float, true);
+    field.range = Some([0.0, 1.0]);
+    let track = project.tracks.iter_mut().find(|t| t.id == TrackId(1));
+    track
+        .unwrap()
+        .first_surface_mut_or_insert(&mut project.definitions, || DeviceId(90))
+        .into_definition()
+        .parameters
+        .push(ParameterDef {
+            key: EntryKey("gain".into()),
+            name: "Gain".into(),
+            path: OscAddress::Relative("/gain".into()),
+            description: String::new(),
+            fields: vec![field],
+            send_mode: SendMode::Continuous,
+            source: None,
+        });
+    project.seed_values();
+}
+
+/// A setter typed through the real field keeps its lane, alone or in a block, with no Path before
+/// it, and the header reads it.
+#[test]
+fn a_setter_typed_into_the_real_message_field_makes_a_lane_that_shows_it() {
+    let (mut app, key) = app_with(with_gain);
+    let mut field = Field::default();
+    lanes::select(&mut app, key, 3, false);
+    event_editor::reconcile(&mut app);
+    field.click(&mut app);
+    field.named(&mut app, Named::End, 1);
+    field.named(&mut app, Named::Backspace, 40);
+    field.type_text(&mut app, "surface.gain += 0.1");
+    field.named(&mut app, Named::Enter, 1);
+    let held = |app: &App| messages(app)[1].0.clone();
+    assert_eq!(
+        held(&app),
+        "surface.gain += 0.1",
+        "{:?}",
+        app.status.message()
+    );
+    assert_eq!(shown(&app), "surface.gain += 0.1");
+    // A lane with no message stays the field's to type in.
+    field.click(&mut app);
+    field.named(&mut app, Named::End, 1);
+    field.shift_return(&mut app);
+    field.type_text(&mut app, "/gain {surface.gain}");
+    field.named(&mut app, Named::Enter, 1);
+    assert_eq!(held(&app), "surface.gain += 0.1\n/gain {surface.gain}");
+}
+
+/// Each refusal of a setter says why after its line, outlines that line alone and keeps the text.
+#[test]
+fn a_refused_setter_marks_its_line() {
+    for (typed, why) in [
+        (
+            "surface.gone = 1",
+            "no parameter 'gone' on this track's Surface: ",
+        ),
+        ("surface.gain = loud", "surface.gain takes a number"),
+        ("hit.n = 1", "hit.n can't be set"),
+        (
+            "surface.gain",
+            "a setter needs an = and a value: surface.gain = 0.5",
+        ),
+        (
+            "{surface.gain} = 1",
+            "a setter takes no braces: surface.gain = 1",
+        ),
+    ] {
+        let (mut app, key) = app_with(with_gain);
+        let mut field = Field::default();
+        lanes::select(&mut app, key, 3, false);
+        event_editor::reconcile(&mut app);
+        let before = messages(&app);
+        field.click(&mut app);
+        field.named(&mut app, Named::End, 1);
+        field.shift_return(&mut app);
+        field.type_text(&mut app, typed);
+        field.named(&mut app, Named::Enter, 1);
+        assert_eq!(messages(&app), before, "{typed}: nothing changed");
+        let error = app.drafts.errors.get(&super::key(TrackId(1), 0)).cloned();
+        let error = error.unwrap_or_else(|| panic!("{typed} is refused"));
+        assert!(
+            error.starts_with(&format!("Message: Line 2: {why}")),
+            "{typed}: {error}"
+        );
+        assert_eq!(app.status.message(), Some(error.as_str()));
+        assert!(shown(&app).ends_with(typed), "the draft stays");
+        let outlined = [0, 1].map(|line| crate::block_lines::refuses(Some(&error), line));
+        assert_eq!(outlined, [false, true]);
+    }
+}
+
+/// A setter for a value the same clip's envelope drives is accepted, and the status bar says that
+/// it takes the value over; one for another value says nothing.
+#[test]
+fn a_setter_over_the_clips_own_envelope_says_so() {
+    use qtable_engine::model::*;
+    let (mut app, key) = app_with(|project| {
+        with_gain(project);
+        let track = project
+            .tracks
+            .iter_mut()
+            .find(|t| t.id == TrackId(1))
+            .unwrap();
+        let surface = track.devices.iter().find(|d| d.is_surface()).unwrap().id;
+        let clip = track.slots[0].clip.as_mut().unwrap();
+        clip.lanes.push(Lane::Envelope(AutomationEnvelope {
+            target: ArgumentRef {
+                device: DeviceRef::Chain(surface),
+                parameter: ParameterKey("gain".into()),
+                field: FieldKey("f1".into()),
+            },
+            points: vec![Breakpoint {
+                time: BeatTime::ZERO,
+                value: 0.5,
+                curve: 0.0,
+            }],
+            region: None,
+        }));
+    });
+    let mut field = Field::default();
+    lanes::select(&mut app, key, 3, false);
+    event_editor::reconcile(&mut app);
+    field.click(&mut app);
+    field.named(&mut app, Named::End, 1);
+    field.shift_return(&mut app);
+    field.type_text(&mut app, "surface.gain += 0.1");
+    field.named(&mut app, Named::Enter, 1);
+    assert!(messages(&app)[1].0.ends_with("\nsurface.gain += 0.1"));
+    assert_eq!(
+        app.status.message(),
+        Some("This clip's envelope drives surface.gain; the setter overrides it")
+    );
+}
+
+#[test]
+fn no_path_stands_before_a_setter() {
+    let (app, _) = app();
+    let before = |line: &str| prefix(app.project(), TrackId(1), line).text();
+    assert_eq!(before("/a 1"), "/all");
+    assert_eq!(before(""), "/all");
+    for line in ["surface.gain += 0.1", "path.box = 2", "-- note"] {
+        assert_eq!(before(line), "", "{line}");
     }
 }

@@ -1,7 +1,8 @@
 //! Due hits, exact jumps, lifecycle events and packet turns.
 use super::*;
 use crate::model::ParameterRef;
-use crate::scheduler::references::{Refers, SkippedSend};
+use crate::scheduler::carry::{self, Carries};
+use crate::scheduler::references::{Refers, Unreads};
 use crate::source::Source;
 
 /// Where a clip hit goes and what it reports.
@@ -15,35 +16,61 @@ struct Hit<'a> {
 /// Send one due clip hit. An output deleted (or Main unset) since planning has nothing to send to,
 /// and the caller passes no packet for a hit whose device is off at its beat (`hit_switched_on`);
 /// it still consumes the event. The output stage reports it `Sent` (with diagnostics) when its
-/// datagram goes.
+/// datagram goes. A line whose reference reads nothing at the hit's beat sends nothing and is noted
+/// in `unread`, for the caller to report.
 fn send_clip_hit(
     event: &DueEvent,
     output: TrackId,
     (packet, follows, refers): (Option<&OscPacket>, Option<&ParameterRef>, Option<&Refers>),
+    device: Option<crate::model::DeviceId>,
     planner: &Planner,
-    stages: &mut output_stage::OutputStages,
-    hit: Hit,
+    (stages, carries): (&mut output_stage::OutputStages, &Carries),
+    (hit, unread): (Hit, &mut Unreads),
 ) {
+    if matches!(refers, Some(Refers::Dangling(_))) {
+        return;
+    }
+    if let Some(OscPacket::Bundle(bundle)) = packet {
+        let reads = match refers {
+            Some(Refers::Block(reads)) => Some(reads),
+            _ => None,
+        };
+        for (index, packet) in bundle.content.iter().enumerate() {
+            send_clip_hit(
+                event,
+                output,
+                (
+                    Some(packet),
+                    None,
+                    reads.and_then(|r| r.get(index)).and_then(Option::as_ref),
+                ),
+                device,
+                planner,
+                (&mut *stages, carries),
+                (
+                    Hit {
+                        sender: &mut *hit.sender,
+                        tx: &mut *hit.tx,
+                        activity: hit.activity,
+                        report_gate: &mut *hit.report_gate,
+                    },
+                    unread,
+                ),
+            );
+        }
+        return;
+    }
     let Some(planned) = packet else {
         return;
     };
-    // A hit that takes a path variable from its Target goes where the variable stands now.
-    let following = follows.and_then(|parameter| {
-        planner.following_packet(stages.values(), event, output, planned, parameter)
-    });
-    let packet = following.as_ref().unwrap_or(planned);
-    // A hit whose message reads Target values carries them as they stand at its beat; one that
-    // reads nothing then sends nothing.
-    let referring = match refers {
-        Some(Refers::Read(reads)) => {
-            match planner.referring_packet(stages.values(), event, output, packet, reads) {
-                Some(rebuilt) => Some(rebuilt),
-                None => return,
-            }
-        }
-        _ => None,
+    // A hit that takes a path variable from its Surface, and one whose message reads Surface values,
+    // carry them as they stood when its line ran; one that read nothing sends nothing.
+    let from = (&**stages.values(), carries);
+    let rebuilt = match planner.sent_line(from, event, output, planned, (follows, refers)) {
+        Ok(rebuilt) => rebuilt,
+        Err(read) => return unread.push(read),
     };
-    let packet = referring.as_ref().unwrap_or(packet);
+    let packet = rebuilt.as_ref().unwrap_or(planned);
     let Some(output) = planner
         .project
         .destination(output)
@@ -58,7 +85,7 @@ fn send_clip_hit(
                 .voices
                 .iter()
                 .find(|v| v.id == event.voice)
-                .map(|v| Source::clip(v.track, v.clip, v.slot))
+                .map(|v| Source::hit(v.track, v.clip, v.slot, device))
         },
         output,
         packet,
@@ -122,16 +149,38 @@ fn send_hit(
 }
 
 impl Worker {
-    /// Hand the user a skipped send's report, once per launch of its clip: the report was built
-    /// when the hit was planned, so this formats nothing.
-    fn report_skipped(&mut self, voice: u64, skipped: &std::sync::Arc<SkippedSend>) {
-        if let Some(voice) = self.planner.voices.iter_mut().find(|v| v.id == voice)
-            && !voice.reported_skip
-        {
-            voice.reported_skip = true;
-            self.io
-                .tx
-                .send(SchedulerEvent::SkippedSend(std::sync::Arc::clone(skipped)));
+    /// Hand the user the reports of the lines planned to send nothing, each once per launch of
+    /// its clip: they were built when the hit was planned, so this formats nothing.
+    fn report_line_skips(&mut self, event: &DueEvent, refers: &Refers) {
+        match refers {
+            Refers::Dangling(skipped) => {
+                // A block of one line shows as 0.
+                if self.planner.note_skip(event, skipped.line.max(1)) {
+                    self.io
+                        .tx
+                        .send(SchedulerEvent::SkippedSend(std::sync::Arc::clone(skipped)));
+                }
+            }
+            Refers::Block(lines) => {
+                for refers in lines.iter().flatten() {
+                    self.report_line_skips(event, refers);
+                }
+            }
+            Refers::Read(_) | Refers::Worked(_) => {}
+        }
+    }
+
+    /// Say which lines of the hit read nothing at its beat, each once per launch of its clip. The
+    /// words are made only then.
+    fn report_unread(&mut self, event: &DueEvent, unreads: &Unreads) {
+        for unread in unreads.iter() {
+            if self.planner.note_skip(event, usize::from(unread.line) + 1)
+                && let Some(skipped) = self.planner.unread_report(&self.clock, event, unread)
+            {
+                self.io
+                    .tx
+                    .send(SchedulerEvent::SkippedSend(std::sync::Arc::new(skipped)));
+            }
         }
     }
 
@@ -275,9 +324,10 @@ impl Worker {
                 follows,
                 switch,
                 refers,
+                rehearsed,
             } => {
-                if let Some(Refers::Dangling(skipped)) = refers {
-                    self.report_skipped(event.voice, skipped);
+                if let Some(refers) = refers {
+                    self.report_line_skips(&event, refers);
                 }
                 let lateness = Instant::now().saturating_duration_since(event.at);
                 let on = hit_switched_on(&event, *output, *switch, &self.planner, &self.stages);
@@ -290,6 +340,15 @@ impl Worker {
                     return;
                 }
                 self.backlogs.served(*output);
+                if *rehearsed && sends {
+                    let (planner, carries) = (&self.planner, &mut self.carries);
+                    let values = self.stages.values();
+                    let copy = carry::rehearse(planner, &self.clock, values, carries, &event);
+                    if let Some(copy) = copy {
+                        self.io.reaper.retire(copy);
+                    }
+                }
+                let mut unread = Unreads::default();
                 send_clip_hit(
                     &event,
                     *output,
@@ -298,16 +357,23 @@ impl Worker {
                         follows.as_ref(),
                         refers.as_ref(),
                     ),
+                    // The device whose Device On gates the hit is the one that plays it.
+                    switch.map(|(_, device)| device),
                     &self.planner,
-                    &mut self.stages,
-                    Hit {
-                        sender: &mut self.sender,
-                        tx: &mut self.io.tx,
-                        activity: &self.io.activity,
-                        report_gate: &mut self.report_gate,
-                    },
+                    (&mut self.stages, &self.carries),
+                    (
+                        Hit {
+                            sender: &mut self.sender,
+                            tx: &mut self.io.tx,
+                            activity: &self.io.activity,
+                            report_gate: &mut self.report_gate,
+                        },
+                        &mut unread,
+                    ),
                 );
+                self.report_unread(&event, &unread);
             }
+            PlannedAction::Run { hits } => self.run_setters(&event, hits),
             PlannedAction::TrackSilent(_)
             | PlannedAction::StopTrack(_)
             | PlannedAction::RetireVoice
@@ -317,7 +383,7 @@ impl Worker {
         let adopted = self.consume(&event);
         if !matches!(
             event.action,
-            PlannedAction::Send { .. } | PlannedAction::Automate { .. }
+            PlannedAction::Send { .. } | PlannedAction::Automate { .. } | PlannedAction::Run { .. }
         ) {
             marks::mark(match event.action {
                 PlannedAction::TrackSilent(_) => "consumed.silent",
@@ -325,8 +391,11 @@ impl Worker {
                 PlannedAction::RetireVoice => "consumed.retire",
                 PlannedAction::Follow { .. } => "consumed.follow",
                 PlannedAction::SceneFollow { .. } => "consumed.scene_follow",
-                PlannedAction::Send { .. } | PlannedAction::Automate { .. } => "consumed.send",
+                PlannedAction::Send { .. }
+                | PlannedAction::Automate { .. }
+                | PlannedAction::Run { .. } => "consumed.send",
             });
+            self.carries.release(&self.planner);
             // Most lifecycle events (a track going silent, a cut-off voice
             // retiring) change no driver still live; re-syncing for them cost
             // ~2 ms each with 256 driven fields (the launch timing investigation).

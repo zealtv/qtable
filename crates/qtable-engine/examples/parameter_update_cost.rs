@@ -42,7 +42,7 @@ fn project(port: u16) -> (Project, FieldRef) {
         .unwrap();
         for j in 0..16 {
             let target = track
-                .first_target_mut_or_insert(&mut project.definitions, || DeviceId(i))
+                .first_surface_mut_or_insert(&mut project.definitions, || DeviceId(i))
                 .into_definition();
             target.parameters.push(ParameterDef {
                 key: EntryKey(format!("p{j}")),

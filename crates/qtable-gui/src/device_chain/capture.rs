@@ -1,6 +1,6 @@
 //! Unattended chain captures through ordinary app actions, without desktop input.
 use super::*;
-use qtable_engine::model::{NewDevice, TrackId};
+use qtable_engine::model::{ChainGap, NewDevice, TrackId};
 
 pub(crate) fn capture(app: &mut App) {
     let Ok(mode) = std::env::var("QTABLE_CAPTURE_CHAIN") else {
@@ -17,19 +17,22 @@ pub(crate) fn capture(app: &mut App) {
         return;
     }
     if matches!(mode.as_str(), "drag-right" | "drag-right-drop") {
-        // A Target in a wide chain, so the Monitor is held in the empty area right of it.
+        // A Surface in a wide chain, so the Monitor is held in the empty area right of it.
         app.chrome.browser_open = true;
         crate::edit_actions::run_edit(
             app,
             Command::Edit(ProjectEdit::AddDevice {
                 track,
-                kind: NewDevice::Target,
-                before: None,
+                kind: NewDevice::Surface,
+                at: None,
             }),
         );
         reconcile(app);
         let _ = crate::update::update(app, Message::Play);
         return;
+    }
+    if matches!(mode.as_str(), "order-drag" | "order-drop") {
+        return capture_order(app, track, mode == "order-drop");
     }
     if let Some(view) = mode.strip_prefix("triggers") {
         return capture_triggers(app, track, view);
@@ -60,9 +63,9 @@ pub(crate) fn capture(app: &mut App) {
         .and_then(|n| n.parse::<usize>().ok())
         .and_then(|n| Some((n, app.project().track(track)?.devices.first()?.id)))
     {
-        let keys = target_face::target_keys(app, device.1);
+        let keys = surface_face::surface_keys(app, device.1);
         if let Some(key) = keys.get(device.0) {
-            let _ = target_face::update(app, target_face::Action::Select(device.1, key.clone()));
+            let _ = surface_face::update(app, surface_face::Action::Select(device.1, key.clone()));
         }
         return;
     }
@@ -71,8 +74,8 @@ pub(crate) fn capture(app: &mut App) {
             app,
             Command::Edit(ProjectEdit::AddDevice {
                 track,
-                kind: NewDevice::Target,
-                before: None,
+                kind: NewDevice::Surface,
+                at: None,
             }),
         );
     }
@@ -102,7 +105,7 @@ pub(crate) fn capture(app: &mut App) {
     } else if mode == "drag" {
         let _ = update(app, Action::Begin(devices[1], Point::ORIGIN));
         drag_cursor(app, Point::new(10.0, 0.0));
-        let _ = update(app, Action::Over(Some(Some(devices[0]))));
+        let _ = update(app, Action::Over(Some(ChainGap::Before(devices[0]))));
     }
 }
 
@@ -121,6 +124,10 @@ pub(crate) fn hold_drag(app: &mut App) {
         hold_reorder(app);
         return;
     }
+    if mode.as_deref() == Ok("order-drag") {
+        hold_order_drag(app);
+        return;
+    }
     if mode.as_deref() != Ok("drag") {
         return;
     }
@@ -132,9 +139,96 @@ pub(crate) fn hold_drag(app: &mut App) {
             device: track.devices[1].id,
             origin: Point::ORIGIN,
             moved: true,
-            over: Some(Some(track.devices[0].id)),
+            over: Some(ChainGap::Before(track.devices[0].id)),
         });
     }
+}
+
+/// `order-drag` and `order-drop`: the case asked for on 2026-12-19, watching what Particles
+/// sends and not the Surface. Particles goes before the shown track's Surface and an expanded
+/// Monitor after both. `order-drag` then holds the Monitor over the gap before the Surface
+/// (`hold_order_drag`); `order-drop` moves it there and pins its Info View text. Both play.
+fn capture_order(app: &mut App, track: TrackId, drop: bool) {
+    capture_particles(app, track, "drift-open");
+    let first_of = |app: &App, kind: fn(&qtable_engine::model::DeviceKind) -> bool| {
+        app.project()
+            .track(track)
+            .and_then(|t| t.devices.iter().find(|d| kind(&d.kind)))
+            .map(|d| d.id)
+    };
+    use qtable_engine::model::DeviceKind;
+    let surface = app.project().track(track).and_then(|t| {
+        t.surfaces(&app.project().definitions)
+            .next()
+            .map(|view| view.device.id)
+    });
+    let (Some(particles), Some(target)) = (
+        first_of(app, |k| matches!(k, DeviceKind::Particles(_))),
+        surface,
+    ) else {
+        return;
+    };
+    crate::edit_actions::run_edit(
+        app,
+        Command::Edit(ProjectEdit::MoveDevice {
+            device: particles,
+            before: Some(target),
+        }),
+    );
+    crate::edit_actions::run_edit(
+        app,
+        Command::Edit(ProjectEdit::AddDevice {
+            track,
+            kind: NewDevice::Monitor,
+            at: Some(ChainGap::End),
+        }),
+    );
+    let Some(monitor) = first_of(app, |k| matches!(k, DeviceKind::Monitor(_))) else {
+        return;
+    };
+    // The Surface folded, so the whole chain fits beside the open Particles and Monitor.
+    for (device, expanded) in [(monitor, true), (target, false)] {
+        crate::edit_actions::run_edit(
+            app,
+            Command::Edit(ProjectEdit::SetDeviceExpanded { device, expanded }),
+        );
+    }
+    if drop {
+        crate::edit_actions::run_edit(
+            app,
+            Command::Edit(ProjectEdit::MoveDevice {
+                device: monitor,
+                before: Some(target),
+            }),
+        );
+        app.chrome.info_open = true;
+        app.info.show(
+            crate::info::Id::MonitorShows,
+            crate::info::Subject::Monitor(monitor),
+        );
+    }
+    reconcile(app);
+}
+
+/// Hold the shown track's Monitor over the gap before the device left of it, its bar showing.
+fn hold_order_drag(app: &mut App) {
+    let Some(track) = shown_track(app).and_then(|id| app.project().track(id)) else {
+        return;
+    };
+    let Some(at) = track
+        .devices
+        .iter()
+        .position(|d| matches!(d.kind, qtable_engine::model::DeviceKind::Monitor(_)))
+        .filter(|at| *at > 0)
+    else {
+        return;
+    };
+    app.device_chain.drag = Some(Drag {
+        device: track.devices[at].id,
+        origin: Point::ORIGIN,
+        moved: true,
+        over: Some(ChainGap::Before(track.devices[at - 1].id)),
+    });
 }
 
 /// Replay a Browser Monitor drag over a narrow chain's right edge. Redraws drive the real
@@ -214,7 +308,7 @@ fn capture_monitor_drag_right(app: &mut App, drop: bool) {
 /// `face-event` or `face-parameter`: two parameters (one value moved) beside migrated events.
 /// `face-bool-off` / `face-bool-on` add both Bool states and select the named one.
 fn capture_face(app: &mut App, track: TrackId, mode: &str) {
-    use super::target_face::{self, Action as Face};
+    use super::surface_face::{self, Action as Face};
     use qtable_engine::edit::DefinitionEdit;
     use qtable_engine::model::{FieldType, OscAddress};
     let Some(device) = app
@@ -229,8 +323,8 @@ fn capture_face(app: &mut App, track: TrackId, mode: &str) {
         ("/opacity", "Opacity", FieldType::Float),
         ("/speed", "", FieldType::Int),
     ] {
-        let _ = target_face::update(app, Face::Add(device, true));
-        let key = target_face::target_keys(app, device).pop().unwrap();
+        let _ = surface_face::update(app, Face::Add(device, true));
+        let key = surface_face::surface_keys(app, device).pop().unwrap();
         for edit in [
             DefinitionEdit::SetEntryPath {
                 key: key.clone(),
@@ -265,9 +359,9 @@ fn capture_face(app: &mut App, track: TrackId, mode: &str) {
     }
     if mode.starts_with("face-bool-") {
         for (name, on) in [("Bool Off", false), ("Bool On", true)] {
-            let _ = target_face::update(app, Face::Add(device, true));
-            let key = target_face::target_keys(app, device).pop().unwrap();
-            let _ = target_face::update(
+            let _ = surface_face::update(app, Face::Add(device, true));
+            let key = surface_face::surface_keys(app, device).pop().unwrap();
+            let _ = surface_face::update(
                 app,
                 Face::Definition(
                     device,
@@ -300,7 +394,7 @@ fn capture_face(app: &mut App, track: TrackId, mode: &str) {
         }
     }
     if matches!(mode, "face-expanded" | "face-collapsed" | "face-dial") {
-        let key = target_face::target_keys(app, device).pop().unwrap();
+        let key = surface_face::surface_keys(app, device).pop().unwrap();
         for edit in [
             DefinitionEdit::SetFieldControl {
                 entry: key.clone(),
@@ -316,11 +410,11 @@ fn capture_face(app: &mut App, track: TrackId, mode: &str) {
                 value_type: FieldType::String,
             },
         ] {
-            let _ = target_face::update(app, Face::Definition(device, edit));
+            let _ = surface_face::update(app, Face::Definition(device, edit));
         }
         if mode == "face-dial" {
-            let _ = target_face::update(app, Face::Add(device, true));
-            let key = target_face::target_keys(app, device).pop().unwrap();
+            let _ = surface_face::update(app, Face::Add(device, true));
+            let key = surface_face::surface_keys(app, device).pop().unwrap();
             for edit in [
                 DefinitionEdit::SetName {
                     key: key.clone(),
@@ -331,7 +425,7 @@ fn capture_face(app: &mut App, track: TrackId, mode: &str) {
                     value_type: FieldType::Int,
                 },
             ] {
-                let _ = target_face::update(app, Face::Definition(device, edit));
+                let _ = surface_face::update(app, Face::Definition(device, edit));
             }
             for (field, name, value) in [("f1", "X", 0.25), ("f2", "Y", 1.0)] {
                 for edit in [
@@ -346,12 +440,12 @@ fn capture_face(app: &mut App, track: TrackId, mode: &str) {
                         name: name.into(),
                     },
                 ] {
-                    let _ = target_face::update(app, Face::Definition(device, edit));
+                    let _ = surface_face::update(app, Face::Definition(device, edit));
                 }
-                let _ = target_face::update(
+                let _ = surface_face::update(
                     app,
                     Face::Value(
-                        target_face::FaceField {
+                        surface_face::FaceField {
                             device,
                             entry: key.clone(),
                             field: qtable_engine::model::FieldKey(field.into()),
@@ -371,20 +465,20 @@ fn capture_face(app: &mut App, track: TrackId, mode: &str) {
             }),
         );
     }
-    let keys = target_face::target_keys(app, device);
+    let keys = surface_face::surface_keys(app, device);
     let pick = match mode {
         "face-parameter" | "face-bool-off" => keys.len() - 2,
         "face-bool-on" => keys.len() - 1,
         _ => 0,
     };
-    let _ = target_face::update(app, Face::Select(device, keys[pick].clone()));
+    let _ = surface_face::update(app, Face::Select(device, keys[pick].clone()));
 }
 
-/// `args-<event|param>-<type>[-<control>][-ranged]`: a new entry on the track's first Target
+/// `args-<event|param>-<type>[-<control>][-ranged]`: a new entry on the track's first Surface
 /// with one argument of that type and control, selected so the argument inspector shows it.
 /// Ranges: `-ranged` switches an event's Range on; Slider and Dial arrive ranged anyway.
 fn capture_args(app: &mut App, track: TrackId, kind: &str) {
-    use super::target_face::{self, Action as Face};
+    use super::surface_face::{self, Action as Face};
     use qtable_engine::edit::DefinitionEdit;
     use qtable_engine::model::{Control, FieldKey, FieldType};
     let Some(device) = app
@@ -397,24 +491,28 @@ fn capture_args(app: &mut App, track: TrackId, kind: &str) {
     };
     let parts: Vec<&str> = kind.split('-').collect();
     let parameter = parts.first() == Some(&"param");
-    let keys = target_face::target_keys(app, device);
+    let keys = surface_face::surface_keys(app, device);
     // A parameter reuses the fixture's one-argument Opacity (entry 1), so the face keeps its width and
     // the inspector stays in the window; an event is added.
     let key = if parameter {
         keys[1].clone()
     } else {
-        let _ = target_face::update(app, Face::Add(device, false));
+        let _ = surface_face::update(app, Face::Add(device, false));
         // Events list before parameters, so the new entry isn't last: take the one that wasn't there.
-        target_face::target_keys(app, device)
+        surface_face::surface_keys(app, device)
             .into_iter()
             .find(|k| !keys.contains(k))
             .unwrap()
     };
     // An event's new argument is f1; Opacity's one argument has its own key.
     let field = if parameter {
-        target_face::target(app, device)
-            .and_then(|(_, t)| target_face::entry(t, &key))
-            .and_then(|e| target_face::entry_fields(&e).first().map(|f| f.key.clone()))
+        surface_face::surface(app, device)
+            .and_then(|(_, t)| surface_face::entry(t, &key))
+            .and_then(|e| {
+                surface_face::entry_fields(&e)
+                    .first()
+                    .map(|f| f.key.clone())
+            })
             .unwrap_or_else(|| FieldKey("f1".into()))
     } else {
         FieldKey("f1".into())
@@ -461,9 +559,9 @@ fn capture_args(app: &mut App, track: TrackId, kind: &str) {
         });
     }
     for edit in edits {
-        let _ = target_face::update(app, Face::Definition(device, edit));
+        let _ = surface_face::update(app, Face::Definition(device, edit));
     }
-    let _ = target_face::update(app, Face::Select(device, key));
+    let _ = surface_face::update(app, Face::Select(device, key));
 }
 
 /// `QTABLE_CAPTURE_MONITOR_SECOND=off|clear`, on the Monitor capture: `QTABLE_CAPTURE_MONITOR_AT` ticks
@@ -571,7 +669,7 @@ fn capture_particles(app: &mut App, track: TrackId, view: &str) {
         Command::Edit(ProjectEdit::AddDevice {
             track,
             kind: NewDevice::Particles,
-            before: None,
+            at: None,
         }),
     );
     let Some(device) = app
@@ -765,7 +863,7 @@ fn capture_monitor(app: &mut App, track: TrackId, view: &str) {
         Command::Edit(ProjectEdit::AddDevice {
             track,
             kind: NewDevice::Monitor,
-            before: None,
+            at: None,
         }),
     );
     let Some(device) = app
@@ -809,7 +907,7 @@ fn capture_monitor(app: &mut App, track: TrackId, view: &str) {
             Command::Edit(ProjectEdit::AddDevice {
                 track,
                 kind: NewDevice::Monitor,
-                before: None,
+                at: None,
             }),
         );
         if let Some(second) = app.project().track(track).and_then(|t| {
@@ -835,22 +933,22 @@ fn capture_monitor(app: &mut App, track: TrackId, view: &str) {
     }
 }
 
-/// `QTABLE_CAPTURE_CHAIN=shared` (the Target editor header over a definition three Targets use),
-/// `shared-edit` (after an entry is added, with the notice), `shared-menu` (the Target menu) or
-/// `shared-choice` (its Use Definition… list). The first Target on the shown track is a
-/// "Video sampler" with an event and two parameters; a second Target on the same track uses it
-/// too, and so does one on the second track. A third Target holds a definition of its own, "Lights".
+/// `QTABLE_CAPTURE_CHAIN=shared` (the Surface editor header over a definition three Surfaces use),
+/// `shared-edit` (after an entry is added, with the notice), `shared-menu` (the Surface menu) or
+/// `shared-choice` (its Use Definition… list). The first Surface on the shown track is a
+/// "Video sampler" with an event and two parameters; a second Surface on the same track uses it
+/// too, and so does one on the second track. A third Surface holds a definition of its own, "Lights".
 fn capture_shared(app: &mut App, track: TrackId, view: &str) {
-    use super::target_face::{self, Action as Face};
-    use qtable_engine::edit::{DefinitionEdit, TargetEdit};
+    use super::surface_face::{self, Action as Face};
+    use qtable_engine::edit::{DefinitionEdit, SurfaceEdit};
     use qtable_engine::model::OscAddress;
-    let add_target = |app: &mut App, track: TrackId| {
+    let add_surface = |app: &mut App, track: TrackId| {
         crate::edit_actions::run_edit(
             app,
             Command::Edit(ProjectEdit::AddDevice {
                 track,
-                kind: NewDevice::Target,
-                before: None,
+                kind: NewDevice::Surface,
+                at: None,
             }),
         );
         reconcile(app);
@@ -862,7 +960,7 @@ fn capture_shared(app: &mut App, track: TrackId, view: &str) {
             .unwrap()
             .id
     };
-    let first = add_target(app, track);
+    let first = add_surface(app, track);
     let name = |app: &mut App, device, name: &str| {
         let edit = ProjectEdit::edit_definition_of(
             app.project(),
@@ -878,8 +976,8 @@ fn capture_shared(app: &mut App, track: TrackId, view: &str) {
         (true, "/opacity", "Opacity"),
         (true, "/speed", "Speed"),
     ] {
-        let _ = target_face::update(app, Face::Add(first, parameter));
-        let key = target_face::target_keys(app, first).pop().unwrap();
+        let _ = surface_face::update(app, Face::Add(first, parameter));
+        let key = surface_face::surface_keys(app, first).pop().unwrap();
         for edit in [
             DefinitionEdit::SetEntryPath {
                 key: key.clone(),
@@ -894,22 +992,22 @@ fn capture_shared(app: &mut App, track: TrackId, view: &str) {
             crate::edit_actions::run_edit(app, Command::Edit(edit));
         }
     }
-    // A second Target on this track and one on the second track, each pointed at the first's
-    // definition (Use Definition…), so three Targets share it.
+    // A second Surface on this track and one on the second track, each pointed at the first's
+    // definition (Use Definition…), so three Surfaces share it.
     let sharers = [Some(track), app.project().tracks.get(1).map(|t| t.id)];
     for sharer in sharers.into_iter().flatten() {
-        let device = add_target(app, sharer);
-        if let Some(definition) = target_face::shared::definition_of(app, first) {
+        let device = add_surface(app, sharer);
+        if let Some(definition) = surface_face::shared::definition_of(app, first) {
             crate::edit_actions::run_edit(
                 app,
-                Command::Edit(ProjectEdit::EditTarget {
+                Command::Edit(ProjectEdit::EditSurface {
                     device,
-                    edit: TargetEdit::UseDefinition(definition),
+                    edit: SurfaceEdit::UseDefinition(definition),
                 }),
             );
         }
     }
-    let lights = add_target(app, track);
+    let lights = add_surface(app, track);
     name(app, lights, "Lights");
     reconcile(app);
     let devices: Vec<_> = app
@@ -927,19 +1025,19 @@ fn capture_shared(app: &mut App, track: TrackId, view: &str) {
         .copied()
         .unwrap_or(first);
     let _ = update(app, Action::Select(first));
-    if let Some(key) = target_face::target_keys(app, first).get(1).cloned() {
-        target_face::select_entry(app, first, key);
+    if let Some(key) = surface_face::surface_keys(app, first).get(1).cloned() {
+        surface_face::select_entry(app, first, key);
     }
     match view {
         "-edit" => {
-            let _ = target_face::update(app, Face::Add(first, false));
+            let _ = surface_face::update(app, Face::Add(first, false));
         }
         "-menu" => {
             let _ = update(app, Action::Menu(copy, Point::new(520.0, 380.0)));
         }
         "-choice" => {
             let _ = update(app, Action::Menu(copy, Point::new(520.0, 380.0)));
-            let _ = target_face::update(app, Face::ChooseDefinition(copy));
+            let _ = surface_face::update(app, Face::ChooseDefinition(copy));
         }
         _ => {}
     }
@@ -947,7 +1045,7 @@ fn capture_shared(app: &mut App, track: TrackId, view: &str) {
 
 /// `QTABLE_CAPTURE_CHAIN=boxes-<view>`: the path-variable test built on the shown track
 /// of a new set through the editor's own actions, each what a click or a typed Return sends: a
-/// Target, + Event with its path typed as `/debug/id`, + Var, then (`-editor`) the variable named
+/// Surface, + Event with its path typed as `/debug/id`, + Var, then (`-editor`) the variable named
 /// `box`; then a clip with four hits on the event's lane, each pinned by its Path field to 0, 1, 2
 /// and 3. `-var` stops after + Var; `-editor` shows the entry editor on the variable; `-mixed`
 /// then types its Values as `0..3, all, g1`, ranges and names mixed; `-hits`
@@ -955,38 +1053,38 @@ fn capture_shared(app: &mut App, track: TrackId, view: &str) {
 /// hit's Path field; `-play` plays and launches the clip, which sends `/0/debug/id` …
 /// `/3/debug/id` a beat apart to Main (127.0.0.1:9000).
 fn capture_path_variables(app: &mut App, track: TrackId, view: &str) {
-    use super::target_face::{self, Action as Face};
-    use crate::drafts::{DraftKey, TargetField};
+    use super::surface_face::{self, Action as Face};
+    use crate::drafts::{DraftKey, SurfaceField};
     use crate::inspector::event_editor::{self, ClipKey, content};
     use qtable_engine::model::{BeatTime, EventRef, VariableKey};
     crate::edit_actions::run_edit(
         app,
         Command::Edit(ProjectEdit::AddDevice {
             track,
-            kind: NewDevice::Target,
-            before: None,
+            kind: NewDevice::Surface,
+            at: None,
         }),
     );
     reconcile(app);
     let device = app.project().track(track).unwrap().devices[0].id;
     let _ = update(app, Action::Select(device));
-    let typed = |app: &mut App, field: TargetField, text: &str| {
-        let key = DraftKey::Target(device, field);
-        let _ = target_face::update(app, Face::Draft(key, text.into()));
-        let _ = target_face::update(app, Face::Submit(key));
+    let typed = |app: &mut App, field: SurfaceField, text: &str| {
+        let key = DraftKey::Surface(device, field);
+        let _ = surface_face::update(app, Face::Draft(key, text.into()));
+        let _ = surface_face::update(app, Face::Submit(key));
     };
-    let _ = target_face::update(app, Face::Add(device, false));
-    typed(app, TargetField::EntryPath, "/debug/id");
-    let _ = target_face::update(app, Face::AddVariable(device));
+    let _ = surface_face::update(app, Face::Add(device, false));
+    typed(app, SurfaceField::EntryPath, "/debug/id");
+    let _ = surface_face::update(app, Face::AddVariable(device));
     if view == "-var" {
         return;
     }
-    typed(app, TargetField::VariableName, "box");
+    typed(app, SurfaceField::VariableName, "box");
     if view == "-editor" {
         return;
     }
     if view == "-mixed" {
-        typed(app, TargetField::VariableValues, "0..3, all, g1");
+        typed(app, SurfaceField::VariableValues, "0..3, all, g1");
         return;
     }
     crate::edit_actions::run_edit(
@@ -1008,7 +1106,7 @@ fn capture_path_variables(app: &mut App, track: TrackId, view: &str) {
     };
     let event = EventRef {
         device,
-        key: target_face::target_keys(app, device)[0].clone(),
+        key: surface_face::surface_keys(app, device)[0].clone(),
     };
     let inspector = |app: &mut App, message| {
         let _ = crate::update::update(app, Message::Inspector(message));
@@ -1024,7 +1122,7 @@ fn capture_path_variables(app: &mut App, track: TrackId, view: &str) {
         );
     }
     // Renaming keeps the key `+ Var` gave it (`var`); the name is only what the face shows.
-    let variable: VariableKey = target_face::target(app, device)
+    let variable: VariableKey = surface_face::surface(app, device)
         .and_then(|(_, view)| view.variables().first().map(|v| v.key.clone()))
         .unwrap();
     for hit in 0..4usize {
@@ -1094,21 +1192,21 @@ fn capture_path_variables(app: &mut App, track: TrackId, view: &str) {
     }
 }
 
-/// `QTABLE_CAPTURE_CHAIN=reorder` (a drag in progress) or `reorder-drop` (after it): the Target
+/// `QTABLE_CAPTURE_CHAIN=reorder` (a drag in progress) or `reorder-drop` (after it): the Surface
 /// drawn in the reorder mockup (accepted 2026-12-09): TILT's events `start` (a `folder` argument) and `stop` and parameters `gain`, `slope`,
-/// `angle`, then BG's `start`, `stop`, `gain`, expanded on the shown track and shared by a Target
+/// `angle`, then BG's `start`, `stop`, `gain`, expanded on the shown track and shared by a Surface
 /// on the second track. `angle` is dragged above TILT's `gain`; `-drop` releases it there.
 fn capture_reorder(app: &mut App, track: TrackId, view: &str) {
-    use super::target_face::{self, Action as Face, reorder};
-    use qtable_engine::edit::{DefinitionEdit, TargetEdit};
+    use super::surface_face::{self, Action as Face, reorder};
+    use qtable_engine::edit::{DefinitionEdit, SurfaceEdit};
     use qtable_engine::model::{DeviceRef, FieldType, OscAddress, ParameterKey, ParameterRef};
-    let add_target = |app: &mut App, track: TrackId| {
+    let add_surface = |app: &mut App, track: TrackId| {
         crate::edit_actions::run_edit(
             app,
             Command::Edit(ProjectEdit::AddDevice {
                 track,
-                kind: NewDevice::Target,
-                before: None,
+                kind: NewDevice::Surface,
+                at: None,
             }),
         );
         reconcile(app);
@@ -1124,7 +1222,7 @@ fn capture_reorder(app: &mut App, track: TrackId, view: &str) {
         let edit = ProjectEdit::edit_definition_of(app.project(), device, edit).unwrap();
         crate::edit_actions::run_edit(app, Command::Edit(edit));
     };
-    let first = add_target(app, track);
+    let first = add_surface(app, track);
     define(app, first, DefinitionEdit::Rename("bopOS".into()));
     let mut keys = std::collections::HashMap::new();
     for (parameter, path, value) in [
@@ -1137,12 +1235,12 @@ fn capture_reorder(app: &mut App, track: TrackId, view: &str) {
         (false, "/all/bg/stop", None),
         (true, "/all/bg/gain", Some(1.0)),
     ] {
-        let _ = target_face::update(app, Face::Add(first, parameter));
-        let before = target_face::target_keys(app, first);
+        let _ = surface_face::update(app, Face::Add(first, parameter));
+        let before = surface_face::surface_keys(app, first);
         let key = if parameter {
             before.last().unwrap().clone()
         } else {
-            let events = app.project().target_view(first).unwrap().events().len();
+            let events = app.project().surface_view(first).unwrap().events().len();
             before[events - 1].clone()
         };
         define(
@@ -1164,7 +1262,7 @@ fn capture_reorder(app: &mut App, track: TrackId, view: &str) {
             );
             let field = app
                 .project()
-                .target_view(first)
+                .surface_view(first)
                 .unwrap()
                 .events()
                 .iter()
@@ -1185,7 +1283,7 @@ fn capture_reorder(app: &mut App, track: TrackId, view: &str) {
         if let Some(value) = value {
             let field = app
                 .project()
-                .target_view(first)
+                .surface_view(first)
                 .unwrap()
                 .parameters()
                 .iter()
@@ -1215,14 +1313,14 @@ fn capture_reorder(app: &mut App, track: TrackId, view: &str) {
         );
     }
     if let Some(other) = app.project().tracks.get(1).map(|t| t.id)
-        && let Some(definition) = target_face::shared::definition_of(app, first)
+        && let Some(definition) = surface_face::shared::definition_of(app, first)
     {
-        let device = add_target(app, other);
+        let device = add_surface(app, other);
         crate::edit_actions::run_edit(
             app,
-            Command::Edit(ProjectEdit::EditTarget {
+            Command::Edit(ProjectEdit::EditSurface {
                 device,
-                edit: TargetEdit::UseDefinition(definition),
+                edit: SurfaceEdit::UseDefinition(definition),
             }),
         );
     }
@@ -1239,9 +1337,9 @@ fn capture_reorder(app: &mut App, track: TrackId, view: &str) {
     let gain = keys["/all/tilt/gain"].clone();
     // The press on `angle`'s title strip, a pull past the threshold, and the landing above `gain`.
     app.cursor = Point::ORIGIN;
-    let _ = target_face::update(app, Face::Grab(first, angle));
+    let _ = surface_face::update(app, Face::Grab(first, angle));
     drag_cursor(app, Point::new(0.0, 40.0));
-    let _ = target_face::update(
+    let _ = surface_face::update(
         app,
         Face::ReorderOver(Some(reorder::Landing {
             beside: gain,
@@ -1249,7 +1347,7 @@ fn capture_reorder(app: &mut App, track: TrackId, view: &str) {
         })),
     );
     if view == "-drop" {
-        let _ = target_face::update(app, Face::ReorderDrop);
+        let _ = surface_face::update(app, Face::ReorderDrop);
     }
 }
 
@@ -1267,7 +1365,7 @@ fn hold_reorder(app: &mut App) {
         return;
     };
     let held = |device: &qtable_engine::model::Device| {
-        app.project().target_view(device.id).is_some_and(|view| {
+        app.project().surface_view(device.id).is_some_and(|view| {
             view.parameters()
                 .iter()
                 .any(|p| p.path.text() == "/all/tilt/angle")
@@ -1276,7 +1374,7 @@ fn hold_reorder(app: &mut App) {
     let Some(device) = track.devices.iter().find(|d| held(d)).map(|d| d.id) else {
         return;
     };
-    let Some(view) = app.project().target_view(device) else {
+    let Some(view) = app.project().surface_view(device) else {
         return;
     };
     let key = |path: &str| {
@@ -1286,8 +1384,8 @@ fn hold_reorder(app: &mut App) {
             .map(|p| p.key.clone())
     };
     if let (Some(angle), Some(gain)) = (key("/all/tilt/angle"), key("/all/tilt/gain")) {
-        let mut drag = super::target_face::reorder::Drag::held(device, angle);
-        drag.over = Some(super::target_face::reorder::Landing {
+        let mut drag = super::surface_face::reorder::Drag::held(device, angle);
+        drag.over = Some(super::surface_face::reorder::Landing {
             beside: gain,
             after: false,
         });
@@ -1311,7 +1409,7 @@ fn capture_triggers(app: &mut App, track: TrackId, view: &str) {
         Command::Edit(ProjectEdit::AddDevice {
             track,
             kind: NewDevice::Triggers,
-            before: None,
+            at: None,
         }),
     );
     let Some(device) = app
@@ -1331,7 +1429,12 @@ fn capture_triggers(app: &mut App, track: TrackId, view: &str) {
             name: "Blackout".into(),
             text: "abs /lx/blackout 1".into(),
         },
-        NewTriggerRow::message("/cue/go 14"),
+        // `-block` makes the third row a block of three lines, typed in place.
+        NewTriggerRow::message(if view.starts_with("-block") {
+            "/cue/go 14\n/log cue 14\n-- then the house lights"
+        } else {
+            "/cue/go 14"
+        }),
         NewTriggerRow {
             name: "Reset all".into(),
             text: "abs /all/reset".into(),
@@ -1404,12 +1507,26 @@ fn capture_triggers(app: &mut App, track: TrackId, view: &str) {
         app,
         Command::Edit(ProjectEdit::SetDeviceExpanded {
             device,
-            expanded: view.starts_with("-expanded") || view == "-selected",
+            expanded: view.starts_with("-expanded")
+                || view == "-selected"
+                || view.starts_with("-block"),
         }),
     );
     if view == "-selected" {
         let _ = triggers_face::update(app, triggers_face::Action::Grab(device, keys[1].clone()));
         app.device_chain.entry_drag = None;
+    }
+    if view.starts_with("-block") {
+        let _ = triggers_face::update(app, triggers_face::Action::Grab(device, keys[2].clone()));
+        app.device_chain.entry_drag = None;
+    }
+    if view == "-block-refused" {
+        // A fill group typed into the block's second line: refused, that line outlined.
+        let draft =
+            crate::drafts::DraftKey::Triggers(device, crate::drafts::TriggersField::Message);
+        let typed = "/cue/go 14\n/log cue {1..3}\n-- then the house lights".to_owned();
+        let _ = triggers_face::update(app, triggers_face::Action::Draft(draft, typed));
+        let _ = triggers_face::update(app, triggers_face::Action::Submit(draft));
     }
     if view == "-map" || view == "-range-map" {
         crate::map_mode::update(app, crate::map_mode::Action::Toggle);
