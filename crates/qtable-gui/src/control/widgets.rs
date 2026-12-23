@@ -5,6 +5,7 @@ use super::canvas::Hosted;
 use super::help::{self, HelpId, Hover, Identity};
 use super::path_field::{CURSOR_FLOOR, PathFrame, PrefixText, measure};
 use super::path_readout::{PathReadout, SpanLine};
+use super::picker::Picker;
 use super::text_field::{LineKeys, TextField};
 use super::{
     Activator, Button, Control, ControlKind, Dropdown, Face, Glyph, Interaction, LIVE_DARK, Look,
@@ -19,7 +20,7 @@ use crate::style::detail::{
 use iced::widget::Canvas;
 use iced::widget::canvas::{Frame, Geometry, Program};
 use iced::widget::tooltip::{Position, Tooltip};
-use iced::widget::{PickList, Space, button, container, pick_list, text, text_input};
+use iced::widget::{Space, button, container, pick_list, text, text_input};
 use iced::{Border, Color, Element, Length, Rectangle, Renderer, alignment, mouse};
 use std::borrow::Borrow;
 
@@ -29,21 +30,24 @@ const TOOLTIP_PADDING: u16 = 6;
 const TOOLTIP_MAX_WIDTH: u32 = 600;
 
 /// The one tooltip: `trigger` with a bubble of `label` at `position`, in the shared bubble style
-/// and `TEXT_SIZE`. Hand-built `iced::widget::tooltip` bubbles are a departure from the library.
+/// and `TEXT_SIZE`. An empty label opens no bubble. Hand-built `iced::widget::tooltip` bubbles are a
+/// departure from the library.
 pub(crate) fn tooltip<'a, M: 'a>(
     trigger: impl Into<Element<'a, M>>,
     label: impl text::IntoFragment<'a>,
     position: Position,
 ) -> Element<'a, M> {
-    Tooltip::new(
-        trigger,
+    let label = label.into_fragment();
+    let bubble: Element<'a, M> = if label.is_empty() {
+        iced::widget::Space::new().into()
+    } else {
         container(text(label).size(TEXT_SIZE))
             .padding(TOOLTIP_PADDING)
             .max_width(TOOLTIP_MAX_WIDTH)
-            .style(crate::style::tooltip),
-        position,
-    )
-    .into()
+            .style(crate::style::tooltip)
+            .into()
+    };
+    Tooltip::new(trigger, bubble, position).into()
 }
 
 /// `tooltip` whose bubble comes and goes with the text: `None` shows nothing, but the widget
@@ -53,10 +57,7 @@ pub(crate) fn tooltip_if<'a, M: 'a>(
     label: Option<String>,
     position: Position,
 ) -> Element<'a, M> {
-    match label {
-        Some(label) => tooltip(trigger, label, position),
-        None => Tooltip::new(trigger, iced::widget::Space::new(), position).into(),
-    }
+    tooltip(trigger, label.unwrap_or_default(), position)
 }
 
 /// A kind's colours for each pointer state, computed once so style closures stay `'static`.
@@ -99,7 +100,7 @@ impl Looks {
         }
     }
 
-    fn for_button(&self, status: button::Status) -> Look {
+    pub(super) fn for_button(&self, status: button::Status) -> Look {
         match status {
             button::Status::Active => self.idle,
             button::Status::Hovered => self.hovered,
@@ -239,10 +240,10 @@ pub(crate) fn picker<'a, T, L, M>(
     options: L,
     selected: Option<T>,
     on_select: impl Fn(T) -> M + 'a,
-) -> PickList<'a, T, L, T, M>
+) -> Picker<'a, T, M>
 where
     T: ToString + PartialEq + Clone + 'a,
-    L: Borrow<[T]> + 'a,
+    L: Borrow<[T]>,
     M: Clone + 'a,
 {
     let frame = |color| Border {
@@ -250,15 +251,12 @@ where
         width: 1.0,
         radius: 0.0.into(),
     };
-    pick_list(options, selected, on_select)
-        .font(VALUE_FONT)
-        .text_size(TEXT_SIZE)
-        .text_line_height(iced::widget::text::LineHeight::Absolute(iced::Pixels(
-            CONTROL_HEIGHT - 4.0,
-        )))
-        .padding(face_padding(2.0))
-        .handle(pick_list::Handle::None)
-        .style(move |_, status| {
+    Picker::new(
+        options,
+        selected,
+        on_select,
+        (VALUE_FONT, TEXT_SIZE.into(), face_padding(2.0)),
+        move |status| {
             let look = match status {
                 pick_list::Status::Opened { .. } => looks.pressed,
                 pick_list::Status::Hovered => looks.hovered,
@@ -271,10 +269,10 @@ where
                 background: look.fill.into(),
                 border: frame(look.frame),
             }
-        })
-        // iced draws this list itself: it takes the shared popup panel and ink
-        // (`control::menu`), and keeps its own row padding and its selected-row colours.
-        .menu_style(move |_| {
+        },
+        // iced draws the rows: they take the shared popup panel and ink (`control::menu`), and keep
+        // their own padding and selected-row colours.
+        move |_| {
             let panel = super::menu::panel_style(&looks.theme);
             iced::widget::overlay::menu::Style {
                 background: panel.background.unwrap_or(looks.idle.fill.into()),
@@ -284,7 +282,9 @@ where
                 selected_background: looks.idle.accent.into(),
                 shadow: iced::Shadow::default(),
             }
-        })
+        },
+    )
+    .line(CONTROL_HEIGHT - 4.0)
 }
 
 /// A text or number field with the shared value typography.
@@ -361,10 +361,12 @@ pub(crate) trait ControlMessage<Key: ControlKey>: Clone {
 /// Builds controls for one window from its theme and focus.
 #[derive(Clone, Copy)]
 pub(crate) struct Controls<'a, Key: ControlKey> {
-    theme: Theme,
-    focus: &'a ControlFocus<Key>,
-    subject: Option<&'a <Key::Help as HelpId>::Subject>,
+    pub(super) theme: Theme,
+    pub(super) focus: &'a ControlFocus<Key>,
+    pub(super) subject: Option<&'a <Key::Help as HelpId>::Subject>,
     shift: bool,
+    /// Another part of the window has the keyboard, so Return is not the focused control's.
+    keyboard_elsewhere: bool,
 }
 
 impl<'a, Key: ControlKey> Controls<'a, Key> {
@@ -374,6 +376,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
             focus,
             subject: None,
             shift: false,
+            keyboard_elsewhere: false,
         }
     }
 
@@ -391,13 +394,34 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         self
     }
 
+    /// Whether a menu or a name being typed has the keyboard: no control takes Return meanwhile.
+    pub(crate) fn keyboard_elsewhere(mut self, elsewhere: bool) -> Self {
+        self.keyboard_elsewhere = elsewhere;
+        self
+    }
+
+    /// Focus for a control that Return presses, while Return is its to take.
+    pub(super) fn wrap_enter<'e, M: ControlMessage<Key> + 'e>(
+        &self,
+        id: ControlId<Key>,
+        state: State,
+        content: impl Into<Element<'e, M>>,
+        on_enter: M,
+    ) -> Element<'e, M> {
+        let (enabled, invalid) = (state.enabled, state.invalid);
+        if self.keyboard_elsewhere {
+            return self.focus.wrap(id, enabled, invalid, content, M::focused);
+        }
+        (self.focus).wrap_enter(id, enabled, invalid, content, M::focused, on_enter)
+    }
+
     /// Give this group of controls contextual help about a model subject.
     pub(crate) fn about(mut self, subject: &'a <Key::Help as HelpId>::Subject) -> Self {
         self.subject = Some(subject);
         self
     }
 
-    fn help<'e, M: ControlMessage<Key> + 'e>(
+    pub(super) fn help<'e, M: ControlMessage<Key> + 'e>(
         &self,
         element: impl Into<Element<'e, M>>,
         identity: Identity<Key::Help>,
@@ -506,14 +530,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
             widget = widget.on_press(on_press.clone());
         }
         let widget = self.help(widget, control.identity.clone());
-        self.focus.wrap_enter(
-            control.id,
-            control.state.enabled,
-            control.state.invalid,
-            widget,
-            M::focused,
-            on_press,
-        )
+        self.wrap_enter(control.id, control.state, widget, on_press)
     }
 
     /// A round, unlabelled on/off switch (a device's Activator), sized by its kind's role.
@@ -681,6 +698,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
                 input_id: control.input_id,
                 default: None,
                 nudge: None,
+                owner: control.owner,
             },
             value,
             on_input,
@@ -698,6 +716,8 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         on_reset: Option<M>,
     ) -> Element<'e, M> {
         let looks = Looks::of(&control.kind, &self.theme, control.state);
+        let block = matches!(control.role, super::SizeRole::Block { .. });
+        let centred = block || control.role.is_compact();
         let on_input = std::rc::Rc::new(on_input);
         let changed = on_input.clone();
         let drafted = on_input.clone();
@@ -723,6 +743,8 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
                 .size(COMPACT_TEXT_SIZE)
                 .padding([2, 3])
                 .align_x(alignment::Horizontal::Center)
+        } else if centred {
+            widget.align_x(alignment::Horizontal::Center)
         } else {
             widget.align_x(alignment::Horizontal::Right)
         };
@@ -746,12 +768,9 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
             M::commit_number(),
         )
         .adjust_text(control.kind.adjust_text.clone())
+        .around(control.kind.around)
         .time_field(control.kind.time_field, input_id);
-        let widget = Element::new(if control.role.is_compact() {
-            number.centered()
-        } else {
-            number
-        });
+        let widget = Element::new(if centred { number.centered() } else { number });
         // A double click returns the field to its default. It is checked before the text input
         // sees the press, so it replaces the word selection a double click would make.
         // The caller's own reset message wins; otherwise a declared default is typed into the
@@ -1109,6 +1128,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
             height,
             control.state.enabled.then_some(on_focus),
             control.kind.absolute.is_some(),
+            (control.kind.end_when_idle).then(|| (value.to_owned(), iced::Pixels(size as f32))),
         );
         help::widget_with(
             Element::from(frame),
@@ -1176,14 +1196,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
                 widget = widget.on_press(on_press.clone());
             }
             let widget = self.help(widget, control.identity.clone());
-            bar = bar.push(self.focus.wrap_enter(
-                control.id,
-                control.state.enabled,
-                control.state.invalid,
-                widget,
-                M::focused,
-                on_press,
-            ));
+            bar = bar.push(self.wrap_enter(control.id, control.state, widget, on_press));
         }
         let rule = rule.unwrap_or(self.theme.control_contrast_frame);
         container(bar)
@@ -1310,16 +1323,17 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
             return self.finish(&control, widget);
         }
         let width = control.role.width();
-        let mut widget = picker(looks, options, selected, on_select).width(width);
+        let owner = super::hash((control.id, &control.identity.drives, control.owner));
+        let mut widget = picker(looks, options, selected, on_select)
+            .width(width)
+            .owner(owner);
         if let Some(placeholder) = placeholder {
             widget = widget.placeholder(placeholder);
         }
         if let Some(height) = control.role.height() {
             // A fixed role (a title strip's 16 px) sets the closed face's height: a pixel of
             // padding above and below, and a line as tall as what remains.
-            widget = widget.padding(face_padding(1.0)).text_line_height(
-                iced::widget::text::LineHeight::Absolute(iced::Pixels(height - 2.0)),
-            );
+            widget = widget.padding(face_padding(1.0)).line(height - 2.0);
         }
         self.finish(
             &control,
@@ -1440,14 +1454,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
             return widget;
         }
         if let Some(activate) = activation {
-            self.focus.wrap_enter(
-                id,
-                state.enabled,
-                state.invalid,
-                widget,
-                M::focused,
-                activate,
-            )
+            self.wrap_enter(id, state, widget, activate)
         } else {
             self.focus
                 .wrap(id, state.enabled, state.invalid, widget, M::focused)

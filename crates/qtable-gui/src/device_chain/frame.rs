@@ -43,7 +43,7 @@ fn shown_name(name: &str, device_width: f32) -> String {
         + detail::DEVICE_TITLE_SPACING
         + detail::DEVICE_ACTIVATOR_SIZE
         + detail::DEVICE_DISCLOSURE_SIZE;
-    measure::fit_ellipsis(
+    measure::fit_ellipsis_kept(
         name,
         device_width - taken,
         Face::canvas(detail::TEXT_SIZE as f32),
@@ -53,24 +53,25 @@ fn shown_name(name: &str, device_width: f32) -> String {
 pub(super) fn device<'a>(app: &'a App, device: &'a Device, location: View) -> Element<'a, Message> {
     let id = device.id;
     let width = super::face::width(device, &app.project().definitions);
-    let name: Element<'a, Message> = if app.device_chain.renaming == Some(id) {
-        // The field has a frame of its own, so it stands off the fold button.
-        container(
-            crate::style::input("Device name", &app.device_chain.draft)
-                .id(super::rename_id(id))
-                .size(detail::TEXT_SIZE)
-                .padding([0, 4])
-                .on_input(|s| Message::Device(Action::Draft(s)))
-                .on_submit(Message::Device(Action::CommitRename)),
-        )
-        .padding(iced::Padding::ZERO.right(detail::DEVICE_TITLE_SPACING))
-        .into()
-    } else {
-        text(shown_name(&device.name, width))
-            .size(detail::TEXT_SIZE)
-            .wrapping(text::Wrapping::None)
+    let name: Element<'a, Message> =
+        if app.device_chain.renaming == Some(super::Renaming::Device(id)) {
+            // The field has a frame of its own, so it stands off the fold button.
+            container(
+                crate::style::input("Device name", &app.device_chain.draft)
+                    .id(super::rename_id(&super::Renaming::Device(id)))
+                    .size(detail::TEXT_SIZE)
+                    .padding([0, 4])
+                    .on_input(|s| Message::Device(Action::Draft(s)))
+                    .on_submit(Message::Device(Action::CommitRename)),
+            )
+            .padding(iced::Padding::ZERO.right(detail::DEVICE_TITLE_SPACING))
             .into()
-    };
+        } else {
+            text(shown_name(&device.name, width))
+                .size(detail::TEXT_SIZE)
+                .wrapping(text::Wrapping::None)
+                .into()
+        };
     let theme = app.theme;
     // The switch shows Device On as playback has it, with the automation LED while an envelope
     // drives it, as any automated control does.
@@ -285,9 +286,10 @@ mod tests {
         ));
         check(&image, 80, 2, theme.device_title_background);
         check(&image, 2, 100, theme.detail_view_background);
-        for x in [6, 128] {
-            check(&image, x, 42, theme.device_title_background);
-            check(&image, x, 59, theme.detail_view_background);
+        // No cell has a strip: a parameter's name stands on the ground its control does, and an
+        // event's control stands at the top, over its pad.
+        for (x, y) in [(128, 42), (128, 59), (6, 42)] {
+            check(&image, x, y, theme.detail_view_background);
         }
     }
 
@@ -450,7 +452,7 @@ mod tests {
         };
         let shown = boxes(&app);
         assert_eq!((shown[0], shown[3]), ((6.0, 12.0), (100.0, 20.0)));
-        app.device_chain.renaming = Some(id);
+        app.device_chain.renaming = Some(crate::device_chain::Renaming::Device(id));
         let renaming = boxes(&app);
         assert_eq!(renaming[..4], shown[..4]);
         // The field's text sits inside its frame, 4 points in from either side.

@@ -1,61 +1,118 @@
-//! The expanded Particles device: its settings (bounds and units, seed, id offset, the message
-//! form) and the template editor for the three messages it sends.
+//! The open device's editor, left of the face (decided 2026-12-23): what the generator reads once, when it is built.
 //!
-//! The settings sit in cells on the same grid as the face: Bounds, and Output, which holds how the
-//! stream goes out (the form, how often it sends and repeats, and under which ids). The template
-//! editor is one wide cell, two columns and their gap: its title strip carries a tab for each
-//! message (Update, Start, End) and the On switch of the chosen one; below it, the address as a
-//! path field (relative to the track's path, or absolute, as a Surface's paths are) beside + Arg,
-//! and one row for each argument: where its value comes from (one of the point's fields, or a
-//! constant), its type on the wire, and for a constant its value. The Type picks the Surface's four argument types, and a constant's text is
-//! read the way a Surface's argument default is (`surface_face::argument`), so both refuse the same
-//! things.
+//! The rail holds the room (its bounds and the units they count), the seed and the id offset. The panel
+//! says how the messages go (Form, Rate, Keep-alive, and how many that makes), then shows all three as they are written
+//! (`messages`), and under them what can be changed about the part clicked there: an address, one argument, or
+//! a sentence for a message's name. Everything stands at its place in the table below: four rows, 41 px apart,
+//! shared by rail and panel.
+//!
+//! The Type picks the Surface's four argument types, and a constant's text is read the way a Surface's argument
+//! default is (`surface_face::argument`), so both refuse the same things.
 use super::change::{Change, Source};
-use super::{Action, msg};
+use super::layout;
+use super::messages::{self, Part};
+use super::view::Shown;
+use super::{Action, foot, msg};
 use crate::app::App;
 use crate::control::path_field::Prefix;
-use crate::control::{
-    self, Button, Dropdown, Face, Number, PathField, SizeRole, State, Text, Toggle, ViewTab,
-    device_layout,
-};
-use crate::control_focus::{ControlOwner, View};
+use crate::control::rule::{Axis, Level, rule};
+use crate::control::{self, Button, Dropdown, Face, Number, PathField, SizeRole, Text, Toggle};
+use crate::control_focus::ControlOwner;
+use crate::device_chain::placed::Placed;
 use crate::drafts::{Control, ControlId, DraftKey, ParticlesField};
 use crate::info::{Id, Subject};
 use crate::messages::{EditMessage, Message};
 use crate::style::detail;
-use iced::widget::{Space, column, container, row, scrollable, text};
-use iced::{Element, Length};
+use iced::alignment::{Horizontal, Vertical};
+use iced::widget::{container, text};
+use iced::{Element, Length, Rectangle, Size};
 use qtable_engine::model::{
-    Device, DeviceId, FieldType, MessageTemplate, OscAddress, OscArgument, ParticleForm,
-    ParticleOutput, ParticlesDevice, PathLevel, TemplateArgument, TrackId,
+    DeviceId, FieldType, MessageTemplate, OscAddress, OscArgument, ParticleForm, ParticleOutput,
+    PathLevel, TemplateArgument,
 };
 
-/// The template cell's outer width.
-const TEMPLATES_WIDTH: f32 = detail::PARTICLES_MESSAGES_WIDTH;
-/// What the template cell leaves for its argument list: the cell's rows (the address and the
-/// list, 2 px apart) in the body, less the cell's own edge, strip, gap and padding.
-#[cfg(test)]
-pub(super) fn list_room() -> f32 {
-    let rows = detail::DEVICE_BODY_HEIGHT
-        - 2.0 * detail::DEVICE_BODY_INSET
-        - (2.0 * detail::DEVICE_CELL_EDGE
-            + detail::DEVICE_CELL_STRIP
-            + detail::DEVICE_ROW_GAP
-            + detail::DEVICE_CELL_PADDING);
-    rows - detail::CONTROL_HEIGHT - detail::DEVICE_ROW_GAP
+pub(super) const fn at(x: f32, y: f32, width: f32, height: f32) -> Rectangle {
+    Rectangle {
+        x,
+        y,
+        width,
+        height,
+    }
 }
 
-/// + Arg's width, beside the address.
-const ADD_WIDTH: f32 = 40.0;
-/// A remove button's width: a glyph in a square.
-const REMOVE_WIDTH: f32 = detail::CONTROL_HEIGHT;
+/// The editor's width, the rule against the face included.
+pub(super) const WIDTH: f32 = 647.0;
+/// The rule between the rail and the panel, and the one between the panel and the face.
+const RULES: [f32; 2] = [125.0, 646.0];
 
-/// The editor's width: its inset, the Bounds and Output columns, the template cell and its inset.
-pub(super) const WIDTH: f32 = detail::DEVICE_BODY_INSET
-    + 2.0 * detail::DEVICE_CELL_WIDTH
-    + 2.0 * detail::CONTROL_GAP
-    + TEMPLATES_WIDTH
-    + detail::DEVICE_BODY_INSET;
+const LABEL: f32 = detail::DEVICE_LABEL_ROW;
+const FIELD: f32 = detail::CONTROL_HEIGHT;
+/// The tops of the four rows. A row is a label and, 2 px under it, a field; the last field lies on the
+/// face's foot line.
+const ROWS: [f32; 4] = [6.0, 47.0, 88.0, 129.0];
+
+/// A label over its field, `row` down.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Place {
+    pub(super) x: f32,
+    pub(super) row: usize,
+    pub(super) width: f32,
+}
+
+impl Place {
+    pub(super) const fn label(self) -> Rectangle {
+        at(self.x, ROWS[self.row], self.width, LABEL)
+    }
+
+    pub(super) const fn field(self) -> Rectangle {
+        let y = ROWS[self.row] + LABEL + detail::LABEL_GAP;
+        at(self.x, y, self.width, FIELD)
+    }
+}
+
+const fn place(x: f32, row: usize, width: f32) -> Place {
+    Place { x, row, width }
+}
+
+/// The two columns of the rail, and its width inside.
+const RAIL: [f32; 2] = [8.0, 65.0];
+const HALF: f32 = detail::DEVICE_NUMBER_WIDTH;
+
+/// The rail's fields, in the order Tab takes them.
+pub(super) const SETTINGS: [(ParticlesField, &str, Place); 7] = [
+    (ParticlesField::XMin, "X Min", place(RAIL[0], 0, HALF)),
+    (ParticlesField::XMax, "X Max", place(RAIL[1], 0, HALF)),
+    (ParticlesField::YMin, "Y Min", place(RAIL[0], 1, HALF)),
+    (ParticlesField::YMax, "Y Max", place(RAIL[1], 1, HALF)),
+    (ParticlesField::Units, "Units", place(RAIL[0], 2, 110.0)),
+    (ParticlesField::Seed, "Seed", place(RAIL[0], 3, HALF)),
+    (
+        ParticlesField::IdOffset,
+        "Id Offset",
+        place(RAIL[1], 3, HALF),
+    ),
+];
+
+const FORM: Place = place(134.0, 0, 86.0);
+/// The panel's right edge.
+const RIGHT: f32 = 638.0;
+/// How many messages it makes, right-aligned.
+pub(super) const CAPTION: Rectangle = at(RIGHT - 278.0, 22.0, 278.0, FIELD);
+
+const SOURCE: Place = place(134.0, 3, 110.0);
+const TYPE: Place = place(248.0, 3, detail::DEVICE_CHOICE_WIDTH);
+const VALUE: Place = place(324.0, 3, 110.0);
+/// A Bool constant's key.
+const BOOL: Place = place(324.0, 3, HALF);
+/// `Argument 2 of 5`, over the keys that act on it.
+pub(super) const WHICH: Rectangle = at(RIGHT - 160.0, 129.0, 160.0, LABEL);
+const PATH: Place = place(134.0, 3, 300.0);
+const ABSOLUTE: Rectangle = at(438.0, 145.0, 64.0, FIELD);
+const ADD_WIDTH: f32 = 48.0;
+/// + Arg alone at the right end, and before Remove.
+const ADD: Rectangle = at(RIGHT - ADD_WIDTH, 145.0, ADD_WIDTH, FIELD);
+const ADD_FIRST: Rectangle = at(526.0, 145.0, ADD_WIDTH, FIELD);
+const REMOVE: Rectangle = at(578.0, 145.0, 60.0, FIELD);
 
 #[derive(Clone, PartialEq)]
 struct Pick<T>(T, String);
@@ -65,35 +122,120 @@ impl<T> std::fmt::Display for Pick<T> {
     }
 }
 
-pub(super) fn view<'a>(
-    app: &'a App,
-    device: &'a Device,
-    particles: &'a ParticlesDevice,
-    track: TrackId,
-    location: View,
-) -> Element<'a, Message> {
-    container(
-        row![
-            bounds_cell(app, device, particles, location),
-            output_cell(app, device, particles, track, location),
-            templates_cell(app, device, particles, track, location),
-        ]
-        .spacing(detail::CONTROL_GAP)
-        .height(Length::Fill),
-    )
-    .padding(detail::DEVICE_BODY_INSET)
-    .width(WIDTH)
-    .height(Length::Fill)
-    .into()
+pub(super) fn view<'a>(shown: Shown<'a>) -> Element<'a, Message> {
+    let app = shown.app;
+    let mut editor = Placed::new(Size::new(WIDTH, detail::DEVICE_BODY_HEIGHT));
+    for (field, label, place) in SETTINGS {
+        editor.push(
+            place.label(),
+            shown.words(label, place.label(), Horizontal::Left),
+        );
+        editor.push(place.field(), setting(shown, field));
+    }
+    editor.push(
+        FORM.label(),
+        shown.words("Form", FORM.label(), Horizontal::Left),
+    );
+    editor.push(FORM.field(), form(shown));
+    for part in layout::OUTPUT {
+        if let Some((place, side)) = part.label {
+            editor.push(place, shown.words(part.name, place, side));
+        }
+        let control = shown.control(part.parameter, part.name, part.place.size());
+        editor.push(part.place, control);
+    }
+    let caption = text(foot::messages_a_second(shown))
+        .size(detail::TEXT_SIZE)
+        .color(app.theme.path_parent)
+        .wrapping(text::Wrapping::None);
+    let caption = container(caption)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding(iced::Padding::ZERO.bottom(messages::RAISE))
+        .align_x(Horizontal::Right)
+        .align_y(Vertical::Center);
+    editor.push(CAPTION, caption);
+    editor.push(messages::DISPLAY, messages::view(shown));
+    push_chosen(&mut editor, shown);
+    for x in RULES {
+        let rule = rule(&app.theme, Axis::Vertical, Level::Deep);
+        editor.push(at(x, 0.0, 1.0, detail::DEVICE_BODY_HEIGHT), rule);
+    }
+    editor.into()
+}
+
+/// What can be changed about the part clicked on the display, in the panel's last row.
+fn push_chosen<'a>(editor: &mut Placed<'a>, shown: Shown<'a>) {
+    let settings = &shown.particles.settings;
+    let chosen = messages::chosen(shown.app, shown.device.id);
+    let template = chosen.map(|(output, part)| (output, part, settings.template(output)));
+    let Some((output, part, Some(template))) = template else {
+        let output = chosen.map(|(output, _)| output);
+        push_sentence(editor, shown, sentence(output, false), false);
+        return;
+    };
+    match part {
+        Part::Name => {
+            push_sentence(editor, shown, sentence(Some(output), true), true);
+            editor.push(ADD, add(shown, output));
+        }
+        Part::Address => {
+            let label = format!("{} Path", output.name());
+            editor.push(
+                PATH.label(),
+                shown.words(label, PATH.label(), Horizontal::Left),
+            );
+            editor.push(PATH.field(), path(shown, output, template));
+            editor.push(ABSOLUTE, absolute(shown, output, template));
+            editor.push(ADD, add(shown, output));
+        }
+        Part::Argument(index) => {
+            if let Some(argument) = template.arguments.get(index) {
+                push_argument(editor, shown, output, index, argument);
+                let which = format!("Argument {} of {}", index + 1, template.arguments.len());
+                editor.push(WHICH, shown.words(which, WHICH, Horizontal::Right));
+            }
+            editor.push(ADD_FIRST, add(shown, output));
+            editor.push(REMOVE, remove(shown, output, index));
+        }
+    }
+}
+
+/// What stands in the last row while a message's name is chosen, or nothing.
+pub(super) fn sentence(output: Option<ParticleOutput>, on: bool) -> &'static str {
+    match (output, on) {
+        (None, _) => "Click a message, its address or one of its arguments to change it.",
+        (Some(ParticleOutput::Update), _) => "Update is always on: every point, at the Rate.",
+        (Some(_), true) => "Its On key, at the head of its line, switches it off.",
+        (Some(ParticleOutput::Start), false) => {
+            "Start is off. Its Off key switches it on: a message each time a point appears."
+        }
+        (Some(ParticleOutput::End), false) => {
+            "End is off. Its Off key switches it on: a message each time a point leaves."
+        }
+    }
+}
+
+/// Where a sentence stands: to the panel's edge, or beside + Arg.
+pub(super) fn sentence_place(beside: bool) -> Rectangle {
+    let width = if beside { 440.0 } else { RIGHT - 134.0 };
+    at(134.0, 145.0, width, FIELD)
+}
+
+fn push_sentence<'a>(
+    editor: &mut Placed<'a>,
+    shown: Shown<'a>,
+    sentence: &'static str,
+    beside: bool,
+) {
+    let place = sentence_place(beside);
+    editor.push(place, shown.words(sentence, place, Horizontal::Left));
 }
 
 /// Arrows on a bound stop one step short of the other end of its axis (a hundredth of the
 /// span), so they never make a pair the model refuses.
-fn bound_nudge(app: &App, device: DeviceId, field: ParticlesField) -> control::Nudge {
-    let Some((_, particles)) = super::particles_of(app, device) else {
-        return control::Nudge::FLOAT;
-    };
-    let b = &particles.settings.bounds;
+fn bound_nudge(shown: Shown<'_>, field: ParticlesField) -> control::Nudge {
+    let b = &shown.particles.settings.bounds;
     let (pair, min) = match field {
         ParticlesField::XMin => ([b.x_min, b.x_max], true),
         ParticlesField::XMax => ([b.x_min, b.x_max], false),
@@ -109,537 +251,278 @@ fn bound_nudge(app: &App, device: DeviceId, field: ParticlesField) -> control::N
     control::Nudge::continuous(low, high, step)
 }
 
-/// A numeric or text setting's field: its label above, 53 px wide for a number and the cell's
-/// width for text, with its draft in the app's drafts.
-#[allow(clippy::too_many_arguments)]
-fn setting<'a>(
-    app: &'a App,
-    device: DeviceId,
-    location: View,
-    field: ParticlesField,
-    label: &'static str,
-    stored: String,
-    help: Id,
-    numeric: bool,
-) -> Element<'a, Message> {
-    let key = DraftKey::Particles(device, field);
-    let draft = app.drafts.values.get(&key).cloned().unwrap_or(stored);
+/// What a field shows: its draft while it is typed in, else what is stored.
+fn draft(app: &App, key: DraftKey, stored: String) -> String {
+    app.drafts.values.get(&key).cloned().unwrap_or(stored)
+}
+
+/// A field of the rail: a number, or the units' text.
+fn setting<'a>(shown: Shown<'a>, field: ParticlesField) -> Element<'a, Message> {
+    let app = shown.app;
+    let settings = &shown.particles.settings;
+    let bounds = &settings.bounds;
+    let key = DraftKey::Particles(shown.device.id, field);
+    let id = ControlId::field(shown.location, key);
     let invalid = app.drafts.errors.contains_key(&key);
-    let controls = app.controls();
-    let inactive = app.project().device(device).is_some_and(|(_, d)| !d.active);
-    let (input, width): (Element<'a, Message>, f32) = if numeric {
-        let number = Control::new(ControlId::field(location, key), help, Number::new(""))
-            .nudge(match field {
-                ParticlesField::Seed | ParticlesField::IdOffset => {
-                    control::Nudge::integer(0.0, i32::MAX as f64)
-                }
-                ParticlesField::XMin
-                | ParticlesField::XMax
-                | ParticlesField::YMin
-                | ParticlesField::YMax => bound_nudge(app, device, field),
-                _ => control::Nudge::FLOAT,
-            })
-            .role(SizeRole::Fill)
-            .inactive(inactive)
-            .invalid(invalid);
-        (
-            controls.number(
-                number,
-                &draft,
-                move |s| msg(Action::Draft(key, s)),
-                msg(Action::Submit(key)),
-                None,
-            ),
-            detail::DEVICE_NUMBER_WIDTH,
-        )
-    } else {
-        let text = Control::new(
-            ControlId::field(location, key),
-            help,
-            Text {
+    let inactive = !shown.device.active;
+    let type_in = move |s| msg(Action::Draft(key, s));
+    let land = msg(Action::Submit(key));
+    let bound = |value: f64| {
+        let text = qtable_engine::model::format_float(value, None);
+        (text, Id::ParticlesBounds, bound_nudge(shown, field))
+    };
+    let whole = || control::Nudge::integer(0.0, i32::MAX as f64);
+    let (stored, help, nudge) = match field {
+        ParticlesField::XMin => bound(bounds.x_min),
+        ParticlesField::XMax => bound(bounds.x_max),
+        ParticlesField::YMin => bound(bounds.y_min),
+        ParticlesField::YMax => bound(bounds.y_max),
+        ParticlesField::Seed => (settings.seed.to_string(), Id::ParticlesSeed, whole()),
+        ParticlesField::IdOffset => {
+            let offset = settings.id_offset.to_string();
+            (offset, Id::ParticlesIdOffset, whole())
+        }
+        _ => {
+            let placeholder = Text {
                 placeholder: "".into(),
-            },
-        )
+            };
+            let text = Control::new(id, Id::ParticlesUnits, placeholder)
+                .role(SizeRole::Fill)
+                .inactive(inactive)
+                .invalid(invalid);
+            let units = draft(app, key, settings.units.clone());
+            return app.controls().text(text, &units, type_in, land);
+        }
+    };
+    let number = Control::new(id, help, Number::new(""))
+        .nudge(nudge)
         .role(SizeRole::Fill)
         .inactive(inactive)
         .invalid(invalid);
-        (
-            controls.text(
-                text,
-                &draft,
-                move |s| msg(Action::Draft(key, s)),
-                msg(Action::Submit(key)),
-            ),
-            detail::DEVICE_CONTROL_WIDTH,
-        )
-    };
-    container(device_layout::labelled(
-        controls,
-        label,
-        State::default(),
-        container(input).width(width),
-    ))
-    .width(width)
-    .into()
+    let value = draft(app, key, stored);
+    app.controls().number(number, &value, type_in, land, None)
 }
 
-fn number_text(value: f64) -> String {
-    qtable_engine::model::format_float(value, None)
-}
-
-fn bounds_cell<'a>(
-    app: &'a App,
-    device: &'a Device,
-    particles: &'a ParticlesDevice,
-    location: View,
-) -> Element<'a, Message> {
-    let id = device.id;
-    let bounds = &particles.settings.bounds;
-    let field = |field, label, value: f64| {
-        setting(
-            app,
-            id,
-            location,
-            field,
-            label,
-            number_text(value),
-            Id::ParticlesBounds,
-            true,
-        )
-    };
-    let body = column![
-        row![
-            field(ParticlesField::XMin, "X Min", bounds.x_min),
-            field(ParticlesField::XMax, "X Max", bounds.x_max),
-        ]
-        .spacing(detail::CONTROL_GAP),
-        row![
-            field(ParticlesField::YMin, "Y Min", bounds.y_min),
-            field(ParticlesField::YMax, "Y Max", bounds.y_max),
-        ]
-        .spacing(detail::CONTROL_GAP),
-        setting(
-            app,
-            id,
-            location,
-            ParticlesField::Units,
-            "Units",
-            particles.settings.units.clone(),
-            Id::ParticlesUnits,
-            false,
-        ),
-    ]
-    .spacing(detail::DEVICE_ROW_GAP);
-    cell(
-        app,
-        device,
-        "Bounds",
-        detail::DEVICE_CELL_WIDTH,
-        body.into(),
-    )
-}
-
-fn output_cell<'a>(
-    app: &'a App,
-    device: &'a Device,
-    particles: &'a ParticlesDevice,
-    track: TrackId,
-    location: View,
-) -> Element<'a, Message> {
-    let id = device.id;
-    let controls = app.controls();
-    let forms: Vec<Pick<ParticleForm>> = ParticleForm::ALL
-        .into_iter()
-        .map(|form| Pick(form, form.label().to_owned()))
-        .collect();
-    let selected = forms
-        .iter()
-        .find(|form| form.0 == particles.settings.form)
-        .cloned();
-    let form = controls.dropdown(
+fn form<'a>(shown: Shown<'a>) -> Element<'a, Message> {
+    let id = shown.device.id;
+    let forms = ParticleForm::ALL.map(|form| Pick(form, form.label().to_owned()));
+    let selected = (forms.iter()).find(|form| form.0 == shown.particles.settings.form);
+    let selected = selected.cloned();
+    shown.app.controls().dropdown(
         Control::new(
-            ControlId::action(location, "particles-form", ControlOwner::Device(id)),
+            ControlId::action(shown.location, "particles-form", ControlOwner::Device(id)),
             Id::ParticlesForm,
             Dropdown,
         )
         .role(SizeRole::Fill)
-        .inactive(!device.active),
-        forms,
+        .inactive(!shown.device.active),
+        forms.to_vec(),
         selected,
         move |form| msg(Action::Change(id, Change::Form(form.0))),
-    );
-    let form = device_layout::labelled(controls, "Form", State::default(), form);
-    let seed = setting(
-        app,
-        id,
-        location,
-        ParticlesField::Seed,
-        "Seed",
-        particles.settings.seed.to_string(),
-        Id::ParticlesSeed,
-        true,
-    );
-    let offset = setting(
-        app,
-        id,
-        location,
-        ParticlesField::IdOffset,
-        "Id Offset",
-        particles.settings.id_offset.to_string(),
-        Id::ParticlesIdOffset,
-        true,
-    );
-    // How often it sends and repeats are parameters, drawn by the face's own control.
-    let rate = super::view::rows_view(
-        app,
-        device,
-        particles,
-        track,
-        location,
-        &[super::layout::OUTPUT_ROW],
-        "Output",
-    );
-    let body = column![form, rate, row![seed, offset].spacing(detail::CONTROL_GAP)]
-        .spacing(detail::DEVICE_ROW_GAP);
-    cell(
-        app,
-        device,
-        "Output",
-        detail::DEVICE_CELL_WIDTH,
-        body.into(),
     )
 }
 
-/// A cell with a plain title, on the device's ink.
-fn cell<'a>(
-    app: &App,
-    device: &Device,
-    title: &'static str,
-    width: f32,
-    body: Element<'a, Message>,
+/// A key of the last row, filling its place.
+fn button<'a>(
+    shown: Shown<'a>,
+    id: ControlId,
+    help: Id,
+    label: &'static str,
+    change: Change,
 ) -> Element<'a, Message> {
-    device_layout::cell_with(
-        app.theme,
-        device_layout::title_text(app.theme, title.to_owned(), device.active)
-            .wrapping(text::Wrapping::None)
-            .into(),
-        width,
-        // As tall as the band, like the Messages cell beside it.
-        Length::Fill,
-        Some(body),
-        false,
+    let face = Button {
+        face: Face::Text(label.into()),
+        latched: false,
+    };
+    let button = Control::new(id, help, face).role(SizeRole::Fill);
+    let press = msg(Action::Change(shown.device.id, change));
+    shown.app.controls().button(button, press)
+}
+
+fn add<'a>(shown: Shown<'a>, output: ParticleOutput) -> Element<'a, Message> {
+    let owner = ControlOwner::Device(shown.device.id);
+    let id = ControlId::action(shown.location, "particles-add-argument", owner);
+    let change = Change::Add(output);
+    button(shown, id, Id::ParticlesArgumentAdd, "+ Arg", change)
+}
+
+/// The key an argument's controls go by.
+fn argument_key(device: DeviceId, output: ParticleOutput, index: usize) -> DraftKey {
+    DraftKey::Particles(device, ParticlesField::Constant(output, index))
+}
+
+fn remove<'a>(shown: Shown<'a>, output: ParticleOutput, index: usize) -> Element<'a, Message> {
+    let key = argument_key(shown.device.id, output, index);
+    let id = ControlId::field_action(shown.location, key, "remove");
+    let change = Change::Remove(output, index);
+    button(shown, id, Id::ParticlesArgumentRemove, "Remove", change)
+}
+
+fn address_key(device: DeviceId, output: ParticleOutput) -> DraftKey {
+    DraftKey::Particles(device, ParticlesField::Address(output))
+}
+
+/// The address, after the dim part the track gives it.
+fn path<'a>(
+    shown: Shown<'a>,
+    output: ParticleOutput,
+    template: &MessageTemplate,
+) -> Element<'a, Message> {
+    let app = shown.app;
+    let key = address_key(shown.device.id, output);
+    let (absolute, stored) = match &template.address {
+        OscAddress::Absolute(text) => (true, text),
+        OscAddress::Relative(text) => (false, text),
+    };
+    let kind = PathField {
+        placeholder: "/path",
+        prefix: Prefix::of(app.project(), shown.track, PathLevel::Under, absolute),
+        absolute: None,
+        subject: Subject::Path(shown.track),
+        end_when_idle: false,
+    };
+    let field = Control::new(
+        ControlId::field(shown.location, key),
+        Id::ParticlesAddress,
+        kind,
+    )
+    .role(SizeRole::Fill)
+    .inactive(!shown.device.active)
+    .invalid(app.drafts.errors.contains_key(&key));
+    app.controls().path(
+        field,
+        &draft(app, key, stored.clone()),
+        move |s| msg(Action::Draft(key, s)),
+        msg(Action::Submit(key)),
+        Message::Edit(EditMessage::FocusField(key)),
+        None,
     )
 }
 
-fn type_choices() -> Vec<Pick<FieldType>> {
-    [
+fn absolute<'a>(
+    shown: Shown<'a>,
+    output: ParticleOutput,
+    template: &MessageTemplate,
+) -> Element<'a, Message> {
+    let key = address_key(shown.device.id, output);
+    let toggle = Toggle {
+        label: "Absolute".into(),
+    };
+    let id = ControlId::field_action(shown.location, key, "absolute");
+    let toggle = Control::new(id, Id::ParticlesAbsolute, toggle)
+        .role(SizeRole::Fill)
+        .inactive(!shown.device.active)
+        .lit(matches!(template.address, OscAddress::Absolute(_)));
+    let change = Change::ToggleAbsolute(output);
+    let press = msg(Action::Change(shown.device.id, change));
+    shown.app.controls().toggle(toggle, press)
+}
+
+/// An argument's Source and Type, and a constant's Value.
+fn push_argument<'a>(
+    editor: &mut Placed<'a>,
+    shown: Shown<'a>,
+    output: ParticleOutput,
+    index: usize,
+    argument: &TemplateArgument,
+) {
+    let app = shown.app;
+    let id = shown.device.id;
+    let inactive = !shown.device.active;
+    let key = argument_key(id, output, index);
+    let owned = |name: &'static str| ControlId::field_action(shown.location, key, name);
+    let dropdown = |name, help, role| {
+        Control::new(owned(name), help, Dropdown)
+            .role(role)
+            .inactive(inactive)
+    };
+    let label = |place: Place, name| shown.words(name, place.label(), Horizontal::Left);
+
+    let sources: Vec<Pick<Source>> = (Source::all().into_iter())
+        .map(|source| Pick(source, source.label().to_owned()))
+        .collect();
+    let current = Source::of(argument);
+    let current = sources.iter().find(|source| source.0 == current).cloned();
+    let source = app.controls().dropdown(
+        dropdown("source", Id::ParticlesArgumentSource, SizeRole::Fill),
+        sources,
+        current,
+        move |source| msg(Action::Change(id, Change::Source(output, index, source.0))),
+    );
+    editor.push(SOURCE.label(), label(SOURCE, "Source"));
+    editor.push(SOURCE.field(), source);
+
+    let types = [
         FieldType::Float,
         FieldType::Int,
         FieldType::Bool,
         FieldType::String,
     ]
-    .into_iter()
-    .map(|kind| Pick(kind, format!("{kind:?}")))
-    .collect()
-}
-
-fn templates_cell<'a>(
-    app: &'a App,
-    device: &'a Device,
-    particles: &'a ParticlesDevice,
-    track: TrackId,
-    location: View,
-) -> Element<'a, Message> {
-    let id = device.id;
-    let controls = app.controls();
-    let chosen = app
-        .device_chain
-        .particles
-        .template
-        .get(&id)
-        .copied()
-        .unwrap_or(ParticleOutput::Update);
-    let template = particles.settings.template(chosen);
-    let on = template.is_some();
-    let inactive = !device.active;
-    let tab = |output: ParticleOutput, name: &'static str, width: f32| {
-        (
-            Control::new(
-                ControlId::action(location, name, ControlOwner::Device(id)),
-                Id::ParticlesTemplate,
-                ViewTab {
-                    label: output.name().to_owned(),
-                },
-            )
-            .role(SizeRole::Fixed {
-                width,
-                height: detail::DEVICE_STRIP_CONTROL_HEIGHT,
-            })
-            .lit(output == chosen),
-            msg(Action::Template(id, output)),
-        )
-    };
-    let tabs = controls.view_tabs([
-        tab(
-            ParticleOutput::Update,
-            "particles-tab-update",
-            detail::PARTICLES_TAB_UPDATE_WIDTH,
-        ),
-        tab(
-            ParticleOutput::Start,
-            "particles-tab-start",
-            detail::PARTICLES_TAB_START_WIDTH,
-        ),
-        tab(
-            ParticleOutput::End,
-            "particles-tab-end",
-            detail::PARTICLES_TAB_END_WIDTH,
-        ),
-    ]);
-    // Update is always on, so its switch is lit and dim; Start and End switch.
-    let switch = controls.toggle(
-        Control::new(
-            ControlId::action(location, "particles-template-on", ControlOwner::Device(id)),
-            Id::ParticlesTemplateOn,
-            Toggle { label: "On".into() },
-        )
-        .role(SizeRole::Fixed {
-            width: detail::PARTICLES_ON_WIDTH,
-            height: detail::DEVICE_STRIP_CONTROL_HEIGHT,
-        })
-        .enabled(chosen != ParticleOutput::Update)
-        .inactive(inactive)
-        .lit(on),
-        msg(Action::Change(id, Change::On(chosen, !on))),
-    );
-    let add = controls.button(
-        Control::new(
-            ControlId::action(location, "particles-add-argument", ControlOwner::Device(id)),
-            Id::ParticlesArgumentAdd,
-            Button {
-                face: Face::Text("+ Arg".into()),
-                latched: false,
-            },
-        )
-        .role(SizeRole::Fixed {
-            width: ADD_WIDTH,
-            height: detail::CONTROL_HEIGHT,
-        })
-        .enabled(on),
-        msg(Action::Change(id, Change::Add(chosen))),
-    );
-    // The strip: the title, then the tabs and the switch of the chosen message.
-    let title = device_layout::title_text(app.theme, "Messages".to_owned(), device.active)
-        .wrapping(text::Wrapping::None);
-    let strip = row![
-        title,
-        Space::new().width(Length::Fill),
-        tabs,
-        switch,
-        Space::new().width(detail::DEVICE_CELL_PADDING),
-    ]
-    .spacing(detail::CONTROL_GAP)
-    .align_y(iced::Alignment::Center);
-    let state = State {
-        enabled: on,
-        ..State::default()
-    };
-    let address = address_field(app, device, track, chosen, template, location, state, add);
-    let list: Element<'a, Message> = match template {
-        Some(template) => arguments(app, device, chosen, template, location),
-        None => text(match chosen {
-            ParticleOutput::Start => "Switch Start on to send a message when a point appears",
-            _ => "Switch End on to send a message when a point leaves",
-        })
-        .size(detail::TEXT_SIZE)
-        .color(app.theme.text_disabled)
-        .into(),
-    };
-    let body = column![address, list]
-        .spacing(detail::DEVICE_ROW_GAP)
-        .height(Length::Fill);
-    device_layout::cell_with(
-        app.theme,
-        strip.into(),
-        TEMPLATES_WIDTH,
-        Length::Fill,
-        Some(body.into()),
-        false,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn address_field<'a>(
-    app: &'a App,
-    device: &'a Device,
-    track: TrackId,
-    output: ParticleOutput,
-    template: Option<&'a MessageTemplate>,
-    location: View,
-    state: State,
-    add: Element<'a, Message>,
-) -> Element<'a, Message> {
-    let id = device.id;
-    let key = DraftKey::Particles(id, ParticlesField::Address(output));
-    let (absolute, stored) = match template.map(|t| &t.address) {
-        Some(OscAddress::Absolute(text)) => (true, text.clone()),
-        Some(OscAddress::Relative(text)) => (false, text.clone()),
-        None => (false, String::new()),
-    };
-    let draft = app.drafts.values.get(&key).cloned().unwrap_or(stored);
-    let controls = app.controls();
-    let field = controls.path(
-        Control::new(
-            ControlId::field(location, key),
-            Id::ParticlesAddress,
-            PathField {
-                placeholder: "/path",
-                prefix: Prefix::of(app.project(), track, PathLevel::Under, absolute),
-                absolute: Some(absolute),
-                subject: Subject::Path(track),
-            },
-        )
-        .role(SizeRole::Fill)
-        .enabled(state.enabled)
-        .inactive(!device.active)
-        .invalid(app.drafts.errors.contains_key(&key)),
-        &draft,
-        move |s| msg(Action::Draft(key, s)),
-        msg(Action::Submit(key)),
-        Message::Edit(EditMessage::FocusField(key)),
-        Some(msg(Action::Change(id, Change::ToggleAbsolute(output)))),
-    );
-    // No label: the field shows the track's path as its prefix and `/path` as its placeholder,
-    // and the Info View names it. + Arg takes the row's end, so the argument list below has room
-    // for five rows (the default Update message's five arguments).
-    row![
-        container(field)
-            .width(Length::Fill)
-            .height(detail::CONTROL_HEIGHT),
-        add,
-    ]
-    .spacing(detail::CONTROL_GAP)
-    .height(detail::CONTROL_HEIGHT)
-    .into()
-}
-
-/// The argument rows, in message order, scrolling when they outgrow the cell.
-fn arguments<'a>(
-    app: &'a App,
-    device: &'a Device,
-    output: ParticleOutput,
-    template: &'a MessageTemplate,
-    location: View,
-) -> Element<'a, Message> {
-    let mut rows = column![]
-        .spacing(detail::DEVICE_ROW_GAP)
-        .width(Length::Fill);
-    for (index, argument) in template.arguments.iter().enumerate() {
-        rows = rows.push(argument_row(app, device, output, index, argument, location));
-    }
-    scrollable(rows)
-        .direction(scrollable::Direction::Vertical(detail::compact_scrollbar()))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
-}
-
-fn argument_row<'a>(
-    app: &'a App,
-    device: &'a Device,
-    output: ParticleOutput,
-    index: usize,
-    argument: &'a TemplateArgument,
-    location: View,
-) -> Element<'a, Message> {
-    let id = device.id;
-    let controls = app.controls();
-    let inactive = !device.active;
-    let key = DraftKey::Particles(id, ParticlesField::Constant(output, index));
-    let owned = |name: &'static str| ControlId::field_action(location, key, name);
-
-    let sources: Vec<Pick<Source>> = Source::all()
-        .into_iter()
-        .map(|source| Pick(source, source.label().to_owned()))
-        .collect();
-    let current = Source::of(argument);
-    let source = controls.dropdown(
-        Control::new(owned("source"), Id::ParticlesArgumentSource, Dropdown)
-            .role(SizeRole::DeviceChoice)
-            .inactive(inactive),
-        sources.clone(),
-        sources.into_iter().find(|source| source.0 == current),
-        move |source| msg(Action::Change(id, Change::Source(output, index, source.0))),
-    );
-    let types = type_choices();
-    let value_type = argument.value_type();
-    let kind = controls.dropdown(
-        Control::new(owned("type"), Id::ParticlesArgumentType, Dropdown)
-            .role(SizeRole::DeviceChoice)
-            .inactive(inactive),
-        types.clone(),
-        types.into_iter().find(|kind| kind.0 == value_type),
+    .map(|kind| Pick(kind, format!("{kind:?}")));
+    let current = argument.value_type();
+    let current = types.iter().find(|kind| kind.0 == current).cloned();
+    let kind = app.controls().dropdown(
+        dropdown("type", Id::ParticlesArgumentType, SizeRole::DeviceChoice),
+        types.to_vec(),
+        current,
         move |kind| msg(Action::Change(id, Change::Type(output, index, kind.0))),
     );
-    let value: Element<'a, Message> = match argument {
-        TemplateArgument::Point { .. } => Space::new().width(Length::Fill).into(),
-        TemplateArgument::Constant(OscArgument::Bool(on)) => {
-            let on = *on;
-            controls.toggle(
-                Control::new(
-                    owned("value"),
-                    Id::ParticlesArgumentValue,
-                    Toggle {
-                        label: on.to_string(),
-                    },
-                )
-                .role(SizeRole::Fill)
-                .inactive(inactive)
-                .lit(on),
-                msg(Action::Change(id, Change::Bool(output, index, !on))),
-            )
-        }
-        TemplateArgument::Constant(constant) => {
-            let draft = app
-                .drafts
-                .values
-                .get(&key)
-                .cloned()
-                .unwrap_or_else(|| control::argument_text(constant));
-            controls.text(
-                Control::new(
-                    ControlId::field(location, key),
-                    Id::ParticlesArgumentValue,
-                    Text {
-                        placeholder: "".into(),
-                    },
-                )
-                .role(SizeRole::Fill)
-                .inactive(inactive)
-                .invalid(app.drafts.errors.contains_key(&key)),
-                &draft,
-                move |s| msg(Action::Draft(key, s)),
-                msg(Action::Submit(key)),
-            )
-        }
+    editor.push(TYPE.label(), label(TYPE, "Type"));
+    editor.push(TYPE.field(), kind);
+
+    let TemplateArgument::Constant(constant) = argument else {
+        return;
     };
-    let remove = controls.button(
-        Control::new(
-            owned("remove"),
-            Id::ParticlesArgumentRemove,
-            Button {
-                face: Face::Text("×".into()),
-                latched: false,
-            },
-        )
-        .role(SizeRole::Fixed {
-            width: REMOVE_WIDTH,
-            height: detail::CONTROL_HEIGHT,
-        }),
-        msg(Action::Change(id, Change::Remove(output, index))),
+    editor.push(VALUE.label(), label(VALUE, "Value"));
+    if let OscArgument::Bool(on) = *constant {
+        let toggle = Toggle {
+            label: on.to_string(),
+        };
+        let toggle = Control::new(owned("value"), Id::ParticlesArgumentValue, toggle)
+            .role(SizeRole::Fill)
+            .inactive(inactive)
+            .lit(on);
+        let press = msg(Action::Change(id, Change::Bool(output, index, !on)));
+        editor.push(BOOL.field(), app.controls().toggle(toggle, press));
+        return;
+    }
+    let placeholder = Text {
+        placeholder: "".into(),
+    };
+    let field = ControlId::field(shown.location, key);
+    let value = Control::new(field, Id::ParticlesArgumentValue, placeholder)
+        .role(SizeRole::Fill)
+        .inactive(inactive)
+        .invalid(app.drafts.errors.contains_key(&key));
+    let value = app.controls().text(
+        value,
+        &draft(app, key, control::argument_text(constant)),
+        move |s| msg(Action::Draft(key, s)),
+        msg(Action::Submit(key)),
     );
-    row![source, kind, value, remove]
-        .spacing(detail::CONTROL_GAP)
-        .height(detail::CONTROL_HEIGHT)
-        .into()
+    editor.push(VALUE.field(), value);
 }
+
+/// Every place the last row uses, for a test that nothing on it overlaps: a constant argument's, an
+/// address's and a name's.
+#[cfg(test)]
+pub(super) const LAST_ROWS: [&[Rectangle]; 3] = [
+    &[
+        SOURCE.field(),
+        TYPE.field(),
+        VALUE.field(),
+        ADD_FIRST,
+        REMOVE,
+    ],
+    &[PATH.field(), ABSOLUTE, ADD],
+    &[at(134.0, 145.0, 440.0, FIELD), ADD],
+];
+
+/// The places of the panel's first row.
+#[cfg(test)]
+pub(super) const FIRST_ROW: [Rectangle; 4] = [
+    FORM.field(),
+    layout::OUTPUT[0].place,
+    layout::OUTPUT[1].place,
+    CAPTION,
+];

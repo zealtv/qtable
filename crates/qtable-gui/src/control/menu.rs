@@ -1,7 +1,7 @@
 //! The one popup list (the popup menu work, 2026-11-02; audit rows W7 and K7): the row, separator,
 //! framed panel, item style, ink and placement that every popup list builds from. The context
 //! menu, the sections menu, the route checklist and the Device and Control choosers use it;
-//! iced's own `pick_list` list takes its panel and ink (`widgets::picker`).
+//! a dropdown's list (`picker`) takes its panel and ink, and their keys.
 //!
 //! Geometry follows Live 12's dark menus (`style::detail::MENU_*`): a check column 4 px inside
 //! the frame, labels at 15 px, a right-aligned shortcut 8 px from the frame, full-width 1 px
@@ -495,6 +495,18 @@ pub(crate) fn scrolling<'a, M: 'a>(
 /// A panel's height around `content` px of rows.
 pub(crate) fn panel_height(content: f32) -> f32 {
     content + 2.0 * MENU_FRAME
+}
+
+/// The row after `from` going down or up, stopping at the ends (as the route list does). With
+/// no `from`, Down lands on the first row and Up on the last. `None` when there are no rows.
+pub(crate) fn step(len: usize, from: Option<usize>, down: bool) -> Option<usize> {
+    match (from, down) {
+        _ if len == 0 => None,
+        (None, true) => Some(0),
+        (None, false) => Some(len - 1),
+        (Some(i), true) => Some((i + 1).min(len - 1)),
+        (Some(i), false) => Some(i.saturating_sub(1).min(len - 1)),
+    }
 }
 
 /// Where a popup list opens from, for the placement rule (2026-11-02): a menu opens on the

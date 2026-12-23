@@ -125,7 +125,9 @@ fn main() -> iced::Result {
                 app.status.show_error(error);
             }
             settings_pane::apply_meter(&app);
-            capture::apply(app)
+            let column = sidebar::remembered::start(&mut app, sidebar::remembered::location());
+            let (app, task) = capture::apply(app);
+            (app, iced::Task::batch([column, task]))
         },
         update,
         view,

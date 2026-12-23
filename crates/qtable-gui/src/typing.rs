@@ -33,7 +33,7 @@ macro_rules! draft_kinds {
 }
 
 draft_kinds! {
-    /// A device's name being edited in the Detail View.
+    /// A device's name, or that of an entry on a Surface's face, being edited in the Detail View.
     DeviceRename,
     /// A value typed on a Surface face.
     SurfaceFace,
@@ -74,6 +74,13 @@ impl Draft {
 /// Surface face.
 pub(crate) fn unsaved(app: &App) -> bool {
     Draft::ALL.iter().any(|kind| kind.is_open(app))
+}
+
+/// Whether a name (or a cell's message) is being typed in place.
+pub(crate) fn naming(app: &App) -> bool {
+    [Draft::DeviceRename, Draft::ClipRename, Draft::HeaderRename]
+        .iter()
+        .any(|kind| kind.is_open(app))
 }
 
 /// How a `commit` went.

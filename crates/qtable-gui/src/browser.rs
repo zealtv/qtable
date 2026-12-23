@@ -53,7 +53,7 @@ pub(crate) struct State {
     last_press: Option<(Item, Point, Instant)>,
     pub geometry: Geometry,
     /// The device the Track tab scrolls to.
-    reveal: Option<(DeviceId, bool)>,
+    reveal: Option<(DeviceId, Reveal)>,
 }
 
 impl Default for State {
@@ -781,16 +781,35 @@ pub(crate) fn hold_capture(app: &mut App) {
     }
 }
 
+/// How the chain scrolls to a device after the update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reveal {
+    /// Its left edge to the chain's.
+    Align,
+    /// No further than it takes to show it.
+    LeastMovement,
+    /// Its editor was opened or closed: its left edge to the chain's, unless it shows whole (opened) or
+    /// at all (closed).
+    Editor(crate::control::viewport::Unless),
+}
+
 pub(crate) fn request_reveal(app: &mut App, device: DeviceId) {
-    app.browser.reveal = Some((device, false));
+    app.browser.reveal = Some((device, Reveal::Align));
 }
 
 pub(crate) fn request_reveal_if_hidden(app: &mut App, device: DeviceId) {
-    app.browser.reveal = Some((device, true));
+    app.browser.reveal = Some((device, Reveal::LeastMovement));
+}
+
+/// After a Surface's editor opened or closed (decided 2026-12-23).
+pub(crate) fn request_editor_reveal(app: &mut App, device: DeviceId, opened: bool) {
+    use crate::control::viewport::Unless;
+    let unless = if opened { Unless::Whole } else { Unless::Any };
+    app.browser.reveal = Some((device, Reveal::Editor(unless)));
 }
 
 pub(crate) fn reveal(app: &mut App) -> iced::Task<Message> {
-    let Some((reveal, only_if_hidden)) = app.browser.reveal.take() else {
+    let Some((reveal, how)) = app.browser.reveal.take() else {
         return iced::Task::none();
     };
     let Some((track, device)) = app.project().device(reveal) else {
@@ -804,18 +823,18 @@ pub(crate) fn reveal(app: &mut App) -> iced::Task<Message> {
         .map(|d| crate::device_chain::width(d, definitions) + crate::style::detail::CHAIN_GAP)
         .sum();
     let id = iced::widget::Id::new(crate::device_chain::SCROLL);
-    if only_if_hidden {
-        return iced::advanced::widget::operate(crate::control::viewport::reveal_horizontal(
+    use crate::control::viewport;
+    use iced::advanced::widget::operate;
+    let width = crate::device_chain::width(device, definitions);
+    match how {
+        Reveal::Align => iced::widget::operation::scroll_to(
             id,
-            x,
-            crate::device_chain::width(device, definitions),
-        ));
+            iced::widget::scrollable::AbsoluteOffset {
+                x: Some(x),
+                y: None,
+            },
+        ),
+        Reveal::LeastMovement => operate(viewport::reveal_horizontal(id, x, width)),
+        Reveal::Editor(unless) => operate(viewport::align_horizontal(id, x, width, unless)),
     }
-    iced::widget::operation::scroll_to(
-        id,
-        iced::widget::scrollable::AbsoluteOffset {
-            x: Some(x),
-            y: None,
-        },
-    )
 }

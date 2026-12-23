@@ -57,7 +57,21 @@ pub(crate) fn view(app: &App) -> Element<'_, Message> {
         crate::map_mode::marks(app),
         |control| Message::Map(crate::map_mode::Action::Pick(control)),
     );
-    let window = crate::browser::ghost(app, crate::overlay::view(app, window));
+    keyed(
+        app,
+        crate::browser::ghost(app, crate::overlay::view(app, window)),
+    )
+}
+
+/// `window` behind the gate that decides which control a key goes to.
+pub(crate) fn keyed<'a>(app: &'a App, window: Element<'a, Message>) -> Element<'a, Message> {
+    let selected = app.control_focus.current();
+    let (over, left) = match selected {
+        Some(control) if crate::device_chain::typed_value::is_under(app, control) => {
+            (Some(control), None)
+        }
+        other => (None, other),
+    };
     crate::control::key_gate::key_gate(
         window,
         |key, modified_key, modifiers, pressed| {
@@ -65,10 +79,11 @@ pub(crate) fn view(app: &App) -> Element<'_, Message> {
         },
         Message::MappedKey,
         !crate::menu_keys::is_open(app),
-        app.control_focus
-            .current()
-            .filter(|&control| !crate::device_chain::typed_value::is_under(app, control))
-            .map(Message::ControlLeft),
+        over.map(|control| {
+            let typed = move |text: &str| Message::NumberTyped(control, text.into());
+            Box::new(typed) as Box<dyn Fn(&str) -> Message>
+        }),
+        left.map(Message::ControlLeft),
         app.header_gestures.pointer.clone(),
     )
 }

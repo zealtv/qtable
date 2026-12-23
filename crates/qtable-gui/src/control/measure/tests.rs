@@ -29,6 +29,21 @@ fn fit_ellipsis_includes_the_ellipsis_in_the_room() {
 }
 
 #[test]
+fn a_remembered_cut_is_the_same_cut_in_each_room_and_face() {
+    let small = Face::canvas(8.0);
+    for _ in 0..2 {
+        for text in ["Opacity", "Opal", "A · B · C"] {
+            for face in [face(), small] {
+                for room in [0.0, 12.5, 25.0, 26.0, 400.0] {
+                    let cut = fit_ellipsis(text, room, face);
+                    assert_eq!(fit_ellipsis_kept(text, room, face), cut, "{text} in {room}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_very_narrow_room_still_shows_the_first_character() {
     assert_eq!(fit("Opacity", 0.0, face()), "O");
     assert_eq!(fit_ellipsis("Opacity", 0.0, face()), "O…");

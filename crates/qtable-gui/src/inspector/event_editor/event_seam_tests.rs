@@ -172,7 +172,7 @@ fn go_to_device_and_the_monitor_name_find_the_probes_event() {
     let source = qtable_engine::source::Source::control(TRACK, &ping());
     let namer = crate::source_name::Namer::for_strip(&project, TRACK);
     assert!(namer.exists(source));
-    assert_eq!(namer.name(source), "Bang Ping");
+    assert_eq!(namer.name(source), "Pad Ping");
     // Go to Device on the Ping lane opens the Track tab with the Probe expanded.
     let engine = qtable_engine::engine::Engine::new(project).unwrap();
     let mut app = crate::app::App::new(engine, "120".into(), None);

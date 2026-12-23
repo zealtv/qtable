@@ -396,7 +396,7 @@ fn renaming_a_surface_a_message_names_says_so_in_the_status_bar() {
     let mut project = project(9000, &[r#"/x {surface("Layer A").opacity}"#]);
     project[LAYER].devices[0].name = "Layer A".into();
     let mut app = app(project);
-    app.device_chain.renaming = Some(TARGET);
+    app.device_chain.renaming = Some(crate::device_chain::Renaming::Device(TARGET));
     app.device_chain.draft = "Haze".into();
     crate::device_chain::commit_rename(&mut app);
     assert_eq!(app.project()[LAYER].devices[0].name, "Haze");
@@ -404,7 +404,7 @@ fn renaming_a_surface_a_message_names_says_so_in_the_status_bar() {
         app.status.message(),
         Some("1 message now reads it by the new name")
     );
-    app.device_chain.renaming = Some(TARGET);
+    app.device_chain.renaming = Some(crate::device_chain::Renaming::Device(TARGET));
     app.device_chain.draft = String::new();
     crate::device_chain::commit_rename(&mut app);
     assert_eq!(

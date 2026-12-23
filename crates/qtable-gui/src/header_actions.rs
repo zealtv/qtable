@@ -49,6 +49,7 @@ pub(crate) fn begin_rename(app: &mut App, target: RenameTarget) {
     let name = current_name(app, target);
     app.header_actions.renaming = name.as_ref().map(|_| target);
     app.header_actions.draft = name.unwrap_or_default();
+    app.control_focus.clear();
 }
 
 /// A selected group header, using the same rule as highlights and clipboard commands.

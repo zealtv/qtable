@@ -2,13 +2,19 @@
 //! the real face in a retained widget tree: the messages its widgets publish go through `update`,
 //! and the window subscription's own message for each event follows, as iced delivers them.
 use super::*;
-use crate::device_chain::surface_face::reorder::{self, Landing};
+use crate::device_chain::surface_face::reorder::{Landing, Landings};
 use crate::style::detail;
 use qtable_engine::edit::SurfaceEdit;
 use qtable_engine::engine::Command as EngineCommand;
 
 /// One input event: the widgets answer first, then the subscription's message for it arrives.
-fn input(interaction: &mut Interaction, app: &mut App, id: DeviceId, event: Event, point: Point) {
+pub(super) fn input(
+    interaction: &mut Interaction,
+    app: &mut App,
+    id: DeviceId,
+    event: Event,
+    point: Point,
+) {
     interaction.step(app, id, event.clone(), point);
     let status = if interaction.captured {
         iced::event::Status::Captured
@@ -21,7 +27,7 @@ fn input(interaction: &mut Interaction, app: &mut App, id: DeviceId, event: Even
     }
 }
 
-fn moved(point: Point) -> Event {
+pub(super) fn moved(point: Point) -> Event {
     Event::Mouse(mouse::Event::CursorMoved { position: point })
 }
 
@@ -86,8 +92,8 @@ fn index_of(app: &App, id: DeviceId, key: &EntryKey) -> (bool, usize) {
     }
 }
 
-/// A point on the cell's title strip, in the cell's upper half (a landing before it), found from
-/// its first control (a parameter's slider, an event's bang).
+/// A point on the entry's name, in its cell's upper half (a landing before it), found from its first
+/// control (a parameter's slider, an event's pad).
 fn title(app: &App, id: DeviceId, key: &EntryKey) -> Point {
     let (parameter, index) = index_of(app, id, key);
     if parameter {
@@ -104,9 +110,8 @@ fn title(app: &App, id: DeviceId, key: &EntryKey) -> Point {
             control.y - detail::DEVICE_ROW_GAP - detail::DEVICE_CELL_STRIP / 2.0,
         )
     } else {
-        // A strip-only cell's strip is the whole cell: keep to its upper half.
-        let bang = bang(app, id, index);
-        Point::new(bang.x - 30.0, bang.y + 4.0)
+        let pad = bang(app, id, index);
+        Point::new(pad.x + 30.0, pad.y + 9.0)
     }
 }
 
@@ -150,7 +155,13 @@ fn steps(app: &mut App) -> usize {
 }
 
 /// Press at `from`, move through `path`, release at its last point.
-fn drag(interaction: &mut Interaction, app: &mut App, id: DeviceId, from: Point, path: &[Point]) {
+pub(super) fn drag(
+    interaction: &mut Interaction,
+    app: &mut App,
+    id: DeviceId,
+    from: Point,
+    path: &[Point],
+) {
     input(interaction, app, id, button(true), from);
     for point in path {
         input(interaction, app, id, moved(*point), *point);
@@ -277,42 +288,24 @@ fn a_drag_stays_within_its_kind_and_its_group() {
     }
     let (_, t) = surface(&app, id).unwrap();
     let key = |path: &str| &keys[path];
-    assert!(reorder::accepts(
-        t,
-        key("/all/tilt/angle"),
-        key("/all/tilt/slope")
-    ));
-    assert!(!reorder::accepts(
-        t,
-        key("/all/tilt/angle"),
-        key("/all/bg/gain")
-    ));
-    assert!(!reorder::accepts(
-        t,
-        key("/all/tilt/angle"),
-        key("/all/tilt/stop")
-    ));
-    assert!(!reorder::accepts(
-        t,
-        key("/all/tilt/start"),
-        key("/all/bg/start")
-    ));
-    assert!(!reorder::accepts(
-        t,
-        key("/all/tilt/angle"),
-        key("/all/tilt/angle")
-    ));
-    assert!(reorder::accepts(
-        t,
-        key("/all/tilt/stop"),
-        key("/all/tilt/start")
-    ));
+    let landings = |path: &str| Landings::of(t, key(path)).unwrap();
+    for (dragged, beside, accepted) in [
+        ("/all/tilt/angle", "/all/tilt/slope", true),
+        ("/all/tilt/angle", "/all/bg/gain", false),
+        ("/all/tilt/angle", "/all/tilt/stop", false),
+        ("/all/tilt/start", "/all/bg/start", false),
+        ("/all/tilt/angle", "/all/tilt/angle", false),
+        ("/all/tilt/stop", "/all/tilt/start", true),
+    ] {
+        let accepts = landings(dragged).accepts(key(beside));
+        assert_eq!(accepts, accepted, "{dragged} beside {beside}");
+    }
     // Landing just after the entry before it leaves it where it is.
     let stay = Landing {
         beside: key("/all/tilt/slope").clone(),
         after: true,
     };
-    assert_eq!(reorder::destination(t, key("/all/tilt/angle"), &stay), None);
+    assert_eq!(landings("/all/tilt/angle").destination(&stay), None);
 }
 
 #[test]

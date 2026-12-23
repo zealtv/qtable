@@ -105,6 +105,15 @@ pub enum Refers {
 }
 
 impl Refers {
+    /// Whether a line of the hit names nothing on its track.
+    pub(super) fn dangles(&self) -> bool {
+        match self {
+            Self::Dangling(_) => true,
+            Self::Block(lines) => lines.iter().flatten().any(Self::dangles),
+            Self::Read(_) | Self::Worked(_) => false,
+        }
+    }
+
     /// Whether a line of the hit reads a Surface value when it goes out.
     pub(super) fn reads(&self) -> bool {
         match self {
@@ -407,6 +416,10 @@ impl Unreads {
             *slot = Some(unread);
             self.count += 1;
         }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
     }
 
     pub fn iter(&self) -> impl Iterator<Item = Unread> + '_ {

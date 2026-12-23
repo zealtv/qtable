@@ -8,19 +8,28 @@ use qtable_engine::edit::{DefinitionEdit, EditReport, ProjectEdit, SurfaceEdit};
 use qtable_engine::engine::Command;
 use qtable_engine::model::{
     Control as FieldControl, DeviceId, EntryKey, FieldDef, FieldType, OscAddress, OscArgument,
-    ParameterDef, PathVariable, RangeEnd, SurfaceView, Track, VariableKey, VariableValues,
-    slide_range,
+    ParameterDef, RangeEnd, SurfaceView, Track, VariableKey, VariableValues, slide_range,
 };
 
 pub(super) mod collapsed;
 pub(super) mod definitions;
+pub(crate) mod display;
+pub(crate) mod entry_menu;
+mod grid;
 mod groups;
+pub(in crate::device_chain) mod hover;
+mod marks;
+pub(crate) mod message;
+mod overview;
+mod panel;
 pub(super) mod reorder;
 pub(crate) mod shared;
-pub(crate) use collapsed::{FaceField, check_exact, keyboard, opens_a_number, reset_face};
+pub(crate) use collapsed::{FaceField, check_exact, reset_face};
 pub(super) use collapsed::{column_count, width};
 mod view;
-pub(super) use view::{EDITOR_WIDTH, view};
+#[cfg(test)]
+pub(super) use view::EDITOR_WIDTH;
+pub(super) use view::{open_width, view};
 
 #[derive(Debug, Clone)]
 pub(crate) enum Action {
@@ -31,12 +40,24 @@ pub(crate) enum Action {
     ExactFocusChecked(FaceField, String, u64, bool),
     /// A double click on a Number box: the argument's default, as one edit.
     Reset(FaceField),
+    /// A press on a variable's `−`, or on its `+` when `true`: the value before or after, and the number
+    /// it steps takes the keyboard.
+    Step(FaceField, crate::drafts::ControlId, bool),
     Fire(DeviceId, EntryKey),
-    /// Select an entry without arming a drag (the capture harness and tests; the face uses `Grab`).
-    #[cfg(any(test, feature = "dev-hooks"))]
+    /// A right click on an entry's cell, where no control has a menu of its own.
+    Menu(DeviceId, EntryKey),
+    /// Rename and Delete on that menu, whether or not the entry is selected.
+    Rename(DeviceId, EntryKey),
+    RemoveEntry(DeviceId, EntryKey),
+    /// Select an entry without arming a drag: a click on its line in the list of messages.
     Select(DeviceId, EntryKey),
-    /// A press on a title strip while expanded: selects the entry and arms a reorder drag.
+    /// A press on an entry's name while expanded: selects the entry and arms a reorder drag.
     Grab(DeviceId, EntryKey),
+    /// The second press of a double click there: `Grab`, and a field in place of the name if the
+    /// pointer is released where it is. A tap and then a drag still drags.
+    GrabAgain(DeviceId, EntryKey),
+    /// The pointer came onto a module of the closed face, or left it (`hover`).
+    Hover(DeviceId, message::Touched, bool),
     /// A press on a VARIABLES cell's title while expanded: selects the variable.
     SelectVariable(DeviceId, VariableKey),
     /// + Var: declare a variable and place it at the end of the Target Path.
@@ -46,8 +67,8 @@ pub(crate) enum Action {
     /// The release: the move, as one edit, if the drag lands anywhere.
     ReorderDrop,
     ReorderCancel,
-    /// Choose the field tab the editor shows for the selected entry.
-    SelectField(DeviceId, qtable_engine::model::FieldKey),
+    /// Choose the part of the selected entry's message the editor shows.
+    SelectPart(DeviceId, display::Part),
     /// Delete the device's selected entry.
     Remove(DeviceId),
     /// Turn the Surface's Send at Play on or off.
@@ -116,6 +137,32 @@ pub(super) fn entry<'a>(surface: SurfaceView<'a>, key: &EntryKey) -> Option<Entr
         })
 }
 
+/// The name entry `key` was given, empty where it goes by its path.
+pub(super) fn entry_name<'a>(app: &'a App, id: DeviceId, key: &EntryKey) -> Option<&'a str> {
+    match entry(surface(app, id)?.1, key)? {
+        Entry::Event(e) => Some(&e.name),
+        Entry::Parameter(p) => Some(&p.name),
+    }
+}
+
+/// Opens a field in place of the name of entry `key` on the face.
+pub(super) fn rename(app: &mut App, id: DeviceId, key: EntryKey) -> Task<crate::messages::Message> {
+    let Some(name) = entry_name(app, id, &key).map(str::to_owned) else {
+        return Task::none();
+    };
+    super::begin_rename(app, super::Renaming::Entry(id, key), name)
+}
+
+/// Names entry `key`, on every Surface that shares the definition; false where that was refused.
+/// The name it has already is no edit.
+pub(super) fn rename_entry(app: &mut App, id: DeviceId, key: EntryKey, name: String) -> bool {
+    if entry_name(app, id, &key) == Some(name.as_str()) {
+        return true;
+    }
+    let edit = define(app, id, DefinitionEdit::SetName { key, name });
+    edit.and_then(|edit| run(app, edit)).is_some()
+}
+
 /// The selected entry of a device, if the model still has it.
 pub(super) fn selected(app: &App, id: DeviceId) -> Option<EntryKey> {
     let key = app.device_chain.entry.get(&id)?;
@@ -126,24 +173,6 @@ pub(super) fn selected(app: &App, id: DeviceId) -> Option<EntryKey> {
 pub(super) fn selected_variable(app: &App, id: DeviceId) -> Option<VariableKey> {
     let key = app.device_chain.variable.get(&id)?;
     surface(app, id)?.1.variable(key).map(|_| key.clone())
-}
-
-/// The variable whose uses the face lights: the selected one while expanded. Collapsed, where a
-/// title selects nothing, it is the one whose box was clicked last and still has the focus.
-pub(super) fn lit_variable<'a>(
-    app: &App,
-    device: &qtable_engine::model::Device,
-    surface: SurfaceView<'a>,
-) -> Option<&'a PathVariable> {
-    if device.expanded {
-        return surface.variable(&selected_variable(app, device.id)?);
-    }
-    match app.control_focus.current()?.field_key()? {
-        DraftKey::Surface(id, SurfaceField::Variable(index)) if id == device.id => {
-            surface.variables().get(index)
-        }
-        _ => None,
-    }
 }
 
 /// Selects the variable, and its device as the only selected one.
@@ -163,7 +192,7 @@ pub(super) fn set_variable(app: &mut App, id: DeviceId, key: VariableKey) {
         forget_fields(app, id);
     }
     if app.device_chain.entry.remove(&id).is_some() {
-        app.device_chain.field.remove(&id);
+        app.device_chain.part.remove(&id);
         forget_fields(app, id);
     }
     app.device_chain.variable.insert(id, key);
@@ -181,21 +210,38 @@ pub(super) fn entry_fields<'a>(found: &Entry<'a>) -> &'a [FieldDef] {
     }
 }
 
-/// The selected entry and the field its editor tab shows: the chosen tab, else the first.
+/// The selected entry and the argument the editor shows: the chosen one, else the first; None while a
+/// piece of the address is chosen.
 pub(super) fn edited_field(
     app: &App,
     id: DeviceId,
 ) -> Option<(EntryKey, qtable_engine::model::FieldKey)> {
-    let key = selected(app, id)?;
-    let found = entry(surface(app, id)?.1, &key)?;
-    let fields = entry_fields(&found);
-    let chosen = app
-        .device_chain
-        .field
-        .get(&id)
-        .and_then(|k| fields.iter().find(|f| &f.key == k))
-        .or_else(|| fields.first())?;
-    Some((key, chosen.key.clone()))
+    match display::part(app, id)? {
+        display::Part::Argument(field) => Some((selected(app, id)?, field)),
+        _ => None,
+    }
+}
+
+/// Shows `part` of the selected entry's message in the editor.
+fn select_part(app: &mut App, id: DeviceId, part: display::Part) {
+    set_part(app, id, part);
+    app.control_focus.clear();
+}
+
+/// `select_part`, without disturbing the face control handling this interaction.
+fn set_part(app: &mut App, id: DeviceId, part: display::Part) {
+    if app.device_chain.part.get(&id) != Some(&part) {
+        forget_fields(app, id);
+    }
+    app.device_chain.part.insert(id, part);
+}
+
+/// An entry's own path.
+fn entry_path<'a>(found: &Entry<'a>) -> &'a OscAddress {
+    match found {
+        Entry::Event(e) => &e.path,
+        Entry::Parameter(p) => &p.path,
+    }
 }
 
 fn run(app: &mut App, edit: ProjectEdit) -> Option<EditReport> {
@@ -247,7 +293,7 @@ fn set_entry(app: &mut App, id: DeviceId, key: EntryKey) {
     let track = track.id;
     if app.device_chain.entry.get(&id) != Some(&key) {
         forget_fields(app, id);
-        app.device_chain.field.remove(&id);
+        app.device_chain.part.remove(&id);
     }
     if app.device_chain.variable.remove(&id).is_some() {
         forget_fields(app, id);
@@ -259,7 +305,7 @@ fn set_entry(app: &mut App, id: DeviceId, key: EntryKey) {
     crate::detail_switch::focus(app, crate::detail_switch::View::Devices);
 }
 
-/// Expanded, selects an argument's entry and its inspector tab, as the face's controls do on a
+/// Expanded, selects an argument's entry and its part of the message, as the face's controls do on a
 /// press. Collapsed, nothing is selected.
 pub(super) fn select_argument(
     app: &mut App,
@@ -280,10 +326,7 @@ pub(super) fn select_argument(
         return;
     }
     set_entry(app, id, key.clone());
-    if app.device_chain.field.get(&id) != Some(field) {
-        forget_fields(app, id);
-    }
-    app.device_chain.field.insert(id, field.clone());
+    set_part(app, id, display::Part::Argument(field.clone()));
 }
 
 /// The entry and argument behind a face control, found by the indices its control id carries.
@@ -317,7 +360,7 @@ pub(crate) fn select_face_control(
 /// Clicking the title bar leaves the entry, so Delete acts on the device again.
 pub(super) fn clear_entry(app: &mut App, id: DeviceId) {
     if app.device_chain.entry.remove(&id).is_some() {
-        app.device_chain.field.remove(&id);
+        app.device_chain.part.remove(&id);
         forget_fields(app, id);
     }
     if app.device_chain.variable.remove(&id).is_some() {
@@ -328,12 +371,14 @@ pub(super) fn clear_entry(app: &mut App, id: DeviceId) {
 /// Drops selections the model no longer has, after every update.
 pub(super) fn reconcile(app: &mut App) {
     collapsed::reconcile(app);
+    message::reconcile(app);
+    hover::reconcile(app);
     reorder::reconcile(app);
     let ids: Vec<_> = app.device_chain.entry.keys().copied().collect();
     for id in ids {
         if selected(app, id).is_none() {
             app.device_chain.entry.remove(&id);
-            app.device_chain.field.remove(&id);
+            app.device_chain.part.remove(&id);
             forget_fields(app, id);
         }
     }
@@ -344,6 +389,7 @@ pub(super) fn reconcile(app: &mut App) {
             forget_fields(app, id);
         }
     }
+    display::reconcile(app);
 }
 
 /// The + Var button: a variable named `var` (or `var2`, `var3`… while that name is taken) with values
@@ -415,16 +461,13 @@ fn free_path(surface: SurfaceView<'_>, base: &str) -> String {
     path
 }
 
-fn add(app: &mut App, id: DeviceId, parameter: bool) {
+/// The buttons that add an event or a parameter. The new entry opens on its own path with the stand-in
+/// one selected, since its path is the first thing to type (decided 2026-12-23).
+fn add(app: &mut App, id: DeviceId, parameter: bool) -> Task<crate::messages::Message> {
     let Some((_, surface)) = surface(app, id) else {
-        return;
+        return Task::none();
     };
-    let before: Vec<_> = surface
-        .events()
-        .iter()
-        .map(|e| e.key.clone())
-        .chain(surface.parameters().iter().map(|p| p.key.clone()))
-        .collect();
+    let before = surface_keys(app, id);
     let path = OscAddress::Relative(free_path(
         surface,
         if parameter { "/param" } else { "/event" },
@@ -441,14 +484,18 @@ fn add(app: &mut App, id: DeviceId, parameter: bool) {
         }
     };
     if define(app, id, kind).and_then(|e| run(app, e)).is_none() {
-        return;
+        return Task::none();
     }
     let added = surface_keys(app, id)
         .into_iter()
         .find(|k| !before.contains(k));
-    if let Some(key) = added {
-        select_entry(app, id, key);
-    }
+    let Some(key) = added else {
+        return Task::none();
+    };
+    select_entry(app, id, key);
+    app.device_chain.part.insert(id, display::Part::Own);
+    let path = DraftKey::Surface(id, SurfaceField::EntryPath).input_id();
+    iced::widget::operation::focus(path.clone()).chain(iced::widget::operation::select_all(path))
 }
 
 /// Every entry key in list order: events, then parameters.
@@ -557,15 +604,16 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<crate::messages::Mes
         Action::Fold(id) => {
             if let Some((_, device)) = app.project().device(id) {
                 let expanded = !device.expanded;
-                run(
-                    app,
-                    ProjectEdit::SetDeviceExpanded {
-                        device: id,
-                        expanded,
-                    },
-                );
+                let fold = ProjectEdit::SetDeviceExpanded {
+                    device: id,
+                    expanded,
+                };
+                if run(app, fold).is_some() {
+                    crate::browser::request_editor_reveal(app, id, expanded);
+                }
                 collapsed::reset_face(app);
                 app.control_focus.clear();
+                return super::triggers_face::folded(app, id);
             }
         }
         Action::Value(field, value, release) => collapsed::value(app, field, value, release),
@@ -589,6 +637,8 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<crate::messages::Mes
             app.selection.device_anchor = Some(field.device);
             crate::detail_switch::focus(app, crate::detail_switch::View::Devices);
             select_argument(app, field.device, &field.entry, &field.field);
+            let touched = message::Touched::of(&field.entry, &field.field);
+            message::touch(app, field.device, touched);
             app.device_chain.face.exact = Some((field, text));
             app.device_chain.face.error = false;
             // Exact entry already contains the character that opened it. Continue typing at
@@ -609,20 +659,25 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<crate::messages::Mes
             }
         }
         Action::Reset(field) => collapsed::reset(app, field),
+        Action::Step(field, number, up) => {
+            collapsed::step(app, field, number, up);
+            // The next arrow or digit goes to the number, as after a click on it.
+            if let Some(key) = number.field_key() {
+                return iced::widget::operation::focus(key.input_id());
+            }
+        }
         Action::Fire(id, key) => collapsed::fire(app, id, key),
-        #[cfg(any(test, feature = "dev-hooks"))]
         Action::Select(id, key) => select_entry(app, id, key),
         Action::Grab(id, key) => reorder::grab(app, id, key),
+        Action::GrabAgain(id, key) => {
+            reorder::grab(app, id, key);
+            reorder::rename_on_release(app);
+        }
+        Action::Hover(id, what, on) => hover::moved(app, id, what, on),
         Action::ReorderOver(landing) => reorder::over(app, landing),
         Action::ReorderDrop => reorder::drop(app),
         Action::ReorderCancel => reorder::cancel(app),
-        Action::SelectField(id, field) => {
-            if app.device_chain.field.get(&id) != Some(&field) {
-                forget_fields(app, id);
-            }
-            app.device_chain.field.insert(id, field);
-            app.control_focus.clear();
-        }
+        Action::SelectPart(id, part) => select_part(app, id, part),
         Action::Remove(id) => {
             if let Some(key) = selected_variable(app, id) {
                 remove_variable(app, id, key);
@@ -630,7 +685,16 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<crate::messages::Mes
                 remove_entry(app, id, key);
             }
         }
-        Action::Add(id, parameter) => add(app, id, parameter),
+        Action::Menu(id, key) => entry_menu::open(app, id, key),
+        Action::Rename(id, key) => {
+            app.close_overlay();
+            return rename(app, id, key);
+        }
+        Action::RemoveEntry(id, key) => {
+            app.close_overlay();
+            remove_entry(app, id, key);
+        }
+        Action::Add(id, parameter) => return add(app, id, parameter),
         Action::AddVariable(id) => add_variable(app, id),
         Action::SelectVariable(id, key) => select_variable(app, id, key),
         Action::Draft(key, value) => {
@@ -658,12 +722,8 @@ fn structure(app: &mut App, action: Action) {
             let Some((_, t)) = surface(app, id) else {
                 return;
             };
-            let path = match entry(t, &key) {
-                Some(Entry::Event(e)) => e.path.clone(),
-                Some(Entry::Parameter(p)) => p.path.clone(),
-                None => return,
-            };
-            let path = match path {
+            let Some(found) = entry(t, &key) else { return };
+            let path = match entry_path(&found).clone() {
                 OscAddress::Relative(text) => OscAddress::Absolute(text),
                 OscAddress::Absolute(text) => OscAddress::Relative(text),
             };
@@ -672,7 +732,8 @@ fn structure(app: &mut App, action: Action) {
         Action::Definition(id, edit) => (id, edit),
         _ => return,
     };
-    // The tab follows the edit: a new field opens, a removed one hands over to its neighbour.
+    // The part shown follows the edit: a new argument is shown, a removed one hands over to its
+    // neighbour.
     let after = match &edit {
         DefinitionEdit::AddField { .. } => Some(None),
         DefinitionEdit::RemoveField { entry: key, field } => surface(app, id)
@@ -691,7 +752,8 @@ fn structure(app: &mut App, action: Action) {
                 Some(at) => f.get(at.min(f.len().saturating_sub(1))),
             });
             if let Some(next) = next {
-                app.device_chain.field.insert(id, next.key.clone());
+                let part = display::Part::Argument(next.key.clone());
+                app.device_chain.part.insert(id, part);
             }
         }
         collapsed::reset_face(app);
@@ -720,11 +782,7 @@ pub(crate) fn submit(app: &mut App, key: DraftKey) {
     };
     let definition = surface.instance.definition;
     let define = |edit| ProjectEdit::EditDefinition { definition, edit };
-    let path_of = |key: &EntryKey| match entry(surface, key) {
-        Some(Entry::Event(e)) => Some(e.path.clone()),
-        Some(Entry::Parameter(p)) => Some(p.path.clone()),
-        None => None,
-    };
+    let path_of = |key: &EntryKey| entry(surface, key).map(|found| entry_path(&found).clone());
     let mut notice = None;
     let built: Result<Option<ProjectEdit>, String> = match (field, &entry_key) {
         (SurfaceField::Path, _) => Ok(Some(edit(id, SurfaceEdit::SetPath(text)))),
@@ -744,12 +802,10 @@ pub(crate) fn submit(app: &mut App, key: DraftKey) {
             })
         })),
         (SurfaceField::Definition(index, property), Some(key)) => {
-            let fields = match entry(surface, key) {
-                Some(Entry::Event(e)) => &e.fields,
-                Some(Entry::Parameter(p)) => &p.fields,
-                None => return,
+            let Some(found) = entry(surface, key) else {
+                return;
             };
-            let Some(field) = fields.get(index) else {
+            let Some(field) = entry_fields(&found).get(index) else {
                 return;
             };
             if text.trim().is_empty() && number_property(field, property) {
@@ -850,7 +906,19 @@ fn submit_variable(app: &mut App, key: DraftKey, id: DeviceId, field: SurfaceFie
 #[cfg(test)]
 mod argument_variable_tests;
 #[cfg(test)]
+mod cost_tests;
+#[cfg(test)]
+mod display_tests;
+#[cfg(test)]
+mod entry_menu_tests;
+#[cfg(test)]
+pub(in crate::device_chain) mod message_tests;
+#[cfg(test)]
+mod panel_tests;
+#[cfg(test)]
 mod path_tests;
+#[cfg(test)]
+mod picture_tests;
 #[cfg(test)]
 mod shared_tests;
 #[cfg(test)]

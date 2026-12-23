@@ -766,6 +766,7 @@ pub(crate) fn begin_rename(app: &mut App) {
     app.clip_actions.draft = draft;
     app.clip_actions.together = together;
     app.clip_actions.renaming = Some(field);
+    app.control_focus.clear();
 }
 
 /// `/` on a selected empty slot of a clip track opens the cell's field holding the slash, with
@@ -786,6 +787,7 @@ pub(crate) fn begin_message(app: &mut App) -> iced::Task<crate::messages::Messag
     }
     crate::header_actions::cancel_rename(app);
     app.clip_actions.renaming = Some(sel);
+    app.control_focus.clear();
     app.clip_actions.field = CellField::Message;
     app.clip_actions.draft = "/".into();
     app.clip_actions.refused = false;

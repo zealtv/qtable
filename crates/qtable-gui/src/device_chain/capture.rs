@@ -656,7 +656,7 @@ pub(crate) fn reveal_phase(app: &mut App) {
 /// so the face has traffic to show.
 /// `particles-<mode>` (drift, bounce, orbit, flock) adds a Particles device with that motion
 /// chosen, folded; `particles-<mode>-open` leaves it expanded; `particles-templates`, `particles-templates-start` and `particles-templates-end` add
-/// one expanded, showing that message's editor; `particles-bounds` moves the bounds first.
+/// one expanded, that message's second argument chosen; `particles-bounds` moves the bounds first.
 /// `particles-stream` (or `particles-stream-open`, the device left open) sets 64 points at `QTABLE_CAPTURE_STREAM_HZ` (default 25), adds an expanded
 /// Monitor after it and plays the first scene, so the Monitor and the meters read a real stream.
 fn capture_particles(app: &mut App, track: TrackId, view: &str) {
@@ -749,7 +749,9 @@ fn capture_particles(app: &mut App, track: TrackId, view: &str) {
                 ),
             );
         }
-        let _ = particles_face::update(app, particles_face::Action::Template(device, output));
+        let part = particles_face::messages::Part::Argument(1);
+        let choose = particles_face::Action::Choose(device, output, part);
+        let _ = particles_face::update(app, choose);
     }
     if view.starts_with("stream") {
         monitor_face::inspection::prepare_capture(app, device);
@@ -1121,7 +1123,10 @@ pub(super) fn choose_variable(
     use qtable_engine::edit::DefinitionEdit;
     let _ = surface_face::update(app, Face::Select(device, entry.clone()));
     let field = qtable_engine::model::FieldKey(field.to_owned());
-    let _ = surface_face::update(app, Face::SelectField(device, field.clone()));
+    let _ = surface_face::update(
+        app,
+        Face::SelectPart(device, surface_face::display::Part::Argument(field.clone())),
+    );
     let Some((_, surface)) = surface_face::surface(app, device) else {
         return;
     };
@@ -1185,7 +1190,10 @@ fn capture_argument_variables(app: &mut App, track: TrackId, view: &str) {
     let _ = update(app, Action::Select(device));
     let _ = surface_face::update(app, Face::Select(device, volume));
     let first = qtable_engine::model::FieldKey("track".into());
-    let _ = surface_face::update(app, Face::SelectField(device, first));
+    let _ = surface_face::update(
+        app,
+        Face::SelectPart(device, surface_face::display::Part::Argument(first)),
+    );
     match view {
         "-linked" => expand(app, false),
         "-hit" => {
@@ -1593,7 +1601,7 @@ fn hold_reorder(app: &mut App) {
 /// key mapped to Blackout and a note to the third row, collapsed. `-expanded` expands it,
 /// `-selected` also selects Blackout to type in place, and `-map` turns MIDI Map Mode on over the
 /// collapsed face. `-range` adds a note range from C2 over the list, and `-range-map` shows it in
-/// MIDI Map Mode, where the strip lights for it.
+/// MIDI Map Mode, where the heading lights for it.
 fn capture_triggers(app: &mut App, track: TrackId, view: &str) {
     use qtable_engine::edit::{MappingEdit, NewTriggerRow, TriggersEdit};
     use qtable_engine::model::{

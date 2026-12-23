@@ -10,7 +10,7 @@ impl Worker {
         if hits.is_empty() {
             return;
         }
-        let (previous, unwritten) = carry::run(
+        let (previous, unwritten, failed) = carry::run(
             &self.planner,
             &mut self.stages,
             &mut self.carries,
@@ -23,6 +23,13 @@ impl Worker {
                 self.io
                     .tx
                     .send(SchedulerEvent::SkippedSend(Arc::new(report)));
+            }
+        }
+        for (index, hit) in hits.iter().enumerate() {
+            let values = self.stages.values();
+            if let Some(row) = (self.planner).written_row(event.voice, hit, values, event.at) {
+                let (now, failed) = (Some(Instant::now()), failed.contains(&index));
+                self.io.activity.row_fired(row, now, failed);
             }
         }
         self.generators

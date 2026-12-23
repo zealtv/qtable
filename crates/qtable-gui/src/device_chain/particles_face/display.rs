@@ -1,18 +1,17 @@
-//! The View cell: the display of the room the points move in, the state word that names why they
-//! aren't moving, and the stream's health counts beneath.
+//! The picture: the room the points move in, with the cross and ring that a hand can
+//! move, and on it the state word that names why they aren't moving.
 //!
-//! The display is a fixed box, so the cell never changes shape; the control layer draws it
+//! The display is a fixed box, so nothing beside it moves; the control layer draws it
 //! (`control::points_display`) from the scene `points` builds. The state word comes from the
 //! engine's one valve rule (`Project::stream_valve_on`), with Device On as the switch shows it
 //! (as playback has it), so the face and the scheduler agree on what Off and Muted mean, an
 //! envelope's off included.
-use super::readout;
+use super::{Action, msg, readout};
 use crate::app::App;
-use crate::control::rule::{Axis, Level, rule};
+use crate::control::points_display::{self, Handles};
 use crate::info::Id;
 use crate::messages::Message;
 use crate::style::detail;
-use iced::widget::column;
 use iced::{Element, Size};
 use qtable_engine::model::{
     Device, ParticleMotion, ParticleParameter, ParticlesDevice, TrackId, Valve,
@@ -34,7 +33,7 @@ pub(super) enum Standing {
 }
 
 impl Standing {
-    /// What the strip says at the View cell's right end.
+    /// What the plate on the display says.
     pub(super) fn word(self) -> &'static str {
         match self {
             Self::Faulted => "Faulted",
@@ -67,12 +66,7 @@ pub(super) fn standing(
         }),
         app.snapshot.playing,
         // Clear as the face shows it, so an envelope that turns it on reads Cleared too.
-        crate::parameter_gesture::shown_value(
-            app,
-            &super::reference(track, device.id, ParticleParameter::Clear),
-        )
-        .unwrap_or(particles.values.clear)
-            != 0.0,
+        super::shown(app, track, device.id, particles, ParticleParameter::Clear) != 0.0,
     )
 }
 
@@ -99,12 +93,12 @@ pub(super) fn standing_of(
     }
 }
 
-/// The state word for the strip, empty while the points move.
+/// The state word, empty while the points move.
 pub(super) fn state_word(standing: Option<Standing>) -> &'static str {
     standing.map_or("", Standing::word)
 }
 
-/// The display's size: fixed, so the cell never changes shape.
+/// The display's size: fixed, so the face never changes shape.
 pub(super) fn display_size() -> Size {
     Size::new(
         detail::PARTICLES_DISPLAY_WIDTH,
@@ -112,7 +106,7 @@ pub(super) fn display_size() -> Size {
     )
 }
 
-/// The View cell's body: the display, a rule with 4 px on each side, and the health lines.
+/// The display, whose cross and ring a hand can move.
 pub(super) fn body<'a>(
     app: &'a App,
     device: &Device,
@@ -121,15 +115,27 @@ pub(super) fn body<'a>(
     motion: ParticleMotion,
     standing: Option<Standing>,
 ) -> Element<'a, Message> {
-    use crate::control::help::Help;
-    let scene = super::points::scene(app, device, particles, track, motion, moving(standing));
-    column![
-        crate::control::points_display::view::<Message>(&app.theme, scene, display_size())
-            .info(Id::ParticlesDisplay, Message::Info),
-        rule(&app.theme, Axis::Horizontal, Level::Group),
-        readout::lines(app, readout::counts(app, device.id))
-            .info(Id::ParticlesHealth, Message::Info),
-    ]
-    .spacing(detail::CONTROL_GAP)
-    .into()
+    let id = device.id;
+    let mut scene = super::points::scene(app, device, particles, track, motion, moving(standing));
+    scene.word = state_word(standing);
+    let word = points_display::plate(scene.word, display_size());
+    let handles = Handles {
+        live: !app.map_mode.on,
+        points: !crate::gesture_steps::pointer_down(app),
+        about: usize::from(motion == ParticleMotion::Orbit),
+        on_drag: Box::new(move |drag| msg(Action::Handle(id, drag))),
+        on_point: Box::new(move |point| msg(Action::Point(id, point))),
+    };
+    crate::info::region_about(
+        points_display::view(&app.theme, scene, display_size(), Some(handles)),
+        move |at, _| {
+            let on_word = word.is_some_and(|word| word.contains(at));
+            Some(if on_word {
+                (Id::ParticlesState, None)
+            } else {
+                (Id::ParticlesDisplay, None)
+            })
+        },
+        Message::Info,
+    )
 }

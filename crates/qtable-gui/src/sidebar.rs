@@ -3,7 +3,7 @@
 //! the header); a view brings only its content and, where it has any, its header tools.
 //!
 //! Which view shows belongs to the GUI session, as the column's switch does (`chrome`): it
-//! outlives a project load and is stored nowhere. In Map Mode the mapping list stands in the
+//! outlives a project load, and `remembered` keeps it between launches. In Map Mode the mapping list stands in the
 //! column's place (`map_mode::list_view`), and the view shown before comes back after it.
 use crate::app::App;
 use crate::control::{Button, Face, Glyph, SizeRole, ViewTab};
@@ -17,11 +17,12 @@ use iced::widget::{Space, column, container, row};
 use iced::{Element, Length, Task};
 
 pub(crate) mod monitor;
+pub(crate) mod remembered;
 #[cfg(test)]
 mod tests;
 
 /// A view the column can show.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum ColumnView {
     #[default]
     Browser,
@@ -54,6 +55,7 @@ const TABS: [ColumnView; ColumnView::COUNT] = [ColumnView::Browser, ColumnView::
 pub(crate) struct State {
     pub(crate) view: ColumnView,
     pub(crate) monitor: monitor::State,
+    pub(crate) remembered: remembered::Remembered,
 }
 
 #[derive(Debug, Clone)]

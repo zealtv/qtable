@@ -110,7 +110,7 @@ const ONE_PACKET: Duration = Duration::from_micros(18 + 2);
 /// Run the project twice, without and with the stream's load, posting the same commands, and
 /// return both runs, quiet first, having checked that no clip event is later with it by more than a pass (the rig's step phase; the
 /// clearance keeps a stream packet from ever standing in front of one), and that no command waits
-/// behind more than one stream packet.
+/// behind more than one stream packet once the commands before it are applied.
 fn keeps_its_pass(
     project: Project,
     load: Load,
@@ -242,17 +242,23 @@ fn keeps_its_time(
     // of packets. (Comparing its wait with the quiet run's instead measured the rig's pass phase,
     // which the stream shifts: a command posted just after a pass began, behind a plan or a frame
     // going whole, was taken a plan or a frame later in one run than the other.)
+    // The worker takes no command while it holds one, so a command waits for the one before it
+    // first, and only a packet after that one's application is in its own way.
+    let mut free = loaded.start;
     for command in &loaded.log {
+        let from = command.posted.max(free);
+        free = command.applied;
         let packets: Vec<_> = loaded
             .stream_sent
             .iter()
-            .filter(|&&(sent, ..)| sent + DATAGRAM > command.posted && sent < command.arrived)
+            .filter(|&&(sent, ..)| sent + DATAGRAM > from && sent < command.arrived)
             .map(|&(sent, ..)| sent - loaded.start)
             .collect();
         prop_assert!(
             packets.len() <= 1,
-            "a command posted at {:?} arrived at {:?} behind stream packets at {:?}",
+            "a command posted at {:?}, with the queue free from {:?}, arrived at {:?} behind stream packets at {:?}",
             command.posted - loaded.start,
+            from - loaded.start,
             command.arrived - loaded.start,
             packets
         );
@@ -474,6 +480,39 @@ fn a_clip_event_behind_a_hit_a_packet_moved_waits_behind_no_packet() {
         hit.at < clip.at && hit.at + DATAGRAM > clip.due,
         "the hit stood in front"
     );
+}
+
+/// A failing input of `frames_and_manual_hits_keep_their_time` (2026-12-24, "behind stream packets at
+/// [124.279ms, 124.297ms]"): two fires posted together 1.9 ms before a sixteenth's clip events. `Hold` keeps the
+/// first behind them, and the second waits in the queue until the first is applied. Two stream packets go
+/// meanwhile, outside the clearance, and both hits go when they go without the stream, to within a pass. The check
+/// counted the packets against the second fire, which waited for the first and not for them.
+#[test]
+fn a_fire_queued_behind_a_held_one_waits_behind_no_stream_packet() {
+    let load = Load {
+        period: Duration::from_secs(1) / 43,
+        messages: 2,
+        events_every: 1,
+        first: MS(8),
+    };
+    let mut project = arm_c_with_generator(0.0, false);
+    project.tracks.push(clip_track(30, A, 0.0, 3840, &[]));
+    let posted = US(123_137);
+    let (quiet, loaded) = keeps_its_time(project, load, &[posted, posted], &fire).unwrap();
+    let hits = |sim: &Sim| -> Vec<_> {
+        let hits = sim.sent.iter().filter(|s| s.manual);
+        hits.map(|hit| hit.at - sim.start).collect()
+    };
+    let (quiet_hits, loaded_hits) = (hits(&quiet), hits(&loaded));
+    assert_eq!((quiet_hits.len(), loaded_hits.len()), (2, 2));
+    for (q, l) in quiet_hits.into_iter().zip(loaded_hits) {
+        assert!(l.abs_diff(q) <= PASS, "{l:?} against {q:?}");
+    }
+    let (first, second) = (loaded.log[0], loaded.log[1]);
+    assert!(second.arrived >= first.applied, "queued behind the first");
+    let meanwhile = |&&(sent, ..): &&(Instant, _, _)| sent > second.posted && sent < first.applied;
+    let packets = loaded.stream_sent.iter().filter(meanwhile).count();
+    assert_eq!(packets, 2, "while the first was held");
 }
 
 /// One case of `commands_keep_their_pass`: a command posted while a 64-message tick's packets are due applies on the

@@ -150,6 +150,7 @@ pub(super) struct Io<'a> {
     pub(super) reaper: &'a reaper::Reaper,
     pub(super) oneshots: &'a mut oneshots::Queue,
     pub(super) streams: &'a mut streams::Streams,
+    pub(super) activity: &'a crate::activity::Activity,
 }
 
 /// Apply one command, making its musical decisions at `effective`: a command held while clip events
@@ -170,6 +171,7 @@ pub(super) fn apply(
         reaper,
         oneshots,
         streams,
+        activity,
     } = io;
     // Preserve the public raw-snapshot boundary, but do not recheck engine edits.
     let command = match command {
@@ -257,6 +259,7 @@ pub(super) fn apply(
                 .and_then(|track| track.event_lines(&event))
                 .is_some_and(crate::model::MessageBlock::writes);
             let mut skipped = Vec::new();
+            let waiting = oneshots.waiting();
             if writes {
                 let previous = stages.write(effective, |values, now| {
                     skipped = oneshots.fire_writing(set, values, (track, &event), now, time);
@@ -265,6 +268,11 @@ pub(super) fn apply(
             } else {
                 let values = stages.values();
                 skipped = oneshots.fire(set, values, (track, &event), effective, time);
+            }
+            let came_to = (oneshots.waiting() > waiting, !skipped.is_empty());
+            let fired = (track, &event);
+            if let Some(failed) = planner.press_failed(fired, stages.values(), effective, came_to) {
+                activity.row_fired(&event, None, failed);
             }
             for skipped in skipped {
                 tx.send(SchedulerEvent::SkippedSend(skipped));
@@ -526,6 +534,7 @@ mod tests {
                         reaper: &reaper,
                         oneshots: &mut oneshots,
                         streams: &mut streams,
+                        activity: &Default::default(),
                     }
                 ));
                 marks::take()

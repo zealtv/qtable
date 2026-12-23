@@ -101,6 +101,7 @@ impl Worker {
             reaper: &self.io.reaper,
             oneshots: &mut self.oneshots,
             streams: &mut self.streams,
+            activity: &self.io.activity,
         };
         if !commands::apply(
             command,

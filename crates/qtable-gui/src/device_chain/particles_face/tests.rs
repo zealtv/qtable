@@ -1,7 +1,7 @@
 //! Tests of the Particles face: its layout on the device guideline's grid, what an edit from it
 //! does to the model, and the late and fault readout's seam.
 use super::change::{Change, Source, apply, apply_text};
-use super::layout::{self, Body};
+use super::layout::{self, Draw, Part};
 use super::{Action, update};
 use crate::app::App;
 use crate::control_focus::View;
@@ -18,7 +18,7 @@ use qtable_engine::model::{
     ParticleOutput, ParticleParameter as P, ParticlesSettings, PointField, TemplateArgument,
 };
 
-fn app_with_particles() -> (App, DeviceId) {
+pub(super) fn app_with_particles() -> (App, DeviceId) {
     let mut app = App::new(
         Engine::new(crate::files::new_project()).unwrap(),
         "120".into(),
@@ -59,7 +59,7 @@ fn settings(app: &App, device: DeviceId) -> ParticlesSettings {
         .clone()
 }
 
-fn set(app: &mut App, device: DeviceId, parameter: P, value: f64) {
+pub(super) fn set(app: &mut App, device: DeviceId, parameter: P, value: f64) {
     let _ = update(app, Action::Value(device, parameter, value, true));
 }
 
@@ -100,186 +100,129 @@ fn face_boxes(app: &App, device: DeviceId) -> Vec<Rectangle> {
 // --- the grid ---------------------------------------------------------------------------------
 
 #[test]
-fn every_parameter_has_exactly_one_home_across_the_face_and_the_editor() {
-    let mut seen = layout::face_parameters();
-    seen.extend(layout::OUTPUT_ROW.parameters());
-    let mut all: Vec<P> = P::ALL.to_vec();
-    assert_eq!(all.len(), 27);
-    seen.sort_by_key(|p| p.index());
-    all.sort_by_key(|p| p.index());
-    assert_eq!(seen, all);
-}
-
-#[test]
-fn every_cell_fits_the_body() {
-    for cell in layout::COLUMNS.iter().flat_map(|column| column.iter()) {
-        assert!(
-            cell.needed() <= layout::BODY,
-            "{} needs {} of {}",
-            cell.title,
-            cell.needed(),
-            layout::BODY
-        );
+fn every_parameter_has_one_home_across_the_face_and_the_editor_and_only_orbit_hides_shared_ones() {
+    assert_eq!(P::ALL.len(), 27);
+    let edited = layout::OUTPUT.map(|part| part.parameter);
+    for mode in ParticleMotion::ALL {
+        let mut seen: Vec<P> = layout::parts(mode).iter().map(|p| p.parameter).collect();
+        seen.extend(edited);
+        seen.sort_by_key(|p| p.index());
+        let hidden = [P::CentreX, P::CentreY, P::Spread];
+        let mut wanted: Vec<P> = (P::ALL.iter().copied())
+            .filter(|p| p.applies_to(mode))
+            .filter(|p| mode != ParticleMotion::Orbit || !hidden.contains(p))
+            .collect();
+        wanted.sort_by_key(|p| p.index());
+        assert_eq!(seen, wanted, "{mode:?}");
     }
-    // The tallest page sets the Motion cell's need: Orbit's five rows.
-    let motion = layout::COLUMNS[2][0];
-    assert_eq!(layout::COLUMNS[2].len(), 1);
-    assert_eq!(motion.rows_needed(), 124.0);
-    // The View cell: the display, a rule between 4 px, and the two count lines.
-    assert_eq!(layout::COLUMNS[3][0].rows_needed(), 135.0);
 }
 
 #[test]
-fn every_box_the_expanded_device_lays_out_stays_inside_the_body() {
-    let (mut app, device) = app_with_particles();
-    crate::edit_actions::run_edit(
-        &mut app,
-        Command::Edit(ProjectEdit::SetDeviceExpanded {
-            device,
-            expanded: true,
-        }),
-    );
-    app.snapshot.generators = vec![status(device)];
-    // Output holds three labelled rows (Form, Rate | Keep-alive, Seed | Id Offset) in a cell as
-    // tall as the body, as Bounds and Messages are.
-    let rects = face_boxes(&app, device);
-    let output = layout::BODY;
-    // The editor's second column, after the face, the divider and the first column.
-    let output_left = layout::face_width()
-        + 1.0
-        + detail::DEVICE_BODY_INSET
-        + detail::DEVICE_CELL_WIDTH
-        + detail::CONTROL_GAP;
-    assert!(
-        rects.iter().any(|r| r.width == detail::DEVICE_CELL_WIDTH
-            && (r.x - output_left).abs() < 0.5
-            && (r.height - output).abs() < 0.5),
-        "the Output cell at {output_left} is not {output} tall (the body)"
-    );
-    assert!(
-        rects
+fn the_columns_stand_a_gutter_apart_and_nothing_in_them_overlaps() {
+    let right = |r: Rectangle| r.x + r.width;
+    let bottom = |r: Rectangle| r.y + r.height;
+    let mut column = layout::PICTURE;
+    for (_, heading) in layout::HEADINGS {
+        assert_eq!(heading.x, right(column) + layout::GUTTER);
+        column = heading;
+    }
+    assert_eq!(right(column), layout::WIDTH - detail::DEVICE_BODY_INSET);
+    assert_eq!(right(layout::FOOT), right(column));
+    for mode in ParticleMotion::ALL {
+        let parts = layout::parts(mode);
+        let labels = parts.iter().filter_map(|p| p.label.map(|(place, _)| place));
+        let mut all: Vec<Rectangle> = parts.iter().map(|p| p.place).chain(labels).collect();
+        all.extend(layout::STEPS);
+        all.extend([layout::SAY, layout::SPACE_RULE, layout::PICTURE]);
+        all.extend(layout::HEADINGS.map(|(_, place)| place));
+        for (index, place) in all.iter().enumerate() {
+            let own = place.y >= layout::HEADINGS[0].1.y && bottom(*place) <= layout::COLUMN_FOOT;
+            assert!(own, "{mode:?}: {place:?} leaves its column");
+            for other in &all[index + 1..] {
+                // A dial's canvas is a square round a circle: Size's stands under its label's foot.
+                let meet = place.intersection(other).filter(|meet| meet.height > 1.0);
+                assert_eq!(meet, None, "{mode:?}: {place:?} and {other:?}");
+            }
+        }
+        // Each column's last control ends with the picture.
+        for (heading, column) in layout::HEADINGS {
+            let own = |p: &&Part| p.place.x >= column.x && right(p.place) <= right(column);
+            let foot = parts.iter().filter(own).map(|p| bottom(p.place));
+            let foot = foot.fold(0.0, f32::max);
+            assert_eq!(foot, layout::COLUMN_FOOT, "{mode:?} {heading}");
+        }
+    }
+    const { assert!(layout::FOOT.y > layout::COLUMN_FOOT) };
+}
+
+#[test]
+fn space_and_points_share_their_rows() {
+    let parts = layout::parts(ParticleMotion::Drift);
+    let row = |parameter: P| {
+        let part = parts.iter().find(|p| p.parameter == parameter).unwrap();
+        (part.label.unwrap().0.y, part.place.y)
+    };
+    assert_eq!(row(P::Count), (19.0, 35.0));
+    assert_eq!(layout::SAY.y, 19.0);
+    assert_eq!(parts[0].parameter, P::Spread);
+    assert_eq!(parts[0].place.y, 35.0);
+    for parameter in [P::CentreX, P::CentreY, P::SizeSpread] {
+        assert_eq!(row(parameter), (61.0, 77.0), "{parameter:?}");
+    }
+    let size = parts.iter().find(|p| p.parameter == P::Size).unwrap();
+    assert_eq!(size.label.unwrap().0.y, 61.0);
+    assert_eq!(size.place.center_y(), 77.0 + detail::CONTROL_HEIGHT / 2.0);
+}
+
+/// In the app's font, with nothing cut.
+#[test]
+fn every_word_on_the_face_fits_its_place() {
+    use crate::control::measure::{Face, width_kept};
+    let face = Face::canvas(detail::TEXT_SIZE as f32);
+    let fits = |words: &str, room: f32| {
+        let width = width_kept(words, face);
+        assert!(width <= room, "{words} is {width} of {room} px");
+    };
+    for mode in ParticleMotion::ALL {
+        fits(layout::say(mode), layout::SAY.width);
+        for part in layout::parts(mode) {
+            if let Some((place, _)) = part.label {
+                fits(part.name, place.width);
+            }
+        }
+        // Inside a tab, clear of the lines beside it.
+        fits(mode.label(), 58.0 - 5.0);
+    }
+}
+
+#[test]
+fn a_mode_moves_nothing_it_shares_with_another() {
+    let shared = |mode| -> Vec<(P, Rectangle, Option<Rectangle>)> {
+        let parts = layout::parts(mode).into_iter();
+        parts
+            .filter(|p| p.parameter.mode().is_none())
+            .map(|p| (p.parameter, p.place, p.label.map(|(place, _)| place)))
+            .collect()
+    };
+    let drift = shared(ParticleMotion::Drift);
+    for mode in ParticleMotion::ALL {
+        for part in shared(mode) {
+            assert!(drift.contains(&part), "{mode:?}: {part:?}");
+        }
+    }
+    // Orbit's own ring and centre stand where the others' do.
+    let places = |mode| {
+        layout::parts(mode)[..3]
             .iter()
-            .any(|r| r.width == detail::PARTICLES_MESSAGES_WIDTH
-                && (r.height - layout::BODY).abs() < 0.5)
-    );
-    // The three templates, with their default arguments: the face, Bounds, Output (with three
-    // rows) and Messages (with five argument rows), none past the body's bottom edge.
-    for output in ParticleOutput::ALL {
-        if output != ParticleOutput::Update {
-            let _ = update(&mut app, Action::Change(device, Change::On(output, true)));
-        }
-        let _ = update(&mut app, Action::Template(device, output));
-        for rect in face_boxes(&app, device) {
-            assert!(
-                rect.y + rect.height <= detail::DEVICE_BODY_HEIGHT + 0.5,
-                "{output:?}: {rect:?} runs past the body"
-            );
-        }
-    }
-}
-
-#[test]
-fn a_motion_page_holds_exactly_that_modes_parameters() {
-    for cell in layout::COLUMNS.iter().flat_map(|column| column.iter()) {
-        match cell.body {
-            Body::Pages { chooser, pages } => {
-                assert_eq!(chooser, P::Motion);
-                assert_eq!(pages.len(), ParticleMotion::ALL.len());
-                for motion in ParticleMotion::ALL {
-                    let page: Vec<P> = cell
-                        .body
-                        .rows(motion)
-                        .iter()
-                        .flat_map(|row| row.parameters())
-                        .collect();
-                    let mut expected: Vec<P> = P::ALL
-                        .iter()
-                        .copied()
-                        .filter(|p| p.mode() == Some(motion))
-                        .collect();
-                    let mut page_sorted = page.clone();
-                    page_sorted.sort_by_key(|p| p.index());
-                    expected.sort_by_key(|p| p.index());
-                    assert_eq!(page_sorted, expected, "{motion:?}'s page");
-                }
-            }
-            Body::Rows(_) => {
-                for p in cell.body.parameters() {
-                    assert_eq!(p.mode(), None, "{} in {}", p.key(), cell.title);
-                }
-            }
-            Body::View => assert!(cell.body.parameters().is_empty()),
-        }
-    }
-}
-
-#[test]
-fn the_template_list_has_room_for_five_rows() {
-    use crate::style::detail;
-    let five = 5.0 * detail::CONTROL_HEIGHT + 4.0 * detail::DEVICE_ROW_GAP;
-    assert!(
-        super::editor::list_room() >= five,
-        "{} px for the list, {five} px for five rows",
-        super::editor::list_room()
-    );
-    // The default Update message has five arguments.
-    assert_eq!(ParticlesSettings::default().update.arguments.len(), 5);
-}
-
-/// Every box a cell's column lays out, the column's own and the cell's: boxes as wide as a cell
-/// whose left edge is the column's, in tree order. Nothing is dropped as a repeat, so a cell that
-/// stops filling the column shows as a missing box.
-fn column_boxes(app: &App, device: DeviceId, column: usize) -> Vec<Rectangle> {
-    let left = detail::DEVICE_BODY_INSET
-        + column as f32 * (detail::DEVICE_CELL_WIDTH + detail::CONTROL_GAP);
-    face_boxes(app, device)
-        .into_iter()
-        .filter(|r| r.width == detail::DEVICE_CELL_WIDTH && r.x == left)
-        .collect()
-}
-
-/// The boxes without repeats: a container and the column inside it lay out to the same box.
-fn distinct(boxes: Vec<Rectangle>) -> Vec<Rectangle> {
-    let mut out: Vec<Rectangle> = Vec::new();
-    for rect in boxes {
-        if !out.contains(&rect) {
-            out.push(rect);
-        }
-    }
-    out
-}
-
-#[test]
-fn choosing_a_motion_mode_moves_nothing_and_the_motion_cell_keeps_its_size() {
-    let (mut app, device) = app_with_particles();
-    // The scheduler's status arrives on its own time; pin it, so only the mode changes.
-    let boxes_now = |app: &mut App| {
-        app.snapshot.generators = vec![status(device)];
-        (0..layout::COLUMNS.len())
-            .map(|column| column_boxes(app, device, column))
+            .map(|p| p.place)
             .collect::<Vec<_>>()
     };
-    let before = boxes_now(&mut app);
-    for (index, _) in ParticleMotion::ALL.iter().enumerate() {
-        set(&mut app, device, P::Motion, index as f64);
-        assert_eq!(values(&app, device).motion, index as f64);
-        assert_eq!(boxes_now(&mut app), before, "mode {index}");
-    }
-    // And the Motion cell is the body's height in every mode: the column's box and the cell's.
-    let motion = &before[2];
-    assert!(
-        motion
-            .iter()
-            .filter(|r| (r.height - layout::BODY).abs() < 0.5)
-            .count()
-            >= 2,
-        "{motion:?}"
-    );
+    assert_eq!(places(ParticleMotion::Orbit), places(ParticleMotion::Drift));
 }
 
 /// Folds the device. An edit refreshes the snapshot, so it comes before a test sets the
 /// automation it wants the face to read.
-fn collapse(app: &mut App, device: DeviceId) {
+pub(super) fn collapse(app: &mut App, device: DeviceId) {
     crate::edit_actions::run_edit(
         app,
         Command::Edit(ProjectEdit::SetDeviceExpanded {
@@ -311,33 +254,31 @@ fn drawn_parameters(app: &App, device: DeviceId) -> Vec<P> {
     parameters
 }
 
-/// What the collapsed face draws while `motion` is the mode: the shared cells' parameters, the
-/// chooser and that mode's page.
+/// What the collapsed face draws while `motion` is the mode.
 fn expected_for(motion: ParticleMotion) -> Vec<P> {
-    let mut parameters: Vec<P> = layout::face_parameters()
-        .into_iter()
-        .filter(|p| p.mode().is_none_or(|mode| mode == motion))
-        .collect();
+    let mut parameters: Vec<P> = layout::parts(motion).iter().map(|p| p.parameter).collect();
     parameters.sort_by_key(|p| p.index());
     parameters
 }
 
 #[test]
-fn the_face_draws_the_chosen_modes_page_and_the_shared_cells() {
+fn the_face_draws_each_modes_controls_at_their_places() {
     let (mut app, device) = app_with_particles();
     collapse(&mut app, device);
     for (index, motion) in ParticleMotion::ALL.into_iter().enumerate() {
         set(&mut app, device, P::Motion, index as f64);
-        assert_eq!(
-            drawn_parameters(&app, device),
-            expected_for(motion),
-            "{motion:?}"
-        );
+        let mut drawn = drawn(&app, device);
+        for part in layout::parts(motion) {
+            let own = drawn.iter().position(|(p, _)| *p == part.parameter);
+            let (_, place) = drawn.swap_remove(own.expect("it is drawn"));
+            assert_eq!(place, part.place, "{motion:?}: {:?}", part.parameter);
+        }
+        assert_eq!(drawn, vec![], "{motion:?}");
     }
 }
 
 #[test]
-fn an_envelope_on_motion_moves_the_page_with_the_chooser() {
+fn an_envelope_on_motion_moves_the_dials_with_the_tabs() {
     let (mut app, device) = app_with_particles();
     let track = app.project().tracks[0].id;
     collapse(&mut app, device);
@@ -376,49 +317,6 @@ fn an_envelope_on_clear_reads_cleared_in_the_state_word() {
 }
 
 #[test]
-fn the_motion_chooser_is_inset_from_the_cells_edge_like_the_other_strips() {
-    let (mut app, device) = app_with_particles();
-    collapse(&mut app, device);
-    let chooser = drawn(&app, device)
-        .into_iter()
-        .find(|(p, _)| *p == P::Motion)
-        .unwrap()
-        .1;
-    let cell_left =
-        detail::DEVICE_BODY_INSET + 2.0 * (detail::DEVICE_CELL_WIDTH + detail::CONTROL_GAP);
-    let strip_end = cell_left + detail::DEVICE_CELL_WIDTH - detail::DEVICE_CELL_EDGE;
-    assert!(
-        chooser.x + chooser.width <= strip_end - detail::DEVICE_CELL_PADDING + 0.5,
-        "{chooser:?} ends past {}",
-        strip_end - detail::DEVICE_CELL_PADDING
-    );
-    assert_eq!(chooser.width, detail::PARTICLES_CHOOSER_WIDTH);
-    assert_eq!(chooser.height, detail::DEVICE_STRIP_CONTROL_HEIGHT);
-}
-
-#[test]
-fn clear_sits_beside_count_with_its_top_on_the_field_line() {
-    let (app, device) = app_with_particles();
-    let rects = face_boxes(&app, device);
-    let half = detail::DEVICE_NUMBER_WIDTH;
-    let rects = distinct(rects);
-    let halves: Vec<&Rectangle> = rects
-        .iter()
-        .filter(|r| r.width == half && r.height == detail::CONTROL_HEIGHT && r.x < 130.0)
-        .collect();
-    // In the first column, the first row's two halves: Count's field, then Clear.
-    let row_top = halves.iter().map(|r| r.y).fold(f32::MAX, f32::min);
-    let first: Vec<&&Rectangle> = halves.iter().filter(|r| r.y == row_top).collect();
-    assert_eq!(
-        first.len(),
-        2,
-        "Count and Clear share the first row: {halves:?}"
-    );
-    assert!(first[0].x < first[1].x);
-    assert_eq!(first[0].y, first[1].y);
-}
-
-#[test]
 fn the_face_is_as_wide_as_its_columns_and_the_expanded_editor_adds_its_own() {
     let (mut app, device) = app_with_particles();
     crate::edit_actions::run_edit(
@@ -429,9 +327,9 @@ fn the_face_is_as_wide_as_its_columns_and_the_expanded_editor_adds_its_own() {
         }),
     );
     let collapsed = super::width(app.project().device(device).unwrap().1);
-    assert_eq!(collapsed, layout::face_width());
+    assert_eq!(collapsed, layout::WIDTH);
     assert_eq!(super::column_count(), 4);
-    assert_eq!(collapsed, 492.0);
+    assert_eq!(collapsed, 676.0);
     crate::edit_actions::run_edit(
         &mut app,
         Command::Edit(ProjectEdit::SetDeviceExpanded {
@@ -441,9 +339,8 @@ fn the_face_is_as_wide_as_its_columns_and_the_expanded_editor_adds_its_own() {
     );
     let device_ref = app.project().device(device).unwrap().1;
     let expanded = super::width(device_ref);
-    assert_eq!(expanded, collapsed + 1.0 + super::editor::WIDTH);
-    assert_eq!(super::editor::WIDTH, 492.0);
-    assert_eq!(expanded, 985.0);
+    assert_eq!(expanded, collapsed + super::editor::WIDTH);
+    assert_eq!(expanded, 1323.0);
     let mut element = super::view(&app, device_ref, View::Track);
     let widest = boxes(&mut element)
         .iter()
@@ -452,39 +349,18 @@ fn the_face_is_as_wide_as_its_columns_and_the_expanded_editor_adds_its_own() {
     assert!(widest <= expanded + 0.5, "{widest} within {expanded}");
 }
 
+/// The control a hand finds, whatever the parameter's own kind is where it is listed or mapped.
 #[test]
-fn the_cells_a_face_lays_out_all_fill_the_body() {
-    let (app, device) = app_with_particles();
-    // One top, one height: the cells of a band share both, each as tall as the body. A column
-    // lays out two boxes that tall, its own and its cell's.
-    for column in 0..layout::COLUMNS.len() {
-        let tall = column_boxes(&app, device, column)
-            .into_iter()
-            .filter(|r| (r.height - layout::BODY).abs() < 0.5)
-            .count();
-        assert!(
-            tall >= 2,
-            "column {column} has {tall} boxes the body's height"
+fn typing_opens_a_field_over_the_sliders_and_dials_only() {
+    for &parameter in P::ALL {
+        let over = matches!(
+            layout::draw(parameter),
+            Draw::Slider | Draw::Dial | Draw::SmallDial
         );
+        assert_eq!(super::typed_over(parameter), over, "{parameter:?}");
     }
-}
-
-#[test]
-fn a_cell_names_its_parameter_without_repeating_its_group() {
-    assert_eq!(super::view::short_name(P::DriftSpeed, "Drift"), "Speed");
-    assert_eq!(
-        super::view::short_name(P::BounceHeadingSpread, "Bounce"),
-        "Heading Spread"
-    );
-    assert_eq!(
-        super::view::short_name(P::OrbitCentreX, "Orbit"),
-        "Centre X"
-    );
-    assert_eq!(super::view::short_name(P::Motion, "Motion"), "Motion");
-    assert_eq!(
-        super::view::short_name(P::SizeSpread, "Points"),
-        "Size Spread"
-    );
+    assert!(super::typed_over(P::Size));
+    assert!(!super::typed_over(P::CentreX), "a number box in the face");
 }
 
 // --- parameters ---------------------------------------------------------------------------------
@@ -832,28 +708,6 @@ fn a_template_stops_growing_where_the_model_says_and_the_status_bar_says_so() {
     assert_eq!(app.status.severity(), crate::status::Severity::Error);
 }
 
-#[test]
-fn the_editor_shows_the_chosen_template_and_the_view_builds_for_each() {
-    let (mut app, device) = app_with_particles();
-    crate::edit_actions::run_edit(
-        &mut app,
-        Command::Edit(ProjectEdit::SetDeviceExpanded {
-            device,
-            expanded: true,
-        }),
-    );
-    for output in ParticleOutput::ALL {
-        let _ = update(&mut app, Action::Template(device, output));
-        assert_eq!(
-            app.device_chain.particles.template.get(&device),
-            Some(&output)
-        );
-        let device_ref = app.project().device(device).unwrap().1;
-        let mut element = super::view(&app, device_ref, View::Track);
-        assert!(!boxes(&mut element).is_empty());
-    }
-}
-
 // --- the frame form's notice -------------------------------------------------------------------
 
 #[test]
@@ -951,26 +805,9 @@ fn counts_are_shown_short_and_never_above_what_they_are() {
     assert!(short(u64::MAX).ends_with('M'));
 }
 
-#[test]
-fn the_readout_lines_draw_once_counts_exist_and_take_two_rows() {
-    let (app, _) = app_with_particles();
-    let counts = super::readout::StreamCounts {
-        late: 3,
-        skipped: 1,
-        overruns: 0,
-        lost: 0,
-        faulted: false,
-    };
-    for counts in [Some(counts), None] {
-        let mut element = super::readout::lines(&app, counts);
-        let rects = boxes(&mut element);
-        assert_eq!(rects[0].height, super::readout::ROWS_HEIGHT);
-    }
-}
-
 // --- the view cell -------------------------------------------------------------------------------
 
-/// The View cell's display for `device` as the face builds it now.
+/// The display for `device` as the face builds it now.
 fn scene_of(app: &App, device: DeviceId) -> crate::control::points_display::Scene {
     let (track, particles) = super::particles_of(app, device).unwrap();
     let device = app.project().device(device).unwrap().1;
@@ -982,15 +819,12 @@ fn scene_of(app: &App, device: DeviceId) -> crate::control::points_display::Scen
 }
 
 #[test]
-fn the_default_room_draws_at_100_by_80_in_the_displays_box() {
+fn the_default_room_is_as_wide_as_the_display_lets_it_be() {
     let (app, device) = app_with_particles();
     let room = scene_of(&app, device).room;
     let rect = crate::control::points_display::room_rect(&room, super::display::display_size());
-    assert_eq!((rect.width, rect.height), (100.0, 80.0));
-    assert_eq!(
-        super::display::display_size(),
-        Size::new(110.0, detail::PARTICLES_DISPLAY_HEIGHT)
-    );
+    assert_eq!((rect.width, rect.height), (168.0, 134.0));
+    assert_eq!(super::display::display_size(), Size::new(180.0, 138.0));
 }
 
 #[test]
@@ -1154,23 +988,63 @@ fn health_counts_show_without_expanding_the_device() {
     );
     let collapsed = face_boxes(&app, device);
     app.snapshot.generators = vec![status(device)];
-    // The readout's two lines show in the View cell's column of the collapsed face.
-    let view_left =
-        detail::DEVICE_BODY_INSET + 3.0 * (detail::DEVICE_CELL_WIDTH + detail::CONTROL_GAP);
-    let mut lines: Vec<f32> = collapsed
-        .iter()
-        .filter(|r| r.x >= view_left && r.height == detail::CONTROL_HEIGHT)
-        .map(|r| r.y)
-        .collect();
-    lines.sort_by(f32::total_cmp);
-    lines.dedup();
-    assert_eq!(lines.len(), 2, "{lines:?}");
-    assert!(
-        collapsed
-            .iter()
-            .any(|r| r.width == detail::DEVICE_CONTROL_WIDTH
-                && r.height == detail::PARTICLES_DISPLAY_HEIGHT)
+    // They stand on the line at the foot, as wide as the cells and under them, in the same place
+    // before the stream runs.
+    let foot = |boxes: &[Rectangle]| {
+        let wide = layout::WIDTH - 2.0 * detail::DEVICE_BODY_INSET;
+        let line = |r: &&Rectangle| r.width == wide && r.height == detail::CONTROL_HEIGHT;
+        *boxes.iter().find(line).expect("the foot line")
+    };
+    let at = foot(&face_boxes(&app, device));
+    assert_eq!(at, foot(&collapsed));
+    assert_eq!(at.y, layout::FOOT.y);
+    assert_eq!(
+        at.y + at.height + detail::DEVICE_BODY_INSET,
+        detail::DEVICE_BODY_HEIGHT
     );
+}
+
+#[test]
+fn the_counts_keep_their_places_from_none_to_99_and_only_a_count_above_0_stands_out() {
+    let (mut app, device) = app_with_particles();
+    collapse(&mut app, device);
+    // The brightest ink of each column on the counts' part of the foot line.
+    let columns = |app: &App| -> Vec<u8> {
+        let (pixels, width, _) = rendered_face(app, device);
+        let top = layout::FOOT.y as usize;
+        let brightest = |x| {
+            (top + 2..top + 18)
+                .map(|y| pixels[(y * width + x) * 4])
+                .max()
+        };
+        (width - 232..width - 12)
+            .map(|x| brightest(x).unwrap())
+            .collect()
+    };
+    let with = |app: &mut App, late: u64, lost: u64| {
+        let mut status = status(device);
+        status.faults = Default::default();
+        (status.late, status.skipped, status.lost) = (late, 0, lost);
+        app.snapshot.generators = vec![status];
+    };
+    let differ = |a: &[u8], b: &[u8]| (0..a.len()).filter(|&x| a[x] != b[x]).count();
+    with(&mut app, 0, 0);
+    let still = columns(&app);
+    // Two figures in the last place, or its word brighter: nothing before Lost changes.
+    with(&mut app, 0, 99);
+    let lost = columns(&app);
+    let word = still.len() - 45;
+    assert_eq!(differ(&still[..word], &lost[..word]), 0);
+    let bright = |columns: &[u8]| columns.iter().copied().max().unwrap();
+    assert!(
+        bright(&lost[word..]) > bright(&still) + 20,
+        "a loss stands out"
+    );
+    // Two figures in the first place: nothing after Late changes.
+    with(&mut app, 99, 0);
+    let late = columns(&app);
+    let last = (0..late.len()).rfind(|&x| late[x] != still[x]).unwrap();
+    assert!(last < 60, "Late's own part, not {last} px along");
 }
 
 // --- the points ----------------------------------------------------------------------------------
@@ -1180,7 +1054,7 @@ use qtable_engine::generator::{PointsView, ViewPoint};
 use qtable_engine::points::ViewRead;
 
 /// A view after tick `tick` with `points` as (x, y, size).
-fn view_of(tick: u64, points: &[(f32, f32, f32)]) -> PointsView {
+pub(super) fn view_of(tick: u64, points: &[(f32, f32, f32)]) -> PointsView {
     let mut view = PointsView::EMPTY;
     view.clear(tick);
     for &(x, y, size) in points {
@@ -1239,21 +1113,15 @@ fn the_display_redraws_for_new_points_or_a_guide_that_moved_and_not_for_a_tick()
     }];
     let moved = scene_of(&app, device);
     assert_ne!(moved, with_points);
-    assert!(moved.guides.iter().any(|guide| matches!(
-        guide,
-        crate::control::points_display::Guide::Ring { radius, .. } if *radius == 4.0
-    )));
+    assert_eq!(moved.guide.unwrap().radius, 4.0);
     app.snapshot.automation.clear();
     set(&mut app, device, P::Spread, 3.0);
-    assert!(scene_of(&app, device).guides.iter().any(|guide| matches!(
-        guide,
-        crate::control::points_display::Guide::Ring { radius, .. } if *radius == 3.0
-    )));
+    assert_eq!(scene_of(&app, device).guide.unwrap().radius, 3.0);
 }
 
 #[test]
-fn the_guides_are_centre_and_spread_and_in_orbit_the_orbits_own_centre_and_radius() {
-    use crate::control::points_display::Guide;
+fn the_guide_stands_for_the_modes_own_centre_and_is_dashed_where_it_only_starts_points() {
+    use crate::control::points_display::Line;
     let value = |parameter: P| match parameter {
         P::CentreX => 1.0,
         P::CentreY => 2.0,
@@ -1261,37 +1129,17 @@ fn the_guides_are_centre_and_spread_and_in_orbit_the_orbits_own_centre_and_radiu
         P::OrbitCentreX => 4.0,
         P::OrbitCentreY => 5.0,
         P::OrbitRadius => 6.0,
-        _ => f32::NAN,
+        _ => f64::NAN,
     };
-    for motion in [
-        ParticleMotion::Drift,
-        ParticleMotion::Bounce,
-        ParticleMotion::Flock,
-    ] {
-        assert_eq!(
-            points::guides(motion, value),
-            vec![
-                Guide::Cross { x: 1.0, y: 2.0 },
-                Guide::Ring {
-                    x: 1.0,
-                    y: 2.0,
-                    radius: 3.0
-                }
-            ],
-            "{motion:?}"
-        );
-    }
-    assert_eq!(
-        points::guides(ParticleMotion::Orbit, value),
-        vec![
-            Guide::Cross { x: 4.0, y: 5.0 },
-            Guide::Ring {
-                x: 4.0,
-                y: 5.0,
-                radius: 6.0
-            }
-        ]
-    );
+    let read = |motion| {
+        let guide = points::guide(motion, value);
+        ([guide.x, guide.y, guide.radius], guide.line)
+    };
+    let own = [1.0, 2.0, 3.0];
+    assert_eq!(read(ParticleMotion::Drift), (own, Line::Solid));
+    assert_eq!(read(ParticleMotion::Bounce), (own, Line::Dashed("start")));
+    assert_eq!(read(ParticleMotion::Flock), (own, Line::Dashed("start")));
+    assert_eq!(read(ParticleMotion::Orbit), ([4.0, 5.0, 6.0], Line::Solid));
 }
 
 #[test]
@@ -1369,7 +1217,7 @@ fn the_picture_of_a_device_that_is_gone_is_forgotten_while_another_remains() {
 }
 
 /// Tick the app until `done`, waiting for the engine's threads.
-fn tick_until(app: &mut App, what: &str, mut done: impl FnMut(&mut App) -> bool) {
+pub(super) fn tick_until(app: &mut App, what: &str, mut done: impl FnMut(&mut App) -> bool) {
     for _ in 0..300 {
         let _ = crate::update::update(app, Message::Tick);
         if done(app) {
@@ -1450,30 +1298,6 @@ fn selecting_a_track_reads_its_points_at_once_not_at_the_next_tick() {
     );
 }
 
-#[test]
-fn the_bounds_and_output_cells_are_as_tall_as_the_cells_beside_them() {
-    let (app, device) = app_with_particles();
-    let boxes = face_boxes(&app, device);
-    let cell_width =
-        |w: f32| w == detail::DEVICE_CELL_WIDTH || w == detail::PARTICLES_MESSAGES_WIDTH;
-    // A cell and the container around it lay out the same box: one per distinct left edge.
-    let mut cells: Vec<&Rectangle> = boxes
-        .iter()
-        .filter(|r| cell_width(r.width) && r.height > 100.0)
-        .collect();
-    cells.dedup_by(|a, b| a.x == b.x);
-    // Points, Space, Motion, View, Bounds, Output and Messages: seven cells.
-    assert_eq!(cells.len(), 7, "{cells:?}");
-    let first = cells[0];
-    for cell in &cells {
-        assert_eq!(
-            (cell.y, cell.height),
-            (first.y, first.height),
-            "every cell shares its top and bottom edge: {cells:?}"
-        );
-    }
-}
-
 /// The face drawn on the software renderer: its pixels (RGBA) and size, with where the display
 /// box stands in it.
 fn rendered_face(app: &App, device: DeviceId) -> (Vec<u8>, usize, Rectangle) {
@@ -1514,17 +1338,19 @@ fn rendered_face(app: &App, device: DeviceId) -> (Vec<u8>, usize, Rectangle) {
 }
 
 #[test]
-fn the_view_cell_draws_the_points_in_the_ink_that_says_whether_they_move() {
+fn the_picture_draws_the_points_in_the_ink_that_says_whether_they_move() {
     let (mut app, device) = app_with_particles();
     collapse(&mut app, device);
-    // One point in the middle of the default 10 x 8 room: its dot at pixels 54 and 55 across,
-    // 41 and 42 down, in the display.
+    // One point clear of the guide, at (2, 2) in the 10 x 8 room.
     app.points
-        .absorb(device, ViewRead::View(view_of(3, &[(5.0, 4.0, 2.0)])));
+        .absorb(device, ViewRead::View(view_of(3, &[(2.0, 2.0, 2.0)])));
     let theme = crate::control::LIVE_DARK;
     let ink_at = |app: &App| {
         let (pixels, width, display) = rendered_face(app, device);
-        let (x, y) = (display.x as usize + 55, display.y as usize + 42);
+        let room = scene_of(app, device).room;
+        let room = crate::control::points_display::room_rect(&room, display.size());
+        let x = (display.x + room.x + room.width * 0.2) as usize;
+        let y = (display.y + room.y + room.height * 0.25) as usize;
         let at = (y * width + x) * 4;
         [pixels[at], pixels[at + 1], pixels[at + 2]]
     };
@@ -1545,22 +1371,22 @@ fn the_view_cell_draws_the_points_in_the_ink_that_says_whether_they_move() {
         "{:?}",
         ink_at(&app)
     );
-    // No picture at all: the dot is gone and the guide's cross shows where it stood.
+    // No picture at all: the dot is gone.
     app.points.absorb(device, ViewRead::Empty);
     assert!(
-        close(ink_at(&app), want(theme.display_guide)),
+        close(ink_at(&app), want(theme.display_background)),
         "{:?}",
         ink_at(&app)
     );
 }
 
 #[test]
-fn the_display_the_state_word_and_the_health_lines_each_have_info_text() {
+fn the_display_the_state_word_and_the_foot_line_each_have_info_text() {
     use iced::advanced::{Layout, Shell, layout};
     use iced::{Event, mouse};
     let (mut app, device) = app_with_particles();
     collapse(&mut app, device);
-    // Stopped: the strip says Held, so the word has a box to hover.
+    // Stopped: the display says Held on a plate at its top right.
     app.snapshot.playing = false;
     app.snapshot.generators = vec![status(device)];
     let device_ref = app.project().device(device).unwrap().1;
@@ -1581,6 +1407,14 @@ fn the_display_the_state_word_and_the_health_lines_each_have_info_text() {
     }
     let mut points = vec![];
     centres(Layout::new(&node), &mut points);
+    let display = boxes(&mut super::view(&app, device_ref, View::Track))
+        .into_iter()
+        .find(|r| r.size() == super::display::display_size())
+        .expect("the display");
+    points.push(iced::Point::new(
+        display.x + display.width - 12.0,
+        display.y + 10.0,
+    ));
     let mut seen = vec![];
     for point in points {
         let mut messages = vec![];
@@ -1603,6 +1437,7 @@ fn the_display_the_state_word_and_the_health_lines_each_have_info_text() {
     for id in [
         crate::info::Id::ParticlesDisplay,
         crate::info::Id::ParticlesState,
+        crate::info::Id::ParticlesMessage,
         crate::info::Id::ParticlesHealth,
     ] {
         assert!(seen.contains(&id), "no hover reached {id:?}: {seen:?}");
@@ -1619,6 +1454,7 @@ fn nothing_here_names_a_receiver() {
         include_str!("display.rs"),
         include_str!("points.rs"),
         include_str!("editor.rs"),
+        include_str!("foot.rs"),
         include_str!("layout.rs"),
         include_str!("readout.rs"),
         include_str!("view.rs"),

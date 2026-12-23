@@ -155,23 +155,23 @@ impl Fixed<'_> {
 
 /// Carry out the run `event` of `hits`, once, at its beat's own instant however late it is: its
 /// setters write through `stages`, and what its messages read is held in `carries` for their sends.
-/// Gives the values it replaced, for the caller to free off this thread, and the lines that wrote
-/// nothing.
+/// Gives the values it replaced, for the caller to free off this thread, the lines that wrote
+/// nothing and are still to report, and the hits that had one.
 pub(super) fn run(
     planner: &Planner,
     stages: &mut output_stage::OutputStages,
     carries: &mut Carries,
     event: &DueEvent,
     hits: &Arc<[RunHit]>,
-) -> (Arc<values::Values>, Vec<runs::Unwritten>) {
+) -> (Arc<values::Values>, Vec<runs::Unwritten>, Vec<usize>) {
     let mut numbers = carries.buffer();
-    let mut unwritten = Vec::new();
+    let (mut unwritten, mut failed) = (Vec::new(), Vec::new());
     let previous = stages.write(event.at, |values, at| {
-        unwritten = planner.run_lines(event.voice, hits, values, at, &mut numbers);
+        unwritten = planner.run_lines(event.voice, hits, values, at, &mut numbers, &mut failed);
     });
     carries.hold((event.voice, BeatTime(event.cursor)), hits, numbers, false);
     carries.release(planner);
-    (previous, unwritten)
+    (previous, unwritten, failed)
 }
 
 /// Work out what the hit `event` reads, for an output that sends it before its beat: the runs of its
@@ -209,11 +209,25 @@ pub(super) fn rehearse(
             continue;
         }
         let hits = planner.run_hits(before, ran, clock);
-        planner.run_lines(before.id, &hits, &mut copy, at, &mut numbers);
+        planner.run_lines(
+            before.id,
+            &hits,
+            &mut copy,
+            at,
+            &mut numbers,
+            &mut Vec::new(),
+        );
         numbers.clear();
     }
     let hits: Arc<[RunHit]> = planner.beat_hits(voice, beat, clock).0.into();
-    planner.run_lines(voice.id, &hits, &mut copy, at, &mut numbers);
+    planner.run_lines(
+        voice.id,
+        &hits,
+        &mut copy,
+        at,
+        &mut numbers,
+        &mut Vec::new(),
+    );
     carries.hold((voice.id, beat), &hits, numbers, true);
     Some(copy)
 }

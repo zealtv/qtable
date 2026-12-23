@@ -95,6 +95,7 @@ pub(crate) fn update(app: &mut App, message: Message) -> Task<Message> {
     if ends_span {
         crate::gesture_steps::boundary(app);
     }
+    crate::sidebar::remembered::follow(app);
     // However the Browser came to show, its presets are listed as they are now.
     let task = if !listed && shows_browser(app) {
         Task::batch([task, crate::browser::presets::rescan(app)])
@@ -148,6 +149,7 @@ fn update_received(app: &mut App, message: Message) -> Task<Message> {
                 | Message::Device(crate::device_chain::Action::RenameFocusChecked(..))
                 | Message::Device(crate::device_chain::Action::Surface(
                     crate::device_chain::surface_face::Action::ExactFocusChecked(..)
+                        | crate::device_chain::surface_face::Action::Hover(..)
                 ))
                 | Message::Inspector(
                     crate::inspector::Message::Info(_)
@@ -172,6 +174,7 @@ fn update_received(app: &mut App, message: Message) -> Task<Message> {
                 ))
                 | Message::ControlFocused(_)
                 | Message::ControlLeft(_)
+                | Message::NumberTyped(..)
                 | Message::Grid(grid::Action::ControlFocused(_))
                 | Message::CursorMoved(_)
                 | Message::WindowResized(_)
@@ -232,7 +235,7 @@ fn update_received(app: &mut App, message: Message) -> Task<Message> {
     if let Some(key) = app.pending_field {
         if submitted == Some(key) {
             app.pending_field = None;
-        } else if changed != Some(key) && !passive {
+        } else if changed != Some(key) && (!passive || presses_face(&message, key)) {
             commits.push(Draft::Field);
         }
     }
@@ -281,6 +284,22 @@ fn update_received(app: &mut App, message: Message) -> Task<Message> {
     ])
 }
 
+/// Whether the message is a press on another control of the face than `typed`'s, on the same Surface.
+/// The press shows that control's argument in the panel, so what is typed there commits before it.
+fn presses_face(message: &Message, typed: crate::drafts::DraftKey) -> bool {
+    use crate::drafts::{DraftKey, SurfaceField};
+    let (Message::ControlFocused(id) | Message::Grid(grid::Action::ControlFocused(id))) = message
+    else {
+        return false;
+    };
+    let DraftKey::Surface(device, _) = typed else {
+        return false;
+    };
+    id.field_key().is_some_and(|key| {
+        key != typed && matches!(key, DraftKey::Surface(on, SurfaceField::Face(..)) if on == device)
+    })
+}
+
 fn update_inner(app: &mut App, message: Message) -> Task<Message> {
     match message {
         Message::Sidebar(action) => return crate::sidebar::update(app, action),
@@ -289,11 +308,11 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
                 // The window-wide left release.
                 app.dividers.end();
                 let dropped = crate::browser::update(app, action);
-                crate::device_chain::released(app);
+                let renaming = crate::device_chain::released(app);
                 return Task::batch([
                     dropped,
                     crate::field_focus::check(app),
-                    crate::device_chain::check_rename(app),
+                    renaming,
                     crate::device_chain::surface_face::check_exact(app),
                 ]);
             }
@@ -392,8 +411,11 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
                     app, device, parameter, index, position,
                 );
             }
-            if let Some(crate::drafts::DraftKey::Particles(device, _)) = id.field_key() {
-                crate::device_chain::particles_face::focused(app, device);
+            if let Some(crate::drafts::DraftKey::Surface(device, field)) = id.field_key() {
+                crate::device_chain::surface_face::message::pressed(app, device, field);
+            }
+            if let Some(crate::drafts::DraftKey::Particles(device, field)) = id.field_key() {
+                crate::device_chain::particles_face::focused(app, device, field);
             }
             app.control_focus.claim(id)
         }
@@ -402,10 +424,22 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
                 app.control_focus.clear();
             }
         }
+        Message::NumberTyped(control, text) => {
+            return crate::device_chain::typed_value::open(app, control, text);
+        }
         Message::TabField(backwards) => {
-            crate::typing::commit(app, &[Draft::Field]);
+            // A field typed over a slider closes as it commits, and Tab would then start from
+            // nowhere: it commits at the window's next focus check, once Tab has left it.
+            let over = app
+                .pending_field
+                .is_some_and(|key| crate::device_chain::typed_value::slides(app, key));
+            if !over {
+                crate::typing::commit(app, &[Draft::Field]);
+            }
             app.control_focus.clear();
-            return crate::inspector::argument_cycle::tab(app, backwards);
+            // The field Tab reaches is the selected control, as after a click.
+            return crate::inspector::argument_cycle::tab(app, backwards)
+                .chain(crate::control_focus::with_keyboard().map(Message::ControlFocused));
         }
         Message::FocusDetailView(view) => crate::detail_switch::focus(app, view),
         Message::SwitchDetailView => {
@@ -425,6 +459,10 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             repeat,
             ignored,
         } => {
+            // An open dropdown kept this key: not even Escape or Tab does more.
+            if crate::control::picker::kept_key(ignored) {
+                return Task::none();
+            }
             // Undo, redo, Save, Save As and Settings run wherever the focus is, even in a field
             // that took the key (`shortcuts.rs`).
             if let Some(shortcut) = crate::shortcuts::chord(&key, modifiers) {
@@ -487,16 +525,6 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             ) {
                 return Task::none();
             }
-            if let Some(task) =
-                crate::device_chain::surface_face::keyboard(app, &key, modifiers, ignored)
-            {
-                return task;
-            }
-            if let Some(task) =
-                crate::device_chain::particles_face::keyboard(app, &key, modifiers, ignored)
-            {
-                return task;
-            }
             if app.device_chain.renaming.is_some()
                 && matches!(
                     key.as_ref(),
@@ -511,8 +539,10 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             {
                 return task;
             }
-            if key_modifiers_none(modifiers) && crate::device_chain::arrow(app, &key, ignored) {
-                return Task::none();
+            if key_modifiers_none(modifiers)
+                && let Some(task) = crate::device_chain::keyboard(app, &key, ignored)
+            {
+                return task;
             }
             if let Some(task) = crate::output_band::keyboard(app, &key, modifiers, ignored) {
                 return task;
@@ -542,7 +572,7 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
         Message::PointerLeft => {
             // As a blur does, but committing no field: a drag left armed after the pointer leaves
             // would move a device on a later release, now that every gap takes a drop.
-            crate::device_chain::released(app);
+            crate::device_chain::cancel_drags(app);
             crate::browser::cancel(app);
         }
         Message::ReleaseKeys => {
@@ -664,6 +694,7 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             );
             app.status
                 .poll(&app.snapshot.status, std::time::Instant::now());
+            crate::device_chain::triggers_face::poll(app);
             crate::device_chain::monitor_face::poll(app);
             let monitor = crate::sidebar::monitor::poll(app);
             crate::device_chain::particles_face::points::poll(app);

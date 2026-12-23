@@ -136,7 +136,10 @@ fn stationary_reorder_scrolls_to_both_ends_and_drops_at_the_translated_target() 
         }),
     );
     let last = h.app.project().track(TRACK).unwrap().devices[2].id;
-    h.scroll(500.0);
+    // The first Monitor's title, right of Particles, comes under the pointer.
+    let particles = h.app.project().device(PARTICLES).unwrap().1;
+    let past = super::width(particles, &h.app.project().definitions);
+    h.scroll(past - 485.0);
     h.move_to(Point::new(530.0, 10.0));
     h.send(Event::Mouse(mouse::Event::ButtonPressed(
         mouse::Button::Left,

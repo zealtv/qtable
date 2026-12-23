@@ -639,8 +639,10 @@ fn go_to_device_on_a_parameter_header_selects_the_automated_field() {
         Some("position".to_string())
     );
     assert_eq!(
-        app.device_chain.field.get(&DeviceId(1)),
-        Some(&qtable_engine::model::FieldKey("y".into()))
+        app.device_chain.part.get(&DeviceId(1)),
+        Some(&crate::device_chain::surface_face::display::Part::Argument(
+            qtable_engine::model::FieldKey("y".into())
+        ))
     );
 }
 
@@ -731,7 +733,7 @@ fn go_to_device_reveals_a_device_that_is_not_a_surface() {
     assert!(app.project().device(probe).unwrap().1.expanded);
     // A Probe has no entry or argument tab to select.
     assert!(!app.device_chain.entry.contains_key(&probe));
-    assert!(!app.device_chain.field.contains_key(&probe));
+    assert!(!app.device_chain.part.contains_key(&probe));
 }
 
 fn message_and_envelopes() -> (App, ClipKey) {

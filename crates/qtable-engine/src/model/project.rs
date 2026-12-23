@@ -608,6 +608,12 @@ impl Project {
     pub fn configured_destinations(&self) -> impl Iterator<Item = &Track> {
         self.destinations().filter(|t| t.destination().is_some())
     }
+    /// Whether what the track sends reaches an output: its Activator and Solo let it, and an active output
+    /// with an address is on its route. What a fire by hand asks before it queues anything.
+    pub fn reaches_an_output(&self, id: TrackId) -> bool {
+        self.track_sends(id) && self.routed_outputs(id).any(|output| output.mixer.active)
+    }
+
     pub fn routed_outputs(&self, id: TrackId) -> impl Iterator<Item = &Track> {
         self.resolved_route(id)
             .iter()

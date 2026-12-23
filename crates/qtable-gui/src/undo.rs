@@ -97,6 +97,7 @@ pub(crate) fn reset_after_history(app: &mut App) {
     app.parameter_gesture.clear_held();
     crate::device_chain::surface_face::reset_face(app);
     app.close_overlay();
+    crate::control::picker::close_open();
     crate::clip_actions::cancel_rename(app);
     app.header_actions.renaming = None;
     app.device_chain.renaming = None;

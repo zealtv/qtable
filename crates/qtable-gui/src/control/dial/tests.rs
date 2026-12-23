@@ -8,8 +8,8 @@ use iced::{Color, Size};
 fn dial(fraction: f64, value: &str) -> Dial {
     Dial {
         fraction,
-        label: "X".into(),
         value: value.into(),
+        ..Default::default()
     }
 }
 
@@ -33,13 +33,27 @@ fn hosted(fraction: f64) -> Hosted<impl Fn(f64) -> f64, impl Fn(f64) -> f64, Tes
     }
 }
 
+/// Alone in a cell on one row, on both, and in a row of controls.
+const SIZES: [Size; 3] = [SIZE, Size::new(110.0, 101.0), Size::new(53.0, 20.0)];
+
 #[test]
-fn readout_draws_below_the_knob_inside_the_cell() {
+fn the_value_draws_beside_the_knob_or_under_a_large_one() {
     use iced::Element;
     use iced::advanced::renderer::Headless;
     use iced::advanced::{Layout, layout, renderer, widget::Tree};
 
-    for value in ["0.25", "1"] {
+    for (size, value) in SIZES
+        .into_iter()
+        .flat_map(|size| [(size, "0.25"), (size, "1")])
+    {
+        let whole = Rectangle::with_size(size);
+        let (knob, number) = parts(whole, Form::Fit);
+        assert!(
+            knob.is_within(&whole) && number.is_within(&whole),
+            "{size:?}"
+        );
+        assert!(knob.intersection(&number).is_none(), "{size:?}");
+        assert_eq!(number.y > knob.y + knob.height, size.height > 100.0);
         let mut renderer = crate::grid::test_renderer();
         let mut widget: Element<'_, ()> = iced::widget::Canvas::new(Hosted {
             control: Control::new(
@@ -57,11 +71,10 @@ fn readout_draws_below_the_knob_inside_the_cell() {
             on_change: |_| (),
             on_release: |_| (),
         })
-        .width(WIDTH)
-        .height(HEIGHT)
+        .width(size.width)
+        .height(size.height)
         .into();
         let mut tree = Tree::new(&widget);
-        let size = Size::new(WIDTH, HEIGHT);
         let node = widget.as_widget_mut().layout(
             &mut tree,
             &renderer,
@@ -75,18 +88,17 @@ fn readout_draws_below_the_knob_inside_the_cell() {
             &renderer::Style::default(),
             Layout::new(&node),
             mouse::Cursor::Unavailable,
-            &Rectangle::with_size(size),
+            &whole,
         );
-        let pixels = renderer.screenshot(Size::new(WIDTH as u32, HEIGHT as u32), 1.0, Color::BLACK);
-        let readout = &pixels[52 * WIDTH as usize * 4..66 * WIDTH as usize * 4];
-        assert!(
-            readout
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .any(|p| p[..3] != [0, 0, 0]),
-            "{value} must draw visible text in the readout band"
-        );
+        let drawn = Size::new(size.width as u32, size.height as u32);
+        let pixels = renderer.screenshot(drawn, 1.0, Color::BLACK);
+        let inked = |place: Rectangle| {
+            let rows = place.y as u32..(place.y + place.height) as u32;
+            let columns = place.x as u32..(place.x + place.width) as u32;
+            let mut places = rows.flat_map(|y| columns.clone().map(move |x| (x, y)));
+            places.any(|(x, y)| pixels[((y * drawn.width + x) * 4) as usize..][..3] != [0, 0, 0])
+        };
+        assert!(inked(knob) && inked(number), "{size:?} {value}");
     }
 }
 
@@ -111,7 +123,7 @@ fn relative_drag_clamps_and_reverses_at_endpoints_without_dead_travel() {
 #[test]
 fn press_publishes_nothing_and_a_drag_steps_from_the_held_value_then_releases() {
     let host = hosted(0.5);
-    let bounds = Rectangle::with_size(Size::new(WIDTH, HEIGHT));
+    let bounds = Rectangle::with_size(SIZE);
     let mut state = Gesture::default();
     let at = |y| mouse::Cursor::Available(Point::new(20.0, y));
     let press = canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
@@ -137,7 +149,7 @@ fn press_publishes_nothing_and_a_drag_steps_from_the_held_value_then_releases() 
 #[test]
 fn a_window_losing_focus_ends_the_drag_with_a_release() {
     let host = hosted(0.25);
-    let bounds = Rectangle::with_size(Size::new(WIDTH, HEIGHT));
+    let bounds = Rectangle::with_size(SIZE);
     let mut state = Gesture::default();
     let press = canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
     host.update(
@@ -158,7 +170,7 @@ fn a_window_losing_focus_ends_the_drag_with_a_release() {
 fn a_disabled_dial_ignores_the_pointer() {
     let mut host = hosted(0.5);
     host.control.state.enabled = false;
-    let bounds = Rectangle::with_size(Size::new(WIDTH, HEIGHT));
+    let bounds = Rectangle::with_size(SIZE);
     let press = canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
     let mut state = Gesture::default();
     assert!(
@@ -205,7 +217,7 @@ fn a_double_click_publishes_the_default_as_a_release_and_starts_no_drag() {
     host.control = host.control.default_to(0.25);
     let mut state = Gesture::default();
     let at = |y| mouse::Cursor::Available(Point::new(20.0, y));
-    let bounds = Rectangle::with_size(Size::new(WIDTH, HEIGHT));
+    let bounds = Rectangle::with_size(SIZE);
     let press = canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
     let release = canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
     let message = |action: Option<canvas::Action<f64>>| action.and_then(|a| a.into_inner().0);
@@ -238,13 +250,13 @@ fn shift_drag_is_four_times_finer_and_changing_shift_has_no_jump() {
     let mut host = hosted(0.5);
     host.shift = true;
     let mut state = Gesture::default();
-    let bounds = Rectangle::with_size(Size::new(WIDTH, HEIGHT));
+    let bounds = Rectangle::with_size(SIZE);
     let at = |y| mouse::Cursor::Available(Point::new(20.0, y));
     host.update(
         &mut state,
         &canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
         bounds,
-        at(50.0),
+        at(30.0),
     );
     let moved = |y| {
         canvas::Event::Mouse(mouse::Event::CursorMoved {
@@ -253,21 +265,35 @@ fn shift_drag_is_four_times_finer_and_changing_shift_has_no_jump() {
     };
     let message = |a: Option<canvas::Action<f64>>| a.and_then(|a| a.into_inner().0);
     assert_eq!(
-        message(host.update(&mut state, &moved(10.0), bounds, at(10.0))),
+        message(host.update(&mut state, &moved(-10.0), bounds, at(-10.0))),
         Some(0.6)
     );
     host.update(
         &mut state,
         &canvas::Event::Keyboard(keyboard::Event::ModifiersChanged(keyboard::Modifiers::NONE)),
         bounds,
-        at(10.0),
+        at(-10.0),
     );
     assert_eq!(
-        message(host.update(&mut state, &moved(10.0), bounds, at(10.0))),
+        message(host.update(&mut state, &moved(-10.0), bounds, at(-10.0))),
         None
     );
     assert_eq!(
-        message(host.update(&mut state, &moved(0.0), bounds, at(0.0))),
+        message(host.update(&mut state, &moved(-20.0), bounds, at(-20.0))),
         Some(0.7)
     );
+}
+
+#[test]
+fn a_dial_with_close_neighbours_cuts_a_long_value_and_says_so() {
+    let whole = Rectangle::with_size(Size::new(53.0, 26.0));
+    let room = parts(whole, Form::Beside).1.width;
+    let small = |value: &str| Dial {
+        value: value.into(),
+        form: Form::Beside,
+        ..Default::default()
+    };
+    assert_eq!(small("1.00").shown(room), "1.00");
+    let long = small("20000.00").shown(room);
+    assert!(long.ends_with('…') && long.starts_with('2'), "{long}");
 }

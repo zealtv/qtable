@@ -89,6 +89,8 @@ pub(crate) struct App {
     pub(crate) info: crate::info::State,
     /// The one open popover; GUI session state, not part of the set.
     pub(crate) overlay: Option<crate::overlay::Overlay>,
+    /// The press that last closed a menu, timed as the menu closed.
+    pub(crate) menu_pressed_shut: Option<crate::control::double_click::Press>,
     /// The Browser's Receivers: the servers added and what each answered; GUI session state,
     /// kept when another set is opened.
     pub(crate) receivers: crate::browser::receivers::State,
@@ -184,6 +186,7 @@ impl App {
             receivers: Default::default(),
             presets: Default::default(),
             menu_highlight: None,
+            menu_pressed_shut: None,
             cursor: iced::Point::ORIGIN,
             fast_poll_until: None,
         }
@@ -224,6 +227,7 @@ impl App {
     pub(crate) fn controls(&self) -> crate::drafts::Controls<'_> {
         crate::drafts::Controls::new(self.theme, &self.control_focus)
             .shift(self.selection.shift_down)
+            .keyboard_elsewhere(crate::menu_keys::is_open(self) || crate::typing::naming(self))
     }
 
     /// The engine's count of project mutations; caches and save stamps key on it.
@@ -245,6 +249,7 @@ impl App {
         self.event_feedback = Default::default();
         self.control_focus.clear();
         self.close_overlay();
+        crate::control::picker::close_open();
         self.header_actions = Default::default();
         self.header_gestures = Default::default();
         self.device_chain = Default::default();

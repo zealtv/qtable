@@ -51,6 +51,28 @@ pub(crate) fn widget_with<'a, M: 'a, H: HelpId>(
     })
 }
 
+/// `widget_with` for a control only part of which Map Mode colours: `part` of it, relative to its
+/// own corner, declares what it drives, so a name above that part stays readable.
+pub(crate) fn widget_declaring<'a, M: 'a, H: HelpId>(
+    content: impl Into<Element<'a, M>>,
+    identity: Identity<H>,
+    subject: Option<H::Subject>,
+    part: Rectangle,
+    on_hover: impl Fn(Hover<H>) -> M + 'a,
+) -> Element<'a, M> {
+    let Identity { help, drives } = identity;
+    let regions = move || drives.iter().map(|d| (part, d.clone())).collect();
+    Element::new(Area {
+        content: content.into(),
+        at: Box::new(move |_, _| Some(help)),
+        subject,
+        drives: None,
+        regions: Some(Box::new(regions)),
+        about: None,
+        on_hover: Box::new(on_hover),
+    })
+}
+
 /// Canvas help uses local coordinates and the canvas's size, and shares hit geometry with its
 /// controls, so the entry can change as the pointer moves between a canvas's parts.
 pub(crate) fn region<'a, M: 'a, H: HelpId>(

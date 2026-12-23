@@ -128,6 +128,7 @@ mod cluster_deferral_tests;
 mod cluster_sim;
 #[cfg(test)]
 mod cluster_tests;
+mod fired;
 mod follow;
 mod follow_choice;
 #[cfg(test)]

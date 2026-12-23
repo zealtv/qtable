@@ -589,6 +589,7 @@ impl Sim {
             reaper: &self.reaper,
             oneshots: &mut self.oneshots,
             streams: &mut self.streams,
+            activity: &self.activity,
         };
         assert!(apply(
             command,

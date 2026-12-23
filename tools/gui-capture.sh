@@ -370,9 +370,15 @@ if [ -z "${QTABLE_LIBRARY_PATH:-}" ]; then
     library=$(mktemp -d -t qtable-library)
     export QTABLE_LIBRARY_PATH="$library"
 fi
+# The left column starts at its defaults, and yours is left alone.
+layout=""
+if [ -z "${QTABLE_LAYOUT_PATH:-}" ]; then
+    layout=$(mktemp -d -t qtable-layout)
+    export QTABLE_LAYOUT_PATH="$layout/layout.ron"
+fi
 "${CARGO_TARGET_DIR:-target}/debug/qtable-gui" "$@" &
 pid=$!
-trap 'kill $pid 2>/dev/null || true; [ -z "$library" ] || rm -rf "$library"' EXIT
+trap 'kill $pid 2>/dev/null || true; [ -z "$library" ] || rm -rf "$library"; [ -z "$layout" ] || rm -rf "$layout"' EXIT
 swiftfile=$(mktemp -t qtable-wid).swift
 cat > "$swiftfile" <<'SWIFT'
 import Foundation

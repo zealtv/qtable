@@ -97,6 +97,14 @@ impl<Key: ControlKey> ControlId<Key> {
         }
     }
 
+    /// The model field behind the control: the one it edits, or the one it is attached to.
+    pub(crate) fn of_field(self) -> Option<Key> {
+        match self.target {
+            Target::Field(key) | Target::FieldAction(key, _) => Some(key),
+            Target::Action(..) => None,
+        }
+    }
+
     /// A button or picker, by a stable action name and its owner.
     pub(crate) fn action(view: View, name: &'static str, owner: ControlOwner) -> Self {
         Self {
@@ -123,7 +131,7 @@ impl<Key: ControlKey> ControlFocus<Key> {
         self.current = Some(id);
     }
 
-    /// Keyboard navigation moves widget focus itself, so the latched click outline would double up.
+    /// Nothing is selected, as on the grid or while Tab is between two fields.
     pub(crate) fn clear(&mut self) {
         self.current = None;
     }
@@ -254,6 +262,40 @@ pub(crate) fn corner_brackets(bounds: Rectangle, arm: f32) -> [Rectangle; 8] {
     ]
 }
 
+/// The brackets of a focused control, over one that something else holds: a handle elsewhere that sets its
+/// value. They take no event.
+pub(crate) struct Brackets(pub crate::control::Theme);
+
+impl<M> Widget<M, Theme, Renderer> for Brackets {
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fill)
+    }
+
+    fn layout(&mut self, _: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
+        layout::Node::new(limits.max())
+    }
+
+    fn draw(
+        &self,
+        _: &Tree,
+        renderer: &mut Renderer,
+        _: &Theme,
+        _: &renderer::Style,
+        layout: Layout<'_>,
+        _: mouse::Cursor,
+        _: &Rectangle,
+    ) {
+        use iced::advanced::Renderer as _;
+        for bounds in corner_brackets(layout.bounds(), self.0.focus_bracket_arm) {
+            let quad = renderer::Quad {
+                bounds,
+                ..Default::default()
+            };
+            renderer.fill_quad(quad, self.0.focus_stroke);
+        }
+    }
+}
+
 /// Lets an outer wrapper find inner ones, so the deepest control keeps the click.
 /// A focusable control's id, and whether it is enabled (tests read it to tell dimmed from live).
 struct Marker<Key>(
@@ -261,9 +303,57 @@ struct Marker<Key>(
     #[cfg_attr(not(test), allow(dead_code))] bool,
 );
 
+/// Whether a text field has the keyboard, told to every control Return presses before a Return goes to
+/// the window (`control::key_gate`): the key is the field's then, though the control still has its outline.
+pub(crate) struct ReturnIsTyped(pub(crate) bool);
+
 /// Locate the rendered control, after layout, so keyboard-opened popovers can anchor to it.
 pub(crate) fn bounds<Key: ControlKey>(id: ControlId<Key>) -> iced::Task<Option<Rectangle>> {
     iced::advanced::widget::operate(ControlBounds::new(id))
+}
+
+/// The control whose field has the keyboard. Yields nothing where no registered control's has.
+pub(crate) fn with_keyboard<Key: ControlKey>() -> iced::Task<ControlId<Key>> {
+    iced::advanced::widget::operate(WithKeyboard {
+        last: None,
+        found: None,
+    })
+}
+
+struct WithKeyboard<Key> {
+    /// The last control passed, and where: a field inside it is its own.
+    last: Option<(ControlId<Key>, Rectangle)>,
+    found: Option<ControlId<Key>>,
+}
+
+impl<Key: ControlKey> Operation<ControlId<Key>> for WithKeyboard<Key> {
+    fn custom(&mut self, _: Option<&widget::Id>, bounds: Rectangle, state: &mut dyn Any) {
+        if let Some(marker) = state.downcast_ref::<Marker<Key>>() {
+            self.last = Some((marker.0, bounds));
+        }
+    }
+    fn focusable(
+        &mut self,
+        _: Option<&widget::Id>,
+        bounds: Rectangle,
+        state: &mut dyn widget::operation::Focusable,
+    ) {
+        if state.is_focused()
+            && let Some((id, control)) = self.last
+            && control.contains(bounds.center())
+        {
+            self.found = Some(id);
+        }
+    }
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<ControlId<Key>>)) {
+        operate(self);
+    }
+    fn finish(&self) -> widget::operation::Outcome<ControlId<Key>> {
+        match self.found {
+            Some(id) => widget::operation::Outcome::Some(id),
+            None => widget::operation::Outcome::None,
+        }
+    }
 }
 
 struct ControlBounds<Key> {
@@ -352,7 +442,7 @@ impl<M, Key: ControlKey> Widget<M, Theme, Renderer> for Focusable<'_, M, Key> {
         tree::Tag::of::<Marker<Key>>()
     }
     fn state(&self) -> tree::State {
-        tree::State::new(Marker(self.id, self.enabled))
+        tree::State::new(ReturnIsTyped(false))
     }
     fn children(&self) -> Vec<Tree> {
         vec![Tree::new(&self.content)]
@@ -384,6 +474,13 @@ impl<M, Key: ControlKey> Widget<M, Theme, Renderer> for Focusable<'_, M, Key> {
         operation: &mut dyn Operation,
     ) {
         operation.custom(None, layout.bounds(), &mut Marker(self.id, self.enabled));
+        if self.on_enter.is_some() {
+            operation.custom(
+                None,
+                layout.bounds(),
+                tree.state.downcast_mut::<ReturnIsTyped>(),
+            );
+        }
         self.content
             .as_widget_mut()
             .operate(&mut tree.children[0], layout, renderer, operation);
@@ -403,6 +500,7 @@ impl<M, Key: ControlKey> Widget<M, Theme, Renderer> for Focusable<'_, M, Key> {
         if !was_captured
             && self.enabled
             && self.selected
+            && !tree.state.downcast_ref::<ReturnIsTyped>().0
             && let Some(activate) = &self.on_enter
             && let Event::Keyboard(iced::keyboard::Event::KeyPressed {
                 key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter),

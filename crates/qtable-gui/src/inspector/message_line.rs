@@ -7,6 +7,9 @@
 //! the Envelopes chooser row places the same piece for the chosen argument (`of_chosen`). The
 //! Info View lists the line per destination with a "Sends" line.
 //!
+//! A Surface's face reads its entries by the same line: `of_entry` composes what one entry sends
+//! with the values its controls show, and `boxed_readout` draws it with a box per value.
+//!
 //! The composition reuses what playback and the path fields already use: `path_context::paths`
 //! for the Paths, `SurfaceView::resolved_path` and `hit_path::sounding_pins` for one hit's path
 //! variables, `ParameterInfo::sent_argument` for a parameter's values. A lane that holds hits has
@@ -19,17 +22,18 @@
 use super::event_editor::{ClipKey, State, lanes::Identity};
 use super::hit_path::Followed;
 use super::lane_view::{Choice, EditorTab};
-use crate::control::SizeRole;
 use crate::control::path_field::{Ownership, Segment};
-use crate::control::path_readout::{Ink, PathReadout, Short};
+use crate::control::path_readout::{Boxed, Ink, PathReadout, ReadValue, Short, SpanLine};
 use crate::control::widgets::ControlMessage;
+use crate::control::{SizeRole, Theme};
 use crate::control_focus::{ControlOwner, View};
 use crate::drafts::{Control, ControlId, Controls, DraftKey};
-use crate::info::{Id, Subject};
+use crate::info::{EntryRef, Id, Subject};
 use qtable_engine::model::{
-    ArgumentRef, Clip, DeviceRef, Event, FieldDef, HitRef, HitValues, MessageArgument, OscAddress,
-    OscArgument, PathLevel, Project, SurfaceView, TrackId, TriggerEncoding, canonical_argument,
-    resolve_address,
+    ArgumentRef, Clip, DeviceRef, EntryKey, Event, EventRef, Expression, FieldDef, FieldKey,
+    HitRef, HitValues, MessageArgument, OscAddress, OscArgument, ParameterKey, PathLevel,
+    PathValues, Project, Reference, SurfaceView, TARGET_PATH, TrackId, TriggerEncoding,
+    canonical_argument, resolve_address,
 };
 use std::borrow::Cow;
 
@@ -69,7 +73,7 @@ pub(crate) enum Value {
     /// A message lane's expression, drawn at each send: the text between its braces, as typed.
     /// The line keeps it in its braces, as the lane does; the "Sends" line lists it bare.
     Drawn(String),
-    /// A setter or a comment, which goes to no address: the line whole, as typed.
+    /// A setter, a comment or a variable's own value, which goes to no address: whole, as typed.
     Line(String),
 }
 
@@ -83,6 +87,8 @@ pub(crate) enum ArgumentInk {
     Dim,
     /// The argument the envelope drives, by name while no point is selected: automation red.
     Automation,
+    /// A field of a moving point, by name: a dot in the points' ink before it.
+    Point,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -94,6 +100,12 @@ pub(crate) struct Argument {
     pub(crate) tag: String,
     pub(crate) value: Value,
     pub(crate) ink: ArgumentInk,
+    /// The variable whose value it sends, which a box names before the value. Only a face's own
+    /// line says it (`of_entry`).
+    pub(crate) variable: Option<String>,
+    /// The value as its control on the face writes it (`0.80`), where that isn't as message text.
+    /// Only a face's own line says it, so a drag there spills no digits (decided 2026-12-23).
+    pub(crate) shown: Option<String>,
 }
 
 /// What `Argument::text` shows for values that differ, as the Variables group does.
@@ -114,6 +126,13 @@ impl Argument {
             }
             Value::Line(text) => Cow::Borrowed(text),
         }
+    }
+
+    /// As the drawn line writes it: as its control shows it, else as `text`.
+    pub(crate) fn reads(&self) -> Cow<'_, str> {
+        self.shown
+            .as_deref()
+            .map_or_else(|| self.text(), Cow::Borrowed)
     }
 
     /// As the Info View's "Sends" line lists it: the name then the plain value, as message lanes
@@ -265,40 +284,75 @@ pub(crate) fn readout<M: ControlMessage<DraftKey> + 'static>(
     line: &Line,
     short: Short,
 ) -> iced::Element<'static, M> {
-    let values = line
-        .arguments
-        .iter()
-        .map(|argument| {
-            let ink = match argument.ink {
-                ArgumentInk::Text => Ink::Value,
-                ArgumentInk::Dim => Ink::Dim,
-                ArgumentInk::Automation => Ink::Automation,
-            };
-            (argument.text().into_owned(), ink)
-        })
-        .chain((line.more_lines > 0).then(|| (crate::block_lines::more(line.more_lines), Ink::Dim)))
-        .collect();
+    let id = ControlId::action(
+        View::Clip,
+        "message line",
+        ControlOwner::ClipSlot(track, slot),
+    );
+    read(controls, (id, Id::MessageLine), line, short, None)
+}
+
+/// The line drawn to read with a box per argument, after the name of what sends it. It fills the
+/// row it holds.
+pub(crate) fn boxed_readout<M: ControlMessage<DraftKey> + 'static>(
+    controls: &Controls<'_>,
+    identity: (ControlId, Id),
+    line: &Line,
+    boxed: Boxed,
+) -> iced::Element<'static, M> {
+    read(controls, identity, line, Short::Cut, Some(boxed))
+}
+
+/// The text of `boxed_readout` alone, with no name before it, for a list that draws many.
+pub(crate) fn boxed_line(theme: Theme, line: &Line) -> SpanLine {
+    let kind = kind(line, Short::Cut, Some(Boxed::default()));
+    SpanLine::new(&kind, crate::style::detail::TEXT_SIZE, theme, true)
+}
+
+fn read<M: ControlMessage<DraftKey> + 'static>(
+    controls: &Controls<'_>,
+    (id, help): (ControlId, Id),
+    line: &Line,
+    short: Short,
+    boxed: Option<Boxed>,
+) -> iced::Element<'static, M> {
     controls.path_readout(
-        Control::new(
-            ControlId::action(
-                View::Clip,
-                "message line",
-                ControlOwner::ClipSlot(track, slot),
-            ),
-            Id::MessageLine,
-            PathReadout {
-                address: line.segments(),
-                values,
-                more: line.more(),
-                short,
-                subject: line.subject.clone(),
-            },
-        )
-        .role(match short {
+        Control::new(id, help, kind(line, short, boxed)).role(match short {
             Short::Cut => SizeRole::Fill,
             Short::GiveWay => SizeRole::Content,
         }),
     )
+}
+
+fn kind(line: &Line, short: Short, boxed: Option<Boxed>) -> PathReadout<Option<Subject>> {
+    let values = line
+        .arguments
+        .iter()
+        .map(|argument| ReadValue {
+            text: argument.reads().into_owned(),
+            ink: match argument.ink {
+                ArgumentInk::Text => Ink::Value,
+                ArgumentInk::Dim => Ink::Dim,
+                ArgumentInk::Automation => Ink::Automation,
+                ArgumentInk::Point => Ink::Point,
+            },
+            from: argument.variable.clone(),
+        })
+        .collect();
+    // In words where each value has its box: `+2` beside them reads as two more values.
+    let lines = match boxed {
+        Some(_) => crate::block_lines::more_lines(line.more_lines),
+        None => crate::block_lines::more(line.more_lines),
+    };
+    PathReadout {
+        address: line.segments(),
+        values,
+        more: line.more(),
+        lines,
+        short,
+        boxed,
+        subject: line.subject.clone(),
+    }
 }
 
 /// What the editor's selection names, for the line.
@@ -463,7 +517,7 @@ fn of_shown(project: &Project, source: &Source) -> Option<Line> {
         None => {
             // A message lane is the Message field; a device's row reads out.
             let editable = matches!(source.lane, Identity::Message(_));
-            no_message(source, block, editable)
+            no_message(Subject::Line(source.clone()), block, editable)
         }
     }
 }
@@ -525,7 +579,7 @@ fn block_message(
 /// The line of a block that shows by a setter or a comment: that line as typed, with no address,
 /// for it goes to none.
 fn no_message(
-    source: &Source,
+    subject: Subject,
     block: &qtable_engine::model::MessageBlock,
     editable: bool,
 ) -> Option<Line> {
@@ -539,10 +593,12 @@ fn no_message(
             tag: String::new(),
             value: Value::Line(shown),
             ink: ArgumentInk::Text,
+            variable: None,
+            shown: None,
         }],
         trigger: None,
         editable,
-        subject: Some(Subject::Line(source.clone())),
+        subject: Some(subject),
         more_lines: block.lines.len() - 1,
     })
 }
@@ -601,7 +657,7 @@ fn hits(
             let Some(message) = block_message(&lane.block, line) else {
                 return match line {
                     Some(_) => None,
-                    None => no_message(source, &lane.block, true),
+                    None => no_message(Subject::Line(source.clone()), &lane.block, true),
                 };
             };
             // What `MessageLane::hit_message` sends, as typed: an expression stays unevaluated.
@@ -622,7 +678,7 @@ fn hits(
                 && line.is_none()
                 && block.first_message().is_none()
             {
-                return no_message(source, block, false);
+                return no_message(Subject::Line(source.clone()), block, false);
             }
             // A Triggers row's block: the line asked for, else what the row says it sends.
             let (path, values) = match (info.block, line) {
@@ -673,6 +729,8 @@ fn hits(
                 tag: argument.type_tag().into(),
                 value: Value::Sent(argument.clone()),
                 ink: ArgumentInk::Text,
+                variable: None,
+                shown: None,
             })
             .collect(),
         // A message lane's: constant values as sent, an expression as typed.
@@ -691,6 +749,8 @@ fn hits(
                         .into(),
                     value: Value::Drawn(expression.text().to_owned()),
                     ink: ArgumentInk::Text,
+                    variable: None,
+                    shown: None,
                 },
                 constant => {
                     let value = constant.value().expect("a value argument has a value");
@@ -699,6 +759,8 @@ fn hits(
                         tag: value.type_tag().into(),
                         value: Value::Sent(value),
                         ink: ArgumentInk::Text,
+                        variable: None,
+                        shown: None,
                     }
                 }
             })
@@ -718,6 +780,8 @@ fn hits(
                 .into(),
                 value: Value::Unset,
                 ink: ArgumentInk::Dim,
+                variable: None,
+                shown: None,
             })
             .collect(),
         HitValues::OnHit(fields) => {
@@ -796,6 +860,8 @@ fn hit_arguments(fields: &[FieldDef], sent: &[Cow<'_, [OscArgument]>]) -> Vec<Ar
                 tag: tags.join("/"),
                 value,
                 ink: ArgumentInk::Text,
+                variable: None,
+                shown: None,
             }
         })
         .collect()
@@ -862,6 +928,8 @@ fn envelope(project: &Project, source: &Source, clip: &Clip, target: &ArgumentRe
                     tag: fallback(),
                     value: current.clone().map_or(Value::Unset, Value::Sent),
                     ink: ArgumentInk::Dim,
+                    variable: None,
+                    shown: None,
                 };
             }
             let sent: Vec<Option<OscArgument>> = chosen
@@ -884,6 +952,8 @@ fn envelope(project: &Project, source: &Source, clip: &Clip, target: &ArgumentRe
                 tag,
                 value,
                 ink,
+                variable: None,
+                shown: None,
             }
         })
         .collect();
@@ -897,6 +967,230 @@ fn envelope(project: &Project, source: &Source, clip: &Clip, target: &ArgumentRe
         subject: Some(Subject::Line(source.clone())),
         more_lines: 0,
     })
+}
+
+/// The line of one entry of a Surface on `track`: what its pad, or a move of its control, sends
+/// with the values its controls show. `in_force` gives a control's value where something besides
+/// the Surface's stored one is in force (an envelope, a drag held until its release), by entry and
+/// argument, a variable's under `TARGET_PATH`. None for an entry the Surface lacks.
+pub(crate) fn of_entry(
+    project: &Project,
+    track: TrackId,
+    surface: SurfaceView<'_>,
+    entry: &EntryKey,
+    in_force: impl Fn(&EntryKey, &FieldKey) -> Option<f64>,
+) -> Option<Line> {
+    let event = surface.event(entry);
+    let parameter = surface.parameters().iter().find(|p| p.key == *entry);
+    let (label, path, fields, trigger) = match (event, parameter) {
+        (Some(e), _) => ("Event", &e.path, &e.fields, e.trigger_encoding.letter()),
+        (None, Some(p)) => ("Param", &p.path, &p.fields, None),
+        (None, None) => return None,
+    };
+    let own_path = EntryKey(TARGET_PATH.into());
+    let pins: PathValues = surface
+        .entry_variables(path, fields)
+        .into_iter()
+        .filter_map(|variable| {
+            let number = in_force(&own_path, &variable.field_key())?;
+            Some((variable.key.clone(), variable.values.quantise(number)))
+        })
+        .collect();
+    let mut sent: Vec<Option<OscArgument>> = if event.is_some() {
+        let current = |field| Some(surface.current_argument(entry, field));
+        fields.iter().map(current).collect()
+    } else {
+        let owner = project.track(track)?;
+        let host = owner.host(&project.definitions, DeviceRef::Chain(surface.id()))?;
+        let info = host.parameter(&ParameterKey(entry.0.clone()))?;
+        (info.fields.iter())
+            .map(|field| {
+                let value = in_force(entry, &field.key).unwrap_or(field.value);
+                info.sent_argument(field, value)
+            })
+            .collect()
+    };
+    for (position, value) in surface.variable_arguments(fields, &pins) {
+        if let Some(argument) = sent.get_mut(position) {
+            *argument = Some(value);
+        }
+    }
+    let arguments = fields
+        .iter()
+        .zip(sent)
+        .enumerate()
+        .map(|(position, (field, sent))| {
+            let shown = sent.as_ref().and_then(|sent| as_shown(field, sent));
+            Argument {
+                name: field.display_name(position).into_owned(),
+                tag: sent
+                    .as_ref()
+                    .map_or(field.default.type_tag(), OscArgument::type_tag)
+                    .into(),
+                value: sent.map_or(Value::Unset, Value::Sent),
+                ink: ArgumentInk::Text,
+                variable: field.variable.clone(),
+                shown,
+            }
+        })
+        .collect();
+    let (piece, absolute) = own(label, path);
+    Some(Line {
+        destinations: relative(absolute, || {
+            let level = PathLevel::Device(surface.id());
+            destinations(project, track, level, Some(&surface.resolved_path(&pins)))
+        }),
+        piece: Some(piece),
+        absolute,
+        arguments,
+        trigger,
+        editable: false,
+        subject: Some(Subject::SurfaceEntry(EntryRef::surface(
+            event.is_none(),
+            track,
+            surface.id(),
+            entry,
+        ))),
+        more_lines: 0,
+    })
+}
+
+/// The message of a device's template at `address`, with `arguments` as the device's face reads them.
+pub(crate) fn of_template(
+    project: &Project,
+    track: TrackId,
+    address: &OscAddress,
+    arguments: Vec<Argument>,
+) -> Line {
+    let (piece, absolute) = own("Message", address);
+    Line {
+        destinations: relative(absolute, || {
+            destinations(project, track, PathLevel::Under, None)
+        }),
+        piece: Some(piece),
+        absolute,
+        arguments,
+        trigger: None,
+        editable: false,
+        subject: None,
+        more_lines: 0,
+    }
+}
+
+/// The line of a Triggers row fired now: its block's first message, and whether it sends one. A value that
+/// only the Control Surface settles reads as sent now, after the name of what it reads; one an expression
+/// draws at the fire keeps its expression, as does a read that a setter before it in the block changes. A row
+/// with no message, or whose expression has no value here, sends nothing. None for a row that has gone.
+pub(crate) fn of_row(
+    project: &Project,
+    automation: &[qtable_engine::scheduler::AutomationValue],
+    track: TrackId,
+    event: &EventRef,
+) -> Option<(Line, bool)> {
+    use qtable_engine::model::{Draw, MessageLine};
+    let (device, info) = project.event(track, event)?;
+    let block = info.block?;
+    let subject = Subject::Trigger(track, event.clone());
+    let at = (block.lines.iter()).position(|line| matches!(line, MessageLine::Message(_)));
+    let Some(MessageLine::Message(message)) = at.and_then(|at| block.lines.get(at)) else {
+        return Some((no_message(subject, block, false)?, false));
+    };
+    let set_before = (block.lines.iter())
+        .take_while(|line| !matches!(line, MessageLine::Message(_)))
+        .any(|line| matches!(line, MessageLine::Setter(_)));
+    let here = crate::info::Here::of(project, track, automation)?;
+    let read = |reference: &Reference| here.read(reference);
+    let settled = |expression: &Expression| expression.only_reads() && !set_before;
+    let mut sends = !(message.expressions()).any(|expression| here.strands(expression));
+
+    let typed = message.path.address();
+    let (OscAddress::Absolute(text) | OscAddress::Relative(text)) = typed;
+    let (mut address, mut rest) = (String::new(), text.as_str());
+    for expression in message.path.expressions() {
+        let braced = format!("{{{}}}", expression.text());
+        let (before, after) = rest.split_once(&braced)?;
+        address.push_str(before);
+        let mut value = String::new();
+        if !settled(expression) {
+            address.push_str(&braced);
+        } else if (expression.write_to(&mut value, &Draw::default(), &read)).is_some() {
+            address.push_str(&value);
+        } else {
+            sends = false;
+            address.push_str(&braced);
+        }
+        rest = after;
+    }
+    address.push_str(rest);
+    let (piece, absolute) = own(
+        "Event",
+        &match typed {
+            OscAddress::Absolute(_) => OscAddress::Absolute(address),
+            OscAddress::Relative(_) => OscAddress::Relative(address),
+        },
+    );
+
+    let mut arguments = Vec::new();
+    for argument in &message.arguments {
+        let (value, variable, shown) = match argument {
+            MessageArgument::Expr(expression) => {
+                let now = (settled(expression) && !here.strands(expression))
+                    .then(|| expression.evaluate_with(&Draw::default(), &read));
+                match now.flatten() {
+                    Some(value) => {
+                        let (from, shown) = here.reads(expression, &value);
+                        (Value::Sent(value), Some(from), shown)
+                    }
+                    None => {
+                        sends &= !settled(expression);
+                        (Value::Drawn(expression.text().to_owned()), None, None)
+                    }
+                }
+            }
+            constant => (Value::Sent(constant.value()?), None, None),
+        };
+        let tag = match &value {
+            Value::Sent(value) => value.type_tag(),
+            _ => "",
+        };
+        arguments.push(Argument {
+            name: String::new(),
+            tag: tag.into(),
+            value,
+            ink: ArgumentInk::Text,
+            variable,
+            shown,
+        });
+    }
+    let level = PathLevel::Device(device.id);
+    let line = Line {
+        destinations: relative(absolute, || destinations(project, track, level, None)),
+        piece: Some(piece),
+        absolute,
+        arguments,
+        trigger: info.trigger.letter(),
+        editable: false,
+        subject: Some(subject),
+        more_lines: block.lines.len() - 1,
+    };
+    Some((line, sends))
+}
+
+/// A Float as the slider, dial or number box of `field` writes it; None for a value that no control
+/// writes as a number of its own.
+pub(crate) fn as_shown(field: &FieldDef, sent: &OscArgument) -> Option<String> {
+    use qtable_engine::model::Control;
+    let numeric = matches!(
+        field.control,
+        Control::Slider | Control::Dial | Control::NumberBox
+    );
+    match sent {
+        OscArgument::Float(value) if numeric && field.has_control() => {
+            let format = crate::control::ValueFormat::field(field);
+            Some(format.display(f64::from(*value)))
+        }
+        _ => None,
+    }
 }
 
 /// The lane's own piece, bright, and whether it is absolute.

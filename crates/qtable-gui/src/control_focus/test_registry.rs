@@ -80,6 +80,11 @@ pub(crate) fn declared<M>(
         fn custom(&mut self, _: Option<&widget::Id>, _: Rectangle, state: &mut dyn Any) {
             if let Some(declared) = state.downcast_ref::<crate::control::help::Declared>() {
                 self.0.push(declared.0.clone());
+            } else if let Some(regions) =
+                state.downcast_ref::<crate::control::help::DeclaredRegions>()
+            {
+                self.0
+                    .extend(regions.0.iter().map(|(_, control)| control.clone()));
             }
         }
         fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
@@ -162,13 +167,19 @@ impl crate::control::widgets::ControlMessage<TestKey> for TestMessage {
 /// Every enabled number box, in tree order, with where it lies and the text it shows.
 pub(crate) struct NumberBoxes<Key> {
     control: Option<ControlId<Key>>,
+    /// The last thing seen was a number box, whose input comes next.
+    next: bool,
     pub found: Vec<(ControlId<Key>, Rectangle, String)>,
+    /// The box that has the keyboard.
+    pub typing: Option<ControlId<Key>>,
 }
 impl<Key> Default for NumberBoxes<Key> {
     fn default() -> Self {
         Self {
             control: None,
+            next: false,
             found: vec![],
+            typing: None,
         }
     }
 }
@@ -179,6 +190,17 @@ impl<Key: ControlKey> Operation for NumberBoxes<Key> {
         } else if let Some(number) = state.downcast_ref::<crate::control::NumberBox>() {
             let control = self.control.expect("a number box sits in a control");
             self.found.push((control, bounds, number.value.clone()));
+            self.next = true;
+        }
+    }
+    fn focusable(
+        &mut self,
+        _: Option<&widget::Id>,
+        _: Rectangle,
+        state: &mut dyn widget::operation::Focusable,
+    ) {
+        if std::mem::take(&mut self.next) && state.is_focused() {
+            self.typing = self.control;
         }
     }
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {

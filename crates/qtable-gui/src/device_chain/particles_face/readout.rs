@@ -1,10 +1,10 @@
-//! The late and fault readout: the one place the face shows how its stream is doing. It sits
-//! under the display in the View cell, so it shows without expanding the device.
+//! The late and fault readout: the one place the face shows how its stream is doing. It stands at
+//! the right end of the line at the face's foot (`foot`), so it shows without expanding the device.
 //!
 //! The engine's snapshot carries each generator device's stream counts (`Snapshot::generators`),
 //! counted by the scheduler's ingress and the generator's host, and `counts` reads them for the
-//! device. A device with no live stream has no entry, and the lines then show dashes: it keeps
-//! its place so the cell does not jump when a stream starts, and a zero would claim the stream
+//! device. A device with no live stream has no entry, and the line then shows dashes: it keeps
+//! its place so nothing jumps when a stream starts, and a zero would claim the stream
 //! was healthy when nothing has measured it.
 //!
 //! What the cell leaves out, and why. The scheduler also counts blocks thrown away stale, messages
@@ -12,12 +12,14 @@
 //! messages that could not resolve to an output. The first three follow from the user's own edits
 //! (an edit, a mute, a route change) and are expected; an unresolved output already says so in
 //! the status bar. A silent stream is a stall, which the status bar reports once and the late
-//! count already includes. Errors and notices go to the status bar alone; the lines only count.
+//! count already includes. Errors and notices go to the status bar alone; the line only counts. That a
+//! stream faulted, the state word and the foot line say.
 use crate::app::App;
+use crate::control::path_field::measure_kept;
 use crate::messages::Message;
 use crate::style::detail;
 use iced::Element;
-use iced::widget::column;
+use iced::widget::{container, row, text};
 use qtable_engine::generator::Fault;
 use qtable_engine::model::DeviceId;
 
@@ -57,7 +59,7 @@ pub(in crate::device_chain) fn counts(app: &App, device: DeviceId) -> Option<Str
         })
 }
 
-/// A count as the cell shows it, short enough for a 118 px cell at the density of a stream:
+/// A count as the line shows it, short enough for a face's foot at the density of a stream:
 /// "842", "9.9k", "120k", "1.2M". Rounds down, so a count never reads higher than it is.
 pub(in crate::device_chain) fn short(count: u64) -> String {
     match count {
@@ -68,51 +70,46 @@ pub(in crate::device_chain) fn short(count: u64) -> String {
     }
 }
 
-/// The readout cell's rows: one line for what ran late, one for what was lost. Two 20 px rows.
-#[cfg(test)]
-pub(in crate::device_chain) const ROWS_HEIGHT: f32 =
-    2.0 * detail::CONTROL_HEIGHT + detail::DEVICE_ROW_GAP;
-
-/// The readout's two lines for `counts`, dashes where there are none: the View cell's foot.
-pub(in crate::device_chain) fn lines<'a>(
+/// The four counts at the right end of the face's foot, behind a thin line: dashes where there are none.
+/// Each figure has room for two, so the words keep their places from 0 to 99.
+pub(in crate::device_chain) fn line<'a>(
     app: &'a App,
     counts: Option<StreamCounts>,
 ) -> Element<'a, Message> {
-    let controls = app.controls();
-    let state = crate::control::State::default();
-    let line = |text: String| {
-        iced::widget::container(
-            controls
-                .readout(text, state)
-                .wrapping(iced::widget::text::Wrapping::None),
-        )
-        .height(detail::CONTROL_HEIGHT)
-        .align_y(iced::alignment::Vertical::Center)
-        .clip(true)
+    let theme = app.theme;
+    let size = iced::Pixels(detail::TEXT_SIZE as f32);
+    let count = |word: &'static str, of: fn(&StreamCounts) -> u64| {
+        let count = counts.map(|counts| of(&counts));
+        let figures = count.map_or_else(|| "\u{2013}".to_owned(), short);
+        // Only a count that says something went wrong stands out.
+        let ink = if count.unwrap_or(0) > 0 {
+            theme.control_foreground
+        } else {
+            theme.path_parent
+        };
+        let place = measure_kept(&figures, size).ceil().max(FIGURES);
+        let said =
+            |words: String| (text(words).size(size).color(ink)).wrapping(text::Wrapping::None);
+        row![said(word.to_owned()), container(said(figures)).width(place)].spacing(4)
     };
-    let (first, second) = match counts {
-        None => (
-            "Late \u{2013}  Skipped \u{2013}".to_owned(),
-            "Overruns \u{2013}  Lost \u{2013}".to_owned(),
-        ),
-        Some(counts) => (
-            format!(
-                "Late {}  Skipped {}",
-                short(counts.late),
-                short(counts.skipped)
-            ),
-            if counts.faulted {
-                "Faulted: silent".to_owned()
-            } else {
-                format!(
-                    "Overruns {}  Lost {}",
-                    short(counts.overruns),
-                    short(counts.lost)
-                )
-            },
-        ),
-    };
-    column![line(first), line(second)]
-        .spacing(detail::DEVICE_ROW_GAP)
-        .into()
+    let divider = container(iced::widget::Space::new().width(1).height(12))
+        .style(move |_| container::background(theme.foot_divider));
+    row![
+        divider,
+        iced::widget::Space::new().width(DIVIDER_GAP),
+        row![
+            count("Late", |c| c.late),
+            count("Skipped", |c| c.skipped),
+            count("Overruns", |c| c.overruns),
+            count("Lost", |c| c.lost),
+        ]
+        .spacing(8),
+    ]
+    .align_y(iced::Alignment::Center)
+    .into()
 }
+
+/// The room a count's figures always have: two of them.
+const FIGURES: f32 = 13.0;
+/// Between the thin line and the first count.
+const DIVIDER_GAP: f32 = 6.0;

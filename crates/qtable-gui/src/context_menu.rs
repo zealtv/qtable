@@ -5,6 +5,7 @@
 //! Insert Scene. These entries, with their shortcuts, replace the Detail View's old button row.
 use crate::app::App;
 use crate::control::menu::{self, Anchor, Item};
+use crate::device_chain::surface_face::entry_menu;
 use crate::header_actions;
 use crate::info::{Help, Id};
 use crate::messages::{EditMessage, Message, OutputMessage};
@@ -36,6 +37,16 @@ pub(crate) enum MenuTarget {
     Content(crate::inspector::event_editor::menu::ContentTarget),
     Header(TrackId),
     Lane(crate::inspector::event_editor::lanes::Target),
+    /// An event or parameter on a Surface's face, by its name, its pad or the ground of its cell.
+    SurfaceEntry(
+        qtable_engine::model::DeviceId,
+        qtable_engine::model::EntryKey,
+    ),
+    /// A row of a Triggers device.
+    TriggerRow(
+        qtable_engine::model::DeviceId,
+        qtable_engine::model::EntryKey,
+    ),
     Device(qtable_engine::model::DeviceId),
     /// A Surface's Use Definition… list.
     UseDefinition(qtable_engine::model::DeviceId),
@@ -486,7 +497,13 @@ pub(crate) fn current_entries(app: &App, target: MenuTarget) -> Vec<Entry> {
                 entries.push(capture);
             }
             entries.extend(show_envelope_entry(app, &subject, field));
+            // A Surface's control: what is done to its event or parameter, after what is done to its value.
+            entries.extend(entry_menu::rows_of(app, &subject));
             entries
+        }
+        MenuTarget::SurfaceEntry(id, key) => entry_menu::rows(app, id, &key),
+        MenuTarget::TriggerRow(id, key) => {
+            crate::device_chain::triggers_face::menu_rows(app, id, &key)
         }
         MenuTarget::Device(id) => crate::device_chain::menu_entries(app, id),
         MenuTarget::UseDefinition(id) => {

@@ -10,6 +10,7 @@
 //! cannot drift apart. The route list has its own keys (`output_band/dropdown.rs`) because it
 //! is a checklist that stays open; the Settings pane is a pane, not a menu.
 use crate::app::App;
+use crate::control::menu::step;
 use crate::messages::Message;
 use crate::overlay::Overlay;
 use iced::Task;
@@ -57,18 +58,6 @@ fn rows(app: &App) -> Option<Rows> {
             Some(crate::inspector::lane_view::chooser::key_rows(app, *open))
         }
         _ => None,
-    }
-}
-
-/// The row after `from` going down or up, stopping at the ends (as the route list does). With
-/// no `from`, Down lands on the first row and Up on the last. `None` when there are no rows.
-fn step(len: usize, from: Option<usize>, down: bool) -> Option<usize> {
-    match (from, down) {
-        _ if len == 0 => None,
-        (None, true) => Some(0),
-        (None, false) => Some(len - 1),
-        (Some(i), true) => Some((i + 1).min(len - 1)),
-        (Some(i), false) => Some(i.saturating_sub(1).min(len - 1)),
     }
 }
 

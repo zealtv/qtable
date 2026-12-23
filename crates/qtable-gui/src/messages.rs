@@ -76,6 +76,8 @@ pub(crate) enum Message {
     /// A press left this control, a number box: it is no longer the selected one, unless the press
     /// selected another.
     ControlLeft(crate::drafts::ControlId),
+    /// A digit, a minus or a point typed at this selected slider or dial, which opens a field over it.
+    NumberTyped(crate::drafts::ControlId, String),
     ReEnableAutomation(Option<qtable_engine::model::FieldRef>),
     /// Put a Surface argument's reference (`{target.opacity}`) on the clipboard.
     CopyReference(String),

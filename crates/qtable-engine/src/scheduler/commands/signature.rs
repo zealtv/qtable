@@ -49,7 +49,8 @@ fn hand_meter_applies_at_once_keeps_beats_and_pending_scene_and_changes_new_bar_
             resolver: &resolver,
             reaper: &reaper,
             oneshots: &mut oneshots,
-            streams: &mut streams
+            streams: &mut streams,
+            activity: &Default::default(),
         }
     ));
     assert_eq!(clock.beat_at(now), Some(before));

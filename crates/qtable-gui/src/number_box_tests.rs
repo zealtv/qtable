@@ -216,7 +216,11 @@ fn boxes(window: &mut Window) -> Vec<(ControlId, Rectangle, String)> {
     boxes.found
 }
 
+/// What a box shows once the engine has answered: the signature's boxes show the transport's own.
 fn shown(window: &mut Window, control: ControlId) -> String {
+    comes(window, |app| {
+        app.snapshot.time_signature == app.project().time_signature
+    });
     let found = boxes(window);
     let of = |(id, _, text): (ControlId, _, String)| (id == control).then_some(text);
     found.into_iter().find_map(of).unwrap_or("gone".into())
@@ -334,6 +338,25 @@ fn takes_the_next_number(
         .then(|| format!("{before} -> {first} -> {second}, one undo step each: {steps:?}"))
 }
 
+/// Whether the transport comes to play, or to stop.
+fn reaches(window: &mut Window, playing: bool) -> bool {
+    comes(window, |app| app.snapshot.playing == playing)
+}
+
+/// Whether `there` comes true. The engine's own thread answers a command, on a busy machine after
+/// the window has drawn again.
+fn comes(window: &mut Window, there: impl Fn(&App) -> bool) -> bool {
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !there(&window.app) {
+        if std::time::Instant::now() > limit {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        send(&mut window.app, Message::Tick);
+    }
+    true
+}
+
 /// After Return: an arrow steps the box and Space plays; after Escape, the next number lands.
 fn stays_selected(window: &mut Window, control: ControlId, before: String) -> Option<String> {
     let [a, b] = pair(control);
@@ -344,15 +367,16 @@ fn stays_selected(window: &mut Window, control: ControlId, before: String) -> Op
     let down = shown(window, control);
     let stepped = up != first && down != up;
     window.key(Key::Named(Named::Space));
-    let played = window.app.snapshot.playing;
+    let played = reaches(window, true);
     window.key(Key::Named(Named::Space));
-    let stopped = !window.app.snapshot.playing;
+    let stopped = reaches(window, false);
     window.type_text("9");
     window.key(Key::Named(Named::Escape));
     let cancelled = shown(window, control) == down;
     window.key(Key::Named(Named::Space));
-    let played_after_escape = window.app.snapshot.playing;
+    let played_after_escape = reaches(window, true);
     window.key(Key::Named(Named::Space));
+    let stopped = stopped && reaches(window, false);
     let last = enter(window, control, b);
     let landed = last != down;
     (!(stepped && played && stopped && cancelled && played_after_escape && landed)).then(|| {
@@ -363,6 +387,38 @@ fn stays_selected(window: &mut Window, control: ControlId, before: String) -> Op
     })
 }
 
+/// The box that has the keyboard.
+fn typing(window: &mut Window) -> Option<ControlId> {
+    let mut boxes = NumberBoxes::<DraftKey>::default();
+    window.operate(&mut boxes);
+    boxes.typing
+}
+
+/// Tab from a clicked box to the next one, which then takes numbers as a clicked box does.
+fn takes_the_next_number_after_tab(
+    window: &mut Window,
+    control: ControlId,
+    _: String,
+) -> Option<String> {
+    window.key(Key::Named(Named::Tab));
+    // The next field may be a text field, or the last box may have none after it.
+    let reached = typing(window).filter(|reached| *reached != control)?;
+    if !window.app.control_focus.has(reached) {
+        return Some(format!(
+            "{} has the keyboard but not the selection",
+            name(reached)
+        ));
+    }
+    let before = shown(window, reached);
+    let selected = stays_selected(window, reached, before);
+    // Last, since undoing an envelope point's move deselects the point.
+    let wrong = selected.or_else(|| {
+        let now = shown(window, reached);
+        takes_the_next_number(window, reached, now)
+    });
+    wrong.map(|wrong| format!("to {}: {wrong}", name(reached)))
+}
+
 macro_rules! scenes {
     ($($scene:ident: $view:ident),*) => {
         mod next_number {
@@ -370,6 +426,9 @@ macro_rules! scenes {
         }
         mod selected {
             $(#[test] fn $scene() { super::each(super::$scene, super::View::$view, super::stays_selected) })*
+        }
+        mod after_tab {
+            $(#[test] fn $scene() { super::each(super::$scene, super::View::$view, super::takes_the_next_number_after_tab) })*
         }
         mod past_the_range {
             $(#[test] fn $scene() { super::each(super::$scene, super::View::$view, super::takes_the_nearest_end) })*
@@ -483,8 +542,25 @@ fn a_key_mapped_to_something_else_is_not_the_boxs() {
     let edit = Command::Edit(ProjectEdit::EditMapping(edit));
     window.app.engine.execute(edit).unwrap();
     window.type_text("7");
-    assert!(window.app.snapshot.playing);
+    assert!(reaches(&mut window, true));
     assert_eq!(shown(&mut window, control), "40 %");
+}
+
+/// A field that has the keyboard keeps its digits and arrows, whatever box is still selected.
+#[test]
+fn a_name_being_typed_takes_the_digits_a_selected_box_would() {
+    let (mut window, control) = after_return();
+    window.app.focus = crate::focus::Focus::Grid;
+    window.chord(Key::Character("r".into()), Modifiers::COMMAND);
+    assert!(window.app.clip_actions.renaming.is_some(), "a clip's name");
+    window.app.control_focus.claim(control);
+    window.type_text("7");
+    window.key(Key::Named(Named::ArrowUp));
+    window.key(Key::Named(Named::Enter));
+    assert_eq!(shown(&mut window, control), "40 %");
+    let track = window.app.project().tracks[0].id;
+    let clip = window.app.project().clip(track, 0).unwrap();
+    assert!(clip.name.ends_with('7'), "{:?}", clip.name);
 }
 
 /// A press at `empty` leaves the box neither taking a key nor looking as if it would.
@@ -564,6 +640,7 @@ fn a_press_on_a_scrolled_box_leaves_it_its_keys() {
     window.click(at);
     window.type_text(pair(control)[0]);
     let start = window.app.project().clone();
+    window.rest();
     window.click(at);
     assert!(
         window.app.pending_field.is_some() && *window.app.project() == start,

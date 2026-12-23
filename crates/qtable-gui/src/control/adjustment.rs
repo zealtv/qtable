@@ -80,7 +80,7 @@ impl Nudge {
             quantum: self.quantum / span,
         }
     }
-    pub(super) fn next(self, value: f64, up: bool, fine: bool) -> f64 {
+    pub(crate) fn next(self, value: f64, up: bool, fine: bool) -> f64 {
         if !value.is_finite() {
             return value;
         }
@@ -119,6 +119,7 @@ pub(crate) fn opens_a_number(key: &Key, modifiers: Modifiers) -> Option<&str> {
         .then_some(text.as_str())
 }
 
+/// Whether `key` alone is Up, or Down.
 pub(super) fn arrow(key: &Key, modifiers: Modifiers) -> Option<bool> {
     if modifiers.intersects(Modifiers::ALT | Modifiers::CTRL | Modifiers::LOGO) {
         return None;

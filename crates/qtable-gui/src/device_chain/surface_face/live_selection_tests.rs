@@ -9,12 +9,26 @@ use qtable_engine::model::{Control, ParameterRef, Route, SendMode, TrackId};
 use qtable_test_support::TestReceiver;
 use std::time::Duration;
 
-const SIZE: Size = Size::new(1000.0, 900.0);
+const SIZE: Size = Size::new(1400.0, 900.0);
 
+#[path = "event_pad_tests.rs"]
+mod event_pad;
+#[path = "grid_face_tests.rs"]
+mod grid_face;
+#[path = "name_tests.rs"]
+mod name;
 #[path = "number_drag_tests.rs"]
 mod number_drag;
 #[path = "reorder_drag_tests.rs"]
 mod reorder_drag;
+#[path = "toggle_key_tests.rs"]
+mod toggle_key;
+
+/// The device, without the window's key gate.
+fn face(app: &App, id: DeviceId) -> iced::Element<'_, Message> {
+    let device = app.project().device(id).unwrap().1;
+    super::super::super::frame::device(app, device, View::Track)
+}
 
 struct Interaction {
     clock: crate::gesture_clock::test::Clock,
@@ -36,11 +50,7 @@ impl Interaction {
     }
 
     fn bounds(app: &App, id: DeviceId, control: ControlId) -> Rectangle {
-        let mut widget = super::super::super::frame::device(
-            app,
-            app.project().device(id).unwrap().1,
-            View::Track,
-        );
+        let mut widget = face(app, id);
         crate::control_focus::test_registry::rectangles_in(&mut widget, SIZE)
             .into_iter()
             .find(|(id, _)| *id == control)
@@ -66,11 +76,7 @@ impl Interaction {
     /// together this way. `captured` is left as the last event's.
     fn batch(&mut self, app: &mut App, id: DeviceId, events: &[(Event, Point)]) -> Vec<Message> {
         self.clock.advance(Duration::from_millis(10));
-        let mut widget = super::super::super::frame::device(
-            app,
-            app.project().device(id).unwrap().1,
-            View::Track,
-        );
+        let mut widget = face(app, id);
         // Like the chain's horizontal scroll area: cursor coordinates are translated
         // into the content, while CursorMoved's position remains in window coordinates.
         if self.scroll_x > 0.0 {
@@ -84,6 +90,7 @@ impl Interaction {
             .width(SIZE.width)
             .into();
         }
+        let mut widget = crate::view::keyed(app, widget);
         self.tree.diff(&widget);
         let node = widget.as_widget_mut().layout(
             &mut self.tree,
@@ -162,11 +169,7 @@ impl Interaction {
         id: DeviceId,
         operation: &mut dyn iced::advanced::widget::Operation,
     ) {
-        let mut widget = super::super::super::frame::device(
-            app,
-            app.project().device(id).unwrap().1,
-            View::Track,
-        );
+        let mut widget = crate::view::keyed(app, face(app, id));
         self.tree.diff(&widget);
         let node = widget.as_widget_mut().layout(
             &mut self.tree,
@@ -191,9 +194,9 @@ impl Interaction {
             let Some(mut stream) = iced_runtime::task::into_stream(task) else {
                 continue;
             };
-            while let Some(action) = stream
-                .next()
-                .now_or_never()
+            // A batch of tasks may ask to be polled again before it gives its next action.
+            while let Some(action) = (0..4)
+                .find_map(|_| stream.next().now_or_never())
                 .expect("widget tasks must complete without external I/O")
             {
                 match action {
@@ -249,11 +252,7 @@ impl Interaction {
         let Some(directory) = std::env::var_os("QTABLE_TEST_FACE_CAPTURE_DIR") else {
             return;
         };
-        let mut widget = super::super::super::frame::device(
-            app,
-            app.project().device(id).unwrap().1,
-            View::Track,
-        );
+        let mut widget = crate::view::keyed(app, face(app, id));
         self.tree.diff(&widget);
         let node = widget.as_widget_mut().layout(
             &mut self.tree,
@@ -357,7 +356,7 @@ fn fixture(kind: Control, parameter: bool, expanded: bool) -> (App, DeviceId, Fa
     if !expanded {
         act(&mut app, Action::Fold(id));
         app.device_chain.entry.clear();
-        app.device_chain.field.clear();
+        app.device_chain.part.clear();
     }
     (app, id, field)
 }
@@ -660,18 +659,36 @@ fn number_and_text_keep_native_input_focus_and_typing_across_entry_selection() {
 
 #[test]
 fn toggle_and_enum_operate_on_the_first_interaction_while_selecting() {
-    for kind in [Control::Toggle, Control::Enum] {
+    for (kind, beside) in [
+        (Control::Toggle, false),
+        (Control::Enum, false),
+        (Control::Enum, true),
+    ] {
         for expanded in [true, false] {
             let (mut app, id, field) = fixture(kind, true, expanded);
+            if beside {
+                // With another under the same heading each has one row, and an Enum a dropdown.
+                let add = DefinitionEdit::AddParameter {
+                    path: OscAddress::Relative("/second".into()),
+                    name: "Second".into(),
+                };
+                definition(&mut app, id, add);
+            }
             let receiver = receiver(&mut app);
             let control = control(id, true);
             let bounds = Interaction::bounds(&app, id, control);
-            let point = bounds.center();
             let mut interaction = Interaction::new();
+            // The list's second row, of six.
+            let list = kind == Control::Enum && !beside;
+            let point = if list {
+                Point::new(bounds.center_x(), bounds.y + bounds.height * 0.25)
+            } else {
+                bounds.center()
+            };
             interaction.press(&mut app, id, point);
             interaction.release(&mut app, id, point);
             selection(&app, id, &field, expanded);
-            if kind == Control::Enum {
+            if beside {
                 no_send(&receiver);
                 // The menu opens below the dropdown; choose its second option.
                 let option = Point::new(point.x, bounds.y + bounds.height + 30.0);
@@ -835,7 +852,8 @@ fn event_controls_only_edit_current_values_and_the_first_bang_selects_and_fires_
             let expected = match kind {
                 Control::Text => OscArgument::String("cue".into()),
                 Control::Enum => OscArgument::String("Two".into()),
-                Control::Toggle => OscArgument::Bool(false),
+                // The second press lands on the value the first one chose, and changes nothing.
+                Control::Toggle => OscArgument::Bool(true),
                 Control::Dial => OscArgument::Float(0.4),
                 Control::Slider => OscArgument::Float(0.0),
                 Control::NumberBox => OscArgument::Float(0.25),
@@ -882,16 +900,7 @@ fn expanded_sliders_and_dials_keep_exact_typing_ready_after_escape_until_editor_
         let mut interaction = Interaction::new();
         interaction.press(&mut app, id, point);
         interaction.release(&mut app, id, point);
-        let task = crate::update::update(
-            &mut app,
-            Message::KeyPressed {
-                key: keyboard::Key::Character("0".into()),
-                modifiers: keyboard::Modifiers::NONE,
-                repeat: false,
-                ignored: true,
-            },
-        );
-        interaction.task(&mut app, id, task);
+        type_at(&mut interaction, &mut app, id, point, "0");
         assert_eq!(
             app.device_chain.face.exact.as_ref().unwrap(),
             &(field.clone(), "0".into())
@@ -912,16 +921,7 @@ fn expanded_sliders_and_dials_keep_exact_typing_ready_after_escape_until_editor_
         assert!(app.device_chain.face.exact.is_none());
         assert!(app.control_focus.has(control));
         assert_eq!(held_argument(&app, id, 0, 0), stored);
-        let task = crate::update::update(
-            &mut app,
-            Message::KeyPressed {
-                key: keyboard::Key::Character("7".into()),
-                modifiers: keyboard::Modifiers::NONE,
-                repeat: false,
-                ignored: true,
-            },
-        );
-        interaction.task(&mut app, id, task);
+        type_at(&mut interaction, &mut app, id, point, "7");
         interaction.step(
             &mut app,
             id,
@@ -955,11 +955,7 @@ fn composed_face_controls_have_one_focus_and_contextual_help_wrapper() {
         for expanded in [true, false] {
             let (mut app, id, _) = fixture(kind, false, expanded);
             let wanted = control(id, false);
-            let mut widget = super::super::super::frame::device(
-                &app,
-                app.project().device(id).unwrap().1,
-                View::Track,
-            );
+            let mut widget = face(&app, id);
             let controls = crate::control_focus::test_registry::rectangles_in(&mut widget, SIZE);
             assert_eq!(
                 controls.iter().filter(|(id, _)| *id == wanted).count(),
@@ -995,7 +991,7 @@ fn composed_face_controls_have_one_focus_and_contextual_help_wrapper() {
             let help = match kind {
                 Control::Text => crate::info::Id::SurfaceText,
                 Control::NumberBox => crate::info::Id::SurfaceNumber,
-                Control::Toggle => crate::info::Id::SurfaceToggle,
+                Control::Toggle => crate::info::Id::SurfaceSwitch,
                 Control::Enum => crate::info::Id::SurfaceEnum,
                 _ => crate::info::Id::SurfaceValue,
             };
@@ -1056,11 +1052,7 @@ fn composed_face_focus_draws_brackets_for_slider_and_dial_and_one_box_for_number
             let wanted = control(id, false);
             let bounds = Interaction::bounds(&app, id, wanted);
             let _ = crate::update::update(&mut app, Message::ControlFocused(wanted));
-            let mut widget = super::super::super::frame::device(
-                &app,
-                app.project().device(id).unwrap().1,
-                View::Track,
-            );
+            let mut widget = face(&app, id);
             let mut tree = Tree::new(&widget);
             let mut renderer = crate::grid::test_renderer();
             let node = widget.as_widget_mut().layout(
@@ -1078,9 +1070,9 @@ fn composed_face_focus_draws_brackets_for_slider_and_dial_and_one_box_for_number
                 &Rectangle::with_size(SIZE),
             );
             let pixels =
-                renderer.screenshot(Size::new(1000, 900), 1.0, app.theme.detail_view_background);
+                renderer.screenshot(Size::new(1400, 900), 1.0, app.theme.detail_view_background);
             let pixel = |x: f32, y: f32| {
-                let offset = (y.ceil() as usize * 1000 + x.ceil() as usize) * 4;
+                let offset = (y.ceil() as usize * 1400 + x.ceil() as usize) * 4;
                 &pixels[offset..offset + 4]
             };
             let stroke = app.theme.focus_stroke.into_rgba8();
@@ -1157,7 +1149,7 @@ fn slider_click_then_type_commits_with_enter_click_outside_or_window_blur() {
                     act(&mut app, Action::Add(id, true));
                     if !expanded {
                         app.device_chain.entry.clear();
-                        app.device_chain.field.clear();
+                        app.device_chain.part.clear();
                     }
                 }
                 let receiver = receiver(&mut app);
@@ -1170,18 +1162,8 @@ fn slider_click_then_type_commits_with_enter_click_outside_or_window_blur() {
                 assert!(app.control_focus.has(control));
                 assert_eq!(app.project_revision(), revision);
                 no_send(&receiver);
-                // The window subscription forwards the uncaptured first digit, starting
-                // the existing Number input. Run its complete returned task on the tree.
-                let task = crate::update::update(
-                    &mut app,
-                    Message::KeyPressed {
-                        key: keyboard::Key::Character("0".into()),
-                        modifiers: keyboard::Modifiers::NONE,
-                        repeat: false,
-                        ignored: true,
-                    },
-                );
-                interaction.task(&mut app, id, task);
+                // The window's gate forwards the first digit, starting the Number input.
+                type_at(&mut interaction, &mut app, id, point, "0");
                 for ch in [".", "2", "5"] {
                     interaction.step(
                         &mut app,
@@ -1312,8 +1294,8 @@ fn exact_blur_reply_ignores_stale_drafts_projects_and_focus() {
     }
 }
 
-/// Types at the selected control as the window does: the first character reaches the app, whose
-/// task opens the field, and the field takes the rest.
+/// Types at the selected control as the window does: the gate hands the first character to the app,
+/// whose task opens the field, and the field takes the rest.
 fn type_at(
     interaction: &mut Interaction,
     app: &mut App,
@@ -1321,18 +1303,7 @@ fn type_at(
     point: Point,
     characters: &str,
 ) {
-    let mut characters = characters.chars().map(|c| c.to_string());
-    let task = crate::update::update(
-        app,
-        Message::KeyPressed {
-            key: keyboard::Key::Character(characters.next().unwrap().into()),
-            modifiers: keyboard::Modifiers::NONE,
-            repeat: false,
-            ignored: true,
-        },
-    );
-    interaction.task(app, id, task);
-    for c in characters {
+    for c in characters.chars().map(|c| c.to_string()) {
         let key = key(
             keyboard::Key::Character(c.clone().into()),
             Some(&c),

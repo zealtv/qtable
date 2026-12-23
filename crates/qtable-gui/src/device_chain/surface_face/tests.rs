@@ -1,4 +1,4 @@
-use super::view::{EDITOR_WIDTH, ENTRY_WIDTH, INSPECTOR_WIDTH};
+use super::view::{EDITOR_WIDTH, PANEL_WIDTH, RAIL_WIDTH};
 
 /// Room to lay a device out in: an expanded Surface holds its two editors (555 px) left of a face
 /// that grows with its definitions, so a narrower test layout would squeeze the face off its end.
@@ -35,11 +35,20 @@ fn app() -> (App, DeviceId) {
     (app, id)
 }
 
+/// An added entry opens on its own path (`display_tests`); here it stands on its first argument, as a
+/// chosen entry does, since most of these tests look at the argument's fields.
 fn act(app: &mut App, action: Action) {
+    let added = match action {
+        Action::Add(id, _) => Some(id),
+        _ => None,
+    };
     let _ = crate::update::update(
         app,
         Message::Device(crate::device_chain::Action::Surface(action)),
     );
+    if let Some(id) = added {
+        app.device_chain.part.remove(&id);
+    }
 }
 
 fn field(app: &mut App, key: DraftKey, text: &str) {
@@ -627,16 +636,10 @@ fn click_help(app: &App, id: DeviceId, help: crate::info::Id) -> Vec<Message> {
     use crate::control_focus::View;
     use iced::advanced::{Layout, Shell, layout, widget::Tree};
     use iced::{Event, Point, Rectangle, Size, mouse};
-    let (_, surface) = surface(app, id).unwrap();
-    let key = selected(app, id).unwrap();
-    let mode = match entry(surface, &key).unwrap() {
-        Entry::Event(_) => None,
-        Entry::Parameter(p) => Some(p.send_mode),
-    };
-    let mut widget = super::definitions::view(app, id, &key, fields(app, id), mode, View::Track);
+    let mut widget = super::panel::view(app, id, View::Track);
     let renderer = crate::grid::test_renderer();
     let mut tree = Tree::new(&widget);
-    let size = Size::new(super::view::INSPECTOR_WIDTH - 16.0, 2000.0);
+    let size = Size::new(super::view::PANEL_WIDTH - 16.0, 2000.0);
     let node =
         widget
             .as_widget_mut()
@@ -1178,13 +1181,7 @@ fn rendered_disclosure_toggle_slider_and_trigger_use_their_own_controls() {
     }
     assert_eq!(held(&app, id, 1, 0), Some(0.0));
     assert!(app.control_focus.has(slider));
-    let task = keyboard(
-        &mut app,
-        &iced::keyboard::Key::Character("0".into()),
-        iced::keyboard::Modifiers::NONE,
-        true,
-    );
-    assert!(task.is_some());
+    let _ = crate::update::update(&mut app, Message::NumberTyped(slider, "0".into()));
     assert!(app.device_chain.face.exact.is_some());
     let _ = crate::update::update(&mut app, Message::CancelField);
     let fire = ControlId::field_action(
@@ -1311,8 +1308,8 @@ fn rendered_dial_drag_previews_on_release_and_blur_commits_then_exact_entry_work
         .find(|(id, _)| *id == control)
         .unwrap()
         .1;
-    assert_eq!(bounds.width, crate::control::dial::WIDTH);
-    assert_eq!(bounds.height, crate::control::dial::HEIGHT);
+    // Alone under its heading, the parameter takes both rows, and its dial the room under its name.
+    assert_eq!((bounds.width, bounds.height), (110.0, 101.0));
     drop(widget);
     let width = super::super::width(
         app.project().device(id).unwrap().1,
@@ -1343,15 +1340,8 @@ fn rendered_dial_drag_previews_on_release_and_blur_commits_then_exact_entry_work
     }
     assert_eq!(values, 2, "one drag step and one blur release");
     assert!(app.control_focus.has(control));
-    assert!(
-        keyboard(
-            &mut app,
-            &iced::keyboard::Key::Character("0".into()),
-            iced::keyboard::Modifiers::NONE,
-            true
-        )
-        .is_some()
-    );
+    let _ = crate::update::update(&mut app, Message::NumberTyped(control, "0".into()));
+    assert!(app.device_chain.face.exact.is_some());
     act(&mut app, Action::Exact(key, "0.625".into()));
     commit_exact(&mut app);
     assert_eq!(held(&app, id, 0, 0), Some(0.625));
@@ -1595,7 +1585,7 @@ fn option_add_uses_free_small_numbers_even_with_large_existing_values() {
 }
 
 #[test]
-fn cells_are_118_wide_with_the_bang_at_the_top_right_and_110_px_controls() {
+fn cells_are_118_wide_with_a_bare_event_all_pad_and_a_lone_control_as_large_as_its_cell() {
     use crate::control_focus::View;
     use crate::drafts::ControlId;
     let (mut app, id) = app();
@@ -1636,19 +1626,19 @@ fn cells_are_118_wide_with_the_bang_at_the_top_right_and_110_px_controls() {
         View::Track,
         DraftKey::Surface(id, SurfaceField::Face(true, 0, 0)),
     ));
-    assert_eq!((fire.width, fire.height), (18.0, 18.0));
-    assert_eq!(one.width, 110.0);
-    // The cell's right edge sits 4 px beyond the controls; the bang abuts the 1 px edge.
-    // Parameters always start a new column, 4 px beyond the events' cell.
-    assert_eq!(one.x, fire.x + fire.width + 1.0 + 4.0 + 1.0 + 3.0);
-    // Both sections sit under a 16 px heading (24 px is the frame's header and 4 px inset), then
-    // each cell's 18 px title strip.
-    assert_eq!(fire.y, 24.0 + 16.0 + 1.0);
-    assert!(one.y >= fire.y + 18.0);
+    // The event stands alone under its heading, on both rows; the two parameters share a column.
+    assert_eq!((fire.width, fire.height), (118.0, 126.0));
+    assert_eq!((one.width, one.height), (110.0, 36.0));
+    // Parameters always start a new column, 4 px beyond the events' cell, which is all pad.
+    assert_eq!(one.x, fire.x + fire.width + 4.0 + 1.0 + 3.0);
+    // Both sections sit under a 15 px heading (24 px is the frame's header and 4 px inset); the
+    // parameter's control comes under its name's 18 px line.
+    assert_eq!(fire.y, 24.0 + 15.0);
+    assert!(one.y >= fire.y + 1.0 + 18.0);
 }
 
 #[test]
-fn headings_sit_over_each_section_and_enum_labels_over_their_dropdowns() {
+fn headings_sit_over_each_section_and_an_event_s_enum_stands_after_its_label() {
     use crate::control_focus::{ControlOwner, View};
     use crate::drafts::ControlId;
     let (mut app, id) = app();
@@ -1696,33 +1686,36 @@ fn headings_sit_over_each_section_and_enum_labels_over_their_dropdowns() {
             DraftKey::Surface(id, SurfaceField::Face(parameter, 0, 0)),
         ))
     };
-    // Cells start below the 16 px heading; an event's Enum drops 14 + 2 px for its label, a
-    // one-field parameter's (named by its title strip) does not.
-    assert_eq!(fire.y, 24.0 + 16.0 + 1.0);
-    assert_eq!(field(false).y, fire.y + 18.0 + 2.0 + 14.0 + 2.0);
-    assert_eq!(field(true).y, fire.y + 18.0 + 2.0);
-    // Focus now belongs to the dropdown itself, whose natural height fits within the
-    // unchanged 20 px face row (the removed outer wrapper used to report the row bounds).
-    assert!(field(false).height > 0.0 && field(false).height <= 20.0);
-    assert_eq!(field(false).height, field(true).height);
-    assert_eq!(field(false).width, 110.0);
+    // Cells start below the 15 px heading, and each of these takes both rows. An event's Enum stands
+    // at the top of its cell, half a cell wide after its label, with the pad 3 px under it; a
+    // parameter's, named by the line above it, is a list in the rest of its cell.
+    let top = 24.0 + 15.0 + 1.0;
+    assert_eq!(fire.y, top + 3.0 + 20.0 + 3.0);
+    assert_eq!((fire.width, fire.height), (110.0, 95.0));
+    assert_eq!(field(false).width, 53.0);
+    assert_eq!(field(false).x + 53.0, fire.x + fire.width);
+    // Focus belongs to the dropdown itself, whose natural height fits within the 20 px row.
+    let height = field(false).height;
+    assert!(height > 0.0 && height <= 20.0, "{height}");
+    assert_eq!(field(true).y, top + 18.0 + 2.0);
+    assert_eq!((field(true).width, field(true).height), (110.0, 101.0));
 }
 
 #[test]
-fn number_text_and_enum_share_one_labelled_row_with_the_label_above() {
+fn a_number_a_text_and_an_enum_share_a_row_in_which_the_text_has_two_places() {
     use crate::control_focus::{ControlOwner, View};
     use crate::drafts::ControlId;
     use qtable_engine::model::Control as Kind;
     let (mut app, id) = app();
     act(&mut app, Action::Add(id, false));
     let entry = selected(&app, id).unwrap();
-    for _ in 0..3 {
+    for value_type in [FieldType::Float, FieldType::String, FieldType::String] {
         definition(
             &mut app,
             id,
             DefinitionEdit::AddField {
                 entry: entry.clone(),
-                value_type: FieldType::String,
+                value_type,
             },
         );
     }
@@ -1759,25 +1752,18 @@ fn number_text_and_enum_share_one_labelled_row_with_the_label_above() {
             .1
     };
     let (number, text, enumeration) = (field(0), field(1), field(2));
-    // The input fills the 110 px row; its label sits in the 14 px row above, so the first
-    // field starts 14 + 2 px below the strip's gap, and each labelled row is 36 px plus 2 px.
-    // Focus follows each input's natural bounds inside the unchanged 20 px row.
-    for bounds in [number, text, enumeration] {
-        assert_eq!(bounds.width, 110.0);
-        assert!(bounds.height > 0.0 && bounds.height <= 20.0);
-        assert_eq!(bounds.x, number.x);
-    }
-    assert_eq!(text.y, number.y + 36.0 + 2.0);
-    assert_eq!(enumeration.y, text.y + 36.0 + 2.0);
-    assert!(
-        collapsed::label_row(Kind::NumberBox)
-            && collapsed::label_row(Kind::Text)
-            && collapsed::label_row(Kind::Enum)
+    // Four places on the 232 px of a module two columns wide, 4 px apart. Focus follows each input's
+    // natural bounds inside its 20 px row.
+    assert_eq!(
+        [number.width, text.width, enumeration.width],
+        [55.0, 114.0, 55.0]
     );
+    assert_eq!(text.x, number.x + 55.0 + 4.0);
+    assert_eq!(enumeration.x, text.x + 114.0 + 4.0);
+    let middles = [number, text, enumeration].map(|b| b.center_y());
     assert!(
-        !collapsed::label_row(Kind::Toggle)
-            && !collapsed::label_row(Kind::Slider)
-            && !collapsed::label_row(Kind::Dial)
+        middles.iter().all(|y| (y - middles[0]).abs() <= 1.0),
+        "{middles:?}"
     );
 }
 
@@ -1816,7 +1802,7 @@ fn click_point(app: &App, id: DeviceId, point: iced::Point) -> Vec<Message> {
     messages
 }
 
-/// The first event's bang, and a point on the title strip to its left.
+/// The first event's pad, and a point on its name.
 fn first_title(app: &App, id: DeviceId) -> (iced::Rectangle, iced::Point) {
     use crate::control_focus::View;
     use crate::drafts::ControlId;
@@ -1834,11 +1820,11 @@ fn first_title(app: &App, id: DeviceId) -> (iced::Rectangle, iced::Point) {
         })
         .unwrap()
         .1;
-    (fire, iced::Point::new(fire.x - 20.0, fire.center_y()))
+    (fire, iced::Point::new(fire.x + 20.0, fire.y + 9.0))
 }
 
 #[test]
-fn clicking_a_title_strip_selects_the_entry_only_while_expanded() {
+fn clicking_a_name_selects_the_entry_only_while_expanded() {
     let (mut app, id) = app();
     act(&mut app, Action::Add(id, false));
     let first = selected(&app, id).unwrap();
@@ -1849,12 +1835,21 @@ fn clicking_a_title_strip_selects_the_entry_only_while_expanded() {
         let _ = crate::update::update(&mut app, message);
     }
     assert_eq!(selected(&app, id), Some(first.clone()));
-    // Collapsed, the title selects nothing.
+    // Collapsed, the name is part of the pad: it selects nothing, and fires.
     act(&mut app, Action::Fold(id));
     let second = surface_keys(&app, id)[1].clone();
     act(&mut app, Action::Select(id, second));
     let (_, title) = first_title(&app, id);
-    assert!(click_point(&app, id, title).is_empty());
+    let messages = click_point(&app, id, title);
+    let surface = |m: &Message| match m {
+        Message::Device(crate::device_chain::Action::Surface(action)) => Some(action.clone()),
+        _ => None,
+    };
+    let actions: Vec<_> = messages.iter().filter_map(surface).collect();
+    assert!(
+        matches!(&actions[..], [Action::Fire(_, key)] if *key == first),
+        "{messages:?}"
+    );
 }
 
 #[test]
@@ -1870,7 +1865,7 @@ fn expanding_puts_the_entry_editor_left_of_the_face_and_folding_removes_both_edi
     assert!(device(&app).expanded);
     assert_eq!(
         super::super::face::width(&device(&app), &app.project().definitions),
-        face + 1.0 + EDITOR_WIDTH
+        face.max(196.0) + 1.0 + EDITOR_WIDTH
     );
     let expanded_bang = first_title(&app, id).0;
     act(&mut app, Action::Fold(id));
@@ -1942,7 +1937,10 @@ fn tabs_pick_the_edited_field_and_follow_adds_and_entry_changes() {
     let (mut app, id, entry) = three_fields();
     let keys: Vec<_> = fields(&app, id).iter().map(|f| f.key.clone()).collect();
     assert_eq!(tab(&app, id), keys[2], "a new field opens on its own tab");
-    act(&mut app, Action::SelectField(id, keys[0].clone()));
+    act(
+        &mut app,
+        Action::SelectPart(id, display::Part::Argument(keys[0].clone())),
+    );
     assert_eq!(tab(&app, id), keys[0]);
     // The tab leaves with a different entry, and the new entry opens on its first field.
     act(&mut app, Action::Add(id, true));
@@ -1952,7 +1950,10 @@ fn tabs_pick_the_edited_field_and_follow_adds_and_entry_changes() {
     assert_eq!(tab(&app, id), keys[0]);
     // A draft typed under one tab does not carry to the next.
     property(&mut app, id, 0, DefinitionField::Min, "-");
-    act(&mut app, Action::SelectField(id, keys[1].clone()));
+    act(
+        &mut app,
+        Action::SelectPart(id, display::Part::Argument(keys[1].clone())),
+    );
     assert!(app.drafts.values.is_empty());
 }
 
@@ -1960,7 +1961,10 @@ fn tabs_pick_the_edited_field_and_follow_adds_and_entry_changes() {
 fn the_selected_tab_reorders_and_deletes_its_field() {
     let (mut app, id, entry) = three_fields();
     let keys: Vec<_> = fields(&app, id).iter().map(|f| f.key.clone()).collect();
-    act(&mut app, Action::SelectField(id, keys[1].clone()));
+    act(
+        &mut app,
+        Action::SelectPart(id, display::Part::Argument(keys[1].clone())),
+    );
     definition(
         &mut app,
         id,
@@ -1982,7 +1986,10 @@ fn the_selected_tab_reorders_and_deletes_its_field() {
         },
     );
     assert_eq!(tab(&app, id), keys[0], "the neighbour takes over");
-    act(&mut app, Action::SelectField(id, keys[2].clone()));
+    act(
+        &mut app,
+        Action::SelectPart(id, display::Part::Argument(keys[2].clone())),
+    );
     definition(
         &mut app,
         id,
@@ -2002,11 +2009,11 @@ fn the_editor_renders_one_field_block_and_one_tab_per_field() {
     property(&mut app, id, 1, DefinitionField::Name, "y");
     let keys: Vec<_> = fields(&app, id).iter().map(|f| f.key.clone()).collect();
     // The first tab found is field 1's (named x): clicking it selects that field.
-    let messages = click_help(&app, id, Id::SurfaceFieldTab);
+    let messages = click_help(&app, id, Id::SurfacePartArgument);
     assert!(matches!(
         messages.as_slice(),
         [Message::Device(crate::device_chain::Action::Surface(
-            Action::SelectField(_, key)
+            Action::SelectPart(_, display::Part::Argument(key))
         ))] if *key == keys[0]
     ));
     // The block under the strip belongs to the tab: field 3's Name input only.
@@ -2054,7 +2061,10 @@ fn the_face_outlines_the_control_of_the_edited_field_only() {
     let keys: Vec<_> = fields(&app, id).iter().map(|f| f.key.clone()).collect();
     let outline = app.theme.selection_background.into_rgba8();
     for (shown, other) in [(0, 1), (2, 0)] {
-        act(&mut app, Action::SelectField(id, keys[shown].clone()));
+        act(
+            &mut app,
+            Action::SelectPart(id, display::Part::Argument(keys[shown].clone())),
+        );
         let mut widget =
             super::super::frame::device(&app, app.project().device(id).unwrap().1, View::Track);
         let rectangles = crate::control_focus::test_registry::rectangles_in(&mut widget, ROOM);
@@ -2067,7 +2077,7 @@ fn the_face_outlines_the_control_of_the_edited_field_only() {
         };
         let mut renderer = crate::grid::test_renderer();
         let mut tree = Tree::new(&widget);
-        let size = Size::new(800.0, 400.0);
+        let size = Size::new(1200.0, 400.0);
         let node = widget.as_widget_mut().layout(
             &mut tree,
             &renderer,
@@ -2082,11 +2092,11 @@ fn the_face_outlines_the_control_of_the_edited_field_only() {
             mouse::Cursor::Unavailable,
             &Rectangle::with_size(size),
         );
-        let pixels = renderer.screenshot(Size::new(800, 400), 1.0, Color::BLACK);
+        let pixels = renderer.screenshot(Size::new(1200, 400), 1.0, Color::BLACK);
         // The left edge, halfway down the control.
         let edge = |position: usize| {
             let b = bounds(position);
-            let at = ((b.y as u32 + 10) * 800 + b.x as u32) as usize * 4;
+            let at = ((b.y as u32 + 10) * 1200 + b.x as u32) as usize * 4;
             pixels[at..at + 4].to_vec()
         };
         assert_eq!(edge(shown), outline, "field {shown} is outlined");
@@ -2139,8 +2149,7 @@ fn number_boxes_and_editor_numbers_use_compact_device_widths() {
             "{property:?}"
         );
     }
-    // Type and Control are short choices, at least the 72 px one, but fill their column so
-    // they end on the row's edge (2026-12-19).
+    // Type and Control are short choices, on their own row with the argument's Name.
     let content_end = EDITOR_WIDTH - f32::from(detail::PANEL_INSET);
     for name in ["type", "control"] {
         let control = ControlId::field_action(
@@ -2150,7 +2159,7 @@ fn number_boxes_and_editor_numbers_use_compact_device_widths() {
         );
         let r = bounds(control);
         assert!(r.width >= detail::DEVICE_CHOICE_WIDTH, "{name}: {r:?}");
-        assert_eq!(r.x + r.width, content_end, "{name}");
+        assert!(r.x + r.width < content_end, "{name}");
     }
     let min = bounds(field_id(SurfaceField::Definition(0, DefinitionField::Min)));
     let max = bounds(field_id(SurfaceField::Definition(0, DefinitionField::Max)));
@@ -2163,7 +2172,7 @@ fn number_boxes_and_editor_numbers_use_compact_device_widths() {
 }
 
 #[test]
-fn the_expanded_surface_lays_out_entry_editor_argument_inspector_and_face_without_scrolling() {
+fn the_expanded_surface_lays_out_rail_panel_and_face_without_scrolling() {
     use crate::control_focus::View;
     use crate::drafts::ControlId;
     use crate::style::detail;
@@ -2182,20 +2191,20 @@ fn the_expanded_surface_lays_out_entry_editor_argument_inspector_and_face_withou
     let bounds = |control| rectangles.iter().find(|(id, _)| *id == control).unwrap().1;
     let field = |field| ControlId::field(View::Track, DraftKey::Surface(id, field));
     let target_path = bounds(field(SurfaceField::Path));
-    let entry_path = bounds(field(SurfaceField::EntryPath));
+    let entry_name = bounds(field(SurfaceField::Name));
     let argument_name = bounds(field(SurfaceField::Definition(0, DefinitionField::Name)));
     let face_control = bounds(field(SurfaceField::Face(true, 0, 0)));
-    let entry_area = 0.0..ENTRY_WIDTH;
-    let inspector_area = entry_area.end + 1.0..entry_area.end + 1.0 + INSPECTOR_WIDTH;
+    let rail = 0.0..RAIL_WIDTH;
+    let panel = rail.end + 1.0..rail.end + 1.0 + PANEL_WIDTH;
     let face_area = EDITOR_WIDTH + 1.0..EDITOR_WIDTH + 1.0 + face;
-    // Target Path, the entry's fields and Delete sit in the entry column; the argument's
-    // fields in the inspector to its right; the face after both.
-    for control in [target_path, entry_path] {
-        assert!(entry_area.contains(&control.x));
-        assert!(control.x + control.width <= entry_area.end);
+    // The Target Path sits in the rail; the entry's Name and the argument's fields in the panel at its
+    // right; the face after both.
+    assert!(rail.contains(&target_path.x));
+    assert!(target_path.x + target_path.width <= rail.end);
+    for control in [entry_name, argument_name] {
+        assert!(panel.contains(&control.x));
+        assert!(control.x + control.width <= panel.end);
     }
-    assert!(inspector_area.contains(&argument_name.x));
-    assert!(argument_name.x + argument_name.width <= inspector_area.end);
     assert!(face_area.contains(&face_control.x));
     assert!(face_control.x + face_control.width <= face_area.end);
     // A typical argument needs no vertical scroll: every control ends above the body inset.
@@ -2211,10 +2220,10 @@ fn the_expanded_surface_lays_out_entry_editor_argument_inspector_and_face_withou
     }
 }
 
-/// Tour feedback, 2026-10-16: "type and control should be grouped. So perhaps control should be below
-/// type. And range should be grouped with minimum and maximum somehow."
+/// Asked for on 2026-10-16: "type and control should be grouped", and "range should be grouped with
+/// minimum and maximum somehow". One row says what the argument is, the next its numbers.
 #[test]
-fn the_inspector_groups_control_under_type_range_over_min_and_max_and_threshold_apart() {
+fn the_panel_groups_type_with_control_and_a_numbers_limits_in_one_row() {
     use crate::control_focus::View;
     use crate::drafts::ControlId;
     use crate::style::detail;
@@ -2263,21 +2272,23 @@ fn the_inspector_groups_control_under_type_range_over_min_and_max_and_threshold_
                 key(DefinitionField::Threshold),
             ))
         });
-        // Control sits directly below Type: the same column, the next row.
-        assert_eq!(control.x, kind.x, "parameter {parameter}");
-        assert_eq!(control.width, kind.width);
-        assert!(control.y > kind.y && control.y < kind.y + 2.0 * kind.height);
-        assert_eq!(kind.y, name.y);
-        // Min and Max share a row below Control, with a rule's room between the groups.
+        // Name, Type and Control in one row, in that order.
+        assert_eq!(
+            (name.y, kind.y),
+            (kind.y, control.y),
+            "parameter {parameter}"
+        );
+        assert!(name.x + name.width <= kind.x && kind.x + kind.width <= control.x);
+        // Min and Max share the row below, each under its label.
         assert_eq!(min.y, max.y);
-        assert!(min.y > control.y + control.height + 2.0 * detail::CONTROL_GAP);
+        assert!(min.y >= control.y + control.height + 2.0 * detail::CONTROL_GAP);
         if !parameter {
             // The Range switch heads its row: Range | Min | Max, the switch first and as wide as
             // a column, not shrunk to its label.
             let range = bounds(action(DefinitionField::Min, "range"));
             assert_eq!(range.y + range.height / 2.0, min.y + min.height / 2.0);
             assert!(range.x + range.width <= min.x && min.x < max.x);
-            assert!(range.width > 60.0, "range {range:?}");
+            assert_eq!((range.x, range.y), (name.x, min.y), "{range:?}");
             assert!(range.y > control.y + control.height);
         }
         let limit = detail::DEVICE_TITLE_HEIGHT + detail::DEVICE_BODY_HEIGHT
@@ -2292,49 +2303,68 @@ fn the_inspector_groups_control_under_type_range_over_min_and_max_and_threshold_
             );
             continue;
         };
-        // Threshold governs sending, so it forms its own group below Min and Max, a rule's room
-        // away, in the left column, and the body still ends below it (no vertical scroll).
-        assert!(threshold.y > min.y + min.height + 2.0 * detail::CONTROL_GAP);
-        assert_eq!(threshold.x, min.x);
+        // Threshold ends the row, where an event has its Range switch before it. The body still ends
+        // below it (no scroll).
+        assert_eq!(threshold.y, min.y);
+        assert!(threshold.x >= max.x + max.width);
         assert_eq!(threshold.height, min.height, "Threshold is squeezed");
         let slack = limit - (threshold.y + threshold.height);
         assert!(slack >= 0.0, "slack {slack}");
     }
 }
 
-/// Tour feedback, 2026-11-02: "you have argument one, argument two, then the plus."
+/// The buttons for the whole entry end its first row, + Arg and then Delete, and stay put whatever is
+/// shown below; ◀ ▶ and Remove are the shown argument's own, level with its fields.
 #[test]
-fn the_add_argument_button_follows_the_last_tab() {
+fn the_entrys_buttons_hold_still_and_an_arguments_stand_with_its_fields() {
     use crate::control_focus::View;
     use crate::drafts::ControlId;
     let (mut app, id) = app();
     act(&mut app, Action::Add(id, true));
-    let entry = selected(&app, id).unwrap();
-    definition(
-        &mut app,
-        id,
-        DefinitionEdit::AddField {
-            entry,
-            value_type: qtable_engine::model::FieldType::Float,
-        },
-    );
-    let mut widget =
-        super::super::frame::device(&app, app.project().device(id).unwrap().1, View::Track);
-    let rectangles = crate::control_focus::test_registry::rectangles_in(
-        &mut widget,
-        iced::Size::new(1000.0, 900.0),
-    );
-    // Each button keys on the index of the editor that builds it: tabs their own, "+" the first.
-    let action = |index, name| {
-        let key = DraftKey::Surface(id, SurfaceField::Definition(index, DefinitionField::Name));
+    let place = |app: &App, name| {
+        let key = DraftKey::Surface(id, SurfaceField::Definition(0, DefinitionField::Name));
         let wanted = ControlId::field_action(View::Track, key, name);
-        rectangles.iter().find(|(c, _)| *c == wanted).unwrap().1
+        let mut widget =
+            super::super::frame::device(app, app.project().device(id).unwrap().1, View::Track);
+        let found = crate::control_focus::test_registry::rectangles_in(&mut widget, ROOM);
+        found
+            .into_iter()
+            .find(|(c, _)| *c == wanted)
+            .map(|(_, r)| r)
     };
-    let (tab, add, back) = (action(1, "tab"), action(0, "add-field"), action(1, "up"));
-    assert_eq!(tab.y + tab.height / 2.0, add.y + add.height / 2.0);
-    assert!(add.x >= tab.x + tab.width, "tab {tab:?} add {add:?}");
-    assert!(add.x < tab.x + tab.width + 12.0, "tab {tab:?} add {add:?}");
-    assert!(add.x + add.width < back.x, "add {add:?} back {back:?}");
+    let button = |app: &App, name| {
+        let owner = crate::control_focus::ControlOwner::Device(id);
+        let wanted = ControlId::action(View::Track, name, owner);
+        let mut widget =
+            super::super::frame::device(app, app.project().device(id).unwrap().1, View::Track);
+        let found = crate::control_focus::test_registry::rectangles_in(&mut widget, ROOM);
+        found.into_iter().find(|(c, _)| *c == wanted).unwrap().1
+    };
+    let whole = |app: &App| {
+        (
+            button(app, "target-add-argument"),
+            button(app, "target-delete-entry"),
+        )
+    };
+    let (add, delete) = whole(&app);
+    let content_end = EDITOR_WIDTH - f32::from(crate::style::detail::PANEL_INSET);
+    assert_eq!((add.y, add.height), (delete.y, delete.height));
+    assert!(add.x + add.width <= delete.x);
+    assert!((delete.x + delete.width - content_end).abs() < 0.01);
+    let (kind, remove) = (place(&app, "type"), place(&app, "remove"));
+    let (kind, remove) = (kind.unwrap(), remove.unwrap());
+    assert_eq!((kind.y, kind.height), (remove.y, remove.height));
+    assert!((remove.x + remove.width - content_end).abs() < 0.01);
+    act(&mut app, Action::Add(id, false));
+    assert!(
+        place(&app, "remove").is_none(),
+        "a new event has no argument"
+    );
+    let (new_add, new_delete) = whole(&app);
+    for (now, before) in [(new_add, add), (new_delete, delete)] {
+        assert_eq!(now.y, before.y);
+        assert!((now.x - before.x).abs() < 0.01, "{now:?} {before:?}");
+    }
 }
 
 #[test]
@@ -2439,7 +2469,7 @@ fn the_send_group_shows_for_a_continuous_parameter_argument_only() {
     }
 }
 
-/// What the inspector of the first argument of a new parameter or event shows of its kind-
+/// What the panel for the first argument of a new parameter or event shows of its kind-
 /// dependent controls: (Range switch, Min, Max, option Value).
 fn kind_dependent_controls(app: &App, id: DeviceId) -> (bool, bool, bool, bool) {
     use crate::control_focus::View;
@@ -2681,12 +2711,12 @@ fn a_face_edit_while_collapsed_selects_no_entry() {
     let (mut app, id) = event_and_two_argument_parameter();
     act(&mut app, Action::Fold(id));
     app.device_chain.entry.clear();
-    app.device_chain.field.clear();
+    app.device_chain.part.clear();
     let field = face_field(&app, id, true, 0, 1);
     act(&mut app, Action::Value(field.clone(), 0.5, true));
     assert_eq!(held(&app, id, 0, 1), Some(0.5));
     assert_eq!(selected(&app, id), None);
-    assert!(app.device_chain.field.is_empty());
+    assert!(app.device_chain.part.is_empty());
     let control = crate::drafts::ControlId::field(
         crate::control_focus::View::Track,
         DraftKey::Surface(id, SurfaceField::Face(true, 0, 0)),
@@ -2860,9 +2890,9 @@ fn firing_an_event_with_an_empty_imported_text_argument_says_so_in_the_status_ba
     assert_eq!(fire(vec![with_text]).status.message(), None);
 }
 
-/// The argument inspector sits between the entry editor and the face, so an argument that adds
-/// a face column grows the device at its right and leaves both editors where they were (decided
-/// 2026-12-19: with the inspector after the face, it jumped a column sideways).
+/// The panel sits between the rail and the face, so an argument that adds
+/// a face column grows the device at its right and leaves both where they were (decided
+/// 2026-12-19: with the argument's fields after the face, it jumped a column sideways).
 #[test]
 fn an_argument_that_adds_a_face_column_leaves_the_inspector_in_place() {
     use crate::control_focus::View;
@@ -2872,7 +2902,7 @@ fn an_argument_that_adds_a_face_column_leaves_the_inspector_in_place() {
     act(&mut app, Action::Add(id, true));
     act(&mut app, Action::Add(id, true));
     let parameter = selected(&app, id).unwrap();
-    // The inspector's Name field, wherever the selected argument's tab is, and the face's width.
+    // The panel's Name field, wherever the selected argument's tab is, and the face's width.
     let measure = |app: &App| {
         let mut widget =
             super::super::frame::device(app, app.project().device(id).unwrap().1, View::Track);
@@ -2892,7 +2922,7 @@ fn an_argument_that_adds_a_face_column_leaves_the_inspector_in_place() {
         (name, face)
     };
     let (start, mut face) = measure(&app);
-    let inspector = ENTRY_WIDTH + 1.0..EDITOR_WIDTH;
+    let inspector = RAIL_WIDTH + 1.0..EDITOR_WIDTH;
     assert!(inspector.contains(&start.x), "{start:?}");
     let mut grew = 0;
     for _ in 0..8 {
@@ -2916,9 +2946,9 @@ fn an_argument_that_adds_a_face_column_leaves_the_inspector_in_place() {
 }
 
 /// The expanded Surface's edges, for the three kinds the editor's captures show: a Float Slider
-/// parameter, a String Enum parameter and a Float Number event. The entry editor's fields start at
-/// one x inside and outside the dependants bracket; Type, Control, + Option and every × end on
-/// the inspector's content edge; and the controls of each inspector row share top and bottom.
+/// parameter, a String Enum parameter and a Float Number event. Name, Type and Control keep one place
+/// whatever the kind; + Option, every × and Delete end on the panel's content edge; and the controls of
+/// each row share top and bottom.
 #[test]
 fn the_surface_editors_share_their_field_edges_and_row_lines() {
     use crate::control_focus::View;
@@ -2983,6 +3013,7 @@ fn the_surface_editors_share_their_field_edges_and_row_lines() {
             Kind::NumberBox,
         ),
     ];
+    let mut places = None;
     for (name, parameter, shape, kind) in cases {
         let (mut app, id) = app();
         act(&mut app, Action::Add(id, parameter));
@@ -3010,30 +3041,24 @@ fn the_surface_editors_share_their_field_edges_and_row_lines() {
                 action,
             ))
         };
-        // One field edge in the entry editor.
-        let edge = field(SurfaceField::Path).x;
-        for inner in [SurfaceField::Name, SurfaceField::EntryPath] {
-            assert_eq!(
-                field(inner).x,
-                edge,
-                "{name}: {inner:?} starts off Target Path's x"
-            );
-        }
-        // The inspector's right column ends on its content edge, with the tab strip's ×.
         let content_end = EDITOR_WIDTH - f32::from(crate::style::detail::PANEL_INSET);
         let end = |r: iced::Rectangle| r.x + r.width;
-        assert_eq!(
-            end(action(DefinitionField::Name, "remove")),
-            content_end,
-            "{name}: ×"
+        let own = [
+            field(SurfaceField::Definition(0, DefinitionField::Name)),
+            action(DefinitionField::Name, "type"),
+            action(DefinitionField::Name, "control"),
+        ];
+        assert_eq!(*places.get_or_insert(own), own, "{name}");
+        // An Enum's own fields end where its options begin.
+        let fields_end = match kind {
+            Kind::Enum => end(own[2]),
+            _ => content_end,
+        };
+        let remove = end(action(DefinitionField::Name, "remove"));
+        assert!(
+            (remove - fields_end).abs() < 0.01,
+            "{name}: Remove ends at {remove}"
         );
-        for picker in ["type", "control"] {
-            assert_eq!(
-                end(action(DefinitionField::Name, picker)),
-                content_end,
-                "{name}: {picker} ends short of the row"
-            );
-        }
         if kind == Kind::Enum {
             assert_eq!(
                 end(action(DefinitionField::Name, "add-option")),
@@ -3048,20 +3073,18 @@ fn the_surface_editors_share_their_field_edges_and_row_lines() {
                     DefinitionField::OptionLabel(index),
                 ));
                 assert_eq!(end(remove), content_end, "{name}: option {index}'s ×");
-                // The label field starts at the rows' left edge, under the LABEL heading.
-                let name_field = field(SurfaceField::Definition(0, DefinitionField::Name));
-                assert!(
-                    label.x < name_field.x,
-                    "{name}: option {index} keeps an inline label"
-                );
+                // The label field starts at the options' left edge, under the LABEL heading.
+                assert_eq!(label.x, fields_end + 8.0, "{name}: {index}");
                 assert_eq!((label.y, label.height), (remove.y, remove.height));
             }
         }
-        // Every inspector row's controls share top and bottom edges.
-        let inspector = ENTRY_WIDTH + 1.0..EDITOR_WIDTH;
+        // Every row of the panel's controls share top and bottom edges.
+        let inspector = RAIL_WIDTH + 1.0..EDITOR_WIDTH;
         let mut rows: Vec<Vec<(String, iced::Rectangle)>> = Vec::new();
         for (control, r) in &rectangles {
-            if !inspector.contains(&r.x) {
+            // An Enum's options are a list of their own beside the rows (checked above).
+            let beside = kind == Kind::Enum && r.x > fields_end;
+            if !inspector.contains(&r.x) || beside {
                 continue;
             }
             let overlaps = |row: &Vec<(String, iced::Rectangle)>| {
@@ -3086,7 +3109,7 @@ fn the_surface_editors_share_their_field_edges_and_row_lines() {
     }
 }
 
-/// Enough options to scroll keep their × on the inspector's content edge, and the list runs on
+/// Enough options to scroll keep their × on the panel's content edge, and the list runs on
 /// into the right inset, where its floating bar draws, rather than keep a gutter of its own.
 #[test]
 fn a_long_options_list_scrolls_with_its_bar_in_the_inspectors_right_inset() {
@@ -3156,12 +3179,11 @@ fn a_long_options_list_scrolls_with_its_bar_in_the_inspectors_right_inset() {
     let rectangles = crate::control_focus::test_registry::rectangles_in(&mut widget, ROOM);
     drop(widget);
     let inset = f32::from(crate::style::detail::PANEL_INSET);
-    let content_start = ENTRY_WIDTH + 1.0 + inset;
     let content_end = EDITOR_WIDTH - inset;
     let (list, rows) = lists
         .0
         .iter()
-        .find(|(bounds, _)| bounds.x == content_start && bounds.y > 100.0)
+        .find(|(bounds, _)| bounds.x > RAIL_WIDTH && bounds.y > 80.0)
         .copied()
         .unwrap_or_else(|| panic!("no options list among {:?}", lists.0));
     assert!(rows.height > list.height, "8 options overflow {list:?}");
@@ -3170,6 +3192,7 @@ fn a_long_options_list_scrolls_with_its_bar_in_the_inspectors_right_inset() {
         EDITOR_WIDTH,
         "the list reaches into the inset"
     );
+    assert!(list.height >= 50.0, "two rows and more: {list:?}");
     for index in 0..8 {
         let remove = ControlId::field_action(
             View::Track,

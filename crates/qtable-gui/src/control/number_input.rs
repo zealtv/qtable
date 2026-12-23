@@ -41,6 +41,8 @@ struct State {
     epoch: Instant,
     now: Instant,
     paragraph: text::paragraph::Plain<Paragraph>,
+    /// The value with what stands round it, where anything does.
+    resting: Option<text::paragraph::Plain<Paragraph>>,
 }
 impl Default for State {
     fn default() -> Self {
@@ -55,10 +57,17 @@ impl Default for State {
             epoch: now,
             now,
             paragraph: Default::default(),
+            resting: None,
         }
     }
 }
 impl State {
+    /// The text as it shows: with its signs unless it is typed at.
+    fn shown(&self, focused: bool) -> &Paragraph {
+        let typing = focused && self.mode == Mode::Editing;
+        let resting = self.resting.as_ref().filter(|_| !typing);
+        resting.unwrap_or(&self.paragraph).raw()
+    }
     fn editing(&mut self) {
         self.mode = Mode::Editing;
         self.epoch = Instant::now();
@@ -112,6 +121,7 @@ pub(super) struct NumberInput<'a, M> {
     nudge: Option<NudgeAction<'a, M>>,
     time_field: Option<super::TimeField>,
     time_identity: Option<iced::widget::Id>,
+    around: [&'static str; 2],
 }
 impl<'a, M: Clone + 'a> NumberInput<'a, M> {
     pub(super) fn new(
@@ -138,7 +148,12 @@ impl<'a, M: Clone + 'a> NumberInput<'a, M> {
             nudge: None,
             time_field: None,
             time_identity: None,
+            around: [""; 2],
         }
+    }
+    pub(super) fn around(mut self, around: [&'static str; 2]) -> Self {
+        self.around = around;
+        self
     }
     pub(super) fn adjust_text(mut self, adjust: Option<super::adjustment::TextAdjustment>) -> Self {
         self.adjust_text = adjust;
@@ -182,7 +197,7 @@ impl<'a, M: Clone + 'a> NumberInput<'a, M> {
     fn text_origin(&self, tree: &Tree, layout: Layout<'_>) -> f32 {
         let state = tree.state.downcast_ref::<State>();
         let bounds = layout.children().next().unwrap().bounds();
-        let paragraph = state.paragraph.raw();
+        let paragraph = state.shown(self.focused(tree));
         let editing = self.focused(tree) && state.mode == Mode::Editing && state.window_active;
         let available = bounds.width - if editing { 1.0 } else { 0.0 };
         let width = paragraph.min_bounds().width;
@@ -326,20 +341,29 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for NumberInput<'a, M> {
         } else {
             self.value.to_string()
         };
-        tree.state
-            .downcast_mut::<State>()
-            .paragraph
-            .update(text::Text {
-                content: &content,
-                bounds: Size::new(f32::INFINITY, text_bounds.height),
-                size: self.size,
-                line_height: text::LineHeight::default(),
-                font: self.font,
-                align_x: text::Alignment::Default,
-                align_y: alignment::Vertical::Center,
-                shaping: text::Shaping::Advanced,
-                wrapping: text::Wrapping::default(),
-            });
+        let [before, after] = self.around;
+        let resting = (before.len() + after.len() > 0 && !self.value.is_empty())
+            .then(|| format!("{before}{content}{after}"));
+        let text = |content| text::Text {
+            content,
+            bounds: Size::new(f32::INFINITY, text_bounds.height),
+            size: self.size,
+            line_height: text::LineHeight::default(),
+            font: self.font,
+            align_x: text::Alignment::Default,
+            align_y: alignment::Vertical::Center,
+            shaping: text::Shaping::Advanced,
+            wrapping: text::Wrapping::default(),
+        };
+        let state = tree.state.downcast_mut::<State>();
+        state.paragraph.update(text(content.as_str()));
+        match &resting {
+            Some(resting) => {
+                let shown = state.resting.get_or_insert_with(Default::default);
+                shown.update(text(resting.as_str()));
+            }
+            None => state.resting = None,
+        }
         node
     }
     fn operate(
@@ -622,7 +646,7 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for NumberInput<'a, M> {
         };
         let editing = focused && state.mode == Mode::Editing && state.window_active;
         let caret = input_state(tree).cursor().state(&self.value);
-        let paragraph = state.paragraph.raw();
+        let paragraph = state.shown(focused);
         let position = |index| {
             paragraph
                 .grapheme_position(0, index)

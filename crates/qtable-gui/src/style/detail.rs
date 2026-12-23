@@ -23,6 +23,8 @@ pub const COMPACT_TEXT_SIZE: u32 = 10;
 pub const HEADING_TEXT_SIZE: u32 = 10;
 /// A dim note after a popup list row's label (the route checklist's "(off)").
 pub const NOTE_TEXT_SIZE: u32 = 9;
+/// The variables' names in the mark of an entry that takes them.
+pub const VARIABLE_MARK_SIZE: u32 = 10;
 pub const CONTROL_HEIGHT: f32 = 20.0;
 pub const HEADER_HEIGHT: f32 = 22.0;
 /// One tab of a view switch (the clip editor's Events | Envelopes | Overview): equal widths that
@@ -102,8 +104,6 @@ pub const CONTROL_GAP: f32 = 4.0;
 /// Between the line fields of a block's stack (a message lane's or a Triggers row's lines),
 /// as a list's rows sit apart.
 pub const BLOCK_LINE_GAP: f32 = 2.0;
-pub const DEPENDENCY_RULE_WIDTH: f32 = 1.0;
-pub const DEPENDENCY_DIM_ALPHA: f32 = 0.35;
 /// Live insertion line: two logical pixels (four native pixels on Retina).
 pub const TRACK_DROP_LINE: f32 = 2.0;
 pub const INTO_MARKER_ALPHA: f32 = 0.5;
@@ -125,46 +125,53 @@ pub const DEVICE_NUMBER_WIDTH: f32 = (DEVICE_CONTROL_WIDTH - CONTROL_GAP) / 2.0;
 pub const DEVICE_CHOICE_WIDTH: f32 = 72.0;
 /// A section heading above a run of cells: dim text, a 1 px rule, then a gap to the cells below.
 pub const DEVICE_HEADING_ROW: f32 = 12.0;
-pub const DEVICE_HEADING_GAP: f32 = 3.0;
+pub const DEVICE_HEADING_GAP: f32 = 2.0;
 pub const DEVICE_HEADING: f32 = DEVICE_HEADING_ROW + DEVICE_CELL_EDGE + DEVICE_HEADING_GAP;
 /// A device body's edge to its outermost cell, after Live's CC Control. The Surface face and
 /// the Mixer device share it.
 pub const DEVICE_BODY_INSET: f32 = CONTROL_GAP;
-/// The Triggers face (the accepted mockup of 2026-12-16, "the table"): one cell as wide as the
-/// Mixer's wide cell, its rows at the Monitor's 14 px row height under a heading; expanded, the
-/// cell widens for a Name column and the device Path in its strip.
+/// The Triggers face (decided 2026-12-23): a heading, the list of rows and a foot. Open it is wider, for
+/// a Name column.
 pub const TRIGGERS_WIDTH: f32 = 240.0;
 pub const TRIGGERS_EXPANDED_WIDTH: f32 = 412.0;
-/// A row's number, which is its fire button: 22 x 14, below the 20 px control height other
-/// devices keep (the mockup flagged it for review).
+/// The list: seven rows, closed or open.
+pub const TRIGGERS_LIST_HEIGHT: f32 = 118.0;
+/// The foot, as high as the Surface's, and what stands between it and the list.
+pub const TRIGGERS_FOOT_HEIGHT: f32 = CONTROL_HEIGHT;
+pub const TRIGGERS_FOOT_GAP: f32 = 2.0 * CONTROL_GAP;
+/// Where the text of the new-row field starts, so its prompt without a frame stands at the same place.
+pub const TRIGGERS_FIELD_LEAD: f32 = 3.0;
+/// What a list that scrolls keeps at its right: room for its scrollbar, clear of the pads.
+pub const TRIGGERS_SCROLL_ROOM: f32 = TRIGGERS_STRIP_WIDTH + 3.0;
+/// The scrollbar with a tick for each row.
+pub const TRIGGERS_STRIP_WIDTH: f32 = 9.0;
+/// Closed, a row is a pad: this high where the list is long, and up to this where it is short.
+pub const TRIGGERS_PAD_HEIGHT: f32 = 15.0;
+pub const TRIGGERS_PAD_MOST: f32 = 38.0;
+/// Open, a row's number is the pad: 22 x 16, with 1 px between rows.
+pub const TRIGGERS_ROW_HEIGHT: f32 = 16.0;
+pub const TRIGGERS_ROW_GAP: f32 = 1.0;
 pub const TRIGGERS_NUMBER_WIDTH: f32 = 22.0;
-pub const TRIGGERS_NAME_WIDTH: f32 = 96.0;
-/// The read-out of the note or key mapped to a row.
-pub const TRIGGERS_NOTE_WIDTH: f32 = 30.0;
-/// The device Path's field in the expanded strip.
-pub const TRIGGERS_PATH_WIDTH: f32 = 160.0;
+/// From a row's left edge to the end of its number.
+pub const TRIGGERS_NUMBER_END: f32 = 17.0;
+pub const TRIGGERS_NAME_WIDTH: f32 = 92.0;
+/// The read-out of the note or key mapped to a row, with the 4 px at its right.
+pub const TRIGGERS_NOTE_WIDTH: f32 = 34.0;
+/// The device Path's field at the foot, open.
+pub const TRIGGERS_PATH_WIDTH: f32 = 150.0;
 /// The Monitor's expanded face: one cell as wide as a Surface's face plus its editor, and the
 /// source column.
 pub const MONITOR_WIDTH: f32 = 640.0;
 /// The Monitor's collapsed face, which shows only the message rate.
 pub const MONITOR_COLLAPSED_WIDTH: f32 = 120.0;
 /// Controls in a cell's title strip fit inside the strip and its edge: the Monitor's toggles and
-/// filter, the Particles face's Motion chooser and message tabs.
+/// filter.
 pub const DEVICE_STRIP_CONTROL_HEIGHT: f32 = DEVICE_CELL_STRIP - 2.0 * DEVICE_CELL_EDGE;
 pub const MONITOR_CONTROL_HEIGHT: f32 = DEVICE_STRIP_CONTROL_HEIGHT;
-/// The Particles face's cells wider than one column: the Messages cell holds two columns and
-/// their gap, 232 px of controls.
-pub const PARTICLES_MESSAGES_WIDTH: f32 = 2.0 * DEVICE_CELL_WIDTH + CONTROL_GAP;
-/// The Motion chooser in its cell's strip, and the Messages tabs and On switch in theirs.
-pub const PARTICLES_CHOOSER_WIDTH: f32 = 64.0;
-pub const PARTICLES_TAB_UPDATE_WIDTH: f32 = 44.0;
-pub const PARTICLES_TAB_START_WIDTH: f32 = 34.0;
-pub const PARTICLES_TAB_END_WIDTH: f32 = 28.0;
-pub const PARTICLES_ON_WIDTH: f32 = 26.0;
-/// The View cell's display: a fixed box, so the cell never changes shape, and the room (the
+/// The picture on the Particles face: a fixed box, so nothing beside it moves, and the room (the
 /// device's bounds) letterboxed inside it at one scale for both axes.
-pub const PARTICLES_DISPLAY_WIDTH: f32 = DEVICE_CONTROL_WIDTH;
-pub const PARTICLES_DISPLAY_HEIGHT: f32 = 84.0;
+pub const PARTICLES_DISPLAY_WIDTH: f32 = 180.0;
+pub const PARTICLES_DISPLAY_HEIGHT: f32 = 138.0;
 /// The Table/Log switch's two halves, Pause and Clear.
 pub const MONITOR_TABLE_WIDTH: f32 = 34.0;
 pub const MONITOR_LOG_WIDTH: f32 = 26.0;

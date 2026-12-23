@@ -98,7 +98,7 @@ fn open(fixture: &mut Fixture, kind: Draft, rejected: bool) {
     let app = &mut fixture.app;
     match kind {
         Draft::DeviceRename => {
-            app.device_chain.renaming = Some(fixture.device);
+            app.device_chain.renaming = Some(crate::device_chain::Renaming::Device(fixture.device));
             app.device_chain.draft = NEW_NAME.into();
         }
         Draft::SurfaceFace => {

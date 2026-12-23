@@ -1,9 +1,8 @@
-//! The `{ }` on the title of an event or parameter whose arguments take a variable, drawn as the
-//! window draws it, and what the Info View says of the entry (decided 2026-12-23).
+//! The mark on the title of an event or parameter whose arguments take variables, `{track scene}`,
+//! drawn as the window draws it, and what the Info View says of the entry (decided 2026-12-23).
 use super::super::capture::shipped_preset;
 use super::*;
 use crate::control::LIVE_DARK;
-use crate::control::device_layout::VARIABLE_MARK;
 use crate::control_focus::View;
 use crate::drafts::ControlId;
 use crate::info::{EntryRef, Id, Subject, follow_lines};
@@ -96,6 +95,20 @@ fn draw(app: &App, id: DeviceId) -> Drawn {
     widget
         .as_widget_mut()
         .operate(&mut tree, Layout::new(&node), &renderer, &mut texts);
+    // A window's first redraw comes before its first picture; until one, a button draws disabled.
+    let mut messages: Vec<Message> = Vec::new();
+    widget.as_widget_mut().update(
+        &mut tree,
+        &iced::Event::Window(iced::window::Event::RedrawRequested(
+            iced::time::Instant::now(),
+        )),
+        Layout::new(&node),
+        mouse::Cursor::Unavailable,
+        &renderer,
+        &mut iced::advanced::clipboard::Null,
+        &mut iced::advanced::Shell::new(&mut messages),
+        &Rectangle::with_size(DRAWN),
+    );
     widget.as_widget().draw(
         &tree,
         &mut renderer,
@@ -114,20 +127,45 @@ fn draw(app: &App, id: DeviceId) -> Drawn {
 }
 
 impl Drawn {
-    /// Each marked entry by its title, the nearest text to the mark's left on its strip, and whether
-    /// its mark is lit: inked in the selection's blue, where a dim one is grey.
-    fn marks(&self) -> Vec<(&str, bool)> {
-        let marks = self.texts.iter().filter(|(text, _)| text == VARIABLE_MARK);
-        marks
-            .map(|(_, mark)| {
-                let titles = self.texts.iter().filter(|(text, at)| {
-                    text != VARIABLE_MARK
-                        && at.x < mark.x
-                        && (at.center_y() - mark.center_y()).abs() < 3.0
-                });
-                let title = titles.max_by(|(_, a), (_, b)| a.x.total_cmp(&b.x)).unwrap();
-                (title.0.as_str(), self.is_blue(*mark))
+    /// The marks, each from its opening brace to its closing one, after the title it stands beside.
+    fn marks(&self) -> Vec<Mark<'_>> {
+        let opens = self.texts.iter().enumerate();
+        let opens = opens.filter(|(_, (text, _))| text == "{");
+        let marks = opens.map(|(open, (_, brace))| {
+            let (title, _) = &self.texts[open - 1];
+            let rest = self.texts[open + 1..].iter();
+            let names: Vec<_> = rest.clone().take_while(|(text, _)| text != "}").collect();
+            let (_, close) = &self.texts[open + 1 + names.len()];
+            // Inside its own edges, which the lit name beside it shares.
+            let inside = |at: &Rectangle| Rectangle {
+                x: at.x + 1.0,
+                width: at.width - 2.0,
+                ..*at
+            };
+            let braces = [brace, close].map(|at| self.is_blue(inside(at)));
+            assert_eq!(braces, [false, false], "{title}");
+            let words: String = names.iter().map(|(name, _)| name.as_str()).collect();
+            let lit = names.iter().filter(|(_, at)| self.is_blue(*at));
+            Mark {
+                title,
+                words,
+                lit: lit.map(|(name, _)| name.trim()).collect(),
+                place: brace.union(close),
+            }
+        });
+        marks.collect()
+    }
+
+    /// The variables' own titles whose braces are lit.
+    fn lit_titles(&self) -> Vec<&str> {
+        let titles = self.texts.windows(3).filter(|t| t[0].0 == "{ ");
+        titles
+            .filter(|t| {
+                let braces = [0, 2].map(|brace| self.is_blue(t[brace].1));
+                assert!(braces[0] == braces[1] && !self.is_blue(t[1].1));
+                braces[0]
             })
+            .map(|t| t[1].0.as_str())
             .collect()
     }
 
@@ -150,17 +188,47 @@ impl Drawn {
             .collect()
     }
 
-    fn lit(&self) -> Vec<&str> {
-        let marks = self.marks().into_iter();
-        marks.filter(|(_, lit)| *lit).map(|(t, _)| t).collect()
+    /// The entries whose marks hold `name`, or its first letters, lit; no other name of theirs is.
+    fn lit(&self, name: &str) -> Vec<&str> {
+        let marks = self.marks().into_iter().filter(|mark| !mark.lit.is_empty());
+        marks
+            .map(|mark| {
+                assert!(
+                    is_short_for(&mark.lit, &[name]),
+                    "{}: {:?}",
+                    mark.title,
+                    mark.lit
+                );
+                mark.title
+            })
+            .collect()
     }
+
+    fn dark(&self) -> bool {
+        self.lit_titles().is_empty() && self.marks().iter().all(|mark| mark.lit.is_empty())
+    }
+}
+
+/// Whether each of `shown` is the name in its place, or its first letters.
+fn is_short_for(shown: &[&str], names: &[&str]) -> bool {
+    let short = |(shown, name): (&&str, &&str)| name.starts_with(shown.trim_end_matches('…'));
+    shown.len() == names.len() && shown.iter().zip(names).all(short)
+}
+
+struct Mark<'a> {
+    title: &'a str,
+    /// What stands between the braces.
+    words: String,
+    /// The names of it that are lit: inked in the selection's blue, where a dim one is grey.
+    lit: Vec<&'a str>,
+    place: Rectangle,
 }
 
 /// The texts drawn on the faces of `app`'s device that name a marked entry.
 fn marked(app: &App, id: DeviceId) -> Vec<String> {
     let drawn = draw(app, id);
     let marks = drawn.marks().into_iter();
-    marks.map(|(title, _)| title.to_owned()).collect()
+    marks.map(|mark| mark.title.to_owned()).collect()
 }
 
 /// A Surface whose Target Path is `/{var}`, with one parameter, `/level`, of one number that takes no
@@ -276,25 +344,103 @@ fn clip_without_stop_track() -> Vec<&'static str> {
 fn selecting_a_variable_lights_the_entries_that_use_it_and_no_other() {
     let (mut app, id) = preset("Clip", true);
     let drawn = draw(&app, id);
-    let titles = drawn.marks().into_iter().map(|(title, _)| title).collect();
+    let titles = drawn.marks().into_iter().map(|mark| mark.title).collect();
     assert_eq!(sorted(titles), sorted(CLIP.to_vec()));
-    assert!(drawn.lit().is_empty(), "nothing selected");
+    assert!(drawn.dark(), "nothing selected");
 
     let scene = variable(&app, id, "scene");
     act(&mut app, Action::SelectVariable(id, scene));
-    assert_eq!(sorted(draw(&app, id).lit()), clip_without_stop_track());
+    let drawn = draw(&app, id);
+    assert_eq!(sorted(drawn.lit("scene")), clip_without_stop_track());
+    assert_eq!(drawn.lit_titles(), ["scene"]);
     let track = variable(&app, id, "track");
     act(&mut app, Action::SelectVariable(id, track));
-    assert_eq!(sorted(draw(&app, id).lit()), sorted(CLIP.to_vec()));
-
-    let entry = surface_keys(&app, id)[0].clone();
-    act(&mut app, Action::Select(id, entry));
-    assert!(draw(&app, id).lit().is_empty(), "an entry selected");
+    let drawn = draw(&app, id);
+    assert_eq!(sorted(drawn.lit("track")), sorted(CLIP.to_vec()));
+    assert_eq!(drawn.lit_titles(), ["track"]);
 }
 
-/// Collapsed, no title selects: a click on the variable's box does, for as long as it has the focus.
+/// The names lit in the mark of each entry, in the entries' own order.
+fn lit_names(drawn: &Drawn) -> Vec<(&str, Vec<&str>)> {
+    let marks = drawn.marks().into_iter();
+    let mut names: Vec<_> = marks.map(|mark| (mark.title, mark.lit)).collect();
+    names.sort_unstable();
+    names
+}
+
+/// An entry that takes a variable lights it everywhere, whether it is selected in the open editor or
+/// its message stands at the foot of the closed face.
 #[test]
-fn collapsed_the_variable_whose_box_was_clicked_lights_its_entries() {
+fn the_entry_selected_or_at_the_foot_lights_the_variables_it_takes() {
+    for expanded in [true, false] {
+        let (mut app, id) = preset("Clip", expanded);
+        assert!(draw(&app, id).dark(), "nothing touched or selected");
+        let mut light = |entry: &str| {
+            let entry = EntryKey(entry.into());
+            act(
+                &mut app,
+                if expanded {
+                    Action::Select(id, entry)
+                } else {
+                    Action::Fire(id, entry)
+                },
+            );
+            // The flash of the hit is over.
+            app.event_feedback = Default::default();
+            draw(&app, id)
+        };
+        let drawn = light("stop-track");
+        assert_eq!(sorted(drawn.lit("track")), sorted(CLIP.to_vec()));
+        assert_eq!(drawn.lit_titles(), ["track"]);
+        let drawn = light("launch");
+        assert_eq!(drawn.lit_titles(), ["track", "scene"]);
+        for (title, lit) in lit_names(&drawn) {
+            let taken: &[&str] = match title {
+                "Stop Track" => &["track"],
+                _ => &["track", "scene"],
+            };
+            assert!(is_short_for(&lit, taken), "{title}: {lit:?}");
+        }
+    }
+}
+
+/// The names stand in the order of the arguments, whichever variable was made first, each once.
+#[test]
+fn a_mark_names_the_variables_in_the_order_of_the_arguments() {
+    let (mut app, id) = preset("Clip", false);
+    let words = |app: &App, title: &str| {
+        let drawn = draw(app, id);
+        let mark = drawn.marks().into_iter().find(|m| m.title == title);
+        mark.unwrap().words
+    };
+    assert_eq!(words(&app, "Stop Track"), "track");
+    assert_eq!(words(&app, "Mute Clip"), "track scene", "under its name");
+    // A short name leaves room for the mark beside it.
+    let key = EntryKey("mute".into());
+    let name = |name: &str| DefinitionEdit::SetName {
+        key: EntryKey("mute".into()),
+        name: name.into(),
+    };
+    run_definition(&mut app, id, name("M")).unwrap();
+    assert_eq!(words(&app, "M"), "track scene");
+    let (_, view) = surface(&app, id).unwrap();
+    let event = view.events().iter().find(|e| e.key == key).unwrap();
+    let [first, second] = [0, 1].map(|at| event.fields[at].key.clone());
+    for (field, variable) in [(first, "scene"), (second, "track")] {
+        let take = DefinitionEdit::SetFieldVariable {
+            entry: key.clone(),
+            field,
+            variable: qtable_engine::edit::FieldVariable::Named(variable.into()),
+        };
+        run_definition(&mut app, id, take).unwrap();
+    }
+    assert_eq!(words(&app, "M"), "scene track");
+}
+
+/// Collapsed, no title selects: a press on the variable's box puts it at the foot, and it lights its
+/// entries for as long as it stands there.
+#[test]
+fn collapsed_the_variable_at_the_foot_lights_its_entries() {
     let (mut app, id) = preset("Clip", false);
     assert_eq!(draw(&app, id).marks().len(), 7);
     let names: Vec<_> = {
@@ -302,14 +448,20 @@ fn collapsed_the_variable_whose_box_was_clicked_lights_its_entries() {
         surface.variables().iter().map(|v| v.name.clone()).collect()
     };
     assert_eq!(names, ["track", "scene"]);
-    for (index, lit) in [(1, clip_without_stop_track()), (0, sorted(CLIP.to_vec()))] {
+    let uses = [
+        (1, "scene", clip_without_stop_track()),
+        (0, "track", sorted(CLIP.to_vec())),
+    ];
+    for (index, name, lit) in uses {
         let key = DraftKey::Surface(id, SurfaceField::Variable(index));
         let clicked = Message::ControlFocused(ControlId::field(View::Track, key));
         let _ = crate::update::update(&mut app, clicked);
-        assert_eq!(sorted(draw(&app, id).lit()), lit, "{index}");
+        let drawn = draw(&app, id);
+        assert_eq!(sorted(drawn.lit(name)), lit, "{name}");
+        assert_eq!(drawn.lit_titles(), [name]);
     }
     app.control_focus.clear();
-    assert!(draw(&app, id).lit().is_empty());
+    assert_eq!(draw(&app, id).lit("track").len(), 7, "still at the foot");
 }
 
 #[test]
@@ -319,54 +471,45 @@ fn a_deactivated_device_keeps_its_marks_and_lights_them() {
     let device = app.project().device(id).unwrap().1;
     assert!(!crate::device_chain::shown_on(&app, device));
     let drawn = draw(&app, id);
-    assert_eq!((drawn.marks().len(), drawn.lit().len()), (7, 0));
+    assert!(drawn.marks().len() == 7 && drawn.dark());
     let scene = variable(&app, id, "scene");
     act(&mut app, Action::SelectVariable(id, scene));
-    assert_eq!(sorted(draw(&app, id).lit()), clip_without_stop_track());
+    let drawn = draw(&app, id);
+    assert_eq!(sorted(drawn.lit("scene")), clip_without_stop_track());
 }
 
-/// The mark stands whole between a name that is cut short and the Bang, and moves nothing.
+/// The mark stands whole after a name that is cut short, or under it on a pad, and moves nothing.
 #[test]
 fn a_long_name_is_cut_short_before_the_mark_and_no_cell_changes_size() {
     let (mut app, id) = preset("Track", true);
     let before = draw(&app, id).controls;
     let long = "Stop every clip on the chosen track at once";
-    let key = surface_keys(&app, id)[0].clone();
-    let name = |name: &str| DefinitionEdit::SetName {
-        key: key.clone(),
-        name: name.into(),
-    };
-    run_definition(&mut app, id, name(long)).unwrap();
-    let drawn = draw(&app, id);
-    assert!(drawn.controls == before, "every control stays where it was");
-    let bang = DraftKey::Surface(id, SurfaceField::Face(false, 0, 0));
-    let bang = ControlId::field_action(View::Track, bang, "fire");
-    let bang = drawn.controls.iter().find(|(id, _)| *id == bang).unwrap().1;
-    let title = drawn.texts.iter().find(|(text, _)| text == long).unwrap().1;
-    let on_strip = |at: &Rectangle| (at.center_y() - bang.center_y()).abs() < 3.0;
-    let marks = drawn.texts.iter().filter(|(text, _)| text == VARIABLE_MARK);
-    let mark = marks
-        .map(|(_, at)| *at)
-        .find(|at| on_strip(at) && at.x < bang.x && bang.x - at.x < detail::DEVICE_CELL_WIDTH)
-        .expect("the mark");
-    assert!(mark.width > 5.0, "{mark:?}");
-    assert!(mark.x + mark.width <= bang.x, "left of the Bang");
-    assert!(
-        title.x + title.width <= mark.x,
-        "{title:?} runs into {mark:?}"
-    );
-    // Nothing of the name is drawn in the gap before the mark.
-    let gap = Rectangle {
-        x: mark.x.floor() - 2.0,
-        width: 2.0,
-        ..mark
-    };
-    let strip = LIVE_DARK.device_title_background.into_rgba8();
-    let within = drawn.within(gap);
-    assert!(
-        within.iter().all(|p| p[0].abs_diff(strip[0]) <= 2),
-        "{within:?}"
-    );
+    for entry in ["volume", "stop-clips"] {
+        let name = DefinitionEdit::SetName {
+            key: EntryKey(entry.into()),
+            name: long.into(),
+        };
+        run_definition(&mut app, id, name).unwrap();
+        let drawn = draw(&app, id);
+        assert!(drawn.controls == before, "every control stays where it was");
+        let title = drawn.texts.iter().find(|(text, _)| text == long).unwrap().1;
+        assert!(title.width < detail::DEVICE_CELL_WIDTH, "{title:?}");
+        let mut marks = drawn.marks().into_iter();
+        let mark = marks.rfind(|mark| mark.title == long).unwrap().place;
+        assert!(mark.width > 5.0, "{mark:?}");
+        assert!(mark.x + mark.width < title.x + detail::DEVICE_CELL_WIDTH);
+        if entry == "volume" {
+            assert!(title.x + title.width <= mark.x, "{title:?}, {mark:?}");
+        } else {
+            assert_eq!(mark.x, title.x);
+            assert!(title.y + title.height <= mark.y, "{title:?}, {mark:?}");
+        }
+        let name = DefinitionEdit::SetName {
+            key: EntryKey(entry.into()),
+            name: "Short".into(),
+        };
+        run_definition(&mut app, id, name).unwrap();
+    }
 }
 
 fn follows(app: &App, id: DeviceId, automation: &[AutomationValue], entry: &str) -> Vec<String> {
@@ -445,4 +588,26 @@ fn arguments_that_share_a_variable_share_a_line_and_the_target_path_has_none() {
         follows(&app, id, &[], &entry),
         ["Arg 2 and Arg 3 follow var, now 0"]
     );
+}
+
+#[test]
+fn a_mark_on_a_lit_key_keeps_to_the_keys_dark_ink() {
+    let (mut app, id) = preset("Track", true);
+    let mute = EntryKey("mute".into());
+    act(&mut app, Action::Select(id, mute.clone()));
+    let lit = |app: &App| {
+        let drawn = draw(app, id);
+        let marks = drawn.marks();
+        let mark = marks.iter().find(|mark| mark.title == "Mute").unwrap();
+        !mark.lit.is_empty()
+    };
+    assert!(lit(&app), "blue on a dark key");
+    let field = FaceField {
+        device: id,
+        entry: mute,
+        field: qtable_engine::model::FieldKey("on".into()),
+        parameter: true,
+    };
+    act(&mut app, Action::Value(field, 1.0, true));
+    assert!(!lit(&app), "blue can't be read on the accent");
 }

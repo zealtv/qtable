@@ -49,8 +49,9 @@ fn ids(app: &App) -> Vec<DeviceId> {
         .collect()
 }
 
-/// An empty Surface expanded: its 126 px face, a 1 px divider and the shared editor width.
-const EXPANDED_EMPTY: f32 = 126.0 + 1.0 + surface_face::EDITOR_WIDTH;
+/// An empty Surface expanded: its face, as wide as the three add buttons under it, a 1 px divider and
+/// the shared editor width.
+const EXPANDED_EMPTY: f32 = 196.0 + 1.0 + surface_face::EDITOR_WIDTH;
 
 #[test]
 fn device_selection_uses_ranges_and_toggles_and_clears_on_track_change() {
@@ -116,7 +117,7 @@ fn rename_and_pending_text_keep_precedence_and_escape_cancels() {
     let id = ids(&app)[0];
     action(&mut app, Action::Select(id));
     send(&mut app, Message::ClipShortcut(Shortcut::Rename));
-    assert_eq!(app.device_chain.renaming, Some(id));
+    assert_eq!(app.device_chain.renaming, Some(Renaming::Device(id)));
     action(&mut app, Action::Draft("Receiver".into()));
     let revision = app.project_revision();
     for shortcut in [
@@ -529,21 +530,26 @@ fn rename_blur_checks_ignore_stale_replies_and_commit_current_drafts() {
     let revision = app.project_revision();
     action(
         &mut app,
-        Action::RenameFocusChecked(id, "Target".into(), generation, false),
+        Action::RenameFocusChecked(Renaming::Device(id), "Target".into(), generation, false),
     );
     action(
         &mut app,
-        Action::RenameFocusChecked(id, "Receiver".into(), generation + 1, false),
+        Action::RenameFocusChecked(
+            Renaming::Device(id),
+            "Receiver".into(),
+            generation + 1,
+            false,
+        ),
     );
     action(
         &mut app,
-        Action::RenameFocusChecked(id, "Receiver".into(), generation, true),
+        Action::RenameFocusChecked(Renaming::Device(id), "Receiver".into(), generation, true),
     );
     assert_eq!(app.project_revision(), revision);
-    assert_eq!(app.device_chain.renaming, Some(id));
+    assert_eq!(app.device_chain.renaming, Some(Renaming::Device(id)));
     action(
         &mut app,
-        Action::RenameFocusChecked(id, "Receiver".into(), generation, false),
+        Action::RenameFocusChecked(Renaming::Device(id), "Receiver".into(), generation, false),
     );
     assert_eq!(app.project_revision(), revision + 1);
     assert_eq!(app.project().device(id).unwrap().1.name, "Receiver");
@@ -563,7 +569,7 @@ fn a_rename_committed_by_losing_focus_is_a_step_apart_from_the_click_that_follow
     let generation = app.project_generation;
     action(
         &mut app,
-        Action::RenameFocusChecked(id, "Receiver".into(), generation, false),
+        Action::RenameFocusChecked(Renaming::Device(id), "Receiver".into(), generation, false),
     );
     assert_eq!(app.project().device(id).unwrap().1.name, "Receiver");
     send(
@@ -740,7 +746,7 @@ fn devices_sit_chain_gap_apart_on_the_chain_background() {
     let node = widget.as_widget_mut().layout(
         &mut tree,
         &renderer,
-        &layout::Limits::new(Size::ZERO, Size::new(2400.0, 238.0)),
+        &layout::Limits::new(Size::ZERO, Size::new(3000.0, 238.0)),
     );
     fn frames<'a>(node: &'a layout::Node, found: &mut Vec<&'a layout::Node>) {
         if node.bounds().width == EXPANDED_EMPTY && node.children().len() == 1 {
@@ -843,4 +849,55 @@ fn a_tap_on_a_device_title_then_moves_with_the_button_up_drag_nothing() {
     chain_batch(&mut app, &[(moved, end)]);
     chain_batch(&mut app, &[(release, end)]);
     assert_eq!(self::ids(&app), [ids[1], ids[0], ids[2]]);
+}
+
+/// Sends what the row `label` of the open device menu sends.
+fn choose(app: &mut App, label: &str) {
+    let Some(crate::context_menu::MenuTarget::Device(id)) = app.menu_target() else {
+        panic!("no device's menu is open");
+    };
+    let message = menu_entries(app, id).into_iter().find_map(|row| match row {
+        crate::context_menu::Entry::Command {
+            label: own,
+            message,
+            enabled: true,
+            ..
+        } if own == label => Some(message),
+        _ => None,
+    });
+    send(app, message.expect("the menu offers it"));
+}
+
+#[test]
+fn a_devices_menu_renames_the_one_right_clicked_and_takes_all_the_selected_ones_else() {
+    let open = |id: DeviceId| Action::Menu(id, Point::new(50.0, 70.0));
+    let several = || {
+        let mut app = app();
+        let ids = ids(&app);
+        app.selection.devices = vec![ids[0], ids[1]];
+        (app, ids)
+    };
+    let (mut app, all) = several();
+    action(&mut app, open(all[1]));
+    choose(&mut app, "Rename");
+    assert_eq!(app.device_chain.renaming, Some(Renaming::Device(all[1])));
+
+    let (mut app, all) = several();
+    action(&mut app, open(all[1]));
+    choose(&mut app, "Delete");
+    assert_eq!(ids(&app), [all[2]]);
+
+    let (mut app, all) = several();
+    action(&mut app, open(all[1]));
+    choose(&mut app, "Duplicate");
+    assert_eq!(ids(&app).len(), 5);
+
+    // Copied, and pasted after the device whose menu it is, which is then the one selected.
+    let (mut app, all) = several();
+    action(&mut app, open(all[1]));
+    choose(&mut app, "Copy");
+    action(&mut app, open(all[2]));
+    choose(&mut app, "Paste");
+    let now = ids(&app);
+    assert_eq!((now.len(), &now[..3]), (5, &all[..]));
 }

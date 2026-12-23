@@ -531,6 +531,12 @@ impl Engine {
         self.scheduler.watch_points(self.points_wanted());
     }
 
+    /// What became of each Triggers row fired since the last call, by a clip, a hand, a note or a key. Each
+    /// is told once, so one client asks.
+    pub fn row_fires(&self) -> Vec<crate::activity::RowFire> {
+        self.scheduler.row_fires()
+    }
+
     /// The session the generator thread should write views for: the current one while a
     /// `watch_points` is alive, else 0.
     fn points_wanted(&self) -> u64 {

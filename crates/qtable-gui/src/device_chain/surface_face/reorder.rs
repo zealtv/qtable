@@ -1,6 +1,6 @@
-//! Reordering on the expanded Surface's face (decided 2026-12-09): dragging a cell's title strip
-//! moves its entry among the entries of its kind (events among events, parameters among
-//! parameters) in its group, as one `DefinitionEdit::MoveEntry`. Every Surface sharing the
+//! Reordering on the expanded Surface's face (decided 2026-12-09): dragging an entry by its name
+//! moves it among the entries of its kind (events among events, parameters among
+//! parameters) under its heading, as one `DefinitionEdit::MoveEntry`. Every Surface sharing the
 //! definition shows the new order, in one undo step. Collapsed, nothing drags.
 //!
 //! The gesture keeps the face's widget tree as it is. While the Surface is expanded each cell sits
@@ -22,11 +22,11 @@ use qtable_engine::engine::Command;
 use qtable_engine::model::{DeviceId, EntryKey, SurfaceView};
 use widget::Tree;
 
-/// How far the pointer travels from the press before a press on a title strip becomes a drag,
+/// How far the pointer travels from the press before a press on a name becomes a drag,
 /// as the chain's device drag does.
 const THRESHOLD: f32 = 4.0;
 
-/// An entry being dragged by its title strip.
+/// An entry being dragged by its name.
 #[derive(Debug, Clone)]
 pub(crate) struct Drag {
     pub device: DeviceId,
@@ -34,6 +34,8 @@ pub(crate) struct Drag {
     origin: Point,
     /// Past the threshold: until then a release is a click, which has already selected.
     pub moved: bool,
+    /// Armed by a double click's second press: released without moving, it renames.
+    rename: bool,
     /// Where it lands if released now.
     pub over: Option<Landing>,
 }
@@ -46,6 +48,7 @@ impl Drag {
             key,
             origin,
             moved: false,
+            rename: false,
             over: None,
         }
     }
@@ -58,19 +61,20 @@ impl Drag {
             key,
             origin: Point::ORIGIN,
             moved: true,
+            rename: false,
             over: None,
         }
     }
 }
 
-/// A landing place: beside another cell of the same kind and group, before or after it.
+/// A landing place: beside another cell of the same kind and heading, before or after it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Landing {
     pub beside: EntryKey,
     pub after: bool,
 }
 
-/// A press on a title strip: selects the entry, as a click always has, and arms a drag.
+/// A press on a name: selects the entry, as a click always has, and arms a drag.
 pub(super) fn grab(app: &mut App, id: DeviceId, key: EntryKey) {
     super::select_entry(app, id, key.clone());
     app.device_chain.entry_drag = Some(Drag::armed(id, key, app.cursor));
@@ -91,14 +95,18 @@ pub(in crate::device_chain) fn over(app: &mut App, landing: Option<Landing>) {
 
 /// The release: one `MoveEntry`, when the drag has moved and its landing moves the entry.
 pub(super) fn drop(app: &mut App) {
+    if (app.device_chain.entry_drag.as_ref()).is_some_and(|drag| drag.rename && !drag.moved) {
+        // A double click, for `released`.
+        return;
+    }
     let Some(drag) = app.device_chain.entry_drag.take() else {
         return;
     };
     let Some(landing) = drag.over.filter(|_| drag.moved) else {
         return;
     };
-    let Some(to) = surface(app, drag.device).and_then(|(_, t)| destination(t, &drag.key, &landing))
-    else {
+    let landings = surface(app, drag.device).and_then(|(_, t)| Landings::of(t, &drag.key));
+    let Some(to) = landings.and_then(|landings| landings.destination(&landing)) else {
         return;
     };
     let edit = DefinitionEdit::MoveEntry {
@@ -116,6 +124,19 @@ pub(super) fn drop(app: &mut App) {
         // Face drafts are keyed by an entry's place in its list, which just changed.
         super::forget_fields(app, drag.device);
     }
+}
+
+/// The press just armed was a double click's second.
+pub(super) fn rename_on_release(app: &mut App) {
+    if let Some(drag) = &mut app.device_chain.entry_drag {
+        drag.rename = true;
+    }
+}
+
+/// The window's release, which ends every drag: the entry to rename, if a double click ends here.
+pub(in crate::device_chain) fn released(app: &mut App) -> Option<(DeviceId, EntryKey)> {
+    let drag = app.device_chain.entry_drag.take()?;
+    (drag.rename && !drag.moved).then_some((drag.device, drag.key))
 }
 
 pub(crate) fn cancel(app: &mut App) {
@@ -155,44 +176,61 @@ fn kind_keys<'a>(surface: SurfaceView<'a>, key: &EntryKey) -> Option<(Vec<&'a En
     parameters.contains(&key).then_some((parameters, true))
 }
 
-/// Whether `dragged` may land beside `beside`: another entry of its kind, in its group.
-pub(super) fn accepts(surface: SurfaceView<'_>, dragged: &EntryKey, beside: &EntryKey) -> bool {
-    let (Some((keys, parameter)), Some((_, other))) =
-        (kind_keys(surface, dragged), kind_keys(surface, beside))
-    else {
-        return false;
-    };
-    if parameter != other || dragged == beside {
-        return false;
-    }
-    let Some(groups) = groups::derive(surface) else {
-        return true;
-    };
-    let at = |key: &EntryKey| keys.iter().position(|k| *k == key);
-    let (Some(a), Some(b)) = (at(dragged), at(beside)) else {
-        return false;
-    };
-    groups.iter().any(|g| {
-        let list = if parameter { &g.parameters } else { &g.events };
-        list.contains(&a) && list.contains(&b)
-    })
+/// Where one entry may land: beside another of its kind under its heading. The groups are derived once,
+/// for a view that asks about every cell.
+pub(super) struct Landings<'a> {
+    /// The entries of its kind, in the definition's order.
+    keys: Vec<&'a EntryKey>,
+    /// Its own place among them.
+    from: usize,
+    /// The places of those under its heading, its own among them.
+    under: Vec<usize>,
 }
 
-/// The index in its kind's list that `key` moves to when it lands at `landing`, or None when
-/// the landing isn't allowed or leaves it where it is.
-pub(super) fn destination(
-    surface: SurfaceView<'_>,
-    key: &EntryKey,
-    landing: &Landing,
-) -> Option<usize> {
-    if !accepts(surface, key, &landing.beside) {
-        return None;
+impl<'a> Landings<'a> {
+    /// None for an entry the Surface doesn't have.
+    pub(super) fn of(surface: SurfaceView<'a>, dragged: &EntryKey) -> Option<Self> {
+        let (keys, parameter) = kind_keys(surface, dragged)?;
+        let from = keys.iter().position(|key| *key == dragged)?;
+        let places = |heading: Vec<groups::Group>| -> Vec<usize> {
+            let list = |group: groups::Group| {
+                if parameter {
+                    group.parameters
+                } else {
+                    group.events
+                }
+            };
+            heading.into_iter().flat_map(list).collect()
+        };
+        let under = match groups::derive(surface).map(groups::joined) {
+            Some(headings) => (headings.into_iter().map(places)).find(|at| at.contains(&from))?,
+            None => (0..keys.len()).collect(),
+        };
+        Some(Self { keys, from, under })
     }
-    let (keys, _) = kind_keys(surface, key)?;
-    let from = keys.iter().position(|k| *k == key)?;
-    let beside = keys.iter().position(|k| **k == landing.beside)?;
-    let to = if beside > from { beside - 1 } else { beside } + usize::from(landing.after);
-    (to != from).then_some(to)
+
+    /// The place of `beside`, where the entry may land beside it.
+    fn place(&self, beside: &EntryKey) -> Option<usize> {
+        let at = self.keys.iter().position(|key| *key == beside)?;
+        (at != self.from && self.under.contains(&at)).then_some(at)
+    }
+
+    pub(super) fn accepts(&self, beside: &EntryKey) -> bool {
+        self.place(beside).is_some()
+    }
+
+    /// The index in its kind's list that the entry moves to when it lands at `landing`, or None when
+    /// the landing isn't allowed or leaves it where it is.
+    pub(super) fn destination(&self, landing: &Landing) -> Option<usize> {
+        let beside = self.place(&landing.beside)?;
+        let before = if beside > self.from {
+            beside - 1
+        } else {
+            beside
+        };
+        let to = before + usize::from(landing.after);
+        (to != self.from).then_some(to)
+    }
 }
 
 /// What a cell's `Slot` knows of a drag on its face.
@@ -234,12 +272,60 @@ impl Messages {
     }
 }
 
+/// Where a cell's neighbours in the order stand: over and under it, or else in the columns at its left
+/// and right. The landing line shows on that side of the cell, and the pointer lands on the side it is
+/// nearer to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::device_chain) struct Edges {
+    /// The one before it stands over it.
+    pub above: bool,
+    /// The one after it stands under it.
+    pub below: bool,
+}
+
+impl Edges {
+    /// Rows in one column.
+    pub(in crate::device_chain) const ROWS: Self = Self {
+        above: true,
+        below: true,
+    };
+
+    /// Whether a drop at `at` lands after the cell with these `bounds`.
+    fn after(self, at: Point, bounds: Rectangle) -> bool {
+        let across = (at.x - bounds.x) / bounds.width;
+        let down = (at.y - bounds.y) / bounds.height;
+        let before = if self.above { down } else { across };
+        let after = if self.below { 1.0 - down } else { 1.0 - across };
+        after <= before
+    }
+
+    /// The line `width` wide in the middle of the `gap` on the side a drop lands on.
+    fn line(self, after: bool, bounds: Rectangle, gap: f32, width: f32) -> Rectangle {
+        let far = if after { 1.0 } else { 0.0 };
+        let out = (far * 2.0 - 1.0) * gap / 2.0 - width / 2.0;
+        if (after && self.below) || (!after && self.above) {
+            Rectangle {
+                y: bounds.y + far * bounds.height + out,
+                height: width,
+                ..bounds
+            }
+        } else {
+            Rectangle {
+                x: bounds.x + far * bounds.width + out,
+                width,
+                ..bounds
+            }
+        }
+    }
+}
+
 /// Each cell of an expanded face. Pass-through: it adds no widget of its own.
 pub(in crate::device_chain) struct Slot<'a> {
     content: Element<'a, Message>,
     key: EntryKey,
     /// Present while an entry of this face is dragged past the threshold.
     drag: Option<SlotDrag>,
+    edges: Edges,
     theme: Theme,
     messages: Messages,
 }
@@ -248,6 +334,7 @@ pub(in crate::device_chain) fn slot<'a>(
     content: impl Into<Element<'a, Message>>,
     key: EntryKey,
     drag: Option<SlotDrag>,
+    edges: Edges,
     theme: Theme,
     messages: Messages,
 ) -> Element<'a, Message> {
@@ -255,6 +342,7 @@ pub(in crate::device_chain) fn slot<'a>(
         content: content.into(),
         key,
         drag,
+        edges,
         theme,
         messages,
     })
@@ -285,12 +373,17 @@ pub(in crate::device_chain) fn region<'a>(
 }
 
 /// The pointer, when it is over `bounds` and inside the visible `viewport`.
-fn inside(cursor: mouse::Cursor, bounds: Rectangle, viewport: &Rectangle) -> Option<Point> {
+pub(super) fn inside(
+    cursor: mouse::Cursor,
+    bounds: Rectangle,
+    viewport: &Rectangle,
+) -> Option<Point> {
     cursor
         .position()
         .filter(|p| bounds.contains(*p) && viewport.contains(*p))
 }
 
+/// A widget that is its `content` in every way but those it defines itself.
 macro_rules! pass_through {
     () => {
         fn children(&self) -> Vec<Tree> {
@@ -348,6 +441,8 @@ macro_rules! pass_through {
     };
 }
 
+pub(super) use pass_through;
+
 impl Widget<Message, iced::Theme, Renderer> for Slot<'_> {
     pass_through!();
 
@@ -386,8 +481,7 @@ impl Widget<Message, iced::Theme, Renderer> for Slot<'_> {
         let Some(point) = inside(cursor, bounds, viewport) else {
             return;
         };
-        // The upper half lands before the cell, the lower half after it.
-        let after = point.y >= bounds.center_y();
+        let after = self.edges.after(point, bounds);
         if drag.accepts {
             if drag.line != Some(after) {
                 shell.publish((self.messages.over)(Some(Landing {
@@ -471,19 +565,9 @@ impl Slot<'_> {
             );
         }
         if let Some(after) = drag.line.filter(|_| drag.moves) {
-            // The line sits in the gap above or below the cell, as wide as the track drop line.
+            // As wide as the track drop line.
             let width = detail::TRACK_DROP_LINE;
-            let edge = if after {
-                bounds.y + bounds.height + self.messages.gap / 2.0
-            } else {
-                bounds.y - self.messages.gap / 2.0
-            };
-            let line = Rectangle {
-                x: bounds.x,
-                y: edge - width / 2.0,
-                width: bounds.width,
-                height: width,
-            };
+            let line = (self.edges).line(after, bounds, self.messages.gap, width);
             if let Some(line) = line.intersection(viewport) {
                 renderer.fill_quad(
                     renderer::Quad {

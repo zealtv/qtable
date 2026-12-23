@@ -55,13 +55,23 @@ pub(crate) fn automation_mark<'a, M: 'a>(
     mark: Option<Mark>,
     theme: &Theme,
 ) -> Element<'a, M> {
+    automation_mark_at(alignment::Horizontal::Left, element, mark, theme)
+}
+
+/// `automation_mark` at the top corner on `side`: the right one where a name starts at the left.
+pub(crate) fn automation_mark_at<'a, M: 'a>(
+    side: alignment::Horizontal,
+    element: impl Into<Element<'a, M>>,
+    mark: Option<Mark>,
+    theme: &Theme,
+) -> Element<'a, M> {
     stack![
         element.into(),
         container(dot(mark, theme))
             .padding(MARK_INSET)
             .width(Length::Fill)
             .height(Length::Fill)
-            .align_x(alignment::Horizontal::Left)
+            .align_x(side)
             .align_y(alignment::Vertical::Top),
     ]
     .into()

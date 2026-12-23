@@ -197,63 +197,6 @@ fn fields_show_the_alert_border_over_the_edit_border() {
 }
 
 #[test]
-fn bang_reads_shared_foregrounds_and_stays_dim_on_an_inactive_surface() {
-    let theme = Theme {
-        control_foreground: Color::from_rgb(0.2, 0.3, 0.4),
-        control_on_foreground: Color::from_rgb(0.6, 0.7, 0.8),
-        text_disabled: Color::from_rgb(0.3, 0.4, 0.5),
-        ..LIVE_DARK
-    };
-    let bang = Bang::icon(true);
-    for lit in [Lit::Off, Lit::On, Lit::Partial] {
-        for interaction in [
-            Interaction::Idle,
-            Interaction::Hovered,
-            Interaction::Pressed,
-        ] {
-            let enabled = state(lit, true);
-            let look = bang.look(&theme, enabled, interaction);
-            let firing = lit != Lit::Off || interaction == Interaction::Pressed;
-            assert_eq!(
-                look.ink,
-                if firing {
-                    theme.control_on_foreground
-                } else {
-                    theme.control_foreground
-                }
-            );
-            assert_eq!(
-                look.fill,
-                Button {
-                    face: Face::Text(String::new()),
-                    // A bang's feedback uses the same chosen colour as its pointer press.
-                    latched: true,
-                }
-                .look(&theme, enabled, interaction)
-                .fill
-            );
-            let inactive = Bang::icon(false).look(&theme, enabled, interaction);
-            let disabled = bang.look(&theme, state(lit, false), interaction);
-            assert_eq!(inactive.ink, theme.text_disabled);
-            // Disabled dims the ink; a lit fill goes grey and keeps its ink to show on it.
-            assert_eq!(
-                disabled.ink,
-                if lit == Lit::Off {
-                    theme.text_disabled
-                } else {
-                    theme.control_on_foreground
-                }
-            );
-        }
-    }
-    // Inactive Surfaces retain press-time commands; the engine gates their sends.
-    assert!(press(
-        &hosted(Bang::icon(false), Some(1), true),
-        Point::new(15.0, 15.0)
-    ));
-}
-
-#[test]
 fn solo_lights_fully_or_on_its_lower_half() {
     let t = LIVE_DARK;
     let on = Solo.look(&t, state(Lit::On, true), Interaction::Idle);
@@ -1292,6 +1235,7 @@ fn boxed_controls_share_the_row_height_in_every_state_and_typography() {
                                 prefix: Default::default(),
                                 absolute: None,
                                 subject: None,
+                                end_when_idle: false,
                             },
                         )
                         .role(role)
@@ -1444,17 +1388,23 @@ fn every_kind() -> Vec<(&'static str, Box<dyn ControlKind>)> {
             Box::new(Slider {
                 fraction: 0.5,
                 label: "Level".into(),
+                ..Default::default()
             }),
         ),
         (
             "Dial",
             Box::new(Dial {
                 fraction: 0.5,
-                label: "Mix".into(),
                 value: "50".into(),
+                ..Default::default()
             }),
         ),
-        ("Bang", Box::new(Bang::icon(true))),
+        ("Pad", Box::new(pad(pad::Shape::Cell { name_room: 18.0 }))),
+        (
+            "Pad of a row",
+            Box::new(pad(pad::Shape::Row { number: 22.0 })),
+        ),
+        ("Cap", Box::new(pad(pad::Shape::Cap))),
         ("Solo", Box::new(Solo)),
         ("Stop", Box::new(Stop)),
         ("Launch", Box::new(Launch { follow: false })),
@@ -1538,4 +1488,9 @@ fn a_button_in_a_strip_shorter_than_a_control_takes_the_compact_label() {
     assert!(widgets::compact_label(fixed(DEVICE_STRIP_CONTROL_HEIGHT)));
     assert!(!widgets::compact_label(fixed(CONTROL_HEIGHT)));
     assert!(!widgets::compact_label(SizeRole::Fill));
+}
+
+fn pad(shape: pad::Shape) -> pad::Pad {
+    let size = Size::new(22.0, 16.0);
+    pad::Pad { size, shape }
 }

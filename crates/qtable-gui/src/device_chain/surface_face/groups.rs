@@ -11,7 +11,7 @@ use qtable_engine::model::SurfaceView;
 /// definition order. The face shows a group's events first, then its parameters.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Group {
-    /// The heading as it reads: the group's segments upper-cased and joined by spaces.
+    /// Its own heading: the group's segments upper-cased and joined by spaces.
     pub heading: String,
     /// The segments below what every entry shares; empty for entries sitting at the shared parent.
     pub segments: Vec<String>,
@@ -91,7 +91,21 @@ pub(super) fn derive_paths(events: &[&str], parameters: &[&str]) -> Option<Vec<G
     Some(groups)
 }
 
-/// What a cell's title strip reads under its heading. Importing names an entry from the last
+/// The groups under each heading: a group of several entries has its own, and neighbours that hold one
+/// entry each share one (decided 2026-12-23).
+pub(super) fn joined(groups: Vec<Group>) -> Vec<Vec<Group>> {
+    let single = |group: &Group| group.events.len() + group.parameters.len() == 1;
+    let mut headings: Vec<Vec<Group>> = Vec::new();
+    for group in groups {
+        match headings.last_mut() {
+            Some(last) if single(&group) && last.iter().all(single) => last.push(group),
+            _ => headings.push(vec![group]),
+        }
+    }
+    headings
+}
+
+/// What a cell's name reads under its heading. Importing names an entry from the last
 /// segments of its path that tell it apart ("trig gain"); under TRIG the heading already says
 /// "trig", so the title is "gain". An entry with no name reads as its path, so it shows its last
 /// segment. Any other name stays as it is.
@@ -168,6 +182,29 @@ mod tests {
         assert_eq!(headings(&groups), ["ALL", "TRIG"]);
         let groups = derive_paths(&["/kick"], &["/mix/level"]).unwrap();
         assert_eq!(headings(&groups), ["ROOT", "MIX"]);
+    }
+
+    #[test]
+    fn neighbours_that_hold_one_entry_each_share_a_heading_and_others_keep_theirs() {
+        let shared = |events: &[&str], parameters: &[&str]| -> Vec<String> {
+            let headings = joined(derive_paths(events, parameters).unwrap());
+            let headings = headings.iter().map(|groups| headings_of(groups));
+            headings.collect()
+        };
+        fn headings_of(groups: &[Group]) -> String {
+            headings(groups).join(" · ")
+        }
+        assert_eq!(
+            shared(&["/t/stop", "/v/select"], &["/s/volume", "/s/pan"]),
+            ["T · V", "S"]
+        );
+        // One alone between two larger groups keeps its own.
+        assert_eq!(
+            shared(&["/a/x", "/a/y", "/b/x", "/c/x", "/c/y"], &["/d/x"]),
+            ["A", "B", "C", "D"]
+        );
+        // An event and a parameter of one group are two entries.
+        assert_eq!(shared(&["/a/x", "/b/x"], &["/a/y"]), ["A", "B"]);
     }
 
     #[test]

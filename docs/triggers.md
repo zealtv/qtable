@@ -1,7 +1,8 @@
 # The Triggers device
 
 A Triggers device holds a list of whole OSC messages, one per row, for a clip track. A clip plays
-a row by a hit on it, and you fire a row by hand, with a note or with a key. Use it where a track
+a row by a hit on it, and you fire one by hand, with a note or with a key. Collapsed, it is a bank of pads to
+play; expanded, it is a list to type in. Use it where a track
 sends many fixed messages that you want to pick by position: a list of cues, 49 boxes to light by
 number, a bank of presets. A Control Surface defines typed events and parameters you control; Triggers
 holds the message as you type it, with nothing to define first.
@@ -20,15 +21,19 @@ A row's message is what a clip's message lane takes (see "Messages" in the READM
 its values, separated by spaces, `/preset/load intro`, and `abs` at the start to skip every Path.
 At most 128 rows sit in a list. Two rows may hold the same message.
 
-- Collapsed, the device shows how many rows it holds and a table of them, scrolling when there are
-  more than seven. Each row's number is its fire button; the Note column reads out the note or key
-  mapped to the row.
-- Expanded, the device's own **Path** sits in its title strip, and a click on a row types its name
-  and its message in place. A name is optional; shown, it stands in for the message.
-- Typing a message in the last row and pressing Return adds a row and leaves the field ready for the
-  next.
-- Drag a row to move it. Delete removes the selected row, with its hits, lanes and mappings, and
-  the arrows move the selection, the list scrolling to keep it in view. Each is one undo step.
+▶ on the device's title bar expands it to type its rows, and ◀ collapses it to play them. Expanded:
+
+- **Type a new row at the foot of the device**, beside its **Path**. Return adds it at the end of the list and
+  leaves the field ready for the next, so a list types in line by line. The field stays in view however long the
+  list. An empty device opens with the keyboard in it.
+- **Click a row's text** to select the row and type its name and its message in place. A name is optional. Collapsed,
+  a row shows its name in place of the message.
+- **Drag a row's text** to move the row. The up and down arrows move the selection, and the list scrolls to keep it in view.
+- **Delete** removes the selected row, with its hits, lanes and mappings. Moving and deleting are one undo step each.
+- With a row selected, the new-row field is only a prompt. Click it to leave the row and type a new one.
+
+Expanded or not, right-click a row for **Rename** and **Delete**. Rename expands the device and selects the
+row's name to type over.
 
 The device's Path goes between the track's and the row's, so under a track `/lights` a list with
 Path `/debug` and a row `/id 3` sends `/lights/debug/id 3`, to the output after its own prefix. A
@@ -58,19 +63,42 @@ or a space: type a row like `/color #f00` by itself.
 
 ## Firing a row
 
-- **By hand**: click the row's number. It lights as the row fires, however it was fired.
+- **By hand**: collapsed, each row is a pad, and a click anywhere on it sends the row. Expanded, only its number is
+  the pad, and the rest is for typing. Return fires the row you clicked last again. Two quick clicks send it twice.
 - **With a note, a CC or a key**: turn on MIDI Map Mode or Key Map Mode and every row's number lights.
   Click one, then press the pad, turn the knob or press the key that should fire that row.
-- **With a range of notes**: in MIDI Map Mode the list's title strip lights too. Click it, then press
+- **With a range of notes**: in MIDI Map Mode the heading above the rows lights too. Click it, then press
   the pad for the **first** row. That note fires the first row and each note above it the next row
   down the list. The range follows the list as it stands when the note arrives, so a row you move or
-  add takes the pads with it, and a note past the last row does nothing. The strip reads out the
-  notes the range covers, `Notes C1–C#5`, and each row's Note column reads its own mapping first,
-  else its place in the range. The mapping list shows the range as one row. Keys and CCs learn no range.
+  add takes the pads with it, and a note past the last row does nothing. The heading reads out the
+  notes the range covers, `NOTES C1–C#5`, and each row reads out at its right its own mapping first,
+  else its note in the range. The mapping list shows the range as one row. Keys and CCs learn no range.
   This gesture is qtable's own: Live has no list of messages to lay notes across.
 
 Device On stops the device sending: while it is off, a clip's hits on its rows and a
 press, note or key send nothing.
+
+## What the device shows
+
+**What a row sends.** While the device is collapsed, the line under the rows reads the row under the pointer, or else the
+one you last clicked: its number, `sends`, the address, then a box for each value (`2 sends /lx/blackout` and a box
+with `1`).
+A value read from the Control Surface shows its name and where it stands now. One that is drawn as the row fires
+(`{rand(0, 9)}`), or that a setter above it changes, stays in braces. The word `sends` is missing when a press would send
+nothing: the row holds no message, or it reads something its Surface doesn't have, or it reads the clip and none plays on
+the track. It is missing on every row while the device is off, or while the track is muted or has no active output to send
+to. Pointing at a row sends nothing, and a note, a key or a clip leaves the line as it is.
+
+**That a row fired.** Its pad flashes white, however it was fired: by hand, by a note, by a key or by a clip.
+
+**Where it is in a long list.** From eight rows the list scrolls, and its scrollbar has a tick for each row.
+A tick lights white when its row fires and fades within a second, so you see a row fire that is out of view. While the device
+is expanded, the selected row's tick is blue. Drag the scrollbar or click it to scroll. It fires nothing.
+
+**That a row sent nothing.** A row that fires and has nothing to send gets a red outline, on its pad or on its
+number, and its tick turns red. This happens when every message in it reads something that has no value, such as
+`/pos {clip.phase}` with no clip playing, or, in a row of setters alone, when one could not write. It stays red until
+it next sends or you retype it, and the status bar says why.
 
 ## Rows in a clip
 
@@ -107,8 +135,8 @@ whatever the track's outputs, and on a muted track too, where the row's messages
 To type a block, select the row and type in its message field: Shift-Return adds a line under the
 one being typed, Up and Down move between lines, Backspace in an empty line removes it, and Return
 retypes the row whole, as one undo step. The row grows a line for each of its lines while it is
-selected; elsewhere it reads its first line that isn't a comment and how many others it holds
-(`/cue/go 14  +2`), or its name when it has one. The new-row field types one row per line:
+selected. Otherwise the device shows its first line that isn't a comment and how many others it holds
+(`/cue/go 14  +2 lines`), or, while collapsed, its name when it has one. The new-row field types one row per line:
 Shift-Return there adds the row, as Return does. See [Typing a
 block](expressions.md#typing-a-block).
 
@@ -147,7 +175,7 @@ one. A row that names nothing on its track sends nothing and says so. See
 
 ## Info View
 
-Point at a row for its message, the addresses it reaches, and what else fires it: its own mappings and
+Point at a row for its message, the addresses it reaches, and what fires it besides a click: its own mappings and
 the range of notes that reaches it. A row of setters alone reaches no address, so it says what each one does
 instead: "surface.cue += 1: adds 1 to Cue on Lights at each hit; now 4". Point at the device's Path
 for the addresses it reaches.

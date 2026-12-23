@@ -64,6 +64,11 @@ impl Default for State {
     }
 }
 
+/// The settings file, whether or not it exists; `None` where the system names no place for it.
+pub(crate) fn settings_file() -> Option<PathBuf> {
+    settings::location().ok().map(|location| location.current)
+}
+
 impl State {
     /// Only the actual app boot starts hardware I/O; App::new stays deterministic for tests.
     pub fn start(&mut self) -> Result<(), String> {

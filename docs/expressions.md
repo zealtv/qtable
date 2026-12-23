@@ -90,8 +90,8 @@ Triggers row:
   row.
 
 Where a block has one line of room, it reads its first line that isn't a comment and how many others
-it holds: a lane's header, an unselected Triggers row, a row's lane in the clip and the message line
-under the clip editor all read `/cue/go {step(1..8)}  +2`. A block of comments alone reads its first.
+it holds: a lane's header, a row's lane in the clip and the message line
+under the clip editor all read `/cue/go {step(1..8)}  +2`, and a Triggers row that isn't selected reads `+2 lines`. A block of comments alone reads its first.
 A row's name, when it has one, still stands for the whole block. A clip with no name goes by that
 line of its first message lane. Info View says how many lines a block holds and of what kinds
 ("3 lines: 2 messages, 1 comment. Each hit runs them top to bottom."), and, pointing at one line's

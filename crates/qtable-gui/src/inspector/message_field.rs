@@ -162,6 +162,7 @@ fn field(
                         prefix: prefix(project, track, line),
                         absolute: None,
                         subject,
+                        end_when_idle: false,
                     },
                 )
                 .role(SizeRole::Fill)

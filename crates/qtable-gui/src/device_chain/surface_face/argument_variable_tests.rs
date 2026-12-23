@@ -96,11 +96,14 @@ fn variable_names(app: &App, id: DeviceId) -> Vec<String> {
 }
 
 #[test]
-fn one_box_stands_for_every_track_argument_and_the_face_goes_from_eight_columns_to_six() {
+fn one_box_stands_for_every_track_argument_and_the_face_grows_no_wider() {
     let (app, id) = preset();
-    assert_eq!(columns(&app, id), 8);
+    assert_eq!(columns(&app, id), 5);
     let before = words(&app, id);
-    assert!(!before.iter().any(|w| w == "VARIABLES"), "{before:?}");
+    assert!(
+        !before.iter().any(|w| w.starts_with("VARIABLE")),
+        "{before:?}"
+    );
 
     let (app, id) = linked();
     assert_eq!(
@@ -108,7 +111,8 @@ fn one_box_stands_for_every_track_argument_and_the_face_goes_from_eight_columns_
         ["track"],
         "each found the first's"
     );
-    assert_eq!(columns(&app, id), 6);
+    // The variable's own column takes the room the shorter cells give back.
+    assert_eq!(columns(&app, id), 5);
     let drawn = rectangles(&app, id);
     let on_face = |field| {
         let id = ControlId::field(View::Track, DraftKey::Surface(id, field));
@@ -131,8 +135,8 @@ fn one_box_stands_for_every_track_argument_and_the_face_goes_from_eight_columns_
         assert!(on_face(SurfaceField::Face(true, index, 1)), "{index}");
     }
     let after = words(&app, id);
-    let heading = after.iter().position(|w| w == "VARIABLES").unwrap();
-    assert!(heading < after.iter().position(|w| w == "VIEW SET").unwrap());
+    let heading = after.iter().position(|w| w == "VARIABLE").unwrap();
+    assert!(heading < after.iter().position(|w| w == "TRACK · VIEW SET").unwrap());
     // A lone toggle says its state, as any one-argument parameter's does: its title names it.
     assert_eq!(after.iter().filter(|w| *w == "Off").count(), 3, "{after:?}");
 }
@@ -146,7 +150,10 @@ fn the_editor_shows_the_variable_where_default_stood_and_nothing_below() {
                 share(&mut app, id);
             }
             act(&mut app, Action::Select(id, key(entry)));
-            act(&mut app, Action::SelectField(id, FieldKey("track".into())));
+            act(
+                &mut app,
+                Action::SelectPart(id, display::Part::Argument(FieldKey("track".into()))),
+            );
             let drawn = rectangles(&app, id);
             let place = |control: ControlId| drawn.iter().find(|(c, _)| *c == control);
             let field = |property| DraftKey::Surface(id, SurfaceField::Definition(0, property));
@@ -156,9 +163,9 @@ fn the_editor_shows_the_variable_where_default_stood_and_nothing_below() {
             };
             let name = place(ControlId::field(View::Track, field(DefinitionField::Name)));
             let (name, variable, control) = (name.unwrap().1, menu("variable"), menu("control"));
-            assert_eq!(variable.y, control.y, "one row");
-            assert_eq!(variable.x, name.x, "in Default's place");
-            assert!(variable.x + variable.width <= control.x);
+            assert_eq!(name.y, control.y, "one row");
+            assert_eq!(variable.x, name.x, "the row below starts with it");
+            assert!(variable.y >= control.y + control.height);
             for gone in [
                 DefinitionField::Default,
                 DefinitionField::Min,
@@ -211,7 +218,10 @@ fn another_control_brings_the_argument_back_with_all_it_kept() {
 fn a_parameters_last_control_is_neither_removed_nor_given_a_variable() {
     let (mut app, id) = linked();
     act(&mut app, Action::Select(id, key("volume")));
-    act(&mut app, Action::SelectField(id, FieldKey("volume".into())));
+    act(
+        &mut app,
+        Action::SelectPart(id, display::Part::Argument(FieldKey("volume".into()))),
+    );
     let link = DefinitionEdit::SetFieldVariable {
         entry: key("volume"),
         field: FieldKey("volume".into()),
@@ -223,7 +233,10 @@ fn a_parameters_last_control_is_neither_removed_nor_given_a_variable() {
     assert!(said.ends_with("make it an event instead"), "{said}");
     // × is dim on that tab, and live on the one that takes the variable.
     let enabled = |app: &mut App, field: &str| {
-        act(app, Action::SelectField(id, FieldKey(field.into())));
+        act(
+            app,
+            Action::SelectPart(id, display::Part::Argument(FieldKey(field.into()))),
+        );
         let (_, surface) = surface(app, id).unwrap();
         let fields = &surface.parameters()[0].fields;
         let at = fields.iter().position(|f| f.key.0 == field).unwrap();
@@ -244,7 +257,7 @@ fn a_rename_says_how_many_surfaces_it_reached_and_a_delete_in_use_is_refused() {
     act(&mut app, Action::Submit(name));
     assert_eq!(app.status.message(), Some("Renamed on 2 Surfaces"));
     assert_eq!(variable_names(&app, copy), ["strip"]);
-    assert_eq!(columns(&app, copy), 6);
+    assert_eq!(columns(&app, copy), 5);
     act(&mut app, Action::Remove(id));
     let said = app.status.message().unwrap();
     assert!(

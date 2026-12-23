@@ -17,7 +17,7 @@ struct Hit<'a> {
 /// and the caller passes no packet for a hit whose device is off at its beat (`hit_switched_on`);
 /// it still consumes the event. The output stage reports it `Sent` (with diagnostics) when its
 /// datagram goes. A line whose reference reads nothing at the hit's beat sends nothing and is noted
-/// in `unread`, for the caller to report.
+/// in `unread`, for the caller to report. Whether any line went to its output.
 fn send_clip_hit(
     event: &DueEvent,
     output: TrackId,
@@ -26,17 +26,18 @@ fn send_clip_hit(
     planner: &Planner,
     (stages, carries): (&mut output_stage::OutputStages, &Carries),
     (hit, unread): (Hit, &mut Unreads),
-) {
+) -> bool {
     if matches!(refers, Some(Refers::Dangling(_))) {
-        return;
+        return false;
     }
     if let Some(OscPacket::Bundle(bundle)) = packet {
         let reads = match refers {
             Some(Refers::Block(reads)) => Some(reads),
             _ => None,
         };
+        let mut went = false;
         for (index, packet) in bundle.content.iter().enumerate() {
-            send_clip_hit(
+            went |= send_clip_hit(
                 event,
                 output,
                 (
@@ -58,17 +59,20 @@ fn send_clip_hit(
                 ),
             );
         }
-        return;
+        return went;
     }
     let Some(planned) = packet else {
-        return;
+        return false;
     };
     // A hit that takes a path variable from its Surface, and one whose message reads Surface values,
     // carry them as they stood when its line ran; one that read nothing sends nothing.
     let from = (&**stages.values(), carries);
     let rebuilt = match planner.sent_line(from, event, output, planned, (follows, refers)) {
         Ok(rebuilt) => rebuilt,
-        Err(read) => return unread.push(read),
+        Err(read) => {
+            unread.push(read);
+            return false;
+        }
     };
     let packet = rebuilt.as_ref().unwrap_or(planned);
     let Some(output) = planner
@@ -76,7 +80,7 @@ fn send_clip_hit(
         .destination(output)
         .filter(|o| o.destination().is_some())
     else {
-        return;
+        return false;
     };
     send_hit(
         event.at,
@@ -92,6 +96,7 @@ fn send_clip_hit(
         stages,
         hit,
     );
+    true
 }
 
 /// Whether a due hit's device is on at the hit's beat: Device On sampled as a parameter is, at
@@ -387,7 +392,7 @@ impl Worker {
                     }
                 }
                 let mut unread = Unreads::default();
-                send_clip_hit(
+                let went = send_clip_hit(
                     &event,
                     *output,
                     (
@@ -409,6 +414,14 @@ impl Worker {
                         &mut unread,
                     ),
                 );
+                let skipped = !unread.is_empty() || refers.as_ref().is_some_and(Refers::dangles);
+                if on
+                    && (went || skipped)
+                    && let Some(row) = switch.and_then(|on| self.planner.fired_row(&event, on))
+                {
+                    let now = Some(Instant::now());
+                    self.io.activity.row_fired(row, now, !went);
+                }
                 self.report_unread(&event, &unread);
             }
             PlannedAction::Run { hits } => self.run_setters(&event, hits),

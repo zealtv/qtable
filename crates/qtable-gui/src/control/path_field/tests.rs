@@ -99,6 +99,16 @@ fn shortening_measures_the_real_font() {
     assert_eq!(shown(measure("...", size)), "...");
 }
 
+/// An idle path too long for its field shows its end: whole segments where one fits, else as much of the
+/// last as does.
+#[test]
+fn an_idle_path_too_long_for_its_field_shows_its_end() {
+    let width = |s: &str| s.len() as f32;
+    assert_eq!(idle_end("/kick", 8.0, width), "/kick");
+    assert_eq!(idle_end("/bop/drums/kick", 12.0, width), ".../kick");
+    assert_eq!(idle_end("/abcdefghij", 8.0, width), "...fghij");
+}
+
 #[test]
 fn frame_look_follows_invalid_then_focused_then_idle() {
     let theme = LIVE_DARK;
@@ -107,6 +117,7 @@ fn frame_look_follows_invalid_then_focused_then_idle() {
         prefix: Prefix::default(),
         absolute: None,
         subject: TrackId(1),
+        end_when_idle: false,
     };
     let looks = |invalid| {
         Looks::of(
@@ -143,6 +154,7 @@ fn field<'a>(
                 prefix,
                 absolute,
                 subject: TrackId(1),
+                end_when_idle: false,
             },
         )
         .role(role),
@@ -267,6 +279,7 @@ fn placeholder_is_hidden_only_when_a_prefix_exists() {
         prefix: Prefix::default(),
         absolute: None,
         subject: TrackId(1),
+        end_when_idle: false,
     };
     assert_eq!(kind.input_placeholder(), "no path");
     kind.prefix.segments = vec![Segment::new("Output", "/bop", Ownership::Inherited)];
@@ -294,6 +307,7 @@ fn interactive_field<'a>(
                 },
                 absolute: Some(false),
                 subject: TrackId(1),
+                end_when_idle: false,
             },
         )
         .enabled(enabled),
@@ -393,6 +407,7 @@ fn disabled_path_field_publishes_no_actions_and_uses_disabled_ink() {
         prefix: Prefix::default(),
         absolute: None,
         subject: TrackId(1),
+        end_when_idle: false,
     };
     let looks = Looks::of(
         &kind,

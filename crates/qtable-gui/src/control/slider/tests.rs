@@ -9,6 +9,7 @@ fn slider(fraction: f64) -> Slider {
     Slider {
         fraction,
         label: "Rate 0.5".into(),
+        ..Default::default()
     }
 }
 

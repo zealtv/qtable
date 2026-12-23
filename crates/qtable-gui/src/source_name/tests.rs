@@ -81,11 +81,11 @@ fn a_parameter_of_two_arguments_reads_as_an_xy_and_of_more_as_its_bare_name() {
 }
 
 #[test]
-fn a_bang_is_named_after_its_event_and_a_clip_by_its_name_or_else_its_slot() {
+fn a_pad_is_named_after_its_event_and_a_clip_by_its_name_or_else_its_slot() {
     let (mut project, hit) = project();
     assert_eq!(
         name_on(&project, PAD, Source::control(PAD, &hit)),
-        "Bang /hit"
+        "Pad /hit"
     );
     let clip = Source::clip(PAD, ClipId(5), 2);
     assert_eq!(
@@ -130,7 +130,7 @@ fn an_output_main_or_group_leads_with_the_track_and_its_number() {
     );
     assert_eq!(
         name_on(&project, project.main.id, Source::control(PAD, &hit)),
-        "2 Pad \u{b7} Bang /hit"
+        "2 Pad \u{b7} Pad /hit"
     );
     assert_eq!(
         name_on(&project, OUT, Source::clip(PAD, ClipId(5), 2)),

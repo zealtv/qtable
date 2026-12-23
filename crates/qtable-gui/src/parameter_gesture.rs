@@ -247,9 +247,19 @@ pub(crate) fn menu<'a>(
     widget: iced::Element<'a, crate::Message>,
     subject: &crate::info::Subject,
 ) -> iced::Element<'a, crate::Message> {
+    menu_at(app, iced::alignment::Horizontal::Left, widget, subject)
+}
+
+/// `menu` with the LED at the top corner on `side`.
+pub(crate) fn menu_at<'a>(
+    app: &App,
+    side: iced::alignment::Horizontal,
+    widget: iced::Element<'a, crate::Message>,
+    subject: &crate::info::Subject,
+) -> iced::Element<'a, crate::Message> {
     let mark = subject_field(app, subject).and_then(|field| mark(automation_state(app, &field)));
-    iced::widget::mouse_area(crate::control::automation_mark::automation_mark(
-        widget, mark, &app.theme,
+    iced::widget::mouse_area(crate::control::automation_mark::automation_mark_at(
+        side, widget, mark, &app.theme,
     ))
     .on_right_press(crate::Message::AutomationMenu(subject.clone()))
     .into()

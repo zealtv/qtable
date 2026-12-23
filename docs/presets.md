@@ -76,7 +76,7 @@ Three Control Surfaces that drive Ableton Live 11 or later through [AbletonOSC](
 | Clip | Launch or stop a clip or a slot; stop a track; select a slot; mute or transpose a clip |
 
 - **Numbers count from 0.** Live's track 1 is 0 here, and so is scene 1.
-- **One number picks the track.** Every entry of the Track preset goes to the track its variable `track` names, so change that one number to aim them all at another track. Clip has `track` and `scene`, for every entry that needs them. Changing one sends nothing: the next control you move, or event you press, goes to the new place.
+- **One number picks the track.** Every entry of the Track preset goes to the track its variable `track` names, so change that one number to aim them all at another track. `{track}` beside an entry's name says so. Clip has `track` and `scene`, for every entry that needs them. Changing one sends nothing: the next control you move, or event you press, goes to the new place.
 - **Play sends nothing.** All three have Send at Play off, so Live keeps its own settings when you load one or press Play. A value goes out when you move its control, and an event when you press it or a clip hits it. qtable's controls don't show what Live has, so Live's value jumps to qtable's the first time you move one.
 - **They only send.** qtable doesn't read Live's state back.
 

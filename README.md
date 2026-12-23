@@ -111,12 +111,35 @@ A new set starts empty. In the order that gets a first message out:
 2. **Add a track and a scene**: Insert Track (⌘T) and Insert Scene (⌘I). The same commands appear
    in the right-click menus.
 3. **Say what the track sends**: open the Browser (⌥⌘B) and drag a Control Surface onto the track.
-   In the Surface, press Add Event and give the event a path and its arguments.
+   Under its controls, press **+ Event** and type the event's path. **+ Arg** adds a value to send with it.
 4. **Make a clip**: double-click an empty slot. In the clip's Events tab, double-click a row to
    place a hit where the event should fire.
 5. **Launch it**: click the clip's ▶. Save with ⌘S.
 
 Off the Mac, the shortcuts use Ctrl in place of ⌘.
+
+### Control Surfaces
+
+A Control Surface holds two kinds of thing. An **event** is sent once each time it is hit; a **parameter** holds a
+value and is sent when the value changes. You can work both by hand, and a clip can play them.
+
+A new Surface opens expanded, with its editor beside its controls. ◀ on the device's title bar collapses it to play, and ▶
+expands it again. Collapsed:
+
+- **A raised pad sends an event.** Click anywhere on it. If the event takes values, set them above the pad:
+  they wait there until you hit it.
+- **A slider, dial, number box, dropdown or list sets a parameter**, and so does a dark key, which switches between Off
+  and On and shows the value it sends.
+- **The line under the controls is the message**: the address, then a box for each value. It reads out the control
+  under the pointer, or else the one you last touched. The line itself never sends.
+
+Expanded, the controls still work, but a name selects its event or parameter instead of playing it. With nothing selected, the
+editor lists every message the Surface sends. Click one, or click a name on a pad, on a key or above a control, to edit
+it. The editor then shows the message in parts, with where each part comes from written under it. Click a part to change it
+below. Double-click a name to rename it, or drag it to reorder.
+
+Collapsed or expanded, right-click an event or parameter for **Rename** and **Delete**. Deleting one also removes what
+your clips play on it; undo brings it all back.
 
 ### Messages
 
@@ -153,13 +176,38 @@ same hits. [A hit's chance](docs/expressions.md#a-hits-chance) tells how it draw
 
 For many fixed messages that you pick by position, a track can hold a **Triggers** device: a list
 of messages, one per row (up to 128), that clips hit and a click, a note or a key fires. Drag
-Triggers from the Browser (⌥⌘B), where it sits under the Control Surface, onto a clip track. Type a message in
-the last row and press Return to add a row. A brace group with `..` or a comma outside brackets and
+Triggers from the Browser (⌥⌘B), where it sits under the Control Surface, onto a clip track.
+
+Collapsed, each row is a pad: click anywhere on it to send its message. The line under the rows reads what the row under the
+pointer sends, or else the one you last clicked. A row flashes white as it fires, whether you, a note, a key or a clip fired
+it. In a long list the scrollbar has a tick for each row, which lights too. A row that fired and had nothing to send keeps
+a red outline until it next sends or you retype it.
+
+Expanded (▶ on the title bar), only a row's number is a pad, and its text is for typing. Type a new message at the foot of
+the device and press Return to add a row. A brace group with `..` or a comma outside brackets and
 quotes makes a row for each value: `/{0..48}/debug/id` makes 49 rows. Other groups stay for the row
-to read; `{intro}` alone is refused as a plain value that needs no braces. In MIDI Map Mode, click the list's title
-strip and press the pad for the first row, and each note above it fires the row that far down the list.
+to read; `{intro}` alone is refused as a plain value that needs no braces. In MIDI Map Mode, click the heading
+above the rows and press the pad for the first row, and each note above it fires the row that far down the list.
 [docs/triggers.md](docs/triggers.md) tells the rest, and
 [examples/triggers.qtable](examples/triggers.qtable) holds a list of 49 debug ids to try.
+
+### Particles
+
+A **Particles** device moves up to 64 points around a room and sends where each one is, many times a second, for as long as
+qtable plays. Drag it from the Browser onto a clip track, choose a motion (**Drift**, **Bounce**, **Orbit** or **Flock**) and press Play.
+
+The picture shows the room to scale. Drag the cross to move the centre and the square on the ring to change how far from it the points
+start, or in Orbit how far out they circle. A solid ring holds the points; a dashed one, marked **start**, only says where they
+appear. **Clear points** makes them all leave, and stays down until you press it again to bring them back.
+
+The line at the foot reads the message each point sends and the most that go out in a second. Point at a point in the picture, and it
+reads that point's message with its values now. While nothing goes out, it says why.
+
+Open the device (▶ on the title bar) to change the messages. There are three: **Update** goes for every point at the Rate, **Start** when a point
+appears and **End** when one leaves. Click an address or an argument to change it on the row below. An argument carries something of the point's,
+such as its id, x or y, or a constant. The room's bounds, which are also the numbers sent, stand at the left.
+[examples/particles-small-groups.qtable](examples/particles-small-groups.qtable) and
+[examples/particles-large-groups.qtable](examples/particles-large-groups.qtable) are sets to try.
 
 ### Device presets
 
@@ -320,16 +368,16 @@ A Control Surface's definition (its events and parameters) belongs to the Surfac
 it: duplicating or pasting a Surface gives the copy a definition of its own. A relative import
 onto several tracks from the command line,
 or **Use Definition…** in a Surface's right-click menu, makes several Surfaces use one definition.
-The Target Path stays per Surface. Once a definition is shared, the Surface's editor shows a
-Definition row with its name and "used by 3 Surfaces", and an edit to the definition changes every
+The Target Path stays per Surface. Once a definition is shared, the Surface's editor shows its name at
+the left, under "Definition · 3 Surfaces", and an edit to the definition changes every
 Surface that uses it, in one undo step. **Make Unique** in the same menu gives a Surface a copy of
 its own.
 
 ### Variables
 
 One Control Surface can reach many receivers that differ in one part of their address, such as boxes
-`/0` to `/48`. In an expanded Surface, press **+ Var**: it adds a variable `var` with values
-`0..3` and puts `/{var}` at the end of the Target Path. Select it on the face (its VARIABLES cell) to
+`/0` to `/48`. In an expanded Surface, press **+ Var**, under the controls: it adds a variable `var` with values
+`0..3` and puts `/{var}` at the end of the Target Path. Click its name, at the left of the controls, to select it. Then you can
 rename it, which rewrites its braces in the Target Path, or to change its Values: ranges and
 names separated by commas, in order. `0..48` is a whole-number range, `strings, brass, all` three
 names, and `0..48, all, g1` the 49 numbers then two names. The first value is the default, and no
@@ -338,6 +386,9 @@ value may appear twice (a range holding 5 and a name `5` collide). A range may r
 its high end 0, so a rising envelope walks the receivers downwards; among other parts
 (`3..0, all`) the dropdown lists 3, 2, 1, 0, all in that order. Braces may sit anywhere in the
 Target Path (`/kites/{box}/in`, `/box{n}`), and nowhere else.
+
+On the face, a variable that is one range has a number with **−** and **+** beside or under it: each press takes the value before or after
+this one. Named values have a dropdown or a list. Changing a variable sends nothing.
 
 Each hit then sends to the address its variable's value gives. In the clip editor, the hit row's
 **Variables** group, before its arguments, pins a value for the selected hits (several at once if
@@ -358,14 +409,14 @@ A Surface still holds one value per parameter; to keep a different value at each
 box a track of its own.
 
 A variable can fill an argument too, for a receiver that takes the number there:
-`/live/track/set/volume 3 0.85`. Select the argument and choose **Variable** in its Control menu. It
+`/live/track/set/volume 3 0.85`. Click the argument in the editor's message and choose **Variable** in its Control menu. It
 then takes the Surface's variable of its own name, or a new one, and the menu beside Control lists
 the others that fit, then **New Variable**. A number takes a variable of whole numbers, a String any,
-and a Bool none. The argument's box leaves the face, and the variable's one box, under VARIABLES,
-serves every argument that takes it. A small `{ }` on an event's or parameter's title marks one with
-such an argument, and Info View says which variable it follows and the value now. Select the variable
-on the face, or click its box on a collapsed Surface, and the marks of the entries that use it light
-up. A variable in the Target Path adds no mark, since it reaches every entry under that path.
+and a Bool none. The argument's box leaves the face, and the variable's one box, at the left,
+serves every argument that takes it. An event or parameter with such an argument names the variable beside its
+own name, in braces: `{track}`, or `{track scene}` for two. Long names are shortened to fit. Select the variable,
+or point at it on a collapsed Surface, and its name lights up on every entry that uses it. A variable in the
+Target Path adds no such mark, since it reaches every entry under that path.
 A hit follows the variable or pins its own value, as it does for an address.
 The argument keeps its own control and values, and has them again when you choose another Control.
 A parameter keeps at least one argument with a control; an event need not. On Surfaces that share a

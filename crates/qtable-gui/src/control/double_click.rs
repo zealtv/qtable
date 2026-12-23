@@ -10,11 +10,32 @@ use std::time::{Duration, Instant};
 
 /// Presses closer than this many logical pixels, and within [`WINDOW`], make a double click.
 const RADIUS: f32 = 6.0;
-const WINDOW: Duration = Duration::from_millis(300);
+pub(crate) const WINDOW: Duration = Duration::from_millis(300);
+
+/// Where a button went down, and when.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Press {
+    pub at: Point,
+    pub time: Instant,
+}
+
+impl Press {
+    pub(crate) fn now(at: Point) -> Self {
+        let time = crate::gesture_clock::now();
+        Self { at, time }
+    }
+
+    /// Whether this press makes a double click of `first`.
+    pub(crate) fn doubles(self, first: Self) -> bool {
+        first.at.distance(self.at) < RADIUS
+            && self.time > first.time
+            && self.time - first.time <= WINDOW
+    }
+}
 
 /// The last left press on one control.
 #[derive(Default)]
-pub(super) struct Presses(Option<(Point, Instant)>);
+pub(super) struct Presses(Option<Press>);
 
 impl Presses {
     /// Record a left press and say whether it completes a double click. A double click clears
@@ -25,12 +46,19 @@ impl Presses {
 
     /// `register` at a given time, so tests can use fixed instants.
     fn register_at(&mut self, at: Point, now: Instant) -> bool {
-        let double = self.0.is_some_and(|(last, time)| {
-            last.distance(at) < RADIUS && now > time && now - time <= WINDOW
-        });
-        self.0 = (!double).then_some((at, now));
+        let press = Press { at, time: now };
+        let double = self.0.is_some_and(|last| press.doubles(last));
+        self.0 = (!double).then_some(press);
         double
     }
+}
+
+/// `content`, whose second press of a double click publishes `message` in place of reaching it.
+pub(crate) fn on_double_click<'a, M: Clone + 'a>(
+    content: impl Into<Element<'a, M>>,
+    message: M,
+) -> Element<'a, M> {
+    ResetOnDoubleClick::new(content.into(), vec![message]).into()
 }
 
 /// Wraps a control so that a double click on it publishes its `on_reset` messages in order and never reaches the

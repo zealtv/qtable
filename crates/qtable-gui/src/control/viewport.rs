@@ -226,6 +226,76 @@ pub(crate) fn reveal_horizontal<T>(
     }
 }
 
+/// When `align_horizontal` moves the content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unless {
+    /// Not while the whole span shows.
+    Whole,
+    /// Not while any of the span shows.
+    Any,
+}
+
+/// The scroll offset that puts a span's left edge at the viewport's, or `None` where it stays.
+fn align(left: f32, width: f32, offset: f32, room: f32, unless: Unless) -> Option<f32> {
+    let (right, end) = (left + width, offset + room);
+    let stays = match unless {
+        Unless::Whole => left >= offset && right <= end,
+        Unless::Any => right > offset && left < end,
+    };
+    (!stays).then_some(left)
+}
+
+/// Bring a horizontal content span's left edge to the viewport's, reading the scrollable after layout
+/// as `reveal_horizontal` does.
+pub(crate) fn align_horizontal<T>(
+    target: widget::Id,
+    left: f32,
+    width: f32,
+    unless: Unless,
+) -> impl widget::Operation<T> {
+    struct Align {
+        target: widget::Id,
+        left: f32,
+        width: f32,
+        unless: Unless,
+    }
+    impl<T> widget::Operation<T> for Align {
+        fn traverse(&mut self, children: &mut dyn FnMut(&mut dyn widget::Operation<T>)) {
+            children(self);
+        }
+        fn scrollable(
+            &mut self,
+            id: Option<&widget::Id>,
+            bounds: Rectangle,
+            _: Rectangle,
+            translation: Vector,
+            state: &mut dyn widget::operation::Scrollable,
+        ) {
+            let to = align(
+                self.left,
+                self.width,
+                translation.x,
+                bounds.width,
+                self.unless,
+            );
+            if id == Some(&self.target)
+                && let Some(x) = to
+            {
+                state.scroll_to(iced::widget::scrollable::AbsoluteOffset {
+                    x: Some(x),
+                    y: None,
+                });
+            }
+        }
+    }
+    Align {
+        target,
+        left,
+        width,
+        unless,
+    }
+}
+
 /// Reveal a vertical content span with the least movement, as `reveal_horizontal` does across:
 /// a list keeps the row its keyboard selection moved to in view.
 pub(crate) fn reveal_vertical<T>(
@@ -264,5 +334,22 @@ pub(crate) fn reveal_vertical<T>(
         target,
         top,
         height,
+    }
+}
+
+#[cfg(test)]
+mod align_tests {
+    use super::{Unless, align};
+
+    #[test]
+    fn a_span_aligns_left_unless_it_shows_whole_or_at_all() {
+        // A view 100 wide, scrolled to 50.
+        let aligned = |left, width, unless| align(left, width, 50.0, 100.0, unless);
+        assert_eq!(aligned(60.0, 90.0, Unless::Whole), None);
+        assert_eq!(aligned(60.0, 91.0, Unless::Whole), Some(60.0));
+        assert_eq!(aligned(40.0, 20.0, Unless::Whole), Some(40.0));
+        assert_eq!(aligned(40.0, 20.0, Unless::Any), None);
+        assert_eq!(aligned(30.0, 20.0, Unless::Any), Some(30.0));
+        assert_eq!(aligned(150.0, 20.0, Unless::Any), Some(150.0));
     }
 }

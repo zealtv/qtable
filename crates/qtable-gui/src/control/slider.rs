@@ -1,14 +1,19 @@
 //! A horizontal slider with its value drawn over it, as Live's generic plug-in panel draws a
 //! parameter. It publishes the position as a fraction of the range; the caller maps it.
+use super::measure::{Face, fit_ellipsis_kept, width_kept};
 use super::{Control, ControlKind, Interaction, Look, SizeRole, State, Theme};
 use crate::control_focus::{ControlId, ControlKey};
 use iced::widget::canvas::{self, Frame, Path, Program, Text};
 use iced::{Point, Rectangle, Renderer, Size, keyboard, mouse};
 
 /// `fraction` is the value's place in the range; `label` is the text drawn over the bar.
+#[derive(Default)]
 pub(crate) struct Slider {
     pub fraction: f64,
+    /// At the right: the value.
     pub label: String,
+    /// At the left, for a slider with no label over it. It gives way to the value.
+    pub name: String,
 }
 
 impl ControlKind for Slider {
@@ -73,8 +78,29 @@ impl ControlKind for Slider {
             align_y: iced::alignment::Vertical::Center,
             ..Text::default()
         });
+        if self.name.is_empty() {
+            return;
+        }
+        let face = Face::canvas(crate::style::detail::TEXT_SIZE as f32);
+        let value = Face {
+            font: crate::style::VALUE_FONT,
+            ..face
+        };
+        let room = bounds.width - NAME_INSET - 4.0 - width_kept(&self.label, value) - 4.0;
+        frame.fill_text(Text {
+            content: fit_ellipsis_kept(&self.name, room, face),
+            // Its letters stand lower in their line than the value's figures.
+            position: Point::new(bounds.x + NAME_INSET, bounds.center_y() - 1.0),
+            color: look.ink,
+            size: (crate::style::detail::TEXT_SIZE as f32).into(),
+            align_y: iced::alignment::Vertical::Center,
+            ..Text::default()
+        });
     }
 }
+
+/// Before a slider's name.
+pub(crate) const NAME_INSET: f32 = 6.0;
 
 /// A horizontal drag changes the held value relative to the press, without sending on
 /// a click. Release (or window blur) publishes the final value only after movement.

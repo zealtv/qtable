@@ -13,9 +13,10 @@ use iced::widget::{column, container, scrollable, text};
 use iced::{Element, Length};
 use qtable_engine::model::{
     Assign, Definitions, DeviceId, DeviceRef, EntryKey, EventRef, Expression, FieldDef, FieldKey,
-    FieldRef, Gives, MessageBlock, MessageLine, NO_END, OscAddress, ParameterKey, ParameterRef,
-    PathLevel, PathVariable, Project, Reach, ReadValue, Reference, ReferenceError, ResolvedRead,
-    Setter, Summary, SurfaceView, TARGET_PATH, TimeRead, Track, TrackId, ValuePart, VariableKey,
+    FieldRef, Gives, MessageBlock, MessageLine, NO_END, OscAddress, OscArgument, ParameterKey,
+    ParameterRef, PathLevel, PathVariable, Project, Reach, ReadValue, Reference, ReferenceError,
+    ResolvedRead, Setter, Summary, SurfaceView, TARGET_PATH, TimeRead, Track, TrackId, ValuePart,
+    VariableKey,
 };
 use qtable_engine::scheduler::AutomationValue;
 pub(crate) use registry::Id;
@@ -420,14 +421,18 @@ pub(crate) fn expression_lines(
 /// Where a lane or a row stands: the track whose Surfaces it reads and writes, and what the engine
 /// publishes of their controls.
 #[derive(Clone, Copy)]
-struct Here<'a> {
+pub(crate) struct Here<'a> {
     track: &'a Track,
     definitions: &'a Definitions,
     automation: &'a [AutomationValue],
 }
 
 impl<'a> Here<'a> {
-    fn of(project: &'a Project, track: TrackId, automation: &'a [AutomationValue]) -> Option<Self> {
+    pub(crate) fn of(
+        project: &'a Project,
+        track: TrackId,
+        automation: &'a [AutomationValue],
+    ) -> Option<Self> {
         Some(Self {
             track: project.track(track)?,
             definitions: &project.definitions,
@@ -437,7 +442,7 @@ impl<'a> Here<'a> {
 
     /// What `reference` gives now: from the value in force, which a hand, an envelope or a setter
     /// gave its control; None where it names nothing here.
-    fn read(&self, reference: &Reference) -> Option<ReadValue> {
+    pub(crate) fn read(&self, reference: &Reference) -> Option<ReadValue> {
         let read = self.track.resolve_read(self.definitions, reference).ok()?;
         // What a message can read a setter can write, so one resolver names the control of both.
         let control = self
@@ -448,6 +453,35 @@ impl<'a> Here<'a> {
             control.stored,
             published(self.automation, &control.field),
         )))
+    }
+
+    /// Whether `expression` can send nothing here, whatever its Surface holds.
+    pub(crate) fn strands(&self, expression: &Expression) -> bool {
+        (self.track.expression_strands(self.definitions, expression)).is_some()
+    }
+
+    /// What names the box of an expression that only reads, and its `value` as shown there: one read
+    /// goes by its own name, its value as its control writes it; more go as typed.
+    pub(crate) fn reads(
+        &self,
+        expression: &Expression,
+        value: &OscArgument,
+    ) -> (String, Option<String>) {
+        let written = || Some(crate::control::argument_text(value));
+        let Some(reference) = expression.lone_read() else {
+            return (format!("{{{}}}", expression.text()), written());
+        };
+        let name = match &reference.field {
+            Some(field) => format!("{}.{}", reference.parameter.0, field.0),
+            None => reference.parameter.0.clone(),
+        };
+        let shown = match self.track.resolve_read(self.definitions, reference) {
+            Ok(ResolvedRead::Parameter(read)) => {
+                crate::inspector::message_line::as_shown(read.field, value)
+            }
+            _ => None,
+        };
+        (name, shown)
     }
 
     /// `; now 0.60`, or nothing where `reference` has no value now.

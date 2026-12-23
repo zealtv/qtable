@@ -175,6 +175,7 @@ impl Play {
                         &mut self.values,
                         event.at,
                         &mut Vec::new(),
+                        &mut Vec::new(),
                     );
                     if !hits.is_empty() {
                         let ms = event.at.duration_since(self.start).as_millis() as u64;
@@ -406,8 +407,14 @@ fn a_late_run_reads_where_its_own_writes_stand() {
     };
     assert_eq!(run.at, play.at(250));
     let mut read = Vec::new();
-    play.planner
-        .run_lines(run.voice, hits, &mut play.values, run.at, &mut read);
+    play.planner.run_lines(
+        run.voice,
+        hits,
+        &mut play.values,
+        run.at,
+        &mut read,
+        &mut Vec::new(),
+    );
     assert_eq!(read, [Some(0.0), Some(f64::from(0.1_f32))]);
 }
 
@@ -636,6 +643,7 @@ fn setter_heavy_clip_cost_probe() {
                         hits,
                         values,
                         event.at,
+                        &mut Vec::new(),
                         &mut Vec::new(),
                     );
                     carry.push(start.elapsed().as_secs_f64() * 1e6);

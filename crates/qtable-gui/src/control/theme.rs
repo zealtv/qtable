@@ -20,12 +20,23 @@ pub(crate) struct Theme {
     /// qtable title strips: one clear step above the device body.
     pub device_title_background: Color,
     pub control_background: Color,
+    /// qtable's own: something raised that is pressed to send (a pad, and the chosen value of a switch
+    /// above one), the light along its top edge, and its ink.
+    pub pad_background: Color,
+    pub pad_light: Color,
+    pub pad_foreground: Color,
+    /// A pad's name and burst, and its fill for the moment after a hit.
+    pub pad_name: Color,
+    pub pad_hit: Color,
     pub display_background: Color,
     /// qtable's own: the outline of the room a points display draws, clear on `display_background`.
     pub display_outline: Color,
     /// qtable's own: the guides a points display draws for the values its controls show (a
-    /// cross, a ring), one step above `display_background`.
+    /// cross, a ring), clear of the points and their discs, and a guide's mark while it is dragged.
     pub display_guide: Color,
+    pub display_held: Color,
+    /// qtable's own: the thin line between the parts of the line at a device's foot.
+    pub foot_divider: Color,
     /// TransportOffBackground / TransportSelectionBackground from the retained .ask.
     pub transport_off_background: Color,
     pub transport_selection_background: Color,
@@ -218,9 +229,16 @@ pub(crate) const LIVE_DARK: Theme = Theme {
     surface_highlight: rgb(70, 70, 70),
     device_title_background: rgb(86, 86, 86),
     control_background: rgb(30, 30, 30),
+    pad_background: rgb(92, 92, 92),
+    pad_light: rgb(110, 110, 110),
+    pad_foreground: rgb(240, 240, 240),
+    pad_name: rgb(226, 226, 226),
+    pad_hit: rgb(228, 228, 228),
     display_background: rgb(24, 24, 24),
     display_outline: rgb(84, 84, 84),
-    display_guide: rgb(96, 96, 96),
+    display_guide: rgb(168, 168, 168),
+    display_held: Color::WHITE,
+    foot_divider: rgb(58, 58, 58),
     transport_off_background: rgb(54, 54, 54),
     transport_selection_background: rgb(93, 93, 93),
     control_selection_frame: rgb(145, 145, 145),

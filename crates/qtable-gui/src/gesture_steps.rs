@@ -86,6 +86,11 @@ fn is_modifier(key: &iced::keyboard::Key) -> bool {
     )
 }
 
+/// Whether a pointer button (or a finger) is down.
+pub(crate) fn pointer_down(app: &App) -> bool {
+    app.gesture.pointer_down
+}
+
 /// Track the pointer from the subscription's messages. Called for every message, after the
 /// boundary decision, so a release's own boundary still sees the button as it was.
 pub(crate) fn track_pointer(app: &mut App, message: &crate::messages::Message) {
@@ -95,7 +100,11 @@ pub(crate) fn track_pointer(app: &mut App, message: &crate::messages::Message) {
         // The pointer's releases, and the window losing focus (a release may never come).
         Message::Browser(crate::browser::Action::Release)
         | Message::CheckFieldFocus
-        | Message::ReleaseKeys => app.gesture.pointer_down = false,
+        | Message::ReleaseKeys => {
+            app.gesture.pointer_down = false;
+            // A drag on a picture can be dropped before its release, and then doesn't say so.
+            app.device_chain.particles.held = None;
+        }
         _ => {}
     }
 }

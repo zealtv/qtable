@@ -113,7 +113,7 @@ fn declared(app: &App) -> Vec<ControlRef> {
     let node = view.as_widget_mut().layout(
         &mut tree,
         &renderer,
-        &iced::advanced::layout::Limits::new(Size::ZERO, Size::new(1800.0, 1200.0)),
+        &iced::advanced::layout::Limits::new(Size::ZERO, Size::new(2600.0, 1200.0)),
     );
     crate::control::map_layer::collect(|operation| {
         view.as_widget_mut().operate(

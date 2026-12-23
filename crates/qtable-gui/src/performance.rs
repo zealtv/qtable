@@ -7,6 +7,7 @@ pub(crate) fn tick_interval(app: &App) -> Duration {
     let animating = app.remote.activity_level() > 0.0
         || snapshot.playing
         || app.meter_animating()
+        || app.event_feedback.fading(Instant::now()).next().is_some()
         || !snapshot.pending_stops.is_empty()
         || snapshot
             .tracks

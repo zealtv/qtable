@@ -373,7 +373,8 @@ impl Planner {
     /// Carry out a due run at the beat `at`: the lines of each hit, top lane first, each reading what
     /// the ones above it wrote. A setter writes, where its hit's device is on; a message's reads go
     /// into `numbers`, one for each. A track that is muted, or routed nowhere, writes all the same.
-    /// Gives the lines that wrote nothing and haven't been reported in this launch of the clip.
+    /// Gives the lines that wrote nothing and haven't been reported in this launch of the clip; `failed`
+    /// takes the place among `hits` of each that has such a line, reported or not.
     pub(super) fn run_lines(
         &self,
         voice: u64,
@@ -381,6 +382,7 @@ impl Planner {
         values: &mut Values,
         at: Instant,
         numbers: &mut Vec<Option<f64>>,
+        failed: &mut Vec<usize>,
     ) -> Vec<Unwritten> {
         let mut unwritten = Vec::new();
         let Some((voice, track, clip)) = self.voices.iter().find(|v| v.id == voice).and_then(|v| {
@@ -393,7 +395,7 @@ impl Planner {
             return unwritten;
         };
         let on = (&*self.project, track);
-        for hit in hits {
+        for (index, hit) in hits.iter().enumerate() {
             let plays = hit
                 .switch
                 .is_none_or(|device| values.device_on(track.id, device, at, 0.0));
@@ -410,10 +412,13 @@ impl Planner {
                 let Some(setter) = setter.filter(|_| plays) else {
                     continue;
                 };
-                if setters::run(on, setter, &hit.draw, values, at)
-                    || voice
-                        .reported_skip
-                        .contains(&(lane_hash(&hit.lane), line + 1))
+                if setters::run(on, setter, &hit.draw, values, at) {
+                    continue;
+                }
+                failed.push(index);
+                if voice
+                    .reported_skip
+                    .contains(&(lane_hash(&hit.lane), line + 1))
                 {
                     continue;
                 }

@@ -17,11 +17,11 @@
 //! ones changes nothing, whatever its tick number: the number restarts after a load, or a delete
 //! and Undo, so it says nothing about whether the points moved.
 use crate::app::App;
-use crate::control::points_display::{Dot, Guide, Room, Scene};
-use crate::parameter_gesture::shown_value;
+use crate::control::points_display::{Dot, Guide, Line, Room, Scene};
 use qtable_engine::generator::{PointsView, StreamId};
 use qtable_engine::model::{
-    Device, DeviceId, ParticleMotion, ParticleParameter as P, ParticlesDevice, Project, TrackId,
+    Device, DeviceId, ParticleMotion, ParticleParameter as P, ParticlesDevice, ParticlesSettings,
+    Project, TrackId,
 };
 use qtable_engine::points::{PointsWatch, ViewRead};
 use std::collections::HashMap;
@@ -173,8 +173,37 @@ fn shown_streams(app: &App) -> Vec<StreamId> {
         .collect()
 }
 
-/// What the display draws for `device`: its room, its points, and the guides for the mode shown
-/// (`motion`), from the values the face's controls show, so they move as a slider is dragged.
+/// The pointer came onto the point in `slot` of `device`'s display, or left it. Nothing changes while a
+/// button is down.
+pub(super) fn point(app: &mut App, device: DeviceId, slot: Option<usize>) {
+    if crate::gesture_steps::pointer_down(app) {
+        return;
+    }
+    let pointed = &mut app.device_chain.particles.pointed;
+    match slot {
+        Some(slot) => *pointed = Some((device, slot)),
+        None => {
+            pointed.take_if(|(on, _)| *on == device);
+        }
+    }
+}
+
+/// The point of `device` under the pointer, by its slot, and where it is now. The engine's view lists
+/// the points by slot from 0 with none left out (the highest slots leave first), so a point's place in
+/// it is its slot.
+pub(super) fn pointed(app: &App, device: DeviceId) -> Option<(usize, Dot)> {
+    let pointed = app.device_chain.particles.pointed;
+    let (_, slot) = pointed.filter(|(on, _)| *on == device)?;
+    Some((slot, *app.points.dots(device).get(slot)?))
+}
+
+/// The id a point in `slot` is sent under.
+pub(super) fn id(settings: &ParticlesSettings, slot: usize) -> i32 {
+    settings.id_offset.saturating_add(slot as i32)
+}
+
+/// What the display draws for `device`: its room, its points, and the guide for the mode shown
+/// (`motion`), from the values the face's controls show, so it moves as a slider is dragged.
 /// `active` draws the points in the value ink.
 pub(super) fn scene(
     app: &App,
@@ -185,10 +214,13 @@ pub(super) fn scene(
     active: bool,
 ) -> Scene {
     let bounds = &particles.settings.bounds;
-    let value = |parameter: P| {
-        shown_value(app, &super::reference(track, device.id, parameter))
-            .unwrap_or(particles.values.get(parameter)) as f32
-    };
+    let units = particles.settings.units.trim();
+    let value = |parameter: P| super::shown(app, track, device.id, particles, parameter);
+    let mut last = format!("{}, {}", figure(bounds.x_max), figure(bounds.y_max));
+    if !units.is_empty() {
+        last = format!("{last} {units}");
+    }
+    let pointed = pointed(app, device.id);
     Scene {
         room: Room {
             x_min: bounds.x_min as f32,
@@ -197,24 +229,43 @@ pub(super) fn scene(
             y_max: bounds.y_max as f32,
         },
         dots: app.points.dots(device.id),
-        guides: guides(motion, value),
+        guide: Some(guide(motion, value)),
         active,
+        figures: [
+            format!("{}, {}", figure(bounds.x_min), figure(bounds.y_min)),
+            last,
+        ],
+        word: "",
+        pointed: pointed.map(|(slot, _)| (slot, id(&particles.settings, slot).to_string())),
     }
 }
 
-/// A cross at the centre and a ring at the spread; in Orbit, the orbit's own centre and radius.
-pub(super) fn guides(motion: ParticleMotion, value: impl Fn(P) -> f32) -> Vec<Guide> {
-    let (x, y, radius) = match motion {
-        ParticleMotion::Orbit => (P::OrbitCentreX, P::OrbitCentreY, P::OrbitRadius),
-        _ => (P::CentreX, P::CentreY, P::Spread),
+/// A bound as a corner of the room says it: plain, and from a million up as `1e6`.
+fn figure(bound: f64) -> String {
+    if bound.abs() >= 1.0e6 {
+        format!("{bound:e}")
+    } else {
+        bound.to_string()
+    }
+}
+
+/// The parameters the cross and the ring stand for: Centre and Spread, and in Orbit the orbit's own
+/// centre and radius.
+pub(super) fn guided(motion: ParticleMotion) -> [P; 3] {
+    match motion {
+        ParticleMotion::Orbit => [P::OrbitCentreX, P::OrbitCentreY, P::OrbitRadius],
+        _ => [P::CentreX, P::CentreY, P::Spread],
+    }
+}
+
+/// The cross and the ring, as the engine uses them: Drift turns its points back toward the ring and
+/// Orbit puts them on it, but in Bounce and Flock they only say where a new point starts, so there the
+/// ring is dashed.
+pub(super) fn guide(motion: ParticleMotion, value: impl Fn(P) -> f64) -> Guide {
+    let [x, y, radius] = guided(motion).map(value);
+    let line = match motion {
+        ParticleMotion::Drift | ParticleMotion::Orbit => Line::Solid,
+        ParticleMotion::Bounce | ParticleMotion::Flock => Line::Dashed("start"),
     };
-    let (x, y) = (value(x), value(y));
-    vec![
-        Guide::Cross { x, y },
-        Guide::Ring {
-            x,
-            y,
-            radius: value(radius),
-        },
-    ]
+    Guide { x, y, radius, line }
 }

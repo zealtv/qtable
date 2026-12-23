@@ -36,9 +36,7 @@ pub(crate) fn width(device: &Device, definitions: &Definitions) -> f32 {
     }
     match device.surface_view(definitions) {
         // Expanding adds the entry editor and the argument inspector left of the face.
-        Some(surface) if device.expanded => {
-            surface_face::width(surface) + 1.0 + surface_face::EDITOR_WIDTH
-        }
+        Some(surface) if device.expanded => surface_face::open_width(surface),
         Some(surface) => surface_face::width(surface),
         None => FACELESS_WIDTH,
     }

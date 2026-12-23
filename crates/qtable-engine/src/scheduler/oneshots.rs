@@ -220,6 +220,11 @@ impl Queue {
         self.press(set, Seam::Read(values), fired, now, time)
     }
 
+    /// How many messages wait to go.
+    pub(super) fn waiting(&self) -> usize {
+        self.shots.len()
+    }
+
     /// `fire`, for a row whose setter lines write to `values`: the lines run top to bottom, each
     /// reading what the ones above it wrote. A setter runs once whatever the outputs, and on a
     /// muted track too, where the messages stay silent; with the row's device off nothing runs.

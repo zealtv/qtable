@@ -832,7 +832,7 @@ fn a_save_takes_the_name_being_typed_and_a_failed_one_says_why() {
     let a = track(&app, "A");
     let _ = crate::browser::load(&mut app, &DEVICE, DropTarget::Column(a));
     let device = app.selection.devices[0];
-    let chain = |action| Message::Device(crate::device_chain::Action::Shortcut(action));
+    let chain = |action| Message::Device(crate::device_chain::Action::MenuCommand(device, action));
     send(&mut app, chain(crate::clip_shortcuts::Shortcut::Rename));
     let draft = crate::device_chain::Action::Draft("bopOS seat".into());
     send(&mut app, Message::Device(draft));

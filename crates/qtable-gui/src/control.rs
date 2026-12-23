@@ -9,13 +9,13 @@ pub(crate) use activity_dot::ActivityDot;
 pub(crate) mod adjustment;
 pub(crate) mod arrow;
 pub(crate) mod automation_mark;
-mod bang;
 pub(crate) mod cached;
 mod canvas;
 mod canvas_kinds;
 pub(crate) mod device_layout;
 pub(crate) mod dial;
-mod double_click;
+pub(crate) mod double_click;
+pub(crate) use double_click::on_double_click;
 pub(crate) mod drag_scroll;
 pub(crate) mod drop_whole;
 pub(crate) mod height_reserve;
@@ -31,25 +31,29 @@ pub(crate) mod meter_bands;
 pub(crate) mod meter_raster;
 pub(crate) mod multi_select;
 mod number_input;
+pub(crate) mod option_list;
+pub(crate) mod pad;
 pub(crate) use number_input::NumberBox;
 pub(crate) mod path_field;
 pub(crate) mod path_readout;
+pub(crate) mod picker;
 pub(crate) mod pointer;
 pub(crate) mod points_display;
 pub(crate) mod reach;
 pub(crate) mod rule;
 pub(crate) mod slider;
+pub(crate) mod step_key;
 pub(crate) mod text_field;
 pub(crate) mod theme;
 pub(crate) mod time_axis;
 pub(crate) mod time_field;
 pub(crate) mod timeline_brace;
+pub(crate) mod toggle_key;
 pub(crate) use time_field::TimeField;
 pub(crate) mod viewport;
 pub(crate) mod widgets;
 
 pub(crate) use adjustment::Nudge;
-pub(crate) use bang::Bang;
 pub(crate) use canvas::outline;
 pub(crate) use canvas_kinds::{Fold, FollowToggle, Launch, Solo, Stop, StripIcon, ViewToggle};
 pub(crate) use dial::Dial;
@@ -59,8 +63,10 @@ pub(crate) use kinds::{
 pub(crate) use load_meter::LoadMeter;
 pub(crate) use meter::Meter;
 pub(crate) use multi_select::MultiFace;
+pub(crate) use option_list::OptionList;
 pub(crate) use path_field::PathField;
 pub(crate) use slider::Slider;
+pub(crate) use step_key::StepKey;
 pub(crate) use theme::{LIVE_DARK, Theme};
 pub(crate) use widgets::{Controls, tooltip, tooltip_if};
 
@@ -87,6 +93,8 @@ pub(crate) struct Control<K, Key: ControlKey> {
     pub default: Option<f64>,
     /// Keyboard adjustment in the units this control publishes.
     pub nudge: Option<Nudge>,
+    /// What it changes, where the id names that only by its place: a hash (`belongs_to`).
+    pub owner: u64,
 }
 
 impl<K: ControlKind, Key: ControlKey> Control<K, Key> {
@@ -100,7 +108,15 @@ impl<K: ControlKind, Key: ControlKey> Control<K, Key> {
             input_id: None,
             default: None,
             nudge: None,
+            owner: 0,
         }
+    }
+
+    /// Names what the control changes, where its id names that only by its place in a list. A dropdown
+    /// that is open closes when its place comes to stand for something else, as an undo can make it.
+    pub(crate) fn belongs_to(mut self, owner: impl std::hash::Hash) -> Self {
+        self.owner = hash(owner);
+        self
     }
 
     /// Declare what this control drives, by stable ids, so Map Mode can light and map it.
@@ -163,6 +179,13 @@ impl<K: ControlKind, Key: ControlKey> Control<K, Key> {
         self.state.invalid = invalid;
         self
     }
+}
+
+fn hash(of: impl std::hash::Hash) -> u64 {
+    use std::hash::{DefaultHasher, Hasher};
+    let mut hasher = DefaultHasher::new();
+    of.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// Stored state. Focus is not here: adapters ask `ControlFocus`, so it never goes stale.
@@ -241,6 +264,11 @@ pub(crate) enum SizeRole {
     Row {
         height: f32,
     },
+    /// Fill the width at a set height, with the value in the middle: a number between or over its step
+    /// keys.
+    Block {
+        height: f32,
+    },
 }
 
 pub(crate) const NAME_MAX_WIDTH: f32 = 220.0;
@@ -266,7 +294,7 @@ impl SizeRole {
             Self::Content => Length::Shrink,
             Self::Options(width) => Length::Fixed(width),
             Self::Fixed { width, .. } => Length::Fixed(width),
-            Self::Row { .. } => Length::Fill,
+            Self::Row { .. } | Self::Block { .. } => Length::Fill,
         }
     }
 
@@ -300,7 +328,9 @@ impl SizeRole {
 
     pub(crate) fn height(self) -> Option<f32> {
         match self {
-            Self::Fixed { height, .. } | Self::Row { height } => Some(height),
+            Self::Fixed { height, .. } | Self::Row { height } | Self::Block { height } => {
+                Some(height)
+            }
             _ => None,
         }
     }

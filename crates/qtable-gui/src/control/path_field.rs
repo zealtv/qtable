@@ -24,6 +24,9 @@ pub(crate) struct PathField<S> {
     pub absolute: Option<bool>,
     /// What the field reports while the pointer rests on it; the panel chooses the type.
     pub subject: S,
+    /// A path too long for the field shows its end while nobody types in it, instead of its start: for a
+    /// field too narrow for most paths.
+    pub end_when_idle: bool,
 }
 
 impl<S> PathField<S> {
@@ -119,9 +122,25 @@ pub(crate) fn shorten(full: &str, budget: f32, width: impl Fn(&str) -> f32) -> S
     "...".to_owned()
 }
 
+/// What a field too narrow for `full` shows while nobody types in it: the end, which tells one path from
+/// another, by whole segments where one fits.
+fn idle_end(full: &str, budget: f32, width: impl Fn(&str) -> f32) -> String {
+    let shown = shorten(full, budget, &width);
+    if shown != "..." {
+        return shown;
+    }
+    let ends = full
+        .char_indices()
+        .map(|(at, _)| format!("...{}", &full[at..]));
+    let mut ends = ends.skip(1);
+    ends.find(|end| width(end) <= budget).unwrap_or(shown)
+}
+
 pub(super) type Para = <Renderer as text::Renderer>::Paragraph;
 
 pub(super) fn paragraph(content: &str, size: Pixels, bounds: Size) -> Para {
+    #[cfg(test)]
+    super::measure::shaped::add();
     Para::with_text(text::Text {
         content,
         bounds,
@@ -138,6 +157,11 @@ pub(super) fn paragraph(content: &str, size: Pixels, bounds: Size) -> Para {
 /// Text width in the value font (`control::measure`, the one place text is measured).
 pub(crate) fn measure(content: &str, size: Pixels) -> f32 {
     super::measure::width(content, super::measure::Face::value(size))
+}
+
+/// `measure`, remembered: for a line that is laid out on every frame and seldom reads otherwise.
+pub(crate) fn measure_kept(content: &str, size: Pixels) -> f32 {
+    super::measure::width_kept(content, super::measure::Face::value(size))
 }
 
 /// The dim inherited part. It shortens itself from the left to fit the space left by the typed text and controls.
@@ -183,7 +207,7 @@ pub(crate) fn shown_spans(
     size: Pixels,
 ) -> Vec<(String, Ownership)> {
     let full: String = segments.iter().map(|s| s.path.as_str()).collect();
-    let shown = shorten(&full, budget, |s| measure(s, size));
+    let shown = shorten(&full, budget, |s| measure_kept(s, size));
     let omitted = if shown == full {
         0
     } else {
@@ -271,6 +295,8 @@ pub(crate) struct PathFrame<'a, M> {
     height: f32,
     on_focus: Option<M>,
     absolute: bool,
+    /// The path and its text size, for a field that shows a long one's end while idle.
+    idle_end: Option<(String, Pixels)>,
 }
 
 impl<'a, M> PathFrame<'a, M> {
@@ -281,6 +307,7 @@ impl<'a, M> PathFrame<'a, M> {
         height: f32,
         on_focus: Option<M>,
         absolute: bool,
+        idle_end: Option<(String, Pixels)>,
     ) -> Self {
         Self {
             content: content.into(),
@@ -289,7 +316,48 @@ impl<'a, M> PathFrame<'a, M> {
             height,
             on_focus,
             absolute,
+            idle_end,
         }
+    }
+
+    /// The end of a path too long for the input at `input`, over the input's own text, which would show
+    /// the start. The caret brings the whole path back.
+    fn draw_idle_end(&self, renderer: &mut Renderer, input: Rectangle, viewport: &Rectangle) {
+        use iced::advanced::Renderer as _;
+        use iced::advanced::text::Renderer as _;
+        let Some((value, size)) = &self.idle_end else {
+            return;
+        };
+        let room = input.width - INPUT_RIGHT;
+        if measure(value, *size) <= room {
+            return;
+        }
+        let Some(seen) = input.intersection(viewport) else {
+            return;
+        };
+        let shown = idle_end(value, room, |s| measure(s, *size));
+        renderer.with_layer(seen, |renderer| {
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds: input,
+                    ..Default::default()
+                },
+                self.looks.idle.fill,
+            );
+            let text = text::Text {
+                content: shown,
+                bounds: Size::new(f32::INFINITY, input.height),
+                size: *size,
+                line_height: text::LineHeight::default(),
+                font: VALUE_FONT,
+                align_x: text::Alignment::Default,
+                align_y: iced::alignment::Vertical::Center,
+                shaping: text::Shaping::Basic,
+                wrapping: text::Wrapping::None,
+            };
+            let at = iced::Point::new(input.x, input.center_y());
+            renderer.fill_text(text, at, self.looks.idle.ink, seen);
+        });
     }
 }
 
@@ -299,6 +367,8 @@ impl<'a, M> PathFrame<'a, M> {
 const INPUT_PART: usize = 2;
 
 const BORDER: f32 = 1.0;
+/// Kept clear at the input's right.
+const INPUT_RIGHT: f32 = 4.0;
 
 impl<M: Clone> Widget<M, iced::Theme, Renderer> for PathFrame<'_, M> {
     fn children(&self) -> Vec<Tree> {
@@ -440,6 +510,11 @@ impl<M: Clone> Widget<M, iced::Theme, Renderer> for PathFrame<'_, M> {
             cursor,
             viewport,
         );
+        if !focused {
+            let content = layout.children().next().expect("frame content");
+            let input = content.children().nth(INPUT_PART).expect("input");
+            self.draw_idle_end(renderer, input.bounds(), viewport);
+        }
     }
 
     fn overlay<'b>(

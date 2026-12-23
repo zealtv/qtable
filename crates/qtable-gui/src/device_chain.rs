@@ -10,6 +10,7 @@ mod capture;
 pub(crate) use capture::{capture, hold_drag, monitor_phase, particles_phase, reveal_phase};
 mod face;
 pub(crate) use face::width;
+mod entry_menu;
 mod frame;
 pub(crate) mod monitor_face;
 pub(crate) mod particles_face;
@@ -47,6 +48,13 @@ pub(crate) fn shown_on(app: &App, device: &qtable_engine::model::Device) -> bool
         .map(|(track, _)| device_on_field(track.id, device))
         .and_then(|field| crate::parameter_gesture::shown_value(app, &field))
         .map_or(device.active, |value| value >= 0.5)
+}
+
+/// Whether what the device `id` sends goes out now: it is on, and its track reaches an output.
+pub(crate) fn goes_out(app: &App, id: qtable_engine::model::DeviceId) -> bool {
+    (app.project().device(id)).is_some_and(|(track, device)| {
+        shown_on(app, device) && app.project().reaches_an_output(track.id)
+    })
 }
 
 /// What an empty chain says, on any kind of track.
@@ -150,12 +158,14 @@ use std::collections::HashMap;
 
 pub(crate) mod gaps;
 mod host;
+mod placed;
 
 #[derive(Default)]
 pub(crate) struct State {
     pub scroll_offset: crate::control::drag_scroll::Offset,
     track: Option<TrackId>,
-    pub renaming: Option<DeviceId>,
+    /// The name being edited in place, whose text is `draft`.
+    pub renaming: Option<Renaming>,
     pub draft: String,
     pub drag: Option<Drag>,
     /// Each Surface's selected entry (`surface_face`).
@@ -163,14 +173,28 @@ pub(crate) struct State {
     /// Each Surface's selected variable, the editor's third kind of selection: a Surface
     /// holds either this or an entry selection, never both (`surface_face`).
     pub variable: HashMap<DeviceId, qtable_engine::model::VariableKey>,
-    /// Each Surface's field tab, within its selected entry (`surface_face::edited_field`).
-    pub field: HashMap<DeviceId, qtable_engine::model::FieldKey>,
+    /// The part of its selected entry's message each Surface's editor shows, where one was chosen
+    /// (`surface_face::display::part`).
+    pub part: HashMap<DeviceId, surface_face::display::Part>,
     pub face: surface_face::collapsed::State,
-    /// An entry dragged by its title strip on an expanded Surface's face.
+    /// What was last touched on each Surface's or Triggers' face, which the line at its foot shows
+    /// (`surface_face::message`). View state: it outlasts a change of track, and is never saved.
+    pub touched: HashMap<DeviceId, surface_face::message::Touched>,
+    /// The entry or variable whose module on a closed face the pointer is on (`surface_face::hover`).
+    pub hovered: Option<(DeviceId, surface_face::message::Touched)>,
+    /// An entry dragged by its name on an expanded Surface's face.
     pub entry_drag: Option<surface_face::reorder::Drag>,
     pub particles: particles_face::State,
     /// Each Triggers device's selected row, and the Enter after an added row.
     pub triggers: triggers_face::State,
+}
+
+/// What an open name field in the chain renames.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Renaming {
+    Device(DeviceId),
+    /// An entry of a Surface, by the name on its face.
+    Entry(DeviceId, EntryKey),
 }
 
 pub(crate) struct Drag {
@@ -189,10 +213,11 @@ pub(crate) enum Action {
     Finish,
     Menu(DeviceId, Point),
     Toggle(DeviceId),
-    Shortcut(Shortcut),
+    /// A command of the menu opened on this device's title bar.
+    MenuCommand(DeviceId, Shortcut),
     Draft(String),
     CommitRename,
-    RenameFocusChecked(DeviceId, String, u64, bool),
+    RenameFocusChecked(Renaming, String, u64, bool),
     Surface(surface_face::Action),
     Monitor(monitor_face::Action),
     Particles(particles_face::Action),
@@ -267,6 +292,7 @@ pub(crate) fn reconcile(app: &mut App) {
         app.selection.device_anchor = None;
         app.device_chain = State {
             track,
+            touched: std::mem::take(&mut app.device_chain.touched),
             ..Default::default()
         };
     }
@@ -285,7 +311,13 @@ pub(crate) fn reconcile(app: &mut App) {
     if app
         .device_chain
         .renaming
-        .is_some_and(|id| !valid.contains(&id))
+        .as_ref()
+        .is_some_and(|renaming| match renaming {
+            Renaming::Device(id) => !valid.contains(id),
+            Renaming::Entry(id, key) => {
+                !valid.contains(id) || surface_face::entry_name(app, *id, key).is_none()
+            }
+        })
     {
         app.device_chain.renaming = None;
     }
@@ -347,9 +379,20 @@ fn select(app: &mut App, id: DeviceId) {
 /// that tree knows no drag yet. Without this the armed drag outlived the click, and the pointer's
 /// next moves, the button up, dragged the device or entry (tour of v4.4.0, 2026-12-19). A drag
 /// ended here moves nothing: a click selects, as the press already did.
-pub(crate) fn released(app: &mut App) {
+/// Drops the drags of the chain, landing nothing.
+pub(crate) fn cancel_drags(app: &mut App) {
     app.device_chain.drag = None;
     surface_face::reorder::cancel(app);
+}
+
+/// The pointer's release, wherever it is: no drag outlives it. An entry's name that was double-clicked
+/// opens for renaming; else a name field that the press left commits.
+pub(crate) fn released(app: &mut App) -> Task<Message> {
+    app.device_chain.drag = None;
+    match surface_face::reorder::released(app) {
+        Some((id, key)) => surface_face::rename(app, id, key),
+        None => check_rename(app),
+    }
 }
 
 pub(crate) fn drag_cursor(app: &mut App, cursor: Point) {
@@ -377,6 +420,7 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
             select(app, id);
             surface_face::clear_entry(app, id);
             triggers_face::clear_row(app, id);
+            particles_face::clear_part(app, id);
             app.close_overlay();
             app.device_chain.drag = Some(Drag {
                 device: id,
@@ -439,16 +483,16 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
                 crate::parameter_gesture::submitted(app, &field);
             }
         }
-        Action::Shortcut(key) => {
+        Action::MenuCommand(id, command) => {
             app.close_overlay();
-            return shortcut(app, key);
+            return menu_command(app, id, command);
         }
         Action::Draft(value) => app.device_chain.draft = value,
         Action::CommitRename => commit_rename(app),
-        Action::RenameFocusChecked(id, draft, generation, focused) => {
+        Action::RenameFocusChecked(renaming, draft, generation, focused) => {
             if !focused
                 && app.project_generation == generation
-                && app.device_chain.renaming == Some(id)
+                && app.device_chain.renaming == Some(renaming)
                 && app.device_chain.draft == draft
             {
                 // The user moved on: the commit is a step of its own, apart from whatever
@@ -458,6 +502,25 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
         }
     }
     Task::none()
+}
+
+/// A command of a device's menu means the device, whatever is selected in it, where Delete by the key takes
+/// that first. Of several selected devices, one of them this, it means them all; a name is this one's.
+fn menu_command(app: &mut App, id: DeviceId, command: Shortcut) -> Task<Message> {
+    match command {
+        Shortcut::Delete => remove(app, app.selection.devices.clone()),
+        Shortcut::Rename => return rename(app, id),
+        command => return shortcut(app, command),
+    }
+    Task::none()
+}
+
+fn rename(app: &mut App, id: DeviceId) -> Task<Message> {
+    let Some((_, device)) = app.project().device(id) else {
+        return Task::none();
+    };
+    let name = device.name.clone();
+    begin_rename(app, Renaming::Device(id), name)
 }
 
 pub(crate) fn shortcut(app: &mut App, key: Shortcut) -> Task<Message> {
@@ -484,30 +547,59 @@ pub(crate) fn shortcut(app: &mut App, key: Shortcut) -> Task<Message> {
         }
         Shortcut::Delete if surface_face::remove_selected(app) => {}
         Shortcut::Delete if triggers_face::remove_selected(app) => {}
+        Shortcut::Delete if particles_face::messages::remove_selected(app) => {}
         Shortcut::Delete if !devices.is_empty() => remove(app, devices),
-        Shortcut::Rename if !devices.is_empty() => {
-            let id = devices[0];
-            if let Some((_, device)) = app.project().device(id) {
-                app.device_chain.draft = device.name.clone();
-                app.device_chain.renaming = Some(id);
-                return Task::batch([
-                    iced::widget::operation::focus(rename_id(id)),
-                    iced::widget::operation::select_all(rename_id(id)),
-                ]);
-            }
-        }
+        Shortcut::Rename if !devices.is_empty() => return rename(app, devices[0]),
         _ => {}
     }
     Task::none()
 }
 
-/// Up and Down move the selected Surface's entry selection, when no text is being edited.
-pub(crate) fn arrow(app: &mut App, key: &iced::keyboard::Key, ignored: bool) -> bool {
+/// The arrows move what is selected inside the selected device, when no text is being edited.
+pub(crate) fn keyboard(
+    app: &mut App,
+    key: &iced::keyboard::Key,
+    ignored: bool,
+) -> Option<Task<Message>> {
     use iced::keyboard::{Key, key::Named};
     if !ignored || app.focus != Focus::Detail || !shown(app) || app.pending_field.is_some() {
-        return false;
+        return None;
     }
-    match key {
+    // Left, Right and Return are the display's, unless a control of the face was clicked last. Particles' whole
+    // display goes by that, up and down too.
+    let clicked = app.control_focus.current().and_then(|id| id.of_field());
+    if clicked.is_none() {
+        use particles_face::messages;
+        let moved = match key {
+            Key::Named(Named::ArrowLeft) => messages::step(app, -1),
+            Key::Named(Named::ArrowRight) => messages::step(app, 1),
+            Key::Named(Named::ArrowUp) => messages::move_line(app, -1),
+            Key::Named(Named::ArrowDown) => messages::move_line(app, 1),
+            Key::Named(Named::Enter) => {
+                if let Some(field) = messages::first_field(app) {
+                    return Some(crate::field_focus::focus_at_start(field));
+                }
+                false
+            }
+            _ => false,
+        };
+        if moved {
+            return Some(Task::none());
+        }
+    }
+    let display = !matches!(
+        clicked,
+        Some(crate::drafts::DraftKey::Surface(
+            _,
+            crate::drafts::SurfaceField::Face(..) | crate::drafts::SurfaceField::Variable(_)
+        ))
+    );
+    let moved = match key {
+        Key::Named(Named::ArrowLeft) if display => surface_face::display::step(app, -1),
+        Key::Named(Named::ArrowRight) if display => surface_face::display::step(app, 1),
+        Key::Named(Named::Enter) if display => {
+            return surface_face::display::first_field(app).map(crate::field_focus::focus_at_start);
+        }
         Key::Named(Named::ArrowUp) => {
             surface_face::move_selection(app, -1) || triggers_face::move_selection(app, -1)
         }
@@ -515,18 +607,19 @@ pub(crate) fn arrow(app: &mut App, key: &iced::keyboard::Key, ignored: bool) -> 
             surface_face::move_selection(app, 1) || triggers_face::move_selection(app, 1)
         }
         _ => false,
-    }
+    };
+    moved.then(Task::none)
 }
 
 pub(crate) fn check_rename(app: &App) -> Task<Message> {
-    let Some(id) = app.device_chain.renaming else {
+    let Some(renaming) = app.device_chain.renaming.clone() else {
         return Task::none();
     };
     let draft = app.device_chain.draft.clone();
     let generation = app.project_generation;
-    crate::field_focus::check_widget_focus(rename_id(id)).map(move |focused| {
+    crate::field_focus::check_widget_focus(rename_id(&renaming)).map(move |focused| {
         Message::Device(Action::RenameFocusChecked(
-            id,
+            renaming.clone(),
             draft.clone(),
             generation,
             focused,
@@ -534,20 +627,33 @@ pub(crate) fn check_rename(app: &App) -> Task<Message> {
     })
 }
 
-pub(crate) fn rename_id(id: DeviceId) -> iced::widget::Id {
-    iced::widget::Id::from(format!("device-name-{}", id.0))
+/// Opens the name field of `renaming` on `name`, all of it selected.
+fn begin_rename(app: &mut App, renaming: Renaming, name: String) -> Task<Message> {
+    let id = rename_id(&renaming);
+    app.device_chain.draft = name;
+    app.device_chain.renaming = Some(renaming);
+    app.control_focus.clear();
+    iced::widget::operation::focus(id.clone()).chain(iced::widget::operation::select_all(id))
+}
+
+pub(crate) fn rename_id(renaming: &Renaming) -> iced::widget::Id {
+    iced::widget::Id::from(match renaming {
+        Renaming::Device(id) => format!("device-name-{}", id.0),
+        Renaming::Entry(id, key) => format!("entry-name-{}-{}", id.0, key.0),
+    })
 }
 
 pub(crate) fn commit_rename(app: &mut App) {
-    if let Some(device) = app.device_chain.renaming
-        && crate::edit_actions::run_edit(
+    let name = app.device_chain.draft.clone();
+    let landed = match app.device_chain.renaming.clone() {
+        None => return,
+        Some(Renaming::Device(device)) => crate::edit_actions::run_edit(
             app,
-            Command::Edit(ProjectEdit::RenameDevice {
-                device,
-                name: app.device_chain.draft.clone(),
-            }),
-        )
-    {
+            Command::Edit(ProjectEdit::RenameDevice { device, name }),
+        ),
+        Some(Renaming::Entry(device, key)) => surface_face::rename_entry(app, device, key, name),
+    };
+    if landed {
         app.device_chain.renaming = None;
     }
 }
@@ -680,7 +786,7 @@ pub(crate) fn menu_entries(app: &App, device: DeviceId) -> Vec<crate::context_me
         crate::context_menu::command(
             label,
             key,
-            Message::Device(Action::Shortcut(action)),
+            Message::Device(Action::MenuCommand(device, action)),
             info,
             action != Shortcut::Paste
                 || matches!(

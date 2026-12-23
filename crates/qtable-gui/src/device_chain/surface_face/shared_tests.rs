@@ -54,7 +54,7 @@ fn the_definition_row_shows_only_once_another_surface_uses_the_definition() {
     let both = shared::header(&app, id).unwrap();
     assert_eq!(both.users, 2);
     assert!(both.is_shared());
-    assert_eq!(both.used_by(), "used by 2 Surfaces");
+    assert_eq!(both.label(), "Definition · 2 Surfaces");
     assert!(shared::header(&app, copy).unwrap().is_shared());
 }
 
@@ -86,7 +86,7 @@ fn step(app: &mut App, edit: ProjectEdit) {
 }
 
 /// A second Surface on the shown track that shares the first's definition.
-fn linked(app: &mut App, id: DeviceId) -> DeviceId {
+pub(super) fn linked(app: &mut App, id: DeviceId) -> DeviceId {
     let track = app.project().device(id).unwrap().0.id;
     let definition = definition(app, id);
     step(
@@ -331,19 +331,19 @@ fn a_half_typed_definition_name_survives_choosing_another_entry() {
 }
 
 #[test]
-fn the_used_by_column_holds_twelve_surfaces_on_one_line() {
+fn the_rail_holds_twelve_surfaces_on_one_line() {
     // The count's word grew a letter when the device became the Control Surface (2026-12-21).
     let longest = shared::Header {
         definition: qtable_engine::model::DefinitionId(1),
         name: String::new(),
         users: 12,
     }
-    .used_by();
-    assert_eq!(longest, "used by 12 Surfaces");
+    .label();
+    assert_eq!(longest, "Definition · 12 Surfaces");
     let face = crate::control::measure::Face::canvas(crate::style::detail::TEXT_SIZE as f32);
     let width = crate::control::measure::width(&longest, face);
     assert!(
-        width <= super::view::USED_BY_WIDTH,
+        width <= super::view::RAIL_WIDTH - 2.0 * f32::from(crate::style::detail::PANEL_INSET),
         "{longest:?} draws {width} wide"
     );
 }
@@ -364,10 +364,10 @@ fn sends_at_play(app: &App, id: DeviceId) -> bool {
     surface(app, id).unwrap().1.instance.send_at_play
 }
 
-/// Send at Play stands at the editor's foot beside Delete, whatever is selected, and every row
-/// of the editor keeps its height, the Definition row of a shared definition included.
+/// The rail holds what belongs to the Surface, whatever is selected: its Target Path, the definition
+/// while it is shared, and Send at Play at the foot, on the line the face's add buttons end on.
 #[test]
-fn send_at_play_shares_the_editors_foot_with_delete_and_every_row_fits() {
+fn the_rail_holds_the_target_path_the_definition_and_send_at_play_at_its_foot() {
     use crate::style::detail;
     let (mut app, id) = app();
     if !app.project().device(id).unwrap().1.expanded {
@@ -375,40 +375,29 @@ fn send_at_play_shares_the_editors_foot_with_delete_and_every_row_fits() {
     }
     let limit =
         detail::DEVICE_TITLE_HEIGHT + detail::DEVICE_BODY_HEIGHT - f32::from(detail::PANEL_INSET);
-    let action = |name| ControlId::action(View::Track, name, ControlOwner::Device(id));
+    let inset = f32::from(detail::PANEL_INSET);
     let field = |field| ControlId::field(View::Track, DraftKey::Surface(id, field));
+    let name = "surface-send-at-play";
+    let switch = ControlId::action(View::Track, name, ControlOwner::Device(id));
     let foot = |app: &App, rows: &[ControlId]| {
-        let switch = editor(app, id, action("surface-send-at-play"));
-        let delete = editor(app, id, action("target-delete-entry"));
-        assert_eq!((switch.y, switch.height), (delete.y, delete.height));
-        assert!((switch.width - delete.width).abs() < 0.01, "two halves");
-        assert!(switch.x + switch.width <= delete.x);
-        assert_eq!(switch.height, detail::CONTROL_HEIGHT);
-        assert!(switch.y + switch.height <= limit, "{switch:?}");
         let mut end = 0.0;
         for row in rows {
             let bounds = editor(app, id, *row);
             assert_eq!(bounds.height, detail::CONTROL_HEIGHT, "{row:?}");
             assert!(bounds.y >= end, "{row:?} overlaps the row above it");
+            assert_eq!(bounds.x, inset, "{row:?}");
+            assert_eq!(bounds.width, super::view::RAIL_WIDTH - 2.0 * inset);
             end = bounds.y + bounds.height;
         }
-        assert!(end < switch.y, "the foot overlaps the row above it");
+        let foot = editor(app, id, switch);
+        assert_eq!(foot.y + foot.height, limit);
     };
     let path = field(SurfaceField::Path);
-    let adds = action("target-add-parameter");
-    foot(&app, &[path, adds]);
+    foot(&app, &[path, switch]);
     act(&mut app, Action::Add(id, true));
-    let entry = [
-        path,
-        adds,
-        field(SurfaceField::Name),
-        field(SurfaceField::EntryPath),
-        action("target-send"),
-    ];
-    foot(&app, &entry);
+    foot(&app, &[path, switch]);
     linked(&mut app, id);
-    let mut shared = vec![field(SurfaceField::DefinitionName)];
-    shared.extend(entry);
+    let shared = [path, field(SurfaceField::DefinitionName), switch];
     foot(&app, &shared);
 }
 

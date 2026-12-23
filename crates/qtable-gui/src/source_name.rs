@@ -1,5 +1,5 @@
-//! A send's source as the GUI names it: "Dial cutoff" for a parameter's control, "Bang hit" for
-//! an event pressed by hand, "clip 3" for a clip, and the Output's name for the Output's own
+//! A send's source as the GUI names it: "Dial cutoff" for a parameter's control, "Pad hit" for
+//! an event whose pad was pressed by hand, "clip 3" for a clip, and the Output's name for the Output's own
 //! send. Where the strip sums several tracks (an Output, Main or a Group), the track comes
 //! first: "6 Pad · Dial cutoff".
 //!
@@ -131,7 +131,7 @@ impl<'a> Namer<'a> {
                     .events()
                     .into_iter()
                     .find(|event| KeyId::of(&event.key.0) == key)?;
-                Some(format!("Bang {}", event.display_name()))
+                Some(format!("Pad {}", event.display_name()))
             }
             Source::Clip { clip, .. } => {
                 let (slot, found) = track.slots.iter().enumerate().find_map(|(slot, s)| {

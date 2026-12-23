@@ -231,6 +231,15 @@ pub(crate) fn more(count: usize) -> String {
     }
 }
 
+/// The count in words, for a view with room for them: `+2 lines`, or nothing for one line.
+pub(crate) fn more_lines(count: usize) -> String {
+    match count {
+        0 => String::new(),
+        1 => "+1 line".to_owned(),
+        n => format!("+{n} lines"),
+    }
+}
+
 /// A compact view's whole text: its line, then two spaces and the count.
 pub(crate) fn compact_text(block: &MessageBlock) -> String {
     match compact(block) {

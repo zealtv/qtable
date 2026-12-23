@@ -2,13 +2,19 @@
 //! retained widget tree, input events go to its widgets, what they publish goes through `update`,
 //! and the window subscription's own message for each event follows, as iced delivers them.
 //! Sends are read from a UDP receiver behind the track's output.
+use super::mapped::{range_text, readout, sources};
+use super::view::row_label;
 use super::*;
+use crate::control_focus::View;
 use crate::control_focus::test_registry::rectangles_in;
+use crate::drafts::ControlId;
+use crate::info::Subject;
 use iced::advanced::{Layout, Shell, layout, widget::Tree};
 use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::{Event, Point, Rectangle, Size, mouse};
+use qtable_engine::edit::NewTriggerRow;
 use qtable_engine::engine::Engine;
-use qtable_engine::model::{Route, Track};
+use qtable_engine::model::{ControlRef, MidiMessage, MidiSource, Route, Source, Track};
 use qtable_engine::sent::OscType;
 use qtable_test_support::TestReceiver;
 use std::time::Duration;
@@ -22,7 +28,7 @@ const SIZE: Size = Size::new(
 /// Track 1, path `/t`, routed to an output `/out` on `port`, with a Triggers device added as the
 /// Browser adds one, its Path `/lx` and three rows: `/go 1`, "Blackout" `abs /lx/blackout 1`, and
 /// `/bang`. The track is selected, so the chain shows it. Returns the device and its row keys.
-fn app(port: u16) -> (App, DeviceId, Vec<EntryKey>) {
+pub(super) fn app(port: u16) -> (App, DeviceId, Vec<EntryKey>) {
     let mut project = crate::files::new_project();
     let mut output = Track::new_output(TrackId(2), "Out", "127.0.0.1", port);
     output.path = qtable_engine::model::Path::new("/out").unwrap();
@@ -86,7 +92,7 @@ fn texts(app: &App, id: DeviceId) -> Vec<String> {
         .collect()
 }
 
-fn expand(app: &mut App, id: DeviceId, expanded: bool) {
+pub(super) fn expand(app: &mut App, id: DeviceId, expanded: bool) {
     assert!(crate::edit_actions::run_edit(
         app,
         Command::Edit(ProjectEdit::SetDeviceExpanded {
@@ -241,16 +247,7 @@ impl Face {
     fn window(app: &App, id: DeviceId) -> iced::Element<'_, Message> {
         let device =
             super::super::frame::device(app, app.project().device(id).unwrap().1, View::Track);
-        crate::control::key_gate::key_gate(
-            device,
-            |key, modified_key, modifiers, pressed| {
-                crate::map_mode::keys::captures(app, key, modified_key, modifiers, pressed)
-            },
-            Message::MappedKey,
-            true,
-            None,
-            app.header_gestures.pointer.clone(),
-        )
+        crate::view::keyed(app, device)
     }
 
     /// Runs `operation` over the face as last laid out, keeping the tree, as a task's would.
@@ -382,7 +379,7 @@ fn sent(receiver: &TestReceiver) -> (String, Vec<OscType>) {
 }
 
 #[test]
-fn the_face_is_a_wide_cell_collapsed_and_wider_expanded() {
+fn the_face_is_wider_expanded_than_collapsed() {
     let (mut app, id, _) = app(9000);
     expand(&mut app, id, false);
     let device = app.project().device(id).unwrap().1;
@@ -396,7 +393,7 @@ fn the_face_is_a_wide_cell_collapsed_and_wider_expanded() {
 }
 
 #[test]
-fn a_row_number_fires_its_row_through_the_paths_and_lights() {
+fn a_row_fires_through_the_paths_and_lights() {
     let receiver = TestReceiver::bind().unwrap();
     let (mut app, id, keys) = app(receiver.addr().port());
     expand(&mut app, id, false);
@@ -415,15 +412,14 @@ fn a_row_number_fires_its_row_through_the_paths_and_lights() {
         app.event_feedback
             .lit(TRACK, &event, std::time::Instant::now())
     );
-    // The absolute row ignores every Path; collapsed, a press on its text selects nothing.
+    // The absolute row ignores every Path.
     let at = Face::fire_rect(&app, id, 1);
     face.click(&mut app, id, at.center());
     assert_eq!(
         sent(&receiver),
         ("/lx/blackout".to_owned(), vec![OscType::Int(1)])
     );
-    let at = Face::text_point(&app, id, 2);
-    face.click(&mut app, id, at);
+    // Neither press selects its row or picks it up.
     assert_eq!(selected(&app, id), None);
     assert!(app.device_chain.entry_drag.is_none());
 }
@@ -519,7 +515,7 @@ fn a_mapped_note_and_a_mapped_key_each_fire_their_row() {
 }
 
 #[test]
-fn typing_in_the_last_row_adds_rows_one_return_each_and_keeps_the_keyboard() {
+fn typing_at_the_foot_adds_rows_one_return_each_and_keeps_the_keyboard() {
     let (mut app, id, _) = app(9000);
     let mut face = Face::default();
     let new = ControlId::field(View::Track, key(id, TriggersField::Message));
@@ -618,18 +614,19 @@ fn a_selected_row_types_its_name_and_message_in_place() {
         sent(&receiver),
         ("/out/t/lx/go".to_owned(), vec![OscType::Int(2)])
     );
-    // A press on the last row's prompt leaves the row for a new one.
-    let last = Face::fire_rect(&app, id, 2);
-    let below = Point::new(
-        last.x + 200.0,
-        last.center_y() + detail::DEVICE_LABEL_ROW + detail::DEVICE_ROW_GAP,
+    // A press on the prompt at the foot leaves the row for a new one.
+    let path = Face::rect(
+        &app,
+        id,
+        ControlId::field(View::Track, key(id, TriggersField::Path)),
     );
+    let below = Point::new(path.x + path.width + 40.0, path.center_y());
     face.click(&mut app, id, below);
     assert_eq!(selected(&app, id), None);
 }
 
 #[test]
-fn the_device_path_types_in_the_strip_and_refuses_a_brace() {
+fn the_device_path_types_at_the_foot_and_refuses_a_brace() {
     let (mut app, id, _) = app(9000);
     let path = key(id, TriggersField::Path);
     let mut face = Face::default();
@@ -769,11 +766,7 @@ fn a_row_selected_by_the_keyboard_or_a_clips_hit_scrolls_into_view() {
     app.focus = crate::focus::Focus::Detail;
     assert_eq!(list_view(&mut face, &app, id).0, 0.0);
     for _ in 0..12 {
-        assert!(super::super::arrow(
-            &mut app,
-            &Key::Named(Named::ArrowDown),
-            true
-        ));
+        assert!(super::super::keyboard(&mut app, &Key::Named(Named::ArrowDown), true).is_some());
         if let Some(mut reveal) = revealing(&mut app) {
             face.operate(&app, id, &mut reveal);
         }
@@ -803,7 +796,7 @@ fn arrows_move_the_selection_and_delete_removes_the_row_with_its_mapping() {
     face.click(&mut app, id, at);
     app.focus = crate::focus::Focus::Detail;
     let arrow = |app: &mut App, named| {
-        assert!(super::super::arrow(app, &Key::Named(named), true));
+        assert!(super::super::keyboard(app, &Key::Named(named), true).is_some());
     };
     arrow(&mut app, Named::ArrowDown);
     arrow(&mut app, Named::ArrowDown);
@@ -1103,13 +1096,13 @@ fn a_selected_row_refuses_lone_names_and_fills_of_several() {
     assert_eq!(texts(&app, id).len(), 3);
     assert_eq!(
         app.status.message(),
-        Some("Message: this makes 3 rows; type it in the last row to add them")
+        Some("Message: this makes 3 rows; type it in the new-row field to add them")
     );
     assert!(app.drafts.errors.contains_key(&message));
 }
 
 /// Gives the track a Surface with one parameter, `cue`, an Int from 0 to 99.
-fn add_cue(app: &mut App) {
+pub(super) fn add_cue(app: &mut App) {
     use qtable_engine::model::*;
     let mut project = app.project().clone();
     let mut field = FieldDef::new(FieldKey("n".into()), FieldType::Int, true);
@@ -1380,7 +1373,7 @@ fn a_paste_after_the_field_let_go_of_the_keyboard_adds_no_rows() {
     assert_eq!(app.status.message(), None);
 }
 
-fn send_midi(app: &mut App, bytes: [u8; 3]) {
+pub(super) fn send_midi(app: &mut App, bytes: [u8; 3]) {
     app.remote.ingress.push(
         qtable_remote::Endpoint::Midi {
             id: "test".into(),
@@ -1416,7 +1409,7 @@ fn declared(app: &App, id: DeviceId) -> Vec<ControlRef> {
 /// row, and the notes above it fire the rows below, in list order as it stands, after a move or
 /// an added row. The strip, each row, the mapping list and the Info View read the notes.
 #[test]
-fn a_note_range_learned_on_the_strip_fires_rows_by_position() {
+fn a_note_range_learned_on_the_heading_fires_rows_by_position() {
     use crate::map_mode::Action as Map;
     let receiver = TestReceiver::bind().unwrap();
     let (mut app, id, keys) = app(receiver.addr().port());
@@ -1610,7 +1603,7 @@ fn a_selected_row_types_a_block_with_shift_return_and_fires_every_line() {
     let grown = Face::fire_rect(&app, id, 1).y - next_row;
     assert_eq!(
         grown,
-        2.0 * (detail::DEVICE_LABEL_ROW + detail::BLOCK_LINE_GAP),
+        2.0 * (detail::TRIGGERS_ROW_HEIGHT + detail::BLOCK_LINE_GAP),
         "the row grows a line for each further line"
     );
     face.enter(&mut app, id);

@@ -29,9 +29,9 @@ impl Header {
         self.users > 1
     }
 
-    /// "used by 3 Surfaces".
-    pub(super) fn used_by(&self) -> String {
-        format!("used by {} Surfaces", self.users)
+    /// "Definition · 3 Surfaces", over the field of its name.
+    pub(super) fn label(&self) -> String {
+        format!("Definition · {} Surfaces", self.users)
     }
 }
 

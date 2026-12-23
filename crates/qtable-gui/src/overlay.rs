@@ -3,6 +3,7 @@
 //! one is checked against the model and closed when its target has gone.
 use crate::app::App;
 use crate::context_menu::{MenuTarget, OpenMenu};
+use crate::control::double_click::Press;
 use crate::control::menu::{self, Anchor};
 use crate::messages::Message;
 use iced::widget::stack;
@@ -29,6 +30,16 @@ pub(crate) enum Overlay {
     MonitorMessage(crate::device_chain::monitor_face::inspection::Open),
 }
 
+impl Overlay {
+    /// A list to choose from, which a press on a row or beside it closes.
+    fn is_menu(&self) -> bool {
+        match self {
+            Self::Context(_) | Self::SectionsMenu | Self::Dropdown(_) | Self::Chooser(_) => true,
+            Self::Settings(_) | Self::MeterPopup(_) | Self::MonitorMessage(_) => false,
+        }
+    }
+}
+
 /// A multi-select list: where it opens and whose choices it edits.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct OpenDropdown {
@@ -49,12 +60,43 @@ impl App {
     /// Open `overlay`, closing whichever popover was open.
     pub(crate) fn open_overlay(&mut self, overlay: Overlay) {
         self.menu_highlight = None;
+        if matches!(overlay, Overlay::Context(_)) {
+            // The menu has the keyboard now, and what was clicked before it no longer does.
+            self.control_focus.clear();
+        }
         self.overlay = Some(overlay);
     }
 
     pub(crate) fn close_overlay(&mut self) {
         self.menu_highlight = None;
-        self.overlay = None;
+        let closed = self.overlay.take();
+        // Asked of the pointer and not of who closes it: a menu row that deletes what its menu stands on
+        // has the menu closed by `validate_overlay`.
+        if closed.is_some_and(|overlay| overlay.is_menu())
+            && let Some(press) = self.header_gestures.pointer.acting()
+        {
+            // A row acts as the button comes up, and a press soon after that is still the second.
+            self.menu_pressed_shut = Some(Press::now(press.at));
+        }
+    }
+
+    /// Whether the press acting now makes a double click with one that closed a menu or a dropdown's list: then it
+    /// was meant for the list and not for what stood under it. A press anywhere else is a hit of its own,
+    /// however soon it comes, and so is one after a key closed the menu or after a pane or popup that is no list.
+    pub(crate) fn press_doubles_one_on_a_menu(&self) -> bool {
+        let pressed = self.header_gestures.pointer.acting();
+        let shut = [
+            self.menu_pressed_shut,
+            crate::control::picker::pressed_shut(),
+        ];
+        pressed.is_some_and(|press| shut.into_iter().flatten().any(|first| press.doubles(first)))
+    }
+
+    /// Lets the press that closed a menu be long ago.
+    #[cfg(test)]
+    pub(crate) fn forget_closed_menu(&mut self) {
+        self.menu_pressed_shut = None;
+        crate::control::picker::forget_press();
     }
 
     #[cfg(test)]
@@ -98,6 +140,12 @@ fn still_valid(app: &App, overlay: &Overlay) -> bool {
             MenuTarget::Argument { subject, revision } => {
                 *revision == app.engine.project_revision()
                     && crate::parameter_gesture::subject_field(app, subject).is_some()
+            }
+            MenuTarget::SurfaceEntry(id, key) => {
+                !crate::device_chain::surface_face::entry_menu::rows(app, *id, key).is_empty()
+            }
+            MenuTarget::TriggerRow(id, key) => {
+                !crate::device_chain::triggers_face::menu_rows(app, *id, key).is_empty()
             }
             MenuTarget::Device(id) => project.device(*id).is_some(),
             MenuTarget::UseDefinition(id) => {

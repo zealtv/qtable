@@ -1,18 +1,25 @@
 //! Window keyboard gate: mapped keys run before widgets, except in a focused field.
 //! Uses the rendered widget tree, so clicking into an untouched number or rename field
 //! protects it just as typing a draft does. Policy and engine commands stay with the client.
-//! It also gives a selected number box the keyboard back: Return and Escape let go of it, so that
-//! Space, shortcuts and mapped keys work, and the next digit or arrow is still the box's, as at a
-//! selected dial (decided 2026-12-23, after Live). A press that leaves the box takes its keys and,
-//! where it selects nothing else, its selection, so a box that looks selected takes the keys.
-//! The box itself may never hear of that press: a `Stack` hands on nothing once something has taken
-//! the event, so a press the grid takes stops there. The gate therefore takes the keys away itself,
-//! and the window's focus check, made at the release, sets what was typed.
+//! It also hands the next key to the selected control, by `ControlFocus` alone, when no field and no
+//! menu has the keyboard. Return and Escape let go of a number box, so that Space, shortcuts and
+//! mapped keys work, and the next digit or arrow is still the box's: the gate gives it the keyboard
+//! before the key goes to the widgets, once. A slider or dial has no box to give it to, so a digit
+//! nothing took opens one over it (`on_number`); its canvas takes the arrows itself (decided
+//! 2026-12-23, after Live).
+//! A selected pad or button takes Return, but not while a field has the keyboard, whatever gave it to the
+//! field: the gate tells the controls so before the key goes to them.
+//! A press outside the field that has the keyboard takes it away, and one that leaves the selected
+//! box and selects nothing else ends its selection, so a box that looks selected takes the keys.
+//! The field itself may never hear of that press: a `Stack` hands on nothing once something has
+//! taken the event, so a press the grid takes stops there. The gate therefore takes the keys away
+//! itself, and the window's focus check, made at the release, sets what was typed.
 //! As the root widget, it also reports the window pointer before any scrollable translates it.
 use super::map_layer::Shown;
-use iced::advanced::widget::{Operation, Tree, operation::Focusable, tree};
+use crate::control_focus::ReturnIsTyped;
+use iced::advanced::widget::{Operation, Tree, operation::Focusable};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, overlay, renderer};
-use iced::keyboard::{Key, Modifiers};
+use iced::keyboard::{Event as KeyEvent, Key, Modifiers};
 use iced::{Element, Event, Length, Point, Rectangle, Renderer, Size, Vector, mouse};
 
 pub(crate) fn key_gate<'a, M: 'a>(
@@ -21,12 +28,15 @@ pub(crate) fn key_gate<'a, M: 'a>(
     on_key: impl Fn(KeyInput) -> M + 'a,
     // Whether the selected number box may take keys: false while a menu holds the keyboard.
     returns_to_box: bool,
+    // The number a digit, minus or point starts at a selected control that shows no box for it.
+    on_number: Option<Box<OnNumber<'a, M>>>,
     // Published once a press has left the selected number box, after what the press itself did.
     on_leave_box: Option<M>,
     pointer: super::pointer::Pointer,
 ) -> Element<'a, M> {
     Element::new(Gate {
         returns_to_box,
+        on_number,
         on_leave_box,
         content: content.into(),
         captures: Box::new(captures),
@@ -45,6 +55,7 @@ pub(crate) struct KeyInput {
     pub repeat: bool,
 }
 
+type OnNumber<'a, M> = dyn Fn(&str) -> M + 'a;
 type CaptureKey<'a> = dyn Fn(&Key, &Key, Modifiers, bool) -> bool + 'a;
 
 struct Gate<'a, M> {
@@ -52,6 +63,7 @@ struct Gate<'a, M> {
     captures: Box<CaptureKey<'a>>,
     on_key: Box<dyn Fn(KeyInput) -> M + 'a>,
     returns_to_box: bool,
+    on_number: Option<Box<OnNumber<'a, M>>>,
     on_leave_box: Option<M>,
     pointer: super::pointer::Pointer,
 }
@@ -72,26 +84,47 @@ impl Operation for FieldFocus {
     }
 }
 
-#[derive(Default)]
-struct State {
-    /// The last press was on a number box. The window's selection alone doesn't say: it may have
-    /// come to a box by another way, and the arrows are then the timeline's.
-    pressed_box: bool,
+/// Tells the controls Return presses whose the next one is.
+struct TellReturn {
+    typed: bool,
+}
+impl Operation for TellReturn {
+    fn custom(
+        &mut self,
+        _: Option<&iced::advanced::widget::Id>,
+        _: Rectangle,
+        state: &mut dyn std::any::Any,
+    ) {
+        if let Some(told) = state.downcast_mut::<ReturnIsTyped>() {
+            told.0 = self.typed;
+        }
+    }
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
 }
 
 /// Finds the selected number box, and gives it the keyboard or takes it away.
 #[derive(Default)]
 struct SelectedBox {
-    set: Option<bool>,
+    set: Option<Set>,
     /// The number box whose input comes next: whether it is the selected one, and has parts.
     next: Option<(bool, bool)>,
     /// Some number box has the keyboard.
     any_focused: bool,
-    /// The selected box, if the window shows it: whether it has the keyboard, and has parts.
-    found: Option<(bool, bool)>,
+    /// The window shows the selected box.
+    found: bool,
+    /// The box was given the keyboard.
+    given: bool,
+}
+#[derive(Clone, Copy)]
+enum Set {
+    /// Gives the box the keyboard for this key, if it is one of the box's.
+    Give(BoxKey),
+    Take,
 }
 impl SelectedBox {
-    fn focus(set: bool) -> Self {
+    fn set(set: Set) -> Self {
         Self {
             set: Some(set),
             ..Self::default()
@@ -119,14 +152,17 @@ impl Operation for SelectedBox {
             return;
         };
         self.any_focused |= state.is_focused();
-        if !selected || self.found.is_some() {
+        if !selected || self.found {
             return;
         }
-        self.found = Some((state.is_focused(), parts));
+        self.found = true;
         match self.set {
-            Some(true) => state.focus(),
-            Some(false) => state.unfocus(),
-            None => {}
+            Some(Set::Give(key)) if key != BoxKey::Parts || parts => {
+                state.focus();
+                self.given = true;
+            }
+            Some(Set::Take) => state.unfocus(),
+            _ => {}
         }
     }
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
@@ -134,14 +170,17 @@ impl Operation for SelectedBox {
     }
 }
 
-/// Takes the keyboard from a number box that a press at `at` fell outside of.
-struct LeaveBox {
+/// Takes the keyboard from a field that a press at `at` fell outside of.
+struct LeaveField {
     at: Point,
     shown: Shown,
-    /// The press missed the number box whose input comes next.
-    missed: bool,
+    /// A number box lets go at any press outside it. A text field does at the presses it would
+    /// itself, if it heard of them: the left button's and a finger's.
+    texts: bool,
+    /// The number box whose input comes next, where it shows.
+    number: Option<Option<Rectangle>>,
 }
-impl Operation for LeaveBox {
+impl Operation for LeaveField {
     fn custom(
         &mut self,
         _: Option<&iced::advanced::widget::Id>,
@@ -149,17 +188,21 @@ impl Operation for LeaveBox {
         state: &mut dyn std::any::Any,
     ) {
         if state.is::<super::NumberBox>() {
-            let visible = self.shown.visible(bounds);
-            self.missed = !visible.is_some_and(|visible| visible.contains(self.at));
+            self.number = Some(self.shown.visible(bounds));
         }
     }
     fn focusable(
         &mut self,
         _: Option<&iced::advanced::widget::Id>,
-        _: Rectangle,
+        bounds: Rectangle,
         state: &mut dyn Focusable,
     ) {
-        if std::mem::take(&mut self.missed) && state.is_focused() {
+        let number = self.number.take();
+        if !state.is_focused() || (number.is_none() && !self.texts) {
+            return;
+        }
+        let visible = number.unwrap_or_else(|| self.shown.visible(bounds));
+        if !visible.is_some_and(|visible| visible.contains(self.at)) {
             state.unfocus();
         }
     }
@@ -192,7 +235,7 @@ enum BoxKey {
 }
 
 fn box_key(event: &Event) -> Option<BoxKey> {
-    use iced::keyboard::{Event as KeyEvent, key::Named};
+    use iced::keyboard::key::Named;
     let Event::Keyboard(KeyEvent::KeyPressed { key, modifiers, .. }) = event else {
         return None;
     };
@@ -207,12 +250,6 @@ fn box_key(event: &Event) -> Option<BoxKey> {
 }
 
 impl<M> Widget<M, iced::Theme, Renderer> for Gate<'_, M> {
-    fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<State>()
-    }
-    fn state(&self) -> tree::State {
-        tree::State::new(State::default())
-    }
     fn children(&self) -> Vec<Tree> {
         vec![Tree::new(&self.content)]
     }
@@ -257,7 +294,7 @@ impl<M> Widget<M, iced::Theme, Renderer> for Gate<'_, M> {
         shell: &mut Shell<'_, M>,
         viewport: &Rectangle,
     ) {
-        self.pointer.report(cursor);
+        self.pointer.report(event, cursor);
         let input = match event {
             Event::Keyboard(iced::keyboard::Event::KeyPressed {
                 key,
@@ -310,7 +347,41 @@ impl<M> Widget<M, iced::Theme, Renderer> for Gate<'_, M> {
                 return;
             }
         }
-        let taken = shell.is_event_captured();
+        let mut operate = |tree: &mut Tree, operation: &mut dyn Operation| {
+            self.content.as_widget_mut().operate(
+                &mut tree.children[0],
+                layout,
+                renderer,
+                operation,
+            );
+        };
+        // The selected control's key, unless a field or a menu has the keyboard.
+        let key = box_key(event).filter(|_| {
+            let mut focus = FieldFocus::default();
+            if self.returns_to_box && !shell.is_event_captured() {
+                operate(tree, &mut focus);
+            } else {
+                return false;
+            }
+            !focus.0
+        });
+        let is_return = matches!(
+            event,
+            Event::Keyboard(KeyEvent::KeyPressed {
+                key: Key::Named(iced::keyboard::key::Named::Enter),
+                ..
+            })
+        );
+        if is_return {
+            let mut focus = FieldFocus::default();
+            operate(tree, &mut focus);
+            operate(tree, &mut TellReturn { typed: focus.0 });
+        }
+        let mut look = SelectedBox::default();
+        if let Some(key) = key {
+            look = SelectedBox::set(Set::Give(key));
+            operate(tree, &mut look);
+        }
         self.content.as_widget_mut().update(
             &mut tree.children[0],
             event,
@@ -329,85 +400,57 @@ impl<M> Widget<M, iced::Theme, Renderer> for Gate<'_, M> {
                 operation,
             );
         };
-        match event {
-            Event::Mouse(mouse::Event::ButtonPressed(_))
-            | Event::Touch(iced::touch::Event::FingerPressed { .. }) => {
-                let at = match event {
-                    Event::Touch(iced::touch::Event::FingerPressed { position, .. }) => {
-                        Some(*position)
-                    }
-                    _ => cursor.position(),
-                };
-                // A menu's own presses are not presses away from the box it was opened on.
-                if self.returns_to_box
-                    && let Some(at) = at
-                {
-                    let mut leave = LeaveBox {
-                        at,
-                        shown: Shown::default(),
-                        missed: false,
-                    };
-                    operate(tree, &mut leave);
-                }
-                let mut look = SelectedBox::default();
-                operate(tree, &mut look);
-                tree.state.downcast_mut::<State>().pressed_box = look.any_focused;
-                if look.found.is_some()
-                    && !look.any_focused
-                    && let Some(left) = self.on_leave_box.take()
-                {
-                    shell.publish(left);
-                }
-                return;
+        if let Some(key) = key {
+            if look.given && key != BoxKey::Opens {
+                operate(tree, &mut SelectedBox::set(Set::Take));
             }
-            Event::Keyboard(iced::keyboard::Event::KeyPressed { .. }) => {}
-            _ => return,
-        }
-        if !self.returns_to_box || !tree.state.downcast_ref::<State>().pressed_box {
+            if !look.found
+                && !shell.is_event_captured()
+                && let Some(on_number) = &self.on_number
+                && let Event::Keyboard(KeyEvent::KeyPressed { key, modifiers, .. }) = event
+                && let Some(text) = super::adjustment::opens_a_number(key, *modifiers)
+            {
+                shell.publish(on_number(text));
+                shell.capture_event();
+            }
             return;
         }
-        if matches!(
-            event,
-            Event::Keyboard(iced::keyboard::Event::KeyPressed {
+        let (at, texts) = match event {
+            Event::Mouse(mouse::Event::ButtonPressed(button)) => {
+                (cursor.position(), *button == mouse::Button::Left)
+            }
+            Event::Touch(iced::touch::Event::FingerPressed { position, .. }) => {
+                (Some(*position), true)
+            }
+            Event::Keyboard(KeyEvent::KeyPressed {
                 key: Key::Named(iced::keyboard::key::Named::Escape),
                 ..
-            })
-        ) {
-            // The window restores the value; the box only lets go, as Return makes it.
-            operate(tree, &mut SelectedBox::focus(false));
-            return;
-        }
-        let Some(key) = box_key(event).filter(|_| !taken && !shell.is_event_captured()) else {
-            return;
+            }) if self.returns_to_box => {
+                // The window restores the value; the box only lets go, as Return makes it.
+                operate(tree, &mut SelectedBox::set(Set::Take));
+                return;
+            }
+            _ => return,
         };
-        let mut focus = FieldFocus::default();
-        operate(tree, &mut focus);
+        // A menu's own presses are not presses away from the box it was opened on.
+        if self.returns_to_box
+            && let Some(at) = at
+        {
+            let mut leave = LeaveField {
+                at,
+                shown: Shown::default(),
+                texts,
+                number: None,
+            };
+            operate(tree, &mut leave);
+        }
         let mut look = SelectedBox::default();
         operate(tree, &mut look);
-        let Some((_, parts)) = look.found else {
-            return;
-        };
-        if focus.0 || (key == BoxKey::Parts && !parts) {
-            return;
-        }
-        operate(tree, &mut SelectedBox::focus(true));
-        self.content.as_widget_mut().update(
-            &mut tree.children[0],
-            event,
-            layout,
-            cursor,
-            renderer,
-            clipboard,
-            shell,
-            viewport,
-        );
-        if key != BoxKey::Opens {
-            self.content.as_widget_mut().operate(
-                &mut tree.children[0],
-                layout,
-                renderer,
-                &mut SelectedBox::focus(false),
-            );
+        if look.found
+            && !look.any_focused
+            && let Some(left) = self.on_leave_box.take()
+        {
+            shell.publish(left);
         }
     }
     fn mouse_interaction(

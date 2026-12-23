@@ -205,7 +205,7 @@ fn explicit_go_to_device_still_scrolls_inside_the_shown_chain() {
 }
 
 // Enough room for the expanded source, with content on both sides of it.
-const LONG_SIZE: Size = Size::new(1400.0, 210.0);
+const LONG_SIZE: Size = Size::new(1500.0, 210.0);
 fn long_app() -> App {
     let mut project = app().project().clone();
     for id in 10..18 {
@@ -305,7 +305,7 @@ fn revealing_measures_the_source_after_expanding_it() {
         }),
     );
     let mut tree = Tree::empty();
-    let initial = 200.0;
+    let initial = 384.0;
     long_scroll(&app, &mut tree, initial);
     let track = app.project().track(TRACK).unwrap();
     let left: f32 = track

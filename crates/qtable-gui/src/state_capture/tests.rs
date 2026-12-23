@@ -361,7 +361,10 @@ fn the_control_row_reads_selected_or_new_by_where_the_selection_sits() {
             "Copy Reference",
             "—",
             "Capture to Selected Clip",
-            "Show Envelope"
+            "Show Envelope",
+            "—",
+            "Rename",
+            "Delete"
         ]
     );
     let (enabled, message, info) = row(&entries, "Capture to Selected Clip").unwrap();

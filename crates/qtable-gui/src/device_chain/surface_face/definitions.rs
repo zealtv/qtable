@@ -1,7 +1,11 @@
-//! Shared field blocks for event and parameter definitions.
+//! What can be changed about the part of the selected entry's message that is chosen on the display:
+//! the entry's own path, or an argument's fields, in two rows of labels over controls.
+use super::display::{self, Part};
+use super::panel::INNER_WIDTH;
 use super::{Action, view::msg};
 use crate::app::App;
-use crate::control::rule::{Axis, Level, rule};
+use crate::control::device_layout::labelled;
+use crate::control::measure;
 use crate::control::{
     Button, Dropdown, Face, Number, SizeRole, State, Text, Toggle, ValueFormat, argument_text,
 };
@@ -14,16 +18,25 @@ use iced::widget::{column, container, row, scrollable};
 use iced::{Element, Length};
 use qtable_engine::edit::{DefinitionEdit, FieldVariable};
 use qtable_engine::model::{
-    Control as FieldControl, DeviceId, EntryKey, EnumOption, FieldDef, FieldType, OscArgument,
-    PathVariable, RangeEnd, SendMode, bound_arrow_limits,
+    Control as FieldControl, DeviceId, EntryKey, EnumOption, FieldDef, FieldType, OscAddress,
+    OscArgument, PathVariable, RangeEnd, SendMode, bound_arrow_limits,
 };
 use std::borrow::Cow;
 use std::fmt;
 
-/// The inline label column of every inspector row, wide enough for "Threshold".
-const INSPECTOR_LABEL_WIDTH: f32 = 56.0;
-/// The label column of Min and Max in the three-column Range row: room for "Min" and "Max" only.
-const RANGE_ROW_LABEL_WIDTH: f32 = 24.0;
+/// An argument's Name, Type and Control keep one place whatever its kind, so changing its Control moves
+/// none of them. An Enum's Default lies under its Name.
+const NAME_WIDTH: f32 = 100.0;
+const TYPE_WIDTH: f32 = 72.0;
+const CONTROL_WIDTH: f32 = 84.0;
+/// Those three and the gaps between them. An Enum's options stand at their right.
+const OWN_FIELDS_WIDTH: f32 = NAME_WIDTH + TYPE_WIDTH + CONTROL_WIDTH + 2.0 * detail::CONTROL_GAP;
+/// Between an Enum's own fields and its options.
+const OPTIONS_GAP: f32 = 8.0;
+/// Range, Min, Max, Default and Threshold, each a number box and room for its label.
+const NUMBER_WIDTH: f32 = 56.0;
+/// The room for the sentence beside a Toggle's Default or an argument's Variable.
+const SENTENCE_GAP: f32 = 8.0;
 
 #[derive(Clone, PartialEq)]
 struct Pick<T>(T, String);
@@ -178,45 +191,25 @@ impl<'a> Editor<'a> {
             self.action(edit),
         )
     }
-    #[allow(clippy::too_many_arguments)]
-    fn input(
-        &self,
-        label: &'static str,
-        property: DefinitionField,
-        stored: String,
-        help: Id,
-        numeric: bool,
-        enabled: bool,
-        placeholder: Cow<'static, str>,
-    ) -> Element<'a, Message> {
-        self.input_at(
-            INSPECTOR_LABEL_WIDTH,
-            label,
-            property,
-            stored,
-            help,
-            numeric,
-            enabled,
-            placeholder,
-        )
+    /// The argument shown.
+    fn field(&self) -> Option<&'a FieldDef> {
+        let (_, surface) = super::surface(self.app, self.device)?;
+        let entry = super::entry(surface, &self.entry)?;
+        super::entry_fields(&entry).get(self.index)
     }
     /// How arrows step a number field. Min and Max stop one step short of each other, so an arrow
     /// never makes a pair the engine would refuse; the step is a hundredth of the span (1 for
     /// whole numbers). The other fields take the plain steps.
     fn nudge(&self, property: DefinitionField) -> crate::control::Nudge {
         use crate::control::Nudge;
-        let field = super::surface(self.app, self.device)
-            .and_then(|(_, t)| super::entry(t, &self.entry))
-            .and_then(|e| super::entry_fields(&e).get(self.index).cloned());
-        let whole = field
-            .as_ref()
-            .is_some_and(|f| f.value_type == FieldType::Int);
+        let field = self.field();
+        let whole = field.is_some_and(|f| f.value_type == FieldType::Int);
         let end = match property {
             DefinitionField::Min => Some(RangeEnd::Min),
             DefinitionField::Max => Some(RangeEnd::Max),
             _ => None,
         };
-        let control = field.as_ref().map(|f| f.control);
+        let control = field.map(|f| f.control);
         match (end, field.and_then(|f| f.range)) {
             (Some(end), Some(pair)) => {
                 let (low, high, step) = bound_arrow_limits(pair, end, whole);
@@ -244,12 +237,31 @@ impl<'a> Editor<'a> {
             _ => Nudge::FLOAT,
         }
     }
-    /// `input` with its label column set: Min and Max use a short one in a three-column row.
+    /// A typed property, `width` wide, under its label.
     #[allow(clippy::too_many_arguments)]
-    fn input_at(
+    fn input(
         &self,
-        label_width: f32,
-        label: &'static str,
+        width: f32,
+        label: impl iced::widget::text::IntoFragment<'a>,
+        property: DefinitionField,
+        stored: String,
+        help: Id,
+        numeric: bool,
+        enabled: bool,
+        placeholder: Cow<'static, str>,
+    ) -> Element<'a, Message> {
+        let input = self.bare(property, stored, help, numeric, enabled, placeholder);
+        let state = State {
+            enabled,
+            ..State::default()
+        };
+        container(labelled(self.app.controls(), label, state, input))
+            .width(width)
+            .into()
+    }
+    /// `input` alone, as an option's row holds it under the column's heading.
+    fn bare(
+        &self,
         property: DefinitionField,
         stored: String,
         help: Id,
@@ -264,7 +276,7 @@ impl<'a> Editor<'a> {
         let id = ControlId::field(self.location, key);
         let changed = move |v| msg(Action::Draft(key, v));
         let submit = msg(Action::Submit(key));
-        let input = if numeric {
+        if numeric {
             controls.number(
                 Control::new(id, help, Number::new("0"))
                     .nudge(self.nudge(property))
@@ -286,37 +298,12 @@ impl<'a> Editor<'a> {
                 changed,
                 submit,
             )
-        };
-        controls
-            .inline(
-                label,
-                label_width,
-                State {
-                    enabled,
-                    ..State::default()
-                },
-                input,
-            )
-            .into()
+        }
     }
-    /// One field's tab: its label as the face shows it, lit while the editor shows it.
-    fn tab(&self, field: &FieldDef, shown: bool) -> Element<'a, Message> {
-        let device = self.device;
-        self.app.controls().toggle(
-            Control::new(
-                ControlId::field_action(self.location, self.key(DefinitionField::Name), "tab"),
-                Id::SurfaceFieldTab,
-                Toggle {
-                    label: field.display_name(self.index).into_owned(),
-                },
-            )
-            .role(SizeRole::Content)
-            .lit(shown),
-            msg(Action::SelectField(device, field.key.clone())),
-        )
-    }
+    #[allow(clippy::too_many_arguments)]
     fn picker<T: Clone + PartialEq + 'a>(
         &self,
+        width: f32,
         label: &'static str,
         name: &'static str,
         help: Id,
@@ -327,32 +314,23 @@ impl<'a> Editor<'a> {
         let controls = self.app.controls();
         let device = self.device;
         let selected = choices.iter().find(|p| p.0 == current).cloned();
-        controls
-            .inline(
-                label,
-                INSPECTOR_LABEL_WIDTH,
-                State::default(),
-                controls.dropdown(
-                    Control::new(
-                        ControlId::field_action(
-                            self.location,
-                            self.key(DefinitionField::Name),
-                            name,
-                        ),
-                        help,
-                        Dropdown,
-                    )
-                    // Every choice fills its column, so Type and Control end on the row's edge
-                    // with the rules and the tab strip's ×.
-                    .role(SizeRole::Fill),
-                    choices,
-                    selected,
-                    move |p: Pick<T>| msg(Action::Definition(device, edit(p.0))),
-                ),
+        let dropdown = controls.dropdown(
+            Control::new(
+                ControlId::field_action(self.location, self.key(DefinitionField::Name), name),
+                help,
+                Dropdown,
             )
+            .belongs_to((&self.entry, self.field().map(|field| &field.key)))
+            .role(SizeRole::Fill),
+            choices,
+            selected,
+            move |p: Pick<T>| msg(Action::Definition(device, edit(p.0))),
+        );
+        container(labelled(controls, label, State::default(), dropdown))
+            .width(width)
             .into()
     }
-    /// Move left, move right and remove, at the end of the tab strip.
+    /// Move left, move right and Remove, level with the controls beside them.
     fn arrange(
         &self,
         field: &FieldDef,
@@ -387,7 +365,7 @@ impl<'a> Editor<'a> {
                 }
             ),
             self.button(
-                "×",
+                "Remove",
                 "remove",
                 Id::SurfaceFieldRemove,
                 removable,
@@ -406,6 +384,7 @@ impl<'a> Editor<'a> {
             .map_or(&[][..], |(_, surface)| surface.variables());
         let (entry, key) = (self.entry.clone(), field.key.clone());
         self.picker(
+            NAME_WIDTH,
             "Variable",
             "variable",
             Id::SurfaceFieldVariable,
@@ -418,7 +397,149 @@ impl<'a> Editor<'a> {
             },
         )
     }
-    fn block(&self, field: &'a FieldDef, mode: Option<SendMode>) -> Element<'a, Message> {
+    /// Which other messages the variable an argument takes fills, by name, cut to `room`.
+    fn also_fills(&self, field: &FieldDef, room: f32) -> Option<Element<'a, Message>> {
+        let name = field.variable.as_ref()?;
+        let (_, surface) = super::surface(self.app, self.device)?;
+        let variable = surface.variables().iter().find(|v| v.name == *name)?;
+        let own = super::entry(surface, &self.entry).map(|e| super::overview::name(&e));
+        let others: Vec<&str> = super::overview::entries(surface)
+            .filter(|found| super::overview::filled(surface, variable, found))
+            .map(|found| super::overview::name(&found))
+            .filter(|other| Some(*other) != own)
+            .collect();
+        let said = if others.is_empty() {
+            format!("No other message takes {{{name}}}.")
+        } else {
+            format!("{{{name}}} also fills {}.", others.join(", "))
+        };
+        Some(self.sentence(said, room))
+    }
+    /// Words beside a control of the lower row.
+    fn sentence(&self, said: String, room: f32) -> Element<'a, Message> {
+        let face = measure::Face::canvas(detail::TEXT_SIZE as f32);
+        let words = words(self.app, measure::fit_ellipsis(&said, room, face));
+        container(words.wrapping(iced::widget::text::Wrapping::None))
+            .height(detail::CONTROL_HEIGHT)
+            .align_y(iced::alignment::Vertical::Center)
+            .into()
+    }
+    /// The Default: a pick from an Enum's options or from False and True, else a typed value.
+    fn default(&self, field: &'a FieldDef) -> Element<'a, Message> {
+        let (entry, key) = (self.entry.clone(), field.key.clone());
+        let set = move |default| DefinitionEdit::SetFieldDefault {
+            entry: entry.clone(),
+            field: key.clone(),
+            default,
+        };
+        let input = default_input(field);
+        match input {
+            DefaultInput::Options => {
+                let options = field.options.iter().enumerate();
+                let picks = options.map(|(i, o)| Pick(i, o.label.clone())).collect();
+                let current = field.default_value() as usize;
+                let values: Vec<_> = field.options.iter().map(|o| o.value.clone()).collect();
+                self.picker(
+                    NAME_WIDTH,
+                    "Default",
+                    "default",
+                    Id::SurfaceDefault,
+                    picks,
+                    current,
+                    move |i| set(values[i].clone()),
+                )
+            }
+            DefaultInput::Bool => self.picker(
+                NAME_WIDTH,
+                "Default",
+                "default",
+                Id::SurfaceDefault,
+                vec![Pick(false, "False".into()), Pick(true, "True".into())],
+                matches!(field.default, OscArgument::Bool(true)),
+                move |on| set(OscArgument::Bool(on)),
+            ),
+            DefaultInput::Number | DefaultInput::Text => {
+                let numeric = matches!(field.value_type, FieldType::Float | FieldType::Int);
+                self.input(
+                    if numeric { NUMBER_WIDTH } else { NAME_WIDTH },
+                    "Default",
+                    DefinitionField::Default,
+                    argument_text(&field.default),
+                    Id::SurfaceDefault,
+                    numeric,
+                    true,
+                    "".into(),
+                )
+            }
+        }
+    }
+    /// The lower row of a continuous number: Range (an event's switch; a parameter always has one),
+    /// Min, Max, Default, and on a parameter Threshold, how small a change is held back.
+    fn numbers(&self, field: &'a FieldDef, mode: Option<SendMode>) -> Element<'a, Message> {
+        // Min and Max dim while the Range switch is off, and show the pair the switch brings back.
+        let ranged = field.range.is_some();
+        let range = field.range.unwrap_or_else(|| field.first_range());
+        let bound = |label, property, help, value| {
+            let value = range_text(field, value);
+            self.input(
+                NUMBER_WIDTH,
+                label,
+                property,
+                value,
+                help,
+                true,
+                ranged,
+                "".into(),
+            )
+        };
+        let switch = mode.is_none().then(|| {
+            let proposed = field.range.is_none().then(|| field.first_range());
+            let switch = self.app.controls().toggle(
+                Control::new(
+                    ControlId::field_action(self.location, self.key(DefinitionField::Min), "range"),
+                    Id::SurfaceFieldRange,
+                    Toggle {
+                        label: "Range".into(),
+                    },
+                )
+                .role(SizeRole::Fill)
+                .lit(ranged),
+                self.action(DefinitionEdit::SetFieldRange {
+                    entry: self.entry.clone(),
+                    field: field.key.clone(),
+                    range: proposed,
+                }),
+            );
+            container(switch).width(NUMBER_WIDTH)
+        });
+        // Every Frame is a send mode, not a kind, so it only dims the field.
+        let threshold = (mode.is_some() && field.takes_threshold()).then(|| {
+            self.input(
+                NUMBER_WIDTH,
+                "Threshold",
+                DefinitionField::Threshold,
+                show(field.threshold),
+                Id::SurfaceThreshold,
+                true,
+                mode != Some(SendMode::EveryFrame),
+                "".into(),
+            )
+        });
+        lower(row![].push(switch))
+            .push(bound("Min", DefinitionField::Min, Id::SurfaceMin, range[0]))
+            .push(bound("Max", DefinitionField::Max, Id::SurfaceMax, range[1]))
+            .push(self.default(field))
+            .push(threshold)
+            .into()
+    }
+    /// The argument's fields: what it is, then what its control needs. An Enum's options stand beside
+    /// them, as high as the panel leaves under the display.
+    fn block(
+        &self,
+        field: &'a FieldDef,
+        fields: &[FieldDef],
+        mode: Option<SendMode>,
+    ) -> Element<'a, Message> {
         let parameter = mode.is_some();
         let entry = self.entry.clone();
         let key = field.key.clone();
@@ -432,6 +553,7 @@ impl<'a> Editor<'a> {
         .map(|t| Pick(t, format!("{t:?}")))
         .collect();
         let type_picker = self.picker(
+            TYPE_WIDTH,
             "Type",
             "type",
             Id::SurfaceFieldType,
@@ -447,35 +569,32 @@ impl<'a> Editor<'a> {
                 }
             },
         );
-        let choices = control_choices(field, parameter);
-        let chosen = field;
+        let variable = variable_for(self.app, self.device, field);
         let control = self.picker(
+            CONTROL_WIDTH,
             "Control",
             "control",
             Id::SurfaceFieldControl,
-            choices,
+            control_choices(field, parameter),
             ControlChoice::of(field),
-            {
-                let entry = entry.clone();
-                let field = key.clone();
-                let variable = variable_for(self.app, self.device, chosen);
-                move |choice| match choice {
-                    // Its own control again, with all it kept: this takes the variable away too.
-                    ControlChoice::Own(control) => DefinitionEdit::SetFieldControl {
-                        entry: entry.clone(),
-                        field: field.clone(),
-                        control,
-                    },
-                    ControlChoice::Variable => DefinitionEdit::SetFieldVariable {
-                        entry: entry.clone(),
-                        field: field.clone(),
-                        variable: variable.clone(),
-                    },
-                }
+            move |choice| match choice {
+                // Its own control again, with all it kept: this takes the variable away too.
+                ControlChoice::Own(control) => DefinitionEdit::SetFieldControl {
+                    entry: entry.clone(),
+                    field: key.clone(),
+                    control,
+                },
+                ControlChoice::Variable => DefinitionEdit::SetFieldVariable {
+                    entry: entry.clone(),
+                    field: key.clone(),
+                    variable: variable.clone(),
+                },
             },
         );
+        // Its place stands where a label would: the field under it is its name.
         let name = self.input(
-            "Name",
+            NAME_WIDTH,
+            format!("Argument {} of {}", self.index + 1, fields.len()),
             DefinitionField::Name,
             field.name.clone(),
             Id::SurfaceFieldName,
@@ -483,196 +602,46 @@ impl<'a> Editor<'a> {
             true,
             name_placeholder(field, self.index),
         );
-        // An argument that takes a variable shows which, where Default stood, and nothing below:
-        // its own default, range, options and threshold are kept, unused, for when it has a
-        // control again.
-        if !field.has_control() {
-            return column![
-                detail::pair(name, type_picker),
-                detail::pair(self.variable(field), control),
-            ]
-            .spacing(detail::CONTROL_GAP)
-            .height(Length::Fill)
-            .into();
-        }
-        let numeric = matches!(field.value_type, FieldType::Float | FieldType::Int);
-        // Min and Max dim while the Range switch is off; the switch itself is for an event.
-        let ranged = field.range.is_some();
-        // With the range off, Min and Max show the pair the switch brings back.
-        let range = field.range.unwrap_or_else(|| field.first_range());
-        // An Enum's options define its values, so it shows them where a range would go.
-        let enum_control = field.control == FieldControl::Enum;
-        let default = if default_input(field) == DefaultInput::Options {
-            let options = field
-                .options
-                .iter()
-                .enumerate()
-                .map(|(i, o)| Pick(i, o.label.clone()))
-                .collect();
-            self.picker(
-                "Default",
-                "default",
-                Id::SurfaceDefault,
-                options,
-                field.default_value() as usize,
-                {
-                    let entry = entry.clone();
-                    let field_key = key.clone();
-                    let options = field.options.clone();
-                    move |i| DefinitionEdit::SetFieldDefault {
-                        entry: entry.clone(),
-                        field: field_key.clone(),
-                        default: options[i].value.clone(),
-                    }
-                },
-            )
-        } else if default_input(field) == DefaultInput::Bool {
-            let current = matches!(field.default, OscArgument::Bool(true));
-            self.picker(
-                "Default",
-                "default",
-                Id::SurfaceDefault,
-                vec![Pick(false, "False".into()), Pick(true, "True".into())],
-                current,
-                {
-                    let entry = entry.clone();
-                    let field_key = key.clone();
-                    move |on| DefinitionEdit::SetFieldDefault {
-                        entry: entry.clone(),
-                        field: field_key.clone(),
-                        default: OscArgument::Bool(on),
-                    }
-                },
-            )
-        } else {
-            self.input(
-                "Default",
-                DefinitionField::Default,
-                argument_text(&field.default),
-                Id::SurfaceDefault,
-                numeric,
-                true,
-                "".into(),
-            )
-        };
-        let mut body = column![
-            detail::pair(name, type_picker),
-            // Control sits directly below Type, in the same column.
-            detail::pair(default, control),
-        ]
-        .spacing(detail::CONTROL_GAP)
-        .height(Length::Fill);
-        // The argument's identity sits above the rule; what follows depends on the kind chosen
-        // there, and shows only what applies to it (2026-11-02): an Enum its options, a
-        // continuous numeric argument its range, and nothing for a Toggle, Text, Bool or String.
-        // A kind with nothing below leaves no empty rule either.
-        if enum_control || field.takes_range() {
-            body = body.push(rule(&self.app.theme, Axis::Horizontal, Level::Group));
-        }
-        if enum_control {
-            body = body
-                .push(self.add_option(field))
-                .push(self.options(field, parameter));
-        } else if field.takes_range() {
-            let bound = |label_width, label, property, help, value| {
-                self.input_at(
-                    label_width,
-                    label,
-                    property,
-                    value,
-                    help,
-                    true,
-                    ranged,
-                    "".into(),
-                )
-            };
-            let (min, max) = (range_text(field, range[0]), range_text(field, range[1]));
-            body = body.push(if parameter {
-                // No Range switch on a parameter: Min and Max take the two columns of the rows above.
-                detail::pair(
-                    bound(
-                        INSPECTOR_LABEL_WIDTH,
-                        "Min",
-                        DefinitionField::Min,
-                        Id::SurfaceMin,
-                        min,
-                    ),
-                    bound(
-                        INSPECTOR_LABEL_WIDTH,
-                        "Max",
-                        DefinitionField::Max,
-                        Id::SurfaceMax,
-                        max,
-                    ),
-                )
-            } else {
-                // The Range switch fills the first of three equal columns, heading the row it
-                // governs: Range | Min | Max. A full-width heading row above them costs the
-                // 12 pt this inspector doesn't have.
-                let proposed = field.range.is_none().then(|| field.first_range());
-                let switch = self.app.controls().toggle(
-                    Control::new(
-                        ControlId::field_action(
-                            self.location,
-                            self.key(DefinitionField::Min),
-                            "range",
-                        ),
-                        Id::SurfaceFieldRange,
-                        Toggle {
-                            label: "Range".into(),
-                        },
-                    )
-                    .role(SizeRole::Fill)
-                    .lit(field.range.is_some()),
-                    self.action(DefinitionEdit::SetFieldRange {
-                        entry: entry.clone(),
-                        field: key.clone(),
-                        range: proposed,
-                    }),
-                );
-                row![
-                    container(switch).width(Length::Fill),
-                    container(bound(
-                        RANGE_ROW_LABEL_WIDTH,
-                        "Min",
-                        DefinitionField::Min,
-                        Id::SurfaceMin,
-                        min
-                    ))
-                    .width(Length::Fill),
-                    container(bound(
-                        RANGE_ROW_LABEL_WIDTH,
-                        "Max",
-                        DefinitionField::Max,
-                        Id::SurfaceMax,
-                        max
-                    ))
-                    .width(Length::Fill),
-                ]
+        let upper = lower(row![name, type_picker, control]);
+        let arrange = self.arrange(field, fields, parameter);
+        let space = || iced::widget::Space::new().width(Length::Fill);
+        if field.has_control() && field.control == FieldControl::Enum {
+            // An Enum's options define its values, so they stand where a range would.
+            let own = column![upper, lower(row![self.default(field), space(), arrange])]
                 .spacing(detail::CONTROL_GAP)
-                .align_y(iced::Alignment::Center)
-            });
+                .width(OWN_FIELDS_WIDTH);
+            let options = column![self.add_option(field), self.options(field, parameter)];
+            return row![own, options.spacing(detail::CONTROL_GAP)]
+                .spacing(OPTIONS_GAP)
+                .into();
         }
-        // Threshold governs what is sent (a change smaller than it waits a frame), not the value's
-        // range, so it forms its own group below the range. It applies only to a continuous
-        // numeric parameter argument; for any other kind, and for every event, the group is
-        // hidden (2026-11-02), which also leaves an Enum's options list the room. Every
-        // Frame is a send mode, not a kind, so it only dims the field.
-        if parameter && field.takes_threshold() {
-            let threshold = self.input(
-                "Threshold",
-                DefinitionField::Threshold,
-                show(field.threshold),
-                Id::SurfaceThreshold,
-                true,
-                mode != Some(SendMode::EveryFrame),
-                "".into(),
-            );
-            body = body
-                .push(rule(&self.app.theme, Axis::Horizontal, Level::Group))
-                .push(detail::pair(threshold, iced::widget::Space::new()));
-        }
-        body.into()
+        let upper = upper.push(space()).push(arrange);
+        let room = INNER_WIDTH - NAME_WIDTH - detail::CONTROL_GAP - SENTENCE_GAP;
+        let beside = |control, said: Option<Element<'a, Message>>| {
+            lower(row![
+                control,
+                iced::widget::Space::new().width(SENTENCE_GAP)
+            ])
+            .push(said)
+        };
+        let below: Element<'a, Message> = if !field.has_control() {
+            // An argument that takes a variable shows which, and nothing more: its own default, range,
+            // options and threshold are kept, unused, for when it has a control again.
+            beside(self.variable(field), self.also_fills(field, room)).into()
+        } else if field.takes_range() {
+            self.numbers(field, mode)
+        } else if field.control == FieldControl::Toggle {
+            let sends = |value| qtable_engine::model::canonical_argument(&field.argument_at(value));
+            let (off, on) = (sends(0.0), sends(1.0));
+            let said = match mode {
+                Some(_) => format!("Off sends {off}. On sends {on}."),
+                None => format!("Sends {off} or {on}. The pad sends the one chosen."),
+            };
+            beside(self.default(field), Some(self.sentence(said, room))).into()
+        } else {
+            self.default(field)
+        };
+        column![upper, below].spacing(detail::CONTROL_GAP).into()
     }
     /// The options list's heading row: LABEL over the label fields, VALUE over the value fields
     /// (a String option sends its label, so it has none), and + Option at the row's end. The
@@ -720,44 +689,12 @@ impl<'a> Editor<'a> {
     /// The options, one row each under [`Self::add_option`]'s heading: the label field, the value
     /// field and × on the row's edge, every control on one 20 pt line. The tall part of an
     /// argument: the list scrolls inside the room the Range switch and Min/Max leave, its bar in
-    /// the inspector's right inset rather than in a gutter of its own.
+    /// the panel's right inset rather than in a gutter of its own.
     fn options(&self, field: &'a FieldDef, parameter: bool) -> Element<'a, Message> {
         use iced::widget::Space;
         let controls = self.app.controls();
-        let field_of = |property: DefinitionField, stored: String, help: Id, numeric: bool| {
-            let key = self.key(property);
-            let value = self.app.drafts.values.get(&key).cloned().unwrap_or(stored);
-            let bad = self.app.drafts.errors.contains_key(&key);
-            let id = ControlId::field(self.location, key);
-            let changed = move |v| msg(Action::Draft(key, v));
-            let submit = msg(Action::Submit(key));
-            if numeric {
-                controls.number(
-                    Control::new(id, help, Number::new("0"))
-                        .nudge(self.nudge(property))
-                        .role(SizeRole::DeviceNumber)
-                        .invalid(bad),
-                    &value,
-                    changed,
-                    submit,
-                    None,
-                )
-            } else {
-                controls.text(
-                    Control::new(
-                        id,
-                        help,
-                        Text {
-                            placeholder: "".into(),
-                        },
-                    )
-                    .role(SizeRole::Fill)
-                    .invalid(bad),
-                    &value,
-                    changed,
-                    submit,
-                )
-            }
+        let field_of = |property, stored, help, numeric| {
+            self.bare(property, stored, help, numeric, true, "".into())
         };
         let mut body = column![].spacing(detail::LABEL_GAP);
         for (index, option) in field.options.iter().enumerate() {
@@ -826,6 +763,18 @@ impl<'a> Editor<'a> {
     }
 }
 
+/// A row of labels over controls, the controls on one line whether each has a label or not.
+fn lower<'a>(row: iced::widget::Row<'a, Message>) -> iced::widget::Row<'a, Message> {
+    row.spacing(detail::CONTROL_GAP)
+        .align_y(iced::Alignment::End)
+}
+
+fn words<'a>(app: &App, words: String) -> iced::widget::Text<'a> {
+    iced::widget::text(words)
+        .size(detail::TEXT_SIZE)
+        .color(app.theme.control_foreground)
+}
+
 pub(super) fn view<'a>(
     app: &'a App,
     device: DeviceId,
@@ -834,70 +783,38 @@ pub(super) fn view<'a>(
     mode: Option<SendMode>,
     location: View,
 ) -> Element<'a, Message> {
-    let editor = Editor {
-        app,
-        device,
-        entry: entry.clone(),
-        location,
-        index: 0,
+    let part = display::part(app, device).unwrap_or(Part::Own);
+    let mut at = fields.iter().enumerate();
+    if let Some((index, field)) = at.find(|(_, f)| part == Part::Argument(f.key.clone())) {
+        let editor = Editor {
+            app,
+            device,
+            entry: entry.clone(),
+            location,
+            index,
+        };
+        return editor.block(field, fields, mode);
+    }
+    let Some((_, surface)) = super::surface(app, device) else {
+        return iced::widget::Space::new().into();
     };
-    let at = super::edited_field(app, device)
-        .and_then(|(_, key)| fields.iter().position(|f| f.key == key))
-        .unwrap_or(0);
-    // The tabs, then "+" straight after the last one; they scroll together when they overflow.
-    let tabs = fields
-        .iter()
-        .enumerate()
-        .fold(row![], |tabs, (index, field)| {
-            let editor = Editor {
-                index,
-                entry: entry.clone(),
-                ..editor
-            };
-            tabs.push(editor.tab(field, index == at))
-        })
-        .push(editor.button(
-            "+",
-            "add-field",
-            Id::SurfaceFieldAdd,
-            fields.len() < FieldDef::MAX_ARGUMENTS,
-            DefinitionEdit::AddField {
-                entry: entry.clone(),
-                value_type: FieldType::Float,
-            },
-        ));
-    let mut tabs = row![
-        scrollable(
-            tabs.spacing(detail::CONTROL_GAP)
-                .align_y(iced::Alignment::Center)
-        )
-        .direction(scrollable::Direction::Horizontal(detail::scrollbar()))
-        .width(Length::Fill),
-    ]
-    .spacing(detail::CONTROL_GAP)
-    .align_y(iced::Alignment::Center);
-    if let Some(field) = fields.get(at) {
-        let editor = Editor {
-            index: at,
-            entry: entry.clone(),
-            ..editor
-        };
-        tabs = tabs.push(editor.arrange(field, fields, mode.is_some()));
+    if part != Part::Own {
+        let shown = display::shown(app, device);
+        let about = shown.and_then(|shown| display::about(surface, &shown, &part));
+        return words(app, about.unwrap_or_default()).into();
     }
-    let mut body = column![tabs]
+    let absolute = super::entry(surface, entry)
+        .is_some_and(|e| matches!(super::entry_path(&e), OscAddress::Absolute(_)));
+    let note = if absolute {
+        "Absolute: sent as typed, with nothing in front."
+    } else {
+        "Sent under the Target Path and every Path above it. Absolute would send it as typed."
+    };
+    column![]
+        .push(super::view::own_path(app, device, entry, location))
+        .push(words(app, note.into()))
         .spacing(detail::CONTROL_GAP)
-        .height(Length::Fill);
-    if let Some(field) = fields.get(at) {
-        let editor = Editor {
-            index: at,
-            entry: entry.clone(),
-            ..editor
-        };
-        body = body
-            .push(rule(&editor.app.theme, Axis::Horizontal, Level::Group))
-            .push(editor.block(field, mode));
-    }
-    body.into()
+        .into()
 }
 
 #[cfg(test)]

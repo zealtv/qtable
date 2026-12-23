@@ -184,6 +184,37 @@ fn the_step_is_aligned_to_run_time() {
     assert_ne!(state(&a.particles), state(&b.particles));
 }
 
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 128, failure_persistence: None, ..ProptestConfig::default() })]
+
+    /// Whatever Count, Clear and the two times do, the points that show stand in the slots from 0 with
+    /// none left out, so a client can tell a point's slot, and so its id, by its place in the view.
+    #[test]
+    fn a_points_place_in_the_view_is_its_slot(
+        changes in proptest::collection::vec((40..=400u64, 0..4usize, 0.0..=1.0f64), 1..20),
+    ) {
+        let mut rig = Rig::new(&device());
+        let mut at = 0;
+        for (after, which, value) in changes {
+            at += after;
+            let (parameter, value) = [
+                (P::Count, (value * 12.0).round()),
+                (P::Clear, value.round()),
+                (P::ExpandIn, value),
+                (P::ShrinkOut, value),
+            ][which];
+            rig = rig.set(at, parameter, value);
+        }
+        for i in 0..=(at + 1200) / 40 {
+            rig.render(ms(i * 40));
+            let shows = |life: &Life| matches!(life, Life::Live | Life::Leaving);
+            let slots: Vec<bool> = rig.particles.sim.life.iter().map(shows).collect();
+            let count = slots.iter().filter(|shown| **shown).count();
+            prop_assert!(slots[..count].iter().all(|shown| *shown), "{} ms: {slots:?}", i * 40);
+        }
+    }
+}
+
 // ---- Count, Clear, Expand in and Shrink out ----
 
 #[test]

@@ -121,7 +121,8 @@ fn the_path_section_leads_the_face_with_one_cell_per_variable() {
         first.x < bang.x && second.x < bang.x,
         "PATH comes before EVENTS"
     );
-    assert_eq!(first.x, second.x, "one column of cells");
+    // The range's number stands between its step keys, 25 px and a 3 px gap in.
+    assert_eq!(first.x, second.x + 28.0, "one column of cells");
     assert!(first.y < second.y);
     assert!(
         super::super::width(

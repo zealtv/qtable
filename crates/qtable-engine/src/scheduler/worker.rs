@@ -324,6 +324,11 @@ impl SchedulerHandle {
         self.activity.active_tracks(Instant::now())
     }
 
+    /// The Triggers rows fired since the last call.
+    pub fn row_fires(&self) -> Vec<crate::activity::RowFire> {
+        self.activity.row_fires()
+    }
+
     /// A token this scheduler's generator thread holds while it runs: it can't be upgraded once
     /// the thread has ended.
     #[cfg(test)]

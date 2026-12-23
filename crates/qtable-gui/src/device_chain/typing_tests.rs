@@ -15,7 +15,7 @@ use qtable_engine::engine::{Command, Engine};
 use qtable_engine::model::{Control, DeviceId, NewDevice, ParticleParameter};
 use std::time::Duration;
 
-const SIZE: Size = Size::new(1400.0, 900.0);
+pub(crate) const SIZE: Size = Size::new(1400.0, 900.0);
 
 pub(crate) struct Window {
     pub(crate) app: App,
@@ -43,6 +43,11 @@ impl Window {
         self
     }
 
+    /// Long enough that the next click begins afresh, and is no second click of a double one.
+    pub(crate) fn rest(&mut self) {
+        self.clock.advance(Duration::from_secs(1));
+    }
+
     pub(crate) fn event(&mut self, event: Event) {
         self.clock.advance(Duration::from_millis(20));
         let mut messages = vec![];
@@ -53,17 +58,44 @@ impl Window {
             let node = widget
                 .as_widget_mut()
                 .layout(&mut self.tree, &self.renderer, &limits);
+            // An open list hears it first, and the window only what the list leaves.
+            let screen = Rectangle::with_size(self.size);
+            let mut cursor = mouse::Cursor::Available(self.cursor);
             let mut shell = Shell::new(&mut messages);
-            widget.as_widget_mut().update(
+            if let Some(mut overlay) = widget.as_widget_mut().overlay(
                 &mut self.tree,
-                &event,
                 Layout::new(&node),
-                mouse::Cursor::Available(self.cursor),
                 &self.renderer,
-                &mut iced::advanced::clipboard::Null,
-                &mut shell,
-                &Rectangle::with_size(self.size),
-            );
+                &screen,
+                iced::Vector::ZERO,
+            ) {
+                let overlay = overlay.as_overlay_mut();
+                let node = overlay.layout(&self.renderer, self.size);
+                overlay.update(
+                    &event,
+                    Layout::new(&node),
+                    cursor,
+                    &self.renderer,
+                    &mut iced::advanced::clipboard::Null,
+                    &mut shell,
+                );
+                let pointer = overlay.mouse_interaction(Layout::new(&node), cursor, &self.renderer);
+                if pointer != mouse::Interaction::None {
+                    cursor = mouse::Cursor::Unavailable;
+                }
+            }
+            if !shell.is_event_captured() {
+                widget.as_widget_mut().update(
+                    &mut self.tree,
+                    &event,
+                    Layout::new(&node),
+                    cursor,
+                    &self.renderer,
+                    &mut iced::advanced::clipboard::Null,
+                    &mut shell,
+                    &screen,
+                );
+            }
             shell.is_event_captured()
         };
         let status = if captured {
@@ -80,6 +112,24 @@ impl Window {
         for task in tasks {
             self.task(task);
         }
+    }
+
+    /// Whether anything shows over the window: a dropdown's list, or a tooltip.
+    pub(crate) fn covered(&mut self) -> bool {
+        let mut widget = crate::view::view(&self.app);
+        self.tree.diff(&widget);
+        let limits = layout::Limits::new(Size::ZERO, self.size);
+        let node = widget
+            .as_widget_mut()
+            .layout(&mut self.tree, &self.renderer, &limits);
+        let overlay = widget.as_widget_mut().overlay(
+            &mut self.tree,
+            Layout::new(&node),
+            &self.renderer,
+            &Rectangle::with_size(self.size),
+            iced::Vector::ZERO,
+        );
+        overlay.is_some()
     }
 
     pub(crate) fn operate(&mut self, operation: &mut dyn Operation) {
@@ -205,6 +255,16 @@ pub(crate) struct Face {
     value: Box<dyn Fn(&App) -> f64>,
 }
 
+impl Face {
+    pub(crate) fn control(&self) -> ControlId {
+        self.control
+    }
+
+    pub(crate) fn value(&self) -> f64 {
+        (self.value)(&self.window.app)
+    }
+}
+
 pub(crate) fn device(kind: NewDevice) -> (App, DeviceId) {
     let engine = Engine::new(crate::files::new_project()).unwrap();
     let mut app = App::new(engine, "120".into(), None);
@@ -268,9 +328,15 @@ pub(crate) fn surface(kind: Control, expanded: bool) -> Face {
     }
 }
 
-fn particles() -> Face {
-    let (app, id) = device(NewDevice::Particles);
-    let parameter = ParticleParameter::Size;
+fn particles(parameter: ParticleParameter) -> Face {
+    let (mut app, id) = device(NewDevice::Particles);
+    // Closed, so there is chain to its right.
+    let expanded = false;
+    let close = ProjectEdit::SetDeviceExpanded {
+        device: id,
+        expanded,
+    };
+    crate::edit_actions::run_edit(&mut app, Command::Edit(close));
     Face {
         window: Window::new(app),
         control: ControlId::field(
@@ -286,12 +352,18 @@ fn particles() -> Face {
 
 /// Built one at a time: a window holds the test's clock.
 type NamedFace = (&'static str, fn() -> Face);
-const FACES: [NamedFace; 5] = [
+const FACES: [NamedFace; 7] = [
     ("dial", || surface(Control::Dial, true)),
     ("dial, folded", || surface(Control::Dial, false)),
     ("slider", || surface(Control::Slider, true)),
     ("slider, folded", || surface(Control::Slider, false)),
-    ("particles", particles),
+    ("particles, dial beside", || {
+        particles(ParticleParameter::Size)
+    }),
+    ("particles, dial over", || {
+        particles(ParticleParameter::DriftSpeed)
+    }),
+    ("particles, slider", || particles(ParticleParameter::Spread)),
 ];
 
 #[test]
@@ -330,36 +402,138 @@ fn one_click_then_each_number_and_return_sets_a_value_of_its_own() {
 }
 
 impl Window {
+    /// Where a right-click opens the menu of the device `id`: its title bar.
+    pub(crate) fn title(&mut self, id: DeviceId) -> Point {
+        let target = Some(crate::context_menu::MenuTarget::Device(id));
+        let foot = self.size.height;
+        for y in (0..40).map(|step| foot - 260.0 + 6.0 * step as f32) {
+            for x in [60.0, 400.0, 800.0] {
+                self.click_with(Point::new(x, y), mouse::Button::Right);
+                let found = self.app.menu_target() == target;
+                self.app.close_overlay();
+                if found {
+                    return Point::new(x, y);
+                }
+            }
+        }
+        panic!("no title bar of {id:?}");
+    }
+
+    /// Opens the menu at `at` and chooses `label` by the keyboard.
+    pub(crate) fn choose_in_menu(&mut self, at: Point, label: &str) {
+        use crate::context_menu::{Entry, current_entries};
+        self.click_with(at, mouse::Button::Right);
+        let menu = self.app.menu_target().expect("a menu is open");
+        let row = (current_entries(&self.app, menu).into_iter())
+            .filter_map(|entry| match entry {
+                Entry::Command {
+                    label,
+                    enabled: true,
+                    ..
+                } => Some(label.to_owned()),
+                Entry::Choice { label, .. } => Some(label),
+                _ => None,
+            })
+            .position(|row| row == label)
+            .expect("the menu offers it");
+        for _ in 0..=row {
+            self.key(Key::Named(Named::ArrowDown));
+        }
+        self.key(Key::Named(Named::Enter));
+        assert!(self.app.overlay.is_none(), "the menu closes");
+    }
+
     /// The window as drawn, four bytes a pixel.
-    fn pixels(&mut self) -> Vec<u8> {
+    pub(crate) fn pixels(&mut self) -> Vec<u8> {
+        self.draw(1.0, false)
+    }
+
+    /// A picture of the window, two pixels to the point, with the pointer outside it.
+    pub(crate) fn picture(&mut self) -> Vec<u8> {
+        self.draw(2.0, true)
+    }
+
+    /// The window at `scale` pixels to the point. A button draws disabled until its first redraw, which
+    /// lasts no longer than its widget: with `redraw` every button has had one.
+    fn draw(&mut self, scale: f32, redraw: bool) -> Vec<u8> {
         use iced::advanced::{Renderer as _, renderer::Headless};
         let mut widget = crate::view::view(&self.app);
         self.tree.diff(&widget);
-        let limits = layout::Limits::new(Size::ZERO, SIZE);
+        let limits = layout::Limits::new(Size::ZERO, self.size);
         let node = widget
             .as_widget_mut()
             .layout(&mut self.tree, &self.renderer, &limits);
-        self.renderer.reset(Rectangle::with_size(SIZE));
+        let now = iced::window::Event::RedrawRequested(iced::time::Instant::now());
+        let event = redraw.then_some(Event::Window(now));
+        let mut messages = vec![];
+        if let Some(event) = &event {
+            widget.as_widget_mut().update(
+                &mut self.tree,
+                event,
+                Layout::new(&node),
+                mouse::Cursor::Unavailable,
+                &self.renderer,
+                &mut iced::advanced::clipboard::Null,
+                &mut Shell::new(&mut messages),
+                &Rectangle::with_size(self.size),
+            );
+        }
+        self.renderer.reset(Rectangle::with_size(self.size));
+        let style = iced::advanced::renderer::Style::default();
         widget.as_widget().draw(
             &self.tree,
             &mut self.renderer,
             &iced::Theme::Dark,
-            &iced::advanced::renderer::Style::default(),
+            &style,
             Layout::new(&node),
             mouse::Cursor::Unavailable,
-            &Rectangle::with_size(SIZE),
+            &Rectangle::with_size(self.size),
         );
-        let size = Size::new(SIZE.width as u32, SIZE.height as u32);
+        let overlay = widget.as_widget_mut().overlay(
+            &mut self.tree,
+            Layout::new(&node),
+            &self.renderer,
+            &Rectangle::with_size(self.size),
+            iced::Vector::ZERO,
+        );
+        if let Some(mut overlay) = overlay {
+            let node = overlay.as_overlay_mut().layout(&self.renderer, self.size);
+            if let Some(event) = &event {
+                overlay.as_overlay_mut().update(
+                    event,
+                    Layout::new(&node),
+                    mouse::Cursor::Unavailable,
+                    &self.renderer,
+                    &mut iced::advanced::clipboard::Null,
+                    &mut Shell::new(&mut messages),
+                );
+            }
+            self.renderer
+                .with_layer(Rectangle::with_size(self.size), |renderer| {
+                    overlay.as_overlay_mut().draw(
+                        renderer,
+                        &iced::Theme::Dark,
+                        &style,
+                        Layout::new(&node),
+                        mouse::Cursor::Unavailable,
+                    );
+                });
+        }
+        let size = Size::new(
+            (self.size.width * scale) as u32,
+            (self.size.height * scale) as u32,
+        );
         self.renderer
-            .screenshot(size, 1.0, self.app.theme.desktop)
+            .screenshot(size, scale, self.app.theme.desktop)
             .to_vec()
     }
 }
 
 /// The smallest box holding every pixel that differs near `area`, None when none does. The
-/// meters elsewhere in the window move with what the control sends.
+/// meters elsewhere in the window move with what the control sends, and so does the message at
+/// the foot of a closed Surface, which starts 8 below a control that fills its module.
 fn changed(before: &[u8], after: &[u8], area: Rectangle) -> Option<Rectangle> {
-    let near = area.expand(40.0);
+    let near = area.expand(6.0);
     let width = SIZE.width as usize;
     let differ = before
         .as_chunks::<4>()
@@ -391,7 +565,7 @@ fn typing_covers_only_the_number_and_the_control_moves_at_return() {
     // Unfolded, an unselected control wears the editor's outline, which would count as a change.
     for (name, face) in FACES
         .into_iter()
-        .filter(|(name, _)| name.ends_with("folded") || *name == "particles")
+        .filter(|(name, _)| name.ends_with("folded") || name.starts_with("particles"))
     {
         let Face {
             mut window,
@@ -414,12 +588,18 @@ fn typing_covers_only_the_number_and_the_control_moves_at_return() {
             std::fs::write(file, &typing).unwrap();
         }
         let field = changed(&shown, &typing, area).expect("the field shows");
+        use crate::control::dial::{Form, parts};
         let number = if name.starts_with("dial") {
-            // Under the knob, which spans 16 points about a centre 34 down.
+            parts(area, Form::Fit).1
+        } else if name.ends_with("dial over") {
+            parts(area, Form::Under).1
+        } else if name.ends_with("dial beside") {
+            // The number's own place is too narrow to type in: it takes a little of the knob.
+            let number = parts(area, Form::Beside).1;
             Rectangle {
-                y: area.y + 51.0,
-                height: area.height - 51.0,
-                ..area
+                x: number.x - 12.0,
+                width: number.width + 12.0,
+                ..number
             }
         } else {
             // Inside the slider's own edge.
@@ -581,4 +761,150 @@ fn a_click_beside_the_device_leaves_the_control_its_keys() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A folded Surface's event with one text argument, and the text it holds.
+fn text_argument() -> (Window, ControlId, fn(&App) -> String) {
+    use super::surface_face::Action;
+    use qtable_engine::edit::DefinitionEdit;
+    use qtable_engine::model::FieldType;
+    let (mut app, id) = device(NewDevice::Surface);
+    let add = Message::Device(super::Action::Surface(Action::Add(id, false)));
+    let _ = crate::update::update(&mut app, add);
+    let entry = view_of(&app, id).events()[0].key.clone();
+    let add = DefinitionEdit::AddField {
+        entry: entry.clone(),
+        value_type: FieldType::String,
+    };
+    let edit = ProjectEdit::edit_definition_of(app.project(), id, add).unwrap();
+    app.engine.execute(Command::Edit(edit)).unwrap();
+    let field = view_of(&app, id).events()[0].fields.len() - 1;
+    let control = ControlId::field(
+        View::Track,
+        DraftKey::Surface(id, SurfaceField::Face(false, 0, field)),
+    );
+    let text = |app: &App| {
+        let device = &app.project().tracks[0].devices[0];
+        let surface = device.surface_view(&app.project().definitions).unwrap();
+        let event = &surface.events()[0];
+        surface.text(&event.key, event.fields.last().unwrap())
+    };
+    (Window::new(app), control, text)
+}
+
+/// Text on a face lands at a press on empty ground too, once and as one undo step.
+#[test]
+fn a_press_on_empty_ground_lands_text_typed_on_a_face() {
+    let mut wrong = vec![];
+    for empty in EMPTY {
+        let (mut window, control, text) = text_argument();
+        let before = text(&window.app);
+        let at = window.bounds(control).center();
+        window.click(at);
+        window.type_text("hi");
+        // A press inside the field lands nothing.
+        window.click(at);
+        let open = window.app.device_chain.face.exact.is_some();
+        window.click(Point::from(empty));
+        let landed = text(&window.app);
+        let closed = window.app.device_chain.face.exact.is_none();
+        window.undo();
+        if (open, closed, landed.contains("hi")) != (true, true, true)
+            || text(&window.app) != before
+        {
+            wrong.push((empty, open, closed, landed));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Tab from a number typed over a slider or dial lands it, and goes on to the next field from
+/// there, not to the window's first.
+#[test]
+fn tab_lands_what_is_typed_over_a_control_and_goes_on_from_it() {
+    let mut wrong = vec![];
+    for (name, face) in FACES {
+        let Face {
+            mut window,
+            control,
+            value,
+        } = face();
+        let at = window.bounds(control).center();
+        window.click(at);
+        window.type_text("4");
+        window.key(Key::Named(Named::Tab));
+        let landed = value(&window.app);
+        let reached = window.app.control_focus.current();
+        // A face's controls are the window's last fields; two of Particles' have others after them.
+        let next = match control.field_key() {
+            Some(DraftKey::Particles(id, field)) => {
+                use ParticleParameter as P;
+                let ParticlesField::Parameter(typed) = field else {
+                    unreachable!("a parameter's control")
+                };
+                // The next number box: a slider or dial takes no Tab.
+                let after = match typed {
+                    P::Spread => Some(P::CentreX),
+                    P::Size => Some(P::SizeSpread),
+                    _ => None,
+                };
+                after.map(|parameter| {
+                    let field = ParticlesField::Parameter(parameter);
+                    ControlId::field(View::Track, DraftKey::Particles(id, field))
+                })
+            }
+            _ => None,
+        };
+        if (landed, reached) != (4.0, next) {
+            wrong.push((name, landed, reached));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// With nothing to say, the status bar opened an empty tooltip under the pointer: a small dark
+/// rectangle just above it (seen while dragging a Float box down there, reported 2026-11-16).
+#[test]
+fn the_status_bar_opens_no_empty_tooltip_under_a_dragged_number_or_a_bare_pointer() {
+    /// What is drawn in the strip above the status bar, where its tooltips open.
+    fn above_the_bar(window: &mut Window) -> Vec<u8> {
+        let row = SIZE.width as usize * 4;
+        window.pixels()[(SIZE.height as usize - 56) * row..(SIZE.height as usize - 26) * row]
+            .to_vec()
+    }
+    fn point_at(window: &mut Window, position: Point) {
+        window.cursor = position;
+        window.event(Event::Mouse(mouse::Event::CursorMoved { position }));
+    }
+    let on_the_bar = Point::new(200.0, SIZE.height - 12.0);
+    for dragging in [true, false] {
+        let Face {
+            mut window,
+            control,
+            ..
+        } = surface(Control::NumberBox, true);
+        window.app.status.clear();
+        let from = window.bounds(control).center();
+        point_at(&mut window, from);
+        if dragging {
+            window.event(Event::Mouse(mouse::Event::ButtonPressed(
+                mouse::Button::Left,
+            )));
+        }
+        let before = above_the_bar(&mut window);
+        point_at(&mut window, on_the_bar);
+        assert_eq!(window.app.status.message(), None);
+        if dragging && let Some(folder) = std::env::var_os("QTABLE_TEST_FACE_CAPTURE_DIR") {
+            let file = std::path::Path::new(&folder).join("status-bar-drag.rgba");
+            std::fs::write(file, window.pixels()).unwrap();
+        }
+        assert!(
+            above_the_bar(&mut window) == before,
+            "something is drawn above the bar, dragging: {dragging}"
+        );
+        // A message still opens one, to be read whole.
+        window.app.status.show_error("a path too long for the bar");
+        point_at(&mut window, on_the_bar);
+        assert!(above_the_bar(&mut window) != before);
+    }
 }

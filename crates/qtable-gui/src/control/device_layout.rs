@@ -53,32 +53,21 @@ pub(crate) fn variable_mark_ink(theme: Theme, enabled: bool, lit: bool) -> iced:
     }
 }
 
-/// What a title's variable mark reads: a variable's braces, holding no name.
-pub(crate) const VARIABLE_MARK: &str = "{ }";
-
-/// A cell title and, for an owner that takes a variable, its mark at the strip's right
-/// (`Some(lit)`). The title fills what the mark leaves and is cut short there, so the mark is always
-/// whole and the strip keeps its size.
+/// A cell title in `ink`, `height` tall and, for an owner that takes a variable, its mark at the
+/// right. The title fills what the mark leaves and is cut short there, so the mark is always whole
+/// and the line keeps its size.
 pub(crate) fn marked_title<'a, M: 'a>(
-    theme: Theme,
+    ink: iced::Color,
     label: String,
-    enabled: bool,
-    mark: Option<bool>,
+    height: f32,
+    mark: Option<Element<'a, M>>,
 ) -> Element<'a, M> {
-    let title = container(title_text(theme, label, enabled).wrapping(text::Wrapping::None))
+    let title = text(label).size(detail::TEXT_SIZE).color(ink);
+    let title = container(title.wrapping(text::Wrapping::None))
         .width(Length::Fill)
-        .height(detail::DEVICE_CELL_STRIP)
+        .height(height)
         .align_y(iced::alignment::Vertical::Center)
         .clip(true);
-    let mark = mark.map(|lit| {
-        container(
-            text(VARIABLE_MARK)
-                .size(detail::NOTE_TEXT_SIZE)
-                .color(variable_mark_ink(theme, enabled, lit))
-                .wrapping(text::Wrapping::None),
-        )
-        .padding(iced::Padding::ZERO.horizontal(detail::DEVICE_CELL_PADDING))
-    });
     iced::widget::row![title]
         .push(mark)
         .align_y(iced::Alignment::Center)
@@ -106,6 +95,31 @@ pub(crate) fn cell_with<'a, M: 'a>(
     body: Option<Element<'a, M>>,
     selected: bool,
 ) -> Element<'a, M> {
+    let strip = Some(theme.device_title_background);
+    cell(theme, title, strip, width, height, body, selected)
+}
+
+/// A cell of `size` without a strip: the name stands on the cell's own ground, over its content, on a
+/// line as high.
+pub(crate) fn named_cell<'a, M: 'a>(
+    theme: Theme,
+    name: Element<'a, M>,
+    size: iced::Size,
+    body: Option<Element<'a, M>>,
+    selected: bool,
+) -> Element<'a, M> {
+    cell(theme, name, None, size.width, size.height, body, selected)
+}
+
+fn cell<'a, M: 'a>(
+    theme: Theme,
+    title: Element<'a, M>,
+    strip: Option<iced::Color>,
+    width: f32,
+    height: impl Into<Length>,
+    body: Option<Element<'a, M>>,
+    selected: bool,
+) -> Element<'a, M> {
     let mut cell = column![
         container(title)
             .height(detail::DEVICE_CELL_STRIP)
@@ -118,7 +132,7 @@ pub(crate) fn cell_with<'a, M: 'a>(
                 left: detail::DEVICE_CELL_PADDING,
             })
             .style(move |_| container::Style {
-                background: Some(theme.device_title_background.into()),
+                background: strip.map(Into::into),
                 border: strip_border(theme.corner_cell),
                 ..Default::default()
             })
@@ -131,7 +145,18 @@ pub(crate) fn cell_with<'a, M: 'a>(
             left: detail::DEVICE_CELL_PADDING,
         }));
     }
-    container(cell)
+    framed(theme, cell.into(), width, height, selected)
+}
+
+/// The edge and ground of a cell round `content`, which brings its own padding.
+pub(crate) fn framed<'a, M: 'a>(
+    theme: Theme,
+    content: Element<'a, M>,
+    width: f32,
+    height: impl Into<Length>,
+    selected: bool,
+) -> Element<'a, M> {
+    container(content)
         .width(width)
         .height(height)
         .padding(detail::DEVICE_CELL_EDGE)
@@ -151,84 +176,82 @@ pub(crate) fn cell_with<'a, M: 'a>(
         .into()
 }
 
-/// A section heading over a run of cells: dim text, a 1 px rule, then the gap to the cells.
-pub(crate) fn section_heading<'a, M: 'a>(
+/// The line at the foot of a device's face, on a display as wide as the face.
+pub(crate) fn foot<'a, M: 'a>(theme: Theme, line: impl Into<Element<'a, M>>) -> Element<'a, M> {
+    container(line)
+        .width(Length::Fill)
+        .height(FOOT_HEIGHT)
+        .align_y(iced::alignment::Vertical::Center)
+        .clip(true)
+        .style(move |_| container::Style {
+            background: Some(theme.display_background.into()),
+            border: iced::Border {
+                radius: theme.corner_cell.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .into()
+}
+
+pub(crate) const FOOT_HEIGHT: f32 = detail::CONTROL_HEIGHT;
+
+/// The height of a heading and its rule.
+pub(crate) const HEADING_HEIGHT: f32 = detail::DEVICE_HEADING_ROW + detail::DEVICE_CELL_EDGE;
+
+/// A section's heading on `width`: dim text, cut short where it is longer, over a 1 px rule.
+pub(crate) fn heading<'a, M: 'a>(theme: Theme, label: &str, width: f32) -> Element<'a, M> {
+    use super::measure::{Face, fit_ellipsis_kept};
+    let face = Face::canvas(detail::HEADING_TEXT_SIZE as f32);
+    heading_line(theme, fit_ellipsis_kept(label, width, face))
+}
+
+fn heading_line<'a, M: 'a>(theme: Theme, label: impl text::IntoFragment<'a>) -> Element<'a, M> {
+    heading_band(theme, heading_text(theme, label))
+}
+
+/// A heading's words: small and dim, on one line.
+pub(crate) fn heading_text<'a>(
     theme: Theme,
     label: impl text::IntoFragment<'a>,
-    content: impl Into<Element<'a, M>>,
+) -> iced::widget::Text<'a> {
+    text(label)
+        .size(detail::HEADING_TEXT_SIZE)
+        .color(theme.text_disabled)
+        .wrapping(text::Wrapping::None)
+}
+
+/// A heading of any `words`, on their 1 px rule.
+pub(crate) fn heading_band<'a, M: 'a>(
+    theme: Theme,
+    words: impl Into<Element<'a, M>>,
 ) -> Element<'a, M> {
-    use iced::widget::Space;
     column![
-        container(
-            text(label)
-                .size(detail::HEADING_TEXT_SIZE)
-                .color(theme.text_disabled)
-                .wrapping(text::Wrapping::None)
-        )
-        .height(detail::DEVICE_HEADING_ROW)
-        .align_y(iced::alignment::Vertical::Center),
+        container(words)
+            .height(detail::DEVICE_HEADING_ROW)
+            .align_y(iced::alignment::Vertical::Center),
         rule_sized(
             &theme,
             Axis::Horizontal,
             Level::Group,
             detail::DEVICE_CELL_EDGE
         ),
-        Space::new().height(detail::DEVICE_HEADING_GAP),
-        content.into(),
     ]
     .into()
 }
 
-/// How far [`dependants`] moves its content right: the rule and the tick off it. A label column
-/// inside the bracket is this much narrower than one outside, so the fields share one left edge.
-pub(crate) const DEPENDANTS_INDENT: f32 = detail::DEPENDENCY_RULE_WIDTH + detail::CONTROL_GAP;
-
-/// Enclose dependants below a parent field. Detached dependants keep the bracket dimmed.
-pub(crate) fn dependants<'a, M: 'a>(
+/// A section heading over a run of rows: dim text, a 1 px rule, then the gap to the rows.
+pub(crate) fn section_heading<'a, M: 'a>(
     theme: Theme,
-    attached: bool,
+    label: impl text::IntoFragment<'a>,
     content: impl Into<Element<'a, M>>,
 ) -> Element<'a, M> {
-    use iced::widget::{Space, row};
-    let ink = bracket_ink(theme, attached);
-    let line = |width, height| {
-        container(Space::new())
-            .width(width)
-            .height(height)
-            .style(move |_| container::Style {
-                background: Some(ink.into()),
-                ..Default::default()
-            })
-    };
-    row![
-        line(Length::Fixed(detail::DEPENDENCY_RULE_WIDTH), Length::Fill),
-        column![
-            line(
-                Length::Fixed(detail::CONTROL_GAP),
-                Length::Fixed(detail::DEPENDENCY_RULE_WIDTH)
-            ),
-            Space::new().height(Length::Fill),
-            line(
-                Length::Fixed(detail::CONTROL_GAP),
-                Length::Fixed(detail::DEPENDENCY_RULE_WIDTH)
-            ),
-        ]
-        .height(Length::Fill),
+    column![
+        heading_line(theme, label),
+        iced::widget::Space::new().height(detail::DEVICE_HEADING_GAP),
         content.into(),
     ]
-    .height(Length::Fill)
     .into()
-}
-
-fn bracket_ink(theme: Theme, attached: bool) -> iced::Color {
-    iced::Color {
-        a: if attached {
-            1.0
-        } else {
-            detail::DEPENDENCY_DIM_ALPHA
-        },
-        ..theme.rule_ink(Level::Group)
-    }
 }
 
 #[cfg(test)]
@@ -237,7 +260,7 @@ mod tests {
 
     #[test]
     fn heading_height_keeps_the_face_geometry() {
-        assert_eq!(detail::DEVICE_HEADING, 16.0);
+        assert_eq!(detail::DEVICE_HEADING, 15.0);
         assert_eq!(detail::DEVICE_SCROLL_GUTTER, 4.0);
     }
 
@@ -248,18 +271,18 @@ mod tests {
         assert_eq!(title_ink(theme, false), theme.text_disabled);
     }
 
-    /// Told apart from the strip it stands on, and lit from dim, whatever the owner's state.
+    /// Told apart from the strip or the cell's ground it stands on, and lit from dim, whatever the
+    /// owner's state.
     #[test]
-    fn a_variable_mark_reads_on_the_title_strip_lit_and_dim() {
+    fn a_variable_mark_reads_on_its_ground_lit_and_dim() {
         let theme = crate::control::LIVE_DARK;
-        let contrast = |ink: iced::Color| {
-            let (a, b) = (
-                ink.relative_luminance(),
-                theme.device_title_background.relative_luminance(),
-            );
-            (a.max(b) + 0.05) / (a.min(b) + 0.05)
-        };
-        for enabled in [true, false] {
+        let grounds = [theme.device_title_background, theme.detail_view_background];
+        let cases = grounds.map(|ground| [(ground, true), (ground, false)]);
+        for (ground, enabled) in cases.into_iter().flatten() {
+            let contrast = |ink: iced::Color| {
+                let (a, b) = (ink.relative_luminance(), ground.relative_luminance());
+                (a.max(b) + 0.05) / (a.min(b) + 0.05)
+            };
             let [dim, lit] = [false, true].map(|lit| variable_mark_ink(theme, enabled, lit));
             assert!(contrast(lit) > 4.5, "{}", contrast(lit));
             assert!(contrast(lit) > 2.0 * contrast(dim));
@@ -282,13 +305,5 @@ mod tests {
                 selected,
             );
         }
-    }
-
-    #[test]
-    fn detached_dependants_dim_the_bracket_without_hiding_it() {
-        let ink = |attached| bracket_ink(crate::control::LIVE_DARK, attached);
-        assert_eq!(ink(true), crate::control::LIVE_DARK.rule_ink(Level::Group));
-        assert!(ink(false).a > 0.0 && ink(false).a < ink(true).a);
-        assert_eq!(ink(false).r, ink(true).r);
     }
 }

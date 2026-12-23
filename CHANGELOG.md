@@ -2,6 +2,76 @@
 
 One entry per release, newest first. "Format" is the project file version the release writes. Releases up to format 16 read all older formats; format 24 read only itself; format 25 read formats 24 and 25; format 26 read formats 24, 25 and 26; format 27 read formats 24 to 27; format 28 read formats 24 to 28; format 29 read formats 24 to 29; format 30 reads formats 24 to 30. See docs/releasing.md for how releases are made. Entries before v3.12.0 were written while qtable was developed privately: before each version shipped, the maintainer tried it by hand in "tour" rounds, and older entries mention them.
 
+## v4.8.0 (2026-12-24) — format 30
+
+New faces for Control Surface, Particles and Triggers: bigger controls to play, and the message each one sends in plain sight.
+
+### What's new
+
+- **Control Surface is laid out to play.** Events are pads you hit anywhere, controls sit in a tight two-row grid, and most Surfaces take less room.
+- **See what you send.** A line under each device's controls reads the message, value by value, for whatever you point at or last touched.
+- **One panel to build a message.** Expand a Control Surface or Particles, click a part of the message, and change where it comes from.
+- **Particles has a new face.** Drag the centre and spread on a larger picture, and pick a motion from tabs with dials of their own.
+- **Triggers rows are pads.** Click anywhere on a row to fire it, and watch the scrollbar's ticks light for rows out of view.
+- **The left column comes back as you left it**, open or shut, on the Browser or the Monitor.
+
+### Fixed
+
+- Delete and Rename in a device's right-click menu now act on that device. They could remove a selected entry or row, or rename another selected device.
+- Text typed in a Control Surface is kept when you click elsewhere on the device.
+- An open dropdown closes when you undo, redo or open another set.
+
+### Before you upgrade
+
+The file format is still 30, so v4.7.0 opens sets saved here. Your Control Surfaces are laid out anew when you open them; what they send is unchanged.
+
+### Details
+
+### Added
+
+- **A Control Surface shows the message it sends.** While it is collapsed, a line under its controls reads what the control under the pointer sends, or else the one you last touched: its name, `sends`, the address, then a box for each value. Where a variable fills a value, the box names it. The line only reads; it never sends.
+- **See every message of a Control Surface at once.** Expand it with nothing selected, and a list shows each event and parameter with its message as it stands now. Click a line to edit it.
+- **Set Centre and Spread on the Particles picture.** Drag the cross to move the centre, or the square on the ring to change the spread; in Orbit they set its own centre and radius. Shift drags finely, a double click resets, and one undo takes back a whole drag.
+- **Particles shows the message it sends**, on a line under its controls, with the most that goes out in a second. Point at a point in the picture, and the line reads that point's message with its values now. While nothing goes out, the line says why.
+- **Rename and Delete in the right-click menu** of every event and parameter on a Control Surface, expanded or not. Delete also removes the entry's lanes, hits and envelopes from your clips, and removes the entry from every Surface that shares the definition. One undo brings it all back.
+- **A Triggers device shows what each row sends.** While it is collapsed, a line under the rows reads the row under the pointer, or else the one you last clicked: its number, `sends`, the address, then a box for each value. A value read from the Control Surface shows its name and where it stands now. A value drawn at the send stays in braces.
+- **Rename and Delete in the right-click menu** of every Triggers row, expanded or not.
+- **See every Triggers row that fires, however long the list.** The scrollbar has a tick for each row. A tick lights white when its row fires, by hand, a note, a key or a clip, and fades within a second. Drag or click the scrollbar to scroll; it fires nothing.
+- **A Triggers row that fired and had nothing to send is marked** with a red outline, and its tick turns red, until it next sends or you retype it. The status bar says why, as before.
+- **The left column comes back as you left it**: open or shut, on the Browser or the Monitor, each at its width. qtable keeps this on your computer, not in the set.
+
+### Changed
+
+- **A Control Surface's face is a grid of two rows with no gaps**, so most Surfaces take less room. A control that stands alone may take
+  both rows: a large dial or slider, a tall pad, a dropdown as an open list. Addresses with one event or parameter each share a heading,
+  such as **TRACK · VIEW SET**. Your own Surfaces are laid out anew when you open them; what they send is unchanged.
+- **Step a variable with − and +.** Each press takes its value before or after this one.
+- **Events on a Control Surface are pads.** The event's name stands on the pad, and the whole pad sends it, where only a small icon did. Its values stand above. The pad flashes white as the event goes. Return sends the pad you last clicked again.
+- **Triggers rows are pads.** While the device is collapsed, click anywhere on a row to fire it, where only its number did. It flashes white however it was fired, by a clip's hit too. Up to six rows grow to fill the device, and with four or fewer a named row shows its message as well. Expanded, the number is the pad and the text is for typing.
+- **Type a new Triggers row at the foot of the device**, beside its Path, which has moved there from the title strip. The field stays in view however long the list, and an empty device opens with the keyboard in it. To lay a range of notes over the rows in MIDI Map Mode, click the heading above them, where the strip was.
+- **Toggles show what they send.** A parameter's Toggle is a key with its name, a lamp, Off or On, and the value that goes out. An event's Toggle is a pair of values, one of them raised: it sends nothing until you hit the pad.
+- **Marks name their variables**: `{track}` or `{track scene}` on an entry, in place of `{ }`. The names light up for the entry or variable you select, point at or touched last.
+- **Each entry's name stands once, with no title strip.** With the Surface expanded, click a name to select the entry, double-click it to rename, or drag it to reorder. A name on a pad or a key is part of it while the Surface is collapsed, so clicking it plays.
+- **The Control Surface's editor is one panel.** With an entry selected, it shows the message, and under each part where that part comes from: the Output, the Target Path, the entry's own path, a variable or a control. Click a part to change it. The Target Path and Send at Play stand at its left, and **+ Event**, **+ Param** and **+ Var** under the controls.
+- **A new event or parameter opens with its path ready to type.** Opening the editor also scrolls the device into view.
+- **Particles has a new face.** The picture is larger and stands first. Beside it, **Space** says where points start and what the ring means, **Points** has Count with − and + keys, Size and **Clear points**, and **Motion** has the four modes as tabs over dials of their own. Clear points stays down and says how to bring the points back. In Orbit, Space shows Orbit's own radius and centre, and hides Spread and Centre, which have no effect there. Your sets, envelopes and mappings are unchanged.
+- **Particles' editor shows all three messages as they are sent**, and stands left of the face, which keeps its place beside it. Each of Update, Start and End has a line with an On key, its address and a box for each argument. Click an address or a box and its settings show below. The arrow keys go along a message and between them, Return types, and Delete removes the chosen argument; on an address or a name it does nothing. All 16 arguments of a long message fit on its line. The bounds, units, seed and id offset are at the left, and the panel says how many messages a second your settings make.
+- **The ring in the Particles picture says what it does.** It is solid in Drift and Orbit, where the points stay with it. It is dashed, with the word **start**, in Bounce and Flock, where it only says where new points appear. The Late, Skipped, Overruns and Lost counts moved to the line at the foot.
+- **The Monitor and the meter popup call an event's source its pad**: "Pad hit", where they said "Bang hit".
+- **Dropdowns work from the keyboard once open.** Up and Down step through the options, Return chooses and Escape closes without changing anything. Nothing behind the list hears a key: Space doesn't play, and a mapped key doesn't fire. A click elsewhere only closes the list.
+- **Tab to a number box, and it takes one number after another**, as a clicked one does: type, press Return, type again. The arrow keys step it, and Space plays. Tab from a number typed over a Particles slider goes on to the next box instead of starting again at the tempo.
+
+### Fixed
+
+- Info View said that an event's controls on a Control Surface set the defaults for new hits. They set what the event's pad sends, and now it says so.
+- Text typed in an argument on a Control Surface's face is kept when you click the empty part of the grid. It stayed open, unset.
+- A name, path or number typed in a Control Surface's editor is kept when you press a slider, dial, number box or dropdown on its face without pressing Return first. It was lost.
+- A double click on a row of a right-click menu, or on an option of an open dropdown, no longer plays the Control Surface pad or key that stood under it.
+- **Delete** in the menu of a device's title bar removes the device. With an entry or a path variable of an open Control Surface selected, or a row of an open Triggers, it removed that. The Delete key still does.
+- **Rename** in that menu renames the device you right-clicked. With several devices selected it renamed the first of them.
+- An open dropdown closes when you undo, redo or open another set. In the clip editor it could stay open and then change the clip that the undo put back.
+- No small dark rectangle appears above the status bar when the pointer is over it, as when you drag a number box down there. It was an empty tooltip.
+
 ## v4.7.0 (2026-12-23) — format 30
 
 Save your devices as presets, control Ableton Live with the ones that ship, and watch what qtable sends beside the grid.

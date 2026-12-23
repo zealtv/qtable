@@ -1,5 +1,6 @@
 //! Draggable dividers between window regions, as in Live: the left column's width, one for each
-//! view it shows, and the Detail View's height. Sizes belong to the GUI session, not the set.
+//! view it shows, and the Detail View's height. Sizes belong to the GUI, not the set; the
+//! column's widths are kept between launches (`sidebar::remembered`).
 //!
 //! With Clip View and Device View both on, Clip View sits above Device View, as in Live 12:
 //! Device View keeps its one height and the divider above Clip View sizes Clip View alone. When
@@ -108,6 +109,19 @@ impl Sizes {
     /// window size.
     pub(crate) fn column_width(&self, view: ColumnView) -> f32 {
         self.column_widths[view as usize].clamp(MIN_COLUMN_WIDTH, self.max(Divider::Column(view)))
+    }
+
+    /// The left column's widths as chosen, whatever the window has room for now.
+    pub(crate) fn column_widths(&self) -> [f32; ColumnView::COUNT] {
+        self.column_widths
+    }
+
+    pub(crate) fn set_column_widths(&mut self, widths: [f32; ColumnView::COUNT]) {
+        self.column_widths = widths;
+    }
+
+    pub(crate) fn dragging(&self) -> bool {
+        self.drag.is_some()
     }
 
     /// The Browser's width, which the mapping list takes with its place.

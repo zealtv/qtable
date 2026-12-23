@@ -1,240 +1,290 @@
-//! The face's cells and their heights, on the device design grid
-//! (as of 2026-12-04): 118 px cells with an 18 px title strip, a labelled row 14 + 2 + 20 px, a
-//! slider or toggle row 20 px, rows 2 px apart, numeric pairs as two 53 px halves.
+//! Where everything on the face stands (designed 2026-12-23), in px from the body's top left: the
+//! picture, then three open columns, SPACE, POINTS and MOTION, each a heading over its rule with 12 px of
+//! bare body between them, and the foot line under all four.
 //!
-//! Four columns of one cell each: Points, Space, Motion and View. Every cell fills the body's
-//! height, so the cells of a band share one height and the Motion cell keeps its outline in every
-//! mode. The Motion cell shows the chosen mode's parameters as a page; its chooser sits in the
-//! cell's title strip. One table says which parameter sits where; the view draws it and the tests
-//! check what it promises (every parameter has one home, every cell fits the body, a mode's page
-//! holds only that mode's parameters).
+//! SPACE and POINTS share three rows, 42 px apart: a 14 px label, 2 px and a 20 px field. Every column
+//! ends at the picture's lower edge. One table says which parameter stands where; the view draws it and
+//! the tests check what it promises. A mode changes SPACE's words and, between its tabs and its last row,
+//! MOTION; nothing else moves, and a value moves nothing.
 use crate::style::detail;
-use qtable_engine::model::{Control, ParticleMotion, ParticleParameter as P};
+use iced::alignment::Horizontal;
+use iced::{Rectangle, Size};
+use qtable_engine::model::{ParticleMotion as Mode, ParticleParameter as P};
 
-/// One row of a cell.
+const fn at(x: f32, y: f32, width: f32, height: f32) -> Rectangle {
+    Rectangle {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+/// Body edge to the picture and the foot line.
+const INSET: f32 = detail::DEVICE_BODY_INSET;
+/// Between two columns.
+#[cfg(test)]
+pub(super) const GUTTER: f32 = 12.0;
+/// The foot of every column.
+#[cfg(test)]
+pub(super) const COLUMN_FOOT: f32 = PICTURE.y + PICTURE.height;
+
+/// The face's width.
+pub(in crate::device_chain) const WIDTH: f32 = 676.0;
+
+/// The picture and the three columns.
+pub(in crate::device_chain) const COLUMNS: usize = 4;
+
+pub(super) const PICTURE: Rectangle = at(
+    INSET,
+    INSET,
+    detail::PARTICLES_DISPLAY_WIDTH,
+    detail::PARTICLES_DISPLAY_HEIGHT,
+);
+
+/// The headings, as wide as their columns.
+pub(super) const HEADINGS: [(&str, Rectangle); 3] = [
+    ("SPACE", heading(196.0, 110.0)),
+    ("POINTS", heading(318.0, 110.0)),
+    ("MOTION", heading(440.0, 232.0)),
+];
+
+const fn heading(x: f32, width: f32) -> Rectangle {
+    let height = crate::control::device_layout::HEADING_HEIGHT;
+    at(x, INSET, width, height)
+}
+
+/// The line that says what the ring and the cross do.
+pub(super) const SAY: Rectangle = at(196.0, 19.0, 110.0, LABEL);
+/// Between where points are and how they come and go.
+pub(super) const SPACE_RULE: Rectangle = at(196.0, 101.0, 110.0, 1.0);
+/// The keys that take Count down and up by one.
+pub(super) const STEPS: [Rectangle; 2] =
+    [at(375.0, 35.0, 26.0, FIELD), at(402.0, 35.0, 26.0, FIELD)];
+
+pub(super) const FOOT: Rectangle = at(
+    INSET,
+    145.0,
+    WIDTH - 2.0 * INSET,
+    crate::control::device_layout::FOOT_HEIGHT,
+);
+
+const LABEL: f32 = detail::DEVICE_LABEL_ROW;
+const FIELD: f32 = detail::CONTROL_HEIGHT;
+/// The two halves of a column's pair.
+const HALF: f32 = detail::DEVICE_NUMBER_WIDTH;
+
+/// How the face draws a parameter, whatever control a mapping or a list of parameters goes by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::device_chain) enum Row {
-    One(P),
-    /// Two parameters sharing a row as halves.
-    Pair(P, P),
+pub(super) enum Draw {
+    /// Its name inside, at the left.
+    Slider,
+    Number,
+    /// A knob over its value.
+    Dial,
+    /// A small knob beside its value.
+    SmallDial,
+    Tabs,
+    Dropdown,
+    /// A named key that stays down.
+    Key,
 }
 
-#[cfg(test)]
-impl Row {
-    /// The row's parameters, left to right.
-    pub(in crate::device_chain) fn parameters(self) -> Vec<P> {
-        match self {
-            Self::One(parameter) => vec![parameter],
-            Self::Pair(a, b) => vec![a, b],
-        }
+pub(super) fn draw(parameter: P) -> Draw {
+    match parameter {
+        P::Spread | P::OrbitRadius | P::FlockHeading => Draw::Slider,
+        P::Size => Draw::SmallDial,
+        P::Motion => Draw::Tabs,
+        P::Edges => Draw::Dropdown,
+        P::Clear => Draw::Key,
+        P::DriftSpeed
+        | P::DriftWander
+        | P::BounceSpeed
+        | P::BounceHeadingSpread
+        | P::OrbitPhaseSpread
+        | P::FlockSpeedLimit
+        | P::FlockSeparation
+        | P::FlockAlignment
+        | P::FlockCohesion => Draw::Dial,
+        P::Count
+        | P::SizeSpread
+        | P::ExpandIn
+        | P::ShrinkOut
+        | P::OrbitCentreX
+        | P::OrbitCentreY
+        | P::OrbitPeriod
+        | P::CentreX
+        | P::CentreY
+        | P::Rate
+        | P::KeepAlive => Draw::Number,
     }
 }
 
-/// What a cell holds.
+/// A parameter on the face.
 #[derive(Clone, Copy, Debug)]
-pub(in crate::device_chain) enum Body {
-    /// Rows of parameters.
-    Rows(&'static [Row]),
-    /// One page of rows for each motion mode, the chosen mode's showing. The chooser is the
-    /// Motion parameter itself, drawn in the cell's title strip.
-    Pages {
-        chooser: P,
-        pages: &'static [(ParticleMotion, &'static [Row])],
-    },
-    /// The display of the points and the stream's health counts.
-    View,
+pub(super) struct Part {
+    pub parameter: P,
+    pub name: &'static str,
+    /// Where its name stands, and to which side; none for a control that holds its own.
+    pub label: Option<(Rectangle, Horizontal)>,
+    pub place: Rectangle,
 }
 
-/// A titled cell.
-#[derive(Clone, Copy, Debug)]
-pub(in crate::device_chain) struct Cell {
-    pub title: &'static str,
-    pub body: Body,
+const fn inside(parameter: P, name: &'static str, place: Rectangle) -> Part {
+    Part {
+        parameter,
+        name,
+        label: None,
+        place,
+    }
 }
 
-use Row::{One, Pair};
+/// A field under its label, `y` the label's top.
+const fn field(parameter: P, name: &'static str, x: f32, y: f32) -> Part {
+    Part {
+        parameter,
+        name,
+        label: Some((at(x, y, HALF, LABEL), Horizontal::Left)),
+        place: at(x, y + LABEL + detail::LABEL_GAP, HALF, FIELD),
+    }
+}
 
-const DRIFT: &[Row] = &[One(P::DriftSpeed), One(P::DriftWander)];
-const BOUNCE: &[Row] = &[One(P::BounceSpeed), One(P::BounceHeadingSpread)];
-const ORBIT: &[Row] = &[
-    One(P::OrbitPeriod),
-    One(P::OrbitCentreX),
-    One(P::OrbitCentreY),
-    One(P::OrbitRadius),
-    One(P::OrbitPhaseSpread),
-];
-const FLOCK: &[Row] = &[
-    One(P::FlockSpeedLimit),
-    One(P::FlockSeparation),
-    One(P::FlockAlignment),
-    One(P::FlockCohesion),
-    One(P::FlockHeading),
-];
+/// The top of the dials' names, and of their knobs, which touch them.
+const DIALS: f32 = 47.0;
 
-/// The face's columns, left to right; the cells of a column stack from the top.
-pub(in crate::device_chain) const COLUMNS: &[&[Cell]] = &[
-    &[Cell {
-        title: "Points",
-        body: Body::Rows(&[
-            Pair(P::Count, P::Clear),
-            One(P::Size),
-            One(P::SizeSpread),
-            Pair(P::ExpandIn, P::ShrinkOut),
-        ]),
-    }],
-    &[Cell {
-        title: "Space",
-        body: Body::Rows(&[
-            One(P::Edges),
-            One(P::CentreX),
-            One(P::CentreY),
-            One(P::Spread),
-        ]),
-    }],
-    &[Cell {
-        title: "Motion",
-        body: Body::Pages {
-            chooser: P::Motion,
-            pages: &[
-                (ParticleMotion::Drift, DRIFT),
-                (ParticleMotion::Bounce, BOUNCE),
-                (ParticleMotion::Orbit, ORBIT),
-                (ParticleMotion::Flock, FLOCK),
-            ],
+/// How wide a dial is: its knob, with room at the sides for a long value.
+const DIAL: f32 = 50.0;
+
+/// A dial under its name, which has `width` round the knob's middle.
+const fn dial(parameter: P, name: &'static str, middle: f32, width: f32) -> Part {
+    let height = crate::control::dial::UNDER_HEIGHT;
+    Part {
+        parameter,
+        name,
+        label: Some((
+            at(middle - width / 2.0, DIALS, width, LABEL),
+            Horizontal::Center,
+        )),
+        place: at(middle - DIAL / 2.0, DIALS + LABEL, DIAL, height),
+    }
+}
+
+/// The middles of a mode's two dials: the thirds of MOTION.
+const THIRDS: [f32; 2] = [517.0, 595.0];
+
+/// The line over Spread, which reads into it: what the ring means in `mode`.
+pub(super) fn say(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Drift => "Start and stay within",
+        Mode::Bounce | Mode::Flock => "Points start within",
+        Mode::Orbit => "Points circle at",
+    }
+}
+
+/// Everything the face draws while `mode` is chosen, in the order Tab takes it. Orbit's own ring and
+/// centre stand where Spread's and Centre's do in the others.
+pub(super) fn parts(mode: Mode) -> Vec<Part> {
+    let ring = at(196.0, 35.0, 110.0, FIELD);
+    let mut parts = match mode {
+        Mode::Orbit => vec![
+            inside(P::OrbitRadius, "Radius", ring),
+            field(P::OrbitCentreX, "Orbit X", 196.0, 61.0),
+            field(P::OrbitCentreY, "Orbit Y", 253.0, 61.0),
+        ],
+        Mode::Drift | Mode::Bounce | Mode::Flock => vec![
+            inside(P::Spread, "Spread", ring),
+            field(P::CentreX, "Centre X", 196.0, 61.0),
+            field(P::CentreY, "Centre Y", 253.0, 61.0),
+        ],
+    };
+    parts.extend([
+        field(P::ExpandIn, "Expand In", 196.0, 106.0),
+        field(P::ShrinkOut, "Shrink Out", 253.0, 106.0),
+        field(P::Count, "Count", 318.0, 19.0),
+        Part {
+            parameter: P::Size,
+            name: "Size",
+            label: Some((at(318.0, 61.0, 30.0, LABEL), Horizontal::Left)),
+            place: at(318.0, 74.0, HALF, 26.0),
         },
-    }],
-    &[Cell {
-        title: "View",
-        body: Body::View,
-    }],
+        // Wider than its box, so it ends where the box does.
+        Part {
+            parameter: P::SizeSpread,
+            name: "Size Spread",
+            label: Some((at(358.0, 61.0, 70.0, LABEL), Horizontal::Right)),
+            place: at(375.0, 77.0, HALF, FIELD),
+        },
+        inside(P::Clear, "Clear points", at(318.0, 103.0, 110.0, 39.0)),
+        inside(P::Motion, "Motion", at(440.0, 20.0, 232.0, FIELD)),
+    ]);
+    let [left, right] = THIRDS;
+    match mode {
+        Mode::Drift => parts.extend([
+            dial(P::DriftSpeed, "Speed", left, 78.0),
+            dial(P::DriftWander, "Wander", right, 78.0),
+        ]),
+        Mode::Bounce => parts.extend([
+            dial(P::BounceSpeed, "Speed", left, 78.0),
+            dial(P::BounceHeadingSpread, "Heading Spread", right, 78.0),
+        ]),
+        Mode::Orbit => parts.extend([
+            Part {
+                parameter: P::OrbitPeriod,
+                name: "Period",
+                label: Some((at(left - 39.0, DIALS, 78.0, LABEL), Horizontal::Center)),
+                place: at(487.0, 69.0, 60.0, FIELD),
+            },
+            dial(P::OrbitPhaseSpread, "Phase Spread", right, 78.0),
+        ]),
+        Mode::Flock => parts.extend([
+            dial(P::FlockSpeedLimit, "Speed Limit", 471.0, 62.0),
+            dial(P::FlockSeparation, "Separation", 534.0, 58.0),
+            dial(P::FlockAlignment, "Alignment", 592.0, 54.0),
+            dial(P::FlockCohesion, "Cohesion", 647.0, 50.0),
+        ]),
+    }
+    parts.push(Part {
+        parameter: P::Edges,
+        name: "Edges",
+        label: Some((at(440.0, 122.0, 34.0, FIELD), Horizontal::Left)),
+        place: at(478.0, 122.0, 72.0, FIELD),
+    });
+    if mode == Mode::Flock {
+        let heading = at(558.0, 122.0, 114.0, FIELD);
+        parts.push(inside(P::FlockHeading, "Heading", heading));
+    }
+    parts
+}
+
+/// What stands round a number while it isn't typed at.
+pub(super) fn around(parameter: P) -> [&'static str; 2] {
+    match parameter {
+        P::ExpandIn | P::ShrinkOut | P::OrbitPeriod => ["", " s"],
+        P::Rate | P::KeepAlive => ["", " Hz"],
+        P::SizeSpread => ["± ", ""],
+        _ => [""; 2],
+    }
+}
+
+/// Whether the parameter is read only when a point starts, which its dial's dashed arc says.
+pub(super) fn only_starts(parameter: P) -> bool {
+    parameter == P::BounceHeadingSpread
+}
+
+pub(super) const BODY: Size = Size::new(WIDTH, detail::DEVICE_BODY_HEIGHT);
+
+/// In the open editor's first row, beside Form: how often the stream sends, and how often it repeats while
+/// still. They are parameters, drawn as the face draws its own.
+pub(super) const OUTPUT: [Part; 2] = [
+    in_first_row(P::Rate, "Rate", 224.0),
+    in_first_row(P::KeepAlive, "Keep-alive", 288.0),
 ];
 
-/// The expanded editor's Output cell holds these two after its Form, as one row: how often the
-/// stream sends, and how often it repeats while still. They stay parameters, drawn by the face's
-/// own control so their automation marks, mapping and context menu come along.
-pub(in crate::device_chain) const OUTPUT_ROW: Row = Pair(P::Rate, P::KeepAlive);
-
-impl Body {
-    /// The rows showing while `motion` is chosen: the page's, or the cell's own.
-    pub(in crate::device_chain) fn rows(&self, motion: ParticleMotion) -> &'static [Row] {
-        match self {
-            Self::Rows(rows) => rows,
-            Self::Pages { pages, .. } => pages
-                .iter()
-                .find(|(mode, _)| *mode == motion)
-                .map_or(&[], |(_, rows)| rows),
-            Self::View => &[],
-        }
+const fn in_first_row(parameter: P, name: &'static str, x: f32) -> Part {
+    Part {
+        parameter,
+        name,
+        label: Some((at(x, 6.0, 60.0, LABEL), Horizontal::Left)),
+        place: at(x, 22.0, 60.0, FIELD),
     }
-
-    /// Every parameter the cell can draw, the chooser first.
-    #[cfg(test)]
-    pub(in crate::device_chain) fn parameters(&self) -> Vec<P> {
-        match self {
-            Self::Rows(rows) => rows.iter().flat_map(|row| row.parameters()).collect(),
-            Self::Pages { chooser, pages } => std::iter::once(*chooser)
-                .chain(
-                    pages
-                        .iter()
-                        .flat_map(|(_, rows)| rows.iter().flat_map(|row| row.parameters())),
-                )
-                .collect(),
-            Self::View => Vec::new(),
-        }
-    }
-}
-
-/// Every parameter the collapsed face draws, in column order.
-#[cfg(test)]
-pub(in crate::device_chain) fn face_parameters() -> Vec<P> {
-    COLUMNS
-        .iter()
-        .flat_map(|column| column.iter())
-        .flat_map(|cell| cell.body.parameters())
-        .collect()
-}
-
-/// The title the parameters of a cell's rows are named under: "Orbit Radius" on the Orbit page
-/// reads "Radius". A shared cell names them under its own title.
-pub(in crate::device_chain) fn page_title(cell: &Cell, motion: ParticleMotion) -> &'static str {
-    match cell.body {
-        Body::Pages { .. } => motion.label(),
-        _ => cell.title,
-    }
-}
-
-/// Number boxes and enums carry their label in a 14 px row above; sliders and toggles name
-/// themselves.
-pub(in crate::device_chain) fn has_label_row(parameter: P) -> bool {
-    matches!(parameter.control(), Control::NumberBox | Control::Enum)
-}
-
-/// The sizes the tests hold the view to: the grid in numbers.
-#[cfg(test)]
-impl Row {
-    pub(in crate::device_chain) fn height(self) -> f32 {
-        if self.parameters().into_iter().any(has_label_row) {
-            detail::DEVICE_LABELLED_ROW
-        } else {
-            detail::CONTROL_HEIGHT
-        }
-    }
-}
-
-/// The height of rows stacked 2 px apart.
-#[cfg(test)]
-pub(in crate::device_chain) fn rows_height(heights: impl IntoIterator<Item = f32>) -> f32 {
-    let mut count = 0.0;
-    let total: f32 = heights.into_iter().inspect(|_| count += 1.0).sum();
-    total + (count - 1.0f32).max(0.0) * detail::DEVICE_ROW_GAP
-}
-
-/// A cell around `rows_height`: its edge, strip, the gap under the strip and its padding.
-#[cfg(test)]
-pub(in crate::device_chain) fn cell_around(rows: f32) -> f32 {
-    2.0 * detail::DEVICE_CELL_EDGE
-        + detail::DEVICE_CELL_STRIP
-        + detail::DEVICE_ROW_GAP
-        + rows
-        + detail::DEVICE_CELL_PADDING
-}
-
-/// The View cell's rows: the display, a rule with 4 px on each side, and the two count lines.
-#[cfg(test)]
-pub(in crate::device_chain) const VIEW_ROWS: f32 = detail::PARTICLES_DISPLAY_HEIGHT
-    + 2.0 * detail::CONTROL_GAP
-    + detail::DEVICE_CELL_EDGE
-    + super::readout::ROWS_HEIGHT;
-
-#[cfg(test)]
-impl Cell {
-    /// The rows of the cell's tallest page, which sets what it needs: the Motion cell keeps one
-    /// size for every mode.
-    pub(in crate::device_chain) fn rows_needed(&self) -> f32 {
-        match self.body {
-            Body::View => VIEW_ROWS,
-            _ => ParticleMotion::ALL
-                .into_iter()
-                .map(|motion| rows_height(self.body.rows(motion).iter().map(|row| row.height())))
-                .fold(0.0, f32::max),
-        }
-    }
-
-    /// What the cell needs, the least it can be: it is drawn as tall as the body.
-    pub(in crate::device_chain) fn needed(&self) -> f32 {
-        cell_around(self.rows_needed())
-    }
-}
-
-/// The room for cells in a body: its height less the 4 px inset above and below.
-#[cfg(test)]
-pub(in crate::device_chain) const BODY: f32 =
-    detail::DEVICE_BODY_HEIGHT - 2.0 * detail::DEVICE_BODY_INSET;
-
-/// The face's width: its columns, 4 px apart, and the body's inset on each side.
-pub(in crate::device_chain) fn face_width() -> f32 {
-    let columns = COLUMNS.len() as f32;
-    columns * detail::DEVICE_CELL_WIDTH
-        + (columns - 1.0) * detail::CONTROL_GAP
-        + 2.0 * detail::DEVICE_BODY_INSET
 }

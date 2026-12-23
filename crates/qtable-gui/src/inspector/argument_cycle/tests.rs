@@ -168,11 +168,20 @@ impl Strip {
             let Some(mut stream) = iced_runtime::task::into_stream(task) else {
                 continue;
             };
-            while let Some(action) = stream
-                .next()
-                .now_or_never()
-                .expect("widget tasks complete without external I/O")
-            {
+            // One task chained to another may yield once between them, so an empty poll is not the
+            // end; several in a row would be a wait on something outside the window.
+            let mut empty = 0;
+            loop {
+                let action = match stream.next().now_or_never() {
+                    Some(Some(action)) => action,
+                    Some(None) => break,
+                    None => {
+                        empty += 1;
+                        assert!(empty < 8, "widget tasks complete without external I/O");
+                        continue;
+                    }
+                };
+                empty = 0;
                 match action {
                     iced_runtime::Action::Widget(mut operation) => loop {
                         self.with(app, |element, tree, node| {

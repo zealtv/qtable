@@ -464,6 +464,10 @@ pub(crate) struct Number {
     pub surface: NumberSurface,
     pub adjust_text: Option<super::adjustment::TextAdjustment>,
     pub(super) time_field: Option<super::TimeField>,
+    /// What stands before and after the number, as a sign or a unit, while it isn't typed at.
+    pub around: [&'static str; 2],
+    /// In the ink of a disabled one, though it works: it has no effect now.
+    pub dim: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -480,6 +484,8 @@ impl Number {
             surface: NumberSurface::Device,
             adjust_text: None,
             time_field: None,
+            around: [""; 2],
+            dim: false,
         }
     }
 
@@ -502,7 +508,11 @@ impl ControlKind for Number {
             return field.look(theme, state, interaction);
         }
         if self.surface == NumberSurface::Device {
-            return field_look(theme, state, interaction);
+            let mut look = field_look(theme, state, interaction);
+            if self.dim {
+                look.ink = theme.text_disabled;
+            }
+            return look;
         }
         let interaction = pointer(state, interaction);
         let fill = match interaction {

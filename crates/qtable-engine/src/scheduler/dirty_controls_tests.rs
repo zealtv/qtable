@@ -124,6 +124,7 @@ impl Rig {
             reaper: &self.reaper,
             oneshots: &mut self.oneshots,
             streams: &mut self.streams,
+            activity: &Default::default(),
         };
         assert!(apply(
             command,

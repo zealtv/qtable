@@ -1,0 +1,628 @@
+//! The display at the top of the open editor: the selected entry's message as sent now, and under
+//! each part of it where that part comes from (decided 2026-12-23). A click on a part selects it, and
+//! what can be changed about it shows below. It is composed as the closed face's line is
+//! (`message::of_entry`), then rewritten by whatever is being typed, before Return.
+//!
+//! The parts, in the order they are sent: each Path the entry inherits, the Target Path (its variables
+//! apart, each a box), the entry's own path, then a box per argument. Too long, the message gives up the
+//! front of its address first; the arguments stay.
+use super::{Action, entry, entry_fields, selected, surface, view::msg};
+use crate::app::App;
+use crate::control::Theme;
+use crate::control::measure::{self, Face};
+use crate::control::path_field::Ownership;
+use crate::control::path_readout::box_style;
+use crate::drafts::{DefinitionField, DraftKey, SurfaceField};
+use crate::info::{EntryRef, Help, Id, Subject};
+use crate::messages::Message;
+use crate::style::{VALUE_FONT, detail};
+use iced::widget::{Space, column, container, mouse_area, row, text};
+use iced::{Border, Color, Element, Length, Pixels};
+use qtable_engine::model::{
+    Control as FieldControl, DeviceId, FieldDef, FieldKey, SurfaceView, TrackId,
+};
+use std::borrow::Cow;
+
+/// A part of an entry's message, as the display selects it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Part {
+    /// A Path above the Surface's own, by its place: the Output's, a group's, the track's.
+    Above(usize),
+    /// A piece of the Target Path, by its place: the words between its variables, or one of them.
+    Target(usize),
+    /// The entry's own path.
+    Own,
+    Argument(FieldKey),
+}
+
+/// One part as the display reads it.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Piece {
+    pub(super) part: Part,
+    /// What is sent.
+    pub(super) text: String,
+    /// Where it comes from.
+    pub(super) caption: String,
+    /// The control that gives it, drawn small before the caption.
+    pub(super) control: Option<FieldControl>,
+    /// Its place in the address; None for an argument.
+    ownership: Option<Ownership>,
+    /// It is a value, in a box.
+    boxed: bool,
+}
+
+/// The message of a device's selected entry, part by part.
+pub(super) struct Shown {
+    pub(super) pieces: Vec<Piece>,
+    /// How many further addresses it goes to.
+    more: usize,
+}
+
+/// The piece's text and the part it belongs to in a Target Path as typed: a variable's name, or the
+/// words between two. A brace not yet closed is still words, since the path may be half typed.
+fn split(path: &str) -> Vec<Result<&str, &str>> {
+    let mut pieces = Vec::new();
+    let mut rest = path;
+    while let Some(open) = rest.find('{') {
+        let Some(length) = rest[open..].find('}') else {
+            break;
+        };
+        if open > 0 {
+            pieces.push(Err(&rest[..open]));
+        }
+        pieces.push(Ok(&rest[open + 1..open + length]));
+        rest = &rest[open + length + 1..];
+    }
+    if !rest.is_empty() {
+        pieces.push(Err(rest));
+    }
+    pieces
+}
+
+/// A Target Path being typed, with the values its variables hold; None while none is.
+pub(super) fn typed_target(app: &App, track: TrackId, surface: SurfaceView<'_>) -> Option<String> {
+    let key = DraftKey::Surface(surface.id(), SurfaceField::Path);
+    let typed = app.drafts.values.get(&key)?;
+    let pieces = split(typed).into_iter().map(|piece| match piece {
+        Ok(name) => match surface.variables().iter().find(|v| v.name == name) {
+            Some(variable) => super::message::variable_value(app, track, surface.id(), variable)
+                .text()
+                .into_owned(),
+            None => format!("{{{name}}}"),
+        },
+        Err(words) => words.to_owned(),
+    });
+    Some(pieces.collect())
+}
+
+/// The selected variable's name and the one being typed in its place; None while none is.
+pub(super) fn typed_variable<'a>(
+    app: &'a App,
+    surface: SurfaceView<'a>,
+) -> Option<(&'a str, &'a str)> {
+    let key = DraftKey::Surface(surface.id(), SurfaceField::VariableName);
+    let typed = app.drafts.values.get(&key)?;
+    let variable = surface.variable(app.device_chain.variable.get(&surface.id())?)?;
+    Some((&variable.name, typed))
+}
+
+/// The selected entry's message, with what is being typed in the editor in place of what it replaces.
+pub(super) fn shown(app: &App, id: DeviceId) -> Option<Shown> {
+    let key = selected(app, id)?;
+    let (track, surface) = surface(app, id)?;
+    let found = entry(surface, &key)?;
+    let line = super::message::of_entry(app, track.id, surface, &key)?;
+    let typed = |field| app.drafts.values.get(&DraftKey::Surface(id, field));
+    let mut pieces = Vec::new();
+    let mut push = |part, text: String, caption: String, ownership, boxed| {
+        pieces.push(Piece {
+            part,
+            text,
+            caption,
+            control: None,
+            ownership: Some(ownership),
+            boxed,
+        });
+    };
+    // The Target Path is the last of the inherited ones, and all there is while the track reaches no
+    // Output; an absolute entry inherits none.
+    if !line.absolute {
+        let prefix = (line.destinations.first()).and_then(|d| d.prefix.split_last());
+        let above = prefix.map_or(&[][..], |(_, above)| above);
+        for (at, segment) in above.iter().enumerate() {
+            if !segment.path.is_empty() {
+                let caption = segment.label.to_owned();
+                push(
+                    Part::Above(at),
+                    segment.path.clone(),
+                    caption,
+                    segment.ownership,
+                    false,
+                );
+            }
+        }
+        let path = typed(SurfaceField::Path).map_or(surface.path().as_str(), String::as_str);
+        for (at, piece) in split(path).into_iter().enumerate() {
+            let known = |name: &&str| surface.variables().iter().find(|v| v.name == **name);
+            let (text, caption, boxed) = match &piece {
+                Ok(name) => match known(name) {
+                    Some(variable) => {
+                        let value = super::message::variable_value(app, track.id, id, variable);
+                        (value.text().into_owned(), format!("{{{name}}}"), true)
+                    }
+                    None => (format!("{{{name}}}"), "Target".into(), false),
+                },
+                Err(words) => ((*words).to_owned(), "Target".into(), false),
+            };
+            push(Part::Target(at), text, caption, Ownership::Parent, boxed);
+        }
+    }
+    let own = typed(SurfaceField::EntryPath).cloned();
+    let own = own.unwrap_or_else(|| {
+        line.piece
+            .as_ref()
+            .map_or(String::new(), |p| p.path.clone())
+    });
+    push(Part::Own, own, "own path".into(), Ownership::Own, false);
+    let fields = entry_fields(&found).iter().enumerate();
+    for ((at, field), argument) in fields.zip(&line.arguments) {
+        let typed = |property| typed(SurfaceField::Definition(at, property));
+        // A default being typed changes nothing here: every argument holds a value beside it.
+        let text = argument.reads().into_owned();
+        let caption = match (&field.variable, typed(DefinitionField::Name)) {
+            (Some(variable), _) => format!("{{{variable}}}"),
+            (None, Some(name)) if name.is_empty() => FieldDef::position_label(at),
+            (None, Some(name)) => name.clone(),
+            (None, None) => field.display_name(at).into_owned(),
+        };
+        pieces.push(Piece {
+            part: Part::Argument(field.key.clone()),
+            text,
+            caption,
+            control: field.has_control().then_some(field.control),
+            ownership: None,
+            boxed: true,
+        });
+    }
+    Some(Shown {
+        pieces,
+        more: line.more(),
+    })
+}
+
+/// The part the editor shows: the chosen one, else the entry's first argument, else its own path.
+pub(super) fn part(app: &App, id: DeviceId) -> Option<Part> {
+    let key = selected(app, id)?;
+    let found = entry(surface(app, id)?.1, &key)?;
+    let fields = entry_fields(&found);
+    let chosen = app.device_chain.part.get(&id);
+    let lost = |part: &&Part| match part {
+        Part::Argument(key) => fields.iter().all(|f| f.key != *key),
+        _ => false,
+    };
+    Some(match chosen.filter(|part| !lost(part)) {
+        Some(part) => part.clone(),
+        None => (fields.first()).map_or(Part::Own, |f| Part::Argument(f.key.clone())),
+    })
+}
+
+/// Forgets a chosen piece of the address that the address no longer has.
+pub(super) fn reconcile(app: &mut App) {
+    let chosen = app.device_chain.part.iter();
+    let lost: Vec<DeviceId> = chosen
+        .filter(|(_, part)| matches!(part, Part::Above(_) | Part::Target(_)))
+        .filter(|(id, part)| {
+            shown(app, **id).is_none_or(|shown| shown.pieces.iter().all(|p| p.part != **part))
+        })
+        .map(|(id, _)| *id)
+        .collect();
+    for id in lost {
+        app.device_chain.part.remove(&id);
+    }
+}
+
+/// Left and Right: the part before or after the selected one, stopping at the ends. False where no
+/// entry is open in the editor.
+pub(in crate::device_chain) fn step(app: &mut App, delta: isize) -> bool {
+    let Some((id, _)) = super::selected_of_device(app) else {
+        return false;
+    };
+    let (Some(shown), Some(part)) = (shown(app, id), part(app, id)) else {
+        return false;
+    };
+    let at = shown.pieces.iter().position(|p| p.part == part);
+    let last = shown.pieces.len().saturating_sub(1);
+    let next = at.unwrap_or(0).saturating_add_signed(delta).min(last);
+    super::select_part(app, id, shown.pieces[next].part.clone());
+    true
+}
+
+/// The field Return puts the caret in: the entry's Path, or the argument's Name. A part that comes
+/// from somewhere else has none here.
+pub(in crate::device_chain) fn first_field(app: &App) -> Option<DraftKey> {
+    let (id, key) = super::selected_of_device(app)?;
+    let field = match part(app, id)? {
+        Part::Own => SurfaceField::EntryPath,
+        Part::Argument(field) => {
+            let found = entry(surface(app, id)?.1, &key)?;
+            let at = entry_fields(&found).iter().position(|f| f.key == field)?;
+            SurfaceField::Definition(at, DefinitionField::Name)
+        }
+        Part::Above(_) | Part::Target(_) => return None,
+    };
+    Some(DraftKey::Surface(id, field))
+}
+
+/// The display's height: `sends` over `from`, and the padding round them.
+pub(super) const HEIGHT: f32 =
+    2.0 * PADDING + VALUE_HEIGHT + 2.0 * RULE_GAP + RULE + CAPTION_HEIGHT;
+pub(super) const PADDING: f32 = detail::CONTROL_GAP;
+const VALUE_HEIGHT: f32 = 18.0;
+const CAPTION_HEIGHT: f32 = 13.0;
+/// The rule between a part and its caption.
+const RULE: f32 = 1.0;
+const RULE_GAP: f32 = 1.0;
+/// The column of `sends` and `from`.
+pub(super) const LEAD: f32 = 34.0;
+/// Between two pieces of the address, and between two boxes.
+const PIECE_GAP: f32 = detail::LABEL_GAP;
+const BOX_GAP: f32 = 5.0;
+/// Inside a part's frame at each end; the address's pieces need only the frame's own pixel.
+const BOX_PADDING: f32 = 5.0;
+const PIECE_PADDING: f32 = 2.0;
+/// The small picture of a control, and the space after it.
+const PICTURE: iced::Size = iced::Size::new(10.0, 7.0);
+const PICTURE_GAP: f32 = 3.0;
+const DOTS: &str = "…";
+
+const CAPTION_SIZE: u32 = detail::COMPACT_TEXT_SIZE;
+
+fn value_face() -> Face {
+    Face::value(Pixels(detail::TEXT_SIZE as f32))
+}
+
+fn caption_face() -> Face {
+    Face::canvas(CAPTION_SIZE as f32)
+}
+
+/// A part as it fits: its texts, and the width of its column.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Column {
+    pub(super) piece: Piece,
+    pub(super) width: f32,
+    /// It stands for the front of the address, which didn't fit.
+    pub(super) dots: bool,
+}
+
+impl Piece {
+    fn padding(&self) -> f32 {
+        if self.boxed {
+            BOX_PADDING
+        } else {
+            PIECE_PADDING
+        }
+    }
+
+    fn picture(&self) -> f32 {
+        self.control.map_or(0.0, |_| PICTURE.width + PICTURE_GAP)
+    }
+
+    fn width(&self) -> f32 {
+        let sent = measure::width(&self.text, value_face()) + 2.0 * self.padding();
+        let caption = measure::width_kept(&self.caption, caption_face()) + self.picture();
+        sent.max(caption).ceil()
+    }
+
+    /// The space after it.
+    pub(super) fn gap(&self) -> f32 {
+        if self.ownership.is_some() && self.part != Part::Own {
+            PIECE_GAP
+        } else {
+            BOX_GAP
+        }
+    }
+
+    /// Cut to `width`: a value at its end, the entry's own path at its front.
+    fn cut(mut self, width: f32) -> Self {
+        let room = width - 2.0 * self.padding();
+        self.text = if self.part == Part::Own {
+            measure::fit_ellipsis_start(&self.text, room, value_face())
+        } else {
+            measure::fit_ellipsis(&self.text, room, value_face())
+        };
+        let caption = measure::width_kept(&self.caption, caption_face());
+        if caption + self.picture() > width {
+            // The name says more than the picture.
+            self.control = None;
+            self.caption = measure::fit_ellipsis(&self.caption, width, caption_face());
+        }
+        self
+    }
+}
+
+/// The parts as they fit `budget`. The address goes from its front, piece by piece, behind a `…` that
+/// stands for the last piece gone; then the front of the entry's own path; and only when the arguments
+/// don't fit beside that, the widest of them, evenly.
+pub(super) fn fit(pieces: Vec<Piece>, budget: f32) -> Vec<Column> {
+    let mut columns: Vec<Column> = (pieces.into_iter())
+        .map(|piece| Column {
+            width: piece.width(),
+            piece,
+            dots: false,
+        })
+        .collect();
+    let total = |columns: &[Column]| -> f32 {
+        let gaps: f32 = columns.iter().map(|c| c.piece.gap()).sum();
+        let last = columns.last().map_or(0.0, |c| c.piece.gap());
+        columns.iter().map(|c| c.width).sum::<f32>() + gaps - last
+    };
+    let dots = |mut piece: Piece| {
+        piece.text = DOTS.into();
+        piece.caption = String::new();
+        piece.boxed = false;
+        Column {
+            width: piece.width(),
+            piece,
+            dots: true,
+        }
+    };
+    let own = |columns: &[Column]| columns.iter().position(|c| c.piece.part == Part::Own);
+    while total(&columns) > budget && own(&columns) > Some(usize::from(columns[0].dots)) {
+        if columns[0].dots {
+            columns.remove(0);
+        }
+        columns[0] = dots(columns[0].piece.clone());
+    }
+    let over = total(&columns) - budget;
+    if over <= 0.0 {
+        return columns;
+    }
+    let own = own(&columns).unwrap_or(0);
+    let least = measure::width_kept(&columns[own].piece.caption, caption_face()).ceil();
+    let kept = (columns[own].width - over).max(least.min(columns[own].width));
+    columns[own].width = kept;
+    columns[own].piece = columns[own].piece.clone().cut(kept);
+    let over = total(&columns) - budget;
+    let arguments = own + 1..columns.len();
+    if over > 0.0 && !arguments.is_empty() {
+        let widths: Vec<f32> = columns[arguments.clone()].iter().map(|c| c.width).collect();
+        let room = widths.iter().sum::<f32>() - over;
+        let most = measure::level(&widths, room);
+        for column in &mut columns[arguments] {
+            if column.width > most {
+                column.width = most;
+                column.piece = column.piece.clone().cut(most);
+            }
+        }
+    }
+    columns
+}
+
+/// The parts of `shown` as they stand on a display `width` wide.
+pub(super) fn columns(shown: Shown, width: f32) -> Vec<Column> {
+    let more = format!("+{}", shown.more);
+    let tail = if shown.more > 0 {
+        BOX_GAP + measure::width_kept(&more, caption_face()).ceil()
+    } else {
+        0.0
+    };
+    let budget = width - LEAD - 2.0 * f32::from(detail::PANEL_INSET) - tail;
+    fit(shown.pieces, budget)
+}
+
+/// The display `width` wide, with the selected part lit.
+pub(super) fn view<'a>(app: &'a App, id: DeviceId, width: f32) -> Element<'a, Message> {
+    let theme = app.theme;
+    let caption = |words: Cow<'static, str>, ink: Color| {
+        text(words)
+            .size(CAPTION_SIZE)
+            .color(ink)
+            .wrapping(text::Wrapping::None)
+    };
+    let lead = |words: &'static str, height: f32| {
+        container(caption(words.into(), theme.text_disabled))
+            .width(LEAD)
+            .height(height)
+            .align_y(iced::alignment::Vertical::Center)
+    };
+    let mut parts = row![column![
+        lead("sends", VALUE_HEIGHT),
+        Space::new().height(2.0 * RULE_GAP + RULE),
+        lead("from", CAPTION_HEIGHT),
+    ]];
+    let shown = shown(app, id);
+    let on = part(app, id);
+    if let (Some(shown), Some(key)) = (shown, selected(app, id)) {
+        let subject = surface(app, id).map(|(track, surface)| {
+            let parameter = surface.event(&key).is_none();
+            Subject::SurfaceEntry(EntryRef::surface(parameter, track.id, id, &key))
+        });
+        let all: Vec<Part> = shown.pieces.iter().map(|p| p.part.clone()).collect();
+        let more = (shown.more > 0).then(|| format!("+{}", shown.more));
+        for column in columns(shown, width) {
+            // The `…` stands for every piece up to its own, so it lights for any of them.
+            let place = |part: &Part| all.iter().position(|p| p == part);
+            let lit = on.as_ref().is_some_and(|on| {
+                *on == column.piece.part || column.dots && place(on) < place(&column.piece.part)
+            });
+            let gap = column.piece.gap();
+            let press = msg(Action::SelectPart(id, column.piece.part.clone()));
+            let help = help(&column.piece);
+            let drawn = mouse_area(draw(theme, column, lit)).on_press(press);
+            let drawn = match &subject {
+                Some(subject) => drawn.info_about(help, subject.clone(), Message::Info),
+                None => drawn.into(),
+            };
+            parts = parts.push(drawn).push(Space::new().width(gap));
+        }
+        if let Some(more) = more {
+            let more = container(caption(more.into(), theme.text_disabled));
+            let more = more.height(VALUE_HEIGHT);
+            parts = parts.push(more.align_y(iced::alignment::Vertical::Center));
+        }
+    }
+    container(parts)
+        .width(width)
+        .height(HEIGHT)
+        .padding([PADDING, f32::from(detail::PANEL_INSET)])
+        .clip(true)
+        .style(move |_| container::Style {
+            background: Some(theme.display_background.into()),
+            border: Border {
+                radius: theme.corner_cell.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .into()
+}
+
+/// What the Info View says about a part, by where it comes from.
+fn help(piece: &Piece) -> Id {
+    match piece.part {
+        Part::Above(_) if piece.caption == "Output" => Id::SurfacePartOutput,
+        Part::Above(_) => Id::SurfacePartAbove,
+        Part::Target(_) => Id::SurfacePartTarget,
+        Part::Own => Id::SurfaceEntryPath,
+        Part::Argument(_) => Id::SurfacePartArgument,
+    }
+}
+
+/// One part: what is sent, a rule, and where it comes from.
+fn draw<'a>(theme: Theme, column: Column, lit: bool) -> Element<'a, Message> {
+    let Column { piece, width, .. } = column;
+    let ink = (piece.ownership).map_or(theme.control_foreground, |o| o.ink(&theme, true));
+    let light = theme.selection_background;
+    let boxed = piece.boxed;
+    let padding = piece.padding();
+    let sent = text(piece.text)
+        .size(detail::TEXT_SIZE)
+        .font(VALUE_FONT)
+        .color(ink)
+        .wrapping(text::Wrapping::None);
+    let sent = container(sent)
+        .height(VALUE_HEIGHT)
+        .padding(iced::Padding::ZERO.horizontal(padding))
+        .align_y(iced::alignment::Vertical::Center)
+        .style(move |_| {
+            let mut style = if boxed {
+                box_style(&theme)
+            } else {
+                container::Style::default()
+            };
+            if lit {
+                style.border = Border {
+                    color: light,
+                    width: 1.0,
+                    radius: theme.corner_control.into(),
+                };
+            }
+            style
+        });
+    let ink = if lit { light } else { theme.control_foreground };
+    let mut from = row![].spacing(PICTURE_GAP).align_y(iced::Alignment::Center);
+    if let Some(control) = piece.control {
+        from = from.push(picture(control, ink));
+    }
+    let from = from.push(
+        text(piece.caption)
+            .size(CAPTION_SIZE)
+            .color(ink)
+            .wrapping(text::Wrapping::None),
+    );
+    let rule = container(Space::new().width(Length::Fill).height(RULE))
+        .style(move |_| container::Style::default().background(theme.text_disabled));
+    column![
+        sent,
+        Space::new().height(RULE_GAP),
+        rule,
+        Space::new().height(RULE_GAP),
+        container(from)
+            .height(CAPTION_HEIGHT)
+            .align_y(iced::alignment::Vertical::Center),
+    ]
+    .width(width)
+    .clip(true)
+    .into()
+}
+
+/// A control in `PICTURE`'s room: a slider part filled, a dial with its hand, a number at the right of
+/// its box, a toggle's lamp, an Enum's arrow and a text's first letters.
+fn picture<'a>(control: FieldControl, ink: Color) -> Element<'a, Message> {
+    let iced::Size { width, height } = PICTURE;
+    if control == FieldControl::Enum {
+        return container(crate::control::arrow::alone(ink))
+            .center_x(width)
+            .into();
+    }
+    let dial = control == FieldControl::Dial;
+    let radius = if dial { height / 2.0 } else { 0.0 };
+    let width = if dial || control == FieldControl::Toggle {
+        height
+    } else {
+        width
+    };
+    // The filled part inside the frame: from its left, how far, and how wide.
+    let inside = width - 2.0;
+    let (from, wide) = match control {
+        FieldControl::Slider => (0.0, inside / 2.0),
+        FieldControl::Dial => ((inside - 1.0) / 2.0, 1.0),
+        FieldControl::NumberBox => (inside - 3.0, 2.0),
+        FieldControl::Text => (1.0, 2.0),
+        FieldControl::Toggle | FieldControl::Enum => (0.0, inside),
+    };
+    let tall = (height - 2.0) / if dial { 2.0 } else { 1.0 };
+    let mark = container(Space::new().width(wide).height(tall))
+        .style(move |_| container::Style::default().background(ink));
+    container(row![Space::new().width(from), mark])
+        .width(width)
+        .height(height)
+        .padding(1)
+        .style(move |_| container::Style {
+            border: Border {
+                color: ink,
+                width: 1.0,
+                radius: radius.into(),
+            },
+            ..Default::default()
+        })
+        .into()
+}
+
+/// What a part of the address that isn't the entry's own says about itself, in a sentence: where it
+/// comes from and where to change it.
+pub(super) fn about(surface: SurfaceView<'_>, shown: &Shown, part: &Part) -> Option<String> {
+    let piece = shown.pieces.iter().find(|p| p.part == *part)?;
+    let Piece { text, caption, .. } = piece;
+    Some(match part {
+        Part::Above(_) if caption == "Output" => format!(
+            "{text} comes from the Path of the Output this track sends to. Change it on the Output; \
+             every message sent there follows."
+        ),
+        Part::Above(_) => {
+            let owner = if caption == "Group" {
+                "the group this track is in"
+            } else {
+                "this track"
+            };
+            format!(
+                "{text} comes from the Path of {owner}. Change it there; every message sent \
+                 through it follows."
+            )
+        }
+        Part::Target(_) if piece.boxed => {
+            let name = caption.trim_matches(['{', '}']);
+            let kind = surface.variables().iter().find(|v| v.name == name)?;
+            format!(
+                "{text} is what the variable {caption} holds now, of {}. Its braces stand in the \
+                 Target Path, at the left; its number is on the face.",
+                kind.values.text()
+            )
+        }
+        Part::Target(_) => format!(
+            "{text} is from this Surface's Target Path, at the left. It goes in front of every path \
+             here that isn't Absolute."
+        ),
+        Part::Own | Part::Argument(_) => return None,
+    })
+}

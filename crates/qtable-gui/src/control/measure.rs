@@ -49,8 +49,25 @@ impl Face {
 /// The ellipsis a clipped label ends in.
 pub(crate) const ELLIPSIS: char = '…';
 
+/// How many texts this thread has shaped here and in `path_field::paragraph`, for a test that a line which
+/// stays the same shapes none.
+#[cfg(test)]
+pub(crate) mod shaped {
+    thread_local!(static TEXTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
+    pub(crate) fn add() {
+        TEXTS.set(TEXTS.get() + 1);
+    }
+
+    pub(crate) fn count() -> usize {
+        TEXTS.get()
+    }
+}
+
 /// Rendered width of `content` on one line.
 pub(crate) fn width(content: &str, face: Face) -> f32 {
+    #[cfg(test)]
+    shaped::add();
     Para::with_text(text::Text {
         content,
         bounds: Size::INFINITE,
@@ -64,6 +81,29 @@ pub(crate) fn width(content: &str, face: Face) -> f32 {
     })
     .min_bounds()
     .width
+}
+
+/// `width`, remembered: for short texts that stay the same from frame to frame, such as names, which a
+/// view measures each time it is built.
+pub(crate) fn width_kept(content: &str, face: Face) -> f32 {
+    use std::collections::HashMap;
+    /// Far more names than a window shows; past it the memory starts again.
+    const MOST: usize = 4096;
+    type Widths = HashMap<(u32, Font, text::Shaping), HashMap<String, f32>>;
+    thread_local!(static WIDTHS: std::cell::RefCell<Widths> = std::cell::RefCell::default());
+    WIDTHS.with_borrow_mut(|faces| {
+        let face_key = (face.size.0.to_bits(), face.font, face.shaping);
+        let widths = faces.entry(face_key).or_default();
+        if let Some(kept) = widths.get(content) {
+            return *kept;
+        }
+        if widths.len() >= MOST {
+            widths.clear();
+        }
+        let measured = width(content, face);
+        widths.insert(content.to_owned(), measured);
+        measured
+    })
 }
 
 /// The longest prefix of `content` whose measured width fits in `room` (at least one
@@ -88,6 +128,36 @@ pub(crate) fn fit_ellipsis(content: &str, room: f32, face: Face) -> String {
         width(&shown, face) <= room
     });
     format!("{prefix}{ELLIPSIS}")
+}
+
+/// `fit_ellipsis`, remembered: for the short texts `width_kept` is for, in a room that stays the same.
+pub(crate) fn fit_ellipsis_kept(content: &str, room: f32, face: Face) -> String {
+    use std::collections::HashMap;
+    /// More cut texts than a window shows; past it the memory starts again.
+    const MOST: usize = 1024;
+    type Cuts = HashMap<(u32, Font, text::Shaping, u32), HashMap<String, String>>;
+    thread_local!(static CUTS: std::cell::RefCell<Cuts> = std::cell::RefCell::default());
+    if width_kept(content, face) <= room {
+        return content.to_owned();
+    }
+    CUTS.with_borrow_mut(|cuts| {
+        let key = (
+            face.size.0.to_bits(),
+            face.font,
+            face.shaping,
+            room.to_bits(),
+        );
+        if let Some(kept) = cuts.get(&key).and_then(|cuts| cuts.get(content)) {
+            return kept.clone();
+        }
+        if cuts.values().map(HashMap::len).sum::<usize>() >= MOST {
+            cuts.clear();
+        }
+        let cut = fit_ellipsis(content, room, face);
+        let kept = cuts.entry(key).or_default();
+        kept.insert(content.to_owned(), cut.clone());
+        cut
+    })
 }
 
 /// `content` whole if it fits `room`; otherwise a `…` and the longest tail that fits after it (the
@@ -284,6 +354,21 @@ fn address_cuts(address: &str) -> Vec<String> {
         cuts.push(format!("{ELLIPSIS}{}", &address[last..]));
     }
     cuts
+}
+
+/// The width that, as the most any of `widths` may take, brings their sum down to `room`.
+pub(crate) fn level(widths: &[f32], room: f32) -> f32 {
+    let mut sorted = widths.to_vec();
+    sorted.sort_by(f32::total_cmp);
+    let mut left = room.max(0.0);
+    for (at, width) in sorted.iter().enumerate() {
+        let each = left / (sorted.len() - at) as f32;
+        if *width >= each {
+            return each.floor();
+        }
+        left -= width;
+    }
+    sorted.last().copied().unwrap_or(0.0)
 }
 
 #[cfg(test)]

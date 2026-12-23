@@ -422,7 +422,7 @@ fn rendered_empty_and_populated_chains_exclude_the_mixer() {
         );
         if count == 1 {
             assert_eq!(
-                hit(&geometry, Point::new(4.0 + 400.0, 50.0)),
+                hit(&geometry, Point::new(4.0 + 700.0, 50.0)),
                 Some(DropTarget::Chain {
                     track,
                     before: None
@@ -463,9 +463,9 @@ fn a_chain_drop_far_right_of_the_last_device_appends_and_a_left_half_inserts_bef
     draw(
         element,
         &geometry,
-        Size::new(1600.0, 300.0),
+        Size::new(2400.0, 300.0),
         Point::ORIGIN,
-        Rectangle::new(Point::ORIGIN, Size::new(1600.0, 300.0)),
+        Rectangle::new(Point::ORIGIN, Size::new(2400.0, 300.0)),
     );
     let chain = |before| Some(DropTarget::Chain { track, before });
     // Left half of the first device: before it.
@@ -483,8 +483,8 @@ fn a_chain_drop_far_right_of_the_last_device_appends_and_a_left_half_inserts_bef
         .iter()
         .map(|d| crate::device_chain::width(d, definitions) + crate::style::detail::CHAIN_GAP)
         .sum();
-    assert!(content + 100.0 < 1500.0, "the test chain must leave room");
-    for x in [content + 20.0, content + 100.0, 1500.0] {
+    assert!(content + 100.0 < 2300.0, "the test chain must leave room");
+    for x in [content + 20.0, content + 100.0, 2300.0] {
         assert_eq!(hit(&geometry, Point::new(x, 50.0)), chain(None), "x = {x}");
     }
 }
