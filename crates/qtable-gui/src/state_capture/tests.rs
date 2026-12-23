@@ -171,7 +171,9 @@ fn the_device_row_follows_delete_and_precedes_a_surface_s_definition_rows() {
             "Duplicate",
             "Delete",
             "—",
-            "Capture to New Clip"
+            "Capture to New Clip",
+            "—",
+            "Save Preset"
         ]
     );
     select_devices(&mut app, &[BOP]);
@@ -536,7 +538,7 @@ fn a_path_cell_captures_its_path_variable_alone() {
     let r#box = argument(BOP, TARGET_PATH, "box");
     set(&mut app, &r#box, 3.0);
     select_slot(&mut app, 1);
-    // The PATH cell's subject, as the face builds it.
+    // The VARIABLES cell's subject, as the face builds it.
     let subject = control_subject(&r#box);
     let (enabled, message, _) = row(&control_menu(&app, &subject), "Capture to New Clip").unwrap();
     assert!(enabled);
@@ -582,7 +584,7 @@ fn each_capture_help_text_says_what_it_does() {
 
 /// Every kind of control lets a right press reach the menu wrapper: a number box or a dropdown
 /// must not take the press for itself. Right-presses across a laid-out chain (a Surface with
-/// one control of each kind and two path variables, and a Particles device) and collects the
+/// one control of each kind and two variables, and a Particles device) and collects the
 /// menus they open.
 #[test]
 fn a_right_press_on_every_kind_of_control_opens_its_menu() {
@@ -673,7 +675,7 @@ fn a_right_press_on_every_kind_of_control_opens_its_menu() {
         ("level", "value"),   // Slider
         ("position", "x"),    // a multi-argument parameter's controls
         ("position", "y"),
-        (TARGET_PATH, "box"),   // a PATH cell: number box for a lone range
+        (TARGET_PATH, "box"),   // a VARIABLES cell: number box for a lone range
         (TARGET_PATH, "group"), // and a dropdown otherwise
         ("count", "value"),     // Particles: number box
         ("size", "value"),      // slider

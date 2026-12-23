@@ -31,7 +31,7 @@ pub(crate) enum ClipField {
     PointValue,
     PointCurve,
     LaneMarker(crate::inspector::lane_view::region::Field),
-    /// A path variable's field in the hit row's Path group: by the first selected hit it edits
+    /// A variable's field in the hit row's Variables group: by the first selected hit it edits
     /// and the field's place in the group.
     HitPath {
         event: usize,
@@ -52,9 +52,9 @@ pub(crate) enum SurfaceField {
     EntryPath,
     Definition(usize, DefinitionField),
     Face(bool, usize, usize),
-    /// A path variable's control in the face's PATH section, by the variable's place.
+    /// A variable's control in the face's VARIABLES section, by the variable's place.
     Variable(usize),
-    /// The selected path variable's Name and Values in the entry editor.
+    /// The selected variable's Name and Values in the entry editor.
     VariableName,
     VariableValues,
 }

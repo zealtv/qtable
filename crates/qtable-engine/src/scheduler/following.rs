@@ -1,5 +1,5 @@
-//! Hits that take a path variable from their Surface: the variable is sampled on the scheduler
-//! when the hit is sent, never through project edits (decided 2026-10-17 for every playback
+//! Hits that take a path variable from their Surface, in the address or an argument: the variable
+//! is sampled on the scheduler when the hit is sent, never through project edits (decided 2026-10-17 for every playback
 //! value, and kept for path variables on 2026-12-09).
 //!
 //! A hit's packet is built when the planner picks it, from the stored value. A hit that pins
@@ -19,11 +19,12 @@ use crate::model::{
     DeviceRef, FieldDef, FieldRef, ParameterRef, PathValue, PathValues, SurfaceView, VariableKey,
     VariableValues,
 };
+use crate::sender::osc_type;
 use std::borrow::Cow;
 
 /// A Surface's path variables at one musical instant: the one reading of what
 /// [`Values::in_force`] found there, for a hit that follows them and for a message that reads one
-/// (`{path.box}`).
+/// (`{var.box}`).
 pub(super) enum VariablesThen<'a> {
     /// What automation or a hand gives then, one number for each position.
     Indexed(&'a [super::automation::Position], &'a [f64]),
@@ -108,10 +109,10 @@ pub(super) fn sampled_pins<'p>(
 }
 
 impl Planner {
-    /// The packet a following hit sends instead of `planned`: the same arguments at the address
-    /// its variables give when it is sent through `output`. None when that address is the
-    /// planned one, or the hit no longer resolves (the planned packet then stands, as for any
-    /// hit).
+    /// The packet a following hit sends instead of `planned`: the address and the arguments its
+    /// variables give when it is sent through `output`, with its own arguments beside them. None
+    /// when both are the planned ones, or the hit no longer resolves (the planned packet then
+    /// stands, as for any hit).
     pub(super) fn following_packet(
         &self,
         from: (&Values, Option<Fixed>),
@@ -144,11 +145,17 @@ impl Planner {
         let address = self
             .project
             .resolve_event_address(voice.track, output, &send.piece)?;
-        (address != message.addr).then(|| {
-            OscPacket::Message(OscMessage {
-                addr: address,
-                args: message.args.clone(),
-            })
-        })
+        if address == message.addr && send.filled.is_empty() {
+            return None;
+        }
+        // A variable may fill an argument at an address that never changes.
+        let mut args = message.args.clone();
+        if !send.fill(&mut args, osc_type) && address == message.addr {
+            return None;
+        }
+        Some(OscPacket::Message(OscMessage {
+            addr: address,
+            args,
+        }))
     }
 }

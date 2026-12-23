@@ -896,7 +896,7 @@ fn a_shuffle_over_1024_values_is_refused_when_typed_and_when_loaded() {
 /// The example set: a random debug-id lane that lights one of 49 boxes on every beat.
 #[test]
 fn the_random_debug_id_example_sends_each_beat_to_a_picked_box_and_saves_as_written() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/random-debug-id.ron");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/random-debug-id.qtable");
     let loaded = file::load(&path).unwrap();
     let texts = |slot: usize| -> Vec<String> {
         loaded.track(TRACK).unwrap().slots[slot]

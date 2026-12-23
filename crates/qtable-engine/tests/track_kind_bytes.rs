@@ -1,17 +1,21 @@
-//! Every set the repository keeps (the engine's fixtures, the GUI's and the examples) is what the
+//! Every set the repository keeps (the engine's fixtures, the GUI's, the examples and the device
+//! presets that ship) is what the
 //! writer saves for it: loading it and saving the project gives back the file's own bytes, less
 //! any `//` comment lines at its head, and a second save repeats them. So the saved bytes of every
 //! track kind stay as they were when `StoredKind` and `TrackKind` became one enum (2026-11-15), and
 //! a format change that alters what the writer saves must rewrite the sets with it: run with
 //! `QTABLE_BLESS=1` to write the saved bytes back under each file's comment lines.
 use qtable_engine::file;
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 fn manifest() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// Every `.ron` file the repository keeps as a project.
+/// Every `.ron`, `.qtable` and `.qpreset` file the repository keeps as a project.
 fn sets() -> Vec<PathBuf> {
     let mut found = Vec::new();
     for root in [
@@ -21,13 +25,29 @@ fn sets() -> Vec<PathBuf> {
     ] {
         for entry in fs::read_dir(&root).unwrap() {
             let path = entry.unwrap().path();
-            if path.extension().is_some_and(|e| e == "ron") {
+            if path
+                .extension()
+                .is_some_and(|e| e == "ron" || e == "qtable")
+            {
                 found.push(path);
             }
         }
     }
+    presets(&manifest().join("library/Presets"), &mut found);
     found.sort();
     found
+}
+
+/// The presets that ship, in folders of any depth.
+fn presets(folder: &Path, found: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            presets(&path, found);
+        } else if path.extension().is_some_and(|e| e == "qpreset") {
+            found.push(path);
+        }
+    }
 }
 
 /// The file's leading `//` comment lines, and the rest.
@@ -48,6 +68,16 @@ fn every_kept_set_is_what_the_writer_saves_for_it() {
     let bless = std::env::var_os("QTABLE_BLESS").is_some();
     let sets = sets();
     assert!(sets.len() >= 20, "sets went missing: {sets:?}");
+    assert!(
+        sets.iter()
+            .any(|path| path.ends_with("examples/surfaces.qtable")),
+        "the examples went missing: {sets:?}"
+    );
+    assert!(
+        sets.iter()
+            .any(|path| path.ends_with("AbletonOSC/Song.qpreset")),
+        "the presets went missing: {sets:?}"
+    );
     let mut kinds = [false; 3];
     for path in sets {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();

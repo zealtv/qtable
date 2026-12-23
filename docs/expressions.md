@@ -157,10 +157,10 @@ The rest:
   Quote it to send the text: `pick("1/4", "1/8")`. A set saved before the grammar was widened has such
   items quoted for it when it opens; see [In the set file](#in-the-set-file).
 - **The scope words are kept for reads.** A bare name that starts with `surface`, `target`, `hit`,
-  `path`, `clip`, `set`, `track`, `mixer` or `var` and a dot must be quoted to stay text:
-  `pick("hit.wav", "clip.mov")`. Today `surface` (and `target`) reads a Surface value, `hit.n` the
-  count of hits, and `clip.phase`, `clip.beat`, `set.beat` and `set.tempo` the time; `hit`, `clip` and
-  `set` have no other reads.
+  `var`, `path`, `clip`, `set`, `track` or `mixer` and a dot must be quoted to stay text:
+  `pick("hit.wav", "clip.mov")`. Today `surface` (and `target`) reads a Surface value, `var` (and
+  `path`) a variable, `hit.n` the count of hits, and `clip.phase`, `clip.beat`, `set.beat` and
+  `set.tempo` the time; `hit`, `clip` and `set` have no other reads.
 - **Precedence:** `*`, `/` and `%` bind tighter than `+` and `-`; equals work left to right; brackets
   group. `{1 + 2 * 3}` is 7 and `{(1 + 2) * 3}` is 9.
 - **A number carries its own sign** where a value is expected (`pick(-1, 1)`, `{3 - -4}`); after a value
@@ -520,7 +520,7 @@ Copy Reference writes `surface.`.
 /fade {surface("Layer A").opacity - surface("Layer B").opacity}     the two in one expression
 ```
 
-The scene Two Surfaces in [examples/surfaces.ron](../examples/surfaces.ron) reads and writes two this way.
+The scene Two Surfaces in [examples/surfaces.qtable](../examples/surfaces.qtable) reads and writes two this way.
 
 - **The name is the one on the device's title bar,** matched exactly, capitals and spaces included. Inside its
   quotes write `\"` for a quote and `\\` for a backslash. The rest of the read takes no spaces.
@@ -536,42 +536,44 @@ The scene Two Surfaces in [examples/surfaces.ron](../examples/surfaces.ron) read
   flagged (see "Errors").
 - **Two Surfaces of one name on a track** can't be told apart: a read that names them is refused, or sends
   nothing if it was there first. Rename one.
-- `target("Layer B").opacity` reads the same. A path variable is always read as `{path.box}`.
+- `target("Layer B").opacity` reads the same. A variable is always read as `{var.box}`.
 
-### `path.name`
+### `var.name`
 
-`{path.box}` reads the path variable that the Control Surface on the clip's own track shows as `box`, so a
+`{var.box}` reads the variable that the Control Surface on the clip's own track shows as `box`, so a
 message goes where the Surface points:
 
 ```
-/{path.box}/debug/id               goes to the box the Surface points at
-/box {path.box}                    sends that value as an argument
-/{path.box + 1}/on                 the box after it
-/{pick(path.box, 0)}/flash         that box or box 0
-/level {path.box / 48}             a Float that follows the box
+/{var.box}/debug/id               goes to the box the Surface points at
+/box {var.box}                    sends that value as an argument
+/{var.box + 1}/on                 the box after it
+/{pick(var.box, 0)}/flash         that box or box 0
+/level {var.box / 48}             a Float that follows the box
 ```
 
-- **By name, as the Target Path's braces do.** It is the name shown on the PATH cell. Renaming the variable
+- **`{path.box}` reads the same.** It is the word qtable 4.6 used, and it works everywhere `var.` does. A message
+  keeps the word it was typed with, through a rename too, and a draw gives the same values with either.
+- **By name, as the Target Path's braces do.** It is the name shown on the VARIABLES cell. Renaming the variable
   rewrites each message lane and Triggers row on the track that reads it, in the same undo step, and the
   status bar says how many. Quoted text and other tracks stay as they are. A call that draws and holds the
-  read, such as `rand(0, path.box)`, draws differently after a rename, since a draw follows its spelling. A
+  read, such as `rand(0, var.box)`, draws differently after a rename, since a draw follows its spelling. A
   rename that would give two lanes of one clip the same message is refused.
 - **Which value:** the control's, in force at the hit's own beat: a hand's move, else the clip's envelope
-  there, else the stored value. A value that another hit pins on its own Path isn't read. A Triggers row fired
+  there, else the stored value. A value that another hit pins isn't read. A Triggers row fired
   by hand, by a note or by a key reads it at the moment of the press.
 - **Which type:** an Int where every one of its values is a whole number (`0..48`, `0..3, 8`), and a String
   where every one is a name. One that mixes them (`0..3, main`) can't be an argument, which has one type, and
   still stands in an address. The number is the one the address shows: over `48..0` the first step reads 48.
-- **In an address** it stands alone, since every value a path variable takes makes an address part, or in
-  arithmetic, which is checked against the variable's values: over `0..48`, `path.box + 1` passes and
-  `path.box - 1` is refused with the fix, `max(0, path.box - 1)`.
-- **A hyphen is part of the name:** `path.box-1` is a variable named `box-1`, so a minus needs its spaces.
+- **In an address** it stands alone, since every value a variable takes makes an address part, or in
+  arithmetic, which is checked against the variable's values: over `0..48`, `var.box + 1` passes and
+  `var.box - 1` is refused with the fix, `max(0, var.box - 1)`.
+- **A hyphen is part of the name:** `var.box-1` is a variable named `box-1`, so a minus needs its spaces.
 - **Two Surfaces on a track that both have a `box`** leave it reading nothing, and a message that reads it is
   refused: rename one.
 - An edit to the variable's values that a message can't work with (numbers become a mix, or 0 comes into reach
-  of `path.box - 1`) leaves the message reading nothing, as removing the variable does (see "Errors").
+  of `var.box - 1`) leaves the message reading nothing, as removing the variable does (see "Errors").
 
-Right-click the PATH cell and choose **Copy Reference** to get the text.
+Right-click the VARIABLES cell and choose **Copy Reference** to get the text.
 
 ### `hit.n`
 
@@ -599,7 +601,7 @@ An Int: how many hits of this lane have played since the launch, counting from 0
 ### `clip.phase`, `clip.beat`, `set.beat`, `set.tempo`
 
 Four reads of time, each a Float. The first three come from where the hit sits on the timeline, and the
-fourth from the tempo there (the scene Time and maths in [examples/surfaces.ron](../examples/surfaces.ron) plays one):
+fourth from the tempo there (the scene Time and maths in [examples/surfaces.qtable](../examples/surfaces.qtable) plays one):
 
 | Read | Gives |
 | --- | --- |
@@ -656,7 +658,7 @@ surface.blend = screen                 choose an Enum's option
 surface.blend += 1                     an Enum's next option
 surface.pan += rand(-0.1, 0.1)         a random walk
 surface.pos.y += 0.1                   one argument of several
-path.box = 12                          point the Surface at box 12
+var.box = 12                          point the Surface at box 12
 ```
 
 A count that shows on the Surface and that a hand can reset: give the Surface a parameter `cue`, and type
@@ -667,11 +669,11 @@ surface.cue += 1
 /cue/go {surface.cue}
 ```
 
-[examples/surfaces.ron](../examples/surfaces.ron) plays this: its scenes Cue and Order count, Setter over an
-envelope takes a control from its envelope, and Surface controls sets an Enum, a Toggle and a path variable.
+[examples/surfaces.qtable](../examples/surfaces.qtable) plays this: its scenes Cue and Order count, Setter over an
+envelope takes a control from its envelope, and Surface controls sets an Enum, a Toggle and a variable.
 
 - **The left side** is a read, spelled as any read is ([References](#references)): `surface.key`,
-  `target.key`, one argument of a parameter, a path variable, or, on a track with two Surfaces that have the
+  `target.key`, one argument of a parameter, a variable, or, on a track with two Surfaces that have the
   key, `surface("Layer B").key`. It is checked against the track as it is typed, and renaming the variable or the
   Surface renames it here too. `hit.n` and the time reads (`clip.phase`, `clip.beat`, `set.beat`, `set.tempo`) can't be set.
 - **The right side** is an expression with no braces round it, or a plain value. A bare word there is text,
@@ -683,8 +685,8 @@ envelope takes a control from its envelope, and Surface controls sets an Enum, a
   `surface.step = (surface.step + 1) % 8`.
 - **By kind of control.** A number takes a number. A Toggle takes `true` or `false`, or a number (0 is
   off). An Enum takes one of its options' values with `=`, and steps through its options with `+=` and
-  `-=`, stopping at the ends; `*=` and `/=` are refused there. A path variable whose values are one range
-  (`0..48`) is a number; one with a list of values is a choice, as an Enum is. A control or a path variable
+  `-=`, stopping at the ends; `*=` and `/=` are refused there. A variable whose values are one range
+  (`0..48`) is a number; one with a list of values is a choice, as an Enum is. A control or a variable
   that holds whole numbers rounds each write to one, so `+= 0.4` leaves it where it stands.
 - **When.** Each hit that plays runs the line once, at the hit's own beat, however many outputs the track
   has. A row fired by hand runs it at the press. On one beat the lanes run from the top, and each lane's
@@ -698,8 +700,9 @@ envelope takes a control from its envelope, and Surface controls sets an Enum, a
   itself still moves on the beat, and so does its own message. If a hand moves the control or the clip stops
   between that early send and the beat, the early output has already sent what was to come.
 - **It moves the control as a hand would.** The control shows the new value, and its parameter sends its
-  own message to its own address, by its Send Mode; a value that hasn't changed sends nothing. That message has no
-  promised place among the messages of the hit that wrote it: it may arrive before them or after them. An envelope on
+  own message to its own address, by its Send Mode; a value that hasn't changed sends nothing. On an output that sends
+  on time or late, that message goes before all the messages of the hit that wrote it, those above the setter too. One
+  that the control's Threshold or the output's Budget holds back goes later, and the hit doesn't wait for it. An envelope on
   that control lets go until Re-Enable Automation or the clip's next launch. Typing a setter in a clip whose own
   envelope drives the control says so in the status bar: "This clip's envelope drives surface.gain; the setter
   overrides it".
@@ -713,7 +716,7 @@ read on its right names nothing on the track, its right side has no value (`surf
 option of the control has the value it gives. The lines below it still run.
 
 A setter is refused as a message is: the text stays in its field, the line outlined, and the status bar says why
-("Message: Line 2: surface.gain takes a number"). So is a plain value that is none of an Enum's or a path
+("Message: Line 2: surface.gain takes a number"). So is a plain value that is none of an Enum's or a
 variable's options, with the ones there are: "surface.blend has no option scren: normal, screen, add". Only a hit can
 tell for a value that is worked out, such as `pick(normal, scren)`, so that is taken and says so when it runs. So does
 a line whose option has been renamed or removed since: it stays as typed, and the set still opens.
@@ -724,7 +727,7 @@ does, and what its control holds now, after any write:
 
 - "surface.gain += 0.1: adds 0.1 to Gain on Layer at each hit; now 0.60"
 - "surface.blend += 1: steps Blend on Layer on by 1 at each hit; now screen"
-- "path.box = 12: sets path variable box on Layer to 12 at each hit; now 3"
+- "var.box = 12: sets variable box on Layer to 12 at each hit; now 3"
 - "surface.gone = 1" on a track without that key: "surface.gone: no such parameter on this track's Surface;
   writes nothing"
 
@@ -876,7 +879,7 @@ field, outlined, and the status bar says why. Nothing is stored and nothing play
 | `{surface("Layer").opacity}`, where two Surfaces are named Layer | two Surfaces on this track are named 'Layer'; rename one |
 | `{surface(Layer B).opacity}` | surface(…) takes a Surface's name in quotes: surface("Layer B").opacity |
 | `{surface("Layer B")}` | surface("Layer B") needs a parameter's key: {surface("Layer B").opacity} |
-| `{path("Layer B").box}` | a path variable is read by its name: {path.box} |
+| `{var("Layer B").box}` | a variable is read by its name: {var.box} |
 | `{surface.gain-2}` | no parameter 'gain-2' on this track's Surface: opacity, gain, pos; to subtract, write surface.gain - 2 |
 | `{surface.flash}`, an event's key | flash is an event; a read takes a parameter: opacity, gain, pos |
 | `{surface.Cut Off}`, a name shown on the face | Cut Off's key is cutoff: {surface.cutoff} |
@@ -892,13 +895,13 @@ field, outlined, and the status bar says why. Nothing is stored and nothing play
 | `/{round(8 / surface.box)}/x` | an address needs a value at every send, and surface.box can be 0: / 0 has none |
 | `{surface.blend * 2}`, text | text can't take part in arithmetic: surface.blend |
 | `{surface.gain, 1}` | braces in a message hold an expression: {pick(surface.gain, 1)} |
-| `{path.bx}` | no path variable 'bx' on this track's Surface: box, group |
-| `{path.box-1}` | no path variable 'box-1' on this track's Surface: box, group; to subtract, write path.box - 1 |
-| `{path.box}`, where two Surfaces have one | two Surfaces on this track have a path variable 'box' |
-| `{box}`, `/{box}/x`, a path variable with no scope | did you mean {path.box}? |
-| `/{path.box - 1}/x` | an address can't take -1, which path.box - 1 can reach; write max(0, path.box - 1) |
-| `{path.dest}`, over `0..3, main` | path.dest has numbers and names among its values, so it reads only in an address |
-| `{path.box.x}` | a path variable is read by its name: {path.box} |
+| `{var.bx}` | no variable 'bx' on this track's Surface: box, group |
+| `{var.box-1}` | no variable 'box-1' on this track's Surface: box, group; to subtract, write var.box - 1 |
+| `{var.box}`, where two Surfaces have one | two Surfaces on this track have a variable 'box' |
+| `{box}`, `/{box}/x`, a variable with no scope | did you mean {var.box}? |
+| `/{var.box - 1}/x` | an address can't take -1, which var.box - 1 can reach; write max(0, var.box - 1) |
+| `{var.dest}`, over `0..3, main` | var.dest has numbers and names among its values, so it reads only in an address |
+| `{var.box.x}` | a variable is read by its name: {var.box} |
 | `{surface.opacity}` in a Triggers row on a track with no Surface | this track has no Surface |
 
 A key listed in a refusal appears once, even where two Surfaces on the track both have it. A reference
@@ -907,7 +910,7 @@ refuses with the scope word it was typed with (`target.` or `surface.`).
 **A read spelled outside braces** is no error: `/a surface.opacity` sends the text `surface.opacity`, as
 a message always sent a word. The edit goes through, and the status bar says "surface.opacity outside
 braces sends as text; {surface.opacity} reads the value" (with several, how many). The other reads get
-the same notice: `path.box`, `hit.n`, `clip.phase`, `clip.beat`, `set.beat` and `set.tempo`. Quote the word to mean
+the same notice: `var.box`, `hit.n`, `clip.phase`, `clip.beat`, `set.beat` and `set.tempo`. Quote the word to mean
 the text: `"surface.opacity"` says nothing.
 
 **A reference that comes to name nothing later** (its parameter removed, its Surface deleted, or left
@@ -923,7 +926,7 @@ surface.opacity on this track"), and so does one fired with no clip playing on i
 on this track"). Undo, or a parameter with
 that key, brings it back. Such a message can still be retyped around the reference it holds (its
 address, its other values): the edit is taken, and the status bar says "1 message refers to a
-parameter or path variable its track doesn't have". A reference the retyping adds is checked as any typed one.
+parameter or variable its track doesn't have". A reference the retyping adds is checked as any typed one.
 
 ## How an expression reads
 
@@ -932,7 +935,7 @@ parameter or path variable its track doesn't have". A reference the retyping add
   "pick(0..48): one of 49 values, chosen at each send"; "shuffle(0..48): each of 49 values once, then
   reshuffled"; "step(48..0): 49 values in order, then from the start"; "rand(0.2, 0.8): a Float from 0.2
   to 0.8, chosen at each send"; "surface.opacity: Opacity on Layer, a Float, read at each send; now
-  0.80"; "path.box: path variable box on Layer, a whole number from 0 to 48, read at each send; now 3". A
+  0.80"; "var.box: variable box on Layer, a whole number from 0 to 48, read at each send; now 3". A
   larger expression that reads a Surface says what it gives, and its value now where nothing in it
   draws, then a line for each value it reads: "surface.opacity * 0.5: a Float, worked out at each send; now
   0.40". "Now" is the value in force: a hand's, an envelope's or a setter's, else the stored one. Pointing at one
@@ -957,7 +960,7 @@ was widened, opens with each bare set item that would now read otherwise quoted 
 text it sent: `pick(1/4, 1/8)` opens as `pick("1/4", "1/8")`, `/{pick(1-2, 5)}/x` as
 `/{pick("1-2", 5)}/x`, `pick(hit.wav, a)` as `pick("hit.wav", a)` and `pick(a;b, c)` as `pick("a;b", c)`.
 A draw name stores as typed, inside the expression's text, and so do `chance`, `hit.n` and the time
-reads: none changes the file's shape. `path.box` stores as typed too, by the variable's name. Those picks
+reads: none changes the file's shape. `var.box` stores as typed too, by the variable's name. Those picks
 draw anew once, since a draw follows its spelling. See "Expressions in messages" and "Surface references in
 messages" in [file-format.md](file-format.md). A hit's chance stores on the hit as `chance: 25`, and
 isn't written at 100; see "A hit's chance" there.
@@ -968,17 +971,17 @@ Two features share the braces and work differently:
 
 | | Example | Worked out | Where |
 | --- | --- | --- | --- |
-| A **path variable** | `/kites/{box}` | at each send, from the Surface's own value | a Target Path only |
+| A **variable** | `/kites/{box}` | at each send, from the Surface's own value | a Target Path; an argument takes one from its Control menu, without braces |
 | **Fill** | `/{0..48}/debug/id` | once, as you type: one Triggers row per value | a Triggers device's new-row field |
 | An **expression** | `/{pick(0..48)}/debug/id` | at each send | a message lane, a Triggers row |
 
-- A path variable is declared on a Control Surface and placed in its Target Path by name. See "Path variables"
+- A variable is declared on a Control Surface and placed in its Target Path by name. See "Variables"
   in the README.
 - Fill turns one typed line into many rows in a Triggers device's new-row field. A brace group fills
   only when it holds `..` or a comma outside brackets and quotes. A lone name or number (`{intro}`,
   `{box}`, `{7}`) stays for the row to read, which refuses it: "a plain value needs no braces:
   intro". Function calls and arithmetic stay too: `/{0..7}/fire {rand(0, 127)}` makes eight rows that each send a random value. A fill's
-  values follow the path-variable rules: whole numbers from 0 up, and names without spaces. See
+  values follow the variable rules: whole numbers from 0 up, and names without spaces. See
   [triggers.md](triggers.md).
 - In a clip's Message field, braces holding a bare set are refused with a hint:
   `/{0..49}/debug/id` says "braces in a message hold an expression: {pick(0..49)}".

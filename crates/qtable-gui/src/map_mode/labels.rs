@@ -171,7 +171,7 @@ pub(crate) fn parse_sensitivity(text: &str) -> Result<f64, String> {
     let percent = text.strip_suffix('%').unwrap_or(text).trim();
     let [low, high] = SENSITIVITY_RANGE.map(|factor| factor * 100.0);
     match percent.parse::<f64>() {
-        Ok(value) if value.is_finite() && (low..=high).contains(&value) => Ok(value / 100.0),
+        Ok(value) if value.is_finite() => Ok(value.clamp(low, high) / 100.0),
         _ => Err(format!(
             "Enter a percentage between {} and {}",
             trim_fraction(low),
@@ -250,7 +250,7 @@ pub(crate) fn parse_limit(limits: &Limits, text: &str) -> Result<f64, String> {
         Limits::Window => {
             let percent = text.strip_suffix('%').unwrap_or(text).trim();
             match percent.parse::<f64>() {
-                Ok(value) if (0.0..=100.0).contains(&value) => Ok(value / 100.0),
+                Ok(value) if value.is_finite() => Ok(value.clamp(0.0, 100.0) / 100.0),
                 _ => Err("Enter a percentage between 0 and 100".into()),
             }
         }
@@ -261,14 +261,10 @@ pub(crate) fn parse_limit(limits: &Limits, text: &str) -> Result<f64, String> {
                 .filter(|value| value.is_finite())
                 .ok_or("Enter a valid number")?;
             let value = if *integer { value.round() } else { value };
-            match range {
-                Some([low, high]) if value < *low || value > *high => Err(format!(
-                    "Enter a value between {} and {}",
-                    format_float(*low, Some(4)),
-                    format_float(*high, Some(4))
-                )),
-                _ => Ok(value),
-            }
+            Ok(match range {
+                Some([low, high]) => value.max(*low).min(*high),
+                None => value,
+            })
         }
         Limits::None | Limits::Choice(_) | Limits::Switch => {
             Err("Choose a value from the list".into())

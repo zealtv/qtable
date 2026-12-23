@@ -42,6 +42,49 @@ pub(crate) fn title_text<'a>(theme: Theme, label: String, enabled: bool) -> text
         .color(title_ink(theme, enabled))
 }
 
+/// The ink of a title's variable mark: lit, the colour a selected cell's edge takes, so the mark
+/// and the variable's own cell read as one selection, on an inactive owner too; otherwise dimmer
+/// than the title beside it, or as dim as an inactive owner's.
+pub(crate) fn variable_mark_ink(theme: Theme, enabled: bool, lit: bool) -> iced::Color {
+    match (lit, enabled) {
+        (true, _) => theme.selection_background,
+        (false, true) => theme.path_parent,
+        (false, false) => theme.text_disabled,
+    }
+}
+
+/// What a title's variable mark reads: a variable's braces, holding no name.
+pub(crate) const VARIABLE_MARK: &str = "{ }";
+
+/// A cell title and, for an owner that takes a variable, its mark at the strip's right
+/// (`Some(lit)`). The title fills what the mark leaves and is cut short there, so the mark is always
+/// whole and the strip keeps its size.
+pub(crate) fn marked_title<'a, M: 'a>(
+    theme: Theme,
+    label: String,
+    enabled: bool,
+    mark: Option<bool>,
+) -> Element<'a, M> {
+    let title = container(title_text(theme, label, enabled).wrapping(text::Wrapping::None))
+        .width(Length::Fill)
+        .height(detail::DEVICE_CELL_STRIP)
+        .align_y(iced::alignment::Vertical::Center)
+        .clip(true);
+    let mark = mark.map(|lit| {
+        container(
+            text(VARIABLE_MARK)
+                .size(detail::NOTE_TEXT_SIZE)
+                .color(variable_mark_ink(theme, enabled, lit))
+                .wrapping(text::Wrapping::None),
+        )
+        .padding(iced::Padding::ZERO.horizontal(detail::DEVICE_CELL_PADDING))
+    });
+    iced::widget::row![title]
+        .push(mark)
+        .align_y(iced::Alignment::Center)
+        .into()
+}
+
 /// A title strip's border: square, except the top corners follow the 1 px edge around the
 /// owner, whose own corners have radius `outer`, so the strip doesn't poke past the curve.
 pub(crate) fn strip_border(outer: f32) -> iced::Border {
@@ -203,6 +246,27 @@ mod tests {
         let theme = crate::control::LIVE_DARK;
         assert_eq!(title_ink(theme, true), theme.control_foreground);
         assert_eq!(title_ink(theme, false), theme.text_disabled);
+    }
+
+    /// Told apart from the strip it stands on, and lit from dim, whatever the owner's state.
+    #[test]
+    fn a_variable_mark_reads_on_the_title_strip_lit_and_dim() {
+        let theme = crate::control::LIVE_DARK;
+        let contrast = |ink: iced::Color| {
+            let (a, b) = (
+                ink.relative_luminance(),
+                theme.device_title_background.relative_luminance(),
+            );
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        };
+        for enabled in [true, false] {
+            let [dim, lit] = [false, true].map(|lit| variable_mark_ink(theme, enabled, lit));
+            assert!(contrast(lit) > 4.5, "{}", contrast(lit));
+            assert!(contrast(lit) > 2.0 * contrast(dim));
+            // As readable as an inactive title at the least, and never as strong as an active one.
+            assert!(contrast(dim) >= contrast(title_ink(theme, false)));
+            assert!(contrast(dim) < contrast(title_ink(theme, true)));
+        }
     }
 
     #[test]

@@ -75,6 +75,7 @@ pub(crate) fn update(app: &mut App, message: Message) -> Task<Message> {
     let previous = app.command_context.replace(context);
     let ends_span = crate::gesture_steps::ends_span(app, &message);
     crate::gesture_steps::track_pointer(app, &message);
+    let listed = shows_browser(app);
     let task = if matches!(message, Message::PointerPressed) {
         // Only the gesture bookkeeping hears of a press; no widget or draft acts on it.
         Task::none()
@@ -94,7 +95,20 @@ pub(crate) fn update(app: &mut App, message: Message) -> Task<Message> {
     if ends_span {
         crate::gesture_steps::boundary(app);
     }
-    task
+    // However the Browser came to show, its presets are listed as they are now.
+    let task = if !listed && shows_browser(app) {
+        Task::batch([task, crate::browser::presets::rescan(app)])
+    } else {
+        task
+    };
+    match crate::browser::presets::read_wanted(app) {
+        Some(reads) => Task::batch([task, reads]),
+        None => task,
+    }
+}
+
+fn shows_browser(app: &App) -> bool {
+    crate::sidebar::shows(app, crate::sidebar::ColumnView::Browser)
 }
 
 fn update_received(app: &mut App, message: Message) -> Task<Message> {
@@ -144,9 +158,20 @@ fn update_received(app: &mut App, message: Message) -> Task<Message> {
                         | crate::inspector::Message::ControlFocused(_)
                 )
                 | Message::Remote(crate::remote::Action::Wake | crate::remote::Action::Error(_))
+                | Message::Presets(
+                    crate::browser::presets::Action::Rescan
+                        | crate::browser::presets::Action::Scanned(..)
+                        | crate::browser::presets::Action::Read(..)
+                        | crate::browser::presets::Action::Shown(_)
+                        | crate::browser::presets::Action::Saved(..)
+                )
                 | Message::Tick
                 | Message::Info(_)
+                | Message::Sidebar(crate::sidebar::Action::Monitor(
+                    crate::sidebar::monitor::Action::Scrolled(_)
+                ))
                 | Message::ControlFocused(_)
+                | Message::ControlLeft(_)
                 | Message::Grid(grid::Action::ControlFocused(_))
                 | Message::CursorMoved(_)
                 | Message::WindowResized(_)
@@ -229,6 +254,7 @@ fn update_received(app: &mut App, message: Message) -> Task<Message> {
     crate::meter_popup::sync_focus(app);
     crate::detail_switch::reconcile(app);
     crate::device_chain::reconcile(app);
+    let followed = crate::sidebar::monitor::follow(app);
     crate::inspector::event_editor::reconcile(app);
     if let Some(key) = submitted {
         if let Some(error) = crate::field_focus::error(app, key) {
@@ -249,6 +275,7 @@ fn update_received(app: &mut App, message: Message) -> Task<Message> {
     }
     Task::batch([
         task,
+        followed,
         crate::browser::reveal(app),
         crate::device_chain::triggers_face::reveal(app),
     ])
@@ -256,6 +283,7 @@ fn update_received(app: &mut App, message: Message) -> Task<Message> {
 
 fn update_inner(app: &mut App, message: Message) -> Task<Message> {
     match message {
+        Message::Sidebar(action) => return crate::sidebar::update(app, action),
         Message::Browser(action) => {
             if matches!(action, crate::browser::Action::Release) {
                 // The window-wide left release.
@@ -369,6 +397,11 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             }
             app.control_focus.claim(id)
         }
+        Message::ControlLeft(id) => {
+            if app.control_focus.has(id) {
+                app.control_focus.clear();
+            }
+        }
         Message::TabField(backwards) => {
             crate::typing::commit(app, &[Draft::Field]);
             app.control_focus.clear();
@@ -456,6 +489,11 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             }
             if let Some(task) =
                 crate::device_chain::surface_face::keyboard(app, &key, modifiers, ignored)
+            {
+                return task;
+            }
+            if let Some(task) =
+                crate::device_chain::particles_face::keyboard(app, &key, modifiers, ignored)
             {
                 return task;
             }
@@ -627,6 +665,7 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             app.status
                 .poll(&app.snapshot.status, std::time::Instant::now());
             crate::device_chain::monitor_face::poll(app);
+            let monitor = crate::sidebar::monitor::poll(app);
             crate::device_chain::particles_face::points::poll(app);
             crate::capture::on_tick(app);
             app.tick_count = app.tick_count.wrapping_add(1);
@@ -634,6 +673,7 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             let mappings = crate::map_mode::follow(app);
             return Task::batch([
                 mappings,
+                monitor,
                 #[cfg(any(test, feature = "dev-hooks"))]
                 crate::device_chain::monitor_face::inspection::capture(app),
                 // Keys drain synchronously inside their adapter; their nested update's
@@ -669,6 +709,19 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
         Message::Grid(grid::Action::DragScrollScenes { offset }) => {
             app.scene_follow.scrolled(offset as f32);
             return grid::scroll_scenes(offset as f32);
+        }
+        Message::Grid(grid::Action::DragScrollClips { columns, rows }) => {
+            let mut tasks = Vec::new();
+            if let Some(offset) = columns {
+                app.grid_scroll_x = offset;
+                let region = qtable_engine::model::Region::Tracks;
+                tasks.push(grid::scroll_columns(region, false, offset));
+            }
+            if let Some(offset) = rows {
+                app.scene_follow.scrolled(offset as f32);
+                tasks.push(grid::scroll_scenes(offset as f32));
+            }
+            return Task::batch(tasks);
         }
         Message::Grid(grid::Action::ScrollColumns {
             region,
@@ -719,6 +772,7 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
         Message::Remote(action) => remote::update(app, action),
         Message::Settings(action) => crate::settings_pane::update(app, action),
         Message::Receivers(action) => return crate::browser::receivers::update(app, action),
+        Message::Presets(action) => return crate::browser::presets::update(app, action),
         Message::Play => execute(app, Command::Play),
         Message::Stop => execute(app, Command::Stop),
         Message::GlobalQuantisation(value) => execute(app, Command::SetGlobalQuantisation(value)),

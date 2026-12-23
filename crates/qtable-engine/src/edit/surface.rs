@@ -2,13 +2,16 @@
 //! variables, an event's current value and which definition it uses are the instance's;
 //! everything about the entries is the definition's (`DefinitionEdit`), shared by every Surface
 //! that uses it.
-use super::EditReport;
+use super::{EditReport, argument_variable};
 use crate::model::*;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SurfaceEdit {
     /// Set the Target Path. Its braces must each name a path variable this Surface declares.
     SetPath(String),
+    /// Whether this Surface sends its values by itself, as Play makes it. The switch belongs to the
+    /// Surface, not to its definition, and turning it sends nothing.
+    SetSendAtPlay(bool),
     /// Declare a path variable named `name` (its key made from the name) and append `/{name}` to
     /// the Target Path, so it works at once.
     AddVariable {
@@ -16,17 +19,20 @@ pub enum SurfaceEdit {
         values: VariableValues,
     },
     /// Remove a path variable and its braces from the Target Path. Hits that pinned it follow
-    /// the Surface again; the report counts them (`unpinned_hits`).
+    /// the Surface again; the report counts them (`unpinned_hits`). Refused while an argument
+    /// takes it.
     RemoveVariable(VariableKey),
     /// Rename a path variable, rewriting its braces in the Target Path and each message on the
-    /// track that reads it by name (`{path.box}`; decided 2026-12-22), which the report counts
+    /// track that reads it by name (`{var.box}`; decided 2026-12-22), which the report counts
     /// (`renamed_messages`). Hits refer to its key, so they keep their values. A message whose
     /// reference doesn't name this variable alone, before or after, stays as typed: where another
     /// Surface on the track already has the new name, the messages dangle and are counted as such.
+    /// One that arguments take is renamed in the definition and on every Surface sharing it
+    /// (`shared_definition_users`).
     RenameVariable { variable: VariableKey, name: String },
     /// Give a path variable another set of values. Hits that pinned a value outside it follow the
     /// Surface again (counted in `unpinned_hits`), and a control value outside it goes back to the
-    /// first.
+    /// first. Refused where an argument that takes the variable couldn't send them.
     SetVariableValues {
         variable: VariableKey,
         values: VariableValues,
@@ -39,7 +45,8 @@ pub enum SurfaceEdit {
     },
     /// Point this Surface at another definition already in the set, conforming its values, hits
     /// and lanes by entry and argument key as `ReplaceDefinition` does. This is how two Surfaces
-    /// come to share one definition: deliberately (decided 2026-12-06). A definition left with
+    /// come to share one definition: deliberately (decided 2026-12-06). A variable the
+    /// definition's arguments take and this Surface lacks is copied from the first Surface using it. A definition left with
     /// no Surface goes in the same edit.
     UseDefinition(DefinitionId),
     /// Give this Surface a copy of its definition under a fresh id, with the same keys, so its
@@ -74,6 +81,7 @@ pub(super) fn apply(
             instance.path = Path::checked_by_caller(lead_with_slash(text));
             instance.validate_path(validate_address)?;
         }
+        SurfaceEdit::SetSendAtPlay(on) => instance_mut(track, device).send_at_play = on,
         SurfaceEdit::AddVariable { name, values } => {
             let instance = instance_mut(track, device);
             let key = VariableKey::fresh(&instance.variables, &name);
@@ -87,6 +95,12 @@ pub(super) fn apply(
         SurfaceEdit::RemoveVariable(key) => {
             let instance = instance_mut(track, device);
             let index = variable_index(instance, &key)?;
+            let used = definitions.get(id).expect("resolved above");
+            if let Some(refusal) =
+                argument_variable::refuse_delete(used, &instance.variables[index].name)
+            {
+                return Err(refusal);
+            }
             let gone = instance.variables.remove(index);
             instance.path =
                 Path::checked_by_caller(remove_braces(instance.path.as_str(), &gone.name));
@@ -94,31 +108,7 @@ pub(super) fn apply(
             return Ok(unpin(track, device));
         }
         SurfaceEdit::RenameVariable { variable, name } => {
-            // Whether a message on this track that reads `name` reads this variable.
-            let names_it = |track: &Track, name: &str| {
-                track
-                    .resolve_path_variable(definitions, &Reference::variable(name))
-                    .is_ok_and(|found| {
-                        found.surface.id() == device && found.variable.key == variable
-                    })
-            };
-            let read = track
-                .device(device)
-                .and_then(Device::surface)
-                .and_then(|surface| surface.variable(&variable))
-                .is_some_and(|held| names_it(track, &held.name));
-            let instance = instance_mut(track, device);
-            let index = variable_index(instance, &variable)?;
-            let old = std::mem::replace(&mut instance.variables[index].name, name.clone());
-            instance.path =
-                Path::checked_by_caller(rename_braces(instance.path.as_str(), &old, &name));
-            instance.validate_path(validate_address)?;
-            if name != old && read && names_it(track, &name) {
-                let read = Reference::variable(&old);
-                return super::messages::rename_reads(track, &old, &name, &|held| {
-                    (*held == read).then(|| Reference::variable(&name))
-                });
-            }
+            return rename_variable(project, id, device, &variable, &name);
         }
         SurfaceEdit::SetVariableValues { variable, values } => {
             let instance = instance_mut(track, device);
@@ -162,6 +152,7 @@ pub(super) fn apply(
             let mut report = EditReport::default();
             super::definition::conform_user(project, track, device, &old, &new, &mut report)?;
             owner(project, device).definition = new_id;
+            argument_variable::share_missing(project, new_id);
             return Ok(report);
         }
         SurfaceEdit::MakeUnique => {
@@ -176,12 +167,89 @@ pub(super) fn apply(
     Ok(EditReport::default())
 }
 
+/// Rename `variable` of the Surface `device`, which uses definition `id`: its braces, and each
+/// message on its track that reads it. Where arguments of the definition take it, the same name
+/// changes in the definition and on every Surface sharing it, since the name is the link.
+fn rename_variable(
+    project: &mut Project,
+    id: DefinitionId,
+    device: DeviceId,
+    variable: &VariableKey,
+    name: &str,
+) -> Result<EditReport, ModelError> {
+    let (track, _) = project.device(device).expect("resolved by the caller");
+    let track = track.id;
+    let old = project
+        .surface_view(device)
+        .and_then(|surface| surface.variable(variable))
+        .ok_or_else(|| err("variable not found"))?
+        .name
+        .clone();
+    let linked = argument_variable::uses(project.definitions.get(id).expect("in use"), &old);
+    let users: Vec<(TrackId, DeviceId, VariableKey)> = if linked {
+        let held = |device| {
+            let surface = project.surface_view(device)?;
+            surface.instance.variable_named(&old)
+        };
+        project
+            .users_of(id)
+            .into_iter()
+            .filter_map(|(track, device)| Some((track, device, held(device)?.key.clone())))
+            .collect()
+    } else {
+        vec![(track, device, variable.clone())]
+    };
+    // Whether a message on the Surface's track that reads `name` reads this variable.
+    let names_it =
+        |project: &Project, (track, device, key): &(TrackId, DeviceId, VariableKey), name: &str| {
+            project.track(*track).is_some_and(|track| {
+                track
+                    .resolve_path_variable(&project.definitions, &Reference::variable(name))
+                    .is_ok_and(|found| found.surface.id() == *device && found.variable.key == *key)
+            })
+        };
+    let read: Vec<bool> = users.iter().map(|u| names_it(project, u, &old)).collect();
+    for (_, sharing, key) in &users {
+        let surface = project.surface_view(*sharing).expect("a user").instance;
+        if *sharing != device && name != old && surface.variable_named(name).is_some() {
+            return Err(ModelError(format!(
+                "{} already has a variable named {name}",
+                argument_variable::place(project, *sharing)
+            )));
+        }
+        let instance = owner(project, *sharing);
+        let index = variable_index(instance, key)?;
+        instance.variables[index].name = name.to_owned();
+        instance.path = Path::checked_by_caller(rename_braces(instance.path.as_str(), &old, name));
+        instance.validate_path(validate_address)?;
+    }
+    let mut report = EditReport::default();
+    if name == old {
+        return Ok(report);
+    }
+    if linked {
+        let definition = project.definitions.get_mut(id).expect("in use");
+        definition.rename_variable(&old, name);
+    }
+    for (user, read) in users.iter().zip(read) {
+        if !read || !names_it(project, user, name) {
+            continue;
+        }
+        let reference = Reference::variable(&old);
+        let track = project.track_mut(user.0).expect("a user's track");
+        report.absorb(super::messages::rename_reads(track, &old, name, &|held| {
+            (*held == reference).then(|| Reference::variable(name))
+        })?);
+    }
+    Ok(report)
+}
+
 fn variable_index(instance: &SurfaceDevice, key: &VariableKey) -> Result<usize, ModelError> {
     instance
         .variables
         .iter()
         .position(|v| &v.key == key)
-        .ok_or_else(|| err("path variable not found"))
+        .ok_or_else(|| err("variable not found"))
 }
 
 /// Drop every pinned value on `track`'s hits of Surface `device` that no longer fits it, and
@@ -233,7 +301,7 @@ fn instance_mut(track: &mut Track, device: DeviceId) -> &mut SurfaceDevice {
 
 /// The current value an event argument takes from `argument`, which a bang sends. Parameter
 /// values go through `SetParameter`.
-fn event_value(
+pub(super) fn event_value(
     f: &FieldDef,
     is_parameter: bool,
     argument: OscArgument,

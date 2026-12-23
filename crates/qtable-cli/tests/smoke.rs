@@ -7,7 +7,7 @@ fn play_status_quit_prints_project_tracks_and_exits_successfully() {
     let receiver = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let mut project = qtable_engine::file::load(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../examples/generic-receiver.ron"
+        "/../../examples/generic-receiver.qtable"
     ))
     .unwrap();
     for destination in &mut project.outputs {
@@ -55,12 +55,12 @@ fn run_example(input: &[u8]) -> (std::process::ExitStatus, String) {
     (status, stderr)
 }
 
-/// Run `qtable play` on `examples/<name>.ron`, its outputs sent to a socket of ours, with `input`
+/// Run `qtable play` on `examples/<name>.qtable`, its outputs sent to a socket of ours, with `input`
 /// on stdin; returns the exit status, standard output and standard error.
 fn run_set(name: &str, input: &[u8]) -> (std::process::ExitStatus, String, String) {
     let receiver = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let mut project = qtable_engine::file::load(format!(
-        "{}/../../examples/{name}.ron",
+        "{}/../../examples/{name}.qtable",
         env!("CARGO_MANIFEST_DIR")
     ))
     .unwrap();
@@ -135,7 +135,7 @@ fn version_and_help_print_and_exit_zero() {
         let output = qtable(flag);
         assert_eq!(output.status.code(), Some(0));
         let text = String::from_utf8_lossy(&output.stdout);
-        assert!(text.contains("qtable play <project.ron>"), "{text}");
+        assert!(text.contains("qtable play <project.qtable>"), "{text}");
         assert!(text.contains("may change before"), "{text}");
     }
     let output = qtable("nonsense");

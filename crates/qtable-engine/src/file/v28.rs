@@ -16,8 +16,11 @@
 //!   attributes. It edits only [`Project28::upgrade`] and the `upgrade` of each type it reshaped,
 //!   to carry the old shape into the live model.
 //! - **Leaf types stay live until they change.** A type no later format touches (`Slot`, `Clip`,
-//!   `Lane`, `Definitions`...) is read through the live model. Its first change brings
+//!   `Lane`...) is read through the live model. Its first change brings
 //!   its copy here, under the rule above.
+//!
+//! A Control Surface and the definitions are read through format 29's copies
+//! (`v29::SurfaceDevice29`, `v29::Definitions29`), since no format from 24 to 29 changed them.
 //!
 //! Format 28 stores the Triggers device kind and takes a target reference as text inside a stored
 //! expression; it holds no field the next format lacks.
@@ -60,7 +63,7 @@ struct Project28 {
     scenes: Vec<Scene>,
     main: Track28,
     mappings: Vec<RemoteMapping>,
-    definitions: Definitions,
+    definitions: super::v29::Definitions29,
     lane_label_width: Option<u16>,
 }
 
@@ -78,7 +81,7 @@ impl Default for Project28 {
             scenes: Vec::new(),
             main: Track28::main(),
             mappings: Vec::new(),
-            definitions: Definitions::default(),
+            definitions: super::v29::Definitions29::default(),
             lane_label_width: None,
         }
     }
@@ -99,7 +102,7 @@ impl Project28 {
             scenes: self.scenes,
             main: self.main.upgrade(),
             mappings: self.mappings,
-            definitions: self.definitions,
+            definitions: self.definitions.upgrade(),
             lane_label_width: self.lane_label_width,
         }
     }
@@ -202,7 +205,7 @@ fn yes_by_default() -> bool {
 /// The device kinds format 28 holds.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 enum DeviceKind28 {
-    Target(SurfaceDevice),
+    Target(super::v29::SurfaceDevice29),
     Monitor(MonitorDevice),
     Particles(Box<ParticlesDevice>),
     Triggers(TriggersDevice28),
@@ -220,7 +223,7 @@ impl Device28 {
             active: self.active,
             expanded: self.expanded,
             kind: match self.kind {
-                DeviceKind28::Target(target) => DeviceKind::Surface(target),
+                DeviceKind28::Target(target) => DeviceKind::Surface(target.upgrade()),
                 DeviceKind28::Monitor(monitor) => DeviceKind::Monitor(monitor),
                 DeviceKind28::Particles(particles) => DeviceKind::Particles(particles),
                 DeviceKind28::Triggers(triggers) => DeviceKind::Triggers(triggers.upgrade()),

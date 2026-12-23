@@ -47,6 +47,8 @@ pub(crate) fn entries(project: &Project, track: TrackId, slot: usize) -> Vec<Dev
                     parameter
                         .fields
                         .iter()
+                        // One that takes a variable has no value of its own to draw.
+                        .filter(|field| field.variable.is_none())
                         .map(|field| {
                             let argument = ArgumentRef {
                                 device,

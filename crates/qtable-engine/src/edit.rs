@@ -5,6 +5,8 @@ use crate::model::{
     Route, SceneId, Slot, Track, TrackId,
 };
 
+mod argument_variable;
+pub use argument_variable::FieldVariable;
 mod capture;
 pub use capture::{CaptureDestination, device_arguments, new_clip_slot};
 mod clips;
@@ -19,7 +21,7 @@ pub use groups::grouping_plan;
 mod import;
 pub use import::{ImportOutput, ImportReceiver, ImportSurface};
 mod label;
-pub use label::imports;
+pub use label::silent;
 mod lane_list;
 mod lanes;
 mod mappings;
@@ -31,6 +33,8 @@ pub(crate) use mappings::{deleted_mappings, remove_deleted_controls};
 pub use placement::{PlacementPlan, placement_plan};
 mod mixer;
 mod paste_tracks;
+mod preset;
+pub use preset::{Preset, PresetOutput};
 mod rehome;
 mod relative;
 mod replace_range;
@@ -43,7 +47,7 @@ use groups::get_group;
 
 pub use definition::{DefinitionEdit, NewSurface, PlacedDefinition};
 pub use lanes::{LaneContent, LaneEdit, LaneKey, PointReplacement};
-pub use rehome::Carried;
+pub use rehome::{Carried, CarriedVariable};
 pub use report::EditReport;
 pub use surface::SurfaceEdit;
 pub use triggers::{NewTriggerRow, TriggersEdit};
@@ -74,6 +78,15 @@ pub enum ProjectEdit {
         devices: Vec<crate::model::Device>,
         definitions: crate::model::Definitions,
         /// As `AddDevice`'s: all in this gap, or with none each where its role lands.
+        at: Option<crate::model::ChainGap>,
+    },
+    /// Place a preset: its device as `PasteDevices` places one, and the track routed to each Output
+    /// it names, one the set already has or a new one (`Preset`). Boxed: it carries a whole
+    /// definition.
+    LoadPreset {
+        track: TrackId,
+        preset: Box<Preset>,
+        /// As `AddDevice`'s.
         at: Option<crate::model::ChainGap>,
     },
     /// Copies in chain order, directly after the last selected device. Each copied Surface gets
@@ -694,6 +707,9 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
             at,
         } => {
             devices::paste(project, track, devices, &definitions, at)?;
+        }
+        ProjectEdit::LoadPreset { track, preset, at } => {
+            preset::load(project, track, *preset, at)?;
         }
         ProjectEdit::DuplicateDevices { devices } => devices::duplicate(project, devices)?,
         ProjectEdit::MoveDevice { device, before } => {

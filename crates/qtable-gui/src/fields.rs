@@ -12,6 +12,17 @@ pub(crate) fn parse_tempo(input: &str) -> Result<f64, String> {
     }
 }
 
+/// A whole percentage, with or without its `%`; one past an end gives that end.
+pub(crate) fn parse_percent(input: &str) -> Result<u8, String> {
+    let text = input.trim().trim_end_matches('%').trim();
+    text.parse::<f64>()
+        .ok()
+        .filter(|percent| percent.is_finite() && percent.fract() == 0.0)
+        .map(|percent| percent.clamp(0.0, 100.0) as u8)
+        .ok_or_else(|| "Enter a whole percentage from 0 to 100".to_owned())
+}
+
+/// A port past either end stays refused: the nearest one would send to a receiver nobody chose.
 pub(crate) fn parse_port(input: &str) -> Result<u16, String> {
     let port = input
         .trim()

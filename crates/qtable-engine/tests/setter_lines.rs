@@ -462,7 +462,8 @@ fn a_saved_setter_whose_option_is_not_there_stays() {
 
 #[test]
 fn renaming_a_path_variable_rewrites_the_setters_that_name_it() {
-    let text = "path.box = path.box + 1\n/{path.box}/on";
+    // Each read keeps the word it was typed with.
+    let text = "path.box = path.box + 1\nvar.box += var.box\n/{path.box}/{var.box}/on";
     let mut p = project(9000, text, text);
     let surface = p.surface_view(SURFACE).unwrap();
     let edit = SurfaceEdit::RenameVariable {
@@ -477,7 +478,7 @@ fn renaming_a_path_variable_rewrites_the_setters_that_name_it() {
         },
     )
     .unwrap();
-    let renamed = "path.tile = path.tile + 1\n/{path.tile}/on";
+    let renamed = "path.tile = path.tile + 1\nvar.tile += var.tile\n/{path.tile}/{var.tile}/on";
     let clip = p[LAYER].slots[0].clip.as_ref().unwrap();
     assert_eq!(clip.lanes[0].message().unwrap().text(), renamed);
     let list = p[LAYER].devices.iter().find_map(Device::triggers).unwrap();
@@ -620,7 +621,8 @@ fn a_clips_lines_send_in_order_what_each_read_on_every_output() {
 /// sends what its notes say.
 #[test]
 fn the_surfaces_example_plays_its_seven_scenes() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/surfaces.ron");
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/surfaces.qtable");
     let shipped = file::load(&path).unwrap();
     shipped.validate().unwrap();
     assert_eq!(shipped.dangling_messages(), 0);
@@ -678,4 +680,62 @@ fn the_surfaces_example_plays_its_seven_scenes() {
             }
         });
     });
+}
+
+/// The control's own message goes ahead of the lines of the hit that wrote it, those above the
+/// setter too, at every hit on an output that sends on time and on one that sends late (decided
+/// 2026-12-22). Only order is judged, so a busy machine changes nothing.
+#[test]
+fn a_written_controls_message_goes_before_its_hits_lines_on_every_output() {
+    let receivers = [TestReceiver::bind().unwrap(), TestReceiver::bind().unwrap()];
+    let block = "/old {surface.cue}\nsurface.cue += 1\n/new {surface.cue}";
+    let mut p = project(receivers[0].addr().port(), block, "/go 1");
+    let late = TrackId(202);
+    let port = receivers[1].addr().port();
+    p.outputs
+        .push(Track::new_output(late, "Late", "127.0.0.1", port));
+    p.outputs[1].delay_ms = 40.0;
+    p.tracks[0].route = Route::Outputs(vec![OUT, late]);
+    apply(&mut p, hand(0.0)).unwrap();
+    // A hit every 15.6 ms.
+    let clip = p.tracks[0].slots[0].clip.as_mut().unwrap();
+    let first = clip.events.pop().unwrap();
+    clip.events = (0..16)
+        .map(|hit| Event {
+            position: BeatTime(hit * 60),
+            ..first.clone()
+        })
+        .collect();
+    p.validate().unwrap();
+    let mut engine = Engine::new(p).unwrap();
+    launch(&mut engine);
+    for (receiver, output) in receivers.iter().zip(["on time", "late"]) {
+        let hits = 60;
+        let end = Instant::now() + Duration::from_secs(10);
+        let mut lines = Vec::new();
+        while lines.len() < hits * 3 {
+            assert!(Instant::now() < end, "{output}: {lines:?}");
+            let arrived = receiver
+                .wait_for_messages(1, Duration::from_secs(1))
+                .unwrap_or_default();
+            for (_, message) in arrived {
+                let [OscType::Float(value)] = message.args[..] else {
+                    panic!("{message:?}")
+                };
+                // The Surface's own Path is its box, 0. What Play sends again is Cue as it stood.
+                let address = message.addr.trim_start_matches("/0");
+                if address != "/cue" || value > 0.0 {
+                    lines.push(format!("{address} {value}"));
+                }
+            }
+        }
+        for (hit, lines) in lines.as_chunks::<3>().0.iter().enumerate() {
+            let expected = [
+                format!("/cue {}", hit + 1),
+                format!("/old {hit}"),
+                format!("/new {}", hit + 1),
+            ];
+            assert_eq!(*lines, expected, "{output}, hit {hit}");
+        }
+    }
 }

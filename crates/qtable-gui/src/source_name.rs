@@ -105,11 +105,20 @@ impl<'a> Namer<'a> {
                             .iter()
                             .find(|parameter| KeyId::of(&parameter.key.0) == key)
                     })
-                    .and_then(|parameter| match parameter.fields.as_slice() {
-                        [field] => Some(control_word(field.control)),
-                        // Two arguments on one control read as an XY pad; more have no one word.
-                        [_, _] => Some("XY"),
-                        _ => None,
+                    .and_then(|parameter| {
+                        // An argument that takes a variable has no control on the face.
+                        let own: Vec<_> = parameter
+                            .fields
+                            .iter()
+                            .filter(|f| f.has_control())
+                            .collect();
+                        match own[..] {
+                            [field] => Some(control_word(field.control)),
+                            // Two arguments on one control read as an XY pad; more have no one
+                            // word.
+                            [_, _] => Some("XY"),
+                            _ => None,
+                        }
                     });
                 Some(match word {
                     Some(word) => format!("{word} {}", info.name),

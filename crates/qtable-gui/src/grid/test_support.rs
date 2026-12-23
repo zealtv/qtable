@@ -7,6 +7,7 @@ pub(super) fn grid(project: &Project) -> Grid<'_> {
         drag: Default::default(),
         pointer: Default::default(),
         drag_viewport: Default::default(),
+        rows_viewport: Default::default(),
         drag_h: 400.,
         shown: Default::default(),
         status_row: false,

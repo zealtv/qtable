@@ -140,7 +140,36 @@ impl ValueRef<'_> {
     }
 }
 
+impl ValueRef<'_> {
+    /// What an argument of type `ty` that takes the variable sends for this value: the whole number
+    /// as an Int (stopping at the largest) or a Float, else its text. A value written as a lone
+    /// number (`0..3, 8`) counts as one. None where the type can't send it, which
+    /// [`VariableValues::fits`] refuses first.
+    pub(crate) fn sent_as(self, ty: FieldType) -> Option<OscArgument> {
+        let number = || match self {
+            Self::Int(number) => Some(number),
+            Self::Name(name) => whole_number(name),
+        };
+        match ty {
+            FieldType::Int => {
+                number().map(|n| OscArgument::Int(i32::try_from(n).unwrap_or(i32::MAX)))
+            }
+            FieldType::Float => number().map(|n| OscArgument::Float(n as f32)),
+            FieldType::String => Some(OscArgument::String(match self {
+                Self::Int(number) => number.to_string(),
+                Self::Name(name) => name.to_owned(),
+            })),
+            FieldType::Bool => None,
+        }
+    }
+}
+
 impl PathValue {
+    /// [`ValueRef::sent_as`].
+    pub(crate) fn sent_as(&self, ty: FieldType) -> Option<OscArgument> {
+        self.borrowed().sent_as(ty)
+    }
+
     pub(crate) fn borrowed(&self) -> ValueRef<'_> {
         match self {
             Self::Int(n) => ValueRef::Int(*n),
@@ -417,6 +446,12 @@ impl VariableValues {
         }
     }
 
+    /// What an argument of type `ty` sends for the value at `step` ([`ValueRef::sent_as`]). A
+    /// number allocates nothing.
+    pub(crate) fn argument_at_step(&self, step: u32, ty: FieldType) -> Option<OscArgument> {
+        self.at_step(step)?.sent_as(ty)
+    }
+
     /// The value whose text is `text` (spaces around it ignored): a number in a range, else a
     /// name. None when the set holds neither.
     pub fn value_of(&self, text: &str) -> Option<PathValue> {
@@ -450,6 +485,23 @@ impl VariableValues {
             Some(_) if names => ReadType::Mixed,
             Some((low, high)) => ReadType::Whole(low, high),
             None => ReadType::Names,
+        }
+    }
+
+    /// Whether an argument of type `ty` can send every value here, with the reason when it can't:
+    /// a String sends any as its text, a number whole numbers alone, an Int none past the largest
+    /// it holds, and a Bool takes no variable.
+    pub fn fits(&self, ty: FieldType) -> ModelResult {
+        match (ty, self.read_type()) {
+            (FieldType::String, _) | (FieldType::Float, ReadType::Whole(..)) => Ok(()),
+            (FieldType::Int, ReadType::Whole(_, high)) => require(
+                i32::try_from(high).is_ok(),
+                "its values go past 2147483647, the largest Int",
+            ),
+            (FieldType::Bool, _) => Err(ModelError("a Bool argument takes no variable".into())),
+            (FieldType::Int | FieldType::Float, _) => Err(ModelError(
+                "a number argument takes whole numbers, and its values hold names".into(),
+            )),
         }
     }
 
@@ -630,13 +682,13 @@ impl PathVariable {
     pub fn validate(&self) -> ModelResult {
         require(
             is_variable_name(&self.key.0),
-            "a path variable's key must be lowercase [a-z0-9_-]+",
+            "a variable's key must be lowercase [a-z0-9_-]+",
         )?;
         validate_variable_name(&self.name)?;
         self.values.validate()?;
         require(
             self.value.as_ref().is_none_or(|v| self.values.contains(v)),
-            "a path variable's value must be one of its values",
+            "a variable's value must be one of its values",
         )
     }
 }
@@ -652,7 +704,7 @@ fn is_variable_name(name: &str) -> bool {
 pub fn validate_variable_name(name: &str) -> ModelResult {
     require(
         is_variable_name(name),
-        "a path variable's name takes lower-case letters, digits, _ and -",
+        "a variable's name takes lower-case letters, digits, _ and -",
     )
 }
 
@@ -670,7 +722,7 @@ pub(crate) fn parts(path: &str) -> ModelResult<Vec<Result<&str, &str>>> {
     while let Some(open) = rest.find(['{', '}']) {
         require(
             rest.as_bytes()[open] == b'{',
-            "a '}' in the Target Path closes no path variable",
+            "a '}' in the Target Path closes no variable",
         )?;
         let (text, after) = (&rest[..open], &rest[open + 1..]);
         let close = after
@@ -695,11 +747,11 @@ pub(super) fn literal_target_path(path: &str, variables: &[PathVariable]) -> Mod
             Ok(name) => {
                 require(
                     !name.is_empty(),
-                    "empty braces in the Target Path name no path variable",
+                    "empty braces in the Target Path name no variable",
                 )?;
                 require(
                     variables.iter().any(|v| v.name == name),
-                    &format!("no path variable named {name} on this Surface"),
+                    &format!("no variable named {name} on this Surface"),
                 )?;
                 literal.push_str(name);
             }
@@ -764,6 +816,11 @@ impl SurfaceDevice {
         self.variables.iter().find(|v| &v.key == key)
     }
 
+    /// The variable the Target Path, messages and arguments know as `name`.
+    pub fn variable_named(&self, name: &str) -> Option<&PathVariable> {
+        self.variables.iter().find(|v| v.name == name)
+    }
+
     /// The instance's variables and its Target Path: each variable valid, keys and names
     /// unique, and each brace naming one of them, with the rest of the path following the
     /// literal rules of `address` (`validate_address` for an edit; loading keeps the older,
@@ -773,22 +830,57 @@ impl SurfaceDevice {
         // fixed array of this size.
         require(
             self.variables.len() <= FieldDef::MAX_ARGUMENTS,
-            "a Surface takes at most 16 path variables",
+            "a Surface takes at most 16 variables",
         )?;
         for (i, variable) in self.variables.iter().enumerate() {
             variable.validate()?;
             let earlier = &self.variables[..i];
             require(
                 !earlier.iter().any(|v| v.key == variable.key),
-                "two path variables share a key",
+                "two variables share a key",
             )?;
             require(
                 !earlier.iter().any(|v| v.name == variable.name),
-                "two path variables share a name",
+                "two variables share a name",
             )?;
         }
         let literal = literal_target_path(self.path.as_str(), &self.variables)?;
         Path::validate_text(&literal, address)
+    }
+
+    /// Each argument of `definition` that takes a variable names one this Surface declares, with
+    /// values it can send. Checked per instance: Surfaces sharing a definition each declare their
+    /// own variable of that name.
+    pub(in crate::model) fn validate_argument_variables(
+        &self,
+        definition: &DefinitionData,
+    ) -> ModelResult {
+        let events = definition.events.iter();
+        let events = events.map(|e| (e.display_name(), &e.fields));
+        let parameters = definition.parameters.iter();
+        let parameters = parameters.map(|p| (p.display_name(), &p.fields));
+        for (entry, fields) in events.chain(parameters) {
+            for (position, field) in fields.iter().enumerate() {
+                let Some(name) = &field.variable else {
+                    continue;
+                };
+                // Built only for a refusal: a set's every argument passes here on load.
+                let refusal = |reason: &str| {
+                    ModelError(format!(
+                        "argument {:?} of {entry:?} takes the variable {name}: {reason}",
+                        field.display_name(position),
+                    ))
+                };
+                let variable = self
+                    .variable_named(name)
+                    .ok_or_else(|| refusal("this Surface declares none of that name"))?;
+                variable
+                    .values
+                    .fits(field.value_type)
+                    .map_err(|reason| refusal(&reason.0))?;
+            }
+        }
+        Ok(())
     }
 
     /// Whether `pins` fit this Surface: each key declared, each value in its variable's set.
@@ -864,24 +956,75 @@ impl<'a> SurfaceView<'a> {
             .collect()
     }
 
-    /// The variables a hit of an entry at `entry_path` may pin: the placed ones for a relative
-    /// entry, none for an absolute one, which ignores the Target Path.
-    pub fn entry_variables(&self, entry_path: &OscAddress) -> Vec<&'a PathVariable> {
-        match entry_path {
+    /// The variables a send of the entry at `path` with the arguments `fields` takes, and so those
+    /// a hit of it may pin, in the order they were declared: the placed ones for a relative entry
+    /// (an absolute one ignores the Target Path), and those its arguments use.
+    pub fn entry_variables(&self, path: &OscAddress, fields: &[FieldDef]) -> Vec<&'a PathVariable> {
+        let placed = match path {
             OscAddress::Relative(_) => self.placed_variables(),
             OscAddress::Absolute(_) => Vec::new(),
+        };
+        let own = self.argument_variables(fields);
+        if own.is_empty() {
+            return placed;
         }
+        let takes = |list: &[&PathVariable], v: &PathVariable| list.iter().any(|p| p.key == v.key);
+        self.variables()
+            .iter()
+            .filter(|v| takes(&placed, v) || takes(&own, v))
+            .collect()
     }
 
-    /// Whether a send of `entry_path` pinning `pins` takes any variable from the Surface: then
-    /// playback samples the variable when it sends.
-    pub fn follows(&self, entry_path: &OscAddress, pins: &PathValues) -> bool {
-        matches!(entry_path, OscAddress::Relative(_))
-            && self
-                .instance
-                .variables
+    /// The variables the arguments `fields` take, in the order they were declared: those an entry
+    /// uses itself, whatever the Target Path it shares with the others holds. Empty, and allocates
+    /// nothing, where no argument takes one.
+    pub fn argument_variables(&self, fields: &[FieldDef]) -> Vec<&'a PathVariable> {
+        if fields.iter().all(|field| field.variable.is_none()) {
+            return Vec::new();
+        }
+        self.variables()
+            .iter()
+            .filter(|v| fields.iter().any(|f| f.variable.as_ref() == Some(&v.name)))
+            .collect()
+    }
+
+    /// Whether a send of `event` pinning `pins` takes any variable from the Surface, in its address
+    /// or an argument: then playback samples the variable when it sends.
+    pub fn follows(&self, event: &EventDef, pins: &PathValues) -> bool {
+        let variables = &self.instance.variables;
+        if variables.is_empty() {
+            return false;
+        }
+        let unpinned = |variable: &PathVariable| !pins.contains_key(&variable.key);
+        (matches!(event.path, OscAddress::Relative(_)) && variables.iter().any(unpinned))
+            || event
+                .fields
                 .iter()
-                .any(|v| !pins.contains_key(&v.key))
+                .filter_map(|field| self.instance.variable_named(field.variable.as_ref()?))
+                .any(unpinned)
+    }
+
+    /// What each argument of `fields` that takes a variable sends, by its place among them, for a
+    /// send that pins `pins`. The one place that decides it for a hit and a Bang: the variable's
+    /// value, pinned or the Surface's, whatever number the hit or the Surface stores for the
+    /// argument itself, which stays stored for when the argument has a control again (decided
+    /// 2026-12-23). Empty, and allocates nothing, where no argument takes one.
+    pub fn variable_arguments(
+        &self,
+        fields: &[FieldDef],
+        pins: &PathValues,
+    ) -> Vec<(usize, OscArgument)> {
+        fields
+            .iter()
+            .enumerate()
+            .filter_map(|(position, field)| {
+                let variable = self.instance.variable_named(field.variable.as_ref()?)?;
+                let value = self
+                    .variable_value(variable, pins)
+                    .sent_as(field.value_type)?;
+                Some((position, value))
+            })
+            .collect()
     }
 }
 
@@ -955,11 +1098,11 @@ mod tests {
         );
         assert_eq!(literal_target_path("/b{box}", &declared).unwrap(), "/bbox");
         for (bad, why) in [
-            ("/{boxx}", "no path variable named boxx on this Surface"),
+            ("/{boxx}", "no variable named boxx on this Surface"),
             ("/{}", "empty braces"),
             ("/{box", "isn't closed"),
             ("/{b{box}}", "isn't closed"),
-            ("/box}", "closes no path variable"),
+            ("/box}", "closes no variable"),
         ] {
             let error = literal_target_path(bad, &declared).unwrap_err().0;
             assert!(error.contains(why), "{bad}: {error}");
@@ -1244,5 +1387,24 @@ mod tests {
         assert_eq!(VariableKey::fresh(&declared, "box").0, "box-2");
         assert_eq!(VariableKey::fresh(&declared, "seat").0, "seat");
         assert_eq!(VariableKey::fresh(&[], "").0, "var");
+    }
+
+    #[test]
+    fn an_argument_takes_the_values_its_type_can_send() {
+        let fits = |ty, text: &str| VariableValues::parse(text).unwrap().fits(ty).is_ok();
+        for (text, int, float) in [
+            ("0..999", true, true),
+            // A lone number in a list is a whole number, though a list keeps it as a name.
+            ("0..3, 8", true, true),
+            ("0..2147483647", true, true),
+            ("0..2147483648", false, true),
+            ("0..3, all", false, false),
+            ("strings, brass", false, false),
+        ] {
+            assert_eq!(fits(FieldType::Int, text), int, "Int {text}");
+            assert_eq!(fits(FieldType::Float, text), float, "Float {text}");
+            assert!(fits(FieldType::String, text), "String {text}");
+            assert!(!fits(FieldType::Bool, text), "Bool {text}");
+        }
     }
 }

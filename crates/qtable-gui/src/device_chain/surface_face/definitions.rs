@@ -12,10 +12,10 @@ use crate::messages::Message;
 use crate::style::detail;
 use iced::widget::{column, container, row, scrollable};
 use iced::{Element, Length};
-use qtable_engine::edit::DefinitionEdit;
+use qtable_engine::edit::{DefinitionEdit, FieldVariable};
 use qtable_engine::model::{
     Control as FieldControl, DeviceId, EntryKey, EnumOption, FieldDef, FieldType, OscArgument,
-    RangeEnd, SendMode, bound_arrow_limits,
+    PathVariable, RangeEnd, SendMode, bound_arrow_limits,
 };
 use std::borrow::Cow;
 use std::fmt;
@@ -41,6 +41,24 @@ fn control_choice(control: FieldControl) -> Pick<FieldControl> {
             _ => format!("{control:?}"),
         },
     )
+}
+
+/// An item of the Control menu: a control of the argument's own, or Variable, which has the
+/// argument send a variable's value in place of one of its own (decided 2026-12-23).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ControlChoice {
+    Own(FieldControl),
+    Variable,
+}
+
+impl ControlChoice {
+    fn of(field: &FieldDef) -> Self {
+        if field.has_control() {
+            Self::Own(field.control)
+        } else {
+            Self::Variable
+        }
+    }
 }
 
 /// The dim hint in an unnamed field's Name input; the name itself stays empty.
@@ -75,14 +93,48 @@ fn default_input(field: &FieldDef) -> DefaultInput {
     }
 }
 
-/// The Control dropdown's items: what the engine allows for the argument's type and range.
-fn control_choices(field: &FieldDef, parameter: bool) -> Vec<Pick<FieldControl>> {
-    field
+/// The Control dropdown's items: what the engine allows for the argument's type and range, then
+/// Variable, which every type but Bool can take.
+fn control_choices(field: &FieldDef, parameter: bool) -> Vec<Pick<ControlChoice>> {
+    let own = field
         .value_type
         .controls(parameter, field.range.is_some())
         .iter()
         .copied()
         .map(control_choice)
+        .map(|Pick(control, label)| Pick(ControlChoice::Own(control), label));
+    let variable = (field.value_type != FieldType::Bool)
+        .then(|| Pick(ControlChoice::Variable, "Variable".into()));
+    own.chain(variable).collect()
+}
+
+/// What choosing Variable in the Control menu gives `field`: the variable it takes already, else
+/// this Surface's of the argument's own name, or a new one.
+pub(in crate::device_chain) fn variable_for(
+    app: &App,
+    device: DeviceId,
+    field: &FieldDef,
+) -> FieldVariable {
+    match &field.variable {
+        Some(name) => FieldVariable::Named(name.clone()),
+        None => FieldVariable::for_argument(app.project(), device, field),
+    }
+}
+
+/// Whether × may take `field` from `fields`: a parameter keeps an argument with a control.
+pub(super) fn removable(field: &FieldDef, fields: &[FieldDef], parameter: bool) -> bool {
+    let another = |f: &FieldDef| f.key != field.key && f.has_control();
+    !parameter || fields.iter().any(another)
+}
+
+/// The Variable dropdown's items: the Surface's variables whose values the argument can send, in
+/// the order they were declared, then New Variable.
+fn variable_choices(variables: &[PathVariable], field: &FieldDef) -> Vec<Pick<FieldVariable>> {
+    variables
+        .iter()
+        .filter(|v| v.values.fits(field.value_type).is_ok())
+        .map(|v| Pick(FieldVariable::Named(v.name.clone()), v.name.clone()))
+        .chain([Pick(FieldVariable::New, "New Variable".into())])
         .collect()
 }
 
@@ -301,7 +353,14 @@ impl<'a> Editor<'a> {
             .into()
     }
     /// Move left, move right and remove, at the end of the tab strip.
-    fn arrange(&self, field: &FieldDef, count: usize, parameter: bool) -> Element<'a, Message> {
+    fn arrange(
+        &self,
+        field: &FieldDef,
+        fields: &[FieldDef],
+        parameter: bool,
+    ) -> Element<'a, Message> {
+        let count = fields.len();
+        let removable = removable(field, fields, parameter);
         let entry = self.entry.clone();
         let key = field.key.clone();
         row![
@@ -331,7 +390,7 @@ impl<'a> Editor<'a> {
                 "×",
                 "remove",
                 Id::SurfaceFieldRemove,
-                !parameter || count > 1,
+                removable,
                 DefinitionEdit::RemoveField {
                     entry: entry.clone(),
                     field: key.clone()
@@ -340,6 +399,24 @@ impl<'a> Editor<'a> {
         ]
         .spacing(detail::CONTROL_GAP)
         .into()
+    }
+    /// The Variable dropdown of an argument that takes one.
+    fn variable(&self, field: &FieldDef) -> Element<'a, Message> {
+        let variables = super::surface(self.app, self.device)
+            .map_or(&[][..], |(_, surface)| surface.variables());
+        let (entry, key) = (self.entry.clone(), field.key.clone());
+        self.picker(
+            "Variable",
+            "variable",
+            Id::SurfaceFieldVariable,
+            variable_choices(variables, field),
+            variable_for(self.app, self.device, field),
+            move |variable| DefinitionEdit::SetFieldVariable {
+                entry: entry.clone(),
+                field: key.clone(),
+                variable,
+            },
+        )
     }
     fn block(&self, field: &'a FieldDef, mode: Option<SendMode>) -> Element<'a, Message> {
         let parameter = mode.is_some();
@@ -371,22 +448,53 @@ impl<'a> Editor<'a> {
             },
         );
         let choices = control_choices(field, parameter);
+        let chosen = field;
         let control = self.picker(
             "Control",
             "control",
             Id::SurfaceFieldControl,
             choices,
-            field.control,
+            ControlChoice::of(field),
             {
                 let entry = entry.clone();
                 let field = key.clone();
-                move |control| DefinitionEdit::SetFieldControl {
-                    entry: entry.clone(),
-                    field: field.clone(),
-                    control,
+                let variable = variable_for(self.app, self.device, chosen);
+                move |choice| match choice {
+                    // Its own control again, with all it kept: this takes the variable away too.
+                    ControlChoice::Own(control) => DefinitionEdit::SetFieldControl {
+                        entry: entry.clone(),
+                        field: field.clone(),
+                        control,
+                    },
+                    ControlChoice::Variable => DefinitionEdit::SetFieldVariable {
+                        entry: entry.clone(),
+                        field: field.clone(),
+                        variable: variable.clone(),
+                    },
                 }
             },
         );
+        let name = self.input(
+            "Name",
+            DefinitionField::Name,
+            field.name.clone(),
+            Id::SurfaceFieldName,
+            false,
+            true,
+            name_placeholder(field, self.index),
+        );
+        // An argument that takes a variable shows which, where Default stood, and nothing below:
+        // its own default, range, options and threshold are kept, unused, for when it has a
+        // control again.
+        if !field.has_control() {
+            return column![
+                detail::pair(name, type_picker),
+                detail::pair(self.variable(field), control),
+            ]
+            .spacing(detail::CONTROL_GAP)
+            .height(Length::Fill)
+            .into();
+        }
         let numeric = matches!(field.value_type, FieldType::Float | FieldType::Int);
         // Min and Max dim while the Range switch is off; the switch itself is for an event.
         let ranged = field.range.is_some();
@@ -448,18 +556,7 @@ impl<'a> Editor<'a> {
             )
         };
         let mut body = column![
-            detail::pair(
-                self.input(
-                    "Name",
-                    DefinitionField::Name,
-                    field.name.clone(),
-                    Id::SurfaceFieldName,
-                    false,
-                    true,
-                    name_placeholder(field, self.index),
-                ),
-                type_picker
-            ),
+            detail::pair(name, type_picker),
             // Control sits directly below Type, in the same column.
             detail::pair(default, control),
         ]
@@ -785,7 +882,7 @@ pub(super) fn view<'a>(
             entry: entry.clone(),
             ..editor
         };
-        tabs = tabs.push(editor.arrange(field, fields.len(), mode.is_some()));
+        tabs = tabs.push(editor.arrange(field, fields, mode.is_some()));
     }
     let mut body = column![tabs]
         .spacing(detail::CONTROL_GAP)
@@ -868,8 +965,54 @@ mod tests {
                 .into_iter()
                 .map(|Pick(_, label)| label)
                 .collect();
-            assert_eq!(labels, ["Slider", "Dial", "Number", "Toggle", "Enum"]);
+            assert_eq!(
+                labels,
+                ["Slider", "Dial", "Number", "Toggle", "Enum", "Variable"]
+            );
         }
+    }
+
+    #[test]
+    fn a_bool_is_offered_no_variable_and_a_string_is() {
+        let offers = |field: &FieldDef| {
+            control_choices(field, true)
+                .iter()
+                .any(|p| p.0 == ControlChoice::Variable)
+        };
+        assert!(!offers(&field(FieldType::Bool, FieldControl::Toggle)));
+        assert!(offers(&field(FieldType::String, FieldControl::Enum)));
+        assert!(offers(&field(FieldType::Int, FieldControl::NumberBox)));
+    }
+
+    #[test]
+    fn the_variable_dropdown_lists_those_that_fit_then_a_new_one() {
+        use qtable_engine::model::{VariableKey, VariableValues};
+        let variables: Vec<PathVariable> = [("track", "0..999"), ("side", "left, right")]
+            .into_iter()
+            .map(|(name, values)| {
+                PathVariable::new(
+                    VariableKey(name.into()),
+                    name,
+                    VariableValues::parse(values).unwrap(),
+                )
+            })
+            .collect();
+        let listed = |value_type, control| {
+            variable_choices(&variables, &field(value_type, control))
+                .into_iter()
+                .map(|Pick(_, label)| label)
+                .collect::<Vec<_>>()
+        };
+        for number in [FieldType::Int, FieldType::Float] {
+            assert_eq!(
+                listed(number, FieldControl::NumberBox),
+                ["track", "New Variable"]
+            );
+        }
+        assert_eq!(
+            listed(FieldType::String, FieldControl::Text),
+            ["track", "side", "New Variable"]
+        );
     }
 
     #[test]

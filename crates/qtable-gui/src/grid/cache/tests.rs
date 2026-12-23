@@ -63,6 +63,7 @@ fn overlay_reuses_idle_geometry_but_changes_for_blinks_progress_and_selection() 
         drag: Default::default(),
         pointer: Default::default(),
         drag_viewport: Default::default(),
+        rows_viewport: Default::default(),
         drag_h: 400.,
         shown: Default::default(),
         status_row: false,

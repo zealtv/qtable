@@ -58,7 +58,7 @@ pub(super) fn pin_labels(
 const MIN_LABEL: f32 = 4.0 + PIN_GAP;
 
 /// Each hit's label in `clip` on `track`: the values it pins for the variables its path places,
-/// in the order the Path group lists its fields (the Surface's declaration order). A hit that follows
+/// in the order the Variables group lists its fields (the Surface's declaration order). A hit that follows
 /// the Surface, or pins only variables its path no longer places, has none.
 pub(crate) fn pin_texts(
     project: &qtable_engine::model::Project,

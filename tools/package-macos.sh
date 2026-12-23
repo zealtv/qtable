@@ -38,7 +38,7 @@ tag=v$version
 for f in LICENSE THIRD_PARTY_NOTICES.md CHANGELOG.md assets/icon/qtable.icns; do
     [ -f "$f" ] || die "no $f to put in the zip"
 done
-[ -d examples ] && ls examples/*.ron >/dev/null 2>&1 || die "no example sets in examples/ to put in the zip"
+[ -d examples ] && ls examples/*.qtable >/dev/null 2>&1 || die "no example sets in examples/ to put in the zip"
 
 cargo build --quiet --release -p qtable-gui -p qtable-cli
 
@@ -118,7 +118,7 @@ Applications a link to your Applications folder: drag qtable.app onto it
 qtable-gui   the same application as a bare binary
 qtable       the command-line client
 examples/    example sets to open and take apart, for example
-             ./qtable-gui examples/grid-demo.ron
+             ./qtable-gui examples/grid-demo.qtable
 
 qtable is free software under the GNU GPL, version 3 or any later version
 (LICENSE). THIRD_PARTY_NOTICES.md lists the libraries built into the binaries.

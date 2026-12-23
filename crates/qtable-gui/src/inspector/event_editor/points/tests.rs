@@ -233,20 +233,20 @@ fn typed_values_validate_as_the_face_does_and_escape_restores_the_shown_value() 
     typed(&mut app, ClipField::PointValue, "0.5");
     assert_eq!(points(&app, "opacity")[1], (1200, 0.5));
     let revision = app.project_revision();
-    // Out of the argument's range, and not a number: no edit, the draft stays flagged, and
-    // the message is in the status bar.
-    for bad in ["1.5", "loud"] {
+    // Not a number: no edit, the draft stays flagged, and the message is in the status bar.
+    for bad in ["loud", "NaN"] {
         typed(&mut app, ClipField::PointValue, bad);
         assert_eq!(app.project_revision(), revision, "{bad}");
         assert!(app.drafts.errors.contains_key(&value), "{bad}");
         assert!(app.status.message().is_some(), "{bad}");
     }
     // The refusal names the argument, as the lane header does.
+    typed(&mut app, ClipField::PointValue, "loud");
+    assert_eq!(app.status.message(), Some("Enter a valid opacity"));
+    // Past the range: its nearest end.
     typed(&mut app, ClipField::PointValue, "1.5");
-    assert_eq!(
-        app.status.message(),
-        Some("Opacity must be between 0.00 and 1.00")
-    );
+    assert_eq!(points(&app, "opacity")[1], (1200, 1.0));
+    let revision = app.project_revision();
     // Escape drops the draft and its error without an edit.
     send(&mut app, Inspect::Draft(value, "0.9".into()));
     let _ = crate::update::update(&mut app, Root::CancelField);
@@ -271,7 +271,7 @@ fn stepped_values_round_and_discrete_levels_are_chosen() {
     typed(&mut app, ClipField::PointValue, "3.4");
     assert_eq!(points(&app, "steps")[1], (1920, 3.0));
     typed(&mut app, ClipField::PointValue, "9");
-    assert_eq!(points(&app, "steps")[1].1, 3.0, "8 is the top of the range");
+    assert_eq!(points(&app, "steps")[1].1, 8.0, "8 is the top of the range");
     // A Toggle's press and an Enum's option set a level.
     select(&mut app, "strobe", 0);
     send(&mut app, Inspect::PointValue(TrackId(1), 0, 1.0));
@@ -287,9 +287,11 @@ fn curvature_is_typed_in_range_and_refused_for_the_last_point_and_discrete_argum
     select(&mut app, "opacity", 1);
     typed(&mut app, ClipField::PointCurve, "-0.4");
     assert_eq!(curve(&app, "opacity", 1), -0.4);
+    typed(&mut app, ClipField::PointCurve, "1.5");
+    assert_eq!(curve(&app, "opacity", 1), 1.0, "past the range, its end");
     let revision = app.project_revision();
     let key = field(&app, ClipField::PointCurve);
-    typed(&mut app, ClipField::PointCurve, "1.5");
+    typed(&mut app, ClipField::PointCurve, "bent");
     assert!(app.drafts.errors.contains_key(&key));
     assert_eq!(app.project_revision(), revision);
     // The last point has no leaving segment.

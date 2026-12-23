@@ -781,7 +781,7 @@ pub(super) fn rendered_texts(element: Element<'_, Message>) -> Vec<String> {
 }
 
 /// The texts `element` draws laid out in `size` (a bar drops what doesn't fit its width).
-pub(super) fn rendered_texts_at(mut element: Element<'_, Message>, size: Size) -> Vec<String> {
+pub(crate) fn rendered_texts_at(mut element: Element<'_, Message>, size: Size) -> Vec<String> {
     use iced::advanced::widget::Operation;
     struct Texts(Vec<String>);
     impl Operation for Texts {
@@ -809,7 +809,7 @@ pub(super) fn rendered_texts_at(mut element: Element<'_, Message>, size: Size) -
 #[test]
 fn rendered_list_has_no_sidebar_or_name_header() {
     let app = app();
-    let texts = rendered_texts(view(&app));
+    let texts = rendered_texts(sidebar::view(&app));
     assert!(texts.iter().any(|t| t == "Browser"));
     assert!(texts.iter().any(|t| t == "Sources"), "{texts:?}");
     assert!(!texts.iter().any(|t| t == "Targets"), "{texts:?}");

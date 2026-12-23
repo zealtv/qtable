@@ -1,4 +1,4 @@
-//! `qtable import <project.ron> <url> --track <track>[=<path>] …`: read a receiver's OSCQuery
+//! `qtable import <project.qtable> <url> --track <track>[=<path>] …`: read a receiver's OSCQuery
 //! namespace and add it to a set as one edit, then save the set. Everything it decides is the
 //! engine's (`oscquery::plan`, `ProjectEdit::ImportReceiver`); this only asks for the words a
 //! person types and says what happened.
@@ -9,19 +9,24 @@ use qtable_engine::edit::{self, ProjectEdit};
 use qtable_engine::file;
 use qtable_engine::model::Track;
 use qtable_engine::oscquery::{
-    self, FormChoice, FormStatus, ImportRequest, ImportTrack, Limits, NoticeCode, OutputChoice,
+    self, FormChoice, FormStatus, ImportRequest, ImportTrack, ImportVariable, Limits, NoticeCode,
+    OutputChoice,
 };
 
 use super::parse::{Selector, parse_selector, resolve_track};
 
 pub(super) const USAGE: &str = "\
-usage: qtable import <project.ron> <url> --track <track>[=<path>] [options]
+usage: qtable import <project.qtable> <url> --track <track>[=<path>] [options]
 
   --track <track>[=<path>]  a clip track (name or position) to place a Control Surface on,
                             with the Target Path it drives; repeat for more tracks
   --pick <path>             import only the subtree at this address (/strings)
-  --template                use the picked subtree as a template: the definition is relative to
-                            it, shared by every track, and each track's path picks its target
+  --relative                with --pick: make the definition relative to the picked subtree,
+                            shared by every track; each track's path picks its target, the
+                            picked one by default (--template means the same)
+  --variable <name>         with --relative and one --track: put a variable of this name in
+                            place of the picked node's own name in the Target Path, holding the
+                            names of the siblings shaped like it (/seat/3 gives /seat/{name})
   --form <path>:<type>      import an overload of the node at <path> as an event as well
                             (/p/x:ff; /p/x: for an empty TYPE); repeat for more. A node
                             imports its own form only unless its overloads are named here
@@ -37,7 +42,8 @@ pub(super) struct ImportArgs {
     pub url: String,
     pub tracks: Vec<(Selector, Option<String>)>,
     pub pick: Option<String>,
-    pub template: bool,
+    pub relative: bool,
+    pub variable: Option<String>,
     pub forms: Vec<FormChoice>,
     pub output: OutputArg,
     pub dry_run: bool,
@@ -58,7 +64,8 @@ pub(super) fn parse_import_args(args: &[String]) -> Result<ImportArgs, String> {
         url: String::new(),
         tracks: Vec::new(),
         pick: None,
-        template: false,
+        relative: false,
+        variable: None,
         forms: Vec::new(),
         output: OutputArg::New,
         dry_run: false,
@@ -81,7 +88,8 @@ pub(super) fn parse_import_args(args: &[String]) -> Result<ImportArgs, String> {
                 parsed.tracks.push((parse_selector(&[track.trim()])?, path));
             }
             "--pick" => parsed.pick = Some(value("--pick")?),
-            "--template" => parsed.template = true,
+            "--relative" | "--template" => parsed.relative = true,
+            "--variable" => parsed.variable = Some(value("--variable")?),
             "--form" => {
                 let value = value("--form")?;
                 // A TYPE holds no colon, so the last one ends the path.
@@ -113,8 +121,20 @@ pub(super) fn parse_import_args(args: &[String]) -> Result<ImportArgs, String> {
     if parsed.tracks.is_empty() {
         return Err("choose at least one --track".to_owned());
     }
-    if parsed.template && parsed.pick.is_none() {
-        return Err("--template needs --pick, the subtree to be relative to".to_owned());
+    if parsed.relative && parsed.pick.is_none() {
+        return Err("--relative needs --pick, the subtree to be relative to".to_owned());
+    }
+    if parsed.variable.is_some() {
+        if !parsed.relative {
+            return Err("--variable needs --relative".to_owned());
+        }
+        if parsed.tracks.len() > 1 || parsed.tracks[0].1.is_some() {
+            return Err(
+                "--variable needs a single --track, with no =<path>: the variable makes the \
+                 Target Path"
+                    .to_owned(),
+            );
+        }
     }
     Ok(parsed)
 }
@@ -167,6 +187,23 @@ fn report(mapping: &oscquery::Mapping, out: &mut Vec<String>) {
     }
 }
 
+/// What the picked node's siblings gave the Surface whose Target Path is `path`.
+fn report_variable(found: &ImportVariable, path: &str, out: &mut Vec<String>) {
+    out.push(match &found.variable {
+        Ok(variable) => format!(
+            "Target Path {path}: {} = {}, starting on {}",
+            variable.name,
+            variable.values.text(),
+            variable.current().text(),
+        ),
+        Err(why) => format!("No variable, Target Path {path}: {why}"),
+    });
+    if !found.unlike.is_empty() {
+        let unlike: Vec<&str> = found.unlike.iter().map(String::as_str).collect();
+        out.push(format!("  unlike siblings left out: {}", examples(&unlike)));
+    }
+}
+
 /// `paths` as the count and the first few.
 fn examples(paths: &[&str]) -> String {
     const SHOWN: usize = 3;
@@ -210,7 +247,8 @@ pub(super) fn run_import(args: &ImportArgs) -> Result<Vec<String>, String> {
     let request = ImportRequest {
         tracks,
         pick: args.pick.clone(),
-        template: args.template,
+        relative: args.relative,
+        variable: args.variable.clone(),
         forms: args.forms.clone(),
         output,
         fetched_at: std::time::SystemTime::now()
@@ -246,13 +284,19 @@ pub(super) fn run_import(args: &ImportArgs) -> Result<Vec<String>, String> {
             format!("Output {name:?} as it is")
         }
     });
+    if let Some(found) = &plan.variable {
+        report_variable(found, import.surfaces[0].path.as_str(), &mut lines);
+    }
     let edit = plan.edit;
     // A refused edit leaves the set as it was: `apply` works on a copy.
     edit::apply(&mut project, edit).map_err(|e| e.to_string())?;
     lines.push(format!(
         "Placed on {} track(s){}",
         request.tracks.len(),
-        if args.template { ", as a template" } else { "" }
+        match &args.pick {
+            Some(pick) if args.relative => format!(", relative to {pick}"),
+            _ => String::new(),
+        }
     ));
     if args.dry_run {
         lines.push("Dry run: nothing saved".to_owned());

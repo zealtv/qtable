@@ -1,6 +1,6 @@
 //! The frozen format 28 reader against sets the format-28 writer saved, and the rule that every
 //! frozen reader refuses what only a later format knows.
-use crate::file::{self, FileError};
+use crate::file::{self, FileError, scratch};
 use crate::model::*;
 use std::{fs, path::PathBuf};
 
@@ -32,10 +32,6 @@ fn fixture(name: &str) -> String {
         .find(|path| path.ends_with(name))
         .unwrap();
     fs::read_to_string(path).unwrap()
-}
-
-fn scratch(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("qtable-v28-{name}-{}.ron", std::process::id()))
 }
 
 /// Load `text` as a set file, through the reader its header names.
@@ -114,7 +110,7 @@ fn every_frozen_reader_refuses_a_field_only_a_later_format_knows() {
     // Each older format's own `messages.ron`, as its writer saved it, with a field no format has
     // yet planted in the project and in a track: the stand-in for what the current format adds.
     // Every frozen reader refuses it with the field named.
-    for (version, count) in [(24, 4), (25, 5), (26, 6), (27, 7), (28, 9)] {
+    for (version, count) in [(24, 4), (25, 5), (26, 6), (27, 7), (28, 9), (29, 11)] {
         let format = format!("format-{version}");
         let path = fixtures_in(&format, count)
             .into_iter()

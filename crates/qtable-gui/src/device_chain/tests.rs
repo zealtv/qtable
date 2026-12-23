@@ -291,7 +291,8 @@ fn menu_uses_one_overlay_and_closes_when_device_disappears() {
             "Delete",
             "Capture to New Clip",
             "Make Unique",
-            "Use Definition…"
+            "Use Definition…",
+            "Save Preset"
         ]
     );
     app.engine

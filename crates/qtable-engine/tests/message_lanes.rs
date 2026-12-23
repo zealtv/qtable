@@ -6,7 +6,7 @@ fn lane(text: &str) -> MessageLane {
     MessageLane::parse(MessageKey("m1".into()), text).unwrap()
 }
 fn example() -> Project {
-    file::load(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/messages.ron"))
+    file::load(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/messages.qtable"))
         .unwrap()
 }
 
@@ -211,7 +211,7 @@ fn message_validation_checks_local_identity_bangs_and_message_uniqueness() {
                 .variables
                 .insert(VariableKey("n".into()), PathValue::Int(1));
         },
-        "no path variable pins",
+        "no variable pins",
     );
     mutate(
         &|c| c.lanes.push(c.lanes[0].clone()),

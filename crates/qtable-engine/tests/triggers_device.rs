@@ -794,7 +794,10 @@ fn the_device_path_takes_a_leading_slash_and_refuses_a_brace() {
     assert_eq!(triggers(&p).path.as_str(), "/lx");
     assert_eq!(sends(&p, ONE, &row("t1").into()).0, relative("/lx/id"));
     let error = edit_list(&mut p, TriggersEdit::SetPath("/{box}".into())).unwrap_err();
-    assert!(error.0.contains("path variable"), "{error}");
+    assert!(
+        error.0.contains("a variable goes in the Target Path"),
+        "{error}"
+    );
     edit_list(&mut p, TriggersEdit::SetPath(String::new())).unwrap();
     assert_eq!(sends(&p, ONE, &row("t1").into()).0, relative("/id"));
 }
@@ -1377,7 +1380,8 @@ fn the_triggers_example_plays_its_clips_and_fires_its_rows_by_note() {
     use qtable_engine::scheduler::{PlannedAction, Planner};
     use rosc::OscPacket;
 
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/triggers.ron");
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/triggers.qtable");
     let loaded = file::load(&path).unwrap();
     let list = match &loaded.track(ONE).unwrap().devices[0].kind {
         DeviceKind::Triggers(list) => list,

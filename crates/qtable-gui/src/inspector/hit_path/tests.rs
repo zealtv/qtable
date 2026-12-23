@@ -1,4 +1,4 @@
-//! The hit row's Path group, against the example set of path variables: one Surface (`/{box}`,
+//! The hit row's Variables group, against the example set of variables: one Surface (`/{box}`,
 //! `box` = `0..3`), one event `/debug/id`, four hits pinned to 0 to 3 in the first clip and four
 //! following hits in the second.
 use super::*;
@@ -12,7 +12,7 @@ use qtable_engine::model::{OscAddress, TrackId};
 use std::collections::HashMap;
 
 pub(crate) fn example() -> Project {
-    qtable_engine::file::load(std::path::Path::new("../../examples/path-variable.ron")).unwrap()
+    qtable_engine::file::load(std::path::Path::new("../../examples/path-variable.qtable")).unwrap()
 }
 
 /// Every text fragment the element lays out, in tree order.
@@ -68,7 +68,7 @@ fn a_hit_row_shows_a_path_field_before_the_arguments() {
             .position(|w| w == word)
             .unwrap_or_else(|| panic!("no {word:?} in {words:?}"))
     };
-    assert!(at("Path") < at("box"), "{words:?}");
+    assert!(at("Variables") < at("box"), "{words:?}");
     assert!(at("box") < at("Remove hit"), "{words:?}");
     // The row carries no label of its own: the argument names label the fields.
     assert!(!words.iter().any(|w| w == "Hit arguments"), "{words:?}");
@@ -95,13 +95,13 @@ fn a_hit_of_an_absolute_event_or_a_path_without_braces_has_no_path_group() {
         .definition;
     let event = &mut project.definitions.get_mut(definition).unwrap().events[0];
     event.path = OscAddress::Absolute("/debug/id".into());
-    assert!(!strip(&project, 0, 0).iter().any(|w| w == "Path"));
+    assert!(!strip(&project, 0, 0).iter().any(|w| w == "Variables"));
     assert!(fields(&project, track, project.clip(track, 0).unwrap(), &[0]).is_empty());
     let mut project = example();
     let device = project.tracks[0].devices[0].kind.surface_mut().unwrap();
     device.path = qtable_engine::model::Path::new("/boxes").unwrap();
     let words = strip(&project, 0, 0);
-    assert!(!words.iter().any(|w| w == "Path"), "{words:?}");
+    assert!(!words.iter().any(|w| w == "Variables"), "{words:?}");
     assert!(words.iter().any(|w| w == "Remove hit"), "{words:?}");
 }
 
@@ -117,7 +117,7 @@ fn send(app: &mut App, message: Message) {
     let _ = crate::update::update(app, RootMessage::Inspector(message));
 }
 
-/// The example's `box`, as a Path field addresses it.
+/// The example's `box`, as a Variables field addresses it.
 fn boxes(app: &App) -> FieldRef {
     FieldRef {
         place: 0,
@@ -163,19 +163,19 @@ fn typing_pins_clearing_unpins_and_a_bad_value_stays_with_its_error() {
     let draft = draft_key(track, 1, field, 0);
     let _ = crate::update::update(
         &mut app,
-        RootMessage::Inspector(Message::Draft(draft, "4".into())),
+        RootMessage::Inspector(Message::Draft(draft, "x".into())),
     );
     send(
         &mut app,
-        Message::HitPath(track, 1, vec![2], key, "4".into()),
+        Message::HitPath(track, 1, vec![2], key.clone(), "x".into()),
     );
     assert_eq!(
         pins(&app, track, 1),
         [const { None }; 4],
-        "4 is outside 0..3"
+        "x is no value of 0..3"
     );
     assert!(app.drafts.errors.contains_key(&draft));
-    assert_eq!(app.drafts.values.get(&draft).map(String::as_str), Some("4"));
+    assert_eq!(app.drafts.values.get(&draft).map(String::as_str), Some("x"));
     assert!(
         app.status
             .message()
@@ -183,6 +183,13 @@ fn typing_pins_clearing_unpins_and_a_bad_value_stays_with_its_error() {
         "{:?}",
         app.status.message()
     );
+    // A number past the range pins its nearest end.
+    send(
+        &mut app,
+        Message::HitPath(track, 1, vec![2], key, "4".into()),
+    );
+    let last = Some(PathValue::Int(3));
+    assert_eq!(pins(&app, track, 1), [None, None, last, None]);
 }
 
 #[test]
@@ -259,7 +266,7 @@ fn several_selected_hits_are_set_or_cleared_together_in_one_undo_step() {
         (mixed.pinned.clone(), mixed.placeholder.as_str()),
         (None, MIXED)
     );
-    assert_eq!(app.engine.undo_label(), Some("Set Path Value"));
+    assert_eq!(app.engine.undo_label(), Some("Set Variable Value"));
     app.engine.execute(Command::Undo).unwrap();
     assert_eq!(
         pins(&app, track, 1),
@@ -272,6 +279,7 @@ fn several_selected_hits_are_set_or_cleared_together_in_one_undo_step() {
         Message::HitPath(track, 1, vec![0, 3], key, String::new()),
     );
     assert_eq!(pins(&app, track, 1), [None, two, None, None]);
+    assert_eq!(app.engine.undo_label(), Some("Clear Variable Value"));
 }
 
 #[test]
@@ -342,7 +350,7 @@ fn several_selected_hits_show_their_summary_beside_one_path_group() {
         1,
         "one field for the four hits: {words:?}"
     );
-    assert!(words.iter().any(|w| w == "Path") && words.iter().any(|w| w == "4 hits"));
+    assert!(words.iter().any(|w| w == "Variables") && words.iter().any(|w| w == "4 hits"));
 }
 
 /// The example with a second Surface on the track, "Kites": its own variable keyed `box` too (each
@@ -488,7 +496,7 @@ fn select(app: &mut App, track: TrackId, hits: &[usize]) {
     assert_eq!(selected_hits(app, track, 1), hits);
 }
 
-/// The draft key of the strip's first Path field for the current selection.
+/// The draft key of the strip's first Variables field for the current selection.
 fn typed_key(app: &App, track: TrackId) -> DraftKey {
     let hits = selected_hits(app, track, 1);
     let clip = app.project().clip(track, 1).unwrap();
@@ -530,11 +538,11 @@ fn escape_cancels_a_refused_value_which_reports_once() {
     select(&mut app, track, &[2]);
     let key = typed_key(&app, track);
     let (reported, variable) = (app.status.errors_reported(), boxes(&app));
-    send(&mut app, Message::Draft(key, "7".into()));
+    send(&mut app, Message::Draft(key, "x".into()));
     // Return sends the field's submit message with its text.
     send(
         &mut app,
-        Message::HitPath(track, 1, vec![2], variable, "7".into()),
+        Message::HitPath(track, 1, vec![2], variable, "x".into()),
     );
     assert_eq!(app.status.errors_reported() - reported, 1, "one report");
     assert_eq!(
@@ -544,7 +552,7 @@ fn escape_cancels_a_refused_value_which_reports_once() {
     );
     assert!(app.drafts.errors.contains_key(&key));
     let _ = crate::update::update(&mut app, RootMessage::CancelField);
-    assert!(!app.drafts.values.contains_key(&key), "Escape drops the 7");
+    assert!(!app.drafts.values.contains_key(&key), "Escape drops the x");
     assert!(!app.drafts.errors.contains_key(&key));
     assert_eq!(pins(&app, track, 1), [const { None }; 4]);
 }
@@ -559,4 +567,60 @@ fn a_range_typed_high_to_low_nudges_between_its_ends() {
             "{start}..{end}: {nudge}"
         );
     }
+}
+
+thread_local! {
+    /// How often an event's variables were looked up on this thread.
+    pub(crate) static LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The example with `/debug/id` made absolute and given two arguments: `Track`, which takes the
+/// variable `box`, and `Level`. Every hit stores 7 for the first.
+pub(crate) fn linked_example() -> Project {
+    use qtable_engine::model::{FieldDef, FieldKey, FieldType, OscArgument};
+    let mut project = example();
+    let definition = project.tracks[0].devices[0]
+        .kind
+        .surface()
+        .unwrap()
+        .definition;
+    let field = |name: &str, value_type| FieldDef {
+        name: name.into(),
+        ..FieldDef::new(FieldKey(name.to_lowercase()), value_type, false)
+    };
+    let event = &mut project.definitions.get_mut(definition).unwrap().events[0];
+    event.path = OscAddress::Absolute("/debug/id".into());
+    event.fields = vec![
+        FieldDef {
+            variable: Some("box".into()),
+            ..field("Track", FieldType::Int)
+        },
+        field("Level", FieldType::Float),
+    ];
+    let track = project.tracks[0].id;
+    for slot in 0..2 {
+        for hit in &mut project.clip_mut(track, slot).unwrap().events {
+            hit.arguments = vec![OscArgument::Int(7), OscArgument::Float(0.5)];
+        }
+    }
+    project.validate().unwrap();
+    project
+}
+
+#[test]
+fn an_argument_that_takes_a_variable_leaves_the_row_for_the_variables_group() {
+    let project = linked_example();
+    let words = strip(&project, 0, 2);
+    let at = |word: &str| words.iter().position(|w| w == word);
+    assert!(
+        at("Variables") < at("box") && at("box") < at("Level"),
+        "{words:?}"
+    );
+    assert!(
+        at("Variables").is_some() && at("Track").is_none(),
+        "{words:?}"
+    );
+    let track = project.tracks[0].id;
+    let field = &fields(&project, track, project.clip(track, 0).unwrap(), &[2])[0];
+    assert_eq!(field.pinned, Some(PathValue::Int(2)));
 }

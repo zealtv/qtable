@@ -184,11 +184,41 @@ impl Worker {
         }
     }
 
+    /// Whether the hit at `index` in `pending` waits for its output's controls
+    /// (`OutputStages::start_ahead`).
+    pub(super) fn follows_start(&mut self, index: usize) -> bool {
+        match self.pending.get(index) {
+            Some(DueEvent {
+                at,
+                action: PlannedAction::Send { output, .. },
+                ..
+            }) => self.start_ahead(*output, *at),
+            _ => false,
+        }
+    }
+    fn start_ahead(&mut self, output: TrackId, hit: Instant) -> bool {
+        self.stages.start_ahead(
+            &self.planner.project,
+            &mut self.sender,
+            &self.io.activity,
+            &mut self.io.tx,
+            (output, hit),
+            Instant::now(),
+        )
+    }
     pub(super) fn dispatch_turn(&mut self, now: Instant) {
         // While a frame is part-way out, due hits on other outputs and exact jumps take turns
         // between its packets, respecting the voice/output/lifecycle barriers in turns::turn_index.
-        let event = turns::turn_index(&self.pending, now, |output| self.stages.sending_to(output))
-            .and_then(|index| self.pending.remove(index));
+        // A hit whose output owes a control's message waits for it as for any frame of its
+        // output's, so the turn is another output's hit's, or that message's.
+        let index = loop {
+            let index =
+                turns::turn_index(&self.pending, now, |output| self.stages.sending_to(output));
+            if !index.is_some_and(|index| self.follows_start(index)) {
+                break index;
+            }
+        };
+        let event = index.and_then(|index| self.pending.remove(index));
         match event {
             Some(event) => {
                 marks::mark("turn.event");
@@ -252,10 +282,18 @@ impl Worker {
         jump_applied
     }
     pub(super) fn dispatch_oneshot(&mut self) -> bool {
-        if let Some(shot) = self
+        let (now, clip_at) = (Instant::now(), self.pending.front().map(|e| e.at));
+        let Some((output, at)) = self
             .oneshots
-            .pop_due(Instant::now(), self.pending.front().map(|e| e.at))
-        {
+            .due(now, clip_at)
+            .map(|shot| (shot.output, shot.at))
+        else {
+            return false;
+        };
+        if self.start_ahead(output, at) {
+            return true;
+        }
+        if let Some(shot) = self.oneshots.pop_due(now, clip_at) {
             if self.planner.project.track_sends(shot.track)
                 && self
                     .planner

@@ -11,11 +11,17 @@
 //! slot keeps the address of its last send beside its value (as the steps that made it), so a
 //! value counts as already sent, or inside the Threshold, only against a send to the same
 //! address.
+//!
+//! A variable may also fill an argument (decided 2026-12-23), at an address with or without
+//! braces. The slot's value keeps the number stored for that argument, which nothing sends; the
+//! same steps that give the address give the argument as the message is built, so everything above
+//! holds for it too.
 use std::sync::{Arc, Weak};
 use std::time::Instant;
 
 use super::values::{InForce, Values};
-use crate::model::{DeviceRef, FieldDef, ParameterRef, PathVariable, Project};
+use crate::model::{DeviceRef, FieldDef, FieldType, ParameterRef, PathVariable, Project};
+use crate::sender::osc_type;
 
 /// Each placed variable's step (`VariableValues::quantised_step`), in the Surface's variable
 /// order, 0 for a variable the address doesn't place: the address a send resolves to, without its
@@ -40,8 +46,17 @@ impl StoredMemo {
     }
 }
 
-/// A parameter address that holds path variables: literal text, and between each two pieces the
-/// variable whose value goes there.
+/// An argument that a variable fills: its place in the message, the type it sends, and the
+/// variable's index among the Surface's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct FilledArgument {
+    position: usize,
+    value_type: FieldType,
+    variable: usize,
+}
+
+/// What a parameter's sends take from its Surface's variables: an address, as literal text and
+/// between each two pieces the variable whose value goes there, and the arguments they fill.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct VariableAddress {
     /// The Surface's `TARGET_PATH` parameter, which holds its variables.
@@ -50,7 +65,10 @@ pub(super) struct VariableAddress {
     texts: Box<[Box<str>]>,
     /// For each brace, in order, the index in `variables` of the variable that fills it.
     braces: Box<[usize]>,
-    /// The indexes the braces name, each once: only these variables decide the address.
+    /// The arguments that take a variable, in order; empty for most parameters.
+    arguments: Box<[FilledArgument]>,
+    /// The indexes the braces and the arguments name, each once: only these variables decide what
+    /// a send takes.
     placed: Box<[usize]>,
     /// The Surface's variables as the controls were built.
     variables: Arc<[PathVariable]>,
@@ -61,12 +79,14 @@ pub(super) struct VariableAddress {
 impl VariableAddress {
     /// `address`, a parameter's full address with the Target Path's braces in place, filled from
     /// `variables` (the Surface's, at most `FieldDef::MAX_ARGUMENTS`), which `parameter` holds.
-    /// None where it holds no brace, or a brace that names none of them or doesn't close
-    /// (validation refuses both).
+    /// `fields` are the parameter's arguments, any of which may take a variable by name.
+    /// None where neither takes one, and where a brace or an argument names none of them or a
+    /// brace doesn't close (validation refuses these).
     pub fn new(
         address: &str,
         parameter: ParameterRef,
         variables: &Arc<[PathVariable]>,
+        fields: &[FieldDef],
     ) -> Option<Self> {
         if variables.len() > FieldDef::MAX_ARGUMENTS {
             return None;
@@ -79,11 +99,21 @@ impl VariableAddress {
                 Ok(name) => braces.push(variables.iter().position(|v| v.name == name)?),
             }
         }
-        if braces.is_empty() {
+        let mut arguments = Vec::new();
+        for (position, field) in fields.iter().enumerate() {
+            if let Some(name) = &field.variable {
+                arguments.push(FilledArgument {
+                    position,
+                    value_type: field.value_type,
+                    variable: variables.iter().position(|v| v.name == *name)?,
+                });
+            }
+        }
+        if braces.is_empty() && arguments.is_empty() {
             return None;
         }
         let mut placed: Vec<usize> = Vec::new();
-        for &i in &braces {
+        for &i in braces.iter().chain(arguments.iter().map(|a| &a.variable)) {
             if !placed.contains(&i) {
                 placed.push(i);
             }
@@ -99,6 +129,7 @@ impl VariableAddress {
             parameter,
             texts: texts.into(),
             braces: braces.into(),
+            arguments: arguments.into(),
             placed: placed.into(),
             variables: Arc::clone(variables),
             stored,
@@ -106,10 +137,12 @@ impl VariableAddress {
     }
 
     /// Whether `other` places the same variables, with the same sets of values, in the same
-    /// text: then equal steps make equal addresses under both, whatever each one stored.
+    /// text and the same arguments: then equal steps make equal sends under both, whatever each
+    /// one stored.
     pub fn same_places(&self, other: &Self) -> bool {
         self.texts == other.texts
             && self.braces == other.braces
+            && self.arguments == other.arguments
             && self.variables.len() == other.variables.len()
             && self
                 .variables
@@ -174,6 +207,25 @@ impl VariableAddress {
         self.stored
     }
 
+    /// Whether a variable fills any argument.
+    pub fn fills_arguments(&self) -> bool {
+        !self.arguments.is_empty()
+    }
+
+    /// Put the value `steps` give in each argument a variable fills, over the number stored for
+    /// it. A number allocates nothing.
+    pub fn fill(&self, steps: &Steps, arguments: &mut [rosc::OscType]) {
+        for filled in &self.arguments {
+            let values = &self.variables[filled.variable].values;
+            if let Some(argument) = arguments.get_mut(filled.position)
+                && let Some(value) =
+                    values.argument_at_step(steps[filled.variable], filled.value_type)
+            {
+                *argument = osc_type(&value);
+            }
+        }
+    }
+
     /// Write the address `steps` give into `out`, replacing what it held. Allocates only when
     /// `out` must grow.
     pub fn write(&self, steps: &Steps, out: &mut String) {
@@ -225,7 +277,8 @@ mod tests {
     #[test]
     fn steps_write_the_address_with_no_brace_left() {
         let address =
-            VariableAddress::new("/out/{group}/box{box}/gain", parameter(), &variables()).unwrap();
+            VariableAddress::new("/out/{group}/box{box}/gain", parameter(), &variables(), &[])
+                .unwrap();
         let mut out = String::new();
         address.write(&address.stored(), &mut out);
         assert_eq!(out, "/out/all/box0/gain");
@@ -251,7 +304,8 @@ mod tests {
         );
         var.set_current(PathValue::String("all".into()));
         let variables: Arc<[PathVariable]> = vec![var].into();
-        let address = VariableAddress::new("/box/{var}/gain", parameter(), &variables).unwrap();
+        let address =
+            VariableAddress::new("/box/{var}/gain", parameter(), &variables, &[]).unwrap();
         assert_eq!(address.stored()[0], 4, "all is the fifth value");
         let mut out = String::new();
         let written: Vec<String> = (0..6)
@@ -270,8 +324,50 @@ mod tests {
 
     #[test]
     fn an_address_needs_a_brace_naming_a_variable() {
-        assert!(VariableAddress::new("/out/gain", parameter(), &variables()).is_none());
-        assert!(VariableAddress::new("/{row}/gain", parameter(), &variables()).is_none());
-        assert!(VariableAddress::new("/{box/gain", parameter(), &variables()).is_none());
+        assert!(VariableAddress::new("/out/gain", parameter(), &variables(), &[]).is_none());
+        assert!(VariableAddress::new("/{row}/gain", parameter(), &variables(), &[]).is_none());
+        assert!(VariableAddress::new("/{box/gain", parameter(), &variables(), &[]).is_none());
+    }
+
+    #[test]
+    fn an_argument_takes_a_variable_at_an_address_with_no_brace() {
+        use crate::model::FieldKey;
+        use rosc::OscType;
+        let field = |key: &str, ty, variable: Option<&str>| FieldDef {
+            variable: variable.map(str::to_owned),
+            ..FieldDef::new(FieldKey(key.into()), ty, true)
+        };
+        let fields = [
+            field("n", FieldType::Int, Some("box")),
+            field("level", FieldType::Float, None),
+            field("f", FieldType::Float, Some("box")),
+            field("who", FieldType::String, Some("group")),
+        ];
+        let address = VariableAddress::new("/gain", parameter(), &variables(), &fields).unwrap();
+        let mut out = String::new();
+        let mut steps = address.stored();
+        steps[0] = 7;
+        address.write(&steps, &mut out);
+        assert_eq!(out, "/gain");
+        let mut sent = vec![
+            OscType::Int(0),
+            OscType::Float(0.5),
+            OscType::Float(0.0),
+            OscType::String("One".into()),
+        ];
+        address.fill(&steps, &mut sent);
+        assert_eq!(
+            sent,
+            [
+                OscType::Int(7),
+                OscType::Float(0.5),
+                OscType::Float(7.0),
+                OscType::String("all".into()),
+            ]
+        );
+        let braces = VariableAddress::new("/gain", parameter(), &variables(), &fields[..1]);
+        assert!(!address.same_places(&braces.unwrap()), "other arguments");
+        let lost = [field("n", FieldType::Int, Some("row"))];
+        assert!(VariableAddress::new("/gain", parameter(), &variables(), &lost).is_none());
     }
 }

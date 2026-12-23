@@ -7,6 +7,7 @@ use crate::app::App;
 use crate::control::help::Help;
 use crate::control::{self, Dropdown, Number, SizeRole, State, Toggle, device_layout};
 use crate::control_focus::View;
+use crate::device_chain::typed_value;
 use crate::drafts::{Control, ControlId, DraftKey, ParticlesField};
 use crate::info::{EntryRef, Id, Subject};
 use crate::messages::Message;
@@ -272,27 +273,45 @@ pub(super) fn parameter_view<'a>(
     let (width, height) = place.size(parameter);
     let publish =
         move |value: f64, release: bool| msg(Action::Value(id, parameter, value, release));
-    let widget: Element<'a, Message> = match parameter.control() {
+    let typed = app.drafts.values.get(&key);
+    // Typing at a slider draws a number box over its number until the value lands.
+    let typed_over = typed.is_some() && super::typed_over(parameter);
+    let control = if typed_over {
+        qtable_engine::model::Control::NumberBox
+    } else {
+        parameter.control()
+    };
+    let widget: Element<'a, Message> = match control {
         qtable_engine::model::Control::NumberBox => {
-            let text = app
-                .drafts
-                .values
-                .get(&key)
-                .cloned()
-                .unwrap_or_else(|| spec.format(value));
+            let text = typed.cloned().unwrap_or_else(|| spec.format(value));
             let number = Control::new(control_id, Id::ParticlesNumber, Number::new(""))
                 .drives_when(drives)
                 .nudge(control::Nudge::from_spec(&spec))
-                .role(SizeRole::Fill)
+                .role(if typed_over {
+                    typed_value::field_role(false)
+                } else {
+                    SizeRole::Fill
+                })
                 .inactive(inactive)
                 .invalid(app.drafts.errors.contains_key(&key));
-            controls.number(
+            let input = controls.number(
                 number,
                 &text,
                 move |s| msg(Action::Draft(key, s)),
                 msg(Action::Submit(key)),
                 Some(publish(spec.default, true)),
-            )
+            );
+            if typed_over {
+                let behind = control::Slider {
+                    fraction: (value - spec.min) / (spec.max - spec.min).max(f64::MIN_POSITIVE),
+                    label: String::new(),
+                };
+                let behind =
+                    Control::new(control_id, Id::ParticlesNumber, behind).inactive(inactive);
+                typed_value::over_slider(controls, behind, label.clone(), input)
+            } else {
+                input
+            }
         }
         qtable_engine::model::Control::Toggle => controls.toggle(
             Control::new(

@@ -242,7 +242,13 @@ fn hovering_a_path_field_records_its_subject_and_the_view_builds() {
     assert_eq!(state.id(), Id::Path);
     assert_eq!(state.subject(), Some(&Subject::Path(track)));
     let project = two_destination_project();
-    let _ = view(&state, &project, &[], &Default::default());
+    let _ = view(
+        &state,
+        &project,
+        &[],
+        &Default::default(),
+        &Default::default(),
+    );
 }
 
 #[test]
@@ -333,7 +339,13 @@ fn info_reads_the_descriptions_a_definition_holds_as_plain_text() {
     // The panel builds around it.
     let mut state = State::default();
     state.show(Id::InfoView, angle);
-    let _ = view(&state, &project, &[], &Default::default());
+    let _ = view(
+        &state,
+        &project,
+        &[],
+        &Default::default(),
+        &Default::default(),
+    );
 }
 
 #[test]
@@ -344,28 +356,22 @@ fn the_info_view_tells_a_variable_s_span_and_a_hit_s_value_and_address() {
     // The Target Path: its addresses show the braces as typed, then the variable's span.
     let path = Subject::TargetPath(track, device);
     assert_eq!(addresses(&project, &path).unwrap(), ["Boxes: /{box}"]);
-    assert_eq!(
-        variable_spans(&project, &path),
-        ["box: 0 to 3, 4 addresses"]
-    );
+    assert_eq!(variable_spans(&project, &path), ["box: 0 to 3, 4 values"]);
     let event = Subject::SurfaceEntry(EntryRef::surface(
         false,
         track,
         device,
         &EntryKey("id".into()),
     ));
-    assert_eq!(
-        variable_spans(&project, &event),
-        ["box: 0 to 3, 4 addresses"]
-    );
-    // The variable itself (its PATH cell, Name and Values).
+    assert_eq!(variable_spans(&project, &event), ["box: 0 to 3, 4 values"]);
+    // The variable itself (its VARIABLES cell, Name and Values).
     let variable = Subject::SurfaceField(
         EntryRef::surface(true, track, device, &EntryKey(TARGET_PATH.into())),
         FieldKey("box".into()),
     );
     assert_eq!(
         variable_lines(&project, &variable),
-        ["Path variable box", "box: 0 to 3, 4 addresses", "Value: 0"]
+        ["Variable box", "box: 0 to 3, 4 values", "Value: 0"]
     );
     // A pinned hit, and a following one: the second clip's hits follow under a stepped
     // envelope, which gives hit 2 the value 2 at its beat.
@@ -377,7 +383,7 @@ fn the_info_view_tells_a_variable_s_span_and_a_hit_s_value_and_address() {
     };
     assert_eq!(
         variable_lines(&project, &hit(0, &[2])),
-        ["Path variable box", "This hit: 2"]
+        ["Variable box", "This hit: 2"]
     );
     assert_eq!(
         addresses(&project, &hit(0, &[2])).unwrap(),
@@ -393,7 +399,7 @@ fn the_info_view_tells_a_variable_s_span_and_a_hit_s_value_and_address() {
     assert_eq!(
         variable_lines(&project, &hit(1, &[2])),
         [
-            "Path variable box",
+            "Variable box",
             "This hit: follows the Surface, 2 by this clip's envelope"
         ]
     );
@@ -404,7 +410,7 @@ fn the_info_view_tells_a_variable_s_span_and_a_hit_s_value_and_address() {
     // Several hits say so, and show the address with its braces.
     assert_eq!(
         variable_lines(&project, &hit(0, &[0, 1, 2, 3])),
-        ["Path variable box", "4 selected hits: their values differ"]
+        ["Variable box", "4 selected hits: their values differ"]
     );
     assert_eq!(
         addresses(&project, &hit(0, &[0, 1, 2, 3])).unwrap(),
@@ -412,7 +418,7 @@ fn the_info_view_tells_a_variable_s_span_and_a_hit_s_value_and_address() {
     );
     assert_eq!(
         variable_lines(&project, &hit(1, &[0, 3])),
-        ["Path variable box", "2 selected hits follow the Surface"]
+        ["Variable box", "2 selected hits follow the Surface"]
     );
     let mut pinned_alike = project.clone();
     for event in &mut pinned_alike.tracks[0].slots[0]
@@ -428,7 +434,7 @@ fn the_info_view_tells_a_variable_s_span_and_a_hit_s_value_and_address() {
     }
     assert_eq!(
         variable_lines(&pinned_alike, &hit(0, &[1, 3])),
-        ["Path variable box", "2 selected hits: 2"]
+        ["Variable box", "2 selected hits: 2"]
     );
     // Without an envelope a following hit takes the stored value.
     let mut bare = project.clone();
@@ -440,7 +446,7 @@ fn the_info_view_tells_a_variable_s_span_and_a_hit_s_value_and_address() {
         .retain(|lane| !matches!(lane, qtable_engine::model::Lane::Envelope(_)));
     assert_eq!(
         variable_lines(&bare, &hit(1, &[2])),
-        ["Path variable box", "This hit: follows the Surface (0)"]
+        ["Variable box", "This hit: follows the Surface (0)"]
     );
     assert_eq!(
         addresses(&bare, &hit(1, &[2])).unwrap(),
@@ -475,7 +481,7 @@ fn the_info_view_tells_a_variable_s_span_and_a_hit_s_value_and_address() {
             &project,
             &Subject::SurfaceEntry(EntryRef::surface(true, track, device, &gain))
         ),
-        ["box: 0 to 3, 4 addresses"]
+        ["box: 0 to 3, 4 values"]
     );
     // A long list of names shows its first few and counts the rest, on one short line.
     let mut many = project.clone();
@@ -487,17 +493,17 @@ fn the_info_view_tells_a_variable_s_span_and_a_hit_s_value_and_address() {
         .values = qtable_engine::model::VariableValues::names((1..=256).map(|n| format!("n{n}")));
     assert_eq!(
         variable_spans(&many, &path),
-        ["box: n1, n2, n3, n4, n5, n6 and 250 more, 256 addresses"]
+        ["box: n1, n2, n3, n4, n5, n6 and 250 more, 256 values"]
     );
     // Mixed values read part by part, a range as its ends; past six parts the rest is counted
     // in values.
     for (values, said) in [
-        ("0..49, all, g1", "box: 0 to 49, all, g1, 52 addresses"),
-        ("48..0", "box: 48 to 0, 49 addresses"),
-        ("3..0, all", "box: 3 to 0, all, 5 addresses"),
+        ("0..49, all, g1", "box: 0 to 49, all, g1, 52 values"),
+        ("48..0", "box: 48 to 0, 49 values"),
+        ("3..0, all", "box: 3 to 0, all, 5 values"),
         (
             "a, b, c, d, e, 0..9, f, 10..19",
-            "box: a, b, c, d, e, 0 to 9 and 11 more, 26 addresses",
+            "box: a, b, c, d, e, 0 to 9 and 11 more, 26 values",
         ),
     ] {
         many.tracks[0].devices[0]
@@ -513,7 +519,7 @@ fn the_info_view_tells_a_variable_s_span_and_a_hit_s_value_and_address() {
     surface.variables[0].values = qtable_engine::model::VariableValues::range(0, u32::MAX);
     assert_eq!(
         variable_spans(&project, &path),
-        ["box: 0 to 4294967295, 4294967296 addresses"]
+        ["box: 0 to 4294967295, 4294967296 values"]
     );
 }
 

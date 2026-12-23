@@ -90,6 +90,20 @@ pub(crate) fn fit_ellipsis(content: &str, room: f32, face: Face) -> String {
     format!("{prefix}{ELLIPSIS}")
 }
 
+/// `content` whole if it fits `room`; otherwise a `…` and the longest tail that fits after it (the
+/// `…` alone where not even one character does): for addresses in one place, which share how they
+/// begin and differ in how they end.
+pub(crate) fn fit_ellipsis_start(content: &str, room: f32, face: Face) -> String {
+    if width(content, face) <= room {
+        return content.to_owned();
+    }
+    let starts: Vec<usize> = content.char_indices().map(|(at, _)| at).collect();
+    let shown = |from: usize| format!("{ELLIPSIS}{}", &content[from..]);
+    // The first start whose tail fits, by bisection: a later start is a shorter tail.
+    let first = starts.partition_point(|&from| width(&shown(from), face) > room);
+    shown(starts.get(first).copied().unwrap_or(content.len()))
+}
+
 /// `content` whole if it fits `room`; otherwise as many of its first and last characters as fit
 /// either side of a `…` (the head takes the odd one), so a name keeps both how it begins and how
 /// it ends, as a lane name keeps its first and last segments. At least the `…` alone. The count

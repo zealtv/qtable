@@ -76,6 +76,7 @@ impl PulseDevice {
                 options: Cow::Borrowed(&[]),
                 threshold: 0.0,
                 axis: Axis::Continuous,
+                variable: None,
             }],
             // Validation wants a stored output path on every parameter, even one that sends
             // nothing; Level has no address piece, so this one never makes a slot.

@@ -152,7 +152,7 @@ pub(crate) fn submitted(message: &Message) -> Option<DraftKey> {
         Message::Length(t, s, _) => (t, s, ClipField::Length),
         Message::PointText(t, s, field, _) => (t, s, *field),
         Message::TypedLane(t, s, _) => (t, s, ClipField::Message),
-        // A Path field's draft is keyed by the first hit it edits and the field's place.
+        // A Variables field's draft is keyed by the first hit it edits and the field's place.
         Message::HitPath(t, s, hits, field, _) => (
             t,
             s,
@@ -208,12 +208,12 @@ mod tests {
             .actions;
         assert_eq!((actions.chance_a, actions.chance_b), (75, 25));
         let key = super::super::field_key(track, 0, ClipField::PercentA);
-        send(&mut app, Message::Draft(key, "101".into()));
+        send(&mut app, Message::Draft(key, "all".into()));
         send(
             &mut app,
-            Message::FollowPercent(Owner::Clip(track, 0), true, "101".into()),
+            Message::FollowPercent(Owner::Clip(track, 0), true, "all".into()),
         );
-        assert_eq!(app.drafts.values[&key], "101");
+        assert_eq!(app.drafts.values[&key], "all");
         assert!(app.drafts.errors.contains_key(&key));
         send(&mut app, Message::Draft(key, "60 %".into()));
         let _ = crate::update::update(&mut app, crate::messages::Message::CommitField);

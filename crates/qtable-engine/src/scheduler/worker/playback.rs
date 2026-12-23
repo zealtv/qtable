@@ -106,6 +106,10 @@ impl Worker {
                     .backlogs
                     .index(&self.pending, Instant::now())
                     .unwrap_or(0);
+                // It may have fallen due since the look at the frames above.
+                if self.follows_start(index) {
+                    continue;
+                }
                 if let Some(event) = self.pending.remove(index) {
                     self.dispatch_clip(event, jump_applied);
                 }

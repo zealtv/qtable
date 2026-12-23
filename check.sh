@@ -58,7 +58,7 @@ shipped_cli_run() {
     fi
     # A non-zero exit (a project that won't load, a command that fails) fails the check.
     shipped_out=$( (printf 'quantisation none\nstart-transport\nlaunch 1 1\n'; sleep 1; printf 'status\nstop-all\nstop-transport\n') |
-        target/release/qtable play examples/generic-receiver.ron) || return 1
+        target/release/qtable play examples/generic-receiver.qtable) || return 1
     printf '%s\n' "$shipped_out"
     for expected in 'Transport: playing' 'Music: Pulse (slot 1'; do
         if ! printf '%s\n' "$shipped_out" | grep -qF "$expected"; then

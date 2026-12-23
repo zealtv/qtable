@@ -1,4 +1,3 @@
-// Clip-owned OSC messages: a message lane supplies every bang's address and values.
 #![enable(implicit_some)]
 (
     version: 29,
@@ -84,6 +83,7 @@
                         has_stop_button: true,
                     ),
                 ],
+                width: 208,
             ),
         ],
         scenes: [
@@ -125,6 +125,8 @@
                     mode: Unicast,
                 ),
             ),
+            width: 416,
         ),
+        lane_label_width: 300,
     ),
 )

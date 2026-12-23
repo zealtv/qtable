@@ -4,7 +4,7 @@
 //! event `/start` (a String `file`), an absolute event `/abs/go` (an Int `n`), a Nil event
 //! `/bang`, a one-argument parameter `/opacity` and a two-argument parameter `/pos` declared `y`
 //! (an Int, held at 7) then `x` (a Float). The clip holds two hits on `/start`, one on
-//! `/abs/go`, a message lane and its hit, and envelopes on `opacity` and `pos x`. Path variables
+//! `/abs/go`, a message lane and its hit, and envelopes on `opacity` and `pos x`. Variables
 //! come from the example set (`/{box}`, `/debug/id`).
 use super::*;
 use crate::inspector::event_editor::{PointSelection, PointTarget, content, lanes};
@@ -762,6 +762,83 @@ fn a_header_or_several_hits_keep_the_braces() {
         ),
         None
     );
+}
+
+/// An argument that takes a variable reads as what goes out for it: the hit's pin, the clip's
+/// envelope at its beat, or the Surface's value, never the 7 the hit keeps for itself.
+#[test]
+fn an_argument_that_takes_a_variable_shows_the_value_that_goes() {
+    let mut project = crate::inspector::hit_path::tests::linked_example();
+    assert_eq!(
+        variable_line(&project, 0, vec![2]).text(),
+        "/debug/id 2 0.5"
+    );
+    assert_eq!(
+        variable_line(&project, 1, vec![2]).text(),
+        "/debug/id 2 0.5"
+    );
+    assert_eq!(
+        variable_line(&project, 0, vec![1, 2]).text(),
+        "/debug/id mixed 0.5"
+    );
+    let track = project.tracks[0].id;
+    project.clip_mut(track, 1).unwrap().lanes.clear();
+    assert_eq!(
+        variable_line(&project, 1, vec![2]).text(),
+        "/debug/id 0 0.5"
+    );
+}
+
+/// A long selection is read on every view: the event's variables are looked up once for all its
+/// hits, and hits none of whose arguments takes a variable are only borrowed.
+#[test]
+fn a_long_selection_looks_its_variables_up_once_and_copies_nothing_it_need_not() {
+    use crate::inspector::hit_path::tests::{LOOKUPS, linked_example};
+    let mut project = linked_example();
+    let track = project.tracks[0].id;
+    let clip = project.clip_mut(track, 1).unwrap();
+    // The slot whose envelope steps to box 2: the first hit and the rest differ.
+    let last = clip.events.last().unwrap().clone();
+    clip.events.extend(std::iter::repeat_n(last, 1996));
+    let count = clip.events.len();
+    LOOKUPS.set(0);
+    let line = variable_line(&project, 1, (0..count).collect());
+    assert_eq!(line.text(), "/debug/id mixed 0.5");
+    assert_eq!(LOOKUPS.get(), 1);
+
+    let hits: Vec<&Event> = project.clip(track, 1).unwrap().events.iter().collect();
+    let own = [named("a", FieldType::Int, false)];
+    let surface = project.tracks[0].devices[0].surface_view(&project.definitions);
+    let sent = sent_arguments(surface.as_ref(), &own, &hits, |_| panic!("none is linked"));
+    assert!(sent.iter().all(|hit| matches!(hit, Cow::Borrowed(_))));
+}
+
+/// The same for a parameter's envelope: `y` takes the Surface's variable, which holds 3, and the
+/// line names `x`, the only control left, as its lane does.
+#[test]
+fn an_envelope_beside_an_argument_that_takes_a_variable_matches_its_packet() {
+    let receiver = qtable_test_support::TestReceiver::bind().unwrap();
+    let mut project = project_on(&[A], receiver.addr().port());
+    let definition = project.definition_of_mut(DEVICE).unwrap();
+    let pos = definition
+        .parameters
+        .iter_mut()
+        .find(|p| p.key.0 == "pos")
+        .unwrap();
+    pos.fields[0].variable = Some("seat".into());
+    let surface = project.tracks[0].devices[0].kind.surface_mut().unwrap();
+    let mut seat = PathVariable::new(
+        VariableKey("seat".into()),
+        "seat",
+        VariableValues::range(0, 9),
+    );
+    seat.set_current(PathValue::Int(3));
+    surface.variables.push(seat);
+    let target = argument("pos", "x");
+    let (line, sent) = envelope_line_and_packet(project, &receiver, &target);
+    assert_eq!(sent[0], OscArgument::Int(3));
+    assert_eq!(shown_arguments(&line), sent);
+    assert_eq!(line.arguments[1].name, "pos");
 }
 
 /// The line of the one envelope on `target` (its first point), and the arguments of the packet

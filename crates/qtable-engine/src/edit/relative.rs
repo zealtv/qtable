@@ -53,7 +53,7 @@ pub(super) fn make_relative(
             .is_some_and(|t| t.path().as_str().contains('{'))
     }) {
         return Err(err(
-            "a Surface using this definition places a path variable in its Target Path; remove it first",
+            "a Surface using this definition places a variable in its Target Path; remove it first",
         ));
     }
     let before = project.entry_addresses(id);
@@ -178,7 +178,7 @@ fn refusal(project: &Project, moved: &[(&EntryAddress, Option<&EntryAddress>)]) 
         .and_then(|(was, _)| culprit(project, was))
         .unwrap_or_else(|| "The Surfaces' own Paths".to_owned());
     err(format!(
-        "{cause} would move {count}. Clear it to use a template."
+        "{cause} would move {count}. Clear it to use relative paths."
     ))
 }
 

@@ -1,21 +1,16 @@
-// Particles in small groups: points that appear, move and leave under clips, sent to 127.0.0.1:9000.
-// One track holds a Particles device with its default form (/pt id x y size 1 for each point,
-// /pt/clear id when one leaves, in a room 10 by 8 metres), Expand In and Shrink Out 1.5 s, and
-// Clear on, so nothing is sent while no clip plays.
-// Launch scene 1 and the follow actions walk the rest: each leg is a start clip (Clear off: the
-// points expand in), a mode clip (4 bars), and a stop clip (Clear on: the points shrink out and
-// end), and the next leg starts after it. Every clip sets Clear, Count and Motion itself, and the
-// start and stop clips carry their mode's values, so a leg's mode never changes with points live.
-// Legs: Drift 1 point, Bounce 2, Orbit 3 (its radius closing to 1.5 m and back), Flock 4 (its
-// cohesion rising and falling), then Drift with Count stepping 1, 2, 3, 4, 3, 2, 1 a bar.
+// Particles in larger groups: the small-groups walk with 16 points (size 0.6 m), then 64 (size
+// 0.35 m), sent to 127.0.0.1:9000 in the same default form (/pt id x y size 1, /pt/clear id).
+// Launch scene 1 and the follow actions walk the rest: for each mode (Drift, Bounce, Orbit, Flock)
+// a start clip (the points expand in over 1.5 s), a mode clip (4 bars) and a stop clip (they
+// shrink out over 1.5 s and end). Clear is on while no clip plays, so nothing is sent then.
 // A clip's envelopes hold their last values when it stops, so stopping a clip (its track's Stop
 // button, Stop All) leaves the points moving: end them with a stop clip, or turn Clear on.
 // The last scene is a capture: a clip made with Capture to New Clip on the Particles device, set to
-// 3 points in Orbit with Clear off. Launch it and the points expand in and stay, until a stop clip
+// 16 points in Orbit with Clear off. Launch it and the points expand in and stay, until a stop clip
 // or Clear ends them.
 #![enable(implicit_some)]
 (
-    version: 29,
+    version: 30,
     project: (
         tempo: (120.0),
         time_signature: (
@@ -119,8 +114,8 @@
                                 ),
                             ),
                             values: (
-                                count: 4.0,
-                                size: 1.0,
+                                count: 16.0,
+                                size: 0.6,
                                 size_spread: 0.0,
                                 expand_in: 1.5,
                                 shrink_out: 1.5,
@@ -154,7 +149,7 @@
                     (
                         clip: (
                             id: (1),
-                            name: "Start Drift 1 point",
+                            name: "Start Drift 16 points",
                             colour: (
                                 red: 118,
                                 green: 207,
@@ -204,7 +199,7 @@
                                     points: [
                                         (
                                             time: 0.0,
-                                            value: 1.0,
+                                            value: 16.0,
                                         ),
                                     ],
                                 )),
@@ -218,6 +213,19 @@
                                         (
                                             time: 0.0,
                                             value: 0.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "size",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.6,
                                         ),
                                     ],
                                 )),
@@ -229,7 +237,7 @@
                     (
                         clip: (
                             id: (2),
-                            name: "Drift 1 point",
+                            name: "Drift 16 points",
                             colour: (
                                 red: 118,
                                 green: 207,
@@ -279,7 +287,7 @@
                                     points: [
                                         (
                                             time: 0.0,
-                                            value: 1.0,
+                                            value: 16.0,
                                         ),
                                     ],
                                 )),
@@ -296,6 +304,19 @@
                                         ),
                                     ],
                                 )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "size",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.6,
+                                        ),
+                                    ],
+                                )),
                             ],
                             events: [],
                         ),
@@ -304,7 +325,7 @@
                     (
                         clip: (
                             id: (3),
-                            name: "Stop Drift 1 point",
+                            name: "Stop Drift 16 points",
                             colour: (
                                 red: 143,
                                 green: 134,
@@ -354,7 +375,7 @@
                                     points: [
                                         (
                                             time: 0.0,
-                                            value: 1.0,
+                                            value: 16.0,
                                         ),
                                     ],
                                 )),
@@ -371,6 +392,19 @@
                                         ),
                                     ],
                                 )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "size",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.6,
+                                        ),
+                                    ],
+                                )),
                             ],
                             events: [],
                         ),
@@ -379,7 +413,7 @@
                     (
                         clip: (
                             id: (4),
-                            name: "Start Bounce 2 points",
+                            name: "Start Bounce 16 points",
                             colour: (
                                 red: 184,
                                 green: 216,
@@ -429,7 +463,7 @@
                                     points: [
                                         (
                                             time: 0.0,
-                                            value: 2.0,
+                                            value: 16.0,
                                         ),
                                     ],
                                 )),
@@ -446,6 +480,19 @@
                                         ),
                                     ],
                                 )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "size",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.6,
+                                        ),
+                                    ],
+                                )),
                             ],
                             events: [],
                         ),
@@ -454,7 +501,7 @@
                     (
                         clip: (
                             id: (5),
-                            name: "Bounce 2 points",
+                            name: "Bounce 16 points",
                             colour: (
                                 red: 184,
                                 green: 216,
@@ -504,7 +551,7 @@
                                     points: [
                                         (
                                             time: 0.0,
-                                            value: 2.0,
+                                            value: 16.0,
                                         ),
                                     ],
                                 )),
@@ -521,6 +568,19 @@
                                         ),
                                     ],
                                 )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "size",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.6,
+                                        ),
+                                    ],
+                                )),
                             ],
                             events: [],
                         ),
@@ -529,7 +589,7 @@
                     (
                         clip: (
                             id: (6),
-                            name: "Stop Bounce 2 points",
+                            name: "Stop Bounce 16 points",
                             colour: (
                                 red: 143,
                                 green: 134,
@@ -579,7 +639,7 @@
                                     points: [
                                         (
                                             time: 0.0,
-                                            value: 2.0,
+                                            value: 16.0,
                                         ),
                                     ],
                                 )),
@@ -596,6 +656,19 @@
                                         ),
                                     ],
                                 )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "size",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.6,
+                                        ),
+                                    ],
+                                )),
                             ],
                             events: [],
                         ),
@@ -604,7 +677,7 @@
                     (
                         clip: (
                             id: (7),
-                            name: "Start Orbit 3 points",
+                            name: "Start Orbit 16 points",
                             colour: (
                                 red: 213,
                                 green: 124,
@@ -654,7 +727,7 @@
                                     points: [
                                         (
                                             time: 0.0,
-                                            value: 3.0,
+                                            value: 16.0,
                                         ),
                                     ],
                                 )),
@@ -668,6 +741,19 @@
                                         (
                                             time: 0.0,
                                             value: 2.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "size",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.6,
                                         ),
                                     ],
                                 )),
@@ -692,7 +778,7 @@
                     (
                         clip: (
                             id: (8),
-                            name: "Orbit 3 points",
+                            name: "Orbit 16 points",
                             colour: (
                                 red: 213,
                                 green: 124,
@@ -742,7 +828,7 @@
                                     points: [
                                         (
                                             time: 0.0,
-                                            value: 3.0,
+                                            value: 16.0,
                                         ),
                                     ],
                                 )),
@@ -756,6 +842,19 @@
                                         (
                                             time: 0.0,
                                             value: 2.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "size",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.6,
                                         ),
                                     ],
                                 )),
@@ -788,7 +887,7 @@
                     (
                         clip: (
                             id: (9),
-                            name: "Stop Orbit 3 points",
+                            name: "Stop Orbit 16 points",
                             colour: (
                                 red: 143,
                                 green: 134,
@@ -838,7 +937,7 @@
                                     points: [
                                         (
                                             time: 0.0,
-                                            value: 3.0,
+                                            value: 16.0,
                                         ),
                                     ],
                                 )),
@@ -852,6 +951,19 @@
                                         (
                                             time: 0.0,
                                             value: 2.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "size",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.6,
                                         ),
                                     ],
                                 )),
@@ -876,7 +988,7 @@
                     (
                         clip: (
                             id: (10),
-                            name: "Start Flock 4 points",
+                            name: "Start Flock 16 points",
                             colour: (
                                 red: 199,
                                 green: 134,
@@ -926,7 +1038,7 @@
                                     points: [
                                         (
                                             time: 0.0,
-                                            value: 4.0,
+                                            value: 16.0,
                                         ),
                                     ],
                                 )),
@@ -940,6 +1052,19 @@
                                         (
                                             time: 0.0,
                                             value: 3.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "size",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.6,
                                         ),
                                     ],
                                 )),
@@ -964,7 +1089,7 @@
                     (
                         clip: (
                             id: (11),
-                            name: "Flock 4 points",
+                            name: "Flock 16 points",
                             colour: (
                                 red: 199,
                                 green: 134,
@@ -1014,7 +1139,7 @@
                                     points: [
                                         (
                                             time: 0.0,
-                                            value: 4.0,
+                                            value: 16.0,
                                         ),
                                     ],
                                 )),
@@ -1028,6 +1153,19 @@
                                         (
                                             time: 0.0,
                                             value: 3.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "size",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.6,
                                         ),
                                     ],
                                 )),
@@ -1060,7 +1198,7 @@
                     (
                         clip: (
                             id: (12),
-                            name: "Stop Flock 4 points",
+                            name: "Stop Flock 16 points",
                             colour: (
                                 red: 143,
                                 green: 134,
@@ -1110,7 +1248,7 @@
                                     points: [
                                         (
                                             time: 0.0,
-                                            value: 4.0,
+                                            value: 16.0,
                                         ),
                                     ],
                                 )),
@@ -1124,6 +1262,19 @@
                                         (
                                             time: 0.0,
                                             value: 3.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "size",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.6,
                                         ),
                                     ],
                                 )),
@@ -1148,7 +1299,7 @@
                     (
                         clip: (
                             id: (13),
-                            name: "Start Drift 1 to 4 and back",
+                            name: "Start Drift 64 points",
                             colour: (
                                 red: 118,
                                 green: 207,
@@ -1198,7 +1349,7 @@
                                     points: [
                                         (
                                             time: 0.0,
-                                            value: 1.0,
+                                            value: 64.0,
                                         ),
                                     ],
                                 )),
@@ -1215,6 +1366,19 @@
                                         ),
                                     ],
                                 )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "size",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.35,
+                                        ),
+                                    ],
+                                )),
                             ],
                             events: [],
                         ),
@@ -1223,16 +1387,16 @@
                     (
                         clip: (
                             id: (14),
-                            name: "Drift 1 to 4 and back",
+                            name: "Drift 64 points",
                             colour: (
                                 red: 118,
                                 green: 207,
                                 blue: 229,
                             ),
                             start: 0.0,
-                            end: 32.0,
+                            end: 16.0,
                             loop_start: 0.0,
-                            loop_end: 32.0,
+                            loop_end: 16.0,
                             looping: true,
                             quantisation: Global,
                             follow_actions: (
@@ -1248,7 +1412,7 @@
                                     numerator: 1,
                                     denominator: 1,
                                 ),
-                                time: 32.0,
+                                time: 16.0,
                             ),
                             lanes: [
                                 Envelope((
@@ -1273,59 +1437,7 @@
                                     points: [
                                         (
                                             time: 0.0,
-                                            value: 1.0,
-                                        ),
-                                        (
-                                            time: 3.9989583333333334,
-                                            value: 1.0,
-                                        ),
-                                        (
-                                            time: 4.0,
-                                            value: 2.0,
-                                        ),
-                                        (
-                                            time: 7.998958333333333,
-                                            value: 2.0,
-                                        ),
-                                        (
-                                            time: 8.0,
-                                            value: 3.0,
-                                        ),
-                                        (
-                                            time: 11.998958333333333,
-                                            value: 3.0,
-                                        ),
-                                        (
-                                            time: 12.0,
-                                            value: 4.0,
-                                        ),
-                                        (
-                                            time: 15.998958333333333,
-                                            value: 4.0,
-                                        ),
-                                        (
-                                            time: 16.0,
-                                            value: 3.0,
-                                        ),
-                                        (
-                                            time: 19.998958333333334,
-                                            value: 3.0,
-                                        ),
-                                        (
-                                            time: 20.0,
-                                            value: 2.0,
-                                        ),
-                                        (
-                                            time: 23.998958333333334,
-                                            value: 2.0,
-                                        ),
-                                        (
-                                            time: 24.0,
-                                            value: 1.0,
-                                        ),
-                                        (
-                                            time: 27.998958333333334,
-                                            value: 1.0,
+                                            value: 64.0,
                                         ),
                                     ],
                                 )),
@@ -1342,6 +1454,19 @@
                                         ),
                                     ],
                                 )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "size",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.35,
+                                        ),
+                                    ],
+                                )),
                             ],
                             events: [],
                         ),
@@ -1350,7 +1475,880 @@
                     (
                         clip: (
                             id: (15),
-                            name: "Stop Drift 1 to 4 and back",
+                            name: "Stop Drift 64 points",
+                            colour: (
+                                red: 143,
+                                green: 134,
+                                blue: 140,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: true,
+                                    action_a: Next,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            lanes: [
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "clear",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 1.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "count",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 64.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "motion",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "size",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.35,
+                                        ),
+                                    ],
+                                )),
+                            ],
+                            events: [],
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (16),
+                            name: "Start Bounce 64 points",
+                            colour: (
+                                red: 184,
+                                green: 216,
+                                blue: 97,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: true,
+                                    action_a: Next,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            lanes: [
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "clear",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "count",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 64.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "motion",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 1.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "size",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.35,
+                                        ),
+                                    ],
+                                )),
+                            ],
+                            events: [],
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (17),
+                            name: "Bounce 64 points",
+                            colour: (
+                                red: 184,
+                                green: 216,
+                                blue: 97,
+                            ),
+                            start: 0.0,
+                            end: 16.0,
+                            loop_start: 0.0,
+                            loop_end: 16.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: true,
+                                    action_a: Next,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 16.0,
+                            ),
+                            lanes: [
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "clear",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "count",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 64.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "motion",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 1.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "size",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.35,
+                                        ),
+                                    ],
+                                )),
+                            ],
+                            events: [],
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (18),
+                            name: "Stop Bounce 64 points",
+                            colour: (
+                                red: 143,
+                                green: 134,
+                                blue: 140,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: true,
+                                    action_a: Next,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            lanes: [
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "clear",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 1.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "count",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 64.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "motion",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 1.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "size",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.35,
+                                        ),
+                                    ],
+                                )),
+                            ],
+                            events: [],
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (19),
+                            name: "Start Orbit 64 points",
+                            colour: (
+                                red: 213,
+                                green: 124,
+                                blue: 207,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: true,
+                                    action_a: Next,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            lanes: [
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "clear",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "count",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 64.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "motion",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 2.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "size",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.35,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "orbit-radius",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 3.0,
+                                        ),
+                                    ],
+                                )),
+                            ],
+                            events: [],
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (20),
+                            name: "Orbit 64 points",
+                            colour: (
+                                red: 213,
+                                green: 124,
+                                blue: 207,
+                            ),
+                            start: 0.0,
+                            end: 16.0,
+                            loop_start: 0.0,
+                            loop_end: 16.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: true,
+                                    action_a: Next,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 16.0,
+                            ),
+                            lanes: [
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "clear",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "count",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 64.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "motion",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 2.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "size",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.35,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "orbit-radius",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 3.0,
+                                        ),
+                                        (
+                                            time: 8.0,
+                                            value: 1.5,
+                                        ),
+                                        (
+                                            time: 16.0,
+                                            value: 3.0,
+                                        ),
+                                    ],
+                                )),
+                            ],
+                            events: [],
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (21),
+                            name: "Stop Orbit 64 points",
+                            colour: (
+                                red: 143,
+                                green: 134,
+                                blue: 140,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: true,
+                                    action_a: Next,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            lanes: [
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "clear",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 1.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "count",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 64.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "motion",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 2.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "size",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.35,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "orbit-radius",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 3.0,
+                                        ),
+                                    ],
+                                )),
+                            ],
+                            events: [],
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (22),
+                            name: "Start Flock 64 points",
+                            colour: (
+                                red: 199,
+                                green: 134,
+                                blue: 86,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: true,
+                                    action_a: Next,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            lanes: [
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "clear",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "count",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 64.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "motion",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 3.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "size",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.35,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "flock-cohesion",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.5,
+                                        ),
+                                    ],
+                                )),
+                            ],
+                            events: [],
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (23),
+                            name: "Flock 64 points",
+                            colour: (
+                                red: 199,
+                                green: 134,
+                                blue: 86,
+                            ),
+                            start: 0.0,
+                            end: 16.0,
+                            loop_start: 0.0,
+                            loop_end: 16.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: true,
+                                    action_a: Next,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 16.0,
+                            ),
+                            lanes: [
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "clear",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "count",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 64.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "motion",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 3.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "size",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.35,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "flock-cohesion",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.5,
+                                        ),
+                                        (
+                                            time: 8.0,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 16.0,
+                                            value: 0.5,
+                                        ),
+                                    ],
+                                )),
+                            ],
+                            events: [],
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (24),
+                            name: "Stop Flock 64 points",
                             colour: (
                                 red: 143,
                                 green: 134,
@@ -1400,7 +2398,7 @@
                                     points: [
                                         (
                                             time: 0.0,
-                                            value: 1.0,
+                                            value: 64.0,
                                         ),
                                     ],
                                 )),
@@ -1413,7 +2411,33 @@
                                     points: [
                                         (
                                             time: 0.0,
-                                            value: 0.0,
+                                            value: 3.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "size",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.35,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "flock-cohesion",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.5,
                                         ),
                                     ],
                                 )),
@@ -1424,8 +2448,8 @@
                     ),
                     (
                         clip: (
-                            id: (16),
-                            name: "Capture 3 points",
+                            id: (25),
+                            name: "Capture 16 points",
                             colour: (
                                 red: 235,
                                 green: 197,
@@ -1475,7 +2499,7 @@
                                     points: [
                                         (
                                             time: 0.0,
-                                            value: 3.0,
+                                            value: 16.0,
                                         ),
                                     ],
                                 )),
@@ -1488,7 +2512,7 @@
                                     points: [
                                         (
                                             time: 0.0,
-                                            value: 1.0,
+                                            value: 0.6,
                                         ),
                                     ],
                                 )),
@@ -1828,7 +2852,7 @@
         scenes: [
             (
                 id: (1),
-                name: "Start Drift 1 point",
+                name: "Start Drift 16 points",
                 follow_actions: (
                     actions: (
                         enabled: false,
@@ -1842,7 +2866,7 @@
             ),
             (
                 id: (2),
-                name: "Drift 1 point",
+                name: "Drift 16 points",
                 follow_actions: (
                     actions: (
                         enabled: false,
@@ -1856,7 +2880,7 @@
             ),
             (
                 id: (3),
-                name: "Stop Drift 1 point",
+                name: "Stop Drift 16 points",
                 follow_actions: (
                     actions: (
                         enabled: false,
@@ -1870,7 +2894,7 @@
             ),
             (
                 id: (4),
-                name: "Start Bounce 2 points",
+                name: "Start Bounce 16 points",
                 follow_actions: (
                     actions: (
                         enabled: false,
@@ -1884,7 +2908,7 @@
             ),
             (
                 id: (5),
-                name: "Bounce 2 points",
+                name: "Bounce 16 points",
                 follow_actions: (
                     actions: (
                         enabled: false,
@@ -1898,7 +2922,7 @@
             ),
             (
                 id: (6),
-                name: "Stop Bounce 2 points",
+                name: "Stop Bounce 16 points",
                 follow_actions: (
                     actions: (
                         enabled: false,
@@ -1912,7 +2936,7 @@
             ),
             (
                 id: (7),
-                name: "Start Orbit 3 points",
+                name: "Start Orbit 16 points",
                 follow_actions: (
                     actions: (
                         enabled: false,
@@ -1926,7 +2950,7 @@
             ),
             (
                 id: (8),
-                name: "Orbit 3 points",
+                name: "Orbit 16 points",
                 follow_actions: (
                     actions: (
                         enabled: false,
@@ -1940,7 +2964,7 @@
             ),
             (
                 id: (9),
-                name: "Stop Orbit 3 points",
+                name: "Stop Orbit 16 points",
                 follow_actions: (
                     actions: (
                         enabled: false,
@@ -1954,7 +2978,7 @@
             ),
             (
                 id: (10),
-                name: "Start Flock 4 points",
+                name: "Start Flock 16 points",
                 follow_actions: (
                     actions: (
                         enabled: false,
@@ -1968,7 +2992,7 @@
             ),
             (
                 id: (11),
-                name: "Flock 4 points",
+                name: "Flock 16 points",
                 follow_actions: (
                     actions: (
                         enabled: false,
@@ -1982,7 +3006,7 @@
             ),
             (
                 id: (12),
-                name: "Stop Flock 4 points",
+                name: "Stop Flock 16 points",
                 follow_actions: (
                     actions: (
                         enabled: false,
@@ -1996,7 +3020,7 @@
             ),
             (
                 id: (13),
-                name: "Start Drift 1 to 4 and back",
+                name: "Start Drift 64 points",
                 follow_actions: (
                     actions: (
                         enabled: false,
@@ -2010,7 +3034,7 @@
             ),
             (
                 id: (14),
-                name: "Drift 1 to 4 and back",
+                name: "Drift 64 points",
                 follow_actions: (
                     actions: (
                         enabled: false,
@@ -2024,7 +3048,7 @@
             ),
             (
                 id: (15),
-                name: "Stop Drift 1 to 4 and back",
+                name: "Stop Drift 64 points",
                 follow_actions: (
                     actions: (
                         enabled: false,
@@ -2038,7 +3062,133 @@
             ),
             (
                 id: (16),
-                name: "Capture 3 points",
+                name: "Start Bounce 64 points",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+            (
+                id: (17),
+                name: "Bounce 64 points",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+            (
+                id: (18),
+                name: "Stop Bounce 64 points",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+            (
+                id: (19),
+                name: "Start Orbit 64 points",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+            (
+                id: (20),
+                name: "Orbit 64 points",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+            (
+                id: (21),
+                name: "Stop Orbit 64 points",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+            (
+                id: (22),
+                name: "Start Flock 64 points",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+            (
+                id: (23),
+                name: "Flock 64 points",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+            (
+                id: (24),
+                name: "Stop Flock 64 points",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+            (
+                id: (25),
+                name: "Capture 16 points",
                 follow_actions: (
                     actions: (
                         enabled: false,

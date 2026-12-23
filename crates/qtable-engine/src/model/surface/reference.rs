@@ -12,8 +12,9 @@
 //! 2026-12-21, built 2026-12-22), and is looked up on that one alone. Two Surfaces of one name on the
 //! track leave it unresolved, whichever has the key, and so does a name no Surface there has.
 //!
-//! `path.box` names a path variable of the track's Surface by its **shown name** (decided
+//! `var.box` names a path variable of the track's Surface by its **shown name** (decided
 //! 2026-12-22), as the Target Path's braces do: one match across the track's Surfaces, like a key.
+//! `path.box`, as release 4.6.0 spelled it, reads the same.
 //! The resolver gives the variable, and everything below it (sampling, envelopes, pins) goes by the
 //! variable's key. It reads the control's value, never what another hit pins.
 use super::*;
@@ -222,10 +223,17 @@ pub enum ReferenceError {
         field: FieldKey,
         spellings: Vec<String>,
     },
+    /// The argument takes a variable's value and has none of its own to read or set; `read` is
+    /// the reference that names the variable.
+    TakesVariable {
+        argument: String,
+        variable: String,
+        read: String,
+    },
     /// The argument holds text a message can't read (a Text control).
     Text { reference: String },
     /// No Surface on the track has a path variable of that name; `known` lists the names they do
-    /// have, and `subtract` is as [`Self::NoParameter`]'s (`path.box-1`).
+    /// have, and `subtract` is as [`Self::NoParameter`]'s (`var.box-1`).
     NoVariable {
         name: String,
         known: Vec<String>,
@@ -299,7 +307,7 @@ impl std::fmt::Display for ReferenceError {
             }
             Self::NoVariable { name, known, .. } if known.is_empty() => write!(
                 f,
-                "no path variable '{name}' on this track's Surface, which has none"
+                "no variable '{name}' on this track's Surface, which has none"
             ),
             Self::NoVariable {
                 name,
@@ -308,7 +316,7 @@ impl std::fmt::Display for ReferenceError {
             } => {
                 write!(
                     f,
-                    "no path variable '{name}' on this track's Surface: {}",
+                    "no variable '{name}' on this track's Surface: {}",
                     known.join(", ")
                 )?;
                 match subtract {
@@ -317,10 +325,7 @@ impl std::fmt::Display for ReferenceError {
                 }
             }
             Self::SeveralVariables { name } => {
-                write!(
-                    f,
-                    "two Surfaces on this track have a path variable '{name}'"
-                )
+                write!(f, "two Surfaces on this track have a variable '{name}'")
             }
             Self::Event { event, known } => write!(
                 f,
@@ -341,6 +346,21 @@ impl std::fmt::Display for ReferenceError {
                     return Ok(());
                 }
                 write!(f, "; write {}", spellings.join(" or "))
+            }
+            Self::TakesVariable {
+                argument,
+                variable,
+                read,
+            } => write!(
+                f,
+                "{argument} takes the variable {variable}: write {{{read}}}"
+            ),
+            // Its other arguments take a variable.
+            Self::NeedsArgument {
+                parameter,
+                spellings,
+            } if spellings.len() == 1 => {
+                write!(f, "{} needs its argument: {}", parameter.0, spellings[0])
             }
             Self::NeedsArgument {
                 parameter,
@@ -456,7 +476,7 @@ impl Track {
         }
     }
 
-    /// The path variable `reference` (`path.box`) names on this track by its shown name, or why it
+    /// The path variable `reference` (`var.box`) names on this track by its shown name, or why it
     /// names none. Two Surfaces that each have the name leave it unresolved, whatever their order.
     pub fn resolve_path_variable<'a>(
         &'a self,
@@ -505,7 +525,7 @@ impl Track {
         definitions: &'a Definitions,
         reference: &Reference,
     ) -> Result<ResolvedReference<'a>, ReferenceError> {
-        debug_assert!(!reference.is_variable(), "a path variable is no parameter");
+        debug_assert!(!reference.is_variable(), "a variable is no parameter");
         self.named_surface(definitions, reference)?;
         let named = reference.surface.as_deref();
         let asked = || {
@@ -560,6 +580,7 @@ impl Track {
             parameter
                 .fields
                 .iter()
+                .filter(|field| field.variable.is_none())
                 .map(|field| {
                     reference
                         .spelled_as(parameter.key.clone(), Some(field.key.clone()))
@@ -586,6 +607,13 @@ impl Track {
             }
         };
         let field = &parameter.fields[position];
+        if let Some(variable) = &field.variable {
+            return Err(ReferenceError::TakesVariable {
+                argument: format!("{}.{}", parameter.key.0, field.key.0),
+                variable: variable.clone(),
+                read: Reference::variable(variable).text(),
+            });
+        }
         if field.control == Control::Text {
             return Err(ReferenceError::Text {
                 reference: reference.text(),
@@ -602,7 +630,7 @@ impl Track {
     /// A better reason than the parser's for `inner`, the text between a pair of braces that
     /// failed to parse, now the track is known: a shown name typed as a key ("Cut Off's key is
     /// cutoff: {surface.cutoff}"), a key or a path variable's name typed with no scope ("did you
-    /// mean {surface.opacity}?", "did you mean {path.box}?") and brackets after a key (the argument
+    /// mean {surface.opacity}?", "did you mean {var.box}?") and brackets after a key (the argument
     /// keys that work). In an address, as `place` says, only a path variable is offered: a
     /// parameter's value can't stand there alone. None where the parser's own reason stands.
     pub fn explain_read(
@@ -639,6 +667,7 @@ impl Track {
             parameter
                 .fields
                 .iter()
+                .filter(|field| field.variable.is_none())
                 .map(|field| Reference {
                     parameter: parameter.key.clone(),
                     field: (!only).then(|| field.key.clone()),

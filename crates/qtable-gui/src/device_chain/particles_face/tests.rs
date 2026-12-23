@@ -514,13 +514,16 @@ fn a_typed_number_lands_on_return_and_its_draft_goes() {
 }
 
 #[test]
-fn a_typed_number_the_range_refuses_stays_for_correction() {
+fn a_typed_number_past_the_range_gives_its_end_and_text_stays_for_correction() {
     let (mut app, device) = app_with_particles();
     let key = DraftKey::Particles(device, ParticlesField::Parameter(P::Count));
     type_into(&mut app, device, ParticlesField::Parameter(P::Count), "500");
-    assert_eq!(values(&app, device).count, 3.0);
+    assert_eq!(values(&app, device).count, 64.0);
+    assert!(app.drafts.values.is_empty() && app.drafts.errors.is_empty());
+    type_into(&mut app, device, ParticlesField::Parameter(P::Count), "few");
+    assert_eq!(values(&app, device).count, 64.0);
     assert!(app.drafts.errors.contains_key(&key));
-    assert_eq!(app.drafts.values.get(&key).map(String::as_str), Some("500"));
+    assert_eq!(app.drafts.values.get(&key).map(String::as_str), Some("few"));
     assert_eq!(app.status.severity(), crate::status::Severity::Error);
 }
 
@@ -650,7 +653,9 @@ fn seed_and_id_offset_are_whole_numbers() {
     type_into(&mut app, device, ParticlesField::IdOffset, "ten");
     assert_eq!(settings(&app, device).id_offset, 2);
     type_into(&mut app, device, ParticlesField::IdOffset, "-1");
-    assert_eq!(settings(&app, device).id_offset, 2);
+    assert_eq!(settings(&app, device).id_offset, 0);
+    type_into(&mut app, device, ParticlesField::Seed, "-1");
+    assert_eq!(settings(&app, device).seed, 0);
 }
 
 // --- the templates -----------------------------------------------------------------------------

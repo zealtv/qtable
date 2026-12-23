@@ -218,14 +218,10 @@ fn percent(app: &mut App, owner: Owner, a: bool, text: &str) {
     if !app.drafts.values.contains_key(&key) {
         return;
     }
-    match text.trim().trim_end_matches('%').trim().parse::<u8>() {
-        Ok(percent) if percent <= 100 => {
-            set_percent(app, owner, if a { 100 - percent } else { percent })
-        }
-        _ => {
-            app.drafts
-                .errors
-                .insert(key, "Enter a whole percentage from 0 to 100".into());
+    match crate::fields::parse_percent(text) {
+        Ok(percent) => set_percent(app, owner, if a { 100 - percent } else { percent }),
+        Err(error) => {
+            app.drafts.errors.insert(key, error);
         }
     }
 }

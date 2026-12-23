@@ -29,6 +29,8 @@ pub use template::{
 
 /// The most points the device moves. A point lives in a fixed slot, `0` to this less one.
 pub const MAX_POINTS: usize = 64;
+/// The largest id offset: the last point's id still fits an OSC Int.
+pub const MAX_ID_OFFSET: i32 = i32::MAX - MAX_POINTS as i32;
 
 /// The longest units label.
 pub const MAX_UNITS_LABEL: usize = 16;
@@ -229,8 +231,7 @@ impl ParticlesSettings {
 
     /// Whether `slot`'s id, the offset plus the slot, fits an OSC Int for every slot.
     fn ids_fit(&self) -> bool {
-        self.id_offset >= 0
-            && i64::from(self.id_offset) + (MAX_POINTS as i64) <= i64::from(i32::MAX)
+        (0..=MAX_ID_OFFSET).contains(&self.id_offset)
     }
 
     pub fn validate(&self) -> ModelResult {

@@ -40,6 +40,8 @@ pub(in crate::scheduler) fn by_key(project: &Project) -> Vec<Control> {
                             .map(|field| field.threshold)
                             .collect(),
                         delay_ms: project.send_delay_ms(target.track, output.id),
+                        // The oracle's Surfaces all have Send at Play on, as a new one does.
+                        send_at_play: true,
                     },
                 })
             })

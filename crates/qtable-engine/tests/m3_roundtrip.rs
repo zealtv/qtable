@@ -30,6 +30,7 @@ fn hit(track: TrackId, slot: usize, path: OscAddress, arguments: Vec<OscArgument
             definition: definition.clone(),
             values: Default::default(),
             source: None,
+            variables: Vec::new(),
         })),
         event,
     }

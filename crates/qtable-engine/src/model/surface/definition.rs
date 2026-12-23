@@ -112,6 +112,15 @@ impl DefinitionData {
         Some((&parameter.fields, true))
     }
 
+    /// How the event or parameter an entry key names reads: its name, else its path's text.
+    pub fn entry_name(&self, key: &EntryKey) -> Option<&str> {
+        if let Some(event) = self.event(key) {
+            return Some(event.display_name());
+        }
+        let parameter = self.parameters.iter().find(|p| &p.key == key)?;
+        Some(parameter.display_name())
+    }
+
     pub fn entry_fields_mut(&mut self, key: &EntryKey) -> Option<(&mut Vec<FieldDef>, bool)> {
         if let Some(event) = self.events.iter_mut().find(|e| &e.key == key) {
             return Some((&mut event.fields, false));
@@ -130,6 +139,17 @@ impl DefinitionData {
                     .iter()
                     .map(|p| (&p.key, p.fields.as_slice())),
             )
+    }
+
+    /// Rename the variable `old` to `new` in every argument that takes it.
+    pub(crate) fn rename_variable(&mut self, old: &str, new: &str) {
+        let events = self.events.iter_mut().flat_map(|e| &mut e.fields);
+        let parameters = self.parameters.iter_mut().flat_map(|p| &mut p.fields);
+        for field in events.chain(parameters) {
+            if field.variable.as_deref() == Some(old) {
+                field.variable = Some(new.to_owned());
+            }
+        }
     }
 
     /// Last path part, normalized into a key unique across both entry lists.
@@ -270,9 +290,8 @@ impl Definitions {
         self.1 = id.0;
         id
     }
-    /// Definitions kept under the ids they carry, for tests that build Surfaces numbered by
-    /// their devices; validation checks their order.
-    #[cfg(test)]
+    /// Definitions kept under the ids they carry, as a frozen reader hands over a set's, and for
+    /// tests that build Surfaces numbered by their devices; validation checks their order.
     pub(crate) fn kept(list: impl IntoIterator<Item = DefinitionData>) -> Self {
         Self(list.into_iter().map(Definition::new).collect(), 0)
     }

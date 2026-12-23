@@ -102,7 +102,7 @@ fn open(fixture: &mut Fixture, kind: Draft, rejected: bool) {
             app.device_chain.draft = NEW_NAME.into();
         }
         Draft::SurfaceFace => {
-            let text = if rejected { "2.0" } else { "0.5" };
+            let text = if rejected { "-" } else { "0.5" };
             let _ = crate::update::update(
                 app,
                 Message::Device(crate::device_chain::Action::Surface(Face::Exact(

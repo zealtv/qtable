@@ -9,7 +9,7 @@
 //! the engine for a slice of it by `SentScope`. Nothing here knows where a device sits: a Monitor
 //! on a Track asks for `SentScope::Upstream` (its track, less the devices at and after its place,
 //! decided 2026-12-21), on a Group for `SentScope::Tracks`, on an Output for `SentScope::Output`,
-//! on Main for `All`. Each message names its device through its source (`Source::device`).
+//! on Main for `All`; a view that follows the device selection asks for `SentScope::Devices`. Each message names its device through its source (`Source::device`).
 use crate::model::{DeviceId, TrackId};
 use crate::source::Source;
 use rosc::OscPacket;
@@ -178,6 +178,12 @@ pub enum SentScope {
         track: TrackId,
         leave_out: Vec<DeviceId>,
     },
+    /// What these devices of one track sent, and nothing else: not the clip's own messages, nor
+    /// a deleted device's (`Upstream` admits both).
+    Devices {
+        track: TrackId,
+        devices: Vec<DeviceId>,
+    },
 }
 
 impl SentScope {
@@ -197,6 +203,10 @@ impl SentScope {
                 track: wanted,
                 leave_out,
             } => track == Some(*wanted) && device.is_none_or(|device| !leave_out.contains(&device)),
+            Self::Devices {
+                track: wanted,
+                devices,
+            } => track == Some(*wanted) && device.is_some_and(|device| devices.contains(&device)),
         }
     }
 }

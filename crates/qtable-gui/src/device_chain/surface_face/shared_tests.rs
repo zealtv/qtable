@@ -1,6 +1,8 @@
 //! The shared-definition parts of the Surface editor (decided 2026-12-06).
 use super::shared;
 use super::*;
+use crate::control_focus::{ControlOwner, View};
+use crate::drafts::ControlId;
 use crate::messages::Message;
 use qtable_engine::edit::{NewSurface, PlacedDefinition};
 use qtable_engine::engine::Engine;
@@ -344,4 +346,81 @@ fn the_used_by_column_holds_twelve_surfaces_on_one_line() {
         width <= super::view::USED_BY_WIDTH,
         "{longest:?} draws {width} wide"
     );
+}
+
+/// The editor's controls in the fixed-height frame, by the name or field each is known by.
+fn editor(app: &App, id: DeviceId, control: ControlId) -> iced::Rectangle {
+    let device = app.project().device(id).unwrap().1;
+    let mut widget = super::super::frame::device(app, device, View::Track);
+    let size = iced::Size::new(1000.0, 900.0);
+    crate::control_focus::test_registry::rectangles_in(&mut widget, size)
+        .into_iter()
+        .find(|(held, _)| *held == control)
+        .unwrap_or_else(|| panic!("no {control:?}"))
+        .1
+}
+
+fn sends_at_play(app: &App, id: DeviceId) -> bool {
+    surface(app, id).unwrap().1.instance.send_at_play
+}
+
+/// Send at Play stands at the editor's foot beside Delete, whatever is selected, and every row
+/// of the editor keeps its height, the Definition row of a shared definition included.
+#[test]
+fn send_at_play_shares_the_editors_foot_with_delete_and_every_row_fits() {
+    use crate::style::detail;
+    let (mut app, id) = app();
+    if !app.project().device(id).unwrap().1.expanded {
+        act(&mut app, Action::Fold(id));
+    }
+    let limit =
+        detail::DEVICE_TITLE_HEIGHT + detail::DEVICE_BODY_HEIGHT - f32::from(detail::PANEL_INSET);
+    let action = |name| ControlId::action(View::Track, name, ControlOwner::Device(id));
+    let field = |field| ControlId::field(View::Track, DraftKey::Surface(id, field));
+    let foot = |app: &App, rows: &[ControlId]| {
+        let switch = editor(app, id, action("surface-send-at-play"));
+        let delete = editor(app, id, action("target-delete-entry"));
+        assert_eq!((switch.y, switch.height), (delete.y, delete.height));
+        assert!((switch.width - delete.width).abs() < 0.01, "two halves");
+        assert!(switch.x + switch.width <= delete.x);
+        assert_eq!(switch.height, detail::CONTROL_HEIGHT);
+        assert!(switch.y + switch.height <= limit, "{switch:?}");
+        let mut end = 0.0;
+        for row in rows {
+            let bounds = editor(app, id, *row);
+            assert_eq!(bounds.height, detail::CONTROL_HEIGHT, "{row:?}");
+            assert!(bounds.y >= end, "{row:?} overlaps the row above it");
+            end = bounds.y + bounds.height;
+        }
+        assert!(end < switch.y, "the foot overlaps the row above it");
+    };
+    let path = field(SurfaceField::Path);
+    let adds = action("target-add-parameter");
+    foot(&app, &[path, adds]);
+    act(&mut app, Action::Add(id, true));
+    let entry = [
+        path,
+        adds,
+        field(SurfaceField::Name),
+        field(SurfaceField::EntryPath),
+        action("target-send"),
+    ];
+    foot(&app, &entry);
+    linked(&mut app, id);
+    let mut shared = vec![field(SurfaceField::DefinitionName)];
+    shared.extend(entry);
+    foot(&app, &shared);
+}
+
+#[test]
+fn a_press_on_send_at_play_turns_this_surfaces_switch_as_one_step() {
+    let (mut app, id) = app();
+    let twin = linked(&mut app, id);
+    assert!(sends_at_play(&app, id), "a new Surface sends at Play");
+    act(&mut app, Action::SendAtPlay(id, false));
+    assert!(!sends_at_play(&app, id));
+    assert!(sends_at_play(&app, twin), "the definition's other Surface");
+    assert_eq!(app.engine.undo_label(), Some("Set Send at Play"));
+    crate::edit_actions::run_edit_report(&mut app, Command::Undo, None);
+    assert!(sends_at_play(&app, id));
 }

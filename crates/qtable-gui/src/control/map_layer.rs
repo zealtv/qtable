@@ -49,8 +49,7 @@ pub(crate) fn collect(operate: impl FnOnce(&mut dyn Operation)) -> Vec<(Rectangl
     let mut found = Vec::new();
     let mut collector = Collector {
         out: &mut found,
-        frames: Vec::new(),
-        pending: None,
+        shown: Shown::default(),
     };
     operate(&mut collector);
     found
@@ -61,26 +60,62 @@ struct Frame {
     shift: Vector,
 }
 
-struct Collector<'r> {
-    out: &'r mut Vec<(Rectangle, ControlRef)>,
+/// Where an operation's bounds show in the window: each scrollable it is inside moves and cuts them.
+#[derive(Default)]
+pub(super) struct Shown {
     frames: Vec<Frame>,
     pending: Option<Frame>,
 }
 
-impl Collector<'_> {
+impl Shown {
     fn shift(&self) -> Vector {
         self.frames.last().map_or(Vector::ZERO, |frame| frame.shift)
     }
 
-    fn add(&mut self, rect: Rectangle, control: ControlRef) {
-        let mut visible = rect + self.shift();
-        for frame in &self.frames {
-            let Some(inside) = visible.intersection(&frame.clip) else {
-                return;
-            };
-            visible = inside;
+    /// What shows of `rect`, None when it is scrolled out of view.
+    pub(super) fn visible(&self, rect: Rectangle) -> Option<Rectangle> {
+        self.frames
+            .iter()
+            .try_fold(rect + self.shift(), |visible, frame| {
+                visible.intersection(&frame.clip)
+            })
+    }
+
+    /// A scrollable, whose content the next `enter` goes into.
+    pub(super) fn scrollable(&mut self, bounds: Rectangle, translation: Vector) {
+        let shift = self.shift();
+        self.pending = Some(Frame {
+            clip: bounds + shift,
+            shift: shift - translation,
+        });
+    }
+
+    /// Goes into a widget's children; `leave` takes what this returns.
+    pub(super) fn enter(&mut self) -> bool {
+        let frame = self.pending.take();
+        let scrolled = frame.is_some();
+        self.frames.extend(frame);
+        scrolled
+    }
+
+    pub(super) fn leave(&mut self, scrolled: bool) {
+        if scrolled {
+            self.frames.pop();
         }
-        if visible.width > 0.0 && visible.height > 0.0 {
+    }
+}
+
+struct Collector<'r> {
+    out: &'r mut Vec<(Rectangle, ControlRef)>,
+    shown: Shown,
+}
+
+impl Collector<'_> {
+    fn add(&mut self, rect: Rectangle, control: ControlRef) {
+        if let Some(visible) = self.shown.visible(rect)
+            && visible.width > 0.0
+            && visible.height > 0.0
+        {
             self.out.push((visible, control));
         }
     }
@@ -88,15 +123,9 @@ impl Collector<'_> {
 
 impl Operation for Collector<'_> {
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
-        let frame = self.pending.take();
-        let scrolled = frame.is_some();
-        if let Some(frame) = frame {
-            self.frames.push(frame);
-        }
+        let scrolled = self.shown.enter();
         operate(self);
-        if scrolled {
-            self.frames.pop();
-        }
+        self.shown.leave(scrolled);
     }
 
     fn scrollable(
@@ -107,11 +136,7 @@ impl Operation for Collector<'_> {
         translation: Vector,
         _: &mut dyn iced::advanced::widget::operation::Scrollable,
     ) {
-        let shift = self.shift();
-        self.pending = Some(Frame {
-            clip: bounds + shift,
-            shift: shift - translation,
-        });
+        self.shown.scrollable(bounds, translation);
     }
 
     fn custom(

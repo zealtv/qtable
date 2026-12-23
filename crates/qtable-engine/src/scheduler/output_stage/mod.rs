@@ -209,8 +209,8 @@ impl OutputStages {
     /// Accept an edited project: a changed value is stamped now; a new or re-addressed slot,
     /// or one whose receiver moved, sends its value again. Only the strips whose controls changed
     /// are merged again; the others' slots stay as they are. Returns the controls replaced, for
-    /// the caller to free off this thread. A `quiet` update (an import, its undo and its redo)
-    /// brings its new slots in owing nothing, as a set opens.
+    /// the caller to free off this thread. A `quiet` update (an import or a preset's load, its
+    /// undo and its redo) brings its new slots in owing nothing, as a set opens.
     pub fn update(
         &mut self,
         project: &Project,
@@ -428,8 +428,8 @@ impl OutputStages {
         lines(values, at);
         for stage in &mut self.stages {
             stage.values = Arc::clone(&self.values);
-            for (field, at) in self.values.written_since(mark) {
-                stage.write(&field.parameter, at);
+            for (field, written) in self.values.written_since(mark) {
+                stage.write(&field.parameter, at, written);
             }
         }
         previous
@@ -612,6 +612,54 @@ impl OutputStages {
         }
     }
 
+    /// The one rule for a hit and its output's controls, asked before every hit goes: a value a
+    /// setter line wrote, or Play sends again, goes before a hit due at the same instant or later
+    /// (decided 2026-12-22). True where that output still owed one: it has been built, to leave
+    /// before other outputs' frames, and the hit waits. False where nothing is owed, or the
+    /// output can't send. A pass's own look at the frames can't promise this, since the hit may
+    /// fall due after it, and while another output's frame is part-way out there is none.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_ahead(
+        &mut self,
+        project: &Project,
+        sender: &mut OscSender,
+        activity: &Activity,
+        tx: &mut EventSink,
+        (output, hit): (TrackId, Instant),
+        now: Instant,
+    ) -> bool {
+        let (live_timing, resumable) = (self.live_timing(), self.resumable());
+        // Most hits are owed nothing, and look no further than this.
+        let Some(stage) = self
+            .stages
+            .iter_mut()
+            .find(|stage| stage.output == output)
+            .filter(|stage| stage.start_before(hit).is_some())
+        else {
+            return false;
+        };
+        let Some(output) = project
+            .destination(output)
+            .filter(|o| o.destination().is_some() && sender.is_resolved(o))
+        else {
+            return false;
+        };
+        let mut out = Out {
+            output,
+            sender,
+            activity,
+            tx,
+            diagnostics: self.diagnostics,
+            live_timing,
+            now,
+            due: hit,
+            jump: None,
+            withheld: None,
+            resumable,
+        };
+        stage.start_ahead(hit, &self.runs, &mut out)
+    }
+
     /// Whether an ordinary frame for a tick before `before` is part-way out, or owed on an output
     /// it can reach, so a command arriving then waits for it (`commands::Hold`). Frames to
     /// unresolved destinations don't go, so they don't hold commands.
@@ -667,7 +715,8 @@ impl OutputStages {
             .any(|stage| stage.output == output && stage.sending())
     }
 
-    /// Send the next packet of whichever sending frame is due earliest.
+    /// Send the next packet of the frame a due hit waits for (`start_ahead`), else of whichever
+    /// sending frame is due earliest.
     pub fn send_next(
         &mut self,
         project: &Project,
@@ -680,7 +729,7 @@ impl OutputStages {
             .stages
             .iter_mut()
             .filter(|stage| stage.sending())
-            .min_by_key(|stage| stage.sending_due())
+            .min_by_key(|stage| (!stage.awaited(), stage.sending_due()))
         else {
             return;
         };

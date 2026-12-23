@@ -1,16 +1,17 @@
-//! Draggable dividers between window regions, as in Live: the Browser's width and the
-//! Detail View's height. Sizes belong to the GUI session, not the set.
+//! Draggable dividers between window regions, as in Live: the left column's width, one for each
+//! view it shows, and the Detail View's height. Sizes belong to the GUI session, not the set.
 //!
 //! With Clip View and Device View both on, Clip View sits above Device View, as in Live 12:
 //! Device View keeps its one height and the divider above Clip View sizes Clip View alone. When
 //! the window can't hold both above the grid's minimum, Device View waits (`devices_wait`).
 use crate::messages::Message;
+use crate::sidebar::ColumnView;
 use crate::style::detail::DEFAULT_BROWSER_WIDTH;
 use iced::widget::{container, mouse_area};
 use iced::{Element, Length, Point, Size, mouse};
 
 pub(crate) const THICKNESS: f32 = 4.0;
-const MIN_BROWSER_WIDTH: f32 = 120.0;
+const MIN_COLUMN_WIDTH: f32 = 120.0;
 /// The Detail View's default share of the column below the Control Bar: grid 3, detail 2.
 const DEFAULT_DETAIL_SHARE: f32 = 0.4;
 /// The least Detail View height: the device view's own height (238 pt), chosen 2026-12-16 so a
@@ -23,7 +24,7 @@ const MIN_DETAIL_HEIGHT: f32 = crate::style::detail::DEVICE_DETAIL_HEIGHT;
 /// The Detail View never gives up more than this, however short the window: it keeps showing
 /// and scrolls, rather than vanishing under the grid.
 const DETAIL_FLOOR_HEIGHT: f32 = 120.0;
-/// Room the grid keeps beside the Browser and above the Detail View.
+/// Room the grid keeps beside the left column and above the Detail View.
 const MIN_GRID_WIDTH: f32 = 360.0;
 /// Header row, three slot rows, status row and Mixer (`grid::band::least_height`).
 const MIN_GRID_HEIGHT: f32 = crate::grid::band::least_height();
@@ -39,8 +40,8 @@ const DEFAULT_WINDOW: Size = Size::new(1024.0, 768.0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Divider {
-    /// Between the Browser and the grid; drags horizontally.
-    Browser,
+    /// Between the left column, on this view, and the grid; drags horizontally.
+    Column(ColumnView),
     /// Between the grid and the Detail View; drags vertically.
     Detail,
 }
@@ -54,7 +55,8 @@ struct Drag {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Sizes {
-    browser_width: f32,
+    /// The left column's width on each view: one wants room for its columns, another doesn't.
+    column_widths: [f32; ColumnView::COUNT],
     /// `None` until dragged: the Detail View then takes its default share of the column.
     detail_height: Option<f32>,
     window: Size,
@@ -66,7 +68,7 @@ pub(crate) struct Sizes {
 impl Default for Sizes {
     fn default() -> Self {
         Self {
-            browser_width: DEFAULT_BROWSER_WIDTH,
+            column_widths: [DEFAULT_BROWSER_WIDTH; ColumnView::COUNT],
             detail_height: None,
             window: DEFAULT_WINDOW,
             drag: None,
@@ -82,11 +84,11 @@ impl Sizes {
         self.detail_height = Some(360.0);
     }
 
-    /// Startup-only capture layout: a Browser `width` px wide (clamped like a drag), to check
-    /// how the Browser's contents sit in it.
+    /// Startup-only capture layout: a left column `width` px wide on every view (clamped like
+    /// a drag), to check how its contents sit in it.
     #[cfg(any(test, feature = "dev-hooks"))]
     pub(crate) fn capture_browser_width(&mut self, width: f32) {
-        self.browser_width = width;
+        self.column_widths = [width; ColumnView::COUNT];
     }
 
     /// Startup-only capture layout: the Detail View dragged to `height` px (clamped like a drag),
@@ -102,10 +104,15 @@ impl Sizes {
         self.detail_height = Some(560.0);
     }
 
-    /// The Browser width in px, kept clear of the grid's minimum at the current window size.
+    /// The left column's width in px on `view`, kept clear of the grid's minimum at the current
+    /// window size.
+    pub(crate) fn column_width(&self, view: ColumnView) -> f32 {
+        self.column_widths[view as usize].clamp(MIN_COLUMN_WIDTH, self.max(Divider::Column(view)))
+    }
+
+    /// The Browser's width, which the mapping list takes with its place.
     pub(crate) fn browser_width(&self) -> f32 {
-        self.browser_width
-            .clamp(MIN_BROWSER_WIDTH, self.max(Divider::Browser))
+        self.column_width(ColumnView::Browser)
     }
 
     /// The Detail View height in px once dragged, kept clear of the grid's minimum at the
@@ -198,7 +205,7 @@ impl Sizes {
     /// Start dragging from the cursor's current position.
     pub(crate) fn begin(&mut self, divider: Divider, cursor: Point) {
         let start_size = match divider {
-            Divider::Browser => self.browser_width(),
+            Divider::Column(view) => self.column_width(view),
             Divider::Detail => self
                 .detail_height()
                 .unwrap_or_else(|| self.default_detail_height().max(self.min_detail_height())),
@@ -214,9 +221,10 @@ impl Sizes {
     pub(crate) fn drag_to(&mut self, cursor: Point) {
         let Some(drag) = self.drag else { return };
         match drag.divider {
-            Divider::Browser => {
+            Divider::Column(view) => {
                 let width = drag.start_size + cursor.x - drag.start_cursor.x;
-                self.browser_width = width.clamp(MIN_BROWSER_WIDTH, self.max(Divider::Browser));
+                self.column_widths[view as usize] =
+                    width.clamp(MIN_COLUMN_WIDTH, self.max(drag.divider));
             }
             Divider::Detail => {
                 let height = drag.start_size - (cursor.y - drag.start_cursor.y);
@@ -234,7 +242,7 @@ impl Sizes {
     /// rather than inverting the clamp range.
     fn max(&self, divider: Divider) -> f32 {
         match divider {
-            Divider::Browser => (self.window.width - MIN_GRID_WIDTH).max(MIN_BROWSER_WIDTH),
+            Divider::Column(_) => (self.window.width - MIN_GRID_WIDTH).max(MIN_COLUMN_WIDTH),
             Divider::Detail => (self.room() - self.under_clip()).max(DETAIL_FLOOR_HEIGHT),
         }
     }
@@ -243,7 +251,7 @@ impl Sizes {
 /// The strip between two regions that starts a drag when pressed.
 pub(crate) fn handle<'a>(divider: Divider, draggable: bool) -> Element<'a, Message> {
     let (width, height, interaction) = match divider {
-        Divider::Browser => (
+        Divider::Column(_) => (
             Length::Fixed(THICKNESS),
             Length::Fill,
             mouse::Interaction::ResizingHorizontally,

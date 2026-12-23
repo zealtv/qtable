@@ -10,7 +10,7 @@
 //! sends the same value, an envelope step on the hit's tick applies first, and a hand move made
 //! after planning is heard by the hits whose beat comes after it, and only by those.
 //!
-//! A path variable a message reads (`{path.box}`, decided 2026-12-22) goes the same way, in an
+//! A path variable a message reads (`{var.box}`, decided 2026-12-22) goes the same way, in an
 //! argument or in the address: the control's value at the hit's beat, sampled as a hit that
 //! follows the Surface samples it ([`VariablesThen`]) and never what another hit pins. A message
 //! has no Surface path of its own, so the rebuild of a following hit and this one never meet.

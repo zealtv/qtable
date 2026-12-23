@@ -5,7 +5,7 @@ use qtable_engine::engine::Engine;
 use qtable_engine::model::*;
 use qtable_remote::Endpoint;
 
-pub(super) fn app() -> App {
+pub(crate) fn app() -> App {
     let mut project = crate::files::new_project();
     // A Surface on the first track holds the parameter the tests map, as a strip's Volume once did.
     project.tracks[0] =
@@ -22,7 +22,7 @@ pub(super) fn app() -> App {
     App::new(Engine::new(project).unwrap(), "120.00".into(), None)
 }
 
-pub(super) fn volume() -> ControlRef {
+pub(crate) fn volume() -> ControlRef {
     ControlRef::Argument(crate::test_level::field_ref(TrackId(1)))
 }
 
@@ -269,7 +269,7 @@ fn mapped(app: &mut App, control: ControlRef) -> MappingId {
 }
 
 #[test]
-fn min_and_max_are_typed_in_the_units_of_the_control_and_refused_outside_them() {
+fn min_and_max_are_typed_in_the_units_of_the_control_and_stop_at_its_ends() {
     let mut app = app();
     let id = mapped(&mut app, volume());
     act(&mut app, Action::FieldChanged(id, Cell::Max, "0.5".into()));
@@ -285,11 +285,10 @@ fn min_and_max_are_typed_in_the_units_of_the_control_and_refused_outside_them() 
 
     act(&mut app, Action::FieldChanged(id, Cell::Min, "7".into()));
     act(&mut app, Action::FieldSubmitted(id, Cell::Min));
-    assert_eq!(
-        app.project().mappings[0].min,
-        0.0,
-        "outside the range: refused"
-    );
+    assert_eq!(app.project().mappings[0].min, 1.0, "the nearest end");
+    act(&mut app, Action::FieldChanged(id, Cell::Min, "low".into()));
+    act(&mut app, Action::FieldSubmitted(id, Cell::Min));
+    assert_eq!(app.project().mappings[0].min, 1.0);
     assert!(app.status.message().is_some());
     assert!(
         app.drafts
@@ -526,7 +525,7 @@ fn invert_swaps_min_and_max_and_swaps_them_back() {
 }
 
 #[test]
-fn sensitivity_is_typed_as_a_percentage_and_refused_outside_1_to_1000() {
+fn sensitivity_is_typed_as_a_percentage_and_stops_at_1_and_1000() {
     let mut app = app();
     let id = mapped(&mut app, volume());
     let key = DraftKey::Mapping(id, Cell::Sensitivity);
@@ -540,10 +539,16 @@ fn sensitivity_is_typed_as_a_percentage_and_refused_outside_1_to_1000() {
     assert!(!app.drafts.values.contains_key(&key));
     act(
         &mut app,
-        Action::FieldChanged(id, Cell::Sensitivity, "0".into()),
+        Action::FieldChanged(id, Cell::Sensitivity, "5000".into()),
     );
     act(&mut app, Action::FieldSubmitted(id, Cell::Sensitivity));
-    assert_eq!(app.project().mappings[0].sensitivity, 2.5);
+    assert_eq!(app.project().mappings[0].sensitivity, 10.0);
+    act(
+        &mut app,
+        Action::FieldChanged(id, Cell::Sensitivity, "high".into()),
+    );
+    act(&mut app, Action::FieldSubmitted(id, Cell::Sensitivity));
+    assert_eq!(app.project().mappings[0].sensitivity, 10.0);
     assert!(app.drafts.errors.contains_key(&key));
     assert_eq!(
         app.status.message(),

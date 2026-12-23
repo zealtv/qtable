@@ -17,8 +17,11 @@
 //!   attributes. It edits only [`Project24::upgrade`] and the `upgrade` of each type it reshaped,
 //!   to carry the old shape into the live model.
 //! - **Leaf types stay live until they change.** A type no later format touches (`BeatTime`,
-//!   `Colour`, `Definitions`, `Event`...) is read through the live model, as formats 8 to
+//!   `Colour`, `Scene`...) is read through the live model, as formats 8 to
 //!   14 did. Its first change brings its copy here, under the rule above.
+//!
+//! A Control Surface and the definitions are read through format 29's copies
+//! (`v29::SurfaceDevice29`, `v29::Definitions29`), since no format from 24 to 29 changed them.
 //!
 //! The copied chain today runs from the file's root to the message lane, which format 25 reshapes:
 //! `ProjectFile24` > `Project24` > `Track24` > `Slot24` > `Clip24` > `Lane24` > `MessageLane24`.
@@ -55,7 +58,7 @@ struct Project24 {
     scenes: Vec<Scene>,
     main: Track24,
     mappings: Vec<RemoteMapping>,
-    definitions: Definitions,
+    definitions: super::v29::Definitions29,
 }
 
 impl Default for Project24 {
@@ -72,7 +75,7 @@ impl Default for Project24 {
             scenes: Vec::new(),
             main: Track24::main(),
             mappings: Vec::new(),
-            definitions: Definitions::default(),
+            definitions: super::v29::Definitions29::default(),
         }
     }
 }
@@ -92,7 +95,7 @@ impl Project24 {
             scenes: self.scenes,
             main: self.main.upgrade(),
             mappings: self.mappings,
-            definitions: self.definitions,
+            definitions: self.definitions.upgrade(),
             lane_label_width: None,
         }
     }
@@ -323,7 +326,7 @@ fn yes_by_default() -> bool {
 /// The device kinds format 24 holds.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 enum DeviceKind24 {
-    Target(SurfaceDevice),
+    Target(super::v29::SurfaceDevice29),
     Monitor(MonitorDevice),
     Particles(Box<ParticlesDevice>),
     #[cfg(feature = "test-kinds")]
@@ -340,7 +343,7 @@ impl Device24 {
             active: self.active,
             expanded: self.expanded,
             kind: match self.kind {
-                DeviceKind24::Target(target) => DeviceKind::Surface(target),
+                DeviceKind24::Target(target) => DeviceKind::Surface(target.upgrade()),
                 DeviceKind24::Monitor(monitor) => DeviceKind::Monitor(monitor),
                 DeviceKind24::Particles(particles) => DeviceKind::Particles(particles),
                 #[cfg(feature = "test-kinds")]

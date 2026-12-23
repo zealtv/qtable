@@ -12,11 +12,12 @@
 //! variables, `ParameterInfo::sent_argument` for a parameter's values. A lane that holds hits has
 //! one builder whichever owns its message, a clip's message lane or a device's event: the owner
 //! says where the values live (`HitValues`), as playback asks it (`Track::hit_message`), and only
-//! a Surface adds path variables and current values. A parameter sends every
+//! a Surface adds variables and current values. A parameter sends every
 //! argument in its definition's order, the enveloped one among them (checked against the packet
 //! in this module's tests, 2026-12-14).
 
 use super::event_editor::{ClipKey, State, lanes::Identity};
+use super::hit_path::Followed;
 use super::lane_view::{Choice, EditorTab};
 use crate::control::SizeRole;
 use crate::control::path_field::{Ownership, Segment};
@@ -95,7 +96,7 @@ pub(crate) struct Argument {
     pub(crate) ink: ArgumentInk,
 }
 
-/// What `Argument::text` shows for values that differ, as the Path group does.
+/// What `Argument::text` shows for values that differ, as the Variables group does.
 pub(crate) const MIXED: &str = super::hit_path::MIXED;
 
 impl Argument {
@@ -444,7 +445,7 @@ pub(crate) fn of_chosen(
 }
 
 /// The line for one lane of a clip and some of its items; None while the clip no longer holds
-/// it, or for an envelope whose parameter sends nothing itself (Device On, a path variable, a
+/// it, or for an envelope whose parameter sends nothing itself (Device On, a variable, a
 /// generator's shape).
 pub(crate) fn of_source(project: &Project, source: &Source) -> Option<Line> {
     of_source_line(project, source, None)
@@ -571,7 +572,7 @@ struct Owner<'a> {
     /// The Paths the piece sits under: the track's for a message lane, the device's own Path
     /// after them for an event.
     level: PathLevel,
-    /// The Surface whose path variables one hit resolves and whose current values a header shows:
+    /// The Surface whose variables one hit resolves and whose current values a header shows:
     /// the Surface's own answer, which no other owner has.
     surface: Option<SurfaceView<'a>>,
     /// A message lane is the Message field; a device's event reads out.
@@ -719,7 +720,11 @@ fn hits(
                 ink: ArgumentInk::Dim,
             })
             .collect(),
-        HitValues::OnHit(fields) => hit_arguments(fields, &selected),
+        HitValues::OnHit(fields) => {
+            let followed = |hit| Followed::by(project, track, clip, hit);
+            let sent = sent_arguments(owner.surface.as_ref(), fields, &selected, followed);
+            hit_arguments(fields, &sent)
+        }
     };
     Some(Line {
         destinations: relative(absolute, || {
@@ -735,14 +740,42 @@ fn hits(
     })
 }
 
-/// The hits' arguments by position: each hit's own values, `mixed` where they differ. Named as
-/// the hit row names them.
-fn hit_arguments(fields: &[FieldDef], hits: &[&Event]) -> Vec<Argument> {
-    let count = hits.iter().map(|h| h.arguments.len()).max().unwrap_or(0);
+/// What each of `hits`, all of one event with these `fields`, sends: its own arguments, borrowed
+/// as they are where none takes a variable, since every view asks for every selected hit.
+fn sent_arguments<'h, 'p>(
+    surface: Option<&SurfaceView>,
+    fields: &[FieldDef],
+    hits: &[&'h Event],
+    followed: impl FnOnce(&'h Event) -> Followed<'p>,
+) -> Vec<Cow<'h, [OscArgument]>> {
+    let linked = surface.filter(|_| !fields.iter().all(FieldDef::has_control));
+    let (Some(surface), Some(first)) = (linked, hits.first()) else {
+        let own = |hit: &&'h Event| Cow::Borrowed(hit.arguments.as_slice());
+        return hits.iter().map(own).collect();
+    };
+    let followed = followed(first);
+    hits.iter()
+        .map(|hit| {
+            let mut arguments = hit.arguments.clone();
+            for (position, value) in surface.variable_arguments(fields, &followed.pins(hit)) {
+                if let Some(argument) = arguments.get_mut(position) {
+                    *argument = value;
+                }
+            }
+            Cow::Owned(arguments)
+        })
+        .collect()
+}
+
+/// The arguments by position of the hits that send `sent`, each hit's own values with a variable's
+/// in place of the argument that takes it: `mixed` where they differ. Named as the hit row names
+/// them.
+fn hit_arguments(fields: &[FieldDef], sent: &[Cow<'_, [OscArgument]>]) -> Vec<Argument> {
+    let count = sent.iter().map(|hit| hit.len()).max().unwrap_or(0);
     (0..count)
         .map(|position| {
             let values: Vec<Option<&OscArgument>> =
-                hits.iter().map(|h| h.arguments.get(position)).collect();
+                sent.iter().map(|hit| hit.get(position)).collect();
             let value = match values.first() {
                 Some(Some(first)) if values.iter().all(|v| *v == Some(*first)) => {
                     Value::Sent((*first).clone())
@@ -777,13 +810,18 @@ fn envelope(project: &Project, source: &Source, clip: &Clip, target: &ArgumentRe
     let DeviceRef::Chain(device) = target.device;
     // A Surface's parameter reads as its Paths, the Target Path (mid) and its own path; another
     // kind's piece comes whole, after the track's Paths.
-    let (level, path) = match owner
+    let (level, path, taken) = match owner
         .device(device)
         .and_then(|d| d.surface_view(&project.definitions))
-        .and_then(|view| view.parameter(&target.parameter))
+        .and_then(|view| Some((view, view.parameter(&target.parameter)?)))
     {
-        Some(definition) => (PathLevel::Device(device), definition.path.clone()),
-        None => (PathLevel::Under, piece),
+        // An argument that takes a variable sends the value the Surface holds for it.
+        Some((view, definition)) => (
+            PathLevel::Device(device),
+            definition.path.clone(),
+            view.variable_arguments(&definition.fields, &Default::default()),
+        ),
+        None => (PathLevel::Under, piece, Vec::new()),
     };
     let (piece, absolute) = own("Param", &path);
     let points = clip
@@ -798,18 +836,22 @@ fn envelope(project: &Project, source: &Source, clip: &Clip, target: &ArgumentRe
         .filter_map(|&i| points.get(i))
         .map(|p| p.value)
         .collect();
-    let several = parameter.fields.len() > 1;
     let arguments = parameter
         .fields
         .iter()
-        .map(|field| {
-            // A one-argument parameter's argument goes by the parameter's name, as its lane does.
-            let name = if several {
-                field.name.to_string()
-            } else {
+        .enumerate()
+        .map(|(position, field)| {
+            // A parameter's only control goes by the parameter's name, as its lane does.
+            let name = if parameter.is_only_control(field) {
                 parameter.name.to_string()
+            } else {
+                field.name.to_string()
             };
-            let current = parameter.sent_argument(field, field.value);
+            let current = taken
+                .iter()
+                .find(|(at, _)| *at == position)
+                .map(|(_, value)| value.clone())
+                .or_else(|| parameter.sent_argument(field, field.value));
             let fallback = || match &current {
                 Some(argument) => argument.type_tag().to_owned(),
                 None => field.value_type.letter().to_string(),

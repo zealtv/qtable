@@ -40,7 +40,7 @@ pub enum Command {
     SetTimeSignature(crate::model::TimeSignature),
     SetGlobalQuantisation(GlobalQuantisation),
     SetFollowActionsEnabled(bool),
-    /// Send the event once with its field defaults, including while stopped.
+    /// Send the event once with its current values, including while stopped.
     FireEvent {
         track: TrackId,
         event: EventRef,
@@ -643,6 +643,18 @@ impl Engine {
         self.scheduler.with_sent(|log| log.recent(scope, limit))
     }
 
+    /// `sent_recent`, keeping only messages whose address `wanted` accepts, so `limit` counts
+    /// what is kept.
+    pub fn sent_recent_matching(
+        &self,
+        scope: &crate::sent::SentScope,
+        limit: usize,
+        wanted: impl Fn(&str) -> bool,
+    ) -> Vec<crate::sent::SentMessage> {
+        self.scheduler
+            .with_sent(|log| log.recent_matching(scope, limit, wanted))
+    }
+
     /// What the Monitor `device` shows in its table: its scope's rows from where it sits
     /// (`Project::monitor_scope_of`) whose address passes its filter. None when `device` is not a Monitor. This and
     /// `monitor_recent` are the only reads a Monitor's face makes, so where its messages come
@@ -666,9 +678,7 @@ impl Engine {
         limit: usize,
     ) -> Option<Vec<crate::sent::SentMessage>> {
         let (scope, settings) = self.project.monitor(device)?;
-        Some(self.scheduler.with_sent(|log| {
-            log.recent_matching(&scope, limit, |address| settings.admits(address))
-        }))
+        Some(self.sent_recent_matching(&scope, limit, |address| settings.admits(address)))
     }
 
     /// Messages the tap had to drop because the log was not drained fast enough.
@@ -803,7 +813,7 @@ impl Engine {
                     _ => Vec::new(),
                 };
                 let step = edit.makes_step().then(|| edit.label());
-                let quiet = edit.imports();
+                let quiet = edit.silent();
                 let mut project = self.project.clone();
                 let report =
                     crate::edit::apply(&mut project, edit).map_err(EngineError::Project)?;

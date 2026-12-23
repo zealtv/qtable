@@ -307,6 +307,7 @@ fn an_argument_spelled_like_a_read_outside_braces_is_accepted_and_reported() {
         "set.tempo",
         "hit.n",
         "path.x",
+        "var.x",
     ] {
         let text = format!("/r 1 {read}");
         let report = add(&mut project, ONE, &text).unwrap_or_else(|e| panic!("{text}: {e}"));

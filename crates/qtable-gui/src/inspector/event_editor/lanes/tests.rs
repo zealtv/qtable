@@ -801,7 +801,7 @@ fn paste_envelope_into_message_example_selects_only_the_pasted_lane() {
     assert!(matches!(&payload.lanes[..], [Lane::Envelope(_)]));
     let expected = payload.lanes[0].envelope().unwrap();
     let project = qtable_engine::file::load(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/messages.ron"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/messages.qtable"),
     )
     .unwrap();
     let (mut app, key) = setup_project(project);

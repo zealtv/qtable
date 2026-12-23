@@ -8,7 +8,7 @@ use qtable_engine::{
     edit::{
         CaptureDestination, Carried, DefinitionEdit, EnvelopeEdit, ImportOutput, ImportReceiver,
         ImportSurface, LaneEdit, MappingEdit, NewSurface, NewTriggerRow, PastedClip,
-        PlacedDefinition, ProjectEdit, SurfaceEdit, TriggersEdit,
+        PlacedDefinition, Preset, ProjectEdit, SurfaceEdit, TriggersEdit,
     },
     engine::{Command, Engine, EngineError},
     model::*,
@@ -52,6 +52,7 @@ kinds!(
     EditEnvelope,
     AddDevice,
     PasteDevices,
+    LoadPreset,
     DuplicateDevices,
     MoveDevice,
     RemoveDevices,
@@ -142,6 +143,7 @@ fn kind_of(edit: &ProjectEdit) -> Kind {
         ProjectEdit::EditEnvelope { .. } => Kind::EditEnvelope,
         ProjectEdit::AddDevice { .. } => Kind::AddDevice,
         ProjectEdit::PasteDevices { .. } => Kind::PasteDevices,
+        ProjectEdit::LoadPreset { .. } => Kind::LoadPreset,
         ProjectEdit::DuplicateDevices { .. } => Kind::DuplicateDevices,
         ProjectEdit::MoveDevice { .. } => Kind::MoveDevice,
         ProjectEdit::RemoveDevices { .. } => Kind::RemoveDevices,
@@ -423,6 +425,21 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                 at: None,
             }
         }
+        Kind::LoadPreset => {
+            // A device of the set as its preset, its first Output, where it names one, gone from
+            // the set half the time, so a load both reuses an Output and adds one.
+            let (_, device) = *rng.pick(&v.devices())?;
+            let mut preset = Preset::of(p, device).ok()?;
+            if let Some(output) = preset.outputs.first_mut().filter(|_| rng.flip()) {
+                output.name = rng.word();
+                output.output.destination.port = 9400 + rng.below(100) as u16;
+            }
+            ProjectEdit::LoadPreset {
+                track: *rng.pick(&tracks)?,
+                preset: Box::new(preset),
+                at: None,
+            }
+        }
         Kind::DuplicateDevices => ProjectEdit::DuplicateDevices {
             devices: vec![rng.pick(&v.devices())?.1],
         },
@@ -496,13 +513,23 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
             let mut surfaces = vec![ImportSurface {
                 track: *rng.pick(&tracks)?,
                 path: Path::default(),
+                variables: Vec::new(),
                 at: None,
                 values: Vec::new(),
             }];
+            // Some with a path variable in braces, resting past its first value.
+            if rng.flip() {
+                let mut variable =
+                    PathVariable::new(VariableKey("v".into()), "v", VariableValues::range(0, 3));
+                variable.set_current(PathValue::Int(2));
+                surfaces[0].path = ron::from_str(r#""/{v}""#).unwrap();
+                surfaces[0].variables.push(variable);
+            }
             if rng.flip() {
                 surfaces.push(ImportSurface {
                     track: *rng.pick(&tracks)?,
                     path: Path::new(format!("/{}", rng.word())).ok()?,
+                    variables: Vec::new(),
                     at: None,
                     values: Vec::new(),
                 });
@@ -677,13 +704,14 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                             variable: v.key,
                             values: VariableValues::range(0, rng.below(4) as u32),
                         },
-                        _ => match (rng.below(4), rng.pick(&others)) {
+                        _ => match (rng.below(5), rng.pick(&others)) {
                             (1, Some(other)) => SurfaceEdit::UseDefinition(*other),
                             (2, _) if shared => SurfaceEdit::MakeUnique,
                             (3, _) => SurfaceEdit::AddVariable {
                                 name: rng.word(),
                                 values: VariableValues::range(0, 1 + rng.below(4) as u32),
                             },
+                            (4, _) => SurfaceEdit::SetSendAtPlay(rng.below(2) == 0),
                             _ => SurfaceEdit::SetPath(rng.word()),
                         },
                     };

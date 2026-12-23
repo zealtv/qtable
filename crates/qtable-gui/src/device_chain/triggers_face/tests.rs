@@ -247,6 +247,8 @@ impl Face {
                 crate::map_mode::keys::captures(app, key, modified_key, modifiers, pressed)
             },
             Message::MappedKey,
+            true,
+            None,
             app.header_gestures.pointer.clone(),
         )
     }

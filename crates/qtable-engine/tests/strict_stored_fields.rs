@@ -90,13 +90,22 @@ fn sources() -> Vec<PathBuf> {
     ] {
         for entry in fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
-            if path.extension().is_some_and(|e| e == "ron") {
+            if path
+                .extension()
+                .is_some_and(|e| e == "ron" || e == "qtable")
+            {
                 paths.push(path);
             }
         }
     }
     paths.sort();
     assert!(paths.len() >= 15, "fixtures went missing: {paths:?}");
+    assert!(
+        paths
+            .iter()
+            .any(|path| path.ends_with("examples/surfaces.qtable")),
+        "the examples went missing: {paths:?}"
+    );
     paths
 }
 

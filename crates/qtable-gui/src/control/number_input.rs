@@ -80,6 +80,16 @@ impl State {
     }
 }
 
+/// What an operation hears of an enabled number box, just before its input: which box the window
+/// has selected, and what it shows.
+pub(crate) struct NumberBox {
+    pub selected: bool,
+    /// Left and Right choose a part of a musical time.
+    pub parts: bool,
+    #[cfg(test)]
+    pub value: String,
+}
+
 struct NudgeAction<'a, M> {
     axis: super::Nudge,
     changed: Box<dyn Fn(String) -> M + 'a>,
@@ -97,6 +107,7 @@ pub(super) struct NumberInput<'a, M> {
     font: Font,
     enabled: bool,
     editable: bool,
+    selected: bool,
     adjust_text: Option<super::adjustment::TextAdjustment>,
     nudge: Option<NudgeAction<'a, M>>,
     time_field: Option<super::TimeField>,
@@ -122,6 +133,7 @@ impl<'a, M: Clone + 'a> NumberInput<'a, M> {
             font: VALUE_FONT,
             enabled: true,
             editable: true,
+            selected: false,
             adjust_text: None,
             nudge: None,
             time_field: None,
@@ -147,6 +159,11 @@ impl<'a, M: Clone + 'a> NumberInput<'a, M> {
     }
     pub(super) fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+    /// The window's selected control, which keeps its look when it lets go of the keyboard.
+    pub(super) fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
         self
     }
     pub(super) fn centered(mut self) -> Self {
@@ -223,7 +240,7 @@ impl<'a, M: Clone + 'a> NumberInput<'a, M> {
         } else {
             self.looks.idle
         };
-        if self.surface == NumberSurface::Chrome && focused && !state.pressed {
+        if self.surface == NumberSurface::Chrome && (focused || self.selected) && !state.pressed {
             look.fill = self.looks.theme.transport_selection_background;
             if look.frame != self.looks.theme.chosen_alert {
                 look.frame = look.fill;
@@ -337,6 +354,13 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for NumberInput<'a, M> {
         }
         let focused = self.focused(tree);
         let before = input_state(tree).cursor();
+        let mut number = NumberBox {
+            selected: self.selected,
+            parts: self.time_field.is_some(),
+            #[cfg(test)]
+            value: self.value.to_string(),
+        };
+        operation.custom(None, layout.bounds(), &mut number);
         self.input
             .operate(&mut tree.children[0], layout, renderer, operation);
         if self.focused(tree) && !focused {
@@ -607,7 +631,7 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for NumberInput<'a, M> {
         };
         let x = self.text_origin(tree, layout);
         renderer.with_layer(clip, |renderer| {
-            if focused
+            if (focused || self.selected)
                 && self.time_field.is_some()
                 && !state.segments.whole
                 && let Some(bounds) = self.segment_rects(tree, layout).get(state.segments.segment)

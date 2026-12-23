@@ -1,26 +1,33 @@
-//! Built-in devices, the Receivers section, and one window-level drag from the Browser to a
-//! track: a device kind adds that device, a receiver's node imports it as a Surface.
+//! Built-in devices with their presets, the Receivers section, and one window-level drag from the
+//! Browser to a track: a device kind adds that device, a preset loads a copy of its own, a
+//! receiver's node imports it as a Surface.
 use crate::control::device_layout::section_heading;
+use crate::sidebar::{self, ColumnView};
 use crate::style::detail;
 use crate::{app::App, focus::Focus, inspector_panel::Tab, messages::Message};
-use iced::widget::{Space, column, container, mouse_area, scrollable, stack, text};
+use iced::widget::{Space, column, container, scrollable, stack, text};
 use iced::{Element, Length, Padding, Point, Rectangle, Size};
 use qtable_engine::edit::ProjectEdit;
 use qtable_engine::engine::Command;
 use qtable_engine::model::{ChainGap, DeviceId, DeviceKind, DeviceRole, NewDevice, Track, TrackId};
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Instant};
 
+pub(crate) mod presets;
 pub(crate) mod receivers;
 mod region;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
+mod tree_row;
 
 pub(crate) type Geometry = Rc<RefCell<HashMap<&'static str, Vec<(Rectangle, DropTarget)>>>>;
 
-/// What a Browser row stands for: a built-in device kind, or a node of a receiver's namespace.
+/// What a Browser row stands for: a built-in device kind, a folder or a preset under one, or a
+/// node of a receiver's namespace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Item {
     Device(NewDevice),
+    Folder(presets::Place),
+    Preset(presets::Place),
     Node(receivers::NodeRef),
 }
 
@@ -35,6 +42,7 @@ impl Item {
     fn kind(&self) -> DeviceKind {
         match self {
             Item::Device(kind) => kind.kind(),
+            Item::Folder(place) | Item::Preset(place) => place.kind.kind(),
             Item::Node(_) => NewDevice::Surface.kind(),
         }
     }
@@ -42,14 +50,6 @@ impl Item {
 
 pub(crate) struct State {
     pub selected: Option<Item>,
-    /// Sibling Receivers nodes chosen together with shift- or cmd-click, in document order, when
-    /// there are two or more (`selected` is one of them): a drop places one Surface per node.
-    /// Empty while one row is chosen.
-    pub(crate) nodes: Vec<receivers::NodeRef>,
-    /// Where a shift-click's range of nodes starts: the last node clicked without shift.
-    pub(crate) anchor: Option<receivers::NodeRef>,
-    /// A plain press on one of `nodes`: it chooses that node alone if it ends without a drag.
-    narrow: Option<receivers::NodeRef>,
     last_press: Option<(Item, Point, Instant)>,
     pub geometry: Geometry,
     /// The device the Track tab scrolls to.
@@ -60,9 +60,6 @@ impl Default for State {
     fn default() -> Self {
         Self {
             selected: NewDevice::ALL.first().copied().map(Item::Device),
-            nodes: Vec::new(),
-            anchor: None,
-            narrow: None,
             last_press: None,
             geometry: Default::default(),
             reveal: None,
@@ -72,8 +69,6 @@ impl Default for State {
 
 pub(crate) struct Drag {
     pub item: Item,
-    /// The sibling nodes dragged together, when there are two or more; empty otherwise.
-    pub nodes: Vec<receivers::NodeRef>,
     origin: Point,
     pub cursor: Point,
     pub moved: bool,
@@ -92,10 +87,9 @@ impl Drag {
         self.moved && (self.refused.is_none() || self.outside)
     }
 
-    fn new(item: Item, nodes: Vec<receivers::NodeRef>, at: Point) -> Self {
+    fn new(item: Item, at: Point) -> Self {
         Drag {
             item,
-            nodes,
             origin: at,
             cursor: at,
             moved: false,
@@ -143,11 +137,12 @@ fn role(item: NewDevice) -> DeviceRole {
     item.role()
 }
 
-/// What the Browser lists, top to bottom: the device kinds, then the Receivers rows shown.
+/// What the Browser lists, top to bottom: the device kinds, each with what is open under it, then
+/// the Receivers rows shown.
 fn rows(app: &App) -> Vec<Item> {
     listed()
         .into_iter()
-        .map(Item::Device)
+        .flat_map(|kind| std::iter::once(Item::Device(kind)).chain(app.presets.rows(kind)))
         .chain(app.receivers.rows().into_iter().map(Item::Node))
         .collect()
 }
@@ -177,34 +172,14 @@ fn listed() -> Vec<NewDevice> {
         .collect()
 }
 
-pub(crate) fn view(app: &App) -> Element<'_, Message> {
+/// The Browser's list, under the left column's header (`sidebar::view`).
+pub(crate) fn content(app: &App) -> Element<'_, Message> {
     let theme = app.theme;
-    let selected = app.browser.selected.clone();
     let sections = groups(NewDevice::ALL.iter().map(|&item| (role(item), item)))
         .into_iter()
         .enumerate()
         .map(|(index, (role, items))| {
-            let item_rows = items.into_iter().map(|item| {
-                let chosen = selected == Some(Item::Device(item));
-                mouse_area(
-                    container(text(format!("▣ {}", name(item))).size(detail::TEXT_SIZE))
-                        .padding([2, 4])
-                        .width(Length::Fill)
-                        .height(20)
-                        .style(move |_| iced::widget::container::Style {
-                            background: chosen.then_some(theme.selection_background.into()),
-                            text_color: Some(if chosen {
-                                theme.control_on_foreground
-                            } else {
-                                theme.control_foreground
-                            }),
-                            ..Default::default()
-                        }),
-                )
-                .on_press(Message::Browser(Action::Press(Item::Device(item))))
-                .interaction(iced::mouse::Interaction::Pointer)
-                .into()
-            });
+            let item_rows = items.into_iter().map(|item| presets::view(app, item));
             let section = section_heading(theme, role.name(), column(item_rows));
             if index == 0 {
                 section
@@ -219,30 +194,33 @@ pub(crate) fn view(app: &App) -> Element<'_, Message> {
             ]
             .into(),
         ));
-    container(column![
-        container(text("Browser").size(detail::HEADER_SIZE))
-            .padding([2, 4])
-            .height(20),
-        // The Receivers rows carry words at their right edge: the bar keeps its own gutter.
-        scrollable(container(column(sections)).padding([0, 4]))
-            .direction(iced::widget::scrollable::Direction::Vertical(
-                detail::scrollbar()
-            ))
-            .height(Length::Fill)
-    ])
-    .width(app.dividers.browser_width())
-    .height(Length::Fill)
-    .style(move |_| iced::widget::container::Style {
-        background: Some(theme.surface_background.into()),
-        text_color: Some(theme.control_foreground),
-        border: crate::focus::border(app.focus == Focus::Browser),
-        ..Default::default()
-    })
-    .into()
+    // The Receivers rows carry words at their right edge: the bar keeps its own gutter.
+    scrollable(container(column(sections)).padding([0, 4]))
+        .id(iced::widget::Id::new(LIST))
+        .direction(iced::widget::scrollable::Direction::Vertical(
+            detail::scrollbar(),
+        ))
+        .height(Length::Fill)
+        .into()
 }
 
-/// Act on the Browser's pointer and keys. The task is a drop's: an import that asks the receiver
-/// again first (`receivers::FRESH`).
+/// The scrolling list's id.
+const LIST: &str = "browser-list";
+
+/// Scroll the list just far enough to show `item`, a row of its first section.
+fn reveal_row(app: &App, item: &Item) -> iced::Task<Message> {
+    let Some(index) = rows(app).iter().position(|row| row == item) else {
+        return iced::Task::none();
+    };
+    iced::advanced::widget::operate(crate::control::viewport::reveal_vertical(
+        iced::widget::Id::new(LIST),
+        detail::DEVICE_HEADING + index as f32 * tree_row::HEIGHT,
+        tree_row::HEIGHT,
+    ))
+}
+
+/// Act on the Browser's pointer and keys. The task is a drop's: a preset's file to read, or an
+/// import that asks the receiver again first (`receivers::FRESH`).
 pub(crate) fn update(app: &mut App, action: Action) -> iced::Task<Message> {
     match action {
         Action::Press(item) => {
@@ -250,35 +228,6 @@ pub(crate) fn update(app: &mut App, action: Action) -> iced::Task<Message> {
             app.focus = Focus::Browser;
             app.control_focus.clear();
             app.close_overlay();
-            app.browser.narrow = None;
-            // Shift or cmd on a receiver's node chooses its siblings with it, and drags them all.
-            let (shift, command) = (app.selection.shift_down, app.selection.command_down);
-            if let Item::Node(node) = &item
-                && (shift || command)
-                && receivers::fleet::click(app, node, shift)
-            {
-                app.browser.last_press = None;
-                let chosen = app.browser.selected.as_ref() == Some(&item);
-                let nodes = app.browser.nodes.clone();
-                app.device_drag = chosen.then(|| Drag::new(item, nodes, app.cursor));
-                return iced::Task::none();
-            }
-            // A plain press on one of several chosen nodes drags them all; without a drag, it
-            // chooses that one alone.
-            let nodes = match &item {
-                Item::Node(node) if app.browser.nodes.contains(node) => {
-                    app.browser.narrow = Some(node.clone());
-                    app.browser.nodes.clone()
-                }
-                _ => {
-                    app.browser.nodes.clear();
-                    app.browser.anchor = match &item {
-                        Item::Node(node) => Some(node.clone()),
-                        Item::Device(_) => None,
-                    };
-                    Vec::new()
-                }
-            };
             app.browser.selected = Some(item.clone());
             let double = app
                 .browser
@@ -292,7 +241,7 @@ pub(crate) fn update(app: &mut App, action: Action) -> iced::Task<Message> {
             app.browser.last_press = (!double).then(|| (item.clone(), app.cursor, now));
             if double {
                 app.device_drag = None;
-                // A receiver's row or container opens or closes; anything else loads.
+                // A folder, a receiver's row or a container opens or closes; anything else loads.
                 if let Item::Node(node) = &item
                     && let Some(task) = receivers::double_click(app, node)
                 {
@@ -300,7 +249,9 @@ pub(crate) fn update(app: &mut App, action: Action) -> iced::Task<Message> {
                 }
                 return load_selected(app);
             }
-            app.device_drag = Some(Drag::new(item, nodes, app.cursor));
+            // A folder holds nothing to drop.
+            app.device_drag =
+                (!matches!(item, Item::Folder(_))).then(|| Drag::new(item, app.cursor));
         }
         Action::Load => {
             app.device_drag = None;
@@ -308,27 +259,17 @@ pub(crate) fn update(app: &mut App, action: Action) -> iced::Task<Message> {
             return load_selected(app);
         }
         Action::Release => {
-            let narrow = app.browser.narrow.take();
-            if let Some(drag) = app.device_drag.take() {
-                if drag.moved {
-                    app.browser.last_press = None;
-                    match hit(&app.browser.geometry, app.cursor) {
-                        Some(target) => match drag_refusal(app, &drag, target) {
-                            None => {
-                                return if drag.nodes.is_empty() {
-                                    load(app, &drag.item, target)
-                                } else {
-                                    receivers::fleet::import(app, &drag.nodes, target)
-                                };
-                            }
-                            Some(refused) => app.status.show_error(refused),
-                        },
-                        None if !over_browser(app) => app.status.show_error(NOWHERE),
-                        None => {}
-                    }
-                } else if let Some(node) = narrow {
-                    app.browser.nodes.clear();
-                    app.browser.anchor = Some(node);
+            if let Some(drag) = app.device_drag.take()
+                && drag.moved
+            {
+                app.browser.last_press = None;
+                match hit(&app.browser.geometry, app.cursor) {
+                    Some(target) => match refusal(app, &drag.item, target) {
+                        None => return load(app, &drag.item, target),
+                        Some(refused) => app.status.show_error(refused),
+                    },
+                    None if !over_browser(app) => app.status.show_error(NOWHERE),
+                    None => {}
                 }
             }
         }
@@ -336,7 +277,6 @@ pub(crate) fn update(app: &mut App, action: Action) -> iced::Task<Message> {
             app.info.update(crate::info::Hover::Clear);
             app.device_drag = None;
             app.browser.last_press = None;
-            app.browser.narrow = None;
         }
     }
     iced::Task::none()
@@ -351,42 +291,75 @@ fn load_selected(app: &mut App) -> iced::Task<Message> {
     let Some(item) = app.browser.selected.clone() else {
         return iced::Task::none();
     };
+    if let Item::Folder(_) = item {
+        presets::expand(app, &item, None);
+        return iced::Task::none();
+    }
+    if let Some(track) = selected_track(app) {
+        return load(app, &item, DropTarget::Column(track));
+    }
+    iced::Task::none()
+}
+
+/// Choose a receiver's row alone, as a click does.
+pub(crate) fn choose(app: &mut App, node: &receivers::NodeRef) {
+    app.browser.selected = Some(Item::Node(node.clone()));
+    app.browser.last_press = None;
+}
+
+/// The track a load with no place of its own lands on: the selected one. With none, the status
+/// bar asks for one.
+fn selected_track(app: &mut App) -> Option<TrackId> {
     let track = app.selection.track().or(match app.selection.owner {
         Some(crate::selection::ColumnOwner::Track(id)) => Some(id),
         _ => None,
     });
-    if let Some(track) = track {
-        let nodes = app.browser.nodes.clone();
-        if nodes.is_empty() {
-            return load(app, &item, DropTarget::Column(track));
-        }
-        let target = DropTarget::Column(track);
-        let refused =
-            refusal(app, &item, target).or_else(|| receivers::fleet::refusal(app, &nodes, track));
-        match refused {
-            Some(refused) => app.status.show_error(refused),
-            None => return receivers::fleet::import(app, &nodes, target),
-        }
-    } else {
+    if track.is_none() {
         app.status.show(
             "Select a track to load a device",
             crate::status::Severity::Notice,
         );
     }
-    iced::Task::none()
+    track
 }
 
-/// Load `item` at `target`: a device at once; a receiver's node by `receivers::import`, whose
-/// task asks the receiver again when its tree is old.
+/// Import a receiver's node as `kind` onto the selected track, where Return lands.
+pub(crate) fn import_selected(
+    app: &mut App,
+    node: &receivers::NodeRef,
+    kind: receivers::ImportKind,
+) -> iced::Task<Message> {
+    match selected_track(app) {
+        Some(track) => import(app, node, DropTarget::Column(track), kind),
+        None => iced::Task::none(),
+    }
+}
+
+fn import(
+    app: &mut App,
+    node: &receivers::NodeRef,
+    target: DropTarget,
+    kind: receivers::ImportKind,
+) -> iced::Task<Message> {
+    if let Some(refused) = refusal(app, &Item::Node(node.clone()), target) {
+        app.status.show_error(refused);
+        return iced::Task::none();
+    }
+    receivers::import(app, node, target, kind)
+}
+
+/// Load `item` at `target`: a device at once; a preset once its file has been read, which is its
+/// task; a receiver's node by `receivers::import`, whose task asks the receiver again when its tree
+/// is old.
 fn load(app: &mut App, item: &Item, target: DropTarget) -> iced::Task<Message> {
     let kind = match item {
         Item::Device(kind) => *kind,
+        Item::Folder(_) => return iced::Task::none(),
+        Item::Preset(place) => {
+            return presets::load(app, place, target);
+        }
         Item::Node(node) => {
-            if let Some(refused) = refusal(app, item, target) {
-                app.status.show_error(refused);
-                return iced::Task::none();
-            }
-            return receivers::import(app, node, target);
+            return import(app, node, target, receivers::ImportKind::Absolute);
         }
     };
     let (track, at) = match target {
@@ -458,7 +431,8 @@ pub(crate) fn keyboard(
     ignored: bool,
 ) -> Option<iced::Task<Message>> {
     use iced::keyboard::{Key, key::Named};
-    if !ignored || app.focus != Focus::Browser || !app.chrome.browser_open {
+    // Behind another view, or the mapping list, a key would act on a list nobody sees.
+    if !ignored || app.focus != Focus::Browser || !sidebar::shows(app, ColumnView::Browser) {
         return None;
     }
     match key {
@@ -467,12 +441,16 @@ pub(crate) fn keyboard(
             Some(iced::Task::none())
         }
         Key::Named(Named::Enter) => Some(update(app, Action::Load)),
-        // On a receiver's container, Right opens it and Left closes it, as in Live's Browser.
+        // On a row with rows under it, Right opens it and Left closes it, as in Live's Browser.
         Key::Named(Named::ArrowRight | Named::ArrowLeft) => {
-            let Some(Item::Node(node)) = app.browser.selected.clone() else {
-                return None;
-            };
             let open = matches!(key, Key::Named(Named::ArrowRight));
+            let node = match app.browser.selected.clone()? {
+                Item::Node(node) => node,
+                item => {
+                    presets::expand(app, &item, Some(open));
+                    return Some(iced::Task::none());
+                }
+            };
             match app.receivers.node(&node) {
                 // A server's row shows or hides what it fetched; ▶ fetches it again.
                 Some((_, namespace, found)) if found.address == namespace.root().address => {
@@ -501,11 +479,6 @@ fn step(app: &mut App, down: bool) {
         Some(at) => at.saturating_sub(1),
     };
     app.browser.selected = list.get(to).cloned();
-    app.browser.nodes.clear();
-    app.browser.anchor = match &app.browser.selected {
-        Some(Item::Node(node)) => Some(node.clone()),
-        _ => None,
-    };
 }
 
 /// What a drop on the blank area right of the last track says.
@@ -517,11 +490,20 @@ const NOWHERE: &str = "Drop on a track or its device chain";
 /// Whether the pointer is over the Browser's panel, at the window's left, where letting go of a
 /// drag just drops it.
 fn over_browser(app: &App) -> bool {
-    app.chrome.browser_open && app.cursor.x < app.dividers.browser_width()
+    sidebar::open_on(app, ColumnView::Browser) && app.cursor.x < app.dividers.browser_width()
 }
 
 /// Why `item` can't land on `target`, in the words the drag shows; None when it can.
 fn refusal(app: &App, item: &Item, target: DropTarget) -> Option<String> {
+    track_refusal(app, item, target).or_else(|| match item {
+        Item::Node(node) => receivers::nothing_to_import(app, node),
+        Item::Preset(place) => presets::refusal(app, place),
+        Item::Device(_) | Item::Folder(_) => None,
+    })
+}
+
+/// Why `target` takes nothing of `item`'s kind; None when it does.
+fn track_refusal(app: &App, item: &Item, target: DropTarget) -> Option<String> {
     let Some(track) = target.track() else {
         return Some(NO_TRACK.to_owned());
     };
@@ -530,31 +512,7 @@ fn refusal(app: &App, item: &Item, target: DropTarget) -> Option<String> {
         .project()
         .track(track)
         .is_some_and(|track| track.capabilities().accepts_device(&kind));
-    if !accepted {
-        return Some(qtable_engine::model::device_refusal(&kind));
-    }
-    match item {
-        Item::Node(node) if !receivers::importable(app, node) => Some(format!(
-            "Nothing to import at {}",
-            receivers::label(app, node)
-        )),
-        _ => None,
-    }
-}
-
-/// Why what `drag` holds can't land on `target`: one item, or several nodes on as many tracks.
-fn drag_refusal(app: &App, drag: &Drag, target: DropTarget) -> Option<String> {
-    let Some(track) = target.track() else {
-        return Some(match drag.nodes.len() {
-            0 | 1 => NO_TRACK.to_owned(),
-            n => format!("{n} nodes need {n} tracks: there is no track here"),
-        });
-    };
-    refusal(app, &drag.item, target).or_else(|| {
-        (!drag.nodes.is_empty())
-            .then(|| receivers::fleet::refusal(app, &drag.nodes, track))
-            .flatten()
-    })
+    (!accepted).then(|| qtable_engine::model::device_refusal(&kind))
 }
 
 pub(crate) fn cursor(app: &mut App, cursor: Point) {
@@ -564,7 +522,7 @@ pub(crate) fn cursor(app: &mut App, cursor: Point) {
         Some(target) => app
             .device_drag
             .as_ref()
-            .and_then(|drag| drag_refusal(app, drag, target)),
+            .and_then(|drag| refusal(app, &drag.item, target)),
         None => outside.then(|| NOWHERE.to_owned()),
     };
     if let Some(drag) = &mut app.device_drag {
@@ -688,8 +646,8 @@ pub(crate) fn ghost<'a>(app: &'a App, content: Element<'a, Message>) -> Element<
     let refused = drag.refused.is_some();
     let words = match (&drag.refused, &drag.item) {
         (Some(why), _) => why.clone(),
-        (None, _) if !drag.nodes.is_empty() => receivers::fleet::label(app, &drag.nodes),
         (None, Item::Device(kind)) => name(*kind).to_owned(),
+        (None, Item::Folder(place) | Item::Preset(place)) => place.label(),
         (None, Item::Node(node)) => receivers::label(app, node),
     };
     let label = container(text(words).size(detail::TEXT_SIZE).color(if refused {
@@ -725,7 +683,7 @@ pub(crate) fn capture(app: &mut App) {
     let Ok(mode) = std::env::var("QTABLE_CAPTURE_BROWSER") else {
         return;
     };
-    app.chrome.browser_open = true;
+    sidebar::show(app, ColumnView::Browser);
     app.focus = Focus::Browser;
     if mode == "loaded" {
         // The capture loads a device: no task.
@@ -740,7 +698,7 @@ static RELEASED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 /// Hold illustrative cross-region feedback through native window activation for captures.
 #[cfg(any(test, feature = "dev-hooks"))]
 pub(crate) fn hold_capture(app: &mut App) {
-    let held = receivers::capture::held(app);
+    let held = receivers::capture::held(app).or_else(|| presets::capture::held(app));
     let Some(mode) = std::env::var("QTABLE_CAPTURE_BROWSER")
         .ok()
         .or_else(|| held.is_some().then(|| "grid-drag".to_owned()))
@@ -807,15 +765,8 @@ pub(crate) fn hold_capture(app: &mut App) {
     if RELEASED.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
-    // A held node carries the nodes chosen with it, as a drag of identical siblings does.
-    let nodes = if held.is_some() {
-        app.browser.nodes.clone()
-    } else {
-        Vec::new()
-    };
     let mut drag = Drag::new(
         held.unwrap_or(Item::Device(NewDevice::Surface)),
-        nodes,
         Point::ORIGIN,
     );
     drag.moved = true;

@@ -36,7 +36,7 @@ const BAR: f64 = 2.0;
 const ROOM: (f32, f32) = (10.0, 8.0);
 
 fn example(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../examples/{name}.ron"))
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../examples/{name}.qtable"))
 }
 
 /// One leg of a walk as the set lays it out: its start row, the bars of its three clips, the points

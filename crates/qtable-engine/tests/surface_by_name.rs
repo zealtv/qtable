@@ -273,7 +273,11 @@ fn a_refusal_says_what_is_wrong_with_the_name_or_the_key() {
         ),
         (
             r#"/x {path("Layer B").box}"#,
-            "a path variable is read by its name: {path.box}",
+            "a variable is read by its name: {var.box}",
+        ),
+        (
+            r#"/x {var("Layer B").box}"#,
+            "a variable is read by its name: {var.box}",
         ),
         (
             r#"/{surface("Layer B").opacity}/x 1"#,

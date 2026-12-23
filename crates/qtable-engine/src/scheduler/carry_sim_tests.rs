@@ -5,7 +5,7 @@ use super::*;
 use crate::edit::{self, LaneEdit, ProjectEdit, SurfaceEdit};
 use crate::model::*;
 
-const CLIPS: TrackId = TrackId(1);
+pub(super) const CLIPS: TrackId = TrackId(1);
 const SURFACE: DeviceId = DeviceId(1);
 /// One beat at 120 BPM.
 const BEAT: u64 = 500;
@@ -31,7 +31,7 @@ fn key(lane: usize) -> MessageKey {
 /// A track of one looping beat, sent to A on the beat and to B `late` ms after it. `lanes` are its
 /// message lanes, top first, each hit on the beat; Cue runs from 0 to 100 and stands at 0, Level
 /// from 0 to 1 and stands at 0.2, and the path variable Box takes 0 to 9.
-fn set(lanes: &[&str], late: f64) -> Project {
+pub(super) fn set(lanes: &[&str], late: f64) -> Project {
     let mut track = clip_track(1, A, 0.0, 960, &[]);
     edit_built(1, |definition| {
         definition.parameters = vec![field("cue", 100.0), field("level", 1.0)];

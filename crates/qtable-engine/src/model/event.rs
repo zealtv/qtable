@@ -257,6 +257,9 @@ pub struct HitMessage<'a> {
     pub piece: Cow<'a, OscAddress>,
     /// Where the arguments live: on each hit (a Surface's), or with the owner.
     pub values: HitValues<'a>,
+    /// The arguments that take a variable's value, by place, with the value each sends in the
+    /// hit's stead (`SurfaceView::variable_arguments`); empty for most events.
+    pub filled: Vec<(usize, OscArgument)>,
     /// How a send that carries no arguments goes on the wire.
     pub trigger: TriggerEncoding,
     /// The device whose Device On gates the send; None for a clip's own message, which no
@@ -286,6 +289,24 @@ fn drawn_piece<'a>(
 }
 
 impl<'a> HitMessage<'a> {
+    /// Put what each variable sends over the number `arguments` holds in its place, as `wire`
+    /// makes it; whether any of them changed.
+    pub(crate) fn fill<T: PartialEq>(
+        &self,
+        arguments: &mut [T],
+        wire: impl Fn(&OscArgument) -> T,
+    ) -> bool {
+        let mut changed = false;
+        for (position, value) in &self.filled {
+            if let Some(argument) = arguments.get_mut(*position) {
+                let value = wire(value);
+                changed |= *argument != value;
+                *argument = value;
+            }
+        }
+        changed
+    }
+
     /// The arguments a send carries: `own` (a hit's, or a fire's current values) where values
     /// live on each hit, else the owner's, a lane's expressions drawn by `draw` and its
     /// references read by `read`. None where a reference reads nothing: the send carries
@@ -301,7 +322,12 @@ impl<'a> HitMessage<'a> {
         'a: 'b,
     {
         Some(match self.values {
-            HitValues::OnHit(_) => Cow::Borrowed(own),
+            HitValues::OnHit(_) if self.filled.is_empty() => Cow::Borrowed(own),
+            HitValues::OnHit(_) => {
+                let mut own = own.to_vec();
+                self.fill(&mut own, OscArgument::clone);
+                Cow::Owned(own)
+            }
             HitValues::OnEvent(arguments) => Cow::Borrowed(arguments),
             HitValues::OnLane(arguments) => arguments
                 .iter()
@@ -326,6 +352,7 @@ impl Message {
         HitMessage {
             piece,
             values: HitValues::OnLane(&self.arguments),
+            filled: Vec::new(),
             trigger: TriggerEncoding::Bare,
             switch: None,
             follows: None,
@@ -562,10 +589,11 @@ impl Track {
                 Some(HitMessage {
                     piece: Cow::Owned(surface.piece_for(&event.path, pins)),
                     values: HitValues::OnHit(&event.fields),
+                    filled: surface.variable_arguments(&event.fields, pins),
                     trigger: event.trigger_encoding,
                     switch,
                     follows: surface
-                        .follows(&event.path, pins)
+                        .follows(event, pins)
                         .then(|| ParameterRef::path_variables(self.id, device.id)),
                     line: None,
                     unaddressed: None,
@@ -580,6 +608,7 @@ impl Track {
                 Some(HitMessage {
                     piece: Cow::Owned(piece_under(host.path(), &piece)),
                     values: event.values,
+                    filled: Vec::new(),
                     trigger: event.trigger,
                     switch,
                     follows: None,

@@ -396,7 +396,7 @@ fn envelope_text(targets: &[String]) -> Option<String> {
     }
 }
 
-/// How the status bar says that the rename of a path variable or a Surface rewrote the messages that
+/// How the status bar says that the rename of a variable or a Surface rewrote the messages that
 /// read it by name.
 fn renamed_text(count: usize) -> Option<String> {
     match count {
@@ -415,10 +415,10 @@ pub(crate) fn stranded_text(count: usize, now: bool) -> Option<String> {
     match count {
         0 => None,
         1 => Some(format!(
-            "1 message {now}refers to a parameter or path variable its track doesn't have"
+            "1 message {now}refers to a parameter or variable its track doesn't have"
         )),
         n => Some(format!(
-            "{n} messages {now}refer to parameters or path variables their tracks don't have"
+            "{n} messages {now}refer to parameters or variables their tracks don't have"
         )),
     }
 }

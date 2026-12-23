@@ -13,29 +13,30 @@ accepted for now.
 From a release zip, run the bare `qtable` in the unzipped folder, which also holds the examples:
 
 ```sh
-./qtable play examples/generic-receiver.ron
+./qtable play examples/generic-receiver.qtable
 ```
 
 From a clone of the repository, build first (`cargo build --release`, see the README), then run
 the binary directly:
 
 ```sh
-target/release/qtable play examples/generic-receiver.ron
+target/release/qtable play examples/generic-receiver.qtable
 ```
 
 Or let cargo build and run it, rebuilding if the sources changed:
 
 ```sh
-cargo run --release -p qtable-cli -- play examples/generic-receiver.ron
+cargo run --release -p qtable-cli -- play examples/generic-receiver.qtable
 ```
 
-`./qtable.sh cli examples/generic-receiver.ron` does the same, and
-`./qtable.sh fast cli examples/generic-receiver.ron` runs your last release build in
+`./qtable.sh cli examples/generic-receiver.qtable` does the same, and
+`./qtable.sh fast cli examples/generic-receiver.qtable` runs your last release build in
 `target/release/` without building. The forms are:
 
 ```text
-qtable play <project.ron>   load a project and take commands on standard input
-qtable import <project.ron> <url> --track <track>[=<path>] [options]
+qtable play <project.qtable>
+                            load a project and take commands on standard input
+qtable import <project.qtable> <url> --track <track>[=<path>] [options]
                             add a receiver's OSCQuery namespace to a project and save it
 qtable --version, -V        print the version and exit
 qtable --help, -h           print the usage and exit
@@ -104,7 +105,7 @@ A selector by id may come later without changing these.
 ## Importing a receiver
 
 ```sh
-qtable import set.ron http://192.168.1.20:5678/ --track Music
+qtable import set.qtable http://192.168.1.20:5678/ --track Music
 ```
 
 reads the receiver's OSCQuery tree and `HOST_INFO` over HTTP (`http://` only, no TLS), maps it onto a
@@ -118,16 +119,27 @@ but the two HTTP requests, and no OSC.
 | --- | --- |
 | `--track <track>[=<path>]` | A clip track, by name or 1-based position among the clip tracks, to place a Control Surface on, with the Target Path it drives (`--track Brass=/brass`). Repeat it for more tracks; at least one is needed. A name can't hold `=`. |
 | `--pick <path>` | Import only the subtree at this address (`/strings`), not the whole tree. |
-| `--template` | With `--pick`: make the definition relative to the picked subtree, so every chosen track shares one definition and its Target Path picks which of the receiver's identical targets it drives. Each track's path defaults to the picked subtree. The import is refused, naming the addresses, if a track, group or Output Path would move one, and refused, naming the first path that differs, if a track's path is a node the receiver lists that doesn't hold the same addresses in the same forms as the picked subtree, or if the picked subtree is a single method with nothing under it to share. |
+| `--relative` | With `--pick`: make the definition relative to the picked subtree, so every chosen track shares one definition and its Target Path picks which of the receiver's identical targets it drives. Each track's path defaults to the picked subtree. The import is refused, naming the addresses, if a track, group or Output Path would move one, and refused, naming the first path that differs, if a track's path is a node the receiver lists that doesn't hold the same addresses in the same forms as the picked subtree, or if the picked subtree is the whole tree or a single method, with nothing under it to be relative to. `--template` is the older word for the same option. |
+| `--variable <name>` | With `--relative` and one `--track` that names no path: put a variable of this name in place of the picked node's own name in the Target Path. Its values are the names of the picked node and the siblings that hold the same addresses in the same forms, in the tree's order, with consecutive whole numbers as a range; its control starts on the picked node. Siblings shaped differently, or with a name a value can't hold (`1..2`), are left out, and the report names them. The import is refused if no sibling is shaped like the picked node. If the siblings don't fit a variable (more than 256 names, say), the import is relative without one and the report says why. |
 | `--form <path>:<type>` | Also import the form of the address at `<path>` with this OSCQuery `TYPE` (`--form /p/x:ff`; `--form /p/x:` for an empty one) as an event. An address imports its own form only: the other forms a receiver lists for it (its `OVERLOADS`) are left out unless named here, and the report lists them. Where an address's own form can't be imported, its first usable overload stands in for it unasked. Repeat it for more forms. |
 | `--output new\|none\|<name>` | The Output to send to: a new one from `HOST_INFO` (the default; its name is made unique), none, or one already in the set, by name, whose destination is left as it is. The chosen tracks route to the Output; with `none` their routes stay as they are. |
 | `--dry-run` | Do everything but save, to see the report and whether the edit is accepted. |
+
+For a receiver with 54 seats of one shape at `/seat/0` to `/seat/53`,
+
+```sh
+qtable import set.qtable http://127.0.0.1:5678/ --pick /seat/3 --relative --variable seat --track Chase
+```
+
+makes one Surface on the track Chase with the Target Path `/seat/{seat}`, where `seat` is `0..53` and starts on 3.
+To give each seat a track and values of its own instead, leave out `--variable` and repeat
+`--track <track>=/seat/<n>`.
 
 The receiver's OSC destination is its `HOST_INFO` `OSC_IP` and `OSC_PORT`, or the URL's host and the
 HTTP port where it names none. qtable sends over UDP and IPv4 only: a receiver that asks for TCP, names
 an IPv6 address or something that isn't a host gets no Output, and the report says why. A tree with
 nothing qtable can send is refused, with the forms listed. A failed import (an unreachable receiver, an
-unknown track, a refused template) saves nothing and exits with status 1.
+unknown track, a refused relative import) saves nothing and exits with status 1.
 
 ## Watching the OSC
 
@@ -144,7 +156,7 @@ oscdump 9000                        # with liblo installed
 The CLI reads commands from standard input, so a pipe works:
 
 ```sh
-printf 'launch 1 1\nstatus\n' | ./qtable play examples/generic-receiver.ron
+printf 'launch 1 1\nstatus\n' | ./qtable play examples/generic-receiver.qtable
 ```
 
 When standard input isn't a terminal:

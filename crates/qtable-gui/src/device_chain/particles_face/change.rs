@@ -7,8 +7,9 @@
 //! does.
 use crate::drafts::ParticlesField;
 use qtable_engine::model::{
-    FieldType, MessageTemplate, OscAddress, OscArgument, ParticleBounds, ParticleForm,
-    ParticleOutput, ParticlesSettings, PointField, RangeEnd, TemplateArgument, slide_range,
+    FieldType, MAX_ID_OFFSET, MessageTemplate, OscAddress, OscArgument, ParticleBounds,
+    ParticleForm, ParticleOutput, ParticlesSettings, PointField, RangeEnd, TemplateArgument,
+    slide_range,
 };
 
 /// What an argument takes its value from.
@@ -272,17 +273,12 @@ pub(crate) fn apply_text(
                 .trim()
                 .parse::<u64>()
                 .ok()
-                .or_else(|| {
-                    number()
-                        .ok()
-                        .map(f64::round)
-                        .filter(|n| *n >= 0.0)
-                        .map(|n| n as u64)
-                })
+                .or_else(|| number().ok().map(f64::round).map(|n| n.max(0.0) as u64))
                 .ok_or_else(|| "The seed is a whole number from 0".to_owned())?;
         }
         ParticlesField::IdOffset => {
-            settings.id_offset = super::super::surface_face::whole_number(text)
+            settings.id_offset = number()
+                .map(|n| n.round().clamp(0.0, f64::from(MAX_ID_OFFSET)) as i32)
                 .map_err(|_| "The id offset is a whole number".to_owned())?;
         }
         // A typed bound lands, and the other one on its axis slides out of its way.

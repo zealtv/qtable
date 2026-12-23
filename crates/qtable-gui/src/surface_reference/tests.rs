@@ -149,11 +149,11 @@ fn copy_reference_gives_the_text_that_reads_the_argument_clicked() {
         assert_eq!(copied.reads, Ok(()));
         assert_eq!(read_back(&project, &copied.text), clicked);
     }
-    // A path variable the Surface doesn't have.
+    // A variable the Surface doesn't have.
     assert_eq!(of(&project, &field(TARGET_PATH, "box")), None);
 }
 
-/// `project` with a path variable made as + Var makes one and renamed `box`, holding 2.
+/// `project` with a variable made as + Var makes one and renamed `box`, holding 2.
 fn with_box(texts: &[&str]) -> Project {
     let mut p = project(9000, texts);
     let edit = |edit| ProjectEdit::EditSurface {
@@ -210,12 +210,12 @@ fn the_path_cell_offers_copy_reference_by_the_name_it_shows() {
     let mut p = with_box(&[]);
     let copied = copy(p.clone());
     assert!(
-        matches!(copied, Some((Message::CopyReference(ref text), true)) if text == "{path.box}"),
+        matches!(copied, Some((Message::CopyReference(ref text), true)) if text == "{var.box}"),
         "{copied:?}"
     );
     assert_eq!(
         crate::info::reference_line_of(&p, &cell()).as_deref(),
-        Some("In a message: {path.box}")
+        Some("In a message: {var.box}")
     );
     // A second Surface that shows a `box` too: neither can be read.
     let mut second = p[LAYER].devices[0].clone();
@@ -225,7 +225,7 @@ fn the_path_cell_offers_copy_reference_by_the_name_it_shows() {
     assert_eq!(
         crate::info::reference_line_of(&p, &cell()).as_deref(),
         Some(
-            "In a message: {path.box} reads nothing here: two Surfaces on this track have a path \
+            "In a message: {var.box} reads nothing here: two Surfaces on this track have a \
              variable 'box'"
         )
     );
@@ -240,7 +240,8 @@ fn a_lane_that_reads_a_path_variable_says_so_and_a_rename_says_what_it_rewrote()
     let mut app = app(with_box(&texts));
     let lines =
         |app: &App, key: &str| crate::info::expression_lines(app.project(), &[], &lane(key), None);
-    const READ: &str = "path.box: path variable box on Layer, a whole number from 0 to 48, read at each send; now 2";
+    const READ: &str =
+        "path.box: variable box on Layer, a whole number from 0 to 48, read at each send; now 2";
     assert_eq!(
         lines(&app, "m1"),
         [
@@ -251,7 +252,7 @@ fn a_lane_that_reads_a_path_variable_says_so_and_a_rename_says_what_it_rewrote()
     );
     assert_eq!(
         lines(&app, "m2"),
-        ["path.gone: no such path variable on this track's Surface; sends nothing"]
+        ["path.gone: no such variable on this track's Surface; sends nothing"]
     );
     crate::edit_actions::run_edit_report(
         &mut app,
@@ -408,7 +409,7 @@ fn renaming_a_surface_a_message_names_says_so_in_the_status_bar() {
     crate::device_chain::commit_rename(&mut app);
     assert_eq!(
         app.status.message(),
-        Some("1 message now refers to a parameter or path variable its track doesn't have")
+        Some("1 message now refers to a parameter or variable its track doesn't have")
     );
 }
 
@@ -576,12 +577,12 @@ fn a_set_that_opens_holding_dangling_messages_says_how_many() {
     let one = app(project(9000, &[READS, GONE]));
     assert_eq!(
         one.status.message(),
-        Some("1 message refers to a parameter or path variable its track doesn't have")
+        Some("1 message refers to a parameter or variable its track doesn't have")
     );
     let two = app(project(9000, &[GONE, "/other {target.pos.z}"]));
     assert_eq!(
         two.status.message(),
-        Some("2 messages refer to parameters or path variables their tracks don't have")
+        Some("2 messages refer to parameters or variables their tracks don't have")
     );
     assert_eq!(app(project(9000, &[READS])).status.message(), None);
 }
@@ -604,14 +605,14 @@ fn an_edit_that_strands_a_message_says_so() {
     assert_eq!(report.stranded_messages, 1);
     assert_eq!(
         app.status.message(),
-        Some("1 message now refers to a parameter or path variable its track doesn't have")
+        Some("1 message now refers to a parameter or variable its track doesn't have")
     );
     // The Surface face's Delete says what it removed first.
     crate::edit_actions::notify_removal(&mut app, &report, "Opacity");
     assert_eq!(
         app.status.message(),
         Some(
-            "Removed Opacity; 1 message now refers to a parameter or path variable its track doesn't have"
+            "Removed Opacity; 1 message now refers to a parameter or variable its track doesn't have"
         )
     );
 }
@@ -635,7 +636,7 @@ fn grid(app: &mut App, action: crate::grid::Action) {
 
 #[test]
 fn a_paste_or_block_drag_to_a_track_without_the_key_says_the_message_now_refers_to_nothing() {
-    const NOW: &str = "1 message now refers to a parameter or path variable its track doesn't have";
+    const NOW: &str = "1 message now refers to a parameter or variable its track doesn't have";
     let at = |track, slot| crate::grid::Selection { track, slot };
     // One clip copied and pasted.
     let mut app = with_bare_track(&[READS]);
@@ -685,8 +686,7 @@ fn a_paste_or_block_drag_to_a_track_without_the_key_says_the_message_now_refers_
 
 #[test]
 fn an_undo_or_redo_that_strands_a_message_says_so() {
-    const NOW: &str =
-        "; 1 message now refers to a parameter or path variable its track doesn't have";
+    const NOW: &str = "; 1 message now refers to a parameter or variable its track doesn't have";
     let mut app = app(project(9000, &[READS]));
     let definition = app.project().tracks[0].devices[0].definition_id().unwrap();
     crate::edit_actions::run_edit_report(
@@ -767,7 +767,7 @@ fn retyping_a_message_that_still_names_nothing_is_accepted_and_says_so() {
     assert_eq!(text(&app), "/event 0.0 {target.gone} 2000");
     assert_eq!(
         app.status.message(),
-        Some("1 message refers to a parameter or path variable its track doesn't have"),
+        Some("1 message refers to a parameter or variable its track doesn't have"),
         "a warning, not a refusal, and not \"now\": it dangled before"
     );
     crate::edit_actions::execute(&mut app, Command::Undo);
@@ -927,7 +927,7 @@ fn a_setter_s_info_says_what_it_does() {
     );
     assert!(
         lines(7)[0]
-            .starts_with("path.box = 12: sets path variable box on Layer to 12 at each hit; now "),
+            .starts_with("path.box = 12: sets variable box on Layer to 12 at each hit; now "),
         "{:?}",
         lines(7)
     );

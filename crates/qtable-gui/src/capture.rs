@@ -171,6 +171,9 @@ pub(crate) fn apply(
     // `QTABLE_CAPTURE_RECEIVERS=empty|open|server|drag|imported` drives the Browser's Receivers
     // against a stub receiver started in this process (see `browser::receivers::capture`).
     browser::receivers::capture::apply(&mut app);
+    // `QTABLE_CAPTURE_PRESETS=folded|open|unreadable|menu|drag|loaded|save-menu|saved|shipped-Song` shows the Browser's presets
+    // over a library made for the capture (see `browser::presets::capture`).
+    browser::presets::capture::apply(&mut app);
     // `QTABLE_CAPTURE_METER_BANDS=<scene>` draws Address bands on every meter (not saved).
     if meter_bands::capture::scene().is_some() {
         app.remote
@@ -224,6 +227,11 @@ pub(crate) fn apply(
         .and_then(|width| width.parse().ok())
     {
         app.dividers.capture_browser_width(width);
+    }
+    // `QTABLE_CAPTURE_SIDEBAR=table|log` opens the left column on its Monitor view;
+    // `QTABLE_CAPTURE_SIDEBAR_FILTER=<text>` types that in its filter.
+    if let Ok(view) = std::env::var("QTABLE_CAPTURE_SIDEBAR") {
+        crate::sidebar::monitor::capture(&mut app, view == "log");
     }
     if app.chrome.start_with_sections_menu {
         app.open_overlay(overlay::Overlay::SectionsMenu);
@@ -928,4 +936,40 @@ fn clip_block(app: &mut crate::app::App) {
     ] {
         let _ = update(app, Message::Grid(action));
     }
+}
+
+/// The port Live listens on with AbletonOSC, which the shipped AbletonOSC presets send to.
+#[cfg(any(test, feature = "dev-hooks"))]
+const LIVES_PORT: u16 = 11000;
+
+/// Discard, which nothing listens on.
+#[cfg(any(test, feature = "dev-hooks"))]
+const UNHEARD_PORT: u16 = 9;
+
+/// Points every Output at Live's port somewhere nothing listens. Whatever loads a shipped AbletonOSC
+/// preset into a running engine for a test or a capture calls this next: the engine's socket is a
+/// real one, and a value set here would move a mixer in whatever set Live has open.
+#[cfg(any(test, feature = "dev-hooks"))]
+pub(crate) fn turn_from_live(app: &mut crate::app::App) {
+    use qtable_engine::edit::ProjectEdit;
+    use qtable_engine::engine::Command;
+    let at_live = |app: &crate::app::App| -> Vec<_> {
+        let project = app.project();
+        std::iter::once(&project.main)
+            .chain(&project.outputs)
+            .filter_map(|track| {
+                let output = track.output.as_ref()?;
+                (output.destination.port == LIVES_PORT).then(|| (track.id, output.clone()))
+            })
+            .collect()
+    };
+    for (output, mut sends) in at_live(app) {
+        sends.destination.port = UNHEARD_PORT;
+        let edit = ProjectEdit::SetDestination {
+            output,
+            destination: Some(sends),
+        };
+        app.engine.execute(Command::Edit(edit)).unwrap();
+    }
+    assert!(at_live(app).is_empty(), "an Output still sends to Live");
 }

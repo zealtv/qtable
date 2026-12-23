@@ -55,7 +55,7 @@ pub(in crate::device_chain) fn view<'a>(
     let found = chosen
         .as_ref()
         .and_then(|k| entry(surface, k).map(|e| (k, e)));
-    // A selected path variable shows its Name and Values; the argument inspector stays empty.
+    // A selected variable shows its Name and Values; the argument inspector stays empty.
     let variable = super::selected_variable(app, device.id)
         .and_then(|key| surface.variable(&key))
         .filter(|_| found.is_none());
@@ -90,10 +90,32 @@ pub(in crate::device_chain) fn view<'a>(
     .into()
 }
 
+/// How the entry editor's rows stand: the height of one with an inline label, and the gap between
+/// two rows.
+#[derive(Clone, Copy)]
+struct Rows {
+    height: f32,
+    gap: f32,
+}
+
+impl Rows {
+    const USUAL: Self = Self {
+        height: detail::INLINE_ROW_HEIGHT,
+        gap: detail::CONTROL_GAP,
+    };
+    /// Seven rows in 152 px.
+    const CLOSE: Self = Self {
+        height: detail::CONTROL_HEIGHT,
+        gap: detail::DEVICE_ROW_GAP,
+    };
+}
+
 /// The entry editor column: the Target Path, the adds, then the selected entry's Name, Path
-/// and Send Mode, or the selected path variable's Name and Values, with Delete at the foot.
-/// Inline labels keep six rows in the 153 px between the insets; the width leaves room for the
-/// parent path beside Absolute.
+/// and Send Mode, or the selected variable's Name and Values. At the foot, below the entry's
+/// bracket, Send at Play (the Surface's own switch) stands beside Delete.
+/// Inline labels keep six rows in the 153 px between the insets; the Definition row of a shared
+/// definition is a seventh, so they then stand closer (`Rows::CLOSE`). The width leaves room for
+/// the parent path beside Absolute.
 fn entries<'a>(
     app: &'a App,
     device: &'a Device,
@@ -136,6 +158,12 @@ fn entries<'a>(
         ),
     );
     let definition = definition_row(app, id, location);
+    let rows = if definition.is_some() {
+        Rows::CLOSE
+    } else {
+        Rows::USUAL
+    };
+    let path = path.height(rows.height);
     let button = |label: &'static str, name: &'static str, help: Id, action: Action, on: bool| {
         controls.button(
             Control::new(
@@ -175,14 +203,14 @@ fn entries<'a>(
         ),
     ]
     .spacing(detail::CONTROL_GAP);
-    let mut body = column![adds].spacing(detail::CONTROL_GAP);
+    let mut body = column![adds].spacing(rows.gap);
     if let Some((key, found)) = found {
-        body = properties(app, track, id, key, *found, location, body);
+        body = properties(app, track, id, key, *found, location, rows, body);
     } else if let Some(variable) = variable {
-        body = variable_properties(app, track, id, variable, location, body);
+        body = variable_properties(app, track, id, variable, location, rows, body);
     } else {
         body = body.push(
-            text("Select an event, parameter or path variable on the face, or add one")
+            text("Select an event, parameter or variable on the face, or add one")
                 .size(detail::TEXT_SIZE)
                 .color(app.theme.text_disabled),
         );
@@ -191,20 +219,38 @@ fn entries<'a>(
         Entry::Event(e) => matches!(e.path, OscAddress::Relative(_)),
         Entry::Parameter(p) => matches!(p.path, OscAddress::Relative(_)),
     });
-    let dependants = body.push(Space::new().height(Length::Fill)).push(button(
-        "Delete",
-        "target-delete-entry",
-        Id::SurfaceDeleteEntry,
-        Action::Remove(id),
-        found.is_some() || variable.is_some(),
-    ));
+    let send_at_play = surface.instance.send_at_play;
+    let foot = row![
+        controls.button(
+            Control::new(
+                ControlId::action(location, "surface-send-at-play", ControlOwner::Device(id)),
+                Id::SurfaceSendAtPlay,
+                Button {
+                    face: Face::Text("Send at Play".into()),
+                    latched: true,
+                },
+            )
+            .role(SizeRole::Fill)
+            .lit(send_at_play),
+            msg(Action::SendAtPlay(id, !send_at_play)),
+        ),
+        button(
+            "Delete",
+            "target-delete-entry",
+            Id::SurfaceDeleteEntry,
+            Action::Remove(id),
+            found.is_some() || variable.is_some(),
+        ),
+    ]
+    .spacing(detail::CONTROL_GAP);
     column![]
         .push(definition)
         .push(path)
         .push(crate::control::device_layout::dependants(
-            app.theme, attached, dependants,
+            app.theme, attached, body,
         ))
-        .spacing(detail::CONTROL_GAP)
+        .push(foot)
+        .spacing(rows.gap)
         .into()
 }
 
@@ -257,6 +303,7 @@ fn definition_row<'a>(app: &'a App, id: DeviceId, location: View) -> Option<Elem
                     .spacing(detail::CONTROL_GAP)
                     .align_y(iced::Alignment::Center),
             )
+            .height(Rows::CLOSE.height)
             .into(),
     )
 }
@@ -270,6 +317,7 @@ fn properties<'a>(
     key: &EntryKey,
     found: Entry<'a>,
     location: View,
+    rows: Rows,
     mut body: Column<'a, Message>,
 ) -> Column<'a, Message> {
     let controls = app.controls();
@@ -289,25 +337,27 @@ fn properties<'a>(
     let subject = Subject::SurfaceEntry(EntryRef::surface(parameter.is_some(), track.id, id, key));
     let (name_key, name_text, name_bad) = draft(SurfaceField::Name, name.clone());
     body = body.push(
-        controls.inline(
-            "Name",
-            BRACKETED_LABEL_WIDTH,
-            state,
-            controls.text(
-                Control::new(
-                    ControlId::field(location, name_key),
-                    Id::SurfaceName,
-                    TextKind {
-                        placeholder: "Same as path".into(),
-                    },
-                )
-                .role(SizeRole::Fill)
-                .invalid(name_bad),
-                &name_text,
-                move |v| msg(Action::Draft(name_key, v)),
-                msg(Action::Submit(name_key)),
-            ),
-        ),
+        controls
+            .inline(
+                "Name",
+                BRACKETED_LABEL_WIDTH,
+                state,
+                controls.text(
+                    Control::new(
+                        ControlId::field(location, name_key),
+                        Id::SurfaceName,
+                        TextKind {
+                            placeholder: "Same as path".into(),
+                        },
+                    )
+                    .role(SizeRole::Fill)
+                    .invalid(name_bad),
+                    &name_text,
+                    move |v| msg(Action::Draft(name_key, v)),
+                    msg(Action::Submit(name_key)),
+                ),
+            )
+            .height(rows.height),
     );
     let (absolute, text_now) = match path {
         OscAddress::Absolute(t) => (true, t.clone()),
@@ -315,79 +365,85 @@ fn properties<'a>(
     };
     let (path_key, path_text, path_bad) = draft(SurfaceField::EntryPath, text_now);
     body = body.push(
-        controls.inline(
-            if parameter.is_some() {
-                "Param Path"
-            } else {
-                "Event Path"
-            },
-            BRACKETED_LABEL_WIDTH,
-            state,
-            controls.path(
-                Control::new(
-                    ControlId::field(location, path_key),
-                    Id::SurfaceEntryPath,
-                    PathField {
-                        placeholder: "/path",
-                        prefix: Prefix::of(
-                            app.project(),
-                            track.id,
-                            PathLevel::Device(id),
-                            absolute,
-                        ),
-                        absolute: Some(absolute),
-                        subject,
-                    },
-                )
-                .invalid(path_bad),
-                &path_text,
-                move |v| msg(Action::Draft(path_key, v)),
-                msg(Action::Submit(path_key)),
-                Message::Edit(EditMessage::FocusField(path_key)),
-                Some(msg(Action::ToggleAbsolute(id))),
-            ),
-        ),
+        controls
+            .inline(
+                if parameter.is_some() {
+                    "Param Path"
+                } else {
+                    "Event Path"
+                },
+                BRACKETED_LABEL_WIDTH,
+                state,
+                controls.path(
+                    Control::new(
+                        ControlId::field(location, path_key),
+                        Id::SurfaceEntryPath,
+                        PathField {
+                            placeholder: "/path",
+                            prefix: Prefix::of(
+                                app.project(),
+                                track.id,
+                                PathLevel::Device(id),
+                                absolute,
+                            ),
+                            absolute: Some(absolute),
+                            subject,
+                        },
+                    )
+                    .invalid(path_bad),
+                    &path_text,
+                    move |v| msg(Action::Draft(path_key, v)),
+                    msg(Action::Submit(path_key)),
+                    Message::Edit(EditMessage::FocusField(path_key)),
+                    Some(msg(Action::ToggleAbsolute(id))),
+                ),
+            )
+            .height(rows.height),
     );
     if let Some(parameter) = parameter {
         let key = key.clone();
         body = body.push(
-            controls.inline(
-                "Send",
-                BRACKETED_LABEL_WIDTH,
-                state,
-                controls.dropdown(
-                    Control::new(
-                        ControlId::action(location, "target-send", ControlOwner::Device(id)),
-                        Id::SurfaceSend,
-                        Dropdown,
-                    )
-                    .role(SizeRole::Fill),
-                    &SendMode::ALL[..],
-                    Some(parameter.send_mode),
-                    move |mode| {
-                        msg(Action::Definition(
-                            id,
-                            qtable_engine::edit::DefinitionEdit::SetParameterSendMode {
-                                key: key.clone(),
-                                mode,
-                            },
-                        ))
-                    },
-                ),
-            ),
+            controls
+                .inline(
+                    "Send",
+                    BRACKETED_LABEL_WIDTH,
+                    state,
+                    controls.dropdown(
+                        Control::new(
+                            ControlId::action(location, "target-send", ControlOwner::Device(id)),
+                            Id::SurfaceSend,
+                            Dropdown,
+                        )
+                        .role(SizeRole::Fill),
+                        &SendMode::ALL[..],
+                        Some(parameter.send_mode),
+                        move |mode| {
+                            msg(Action::Definition(
+                                id,
+                                qtable_engine::edit::DefinitionEdit::SetParameterSendMode {
+                                    key: key.clone(),
+                                    mode,
+                                },
+                            ))
+                        },
+                    ),
+                )
+                .height(rows.height),
         );
     }
     body
 }
 
-/// Pushes the selected path variable's Name and Values onto `body`. The Name renames it and
+/// Pushes the selected variable's Name and Values onto `body`. The Name renames it and
 /// rewrites its braces in the Target Path; Values takes `0..48` or `strings, brass, all`.
+#[allow(clippy::too_many_arguments)]
 fn variable_properties<'a>(
     app: &'a App,
     track: &'a Track,
     id: DeviceId,
     variable: &'a PathVariable,
     location: View,
+    rows: Rows,
     body: Column<'a, Message>,
 ) -> Column<'a, Message> {
     let controls = app.controls();
@@ -397,25 +453,27 @@ fn variable_properties<'a>(
     let row = |label: &'static str, field: SurfaceField, help: Id, stored: String, hint: &str| {
         let key = DraftKey::Surface(id, field);
         let value = app.drafts.values.get(&key).cloned().unwrap_or(stored);
-        controls.inline(
-            label,
-            BRACKETED_LABEL_WIDTH,
-            state,
-            controls.about(&subject).text(
-                Control::new(
-                    ControlId::field(location, key),
-                    help,
-                    TextKind {
-                        placeholder: hint.to_owned().into(),
-                    },
-                )
-                .role(SizeRole::Fill)
-                .invalid(app.drafts.errors.contains_key(&key)),
-                &value,
-                move |v| msg(Action::Draft(key, v)),
-                msg(Action::Submit(key)),
-            ),
-        )
+        controls
+            .inline(
+                label,
+                BRACKETED_LABEL_WIDTH,
+                state,
+                controls.about(&subject).text(
+                    Control::new(
+                        ControlId::field(location, key),
+                        help,
+                        TextKind {
+                            placeholder: hint.to_owned().into(),
+                        },
+                    )
+                    .role(SizeRole::Fill)
+                    .invalid(app.drafts.errors.contains_key(&key)),
+                    &value,
+                    move |v| msg(Action::Draft(key, v)),
+                    msg(Action::Submit(key)),
+                ),
+            )
+            .height(rows.height)
     };
     body.push(row(
         "Name",

@@ -75,6 +75,14 @@ impl Track {
         self.output.as_ref().map(|o| &o.destination)
     }
 
+    /// Whether it already sends where `destination` says: the same port, and the same host
+    /// whatever its case. Unicast or broadcast isn't compared.
+    pub fn sends_to(&self, destination: &Destination) -> bool {
+        self.destination().is_some_and(|own| {
+            own.port == destination.port && own.host.eq_ignore_ascii_case(&destination.host)
+        })
+    }
+
     pub fn destination_mut(&mut self) -> Option<&mut Destination> {
         self.output.as_mut().map(|o| &mut o.destination)
     }

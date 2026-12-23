@@ -512,6 +512,7 @@ fn adopted_lanes_that_converge_use_the_same_resolution_as_clip_paste() {
         definition: parameter,
         values: Default::default(),
         source: None,
+        variables: Vec::new(),
     });
     copied.lanes.push(Lane::Envelope(second));
     let report = run(

@@ -8,12 +8,12 @@ const FRAME: Duration = Duration::from_millis(16);
 const SPEED: f32 = 180.0;
 const MAX_STEP_TIME: Duration = Duration::from_millis(50);
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(super) struct EdgeScroll {
     held: Option<Held>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Held {
     direction: i8,
     entered: Instant,

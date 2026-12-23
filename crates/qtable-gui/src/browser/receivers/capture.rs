@@ -19,16 +19,15 @@
 //! - `imported`: on a set of three tracks with an Output already sending to 127.0.0.1:9000
 //!   (its own, when no project is given), `/strings` dropped on the first track: the status bar
 //!   reports the import and the Output it reused, and the new Surface shows;
-//! - `siblings-drag`: on a set of four tracks, `/brass` and `/all` (alike: `/strings` holds more)
-//!   chosen together and held mid-drag over the second track;
-//! - `siblings`: as `siblings-drag`, dropped there: two Surfaces sharing one definition on the second
-//!   and third tracks, each with its node's address as Target Path.
+//! - `menu`: the menu a right-click on `/brass` opens, with the Info View on the item
+//!   `QTABLE_CAPTURE_RECEIVER_ITEM` names (`import`, `relative`, or `variable`, the default);
+//! - `relative`, `variable`: as `imported`, but `/brass` by that menu's Import Relative, or Import
+//!   Relative with Variable.
 //!
 //! To capture a real receiver instead of the stub, `QTABLE_CAPTURE_RECEIVER_ADDRESS=<host:port>`
 //! names it, `QTABLE_CAPTURE_RECEIVER_OPEN=<address>,…` the containers to open (instead of
 //! `/strings,/strings/p`) and `QTABLE_CAPTURE_RECEIVER_NODE=<address>` the node the step chooses,
-//! holds or drops (for the siblings steps, `<address>,<address>,…` the siblings). The real receiver is only
-//! read: the import sends nothing. `QTABLE_CAPTURE_RECEIVER_TICK=<n>,<n>` ticks those of that node's other
+//! holds or drops. The real receiver is only read: the import sends nothing. `QTABLE_CAPTURE_RECEIVER_TICK=<n>,<n>` ticks those of that node's other
 //! forms (by place in its list) before the step runs, so `imported` drops them with the node.
 //!
 //! The stub lives for the process. Not saved: the set is the capture's own.
@@ -83,7 +82,7 @@ pub(crate) fn apply(app: &mut App) {
     let Some(step) = step() else {
         return;
     };
-    app.chrome.browser_open = true;
+    crate::sidebar::show(app, crate::sidebar::ColumnView::Browser);
     app.chrome.info_open = true;
     app.focus = crate::focus::Focus::Browser;
     if step == "empty" || step == "discovery" {
@@ -145,23 +144,6 @@ pub(crate) fn apply(app: &mut App) {
                 app.info.show(Id::ReceiverServer, Subject::Receiver(id));
             }
         }
-        "siblings" | "siblings-drag" => {
-            let addresses = chosen("/brass,/all");
-            let nodes: Vec<NodeRef> = addresses
-                .split(',')
-                .filter_map(|address| node(app, address.trim()))
-                .collect();
-            let Some(first) = nodes.first().cloned() else {
-                return;
-            };
-            app.browser.selected = Some(Item::Node(first));
-            app.browser.nodes = nodes.clone();
-            if step == "siblings"
-                && let Some(track) = app.project().tracks.get(1).map(|track| track.id)
-            {
-                fleet::import_now(app, &nodes, DropTarget::Column(track));
-            }
-        }
         "imported" => {
             let Some(node) = node(app, &chosen("/strings")) else {
                 return;
@@ -170,9 +152,40 @@ pub(crate) fn apply(app: &mut App) {
                 return;
             };
             app.browser.selected = Some(Item::Node(node.clone()));
-            import_now(app, &node, DropTarget::Column(track));
+            import_now(app, &node, DropTarget::Column(track), ImportKind::Absolute);
+        }
+        "relative" | "variable" => {
+            let (Some(node), Some(track)) = (
+                node(app, &chosen("/brass")),
+                app.project().tracks.first().map(|track| track.id),
+            ) else {
+                return;
+            };
+            app.browser.selected = Some(Item::Node(node.clone()));
+            import_now(app, &node, DropTarget::Column(track), kind(&step));
+        }
+        "menu" => {
+            let Some(node) = node(app, &chosen("/brass")) else {
+                return;
+            };
+            // Beside the tree, as a click on the row's name opens it.
+            app.cursor = iced::Point::new(120.0, 312.0);
+            send(app, Action::Menu(node.clone()));
+            let item = std::env::var("QTABLE_CAPTURE_RECEIVER_ITEM");
+            let kind = kind(item.as_deref().unwrap_or("variable"));
+            app.info
+                .show(kind.info(), Subject::ReceiverImport(node, kind));
         }
         _ => {}
+    }
+}
+
+/// The kind of import a step or `QTABLE_CAPTURE_RECEIVER_ITEM` names.
+fn kind(name: &str) -> ImportKind {
+    match name {
+        "relative" => ImportKind::Relative,
+        "variable" => ImportKind::Variable,
+        _ => ImportKind::Absolute,
     }
 }
 
@@ -180,19 +193,17 @@ pub(crate) fn apply(app: &mut App) {
 pub(crate) fn held(app: &App) -> Option<Item> {
     match step().as_deref() {
         Some("drag") => node(app, &chosen("/strings")).map(Item::Node),
-        Some("siblings-drag") => app.browser.selected.clone(),
         _ => None,
     }
 }
 
-/// The starting set for `imported`: three plain tracks and an Output already sending where the
-/// stub's `HOST_INFO` points, so the import reuses it; for the siblings steps, a fourth track first.
+/// The starting set for `imported`, `relative` and `variable`: three plain tracks and an Output already sending where the
+/// stub's `HOST_INFO` points, so the import reuses it.
 /// The other steps use the set given.
 pub(crate) fn project() -> Option<qtable_engine::model::Project> {
     use qtable_engine::edit::{ProjectEdit, apply};
     let names: &[&str] = match step().as_deref() {
-        Some("imported") => &["Strings", "Brass", "All"],
-        Some("siblings" | "siblings-drag") => &["Keys", "Strings", "Brass", "All"],
+        Some("imported" | "relative" | "variable") => &["Strings", "Brass", "All"],
         _ => return None,
     };
     let mut project = qtable_engine::model::Project::default();

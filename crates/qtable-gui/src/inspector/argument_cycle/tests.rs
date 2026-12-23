@@ -26,7 +26,7 @@ fn arguments_app() -> App {
 fn path_app() -> App {
     use qtable_engine::model::{FieldKey, FieldType, OscArgument};
     let mut project =
-        qtable_engine::file::load(std::path::Path::new("../../examples/path-variable.ron"))
+        qtable_engine::file::load(std::path::Path::new("../../examples/path-variable.qtable"))
             .unwrap();
     let definition = project.tracks[0].devices[0]
         .kind
@@ -478,7 +478,7 @@ fn a_hits_chance_is_typed_in_its_box_and_what_isnt_a_whole_percentage_stays_outl
     press_return(&mut strip, &mut app);
     assert_eq!(chances(&app)[0], 25);
     assert_eq!(chances(&app)[1..], before[1..], "only the selected hit");
-    for refused in ["101", "x", "12.5"] {
+    for refused in ["x", "12.5"] {
         let mut strip = Strip::default();
         enter(&mut strip, &mut app, "chance", refused);
         press_return(&mut strip, &mut app);
@@ -500,6 +500,13 @@ fn a_hits_chance_is_typed_in_its_box_and_what_isnt_a_whole_percentage_stays_outl
         .execute(qtable_engine::engine::Command::Undo)
         .unwrap();
     assert_eq!(chances(&app)[0], 25);
+    // Past either end: that end.
+    for (past, end) in [("101", 100), ("-3", 0)] {
+        let mut strip = Strip::default();
+        enter(&mut strip, &mut app, "chance", past);
+        press_return(&mut strip, &mut app);
+        assert_eq!(chances(&app)[0], end, "{past}");
+    }
 }
 
 #[test]

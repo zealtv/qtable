@@ -31,6 +31,7 @@ pub(crate) mod meter_bands;
 pub(crate) mod meter_raster;
 pub(crate) mod multi_select;
 mod number_input;
+pub(crate) use number_input::NumberBox;
 pub(crate) mod path_field;
 pub(crate) mod path_readout;
 pub(crate) mod pointer;

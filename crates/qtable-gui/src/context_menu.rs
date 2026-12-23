@@ -40,6 +40,10 @@ pub(crate) enum MenuTarget {
     /// A Surface's Use Definition… list.
     UseDefinition(qtable_engine::model::DeviceId),
     Scene(SceneId),
+    /// A receiver's row in the Browser: a server's or a node's.
+    Receiver(crate::browser::receivers::NodeRef),
+    /// A device's row in the Browser, or a folder or a preset under one.
+    Preset(crate::browser::Item),
     /// Empty space in a region (the outputs area): what that region inserts.
     Region(Region),
 }
@@ -59,6 +63,8 @@ pub(crate) enum Entry {
         shortcut: &'static str,
         message: Message,
         info: Id,
+        /// What the item acts on, when the Info View says more of it than its entry's text.
+        subject: Option<crate::info::Subject>,
         enabled: bool,
         /// A tick in the check column, as Live marks a mode that is on.
         checked: bool,
@@ -95,9 +101,20 @@ pub(crate) fn command(
         shortcut,
         message,
         info,
+        subject: None,
         enabled,
         checked: false,
         glyph: None,
+    }
+}
+
+impl Entry {
+    /// A command whose Info View also tells of `about`.
+    pub(crate) fn about(mut self, about: crate::info::Subject) -> Self {
+        if let Entry::Command { subject, .. } = &mut self {
+            *subject = Some(about);
+        }
+        self
     }
 }
 
@@ -438,7 +455,7 @@ pub(crate) fn current_entries(app: &App, target: MenuTarget) -> Vec<Entry> {
                 Id::ReEnableAutomation,
                 enabled,
             )];
-            // A Surface parameter's argument or path variable: the text a message reads it by.
+            // A Surface parameter's argument or variable: the text a message reads it by.
             if let Some(reference) = field
                 .as_ref()
                 .and_then(|field| crate::surface_reference::of(app.project(), field))
@@ -501,6 +518,8 @@ pub(crate) fn current_entries(app: &App, target: MenuTarget) -> Vec<Entry> {
                 )
             })
             .unwrap_or_default(),
+        MenuTarget::Receiver(node) => crate::browser::receivers::menu::entries(app, &node),
+        MenuTarget::Preset(item) => crate::browser::presets::menu_entries(app, &item),
         MenuTarget::Region(region) => region_entries(region),
     }
 }
@@ -564,6 +583,7 @@ fn entry_view<'a>(
             shortcut,
             message,
             info,
+            subject,
             enabled,
             checked,
             glyph,
@@ -579,7 +599,10 @@ fn entry_view<'a>(
                 .lead(glyph.map_or(menu::Lead::None, menu::Lead::Glyph))
                 .highlighted(highlighted)
                 .on_press_maybe(enabled.then(|| message.clone())),
-            |row, info| row.info(info, Message::Info),
+            |row, info| match subject {
+                Some(subject) => row.info_about(info, subject.clone(), Message::Info),
+                None => row.info(info, Message::Info),
+            },
         ),
         Entry::Choice {
             label,
@@ -716,7 +739,12 @@ fn capture_argument(app: &App) -> Option<MenuTarget> {
                     device: qtable_engine::model::DeviceRef::Chain(device.id),
                     key: qtable_engine::model::ParameterKey(parameter.key.0.clone()),
                 },
-                parameter.fields.first()?.key.clone(),
+                parameter
+                    .fields
+                    .iter()
+                    .find(|f| f.has_control())?
+                    .key
+                    .clone(),
             ))
         })
     })?;

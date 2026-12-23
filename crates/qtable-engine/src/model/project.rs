@@ -314,7 +314,7 @@ impl Clip {
                 )?;
                 require(
                     event.variables.is_empty(),
-                    "a message hit must hold no path variable pins",
+                    "a message hit must hold no variable pins",
                 )?;
             }
             for arg in &event.arguments {
@@ -588,6 +588,13 @@ impl Project {
     /// The output track with this id; Main is not one (`destination` finds both).
     pub fn output(&self, id: TrackId) -> Option<&Track> {
         self.outputs.iter().find(|o| o.id == id)
+    }
+    /// The first output track that already sends where `destination` says (`Track::sends_to`).
+    pub fn output_sending_to(&self, destination: &Destination) -> Option<TrackId> {
+        self.outputs
+            .iter()
+            .find(|output| output.sends_to(destination))
+            .map(|output| output.id)
     }
     /// The destination-capable track with this id: Main or an output.
     pub fn destination(&self, id: TrackId) -> Option<&Track> {

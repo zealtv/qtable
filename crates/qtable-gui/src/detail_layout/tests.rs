@@ -275,16 +275,16 @@ fn scene_percentage_slider_and_blur_edits_are_complementary_and_validate() {
     );
     assert_eq!(scene_weights(&app, scene), (75, 25));
     let key = DraftKey::scene(scene, SceneField::PercentA);
-    inspector(&mut app, inspector::Message::SceneDraft(key, "101".into()));
+    inspector(&mut app, inspector::Message::SceneDraft(key, "all".into()));
     inspector(
         &mut app,
         inspector::Message::FollowPercent(
             inspector::follow_edit::Owner::Scene(scene),
             true,
-            "101".into(),
+            "all".into(),
         ),
     );
-    assert_eq!(app.drafts.values[&key], "101");
+    assert_eq!(app.drafts.values[&key], "all");
     assert!(app.drafts.errors.contains_key(&key));
     assert_eq!(scene_weights(&app, scene), (75, 25));
     inspector(&mut app, inspector::Message::SceneDraft(key, "60 %".into()));

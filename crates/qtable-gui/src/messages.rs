@@ -13,6 +13,9 @@ pub(crate) enum Message {
     Remote(crate::remote::Action),
     Settings(crate::settings_pane::Action),
     Receivers(crate::browser::receivers::Action),
+    Presets(crate::browser::presets::Action),
+    /// The left column's own controls: its view tabs.
+    Sidebar(crate::sidebar::Action),
     CheckFieldFocus,
     /// A pointer button went down or a finger touched. Heard only by the undo gesture
     /// bookkeeping, which skips key-release boundaries while the pointer is down.
@@ -70,6 +73,9 @@ pub(crate) enum Message {
     ClipShortcut(crate::clip_shortcuts::Shortcut),
     Info(crate::info::Hover),
     ControlFocused(crate::drafts::ControlId),
+    /// A press left this control, a number box: it is no longer the selected one, unless the press
+    /// selected another.
+    ControlLeft(crate::drafts::ControlId),
     ReEnableAutomation(Option<qtable_engine::model::FieldRef>),
     /// Put a Surface argument's reference (`{target.opacity}`) on the clipboard.
     CopyReference(String),

@@ -85,7 +85,7 @@ The commands below run in the unzipped release folder, which holds the example s
 ### Play an example
 
 ```sh
-./qtable-gui examples/grid-demo.ron
+./qtable-gui examples/grid-demo.qtable
 ```
 
 - Click the ▶ in a clip to launch it. The first launch starts the transport; after that, a launch
@@ -141,7 +141,7 @@ sits under the Paths of the output, groups and track, which the field shows dim 
 of its hits), edit the field and press Return: every hit follows. To clear one, select its header
 and press Delete: the lane and its hits go, in one undo step. Message lanes copy, paste and drag
 to a new order by their headers, as envelope lanes do. Hits on the same beat send top lane first.
-[examples/messages.ron](examples/messages.ron)
+[examples/messages.qtable](examples/messages.qtable)
 has a few to try.
 
 Each hit has a **Chance**, as each note has in Live: a whole percentage in the strip under the
@@ -159,7 +159,22 @@ quotes makes a row for each value: `/{0..48}/debug/id` makes 49 rows. Other grou
 to read; `{intro}` alone is refused as a plain value that needs no braces. In MIDI Map Mode, click the list's title
 strip and press the pad for the first row, and each note above it fires the row that far down the list.
 [docs/triggers.md](docs/triggers.md) tells the rest, and
-[examples/triggers.ron](examples/triggers.ron) holds a list of 49 debug ids to try.
+[examples/triggers.qtable](examples/triggers.qtable) holds a list of 49 debug ids to try.
+
+### Device presets
+
+Control Surface, Particles and Triggers can each be kept as a preset: a `.qpreset` file holding the one
+device and the Output it sends to. To make one, right-click the device's title bar and choose **Save Preset**.
+It takes the device's name, with a number if that name is taken, and the Browser opens on it.
+
+In the Browser, ▶ beside a device opens its folders and presets. Drag a preset onto a track or into a
+chain, or select a track and double-click the preset or press Return. Loading sends nothing: the values go
+out when you move a control or press Play.
+
+The Browser shows what is on disk, in `Documents/qtable/User Library/Presets`. Right-click a row for **Show in
+Finder** and sort the files there; the Browser lists them again when you come back. A dim row can't load, and
+its Info View says why. [docs/presets.md](docs/presets.md) tells the rest: what each kind of preset holds, where
+a loaded one sends, how to sort your library, and the presets that ship for driving Ableton Live through AbletonOSC.
 
 ### The device chain
 
@@ -178,11 +193,15 @@ added without a gap (a double-click in the Browser, a drop on a track's header, 
 after the last source if it is a source itself, else at the end, so a Monitor added that way sees
 the whole track.
 
+To watch messages without adding a device, open the Browser's column (⌥⌘B) and choose its **Monitor** tab:
+it shows what the selected track, group, output or device sends, or everything when a scene or Main is
+selected. **Hold** keeps it where it is.
+
 ### Capture to a clip
 
 To keep how a device looks now, capture it into a clip. Right-click the device's title bar and choose
 **Capture to New Clip**: a one-bar clip, Loop off, named after the device, holds the current value of
-each of its parameters, Device On and path variables included, as one flat envelope each. What a
+each of its parameters, Device On and variables included, as one flat envelope each. What a
 capture takes is the value the control shows: while an envelope plays it is the envelope's value, after
 the clip stops the value it held, and a value you turned by hand is the hand's. Launching the clip sends
 every value on its launch beat, changed or not, and brings the device back to that state. The capture
@@ -195,13 +214,13 @@ clip named after the track holds them all. The row is unavailable for a device w
 Device On (a Monitor) and on a track without clips (an Output or Group), where Info View says why.
 
 One control can be captured on its own: right-click a parameter's control (a Surface's, a
-path variable's cell, a Particles control) for **Capture to Selected Clip**, shown when a clip is selected
+variable's cell, a Particles control) for **Capture to Selected Clip**, shown when a clip is selected
 on that control's track, else **Capture to New Clip**. A capture into a selected clip replaces that
 argument's envelope and leaves the rest of the clip alone, so three right-clicks build a clip that
 sets three values: the first makes the clip and selects it, the next two add to it. If you had turned
 the control by hand over the clip playing on its track and capture into that clip, the control follows
 the clip again, at the same value. The status bar says what went in, and each capture is one undo
-step. [examples/particles-small-groups.ron](examples/particles-small-groups.ron) ends with a capture
+step. [examples/particles-small-groups.qtable](examples/particles-small-groups.qtable) ends with a capture
 scene to launch and look at.
 
 ### Expressions in messages
@@ -224,7 +243,7 @@ Monitor shows what was sent.
 `ceil`, `int`, `float` and `abs`; and the maths, `sin`, `cos` and `tan` in cycles, `sqrt`, `pow`, `exp`,
 `log`, `pi()`, `mix`, `sign` and `not`; and `ms`, `sec` and `beats`, musical time to clock time and back), arithmetic, the types and addresses they can make, when a
 value is worked out and what it shares (draw names, `; name`, link or separate draws), a hit's Chance, several lines, and how Fill differs from
-expressions. [examples/random-debug-id.ron](examples/random-debug-id.ron) holds a random debug-id lane.
+expressions. [examples/random-debug-id.qtable](examples/random-debug-id.qtable) holds a random debug-id lane.
 
 ### Read a Surface value in a message
 
@@ -239,20 +258,21 @@ qtable 4.5 used when the device was called a Target, reads the same. A reference
 nothing later stays as typed and sends nothing until it names something again; the status bar says so.
 Where two Surfaces on a track have the same key, `{surface("Layer B").opacity}` names the one you mean, Copy Reference
 writes it so, and renaming the Surface renames it there too.
-`{path.box}` reads the Surface's path variable `box`, by name, in an argument or an address:
-`/{path.box}/debug/id` goes to the box the Surface points at, and renaming the variable renames it there too.
+`{var.box}` reads the Surface's variable `box`, by name, in an argument or an address:
+`/{var.box}/debug/id` goes to the box the Surface points at, and renaming the variable renames it there too.
+`{path.box}`, the word qtable 4.6 used, reads the same.
 [References](docs/expressions.md#references) in the reference tells which value is read, its type,
 and where a reference can and can't stand.
 
 ### Write a Surface value from a clip
 
 A line that starts with a Surface value and holds an `=` is a setter: `surface.gain += 0.1` in a message lane or a
-Triggers row nudges the control at each hit, `surface.blend = screen` chooses an option, and `path.box = 12`
+Triggers row nudges the control at each hit, `surface.blend = screen` chooses an option, and `var.box = 12`
 points the Surface at another box. The control moves as it does under your hand, and its parameter sends. With
 `/cue/go {surface.cue}` on the line below `surface.cue += 1`, each hit sends the next cue. What a clip writes is
 never saved with the set. See [Setters](docs/expressions.md#setters).
 
-[examples/surfaces.ron](examples/surfaces.ron) shows this in seven scenes, each with a track of its own. Launch them one at a
+[examples/surfaces.qtable](examples/surfaces.qtable) shows this in seven scenes, each with a track of its own. Launch them one at a
 time and watch the Monitors:
 
 - **Cue**: a setter between two messages, so each hit sends the old cue number and then the new. This track sends to three
@@ -280,31 +300,36 @@ If the receiver publishes an OSCQuery namespace, qtable can build its Control Su
    method's row) to import that part of the namespace as a Surface. The track routes to an Output
    that already sends to the receiver, or to a new one made from it, and one undo takes it all
    back.
-4. For identical siblings (a mixer's `/ch/1`, `/ch/2`, …), shift- or cmd-click their rows and
-   drag them onto a track together: one Surface per sibling on that track and the tracks after it,
-   sharing one definition, each with its sibling's address as its Target Path.
+4. Right-click a row to choose how it imports onto the selected track. **Import** does what a drag does: every
+   address as the receiver gives it. **Import Relative** makes a Surface whose Target Path is the row's
+   address, `/seat/3` say: type `/seat/7` there and it drives seat 7. **Import Relative with
+   Variable** makes the Target Path `/seat/{seat}`, with a [variable](#variables) that reaches
+   every sibling shaped like the row. Info View says what each would do, or why it can't.
 
 An import sends nothing: not the import, its undo or redo, nor opening the set. A value goes out
-when you change it, and Play sends every value. An address the receiver reports no usable current
+when you change it, and Play sends every value, unless you turn off **Send at Play** at the foot of
+the Surface's editor: then a value goes only when its control moves. An address the receiver reports no usable current
 value for becomes an event, not a parameter. The same import runs from the command line with
-`qtable import` ([docs/cli.md](docs/cli.md)), whose `--template` does what step 4 does.
+`qtable import` ([docs/cli.md](docs/cli.md)), whose `--relative` and `--variable` do what the
+menu's relative imports do. It can also give each sibling a track and a Surface of its own.
 If you write receivers, [docs/oscquery.md](docs/oscquery.md) says what qtable reads from a namespace and how to make it import well.
 
 ### Share a definition
 
 A Control Surface's definition (its events and parameters) belongs to the Surface unless you share
-it: duplicating or pasting a Surface gives the copy a definition of its own. Importing a template,
+it: duplicating or pasting a Surface gives the copy a definition of its own. A relative import
+onto several tracks from the command line,
 or **Use Definition…** in a Surface's right-click menu, makes several Surfaces use one definition.
 The Target Path stays per Surface. Once a definition is shared, the Surface's editor shows a
 Definition row with its name and "used by 3 Surfaces", and an edit to the definition changes every
 Surface that uses it, in one undo step. **Make Unique** in the same menu gives a Surface a copy of
 its own.
 
-### Path variables
+### Variables
 
 One Control Surface can reach many receivers that differ in one part of their address, such as boxes
-`/0` to `/48`. In an expanded Surface, press **+ Var**: it adds a path variable `var` with values
-`0..3` and puts `/{var}` at the end of the Target Path. Select it on the face (its PATH cell) to
+`/0` to `/48`. In an expanded Surface, press **+ Var**: it adds a variable `var` with values
+`0..3` and puts `/{var}` at the end of the Target Path. Select it on the face (its VARIABLES cell) to
 rename it, which rewrites its braces in the Target Path, or to change its Values: ranges and
 names separated by commas, in order. `0..48` is a whole-number range, `strings, brass, all` three
 names, and `0..48, all, g1` the 49 numbers then two names. The first value is the default, and no
@@ -315,13 +340,13 @@ its high end 0, so a rising envelope walks the receivers downwards; among other 
 Target Path (`/kites/{box}/in`, `/box{n}`), and nowhere else.
 
 Each hit then sends to the address its variable's value gives. In the clip editor, the hit row's
-**Path** field, before its arguments, pins a value for the selected hits (several at once if
+**Variables** group, before its arguments, pins a value for the selected hits (several at once if
 several are selected), and the lane labels each pinned hit with it. A hit left empty follows the
 Surface: it takes the value of the variable's control on the face, which an envelope or a mapping
 can move, so a stepped envelope from 0 to 48 walks 49 following hits across 49 boxes. With names
 among the values the control is a dropdown of every value in order, and an envelope steps through
 them in that order. Info View
-shows a hit's resolved address when you point at its Path field.
+shows a hit's resolved address when you point at its field there.
 
 A parameter under a variable path (a gain at `/{box}/gain`) follows the variable too: each time it
 sends, it goes to the box the variable holds at that send's beat, so a track delay shifts the two
@@ -332,10 +357,24 @@ Frame, Refresh) go only to the box current then; the others keep the last value 
 A Surface still holds one value per parameter; to keep a different value at each box, give each
 box a track of its own.
 
+A variable can fill an argument too, for a receiver that takes the number there:
+`/live/track/set/volume 3 0.85`. Select the argument and choose **Variable** in its Control menu. It
+then takes the Surface's variable of its own name, or a new one, and the menu beside Control lists
+the others that fit, then **New Variable**. A number takes a variable of whole numbers, a String any,
+and a Bool none. The argument's box leaves the face, and the variable's one box, under VARIABLES,
+serves every argument that takes it. A small `{ }` on an event's or parameter's title marks one with
+such an argument, and Info View says which variable it follows and the value now. Select the variable
+on the face, or click its box on a collapsed Surface, and the marks of the entries that use it light
+up. A variable in the Target Path adds no mark, since it reaches every entry under that path.
+A hit follows the variable or pins its own value, as it does for an address.
+The argument keeps its own control and values, and has them again when you choose another Control.
+A parameter keeps at least one argument with a control; an event need not. On Surfaces that share a
+definition each has its own value for the variable, and renaming it on one renames it on all.
+
 ### The command line
 
 ```sh
-./qtable play examples/generic-receiver.ron
+./qtable play examples/generic-receiver.qtable
 ```
 
 It loads the set and waits for commands:
@@ -355,6 +394,7 @@ described above). Every command, and how to script it, is in [docs/cli.md](docs/
 
 - [examples/](examples/): sets to open and take apart.
 - [docs/triggers.md](docs/triggers.md): the Triggers device.
+- [docs/presets.md](docs/presets.md): device presets and your library.
 - [docs/cli.md](docs/cli.md): the command line.
 - [docs/oscquery.md](docs/oscquery.md): writing a receiver whose OSCQuery namespace imports well.
 - [docs/file-format.md](docs/file-format.md): the set file.

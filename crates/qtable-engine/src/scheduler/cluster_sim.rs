@@ -409,6 +409,14 @@ pub(super) struct Sim {
     /// `heard`.
     pub(super) record_sends: bool,
     pub(super) heard: Vec<Heard>,
+    /// What each output's receiver gets, in order: each line a hit sends (with `record_sends`)
+    /// and each message of a frame (with `record_values`), by address and first argument.
+    pub(super) wire: Vec<(TrackId, String, f32)>,
+    /// How far the clock moves inside a pass, between its look at the controls' messages and its
+    /// look at the hits, as the worker's does. A pass that waits for a deadline then starts half
+    /// of this before it, as one of the worker's spinning passes may, so the deadline falls
+    /// between the two looks. Zero: one reading serves the whole pass.
+    pub(super) drift: Duration,
     /// Every beat that ran, by voice.
     pub(super) ran: Vec<(u64, BeatTime)>,
     /// Hits that read, on a beat that ran, and found nothing carried.
@@ -492,6 +500,8 @@ impl Sim {
             carries: Default::default(),
             record_sends: false,
             heard: Vec::new(),
+            wire: Vec::new(),
+            drift: Duration::ZERO,
             ran: Vec::new(),
             uncarried: Vec::new(),
         }
@@ -683,10 +693,18 @@ impl Sim {
             }
             return;
         }
-        if let Some(shot) = self
-            .oneshots
-            .pop_due(self.now, self.pending.front().map(|e| e.at))
+        self.now += self.drift;
+        let clip_at = self.pending.front().map(|e| e.at);
+        let shot = self.oneshots.due(self.now, clip_at);
+        if let Some((output, at)) = shot.map(|shot| (shot.output, shot.at))
+            && self.start_ahead(output, at)
         {
+            return;
+        }
+        if let Some(shot) = self.oneshots.pop_due(self.now, clip_at) {
+            if self.record_sends {
+                self.note(shot.output, shot.packet.clone());
+            }
             self.sent.push(Sent {
                 output: shot.output,
                 due: shot.at,
@@ -698,6 +716,9 @@ impl Sim {
         }
         if self.pending.front().is_some_and(|e| e.at <= self.now) {
             let index = self.backlogs.index(&self.pending, self.now).unwrap_or(0);
+            if self.follows_start(index) {
+                return;
+            }
             let event = self.pending.remove(index).unwrap();
             match &event.action {
                 PlannedAction::Send { packet, output, .. } => {
@@ -813,15 +834,46 @@ impl Sim {
         .flatten()
         .min();
         let most = if held || holding { SPIN } else { MS(1) };
-        let step = next.map_or(most, |at| at.saturating_duration_since(self.now).min(most));
+        let early = self.now + self.drift / 2;
+        let step = next.map_or(most, |at| at.saturating_duration_since(early).min(most));
         self.now += step.max(PASS);
+    }
+
+    /// The worker's gate before a hit (`Worker::follows_start`).
+    fn follows_start(&mut self, index: usize) -> bool {
+        let event = &self.pending[index];
+        match event.action {
+            PlannedAction::Send { output, .. } => self.start_ahead(output, event.at),
+            _ => false,
+        }
+    }
+
+    fn start_ahead(&mut self, output: TrackId, hit: Instant) -> bool {
+        let owed = self.stages.start_ahead(
+            &self.planner.project,
+            &mut self.sender,
+            &self.activity,
+            &mut self.tx,
+            (output, hit),
+            self.now,
+        );
+        if owed {
+            self.collect();
+        }
+        owed
     }
 
     /// The worker's turn path while a frame is part-way out: a due clip event on an output not
     /// sending goes between its packets; otherwise the next packet goes.
     fn turn(&mut self) {
-        let stages = &self.stages;
-        let index = turns::turn_index(&self.pending, self.now, |output| stages.sending_to(output));
+        let index = loop {
+            let stages = &self.stages;
+            let index =
+                turns::turn_index(&self.pending, self.now, |output| stages.sending_to(output));
+            if !index.is_some_and(|index| self.follows_start(index)) {
+                break index;
+            }
+        };
         match index.and_then(|index| self.pending.remove(index)) {
             Some(event) => {
                 match &event.action {
@@ -938,12 +990,22 @@ impl Sim {
             let rosc::OscPacket::Message(message) = sent.unwrap_or_else(|| planned.clone()) else {
                 unreachable!("a line sends one message");
             };
+            self.note(*output, rosc::OscPacket::Message(message.clone()));
             self.heard.push(Heard {
                 output: *output,
                 due: event.at,
                 message,
             });
         }
+    }
+
+    /// Put a hit's `packet` on `output`'s wire.
+    fn note(&mut self, output: TrackId, packet: rosc::OscPacket) {
+        let mut messages = VecDeque::new();
+        messages_of(packet, &mut messages);
+        let sent = messages.into_iter();
+        self.wire
+            .extend(sent.map(|(to, value)| (output, to, value)));
     }
 
     /// The stages' dispatch with the worker's chain, then each frame's cost.
@@ -1012,7 +1074,11 @@ impl Sim {
                         received.len(),
                         due.saturating_duration_since(self.start)
                     );
-                    self.values.push(received.drain(..messages).collect());
+                    let values: Vec<_> = received.drain(..messages).collect();
+                    let sent = values.iter().cloned();
+                    self.wire
+                        .extend(sent.map(|(to, value)| (output, to, value)));
+                    self.values.push(values);
                 }
                 if !self.resumable {
                     self.now += DATAGRAM * messages as u32;

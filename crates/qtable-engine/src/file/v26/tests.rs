@@ -1,7 +1,7 @@
 //! The frozen format 26 reader against sets the format-26 writer saved, and the controls format 27
 //! first allows.
 use crate::edit::{self, DefinitionEdit, ProjectEdit};
-use crate::file::{self, FileError};
+use crate::file::{self, FileError, scratch};
 use crate::model::*;
 use std::{fs, path::PathBuf};
 
@@ -23,10 +23,6 @@ fn fixture(name: &str) -> String {
         .find(|path| path.ends_with(name))
         .unwrap();
     fs::read_to_string(path).unwrap()
-}
-
-fn scratch(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("qtable-v26-{name}-{}.ron", std::process::id()))
 }
 
 /// Load `text` as a set file, through the reader its header names.

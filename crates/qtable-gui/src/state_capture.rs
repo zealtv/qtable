@@ -87,7 +87,7 @@ pub(crate) fn device_entry(app: &App, device: DeviceId) -> crate::context_menu::
 }
 
 /// "Capture to New Clip" on the device title bar: one new clip holding every argument of each
-/// selected device on `device`'s track, Device On and path variables included.
+/// selected device on `device`'s track, Device On and variables included.
 pub(crate) fn capture_devices(app: &mut App, device: DeviceId) {
     app.close_overlay();
     let Some(track) = app.project().device(device).map(|(track, _)| track.id) else {

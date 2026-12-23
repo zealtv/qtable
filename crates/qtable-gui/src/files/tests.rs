@@ -4,7 +4,7 @@ use crate::drafts::OutputField;
 use crate::drafts::TrackField;
 use crate::drafts::{ClipField, DraftKey};
 use crate::fields::format_tempo;
-use crate::files::{Intent, SaveStamp};
+use crate::files::{Intent, PRESET_EXTENSION, Pick, SET_EXTENSIONS, SaveStamp, dialog_takes};
 use crate::messages::{EditMessage, FileMessage, Message, OutputMessage};
 use crate::{grid, inspector_panel, update::update};
 use qtable_engine::engine::{Command, Engine};
@@ -345,4 +345,68 @@ fn a_fresh_set_routes_its_first_track_to_the_localhost_main() {
     assert_eq!(p.resolved_route(p.tracks[0].id), [p.main.id]);
     assert_eq!(p.main.destination().unwrap().host, "127.0.0.1");
     assert_eq!(p.main.destination().unwrap().port, 9000);
+}
+
+/// Send `message` and run what it asks for, to the end.
+fn run(app: &mut App, message: FileMessage) {
+    use iced::futures::{StreamExt, executor::block_on};
+    let mut pending = vec![update(app, Message::Files(message))];
+    while let Some(task) = pending.pop() {
+        let Some(mut stream) = iced_runtime::task::into_stream(task) else {
+            continue;
+        };
+        while let Some(action) = block_on(stream.next()) {
+            match action {
+                iced_runtime::Action::Output(message) => pending.push(update(app, message)),
+                other => panic!("unexpected action: {other:?}"),
+            }
+        }
+    }
+}
+
+/// Opening and saving never rename a set, whichever extension it has, a preset's included, and
+/// leave no second file.
+#[test]
+fn a_set_opens_and_saves_under_its_own_name_with_either_extension() {
+    for extension in SET_EXTENSIONS.into_iter().chain([PRESET_EXTENSION]) {
+        let folder = std::env::temp_dir().join(format!(
+            "qtable-set-name-{extension}-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join(format!("Show.{extension}"));
+        qtable_engine::file::save(&path, &Project::default()).unwrap();
+
+        let engine = Engine::new(Project::default()).unwrap();
+        let mut app = App::new(engine, String::new(), None);
+        run(&mut app, FileMessage::OpenPicked(Some(path.clone())));
+        assert_eq!(app.path.as_ref(), Some(&path));
+        app.engine.execute(Command::SetTempo(101.0)).unwrap();
+        assert!(app.is_dirty());
+        run(&mut app, FileMessage::Save);
+
+        let names: Vec<_> = std::fs::read_dir(&folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        let saved = qtable_engine::file::load(&path);
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(names, [path.file_name().unwrap().to_owned()]);
+        assert_eq!(saved.unwrap().tempo, app.project().tempo);
+        assert_eq!(app.path, Some(path));
+        assert!(!app.is_dirty());
+    }
+}
+
+/// By what both dialogs are built from. macOS adds the first extension to a name typed without
+/// one.
+#[test]
+fn a_new_set_is_a_qtable_file_and_the_dialogs_take_ron_too() {
+    let sets = ("qtable project", &["qtable", "ron"][..]);
+    let presets = ("qtable preset", &["qpreset"][..]);
+    assert_eq!(
+        dialog_takes(Pick::Save),
+        (vec![sets], Some("Untitled.qtable"))
+    );
+    assert_eq!(dialog_takes(Pick::Open), (vec![sets, presets], None));
 }

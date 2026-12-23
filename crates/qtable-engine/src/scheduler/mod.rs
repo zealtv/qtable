@@ -44,6 +44,8 @@ use command_queue::Envelope;
 pub use commands::admission::AdmissionOutcome;
 #[cfg(test)]
 mod commands_tests;
+#[cfg(test)]
+mod control_order_tests;
 mod events;
 mod launch;
 #[cfg(feature = "dev-hooks")]

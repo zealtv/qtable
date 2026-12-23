@@ -1,8 +1,8 @@
 //! The text a message uses to read a Surface argument, `{target.opacity}` or `{target.pos.y}`
 //! (decided 2026-12-20): what the Argument menu's Copy Reference puts on the clipboard and what a
 //! Surface parameter's Info View shows. A parameter of one argument is named by its key alone; one
-//! of several adds the argument's key. A path variable, on its PATH cell, is named by its shown
-//! name: `{path.box}` (decided 2026-12-22). Where two Surfaces on the track have the key, the text
+//! of several adds the argument's key. A variable, on its VARIABLES cell, is named by its shown
+//! name: `{var.box}` (decided 2026-12-22). Where two Surfaces on the track have the key, the text
 //! names this one: `{surface("Layer B").opacity}`.
 use qtable_engine::model::{
     DeviceRef, EntryKey, FieldRef, Project, Reference, ReferenceError, TARGET_PATH, TrackId,
@@ -11,7 +11,7 @@ use qtable_engine::model::{
 
 /// A Surface argument's reference: its text in braces, and whether that text reads this very
 /// argument on its track (the resolver's refusal where it doesn't, as when two Surfaces on the
-/// track have a parameter of that key, or a path variable of that name).
+/// track have a parameter of that key, or a variable of that name).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Copyable {
     pub(crate) text: String,
@@ -67,7 +67,8 @@ pub(crate) fn of(project: &Project, field: &FieldRef) -> Option<Copyable> {
     Some(copyable(&reference, reads))
 }
 
-/// Each argument's reference of the Surface parameter `key` on `device`, in order.
+/// The reference of each argument with a control of its own, of the Surface parameter `key` on
+/// `device`, in order. One that takes a variable is read as the variable is.
 pub(crate) fn of_parameter(
     project: &Project,
     track: TrackId,
@@ -88,7 +89,10 @@ pub(crate) fn of_parameter(
                 .parameters()
                 .iter()
                 .find(|p| p.key.0 == key)
-                .map(|p| p.fields.iter().map(|f| f.key.clone()).collect::<Vec<_>>())
+                .map(|p| {
+                    let own = p.fields.iter().filter(|f| f.has_control());
+                    own.map(|f| f.key.clone()).collect::<Vec<_>>()
+                })
         })
         .unwrap_or_default();
     fields
@@ -105,7 +109,7 @@ pub(crate) fn of_parameter(
         .collect()
 }
 
-/// The Info View's line for a Surface parameter, one of its arguments or a path variable: "In a
+/// The Info View's line for a Surface parameter, one of its arguments or a variable: "In a
 /// message: {target.opacity}", or why a message can't read it.
 pub(crate) fn info_line(references: &[Copyable]) -> Option<String> {
     let first = references.first()?;

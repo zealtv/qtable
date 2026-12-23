@@ -1,4 +1,4 @@
-//! The face's PATH section: one cell per path variable, before EVENTS, shown while the Surface
+//! The face's VARIABLES section: one cell per variable, before EVENTS, shown while the Surface
 //! declares one, with a live control (a number box for a lone range, else a dropdown of the
 //! values in order) holding the variable's value; the variable reaches lanes and Map Mode
 //! through the parameter seam.
@@ -155,15 +155,14 @@ fn the_number_box_and_the_dropdown_set_the_variable_s_value() {
     );
     act(&mut app, Action::CommitExact(variable_field(id, "box")));
     assert_eq!(stored(&app, id, 0), Some(PathValue::Int(17)));
-    // Out of range: the draft stays with the error look, the value doesn't move.
+    // Past the last value: the last one.
     act(
         &mut app,
         Action::Exact(variable_field(id, "box"), "49".into()),
     );
     act(&mut app, Action::CommitExact(variable_field(id, "box")));
-    assert!(app.device_chain.face.error);
-    assert_eq!(stored(&app, id, 0), Some(PathValue::Int(17)));
-    let _ = crate::update::update(&mut app, Message::CancelField);
+    assert!(!app.device_chain.face.error);
+    assert_eq!(stored(&app, id, 0), Some(PathValue::Int(48)));
     // The dropdown picks a name by its index.
     act(
         &mut app,
@@ -176,7 +175,7 @@ fn the_number_box_and_the_dropdown_set_the_variable_s_value() {
     act(&mut app, Action::Reset(variable_field(id, "box")));
     assert_eq!(stored(&app, id, 0), None);
     let _ = crate::undo::update(&mut app, crate::undo::Step::Undo);
-    assert_eq!(stored(&app, id, 0), Some(PathValue::Int(17)));
+    assert_eq!(stored(&app, id, 0), Some(PathValue::Int(48)));
 }
 
 #[test]
@@ -300,7 +299,7 @@ fn plus_var_declares_var_0_to_3_places_it_and_selects_it_in_one_undo_step() {
     assert_eq!(target_path(&app, id), format!("{before}/{{var}}"));
     assert_eq!(selected_variable(&app, id), Some(VariableKey("var".into())));
     assert_eq!(selected(&app, id), None, "the event is no longer selected");
-    assert_eq!(app.engine.undo_label(), Some("Add Path Variable"));
+    assert_eq!(app.engine.undo_label(), Some("Add Variable"));
     // A second takes the next free name.
     crate::gesture_steps::boundary(&mut app);
     act(&mut app, Action::AddVariable(id));
@@ -359,7 +358,7 @@ fn name_and_values_edit_the_selected_variable_and_refuse_bad_text() {
     submit_field(&mut app, id, SurfaceField::VariableName, "seat");
     assert_eq!(variables(&app, id)[0].0, "seat");
     assert_eq!(target_path(&app, id), path.replace("{box}", "{seat}"));
-    assert_eq!(app.engine.undo_label(), Some("Rename Path Variable"));
+    assert_eq!(app.engine.undo_label(), Some("Rename Variable"));
     assert_eq!(
         selected_variable(&app, id),
         Some(VariableKey("box".into())),
@@ -367,7 +366,7 @@ fn name_and_values_edit_the_selected_variable_and_refuse_bad_text() {
     );
     submit_field(&mut app, id, SurfaceField::VariableValues, "0..48");
     assert_eq!(variables(&app, id)[0].1, VariableValues::range(0, 48));
-    assert_eq!(app.engine.undo_label(), Some("Set Path Variable Values"));
+    assert_eq!(app.engine.undo_label(), Some("Set Variable Values"));
     submit_field(&mut app, id, SurfaceField::VariableValues, "strings, brass");
     assert_eq!(
         variables(&app, id)[0].1,
@@ -486,7 +485,7 @@ fn delete_removes_the_selected_variable_and_its_braces_and_counts_the_hits_it_un
         "{:?}",
         app.status.message()
     );
-    assert_eq!(app.engine.undo_label(), Some("Delete Path Variable"));
+    assert_eq!(app.engine.undo_label(), Some("Delete Variable"));
     assert!(
         app.project().clip(track, 0).unwrap().events[0]
             .variables

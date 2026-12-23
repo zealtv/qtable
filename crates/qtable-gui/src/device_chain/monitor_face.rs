@@ -82,13 +82,41 @@ pub(crate) struct Feed {
 }
 
 impl Feed {
-    fn empty() -> Self {
+    pub(crate) fn empty() -> Self {
         Self {
             at: Instant::now(),
             rows: Vec::new(),
             log: Vec::new(),
             dropped: 0,
             changed: HashMap::new(),
+        }
+    }
+
+    /// What was read at `now`: the table's rows and the log's messages, newest first, given the
+    /// read `before` it.
+    pub(crate) fn gathered(
+        app: &App,
+        now: Instant,
+        rows: Vec<AddressRow>,
+        messages: Vec<SentMessage>,
+        before: &Feed,
+    ) -> Self {
+        // One clock read serves every line.
+        let wall = app.engine.sent_wall_time(now);
+        let log = messages
+            .into_iter()
+            .map(|sent| {
+                let ago = now.saturating_duration_since(sent.at);
+                let since = sent.at.saturating_duration_since(now);
+                (sent, wall - ago + since)
+            })
+            .collect();
+        Self {
+            at: now,
+            changed: changed_since(Some(before), &rows),
+            rows,
+            log,
+            dropped: app.engine.sent_dropped(),
         }
     }
 }
@@ -146,6 +174,20 @@ impl Default for Watch {
             drops_from: 0,
             typed: None,
         }
+    }
+}
+
+impl Watch {
+    /// Hide what was shown so far, and count from here.
+    pub(crate) fn clear(&mut self) {
+        self.cleared = Some(Instant::now());
+        self.baseline = self
+            .feed
+            .rows
+            .iter()
+            .map(|row| ((row.output, row.address.clone()), row.count))
+            .collect();
+        self.drops_from = self.feed.dropped;
     }
 }
 
@@ -243,7 +285,6 @@ fn fetch(app: &mut App, device: DeviceId, log: bool) {
     let Some(rows) = app.engine.monitor_table(device, now) else {
         return;
     };
-    let dropped = app.engine.sent_dropped();
     let messages = if log {
         app.engine
             .monitor_recent(device, LOG_LINES)
@@ -251,26 +292,17 @@ fn fetch(app: &mut App, device: DeviceId, log: bool) {
     } else {
         Vec::new()
     };
-    let log = messages
-        .into_iter()
-        .map(|sent| {
-            let wall = app.engine.sent_wall_time(sent.at);
-            (sent, wall)
-        })
-        .collect();
+    let feed = match app.monitors.get(device) {
+        Some(watch) => Feed::gathered(app, now, rows, messages, &watch.feed),
+        None => Feed::gathered(app, now, rows, messages, &Feed::empty()),
+    };
     let fresh = app.monitors.get(device).is_none();
     let watch = app.monitors.entry(device);
     if fresh {
         // Drops before this view opened are not its own.
-        watch.drops_from = dropped;
+        watch.drops_from = feed.dropped;
     }
-    watch.feed = Feed {
-        at: now,
-        changed: changed_since(Some(&watch.feed), &rows),
-        rows,
-        log,
-        dropped,
-    };
+    watch.feed = feed;
 }
 
 pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
@@ -292,17 +324,7 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
             // Stored on the device, so ⌘Z takes the pause back.
             change(app, id, |settings| settings.paused = !settings.paused);
         }
-        Action::Clear(id) => {
-            let watch = app.monitors.entry(id);
-            watch.cleared = Some(Instant::now());
-            watch.baseline = watch
-                .feed
-                .rows
-                .iter()
-                .map(|row| ((row.output, row.address.clone()), row.count))
-                .collect();
-            watch.drops_from = watch.feed.dropped;
-        }
+        Action::Clear(id) => app.monitors.entry(id).clear(),
     }
     Task::none()
 }
@@ -386,6 +408,9 @@ pub(crate) struct LogLine {
 /// The count a row shows after a Clear: what counted since `baseline`. A row below its baseline
 /// (the engine's log started over) counts from zero.
 fn counted(row: &AddressRow, baseline: &Baseline) -> u64 {
+    if baseline.is_empty() {
+        return row.count;
+    }
     let from = baseline
         .get(&(row.output, row.address.clone()))
         .copied()
@@ -393,15 +418,13 @@ fn counted(row: &AddressRow, baseline: &Baseline) -> u64 {
     row.count - from.unwrap_or(0)
 }
 
-/// The table: rows by address that pass `settings`' filter and have sent since `baseline` (the
-/// counts at the last Clear, empty when never cleared), counted from there, and the rate those
-/// rows add up to.
-pub(crate) fn table(
-    feed: &Feed,
+/// The rows that pass `settings`' filter and have sent since `baseline` (the counts at the last
+/// Clear, empty when never cleared), each with its count from there, and the rate they add up to.
+pub(crate) fn admitted<'f>(
+    feed: &'f Feed,
     settings: &MonitorDevice,
     baseline: &Baseline,
-    paused: bool,
-) -> (Vec<TableRow>, f32) {
+) -> (Vec<(&'f AddressRow, u64)>, f32) {
     let rows: Vec<(&AddressRow, u64)> = feed
         .rows
         .iter()
@@ -410,62 +433,92 @@ pub(crate) fn table(
         .filter(|(_, count)| *count > 0)
         .collect();
     let rate = rows.iter().map(|(row, _)| row.rate).sum();
+    (rows, rate)
+}
+
+/// One of `feed`'s rows as shown, with the `count` it shows.
+pub(crate) fn table_row(feed: &Feed, row: &AddressRow, count: u64, paused: bool) -> TableRow {
+    let age = feed.at.saturating_duration_since(row.last_seen);
+    let lit = feed.at.saturating_duration_since(
+        feed.changed
+            .get(&(row.output, row.address.clone()))
+            .copied()
+            .unwrap_or(row.last_seen),
+    );
+    TableRow {
+        snapshot: inspection::Snapshot {
+            at: row.last_seen,
+            address: row.address.clone(),
+            args: row.last_args.clone(),
+        },
+        output: row.output,
+        address: row.address.clone(),
+        source: row.source,
+        args: args_text(&row.last_args),
+        rate: format!("{:.0}", row.rate),
+        count,
+        age: age_text(age),
+        level: if paused {
+            0.0
+        } else {
+            (1.0 - lit.as_secs_f32() / FADE_WINDOW.as_secs_f32()).clamp(0.0, 1.0)
+        },
+    }
+}
+
+/// The table: the `admitted` rows, as shown, and their rate.
+pub(crate) fn table(
+    feed: &Feed,
+    settings: &MonitorDevice,
+    baseline: &Baseline,
+    paused: bool,
+) -> (Vec<TableRow>, f32) {
+    let (rows, rate) = admitted(feed, settings, baseline);
     let rows = rows
         .into_iter()
-        .map(|(row, count)| {
-            let age = feed.at.saturating_duration_since(row.last_seen);
-            let lit = feed.at.saturating_duration_since(
-                feed.changed
-                    .get(&(row.output, row.address.clone()))
-                    .copied()
-                    .unwrap_or(row.last_seen),
-            );
-            TableRow {
-                snapshot: inspection::Snapshot {
-                    at: row.last_seen,
-                    address: row.address.clone(),
-                    args: row.last_args.clone(),
-                },
-                output: row.output,
-                address: row.address.clone(),
-                source: row.source,
-                args: args_text(&row.last_args),
-                rate: format!("{:.0}", row.rate),
-                count,
-                age: age_text(age),
-                level: if paused {
-                    0.0
-                } else {
-                    (1.0 - lit.as_secs_f32() / FADE_WINDOW.as_secs_f32()).clamp(0.0, 1.0)
-                },
-            }
-        })
+        .map(|(row, count)| table_row(feed, row, count, paused))
         .collect();
     (rows, rate)
 }
 
-/// The log, newest first: messages that pass the filter and were sent after `cleared`.
+/// The messages that pass the filter and were sent after `cleared`, newest first.
+pub(crate) fn admitted_log<'f>(
+    feed: &'f Feed,
+    settings: &MonitorDevice,
+    cleared: Option<Instant>,
+) -> Vec<&'f (SentMessage, SystemTime)> {
+    feed.log
+        .iter()
+        .filter(|(sent, _)| settings.admits(&sent.address) && cleared.is_none_or(|at| sent.at > at))
+        .collect()
+}
+
+/// One message as its log line shows it, with local time `offset` seconds east of UTC.
+pub(crate) fn log_line(sent: &SentMessage, wall: SystemTime, offset: i64) -> LogLine {
+    LogLine {
+        snapshot: inspection::Snapshot {
+            at: sent.at,
+            address: sent.address.clone(),
+            args: sent.args.clone(),
+        },
+        time: clock_text(wall, offset),
+        output: sent.output,
+        address: sent.address.clone(),
+        args: args_text(&sent.args),
+        source: sent.source,
+    }
+}
+
+/// The log, newest first: the `admitted_log`, as shown.
 pub(crate) fn log(
     feed: &Feed,
     settings: &MonitorDevice,
     cleared: Option<Instant>,
     offset: i64,
 ) -> Vec<LogLine> {
-    feed.log
-        .iter()
-        .filter(|(sent, _)| settings.admits(&sent.address) && cleared.is_none_or(|at| sent.at > at))
-        .map(|(sent, wall)| LogLine {
-            snapshot: inspection::Snapshot {
-                at: sent.at,
-                address: sent.address.clone(),
-                args: sent.args.clone(),
-            },
-            time: clock_text(*wall, offset),
-            output: sent.output,
-            address: sent.address.clone(),
-            args: args_text(&sent.args),
-            source: sent.source,
-        })
+    admitted_log(feed, settings, cleared)
+        .into_iter()
+        .map(|(sent, wall)| log_line(sent, *wall, offset))
         .collect()
 }
 
@@ -560,33 +613,87 @@ pub(crate) fn shows_output(project: &Project, track: TrackId) -> bool {
 }
 
 /// An Output's name as the column shows it; empty when the Output is gone.
-fn output_name(project: &Project, output: TrackId) -> String {
+pub(crate) fn output_name(project: &Project, output: TrackId) -> String {
     project
         .destination(output)
         .map(|track| track.name.clone())
         .unwrap_or_default()
 }
 
-/// The table's column headings, in order: the Output column, where shown, and the source sit
-/// after the address.
-pub(crate) fn table_heads(output: bool) -> Vec<&'static str> {
-    let mut heads = vec!["Address"];
-    if output {
-        heads.push("Output");
-    }
-    heads.extend(["Source", "Arguments", "msg/s", "Count", "Age"]);
-    heads
+/// A column of the table or the log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Column {
+    Time,
+    Address,
+    Output,
+    Source,
+    Arguments,
+    Rate,
+    Count,
+    Age,
 }
 
-/// The log's column headings, in order: time, address, the Output where shown, the source, and
-/// the arguments.
-pub(crate) fn log_heads(output: bool) -> Vec<&'static str> {
-    let mut heads = vec!["Time", "Address"];
-    if output {
-        heads.push("Output");
+impl Column {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Time => "Time",
+            Self::Address => "Address",
+            Self::Output => "Output",
+            Self::Source => "Source",
+            Self::Arguments => "Arguments",
+            Self::Rate => "msg/s",
+            Self::Count => "Count",
+            Self::Age => "Age",
+        }
     }
-    heads.extend(["Source", "Arguments"]);
-    heads
+
+    /// Its width on the device's face; the address takes what is left.
+    pub(crate) fn width(self) -> Length {
+        Length::Fixed(match self {
+            Self::Address => return Length::Fill,
+            Self::Time => detail::MONITOR_TIME_WIDTH,
+            Self::Output => detail::MONITOR_OUTPUT_WIDTH,
+            Self::Source => detail::MONITOR_SOURCE_WIDTH,
+            Self::Arguments => detail::MONITOR_ARGS_WIDTH,
+            Self::Rate => detail::MONITOR_RATE_WIDTH,
+            Self::Count => detail::MONITOR_COUNT_WIDTH,
+            Self::Age => detail::MONITOR_AGE_WIDTH,
+        })
+    }
+
+    /// Numbers stand at the right.
+    fn right(self) -> bool {
+        matches!(self, Self::Rate | Self::Count | Self::Age)
+    }
+}
+
+/// The columns of `view`, in order. The table's Output column, where shown, and the source sit
+/// after the address, and so do the log's, after the time.
+pub(crate) fn columns_of(view: MonitorView, output: bool) -> Vec<Column> {
+    use Column::*;
+    let columns: &[Column] = match view {
+        MonitorView::Table => &[Address, Output, Source, Arguments, Rate, Count, Age],
+        MonitorView::Log => &[Time, Address, Output, Source, Arguments],
+    };
+    columns
+        .iter()
+        .copied()
+        .filter(|column| output || *column != Output)
+        .collect()
+}
+
+/// The headings of the table's columns, in order.
+#[cfg(test)]
+fn table_heads(output: bool) -> Vec<&'static str> {
+    let columns = columns_of(MonitorView::Table, output);
+    columns.into_iter().map(Column::label).collect()
+}
+
+/// The headings of the log's columns, in order.
+#[cfg(test)]
+fn log_heads(output: bool) -> Vec<&'static str> {
+    let columns = columns_of(MonitorView::Log, output);
+    columns.into_iter().map(Column::label).collect()
 }
 
 // The face.
@@ -671,7 +778,7 @@ pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Elem
 }
 
 /// The collapsed face's readout. A rate that rounds to zero prints as "0", never "-0".
-fn rate_text(rate: f32) -> String {
+pub(crate) fn rate_text(rate: f32) -> String {
     let rounded = rate.round();
     format!("{} msg/s", if rounded == 0.0 { 0.0 } else { rounded })
 }
@@ -942,152 +1049,158 @@ fn revealing<'a>(
         .into()
 }
 
+/// How the table and the log draw their lines, for the device's face and the left column's
+/// Monitor view: the columns, whose names lead with what, and whether the text is lit.
+pub(crate) struct Lines<'a> {
+    pub(crate) app: &'a App,
+    pub(crate) columns: Vec<(Column, Length)>,
+    /// The width the address is cut to at its start, so its end shows; None clips its end.
+    pub(crate) address_room: Option<f32>,
+    pub(crate) on: bool,
+    pub(crate) names: crate::source_name::Namer<'a>,
+}
+
+impl<'a> Lines<'a> {
+    /// The device's face: every column of `view` at its own width.
+    fn of_device(app: &'a App, device: &Device, view: MonitorView, output: bool) -> Self {
+        Self {
+            app,
+            columns: columns_of(view, output)
+                .into_iter()
+                .map(|column| (column, column.width()))
+                .collect(),
+            address_room: None,
+            on: super::shown_on(app, device),
+            names: monitor_names(app, device),
+        }
+    }
+
+    fn ink(&self) -> Color {
+        if self.on {
+            self.app.theme.control_foreground
+        } else {
+            self.app.theme.text_disabled
+        }
+    }
+
+    pub(crate) fn head(&self) -> Element<'a, Message> {
+        heading(
+            self.app,
+            self.columns
+                .iter()
+                .map(|(column, width)| (column.label(), *width, column.right()))
+                .collect(),
+        )
+    }
+
+    fn address(&self, address: String) -> String {
+        use crate::control::measure::{self, Face};
+        match self.address_room {
+            Some(room) => {
+                measure::fit_ellipsis_start(&address, room, Face::canvas(detail::TEXT_SIZE as f32))
+            }
+            None => address,
+        }
+    }
+
+    /// A line of `cell`'s text in each column, which a left click reveals the source of and a
+    /// right click inspects.
+    fn line(
+        &self,
+        source: Source,
+        snapshot: inspection::Snapshot,
+        ink: Color,
+        mut cell: impl FnMut(Column) -> String,
+    ) -> Element<'a, Message> {
+        let cells = row(self
+            .columns
+            .iter()
+            .map(|(column, width)| column_text(cell(*column), ink, *width, column.right())))
+        .spacing(detail::CONTROL_GAP)
+        .height(detail::DEVICE_LABEL_ROW);
+        mouse_area(revealing(&self.names, source, cells.into()))
+            .on_right_press(msg(Action::Inspect(snapshot)))
+            .into()
+    }
+
+    pub(crate) fn table_line(&self, mut line: TableRow) -> Element<'a, Message> {
+        let ink = if self.on {
+            theme::blend(self.ink(), self.app.theme.orange_vu_meter, line.level)
+        } else {
+            self.ink()
+        };
+        let snapshot = line.snapshot.clone();
+        self.line(line.source, snapshot, ink, |column| match column {
+            Column::Time => String::new(),
+            Column::Address => self.address(std::mem::take(&mut line.address)),
+            Column::Output => output_name(self.app.project(), line.output),
+            Column::Source => source_text(&self.names, line.source),
+            Column::Arguments => std::mem::take(&mut line.args),
+            Column::Rate => std::mem::take(&mut line.rate),
+            Column::Count => line.count.to_string(),
+            Column::Age => std::mem::take(&mut line.age),
+        })
+    }
+
+    pub(crate) fn log_line(&self, mut line: LogLine) -> Element<'a, Message> {
+        let snapshot = line.snapshot.clone();
+        self.line(line.source, snapshot, self.ink(), |column| match column {
+            Column::Time => std::mem::take(&mut line.time),
+            Column::Address => self.address(std::mem::take(&mut line.address)),
+            Column::Output => output_name(self.app.project(), line.output),
+            Column::Source => source_text(&self.names, line.source),
+            Column::Arguments => std::mem::take(&mut line.args),
+            Column::Rate | Column::Count | Column::Age => String::new(),
+        })
+    }
+}
+
+/// Tags a capture's row (`inspection::capture_row`); every other build draws it as it is.
+fn tagged<'a>(
+    app: &App,
+    device: DeviceId,
+    arguments: usize,
+    line: Element<'a, Message>,
+) -> Element<'a, Message> {
+    #[cfg(any(test, feature = "dev-hooks"))]
+    let line = inspection::capture_row(app, device, arguments == 193, line);
+    #[cfg(not(any(test, feature = "dev-hooks")))]
+    let _ = (app, device, arguments);
+    line
+}
+
 fn table_body<'a>(
     app: &'a App,
     device: &'a Device,
     shown: Vec<TableRow>,
     output: bool,
 ) -> Element<'a, Message> {
-    let rest = app.theme.control_foreground;
-    let lit = app.theme.orange_vu_meter;
-    let out = Length::Fixed(detail::MONITOR_OUTPUT_WIDTH);
-    let source = Length::Fixed(detail::MONITOR_SOURCE_WIDTH);
-    let names = monitor_names(app, device);
-    let args = Length::Fixed(detail::MONITOR_ARGS_WIDTH);
-    let rate = Length::Fixed(detail::MONITOR_RATE_WIDTH);
-    let count = Length::Fixed(detail::MONITOR_COUNT_WIDTH);
-    let age = Length::Fixed(detail::MONITOR_AGE_WIDTH);
-    let on = super::shown_on(app, device);
-    let lines = shown
+    let lines = Lines::of_device(app, device, MonitorView::Table, output);
+    let built = shown
         .into_iter()
         .map(|line| {
-            let ink = if on {
-                theme::blend(rest, lit, line.level)
-            } else {
-                app.theme.text_disabled
-            };
-            let mut cells = row![column_text(line.address, ink, Length::Fill, false)];
-            if output {
-                cells = cells.push(column_text(
-                    output_name(app.project(), line.output),
-                    ink,
-                    out,
-                    false,
-                ));
-            }
-            let cells = cells
-                .push(column_text(
-                    source_text(&names, line.source),
-                    ink,
-                    source,
-                    false,
-                ))
-                .push(column_text(line.args, ink, args, false))
-                .push(column_text(line.rate, ink, rate, true))
-                .push(column_text(line.count.to_string(), ink, count, true))
-                .push(column_text(line.age, ink, age, true))
-                .spacing(detail::CONTROL_GAP)
-                .height(detail::DEVICE_LABEL_ROW);
-            #[cfg(any(test, feature = "dev-hooks"))]
-            let frame = line.snapshot.args.len() == 193;
-            let row = mouse_area(revealing(&names, line.source, cells.into()))
-                .on_right_press(msg(Action::Inspect(line.snapshot)))
-                .into();
-            #[cfg(any(test, feature = "dev-hooks"))]
-            let row = inspection::capture_row(app, device.id, frame, row);
-            row
+            let arguments = line.snapshot.args.len();
+            tagged(app, device.id, arguments, lines.table_line(line))
         })
         .collect();
-    let widths = |label: &str| match label {
-        "Address" => (Length::Fill, false),
-        "Output" => (out, false),
-        "Source" => (source, false),
-        "Arguments" => (args, false),
-        "msg/s" => (rate, true),
-        "Count" => (count, true),
-        _ => (age, true),
-    };
-    rows(
-        lines,
-        heading(
-            app,
-            table_heads(output)
-                .into_iter()
-                .map(|label| {
-                    let (width, right) = widths(label);
-                    (label, width, right)
-                })
-                .collect(),
-        ),
-    )
+    rows(built, lines.head())
 }
 
 fn log_body<'a>(
     app: &'a App,
     device: &'a Device,
-    lines: Vec<LogLine>,
+    shown: Vec<LogLine>,
     output: bool,
 ) -> Element<'a, Message> {
-    let ink = if super::shown_on(app, device) {
-        app.theme.control_foreground
-    } else {
-        app.theme.text_disabled
-    };
-    let time = Length::Fixed(detail::MONITOR_TIME_WIDTH);
-    let out = Length::Fixed(detail::MONITOR_OUTPUT_WIDTH);
-    let args = Length::Fixed(detail::MONITOR_ARGS_WIDTH);
-    let source = Length::Fixed(detail::MONITOR_SOURCE_WIDTH);
-    let names = monitor_names(app, device);
-    let lines = lines
+    let lines = Lines::of_device(app, device, MonitorView::Log, output);
+    let built = shown
         .into_iter()
         .map(|line| {
-            let mut cells = row![
-                column_text(line.time, ink, time, false),
-                column_text(line.address, ink, Length::Fill, false),
-            ];
-            if output {
-                cells = cells.push(column_text(
-                    output_name(app.project(), line.output),
-                    ink,
-                    out,
-                    false,
-                ));
-            }
-            cells = cells
-                .push(column_text(
-                    source_text(&names, line.source),
-                    ink,
-                    source,
-                    false,
-                ))
-                .push(column_text(line.args, ink, args, false));
-            let cells = cells
-                .spacing(detail::CONTROL_GAP)
-                .height(detail::DEVICE_LABEL_ROW);
-            #[cfg(any(test, feature = "dev-hooks"))]
-            let frame = line.snapshot.args.len() == 193;
-            let row = mouse_area(revealing(&names, line.source, cells.into()))
-                .on_right_press(msg(Action::Inspect(line.snapshot)))
-                .into();
-            #[cfg(any(test, feature = "dev-hooks"))]
-            let row = inspection::capture_row(app, device.id, frame, row);
-            row
+            let arguments = line.snapshot.args.len();
+            tagged(app, device.id, arguments, lines.log_line(line))
         })
         .collect();
-    let head = log_heads(output)
-        .into_iter()
-        .map(|label| {
-            let width = match label {
-                "Time" => time,
-                "Address" => Length::Fill,
-                "Output" => out,
-                "Source" => source,
-                _ => args,
-            };
-            (label, width, false)
-        })
-        .collect();
-    rows(lines, heading(app, head))
+    rows(built, lines.head())
 }
 
 #[cfg(test)]

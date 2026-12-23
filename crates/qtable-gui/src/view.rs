@@ -64,6 +64,11 @@ pub(crate) fn view(app: &App) -> Element<'_, Message> {
             crate::map_mode::keys::captures(app, key, modified_key, modifiers, pressed)
         },
         Message::MappedKey,
+        !crate::menu_keys::is_open(app),
+        app.control_focus
+            .current()
+            .filter(|&control| !crate::device_chain::typed_value::is_under(app, control))
+            .map(Message::ControlLeft),
         app.header_gestures.pointer.clone(),
     )
 }

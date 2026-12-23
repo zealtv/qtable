@@ -15,6 +15,7 @@ pub(crate) mod monitor_face;
 pub(crate) mod particles_face;
 pub(crate) mod surface_face;
 pub(crate) mod triggers_face;
+pub(crate) mod typed_value;
 pub(crate) const SCROLL: &str = "device-chain";
 
 /// A device's Device On argument on `track`, which every kind answers in the parameter seam
@@ -159,7 +160,7 @@ pub(crate) struct State {
     pub drag: Option<Drag>,
     /// Each Surface's selected entry (`surface_face`).
     pub entry: HashMap<DeviceId, EntryKey>,
-    /// Each Surface's selected path variable, the editor's third kind of selection: a Surface
+    /// Each Surface's selected variable, the editor's third kind of selection: a Surface
     /// holds either this or an entry selection, never both (`surface_face`).
     pub variable: HashMap<DeviceId, qtable_engine::model::VariableKey>,
     /// Each Surface's field tab, within its selected entry (`surface_face::edited_field`).
@@ -691,10 +692,15 @@ pub(crate) fn menu_entries(app: &App, device: DeviceId) -> Vec<crate::context_me
     .collect();
     entries.push(Entry::Separator);
     entries.push(crate::state_capture::device_entry(app, device));
-    // A Surface's own rows: the definition commands, after the rest.
-    if let Some(definition) = surface_face::shared::menu_entries(app, device) {
+    // What the device is made from, after the rest: a Surface's definition commands, then saving
+    // it as a preset.
+    let definition = surface_face::shared::menu_entries(app, device);
+    let kept: Vec<Entry> = (definition.into_iter().flatten())
+        .chain(crate::browser::presets::save_entry(app, device))
+        .collect();
+    if !kept.is_empty() {
         entries.push(Entry::Separator);
-        entries.extend(definition);
+        entries.extend(kept);
     }
     entries
 }
@@ -820,10 +826,12 @@ pub(crate) fn reveal_source(app: &mut App, source: qtable_engine::source::Source
                         .into_iter()
                         .find(|p| KeyId::of(&p.key.0) == key)
                         .and_then(|p| {
-                            p.fields.first().map(|field| ArgumentRef {
-                                device: DeviceRef::Chain(device),
-                                parameter: ParameterKey(p.key.0.clone()),
-                                field: field.key.clone().into_owned(),
+                            p.fields.iter().find(|f| f.variable.is_none()).map(|field| {
+                                ArgumentRef {
+                                    device: DeviceRef::Chain(device),
+                                    parameter: ParameterKey(p.key.0.clone()),
+                                    field: field.key.clone().into_owned(),
+                                }
                             })
                         })
                 })
@@ -910,3 +918,5 @@ mod tests;
 
 #[cfg(test)]
 mod autoscroll_tests;
+#[cfg(test)]
+pub(crate) mod typing_tests;

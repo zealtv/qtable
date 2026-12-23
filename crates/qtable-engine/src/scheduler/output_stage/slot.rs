@@ -3,6 +3,10 @@
 //! Frame resends on every frame of a transport run, delayed tail included. Under a variable path
 //! the address is resolved at each send, and dedup and Threshold count only against a send to
 //! the same address (`variable_address`).
+//!
+//! With its Surface's Send at Play off (decided 2026-12-23), a slot sends only once something
+//! moves its control: Play, an opened route and a new address or receiver owe nothing, and Refresh
+//! repeats only the last send. Every Frame still streams.
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -36,6 +40,9 @@ pub(crate) struct Settings {
     pub thresholds: Arc<[f64]>,
     /// Track delay, its ancestors and Main, plus output latency.
     pub delay_ms: f64,
+    /// Whether the value also goes by itself: at Play, on a route that opens, and to a new address
+    /// or receiver. Off, it goes once its control moves.
+    pub send_at_play: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -174,7 +181,7 @@ impl Slot {
     /// Reaching it (an opened track valve or destination, an enabled parameter or device, a new
     /// route) is a routing change applied with its command, not a musical edit, so delay doesn't
     /// shift it. A fresh slot has sent nothing, so Threshold can't
-    /// hold it back.
+    /// hold it back. With Send at Play off it owes nothing, as `quiet`.
     pub fn new(
         address: String,
         value: impl Into<SendValues>,
@@ -182,7 +189,7 @@ impl Slot {
         now: Instant,
     ) -> Self {
         let mut slot = Self::quiet(address, value, settings, now);
-        slot.history[0].done = false;
+        slot.history[0].done = !slot.settings.send_at_play;
         slot
     }
 
@@ -219,9 +226,19 @@ impl Slot {
         }
     }
 
-    /// A scheduler sample already belongs to this output frame; do not delay it twice.
+    /// A scheduler sample already belongs to this output frame; do not delay it twice. With Send
+    /// at Play off, what automation holds at the instant the slot reaches its receiver is no move
+    /// of the control: the slot learns it and owes nothing.
     pub fn sample(&mut self, value: SendValues, at: Instant) {
         self.sampled_at = Some(at);
+        if !self.settings.send_at_play
+            && at == self.reached
+            && let [only] = self.history.make_contiguous()
+            && only.done
+        {
+            only.value = value;
+            return;
+        }
         let place = self.place_at(at);
         if place > 0 && value.same(&self.history[place - 1].value) {
             return;
@@ -320,6 +337,12 @@ impl Slot {
                 routing.stored = StoredMemo::default();
             }
             (routing, variables) => {
+                // Without its variables the last send can't be compared: a number they filled in
+                // isn't the one this slot's value holds.
+                let filled = |routing: &Routing| routing.variables.fills_arguments();
+                if routing.as_deref().is_some_and(filled) {
+                    self.last_sent = None;
+                }
                 *routing = variables.map(|variables| {
                     Box::new(Routing {
                         variables,
@@ -373,6 +396,18 @@ impl Slot {
         }
     }
 
+    /// The arguments a send of `value` carries: its own, or those the variables `route` last
+    /// resolved fill in their place.
+    pub fn arguments_now(&self, value: &SendValues) -> Vec<rosc::OscType> {
+        let mut arguments = value.arguments();
+        if let Some(routing) = &self.routing
+            && let Some(steps) = &routing.routed.steps
+        {
+            routing.variables.fill(steps, &mut arguments);
+        }
+        arguments
+    }
+
     /// Whether the address `route` last resolved is the last send's: always with a fixed address.
     fn same_address(&self) -> bool {
         self.routing.as_ref().is_none_or(|routing| {
@@ -389,20 +424,25 @@ impl Slot {
         self.last_sent_at = Some(at);
     }
 
-    /// The receiver or address changed: the current value goes again.
+    /// The receiver or address changed: the current value goes again. With Send at Play off it
+    /// doesn't: only what a control's move already owed goes there.
     pub fn resend(&mut self, now: Instant) {
         self.last_sent = None;
         if let Some(routing) = &mut self.routing {
             routing.last_sent_steps = None;
         }
-        if self.history.back().is_some_and(|entry| entry.done) {
+        if self.settings.send_at_play && self.history.back().is_some_and(|entry| entry.done) {
             self.push(self.value(), now, false);
         }
     }
 
     /// Transport start resends the current value as soon as it is eligible, ahead of the frame
-    /// grid, so it still wins its tie with a clip event launched at the same instant.
+    /// grid, so it still wins its tie with a clip event launched at the same instant. With Send at
+    /// Play off it adds nothing.
     pub fn start(&mut self, now: Instant) {
+        if !self.settings.send_at_play {
+            return;
+        }
         let sampled = self.sampled_at;
         self.push(self.value(), now, true);
         // The same value goes again, so it is still the automation value sampled at that instant.
@@ -462,10 +502,11 @@ impl Slot {
     }
 
     /// The frame at `at`: take the newest eligible value and decide whether it could go. A
-    /// `refresh` step offers the value again even when nothing else would send it. Nothing
+    /// `refresh` step offers the value again even when nothing else would send it (with Send at
+    /// Play off, only a value already sent to the address it would go to now). Nothing
     /// counts as sent until `sent` says so, so a value the Budget defers stays dirty. Under a
     /// variable path the address at `at` is resolved only where it decides something: for a
-    /// value not yet sent, and for the same-instant check.
+    /// value not yet sent, for the same-instant check, and for a Refresh with Send at Play off.
     pub fn prepare(
         &mut self,
         at: Instant,
@@ -484,7 +525,8 @@ impl Slot {
         if !self.history[0].force {
             self.history[0].immediate = false;
         }
-        if !self.history[0].done || self.last_sent_at == Some(at) {
+        let quiet_refresh = refresh && !self.settings.send_at_play;
+        if !self.history[0].done || self.last_sent_at == Some(at) || quiet_refresh {
             self.route(at, values);
         }
         let same_address = self.same_address();
@@ -505,8 +547,9 @@ impl Slot {
         let last_sent = self.last_sent.as_ref();
         let entry = &mut self.history[0];
         // A value already sent counts as sent only to the same address.
-        let changed =
-            entry.force || !same_address || last_sent.is_none_or(|last| !last.same(&entry.value));
+        let repeats = same_address && last_sent.is_some_and(|last| last.same(&entry.value));
+        let changed = entry.force || !repeats;
+        let refresh = refresh && (repeats || !quiet_refresh);
         if !changed {
             entry.done = true;
         }

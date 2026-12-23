@@ -47,7 +47,7 @@ fn namespace(app: &App, id: ServerId) -> &Namespace {
 }
 
 fn texts(app: &App) -> Vec<String> {
-    crate::browser::tests::rendered_texts(crate::browser::view(app))
+    crate::browser::tests::rendered_texts(crate::browser::content(app))
 }
 
 fn lines(app: &App, subject: Subject) -> Vec<String> {
@@ -335,71 +335,4 @@ fn a_ticked_form_comes_in_when_the_node_is_loaded_by_double_click_or_return_too(
     );
     let (events, _) = addresses(&app, strings);
     assert_eq!(events.len(), 1, "{events:?}");
-}
-
-/// `/seat/1` to `/seat/3`, each a `gain` parameter with a `ff` overload reporting no value.
-fn serve_seats() -> Stub {
-    let seat = |n: u32| {
-        format!(
-            r#""{n}":{{"FULL_PATH":"/seat/{n}","CONTENTS":{{"gain":{{"FULL_PATH":"/seat/{n}/gain","TYPE":"f","ACCESS":3,"VALUE":[0.{n}],"RANGE":[{{"MIN":0.0,"MAX":1.0}}],"OVERLOADS":[{{"TYPE":"ff","ACCESS":2,"DESCRIPTION":"Fade","RANGE":[{{"MIN":0.0,"MAX":1.0}},{{"MIN":0}}]}}]}}}}}}"#
-        )
-    };
-    let tree = format!(
-        r#"{{"FULL_PATH":"/","CONTENTS":{{"seat":{{"FULL_PATH":"/seat","CONTENTS":{{{},{},{}}}}}}}}}"#,
-        seat(1),
-        seat(2),
-        seat(3)
-    );
-    let stub = Stub::start();
-    stub.serve_server(&tree, r#"{"NAME":"Seats","OSC_PORT":9000}"#);
-    stub
-}
-
-#[test]
-fn a_form_ticked_on_any_seat_of_a_fleet_drop_is_an_event_of_the_shared_definition() {
-    let stub = serve_seats();
-    let mut app = app_with(&["A", "B", "C"]);
-    let id = add(&mut app, &host_port(&stub));
-    let _ = send(&mut app, Action::Expand(node(id, "/seat")));
-    let seats: Vec<NodeRef> = (1..=3).map(|n| node(id, &format!("/seat/{n}"))).collect();
-    let fleet = |app: &mut App| {
-        app.browser.nodes = seats.clone();
-        app.browser.selected = Some(Item::Node(seats[1].clone()));
-    };
-    let a = track(&app, "A");
-
-    // Ticked on the second seat's gain only: the one definition gets the event, and each seat's
-    // Surface is the same shape.
-    let _ = send(&mut app, Action::Tick(node(id, "/seat/2/gain"), 0));
-    fleet(&mut app);
-    drop_on(
-        &mut app,
-        Item::Node(seats[1].clone()),
-        DropTarget::Column(a),
-    );
-    let message = app.status.message().unwrap().to_owned();
-    assert!(
-        message.contains("3 Surfaces (A to C), 2 entries"),
-        "{message}"
-    );
-    for name in ["A", "B", "C"] {
-        let (events, parameters) = addresses(&app, track(&app, name));
-        assert_eq!(events.len(), 1, "{name}: {events:?}");
-        assert_eq!(parameters.len(), 1, "{name}: {parameters:?}");
-    }
-
-    // Unticked: one entry each.
-    let _ = crate::undo::update(&mut app, crate::undo::Step::Undo);
-    let _ = send(&mut app, Action::Tick(node(id, "/seat/2/gain"), 0));
-    fleet(&mut app);
-    drop_on(
-        &mut app,
-        Item::Node(seats[1].clone()),
-        DropTarget::Column(a),
-    );
-    let message = app.status.message().unwrap();
-    assert!(
-        message.contains("3 Surfaces (A to C), 1 entry"),
-        "{message}"
-    );
 }

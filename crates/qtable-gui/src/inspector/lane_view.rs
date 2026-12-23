@@ -642,7 +642,12 @@ fn capture_show_envelope(
             .first()?;
         Some((
             crate::info::EntryRef::surface(true, track, device, &parameter.key),
-            parameter.fields.first()?.key.clone(),
+            parameter
+                .fields
+                .iter()
+                .find(|f| f.has_control())?
+                .key
+                .clone(),
         ))
     }) else {
         return;

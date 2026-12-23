@@ -51,6 +51,13 @@ pub(super) struct Stage {
     pub(super) budget: Option<(u32, TokenBucket)>,
     pub(super) bundle: bool,
     refresh: Option<Refresh>,
+    /// Hits due from the first instant on follow the start sends due up to the second: a setter
+    /// line's write stamped later than its hit (`Values::write_instant`) is due that much later
+    /// than the hit's own lines. It says nothing once the second instant has passed.
+    behind: Option<(Instant, Instant)>,
+    /// How many frames, from the oldest still sending, a due hit waits for: they go before other
+    /// outputs' frames, and any built after them take their turn.
+    awaited: usize,
     /// Clip events due at `held_at`, waiting to leave as one bundle.
     pub(super) held: Vec<OscMessage>,
     /// The source behind each held message, in step with `held`.
@@ -94,6 +101,8 @@ impl Stage {
             budget: None,
             bundle: false,
             refresh: None,
+            behind: None,
+            awaited: 0,
             held: Vec::new(),
             held_sources: Vec::new(),
             held_at: None,
@@ -110,6 +119,11 @@ impl Stage {
         !self.in_flight.is_empty()
     }
 
+    /// Whether a due hit waits for the frame being sent.
+    pub(super) fn awaited(&self) -> bool {
+        self.awaited > 0
+    }
+
     /// The due instant of the oldest frame still sending.
     pub(super) fn sending_due(&self) -> Option<Instant> {
         self.in_flight.front().map(InFlight::due)
@@ -118,6 +132,7 @@ impl Stage {
     /// Drop frames that can no longer be sent (their output went away).
     pub(super) fn abandon(&mut self) {
         self.in_flight.clear();
+        self.awaited = 0;
     }
 
     /// Send one packet of the oldest frame still sending, reporting the frame once it has all gone.
@@ -143,6 +158,7 @@ impl Stage {
         {
             self.in_flight.pop_front();
             self.completed = true;
+            self.awaited = self.awaited.saturating_sub(1);
         }
     }
 
@@ -157,8 +173,9 @@ impl Stage {
         self.start_due = Some(self.start_due.map_or(at, |due| due.min(at)));
     }
 
-    /// A setter line wrote an argument of `parameter` at the musical instant `written`.
-    pub(super) fn write(&mut self, parameter: &ParameterRef, written: Instant) {
+    /// A setter line of the hit at the musical instant `hit` wrote an argument of `parameter`,
+    /// stamped `written`, at the hit or later.
+    pub(super) fn write(&mut self, parameter: &ParameterRef, hit: Instant, written: Instant) {
         let Some(&index) = self.slot_index.get(parameter) else {
             // Muted, soloed away or unrouted: the write stands and nothing sends. Or it was a
             // path variable, which sends nothing itself: the strip's next sends resolve it.
@@ -171,12 +188,27 @@ impl Stage {
         };
         let (target, slot) = &mut self.slots[index];
         let delay_ms = slot.settings.delay_ms;
-        let eligible = delay::shift(written, delay_ms).map_or(written, |at| at.max(written));
+        let due = |at: Instant| delay::shift(at, delay_ms).map_or(at, |due| due.max(at));
+        let eligible = due(written);
         if let Some(value) = self.values.sample(target, eligible, delay_ms)
             && slot.write(value, eligible, written)
         {
             self.jump_due(eligible);
+            let lines = due(hit);
+            if lines < eligible {
+                self.behind = Some(match self.behind.filter(|(_, until)| *until >= lines) {
+                    Some((from, until)) => (from.min(lines), until.max(eligible)),
+                    None => (lines, eligible),
+                });
+            }
         }
+    }
+
+    /// The earliest start send a hit due at `hit` must follow, if one is still owed.
+    pub(super) fn start_before(&self, hit: Instant) -> Option<Instant> {
+        let behind = self.behind.filter(|(from, _)| *from <= hit);
+        let until = behind.map_or(hit, |(_, until)| until.max(hit));
+        self.start_due.filter(|due| *due <= until)
     }
 
     /// Cache the deadlines; only edits, transport changes and frames move them.
@@ -356,13 +388,8 @@ impl Stage {
         }
         let immediate = self.start_due.filter(|due| *due <= out.now);
         let jump = self.jump_timing.take();
-        if let Some(at) = immediate
-            && self.slots.iter().any(|(_, slot)| slot.starts_by(at))
-        {
-            out.due = at;
-            out.jump = jump;
-            self.frame(at, runs, out, None, |slot| slot.starts_by(at));
-            self.last_jump = Some(at);
+        if let Some(at) = immediate {
+            self.send_start(at, jump, runs, out);
         }
         // A late frame goes once, as the latest tick, without a burst of the missed ones.
         if let Some(due) = frame_due
@@ -378,12 +405,52 @@ impl Stage {
             self.last_frame = Some(tick);
             let refresh = self.refresh_step(tick);
             // A late immediate send already served this dispatch; do not burst a
-            // redundant grid repeat behind it. Other slots still receive the frame.
-            self.frame(tick, runs, out, refresh, |slot| {
-                immediate.is_none_or(|at| !slot.sent_since(at))
-            });
+            // redundant grid repeat behind it. Nor may a frame held back past a start send
+            // follow it with the slot's value from its own, earlier tick, which would stand at
+            // the receiver. Other slots still receive the frame.
+            let after = tick + Duration::from_nanos(1);
+            let served = immediate.map_or(after, |at| at.min(after));
+            self.frame(tick, runs, out, refresh, |slot| !slot.sent_since(served));
         }
-        if out.live_timing {
+        self.dispatched(runs, out.live_timing);
+        true
+    }
+
+    /// Build the start sends a hit due at `hit` must follow, if any are owed: false once nothing
+    /// is, and the hit may go. A caller that asks again until then ends, since a value sent, held
+    /// back by Threshold or the Budget, or dropped with its device off is no start send any more.
+    pub(super) fn start_ahead(&mut self, hit: Instant, runs: &[Run], out: &mut Out) -> bool {
+        let Some(at) = self.start_before(hit) else {
+            return false;
+        };
+        let jump = self.jump_timing.take();
+        let built = self.send_start(at, jump, runs, out);
+        self.dispatched(runs, out.live_timing);
+        self.awaited = self.in_flight.len();
+        built
+    }
+
+    /// The start sends due by `at`, off the grid; false if there were none.
+    fn send_start(
+        &mut self,
+        at: Instant,
+        jump: Option<(Instant, Instant)>,
+        runs: &[Run],
+        out: &mut Out,
+    ) -> bool {
+        if !self.slots.iter().any(|(_, slot)| slot.starts_by(at)) {
+            return false;
+        }
+        out.due = at;
+        out.jump = jump;
+        self.frame(at, runs, out, None, |slot| slot.starts_by(at));
+        self.last_jump = Some(at);
+        true
+    }
+
+    /// Something was built: find the next deadlines, all at once or (live) as the worker can.
+    fn dispatched(&mut self, runs: &[Run], live_timing: bool) {
+        if live_timing {
             self.frame_due = None;
             // Keep future off-grid starts visible while the full frame replan waits
             // for adjacent clip packets. They must still win their own ties.
@@ -396,7 +463,6 @@ impl Stage {
         } else {
             self.plan(runs);
         }
-        true
     }
 
     /// One frame: transport start values go first and take tokens like events; changes then
@@ -496,7 +562,7 @@ impl Stage {
             sources.push(slot.source.unwrap_or(Source::Output(out.output.id)));
             messages.push(OscMessage {
                 addr: slot.address_now().to_owned(),
-                args: value.arguments(),
+                args: slot.arguments_now(&value),
             });
         }
         self.deferring = !self.deferred_slots.is_empty();

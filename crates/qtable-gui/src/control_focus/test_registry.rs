@@ -158,3 +158,30 @@ impl crate::control::widgets::ControlMessage<TestKey> for TestMessage {
         Self::Focused(id)
     }
 }
+
+/// Every enabled number box, in tree order, with where it lies and the text it shows.
+pub(crate) struct NumberBoxes<Key> {
+    control: Option<ControlId<Key>>,
+    pub found: Vec<(ControlId<Key>, Rectangle, String)>,
+}
+impl<Key> Default for NumberBoxes<Key> {
+    fn default() -> Self {
+        Self {
+            control: None,
+            found: vec![],
+        }
+    }
+}
+impl<Key: ControlKey> Operation for NumberBoxes<Key> {
+    fn custom(&mut self, _: Option<&widget::Id>, bounds: Rectangle, state: &mut dyn Any) {
+        if let Some(marker) = state.downcast_ref::<Marker<Key>>() {
+            self.control = Some(marker.0);
+        } else if let Some(number) = state.downcast_ref::<crate::control::NumberBox>() {
+            let control = self.control.expect("a number box sits in a control");
+            self.found.push((control, bounds, number.value.clone()));
+        }
+    }
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+}

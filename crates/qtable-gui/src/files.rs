@@ -1,5 +1,6 @@
 //! Dialogs and file operations: unsaved-changes prompt, open and save.
 use crate::app::App;
+use crate::browser::presets::Action::Rescan;
 use crate::messages::{FileMessage, Message};
 use iced::Task;
 use qtable_engine::engine::Command;
@@ -27,6 +28,50 @@ pub(crate) fn new_project() -> Project {
     track.colour = colour;
     project.tracks.push(track);
     project
+}
+
+/// What a set's file name ends in. The first is what a new set takes; sets saved before
+/// 2026-12-22 end in `ron`, and open and save under their own names. The save dialog offers both
+/// too: with `qtable` alone it would not let a set be saved over a `.ron` file.
+pub(crate) const SET_EXTENSIONS: [&str; 2] = ["qtable", "ron"];
+
+/// What a device preset's file name ends in. One opens as the set it is inside, and saves back to
+/// its own file.
+const PRESET_EXTENSION: &str = qtable_engine::library::EXTENSION;
+
+/// The name the save dialog proposes.
+pub(crate) const NEW_SET_NAME: &str = "Untitled.qtable";
+
+#[derive(Clone, Copy)]
+enum Pick {
+    Open,
+    Save,
+}
+
+type Filter = (&'static str, &'static [&'static str]);
+
+/// The kinds of file a dialog takes, each with its extensions, and the name it proposes. The
+/// first extension is the one macOS adds to a name typed without any.
+fn dialog_takes(pick: Pick) -> (Vec<Filter>, Option<&'static str>) {
+    let sets: Filter = ("qtable project", &SET_EXTENSIONS);
+    match pick {
+        Pick::Open => (vec![sets, ("qtable preset", &[PRESET_EXTENSION])], None),
+        Pick::Save => (vec![sets], Some(NEW_SET_NAME)),
+    }
+}
+
+fn file_dialog(pick: Pick) -> AsyncFileDialog {
+    let (filters, name) = dialog_takes(pick);
+    let dialog = AsyncFileDialog::new();
+    let dialog = match name {
+        Some(name) => dialog.set_file_name(name),
+        None => dialog,
+    };
+    filters
+        .into_iter()
+        .fold(dialog, |dialog, (kind, extensions)| {
+            dialog.add_filter(kind, extensions)
+        })
 }
 
 pub(crate) fn title_text(path: Option<&std::path::Path>, dirty: bool) -> String {
@@ -112,8 +157,7 @@ pub(crate) fn continue_intent(app: &mut App, intent: Intent) -> Task<Message> {
         }
         Intent::Open => Task::perform(
             async {
-                AsyncFileDialog::new()
-                    .add_filter("qtable project", &["ron"])
+                file_dialog(Pick::Open)
                     .pick_file()
                     .await
                     .map(|file| file.path().to_path_buf())
@@ -133,9 +177,7 @@ pub(crate) fn start_save(app: &App, after: Option<Intent>, force_picker: bool) -
     } else {
         Task::perform(
             async {
-                AsyncFileDialog::new()
-                    .add_filter("qtable project", &["ron"])
-                    .set_file_name("Untitled.ron")
+                file_dialog(Pick::Save)
                     .save_file()
                     .await
                     .map(|file| file.path().to_path_buf())
@@ -190,10 +232,13 @@ pub(crate) fn finish_save(
             app.path = Some(path);
             app.saved_content = stamp.content;
             app.status.clear_transient();
+            // It may be a preset the Browser lists.
+            let listed = crate::browser::presets::update(app, Rescan);
             if let Some(intent) = after {
                 // Re-prompt if edits landed while saving, before discarding or closing.
-                return request_intent(app, intent);
+                return Task::batch([listed, request_intent(app, intent)]);
             }
+            return listed;
         }
         Err(error) => app.status.show_error(error),
     }

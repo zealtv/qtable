@@ -192,7 +192,10 @@ fn sensitivity_reads_and_types_as_a_percentage_from_1_to_1000() {
     assert_eq!(parse_sensitivity(" 50 % "), Ok(0.5));
     assert_eq!(parse_sensitivity("1000%"), Ok(10.0));
     assert_eq!(parse_sensitivity("1"), Ok(0.01));
-    for refused in ["0", "0.5", "1001", "fast", "", "NaN", "inf"] {
+    for (past, end) in [("0", 0.01), ("-5", 0.01), ("1001", 10.0)] {
+        assert_eq!(parse_sensitivity(past), Ok(end), "{past}");
+    }
+    for refused in ["fast", "", "NaN", "inf"] {
         assert_eq!(
             parse_sensitivity(refused),
             Err("Enter a percentage between 1 and 1000".into()),
@@ -257,7 +260,8 @@ fn limits_format_and_parse_in_their_own_units() {
     assert_eq!(format_limit(&window, ACTIVATOR_WINDOW[0]), "50.4%");
     assert_eq!(parse_limit(&window, "50%"), Ok(0.5));
     assert_eq!(parse_limit(&window, " 25 "), Ok(0.25));
-    assert!(parse_limit(&window, "120").is_err());
+    assert_eq!(parse_limit(&window, "120"), Ok(1.0), "the nearest end");
+    assert!(parse_limit(&window, "most").is_err());
 
     let choices = Limits::Choice(vec!["None".into(), "1 Bar".into()]);
     assert_eq!(format_limit(&choices, 1.0), "1 Bar");
@@ -271,7 +275,8 @@ fn limits_format_and_parse_in_their_own_units() {
     };
     assert_eq!(format_limit(&volume, 0.5), "0.50");
     assert_eq!(parse_limit(&volume, "0.25"), Ok(0.25));
-    assert!(parse_limit(&volume, "2").unwrap_err().contains("between"));
+    assert_eq!(parse_limit(&volume, "2"), Ok(1.0));
+    assert_eq!(parse_limit(&volume, "-2"), Ok(0.0));
     assert!(parse_limit(&volume, "nan").is_err());
 
     let steps = Limits::Number {

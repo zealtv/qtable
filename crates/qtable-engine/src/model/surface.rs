@@ -88,6 +88,13 @@ pub struct SurfaceDevice {
     pub definition: DefinitionId,
     #[serde(default, skip_serializing_if = "Path::is_empty")]
     pub path: Path,
+    /// Whether this Surface sends its values by itself, as Play makes it (format 30). It belongs
+    /// to the instance, not the definition.
+    #[serde(
+        default = "super::device::yes",
+        skip_serializing_if = "super::device::is_true"
+    )]
+    pub send_at_play: bool,
     /// Declared here, never on the shared definition: each Surface chooses for itself.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub variables: Vec<PathVariable>,
@@ -102,6 +109,7 @@ impl SurfaceDevice {
         Self {
             definition,
             path: Path::default(),
+            send_at_play: true,
             variables: Vec::new(),
             values: SurfaceValues::default(),
         }
@@ -154,10 +162,11 @@ impl ParameterDef {
         self.fields.iter().find(|f| &f.key == key)
     }
     /// The spec of the field at `position`, named as its face labels it: the parameter's own
-    /// name when it has one field, else the field's ("X", or "Arg 2" when unnamed).
+    /// name for the only field with a control, else the field's ("X", or "Arg 2" when unnamed).
+    /// A field that takes a variable has no control on the face, so it doesn't count.
     pub fn field_spec(&self, position: usize) -> Option<ParameterSpec> {
         let field = self.fields.get(position)?;
-        Some(if self.fields.len() == 1 {
+        Some(if FieldDef::only_control(&self.fields) == Some(position) {
             field.spec_named(self.display_name())
         } else {
             field.spec_named(&field.display_name(position))
@@ -267,7 +276,7 @@ impl Track {
                     device
                         .surface_view(definitions)
                         .is_some_and(|t| t.instance.pins_fit(&event.variables)),
-                    "a hit pins a path variable its Surface doesn't declare, or a value outside its set",
+                    "a hit pins a variable its Surface doesn't declare, or a value outside its set",
                 )?;
             }
         }

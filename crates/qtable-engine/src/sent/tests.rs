@@ -419,6 +419,63 @@ fn a_scope_picks_messages_by_track_or_output() {
 }
 
 #[test]
+fn a_devices_scope_admits_only_what_the_named_devices_of_its_track_sent() {
+    let (tap, mut log) = channel(QUEUE);
+    log.switch().set(true);
+    let hit = |track, device: Option<u64>| {
+        let device = device.map(DeviceId);
+        Source::hit(TrackId(track), crate::model::ClipId(1), 0, device)
+    };
+    let stream = Source::Generator {
+        track: TrackId(1),
+        device: DeviceId(8),
+        key: crate::source::KeyId::of("point"),
+    };
+    for (address, source) in [
+        ("/clip", hit(1, None)),
+        ("/seven", hit(1, Some(7))),
+        ("/eight", stream),
+        ("/nine", hit(1, Some(9))),
+        ("/other-track", hit(2, Some(7))),
+        ("/output", Source::Output(OUT)),
+    ] {
+        let sent = SentMessage {
+            at: Instant::now(),
+            output: OUT,
+            track: source.track(),
+            source,
+            kind: MessageKind::Event,
+            address: address.into(),
+            args: vec![],
+        };
+        tap.queue.try_send(sent).unwrap();
+    }
+    log.drain();
+    let shown = |devices: &[u64]| -> (Vec<String>, Vec<String>) {
+        let scope = SentScope::Devices {
+            track: TrackId(1),
+            devices: devices.iter().copied().map(DeviceId).collect(),
+        };
+        let mut lines: Vec<_> = log.recent(&scope, 10);
+        lines.reverse();
+        let rows = log.table(&scope, Instant::now());
+        (
+            lines.into_iter().map(|sent| sent.address).collect(),
+            rows.into_iter().map(|row| row.address).collect(),
+        )
+    };
+    let same = |addresses: &[&str]| {
+        let mut sorted: Vec<String> = addresses.iter().map(|a| a.to_string()).collect();
+        let sent = sorted.clone();
+        sorted.sort();
+        (sent, sorted)
+    };
+    assert_eq!(shown(&[7]), same(&["/seven"]));
+    assert_eq!(shown(&[7, 8]), same(&["/seven", "/eight"]));
+    assert_eq!(shown(&[]), same(&[]));
+}
+
+#[test]
 fn a_watch_counts_while_it_lives() {
     let watchers = Arc::new(AtomicUsize::new(0));
     let first = SentWatch::new(&watchers);

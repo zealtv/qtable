@@ -1,10 +1,11 @@
 # Environment variables
 
-qtable reads four environment variables. Each is optional and changes only the behaviour named here.
+qtable reads five environment variables. Each is optional and changes only the behaviour named here.
 
 | Variable | Effect |
 | --- | --- |
 | `QTABLE_SETTINGS_PATH` | The GUI reads and writes its per-machine preferences (MIDI ports, the meter kind and the like) at this path instead of the default `config.ron` in the platform's configuration folder, so a test run leaves real preferences alone. |
+| `QTABLE_LIBRARY_PATH` | The folder that holds your library of device presets (its `Presets` folder), instead of `qtable/User Library` in your Documents folder. |
 | `QTABLE_MIDI_DEBUG` | When set to anything, the GUI prints each MIDI input message, timestamped, to stderr. |
 | `QTABLE_DISABLE_REALTIME` | When set to anything, the scheduler thread skips the macOS realtime time-constraint policy and keeps only its high-priority quality of service; for A/B timing comparisons and troubleshooting. Other systems already run without it. |
 | `QTABLE_SCHEDULER_POLICY_DIAGNOSTICS` | When set to anything, the scheduler prints once to stderr which thread policy it ended up with (macOS). |

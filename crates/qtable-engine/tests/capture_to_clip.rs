@@ -349,7 +349,7 @@ fn a_capture_of_a_path_variable_sends_to_the_captured_box() {
     };
     assert!(
         edit::device_arguments(&p, RIG, kick).contains(&r#box),
-        "a whole-device capture holds the path variable"
+        "a whole-device capture holds the variable"
     );
     store(&mut p, RIG, &r#box, 2.0);
     store(&mut p, RIG, &level, 0.6);

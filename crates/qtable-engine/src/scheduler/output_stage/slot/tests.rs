@@ -36,6 +36,7 @@ fn settings(mode: SendMode, threshold: f64, delay_ms: f64) -> Settings {
         mode,
         thresholds: Arc::from([threshold]),
         delay_ms,
+        send_at_play: true,
     }
 }
 
@@ -356,6 +357,7 @@ fn typed_values_keep_their_wire_type_and_threshold_in_delayed_history() {
             mode: SendMode::Continuous,
             thresholds: Arc::from([10.0]),
             delay_ms: 100.0,
+            send_at_play: true,
         },
         now,
     );
@@ -407,6 +409,7 @@ fn thresholds_compare_each_changed_field_in_sent_units() {
             mode: SendMode::Continuous,
             thresholds: Arc::from([0.0, 0.5]),
             delay_ms: 0.0,
+            send_at_play: true,
         },
         now,
     );
@@ -520,7 +523,7 @@ fn variable_path(
     };
     let variables: Arc<[PathVariable]> = vec![variable].into();
     Some(Arc::new(
-        VariableAddress::new("/{box}/gain", parameter, &variables).unwrap(),
+        VariableAddress::new("/{box}/gain", parameter, &variables, &[]).unwrap(),
     ))
 }
 
@@ -647,7 +650,7 @@ impl Seam {
         let variables: Arc<[crate::model::PathVariable]> = instance.variables.clone().into();
         let parameter = crate::model::ParameterRef::path_variables(TrackId(1), DeviceId(1));
         let variables =
-            Arc::new(VariableAddress::new("/{box}/gain", parameter, &variables).unwrap());
+            Arc::new(VariableAddress::new("/{box}/gain", parameter, &variables, &[]).unwrap());
         let planner = crate::scheduler::Planner::new(project.clone(), Duration::ZERO).unwrap();
         let mut values = Values::default();
         values.sync(&planner, &crate::clock::InternalClock::default(), start);
@@ -679,6 +682,22 @@ impl Seam {
             .update_parameters(&Arc::new(self.project.clone()), at, &[field]);
     }
 
+    /// A slot at the fixed address `/gain` holding 0.5, whose one argument takes `box`.
+    fn filled(&self, settings: Settings, start: Instant) -> Slot {
+        use crate::model::{DeviceId, FieldDef, FieldKey, FieldType, ParameterRef, TrackId};
+        let surface = self.project.tracks[0].devices[0].surface().unwrap();
+        let variables: Arc<[crate::model::PathVariable]> = surface.variables.clone().into();
+        let parameter = ParameterRef::path_variables(TrackId(1), DeviceId(1));
+        let taking = FieldDef {
+            variable: Some("box".into()),
+            ..FieldDef::new(FieldKey("n".into()), FieldType::Float, true)
+        };
+        let filled = VariableAddress::new("/gain", parameter, &variables, &[taking]).unwrap();
+        let mut slot = Slot::new("/gain".into(), 0.5, settings, start);
+        slot.set_variables(Some(Arc::new(filled)));
+        slot
+    }
+
     /// What a frame at `at` sends for `slot`, as the stage sends it.
     fn send(&self, slot: &mut Slot, at: Instant, runs: &[Run]) -> Option<(String, f32)> {
         let pick = slot.prepare(at, FRAME, runs, false, &self.values).pick?;
@@ -689,6 +708,85 @@ impl Seam {
         slot.sent_at(pick.value, at);
         Some((slot.address_now().to_owned(), value))
     }
+}
+
+#[test]
+fn an_argument_s_variable_taken_away_leaves_the_last_send_uncomparable() {
+    let start = Instant::now();
+    let seam = Seam::new(start);
+    let mut slot = seam.filled(continuous(), start);
+    assert_eq!(seam.send(&mut slot, ms(start, 0), &[]), to("/gain", 0.5));
+    let sent = slot.arguments_now(&slot.value());
+    assert_eq!(sent, [rosc::OscType::Float(0.0)], "the variable's value");
+    // The argument has its own control again: that alone owes nothing.
+    slot.set_variables(None);
+    assert!(wants(&slot, &[]).is_empty());
+    assert_eq!(seam.send(&mut slot, ms(start, 20), &[]), None);
+    assert_eq!(
+        slot.arguments_now(&slot.value()),
+        [rosc::OscType::Float(0.5)]
+    );
+    // 0.5 never went out: moved away and back between two frames, it goes.
+    slot.edit(0.6, ms(start, 21));
+    slot.edit(0.5, ms(start, 22));
+    assert_eq!(seam.send(&mut slot, ms(start, 40), &[]), to("/gain", 0.5));
+}
+
+#[test]
+fn a_value_counts_as_sent_only_with_the_arguments_its_variables_filled() {
+    let start = Instant::now();
+    let mut seam = Seam::new(start);
+    let mut slot = seam.filled(continuous(), start);
+    let gain = to("/gain", 0.5);
+    assert_eq!(seam.send(&mut slot, ms(start, 0), &[]), gain);
+    // The variable alone owes nothing.
+    seam.hand_move("box", 2, ms(start, 5));
+    assert!(wants(&slot, &[]).is_empty());
+    assert_eq!(seam.send(&mut slot, ms(start, 20), &[]), None);
+    // 0.5 comes back between two frames: it went with 0, so it goes with 2, and then no more.
+    slot.edit(0.6, ms(start, 21));
+    slot.edit(0.5, ms(start, 22));
+    assert_eq!(seam.send(&mut slot, ms(start, 40), &[]), gain);
+    assert_eq!(
+        slot.arguments_now(&slot.value()),
+        [rosc::OscType::Float(2.0)]
+    );
+    slot.edit(0.6, ms(start, 41));
+    slot.edit(0.5, ms(start, 42));
+    assert_eq!(seam.send(&mut slot, ms(start, 60), &[]), None);
+}
+
+#[test]
+fn the_threshold_holds_a_value_back_only_with_the_same_filled_arguments() {
+    let start = Instant::now();
+    let mut seam = Seam::new(start);
+    let mut slot = seam.filled(settings(SendMode::Continuous, 0.1, 0.0), start);
+    assert_eq!(seam.send(&mut slot, ms(start, 0), &[]), to("/gain", 0.5));
+    slot.edit(0.55, ms(start, 19));
+    assert_eq!(seam.send(&mut slot, ms(start, 20), &[]), None, "held");
+    assert_eq!(seam.send(&mut slot, ms(start, 40), &[]), to("/gain", 0.55));
+    // As small a move, once the variable has changed: nothing went there to hold it against.
+    seam.hand_move("box", 2, ms(start, 45));
+    slot.edit(0.6, ms(start, 59));
+    assert_eq!(seam.send(&mut slot, ms(start, 60), &[]), to("/gain", 0.6));
+}
+
+#[test]
+fn a_refresh_whose_send_at_play_is_off_repeats_only_with_the_same_filled_arguments() {
+    let start = Instant::now();
+    let mut seam = Seam::new(start);
+    let mut slot = seam.filled(silent_at_play(SendMode::Continuous), start);
+    let refreshes = |seam: &Seam, slot: &mut Slot, at: Instant| {
+        let pick = slot.prepare(at, FRAME, &[], true, &seam.values).pick;
+        pick.map(|pick| slot.sent_at(pick.value, at)).is_some()
+    };
+    slot.edit(0.75, ms(start, 1));
+    assert_eq!(seam.send(&mut slot, ms(start, 20), &[]), to("/gain", 0.75));
+    assert!(refreshes(&seam, &mut slot, ms(start, 40)));
+    seam.hand_move("box", 2, ms(start, 45));
+    assert!(!refreshes(&seam, &mut slot, ms(start, 60)), "another box");
+    seam.hand_move("box", 0, ms(start, 65));
+    assert!(refreshes(&seam, &mut slot, ms(start, 80)), "the same box");
 }
 
 #[test]
@@ -790,4 +888,83 @@ fn a_project_s_stored_values_are_read_once_per_project() {
         seam.variables.steps(&seam.values, ms(start, 40), &mut memo)[0],
         1
     );
+}
+
+/// With Send at Play off (decided 2026-12-23) a value goes only once its control moves.
+fn silent_at_play(mode: SendMode) -> Settings {
+    Settings {
+        send_at_play: false,
+        ..settings(mode, 0.0, 0.0)
+    }
+}
+
+/// Whether a Refresh step at `at` sends the slot's value.
+fn refreshes(slot: &mut Slot, at: Instant) -> bool {
+    let pick = slot
+        .prepare(at, FRAME, &[], true, &Values::default())
+        .pick
+        .inspect(|pick| assert!(!pick.forced, "a repeat"));
+    pick.map(|pick| slot.sent_at(pick.value, at)).is_some()
+}
+
+#[test]
+fn a_slot_whose_send_at_play_is_off_owes_nothing_by_itself() {
+    let start = Instant::now();
+    let mut slot = Slot::new(
+        "/level".into(),
+        1.0,
+        silent_at_play(SendMode::Continuous),
+        start,
+    );
+    assert!(wants(&slot, &[]).is_empty(), "a route that opened");
+    slot.start(ms(start, 10));
+    assert!(wants(&slot, &[]).is_empty(), "Play");
+    slot.resend(ms(start, 10));
+    assert!(wants(&slot, &[]).is_empty(), "a new address");
+    slot.edit(0.5, ms(start, 30));
+    assert_eq!(
+        sends(&mut slot, start, &[20, 40, 60], &[]),
+        [None, Some(0.5), None]
+    );
+    // What a move owed goes to the new address; what had gone doesn't go again.
+    slot.edit(0.75, ms(start, 70));
+    slot.resend(ms(start, 70));
+    assert_eq!(sends(&mut slot, start, &[80], &[]), [Some(0.75)]);
+    slot.resend(ms(start, 90));
+    assert_eq!(sends(&mut slot, start, &[100], &[]), [None]);
+}
+
+#[test]
+fn a_slot_whose_send_at_play_is_off_learns_what_automation_holds_as_it_arrives() {
+    let start = Instant::now();
+    let quiet = silent_at_play(SendMode::Continuous);
+    let mut slot = Slot::new("/level".into(), 1.0, quiet, start);
+    slot.sample(0.5.into(), start);
+    assert!(wants(&slot, &[]).is_empty());
+    assert!(slot.value().same(&0.5.into()));
+    slot.sample(0.5.into(), ms(start, 20));
+    assert_eq!(sends(&mut slot, start, &[20], &[]), [None]);
+    slot.sample(0.75.into(), ms(start, 40));
+    assert_eq!(sends(&mut slot, start, &[40], &[]), [Some(0.75)]);
+}
+
+#[test]
+fn a_refresh_whose_send_at_play_is_off_repeats_only_the_last_send() {
+    let start = Instant::now();
+    let quiet = silent_at_play(SendMode::Continuous);
+    let mut slot = Slot::new("/level".into(), 1.0, quiet, start);
+    assert!(!refreshes(&mut slot, start), "nothing sent yet");
+    // An envelope's jump is forced; a repeat of what it sent isn't.
+    slot.jump(0.5.into(), ms(start, 20), &Values::default());
+    assert_eq!(sends(&mut slot, start, &[20], &[]), [Some(0.5)]);
+    assert!(refreshes(&mut slot, ms(start, 40)));
+    slot.resend(ms(start, 50));
+    assert!(!refreshes(&mut slot, ms(start, 60)), "a new address");
+    // A value its device was off for never went.
+    slot.edit(0.75, ms(start, 70));
+    assert_eq!(sends(&mut slot, start, &[80], &[]), [Some(0.75)]);
+    slot.edit(0.25, ms(start, 90));
+    slot.prepare(ms(start, 100), FRAME, &[], false, &Values::default());
+    slot.drop_value();
+    assert!(!refreshes(&mut slot, ms(start, 120)), "a value dropped");
 }

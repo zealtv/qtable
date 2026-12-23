@@ -1,4 +1,5 @@
-//! A message reads a path variable of its track's Surface, `{path.box}` (decided 2026-12-22): by
+//! A message reads a path variable of its track's Surface, `{var.box}` or `{path.box}`, the word release
+//! 4.6.0 shipped (decided 2026-12-22, `var.` 2026-12-23): by
 //! the name the PATH cell shows, in an argument or in the address, with a rename rewriting the
 //! messages that read it. Typed and checked against the track, stored as its text, and one that
 //! comes to name nothing stays as typed and sends nothing.
@@ -238,7 +239,7 @@ fn a_variable_made_by_the_app_and_renamed_reads_by_the_name_it_shows() {
     // Its key, which nothing shows, reads nothing.
     assert_eq!(
         type_lane(&mut p, "/x {path.var}").unwrap_err(),
-        "no path variable 'var' on this track's Surface: box"
+        "no variable 'var' on this track's Surface: box"
     );
 }
 
@@ -276,11 +277,13 @@ fn a_rename_rewrites_the_reads_on_its_track_and_one_undo_restores_them() {
         "/c {pick(0, rand(0, path.box); a)}\n-- path.box\n/d {pick(\"path.box\", b)} path.box",
         "/e {path.box-2}",
         "/{pick(\"path.box\", path.box-2, path.box)}/f",
+        "/{var.box}/g {path.box + var.box} {pick(\"var.box\", b)} {var.box-2} var.box",
     ];
     for text in typed {
         type_lane(&mut p, text).unwrap();
     }
     type_row(&mut p, "/row/{path.box}").unwrap();
+    type_row(&mut p, "/row {var.box}").unwrap();
     type_row(&mut p, "/plain 1").unwrap();
     type_on(&mut p, OTHER, "/{path.box}/x 1").unwrap();
     let (lanes_before, rows_before) = (lanes(&p, LAYER), rows(&p));
@@ -294,7 +297,7 @@ fn a_rename_rewrites_the_reads_on_its_track_and_one_undo_restores_them() {
         },
     };
     let report = engine.execute(Command::Edit(edit)).unwrap();
-    assert_eq!((report.renamed_messages, report.stranded_messages), (5, 0));
+    assert_eq!((report.renamed_messages, report.stranded_messages), (7, 0));
     let renamed = engine.project();
     let expected: Vec<String> = [
         "/{path.seat}/x 1",
@@ -302,11 +305,15 @@ fn a_rename_rewrites_the_reads_on_its_track_and_one_undo_restores_them() {
         "/c {pick(0, rand(0, path.seat); a)}\n-- path.box\n/d {pick(\"path.box\", b)} path.box",
         "/e {path.box-2}",
         "/{pick(\"path.box\", path.box-2, path.seat)}/f",
+        "/{var.seat}/g {path.seat + var.seat} {pick(\"var.box\", b)} {var.box-2} var.box",
     ]
     .map(str::to_owned)
     .to_vec();
     assert_eq!(lanes(renamed, LAYER), expected);
-    assert_eq!(rows(renamed), ["/row/{path.seat}", "/plain 1"]);
+    assert_eq!(
+        rows(renamed),
+        ["/row/{path.seat}", "/row {var.seat}", "/plain 1"]
+    );
     assert_eq!(lanes(renamed, OTHER), ["/{path.box}/x 1"]);
     assert_eq!(renamed.dangling_messages(), 0);
     engine.execute(Command::Undo).unwrap();
@@ -330,7 +337,7 @@ fn a_rename_into_a_clash_leaves_the_text_and_counts_it_stranded() {
     assert_eq!(address(&p, "/{path.box}/x 1"), None);
     assert_eq!(
         type_lane(&mut p, "/y {path.group}").unwrap_err(),
-        "two Surfaces on this track have a path variable 'group'"
+        "two Surfaces on this track have a variable 'group'"
     );
     // Renaming one of them again gives each its own name back: only a reference that reads
     // this variable is rewritten, so the text that waited stays.
@@ -385,7 +392,7 @@ fn two_surfaces_whose_variables_share_a_key_each_read_by_name() {
     // The known names come in chain order.
     assert_eq!(
         type_lane(&mut p, "/x {path.bx}").unwrap_err(),
-        "no path variable 'bx' on this track's Surface: box, group"
+        "no variable 'bx' on this track's Surface: box, group"
     );
 }
 
@@ -482,9 +489,9 @@ fn a_refusal_says_how_to_spell_the_read() {
     let mut p = boxes();
     let mut refused = |text: &str| type_lane(&mut p, text).unwrap_err();
     for text in ["/{box}/x", "/x {box}", "/a/{box} {pik(1)}"] {
-        assert_eq!(refused(text), "did you mean {path.box}?", "{text}");
+        assert_eq!(refused(text), "did you mean {var.box}?", "{text}");
     }
-    assert_eq!(refused("/a\n/{box}/x"), "Line 2: did you mean {path.box}?");
+    assert_eq!(refused("/a\n/{box}/x"), "Line 2: did you mean {var.box}?");
     assert_eq!(
         refused("/{bx}/x"),
         "a plain value needs no braces: bx",
@@ -492,27 +499,42 @@ fn a_refusal_says_how_to_spell_the_read() {
     );
     assert_eq!(
         refused("/x {path.box-1}"),
-        "no path variable 'box-1' on this track's Surface: box; to subtract, write path.box - 1"
+        "no variable 'box-1' on this track's Surface: box; to subtract, write path.box - 1"
     );
     for (text, why) in [
         (
             "/x {path.box.x}",
-            "a path variable is read by its name: {path.box}",
+            "a variable is read by its name: {var.box}",
         ),
         (
             "/x {path.box[0]}",
-            "a path variable is read by its name: {path.box}",
+            "a variable is read by its name: {var.box}",
+        ),
+        ("/x {path.}", "a variable is read by its name: {var.box}"),
+        ("/x {path}", "path needs a variable's name: {var.box}"),
+        ("/x {var}", "var needs a variable's name: {var.box}"),
+        ("var = 1", "var needs a variable's name: var.box"),
+        ("/x {var.}", "a variable is read by its name: {var.box}"),
+        ("/x {Var.box}", "the scope is lowercase: var.box"),
+        ("/x {var.Box}", "a variable's name is lowercase: var.box"),
+        ("var.box", "a setter needs an = and a value: var.box = 0.5"),
+        ("/x {var. box}", "a read has no spaces in it: var.box"),
+        ("/x {var .box}", "a read has no spaces in it: var.box"),
+        (
+            "/x {-var.box}",
+            "a minus goes between two values; to negate, write 0 - var.box",
         ),
         (
-            "/x {path.}",
-            "a path variable is read by its name: {path.box}",
+            "/x {var.box-1}",
+            "no variable 'box-1' on this track's Surface: box; to subtract, write \
+             var.box - 1",
         ),
-        ("/x {path}", "path needs a path variable's name: {path.box}"),
+        (
+            "/x {var.box = 3}",
+            "a setter needs a line of its own: var.box = 3",
+        ),
         ("/x {Path.box}", "the scope is lowercase: path.box"),
-        (
-            "/x {path.Box}",
-            "a path variable's name is lowercase: path.box",
-        ),
+        ("/x {path.Box}", "a variable's name is lowercase: path.box"),
         ("/x {path. box}", "a read has no spaces in it: path.box"),
         (
             "/x {-path.box}",
@@ -527,7 +549,7 @@ fn a_refusal_says_how_to_spell_the_read() {
     let mut none = project();
     assert_eq!(
         type_lane(&mut none, "/x {path.box}").unwrap_err(),
-        "no path variable 'box' on this track's Surface, which has none"
+        "no variable 'box' on this track's Surface, which has none"
     );
 }
 
@@ -626,6 +648,62 @@ fn a_mix_of_numbers_and_names_can_be_set() {
         apply(&mut p, edit).unwrap_err(),
         "Line 2: path.box has numbers and names among its values, so it reads only in an address"
     );
+}
+
+/// `var.box` and `path.box` are two spellings of one read: each reads, sets, draws and stores alike, and
+/// each stays as typed.
+#[test]
+fn var_and_path_read_one_variable_and_stay_as_typed() {
+    let read = |text: &str| Expression::parse(text, Place::Argument).unwrap();
+    for (var, path) in [("var.box", "path.box"), ("(var.box)", "(path.box)")] {
+        assert_eq!(read(var).reference(), read(path).reference());
+        assert_eq!((read(var).text(), read(path).text()), (var, path));
+    }
+    assert_eq!(read("var.box + path.box").references().len(), 1);
+    // They draw alike, on the key that `path.` shipped with, so no saved set draws anew.
+    for (var, path) in [
+        ("rand(0, var.box)", "rand(0, path.box)"),
+        ("pick(var.box, 100)", "pick(path.box, 100)"),
+        (
+            "pick(0, rand(0, var.box - 1))",
+            "pick(0, rand(0, path.box - 1))",
+        ),
+    ] {
+        assert_eq!(read(var).key(), read(path).key(), "{var}");
+    }
+    assert_eq!(read("rand(0, path.box)").key(), 6418745479108229409);
+    assert_ne!(
+        read("rand(0, var.box)").key(),
+        read("rand(0, var.seat)").key()
+    );
+
+    let mut p = boxes();
+    let both = "/{var.box}/{path.box} {var.box + 1} {path.box + 1}";
+    type_lane(&mut p, both).unwrap();
+    assert_eq!(
+        sent(&p, both),
+        Some(("/2/2".into(), vec![OscType::Int(3), OscType::Int(3)]))
+    );
+    for text in ["var.box = 3", "var.box += path.box", "path.box = 3"] {
+        type_lane(&mut p, text).unwrap();
+        type_row(&mut p, text).unwrap();
+    }
+    assert_eq!(p.dangling_messages(), 0);
+    // The file holds each as typed, and opens to the same set.
+    let path = std::env::temp_dir().join(format!("qtable-var-reads-{}.qtable", std::process::id()));
+    file::save(&path, &p).unwrap();
+    let opened = file::load(&path).unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(lanes(&opened, LAYER), lanes(&p, LAYER));
+    assert_eq!(
+        rows(&opened),
+        ["var.box = 3", "var.box += path.box", "path.box = 3"]
+    );
+
+    // Removing the variable strands them all alike: the message, and each setter's lane and row.
+    let variable = key_of(&p, FIRST, "box");
+    surface(&mut p, FIRST, SurfaceEdit::RemoveVariable(variable)).unwrap();
+    assert_eq!(p.dangling_messages(), 7);
 }
 
 /// `surface.box` and `path.box` are two things: a parameter by key and a variable by name. Neither

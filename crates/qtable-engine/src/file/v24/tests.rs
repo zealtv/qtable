@@ -1,5 +1,5 @@
 //! The frozen format 24 reader against sets the format-24 writer saved.
-use crate::file::{self, FileError};
+use crate::file::{self, FileError, scratch};
 use crate::model::{Lane, Project};
 use std::{fs, path::PathBuf};
 
@@ -13,10 +13,6 @@ fn fixtures() -> Vec<PathBuf> {
     paths.sort();
     assert_eq!(paths.len(), 4, "format-24 fixtures went missing: {paths:?}");
     paths
-}
-
-fn scratch(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("qtable-v24-{name}-{}.ron", std::process::id()))
 }
 
 /// Load `text` as a set file, through the reader its header names.

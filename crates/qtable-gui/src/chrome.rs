@@ -6,6 +6,7 @@ use crate::{
     grid::Row,
     info::{self, Id},
     messages::Message,
+    sidebar::ColumnView,
     status, transport,
 };
 use iced::keyboard::{Key, Modifiers};
@@ -287,6 +288,7 @@ pub(crate) fn view<'a>(
                 app.project(),
                 &app.snapshot.automation,
                 &app.receivers,
+                &app.presets,
             )
         });
         let clip = clip.map(|clip| detail_pane(app, clip, crate::detail_switch::View::Clip));
@@ -318,10 +320,10 @@ pub(crate) fn view<'a>(
     // when the mode ends.
     if app.map_mode.on {
         workspace = workspace.push(focus_area(crate::map_mode::list_view(app), Focus::Browser));
-        workspace = workspace.push(dividers::handle(Divider::Browser, true));
+        workspace = workspace.push(dividers::handle(Divider::Column(ColumnView::Browser), true));
     } else if app.chrome.browser_open {
-        workspace = workspace.push(focus_area(crate::browser::view(app), Focus::Browser));
-        workspace = workspace.push(dividers::handle(Divider::Browser, true));
+        workspace = workspace.push(focus_area(crate::sidebar::view(app), Focus::Browser));
+        workspace = workspace.push(dividers::handle(Divider::Column(app.sidebar.view), true));
     }
     workspace = workspace.push(main);
 
@@ -334,7 +336,8 @@ pub(crate) fn view<'a>(
                     &app.info,
                     app.project(),
                     &app.snapshot.automation,
-                    &app.receivers
+                    &app.receivers,
+                    &app.presets,
                 ))
                 .height(Length::Fixed(120.0)),
                 Space::new().width(Length::Fill)

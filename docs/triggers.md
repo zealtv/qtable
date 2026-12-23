@@ -6,9 +6,9 @@ sends many fixed messages that you want to pick by position: a list of cues, 49 
 number, a bank of presets. A Control Surface defines typed events and parameters you control; Triggers
 holds the message as you type it, with nothing to define first.
 
-The set [examples/triggers.ron](../examples/triggers.ron) holds one: 49 debug-id rows with a range
-of notes learned across them, and two clips that hit them. Open it with `./qtable-gui examples/triggers.ron`,
-or play it headless with `./qtable play examples/triggers.ron`.
+The set [examples/triggers.qtable](../examples/triggers.qtable) holds one: 49 debug-id rows with a range
+of notes learned across them, and two clips that hit them. Open it with `./qtable-gui examples/triggers.qtable`,
+or play it headless with `./qtable play examples/triggers.qtable`.
 
 ## Adding one and typing rows
 
@@ -32,13 +32,13 @@ At most 128 rows sit in a list. Two rows may hold the same message.
 
 The device's Path goes between the track's and the row's, so under a track `/lights` a list with
 Path `/debug` and a row `/id 3` sends `/lights/debug/id 3`, to the output after its own prefix. A
-Path holds no `{variable}`: path variables belong to a Control Surface. A row that starts with `abs` ignores
+Path holds no `{variable}`: variables belong to a Control Surface. A row that starts with `abs` ignores
 every Path, the output's, the track's and the device's.
 
 ## Filling many rows at once
 
 In the new-row field, a line with one brace group of values makes a row for each value, in the syntax
-path variables use. A group fills only when it holds `..` or a comma outside brackets and quotes:
+variables use. A group fills only when it holds `..` or a comma outside brackets and quotes:
 
 | Typed | Makes |
 | --- | --- |
@@ -101,7 +101,7 @@ Each message gets the device's Path unless it starts with `abs`. Device On gates
 
 A [setter](expressions.md#setters) writes a value on the track's Control Surface: `surface.cue += 1`
 above `/cue/go {surface.cue}` makes a pad that sends the next cue at each press, as the row "Press me" does in the
-scene Rows of [examples/surfaces.ron](../examples/surfaces.ron). A press runs it once,
+scene Rows of [examples/surfaces.qtable](../examples/surfaces.qtable). A press runs it once,
 whatever the track's outputs, and on a muted track too, where the row's messages stay silent.
 
 To type a block, select the row and type in its message field: Shift-Return adds a line under the
@@ -139,7 +139,7 @@ again when a set is opened, and a clip's hits and hand fires count apart. A draw
 not.
 A row may read a value of the Control Surface on its own track: `/fade {surface.opacity} 2000`, or
 `{target.…}`, alone or inside a larger expression (`/filter {surface.cutoff * 0.5}`), its address
-included. `{path.box}` reads a path variable of that Surface, so `/{path.box}/flash` fires at the box
+included. `{var.box}` reads a variable of that Surface, so `/{var.box}/flash` fires at the box
 the Surface points at. A hit in a clip reads it at the hit's beat, a press, a note or a key at the
 moment of the press. Where two Surfaces on the track have the key, `{surface("Layer B").opacity}` names
 one. A row that names nothing on its track sends nothing and says so. See

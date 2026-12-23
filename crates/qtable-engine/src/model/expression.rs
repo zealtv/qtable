@@ -77,12 +77,13 @@
 //! Inside a reference a hyphen belongs to the key (`surface.gain-2`), so a later minus needs a
 //! space before it.
 //!
-//! `{path.box}` (decided 2026-12-22) reads the path variable that its track's Surface shows as
-//! `box`: by **name**, as the Target Path's braces do, and a rename rewrites the messages that read
-//! it ([`Expression::renaming_reads`]). It gives a whole number where all the variable's values are
-//! numbers and text where all are names; one that mixes them may only stand in an address. Its
-//! numbers are bounded by the variable's values ([`ReadType`]), so arithmetic on it can be shown safe
-//! in an address.
+//! `{var.box}` (decided 2026-12-22, spelled `path.` in release 4.6.0; `var.` since 2026-12-23) reads
+//! the path variable that its track's Surface shows as `box`: by **name**, as the Target Path's
+//! braces do, and a rename rewrites the messages that read it ([`Expression::renaming_reads`]).
+//! `path.` reads the same and stays as typed. It gives a whole number where all the variable's
+//! values are numbers and text where all are names; one that mixes them may only stand in an
+//! address. Its numbers are bounded by the variable's values ([`ReadType`]), so arithmetic on it can
+//! be shown safe in an address.
 //!
 //! `{surface("Layer B").opacity}` (accepted 2026-12-21, built 2026-12-22) names the Surface too, by the
 //! name its title bar shows, for a track where two have the key. A rename of that Surface rewrites the
@@ -130,9 +131,10 @@ pub struct Reference {
     pub parameter: EntryKey,
     /// The argument; None names a parameter's only one.
     pub field: Option<FieldKey>,
-    /// The scope word it was typed with, [`Reference::SCOPE`] or [`Reference::OLD_SCOPE`], so
-    /// what qtable says about it spells it as the message does. Spelling only: two references
-    /// that name the same argument are equal whichever word each was typed with.
+    /// The scope word it was typed with, [`Reference::SCOPE`] or [`Reference::OLD_SCOPE`], or for
+    /// a path variable [`Reference::VARIABLE`] or [`Reference::OLD_VARIABLE`], so what qtable says
+    /// about it spells it as the message does. Spelling only: two references that name the same
+    /// argument are equal whichever word each was typed with.
     pub scope: &'static str,
     /// The Surface it names, by its shown name (`surface("Layer B").opacity`); None takes the one
     /// that has the key. A path variable's never has one.
@@ -237,15 +239,31 @@ impl Reference {
     /// accepted for good, and a reference keeps it as typed (decided 2026-12-21).
     pub const OLD_SCOPE: &str = "target";
 
-    /// The scope word of a path variable, which `parameter` then names by its shown name.
-    pub const PATH: &str = "path";
+    /// The scope word of a path variable, which `parameter` then names by its shown name (decided
+    /// 2026-12-23). Were a variable outside the Surface to share the word, the track's own Surface
+    /// would be asked first, so a name that reads today would keep its meaning.
+    pub const VARIABLE: &str = "var";
+
+    /// The scope word release 4.6.0 shipped for a path variable. It stays accepted for good, and a
+    /// reference keeps it as typed (decided 2026-12-23).
+    pub const OLD_VARIABLE: &str = "path";
 
     /// Every scope word a reference may open with.
-    const SCOPES: [&str; 3] = [Self::SCOPE, Self::OLD_SCOPE, Self::PATH];
+    const SCOPES: [&str; 4] = [
+        Self::SCOPE,
+        Self::OLD_SCOPE,
+        Self::VARIABLE,
+        Self::OLD_VARIABLE,
+    ];
 
     /// The scope `word` is, when a reference may open with it.
     fn scope_of(word: &str) -> Option<&'static str> {
         Self::SCOPES.into_iter().find(|scope| *scope == word)
+    }
+
+    /// Whether a read that opens with `scope` names a path variable.
+    fn names_variable(scope: &str) -> bool {
+        scope == Self::VARIABLE || scope == Self::OLD_VARIABLE
     }
 
     /// A reference to the path variable shown as `name`, as Copy Reference writes it.
@@ -253,14 +271,14 @@ impl Reference {
         Self {
             parameter: EntryKey(name.to_owned()),
             field: None,
-            scope: Self::PATH,
+            scope: Self::VARIABLE,
             surface: None,
         }
     }
 
     /// Whether it names a path variable, by its shown name, rather than a parameter by its key.
     pub fn is_variable(&self) -> bool {
-        self.scope == Self::PATH
+        Self::names_variable(self.scope)
     }
 
     /// A reference to `parameter`, and to `field` of a parameter with several, in the current
@@ -324,8 +342,8 @@ impl Reference {
         opening(self.scope, self.surface.as_deref())
     }
 
-    /// Whether the text between a pair of braces is spelled as a reference: `surface`, `target` or
-    /// `path` then a dot, as [`Expression::parse`] reads it, so a group that a fill would
+    /// Whether the text between a pair of braces is spelled as a reference: `surface`, `target`,
+    /// `var` or `path` then a dot, as [`Expression::parse`] reads it, so a group that a fill would
     /// otherwise take as a name (`{surface.opacity}`) is left for the message parser to read or
     /// refuse.
     pub fn spelled(inner: &str) -> bool {
@@ -335,12 +353,12 @@ impl Reference {
     /// Read a reference from `rest`, the text after `scope` (and the Surface it names, `surface`)
     /// and its dot; the refusals spell what comes before the dot as typed.
     fn parse(scope: &'static str, surface: Option<&str>, rest: &str) -> ModelResult<Self> {
-        let variable = scope == Self::PATH;
+        let variable = Self::names_variable(scope);
         let word = scope;
         let scope = opening(word, surface);
         let scope = scope.as_str();
         let usage = if variable {
-            "a path variable is read by its name: {path.box}".to_owned()
+            VARIABLE_USAGE.to_owned()
         } else {
             format!(
                 "a reference names a parameter by its key: {{{scope}.opacity}}, or one of its \
@@ -379,12 +397,15 @@ impl Reference {
             require(keys.len() == 1 && !rest.is_empty(), &usage)?;
             if rest.bytes().any(|c| c.is_ascii_uppercase()) {
                 return Err(ModelError(format!(
-                    "a path variable's name is lowercase: {scope}.{}",
+                    "a variable's name is lowercase: {scope}.{}",
                     rest.to_ascii_lowercase()
                 )));
             }
             validate_variable_name(rest)?;
-            return Ok(Self::variable(rest));
+            return Ok(Self {
+                scope: word,
+                ..Self::variable(rest)
+            });
         }
         require(
             keys.len() <= 2 && keys.iter().all(|key| !key.is_empty()),
@@ -408,6 +429,9 @@ impl Reference {
         })
     }
 }
+
+/// How a path variable is read, for a refusal of any other spelling.
+const VARIABLE_USAGE: &str = "a variable is read by its name: {var.box}";
 
 /// A read as far as its key's dot: the scope word, and the Surface's name in quotes where it names
 /// one, with the escapes a quoted name takes: `surface("Layer B")`.
@@ -448,7 +472,7 @@ fn key_error(key: &str) -> ModelError {
 }
 
 /// Whether a bare word is spelled as a read that braces round it would make one: a reference
-/// (`surface.opacity`, `target.opacity`, `path.box`), the count of hits or a time read (`hit.n`,
+/// (`surface.opacity`, `target.opacity`, `var.box`), the count of hits or a time read (`hit.n`,
 /// `clip.phase`).
 pub(crate) fn spelled_as_read(name: &str) -> bool {
     Reference::after_scope(name)
@@ -574,8 +598,8 @@ impl Expression {
         if let Some(scope) = scope
             && after.is_empty()
         {
-            return Err(ModelError(if scope == Reference::PATH {
-                "path needs a path variable's name: {path.box}".to_owned()
+            return Err(ModelError(if Reference::names_variable(scope) {
+                format!("{scope} needs a variable's name: {{var.box}}")
             } else {
                 format!("{scope} needs a parameter's key: {{{scope}.opacity}}")
             }));
@@ -659,8 +683,8 @@ impl Expression {
 
     /// The same expression with each read that `renamed` gives another for replaced, everything else
     /// as typed; None where it gives none: what a rename does to the messages that go by the name.
-    /// Only whole reads change: a quoted `"path.box"` and `path.box-2` stay. Each keeps the scope
-    /// word it was typed with.
+    /// Only whole reads change: a quoted `"var.box"` and `var.box-2` stay. Each keeps the scope
+    /// word it was typed with, whichever `renamed` gives.
     pub fn renaming_reads(&self, renamed: RenamedRead) -> Option<ModelResult<Self>> {
         if !self.references().iter().any(|read| renamed(read).is_some()) {
             return None;
@@ -672,7 +696,13 @@ impl Expression {
             for spot in Reader::new(inner, self.place()).read_spots()?.iter().rev() {
                 // Read on its own: `references` holds one spelling of each.
                 let read = Self::parse(&inner[spot.clone()], Place::Argument)?;
-                if let Some(new) = read.reference().and_then(renamed) {
+                if let Some(held) = read.reference()
+                    && let Some(new) = renamed(held)
+                {
+                    let new = Reference {
+                        scope: held.scope,
+                        ..new
+                    };
                     text.replace_range(lead + spot.start..lead + spot.end, &new.text());
                 }
             }
@@ -748,7 +778,7 @@ impl Expression {
             _ if self.place() == Place::Argument && mixed() => false,
             Root::Reference(_) => true,
             _ if self.reads.is_empty() => true,
-            // `/{path.box}`, the commonest, needs no reading again.
+            // `/{var.box}`, the commonest, needs no reading again.
             Root::Node(Node::Read { index, .. })
                 if read_type(*index).is_some_and(ReadType::is_address_part) =>
             {
@@ -1335,18 +1365,23 @@ fn expression_key(text: &str) -> u64 {
 /// [`expression_key`] over its text with each read closed by a byte no message can hold. So
 /// `rand(0, surface.gain - 2)` and `rand(0, surface.gain-2)`, which read apart, draw apart, while
 /// spaces elsewhere still don't count; and with the scope written the one way, `target.` and
-/// `surface.` draw alike.
+/// `surface.` draw alike, and so do `var.` and `path.`, on the key `path.` has had since release
+/// 4.6.0, so a set that draws with one draws as it did when it is typed with the other.
 fn reading_key(text: &str, reads: impl Iterator<Item = std::ops::Range<usize>>) -> u64 {
     let mut parts = String::with_capacity(text.len() + 8);
     let mut at = 0;
     for read in reads {
         parts.push_str(&text[at..read.start]);
         let spelled = &text[read.clone()];
-        // `target` is `surface` by its old word; a path variable is another thing.
-        let _ = match spelled.strip_prefix(Reference::OLD_SCOPE) {
-            Some(rest) => write!(parts, "{}{rest}\0", Reference::SCOPE),
-            None => write!(parts, "{spelled}\0"),
+        // `target` is `surface` by its old word, and `var` is `path` by its new one.
+        let (scope, rest) = if let Some(rest) = spelled.strip_prefix(Reference::OLD_SCOPE) {
+            (Reference::SCOPE, rest)
+        } else if let Some(rest) = spelled.strip_prefix(Reference::VARIABLE) {
+            (Reference::OLD_VARIABLE, rest)
+        } else {
+            ("", spelled)
         };
+        let _ = write!(parts, "{scope}{rest}\0");
         at = read.end;
     }
     parts.push_str(&text[at..]);

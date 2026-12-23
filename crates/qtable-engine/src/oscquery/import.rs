@@ -6,6 +6,8 @@
 //! the project but changes nothing, sends nothing and asks the receiver nothing, so a client can
 //! run it on any thread, show the report, and hand the edit to the engine as one command.
 
+mod variable;
+
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
@@ -14,12 +16,15 @@ use crate::edit::{ImportOutput, ImportReceiver, ImportSurface, ProjectEdit};
 use crate::model::{
     ChainGap, CurrentValue, DefinitionData, DefinitionSource, EntryKey, EntrySource, FieldDef,
     FieldKey, ModelError, Path, Project, SeedSource, SourceSnapshot, TrackId, validate_address,
+    validate_variable_name,
 };
 
 use super::map::{
     CategoryOverride, Endpoint, FormChoice, Mapping, current, holds, map, map_template,
 };
 use super::{Fetched, HostInfo, SourceNode, SourceTree};
+
+pub use variable::{ImportVariable, variable_name};
 
 /// One track the import places a Surface on.
 #[derive(Clone, Debug, PartialEq)]
@@ -71,8 +76,13 @@ pub struct ImportRequest {
     pub tracks: Vec<ImportTrack>,
     /// The subtree to import, as its address (`/strings`); None imports the tree whole.
     pub pick: Option<String>,
-    /// "Use as template, relative to the picked subtree": needs `pick`.
-    pub template: bool,
+    /// A relative import: the entries under the picked subtree become relative to it, and each
+    /// Surface's Target Path says which of the receiver's targets it drives. Needs `pick`.
+    pub relative: bool,
+    /// A path variable of this name in place of the picked node's own name in the Target Path,
+    /// holding the names of its like siblings and resting on the picked one (`variable_name`
+    /// gives the usual name). Needs `relative`, and one track with no path of its own.
+    pub variable: Option<String>,
     /// The user's event-against-parameter choices.
     pub overrides: Vec<CategoryOverride>,
     /// The overloads the user ticked, each imported as an event beside its node's own form
@@ -89,7 +99,8 @@ impl Default for ImportRequest {
         ImportRequest {
             tracks: Vec::new(),
             pick: None,
-            template: false,
+            relative: false,
+            variable: None,
             overrides: Vec::new(),
             forms: Vec::new(),
             output: OutputChoice::New,
@@ -106,6 +117,8 @@ pub struct ImportPlan {
     /// The mapping behind it: the definition, what was left out and why, notices, and the
     /// proposed Output (which an existing Output's destination can be compared with).
     pub mapping: Mapping,
+    /// What the picked node's siblings gave, when the request named a variable.
+    pub variable: Option<ImportVariable>,
 }
 
 /// Why no edit could be made.
@@ -117,8 +130,18 @@ pub enum ImportError {
     UnknownTrack(TrackId),
     /// An Output that is not in the set.
     UnknownOutput(TrackId),
-    /// "Use as template" without a picked subtree to be relative to.
-    TemplateNeedsSubtree,
+    /// A relative import without a picked subtree to be relative to, or of the whole tree.
+    RelativeNeedsSubtree,
+    /// A path variable for an import that isn't relative, whose addresses ignore the Target Path.
+    VariableNeedsRelative,
+    /// A path variable for several tracks, or for one with a Target Path of its own: the variable
+    /// makes the Target Path, and reaches every sibling from one Surface.
+    VariableTakesOneTrack,
+    /// A path variable's name that is no such name.
+    BadVariableName { name: String, error: ModelError },
+    /// A path variable for a node none of whose siblings makes the entries it makes (the same
+    /// addresses under it, in the same forms).
+    NoLikeSibling(String),
     /// The picked path is no address, or the tree has no node there.
     NoSuchSubtree(String),
     /// A Target Path that is no path.
@@ -143,9 +166,18 @@ impl fmt::Display for ImportError {
             ImportError::NoTracks => write!(f, "choose a track to place the Surface on"),
             ImportError::UnknownTrack(track) => write!(f, "unknown track with id {}", track.0),
             ImportError::UnknownOutput(output) => write!(f, "unknown output with id {}", output.0),
-            ImportError::TemplateNeedsSubtree => {
-                write!(f, "a template needs a subtree to be relative to: pick one")
+            ImportError::RelativeNeedsSubtree => {
+                write!(f, "the whole tree has nothing to be relative to")
             }
+            ImportError::VariableNeedsRelative => {
+                write!(f, "a variable needs a relative import")
+            }
+            ImportError::VariableTakesOneTrack => write!(
+                f,
+                "a variable goes on one track, and makes its Target Path itself"
+            ),
+            ImportError::BadVariableName { name, error } => write!(f, "{name:?}: {error}"),
+            ImportError::NoLikeSibling(pick) => write!(f, "no sibling is shaped like {pick}"),
             ImportError::NoSuchSubtree(path) => {
                 write!(f, "the receiver's tree has no node at {path}")
             }
@@ -160,17 +192,11 @@ impl fmt::Display for ImportError {
             ImportError::UnlikeSibling {
                 pick,
                 sibling: Some(sibling),
-            } => write!(
-                f,
-                "{sibling} isn't shaped like {pick}: drop them one at a time"
-            ),
+            } => write!(f, "{sibling} isn't shaped like {pick}: import it by itself"),
             ImportError::UnlikeSibling {
                 pick,
                 sibling: None,
-            } => write!(
-                f,
-                "{pick} has nothing under it to share: import it without a template"
-            ),
+            } => write!(f, "nothing under {pick} to be relative to"),
             ImportError::Invalid(error) => {
                 write!(f, "the receiver's definition is invalid: {error}")
             }
@@ -184,8 +210,10 @@ impl std::error::Error for ImportError {}
 ///
 /// Checks what it can without the engine: the request names tracks, a template has its subtree,
 /// every path reads as a path, the pick exists, something becomes an entry, the definition
-/// validates, and each of a template's Target Paths that the tree has makes the same entries as
-/// the picked subtree. What only the set can answer (an unknown or unsuitable track, a path set on a track
+/// validates, each of a template's Target Paths that the tree has makes the same entries as
+/// the picked subtree, and a path variable has at least one like sibling to reach. Like siblings
+/// that don't fit a variable refuse nothing: the import is then relative with no variable, and
+/// `ImportPlan::variable` says why. What only the set can answer (an unknown or unsuitable track, a path set on a track
 /// that a template would make move an address) comes back when the edit is applied, in full, with
 /// the set untouched.
 pub fn plan(
@@ -196,9 +224,7 @@ pub fn plan(
     if request.tracks.is_empty() {
         return Err(ImportError::NoTracks);
     }
-    if request.template && request.pick.is_none() {
-        return Err(ImportError::TemplateNeedsSubtree);
-    }
+    asks_for_what_fits(request)?;
     if let Some(t) = request
         .tracks
         .iter()
@@ -211,13 +237,157 @@ pub fn plan(
     {
         return Err(ImportError::UnknownOutput(*output));
     }
-    let bad_path = |path: &str| {
-        Path::new(path).map_err(|error| ImportError::BadPath {
-            path: path.to_owned(),
-            error,
-        })
-    };
+    let Read {
+        mapping,
+        variable,
+        mount,
+        picked_shape,
+        endpoint,
+        root,
+    } = read(fetched, request)?;
+    let host_info = fetched.host_info.as_ref().ok();
+    let declared = variable.as_ref().and_then(|v| v.variable.as_ref().ok());
 
+    let surfaces = request
+        .tracks
+        .iter()
+        .map(|t| {
+            let path = match &t.path {
+                Some(path) => target_path(path)?,
+                None => Path::default(),
+            };
+            // A template Surface that drives another of the receiver's targets starts from that
+            // target's own values, not the picked one's (which the definition's defaults hold).
+            // A sibling the tree lacks has nothing to compare or start from: it keeps the
+            // definition's defaults.
+            let values = match (&mount, &picked_shape) {
+                (Some(mount), Some(picked)) if !path.is_empty() && path != *mount => {
+                    match find(&fetched.tree.root, root, path.as_str()) {
+                        Some(node) => {
+                            let at = Sibling {
+                                node,
+                                at: path.as_str(),
+                                mount: mount.as_str(),
+                            };
+                            let own = at.own(host_info, &endpoint, request);
+                            // Paths named together are taken as like nodes (identical siblings);
+                            // unlike ones would each get the picked subtree's entries, at
+                            // addresses the receiver may not have, and lose their own.
+                            if shape(&own, path.as_str()) != *picked {
+                                return Err(ImportError::UnlikeSibling {
+                                    pick: mount.as_str().to_owned(),
+                                    sibling: Some(path.as_str().to_owned()),
+                                });
+                            }
+                            at.values(&own, &mapping.definition)
+                        }
+                        None => Vec::new(),
+                    }
+                }
+                _ => Vec::new(),
+            };
+            // The variable's one Surface takes no path of its own (checked above).
+            let path = match (declared, &mount) {
+                (Some(declared), Some(mount)) => {
+                    Path::checked_by_caller(variable::braced(mount.as_str(), &declared.name))
+                }
+                _ => path,
+            };
+            Ok(ImportSurface {
+                track: t.track,
+                path,
+                variables: declared.cloned().into_iter().collect(),
+                at: t.gap,
+                values,
+            })
+        })
+        .collect::<Result<Vec<_>, ImportError>>()?;
+    let output = match &request.output {
+        OutputChoice::None => ImportOutput::None,
+        OutputChoice::New => match &mapping.output {
+            Some(proposed) => ImportOutput::New {
+                name: proposed.name.clone(),
+                destination: proposed.destination.clone(),
+            },
+            None => ImportOutput::None,
+        },
+        OutputChoice::Existing(output) => ImportOutput::Existing(*output),
+    };
+    let edit = ProjectEdit::ImportReceiver(Box::new(ImportReceiver {
+        output,
+        definition: mapping.definition.clone(),
+        surfaces,
+        template: mount,
+    }));
+    Ok(ImportPlan {
+        edit,
+        mapping,
+        variable,
+    })
+}
+
+/// What an import would bring in, as far as the receiver's tree alone tells.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImportCheck {
+    /// The definition it would place, what was left out and why.
+    pub mapping: Mapping,
+    /// What the picked node's siblings gave, when the request named a variable.
+    pub variable: Option<ImportVariable>,
+}
+
+/// Whether the tree lets `request` be made, for a client that offers it before any track is
+/// chosen: the refusals are [`plan`]'s own, from the same reading of the tree. It leaves out what
+/// the set decides (`request.tracks` may be empty, and its Output isn't looked up).
+pub fn check(fetched: &Fetched, request: &ImportRequest) -> Result<ImportCheck, ImportError> {
+    asks_for_what_fits(request)?;
+    let Read {
+        mapping, variable, ..
+    } = read(fetched, request)?;
+    Ok(ImportCheck { mapping, variable })
+}
+
+/// Refuse a request whose parts don't go together, whatever the tree and the set hold.
+fn asks_for_what_fits(request: &ImportRequest) -> Result<(), ImportError> {
+    if request.relative && request.pick.is_none() {
+        return Err(ImportError::RelativeNeedsSubtree);
+    }
+    if let Some(name) = &request.variable {
+        if !request.relative {
+            return Err(ImportError::VariableNeedsRelative);
+        }
+        validate_variable_name(name).map_err(|error| ImportError::BadVariableName {
+            name: name.clone(),
+            error,
+        })?;
+        let own_path = |t: &ImportTrack| t.path.as_ref().is_some_and(|path| !path.is_empty());
+        if request.tracks.len() > 1 || request.tracks.iter().any(own_path) {
+            return Err(ImportError::VariableTakesOneTrack);
+        }
+    }
+    Ok(())
+}
+
+fn target_path(path: &str) -> Result<Path, ImportError> {
+    Path::new(path).map_err(|error| ImportError::BadPath {
+        path: path.to_owned(),
+        error,
+    })
+}
+
+/// The part of the tree a request picks, read as its import would place it.
+struct Read<'a> {
+    mapping: Mapping,
+    variable: Option<ImportVariable>,
+    /// The picked subtree a relative import's entries are relative to.
+    mount: Option<Path>,
+    /// What lies under `mount` (`shape`).
+    picked_shape: Option<HashSet<(String, String)>>,
+    endpoint: Endpoint,
+    /// The address of the tree's root.
+    root: &'a str,
+}
+
+fn read<'a>(fetched: &'a Fetched, request: &ImportRequest) -> Result<Read<'a>, ImportError> {
     let mut endpoint = Endpoint::from_url(&fetched.url);
     let root = fetched
         .tree
@@ -238,10 +408,10 @@ pub fn plan(
         }
     };
     let host_info = fetched.host_info.as_ref().ok();
-    let mount = match (request.template, request.pick.as_deref()) {
+    let mount = match (request.relative, request.pick.as_deref()) {
         // The whole tree is nothing to be relative to.
-        (true, Some("/")) => return Err(ImportError::TemplateNeedsSubtree),
-        (true, Some(pick)) => Some(bad_path(pick)?),
+        (true, Some("/")) => return Err(ImportError::RelativeNeedsSubtree),
+        (true, Some(pick)) => Some(target_path(pick)?),
         _ => None,
     };
     let mut mapping = match &mount {
@@ -300,70 +470,25 @@ pub fn plan(
         .as_ref()
         .map(|mount| shape(&mapping.definition, mount.as_str()));
 
-    let surfaces = request
-        .tracks
-        .iter()
-        .map(|t| {
-            let path = match &t.path {
-                Some(path) => bad_path(path)?,
-                None => Path::default(),
-            };
-            // A template Surface that drives another of the receiver's targets starts from that
-            // target's own values, not the picked one's (which the definition's defaults hold).
-            // A sibling the tree lacks has nothing to compare or start from: it keeps the
-            // definition's defaults.
-            let values = match (&mount, &picked_shape) {
-                (Some(mount), Some(picked)) if !path.is_empty() && path != *mount => {
-                    match find(&fetched.tree.root, root, path.as_str()) {
-                        Some(node) => {
-                            let at = Sibling {
-                                node,
-                                at: path.as_str(),
-                                mount: mount.as_str(),
-                            };
-                            let own = at.own(host_info, &endpoint, request);
-                            // Several nodes chosen together are taken as like ones (identical siblings);
-                            // unlike ones would each get the picked subtree's entries, at
-                            // addresses the receiver may not have, and lose their own.
-                            if shape(&own, path.as_str()) != *picked {
-                                return Err(ImportError::UnlikeSibling {
-                                    pick: mount.as_str().to_owned(),
-                                    sibling: Some(path.as_str().to_owned()),
-                                });
-                            }
-                            at.values(&own, &mapping.definition)
-                        }
-                        None => Vec::new(),
-                    }
-                }
-                _ => Vec::new(),
-            };
-            Ok(ImportSurface {
-                track: t.track,
-                path,
-                at: t.gap,
-                values,
-            })
-        })
-        .collect::<Result<Vec<_>, ImportError>>()?;
-    let output = match &request.output {
-        OutputChoice::None => ImportOutput::None,
-        OutputChoice::New => match &mapping.output {
-            Some(proposed) => ImportOutput::New {
-                name: proposed.name.clone(),
-                destination: proposed.destination.clone(),
-            },
-            None => ImportOutput::None,
-        },
-        OutputChoice::Existing(output) => ImportOutput::Existing(*output),
+    let variable = match (&request.variable, &mount, &picked_shape) {
+        (Some(name), Some(mount), Some(picked)) => Some(variable::from_siblings(
+            name,
+            mount.as_str(),
+            picked,
+            (fetched, root),
+            (host_info, &endpoint),
+            request,
+        )?),
+        _ => None,
     };
-    let edit = ProjectEdit::ImportReceiver(Box::new(ImportReceiver {
-        output,
-        definition: mapping.definition.clone(),
-        surfaces,
-        template: mount,
-    }));
-    Ok(ImportPlan { edit, mapping })
+    Ok(Read {
+        mapping,
+        variable,
+        mount,
+        picked_shape,
+        endpoint,
+        root,
+    })
 }
 
 /// Another of the receiver's targets, with the same shape as the picked one: the node at `at`,

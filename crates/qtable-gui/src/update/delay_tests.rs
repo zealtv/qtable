@@ -97,7 +97,7 @@ fn untouched_group_and_main_display_keeps_the_precise_value() {
 }
 
 #[test]
-fn delays_beyond_the_limit_are_rejected() {
+fn a_delay_past_the_limit_stops_at_it_and_a_sum_past_it_is_refused() {
     let (mut app, group) = app();
     let main = app.project().main.id;
     send(
@@ -108,6 +108,8 @@ fn delays_beyond_the_limit_are_rejected() {
         &mut app,
         OutputMessage::TrackDelaySubmitted(main, "5000".into()),
     );
+    assert_eq!(app.project().main.delay_ms, 1000.0);
+    // Main's delay adds to the group's, and the two together have the same limit.
     send(
         &mut app,
         OutputMessage::TrackDelayChanged(group, "2000".into()),
@@ -116,6 +118,6 @@ fn delays_beyond_the_limit_are_rejected() {
         &mut app,
         OutputMessage::TrackDelaySubmitted(group, "2000".into()),
     );
-    assert_eq!(app.project().main.delay_ms, 0.0);
+    assert_eq!(app.project().main.delay_ms, 1000.0);
     assert_eq!(app.project().group_tracks().next().unwrap().delay_ms, 0.0);
 }

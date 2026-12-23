@@ -4,6 +4,7 @@ use crate::app::App;
 use crate::control::device_layout;
 use crate::control::{self, Dropdown, Number, SizeRole, Text, Toggle, ValueFormat};
 use crate::control_focus::View;
+use crate::device_chain::typed_value;
 use crate::drafts::{Control, ControlId, DraftKey, SurfaceField};
 use crate::info::{EntryRef, Help, Id, Subject};
 use crate::messages::Message;
@@ -43,12 +44,12 @@ pub(crate) struct State {
     pub error: bool,
 }
 
-/// Whether a face field is a path variable's control (`TARGET_PATH`, keyed by the variable).
+/// Whether a face field is a variable's control (`TARGET_PATH`, keyed by the variable).
 fn is_variable(key: &FaceField) -> bool {
     key.parameter && key.entry.0 == TARGET_PATH
 }
 
-/// The path variable behind a face field of the PATH section.
+/// The variable behind a face field of the VARIABLES section.
 fn variable<'a>(app: &'a App, key: &FaceField) -> Option<&'a PathVariable> {
     let (_, t) = surface(app, key.device)?;
     is_variable(key)
@@ -56,6 +57,8 @@ fn variable<'a>(app: &'a App, key: &FaceField) -> Option<&'a PathVariable> {
         .flatten()
 }
 
+/// The definition behind a face control; None once it has gone, as when its argument takes a
+/// variable.
 pub(super) fn fields<'a>(app: &'a App, key: &FaceField) -> Option<Cow<'a, FieldDef>> {
     if is_variable(key) {
         return variable(app, key).map(|v| Cow::Owned(v.field_def()));
@@ -68,7 +71,7 @@ pub(super) fn fields<'a>(app: &'a App, key: &FaceField) -> Option<Cow<'a, FieldD
     };
     fields
         .iter()
-        .find(|f| f.key == key.field)
+        .find(|f| f.key == key.field && f.has_control())
         .map(Cow::Borrowed)
 }
 
@@ -123,7 +126,7 @@ pub(crate) fn reset_face(app: &mut App) {
 }
 
 /// Choosing from the face: the device, and while expanded the argument's entry and tab too, or
-/// for a PATH control its path variable, the editor's third kind of selection.
+/// for a VARIABLES control its variable, the editor's third kind of selection.
 fn choose_argument(app: &mut App, key: &FaceField) {
     choose(app, key.device);
     if !is_variable(key) {
@@ -256,6 +259,13 @@ pub(super) fn commit(app: &mut App, submitted: &FaceField) {
         return;
     };
     let field = &field;
+    let slides = typed_over(field.control);
+    if slides && text.trim().is_empty() {
+        // Nothing typed puts the control's value back, as an empty number box does.
+        app.device_chain.face.exact = None;
+        app.device_chain.face.error = false;
+        return;
+    }
     let built = if field.control == Kind::Text {
         Ok(edit(
             key.device,
@@ -266,27 +276,25 @@ pub(super) fn commit(app: &mut App, submitted: &FaceField) {
             },
         ))
     } else {
-        named_spec(app, &key)
-            .unwrap_or_else(|| field.spec())
-            .parse(&text)
-            .map(|value| {
-                if key.parameter {
-                    let reference = reference(app, &key).unwrap();
-                    ProjectEdit::SetParameter {
-                        target: reference.parameter,
-                        values: vec![(reference.field, value)],
-                    }
-                } else {
-                    edit(
-                        key.device,
-                        SurfaceEdit::SetFieldValue {
-                            entry: key.entry.clone(),
-                            field: key.field.clone(),
-                            value: argument(field, value),
-                        },
-                    )
+        let spec = named_spec(app, &key).unwrap_or_else(|| field.spec());
+        spec.parse_to_nearest(&text).map(|value| {
+            if key.parameter {
+                let reference = reference(app, &key).unwrap();
+                ProjectEdit::SetParameter {
+                    target: reference.parameter,
+                    values: vec![(reference.field, value)],
                 }
-            })
+            } else {
+                edit(
+                    key.device,
+                    SurfaceEdit::SetFieldValue {
+                        entry: key.entry.clone(),
+                        field: key.field.clone(),
+                        value: argument(field, value),
+                    },
+                )
+            }
+        })
     };
     let ok = match built {
         Ok(edit) => run(app, edit).is_some(),
@@ -306,6 +314,26 @@ pub(super) fn commit(app: &mut App, submitted: &FaceField) {
     // the selection established by the outside click.
 }
 
+/// Commits as a click away does. A slider or dial that refuses the text shows its value again, and
+/// the status bar says which control refused it; only Return keeps the text to be put right.
+pub(super) fn leave(app: &mut App, key: &FaceField) {
+    commit(app, key);
+    let slides = fields(app, key).is_some_and(|field| typed_over(field.control));
+    if !slides || !app.device_chain.face.error {
+        return;
+    }
+    app.device_chain.face = State::default();
+    let name = named_spec(app, key).map(|spec| spec.name.into_owned());
+    if let (Some(name), Some(error)) = (name, app.status.message().map(str::to_owned)) {
+        app.status.show_error(format!("{name}: {error}"));
+    }
+}
+
+/// Whether typing opens a field over this control, which otherwise shows none.
+fn typed_over(control: Kind) -> bool {
+    matches!(control, Kind::Slider | Kind::Dial)
+}
+
 /// The names of an event's Text arguments that would send empty text although the receiver
 /// gave them no default: an imported string field with no `VALUE` and no `VALS` starts as `""`
 /// (`SeedSource::Synthesized`), which a receiver such as bopOS refuses (observed 2026-12-08).
@@ -322,7 +350,8 @@ pub(super) fn empty_imported_texts(app: &App, device: DeviceId, key: &EntryKey) 
         .iter()
         .enumerate()
         .filter(|(_, field)| {
-            field.value_type == FieldType::String
+            field.has_control()
+                && field.value_type == FieldType::String
                 && field.control == Kind::Text
                 && field.source.as_ref().is_some_and(|source| {
                     source.seed_source == qtable_engine::model::SeedSource::Synthesized
@@ -391,25 +420,25 @@ pub(super) fn reconcile(app: &mut App) {
     }
 }
 
-/// Adjacent dials share a row; other controls retain their full column width.
-fn field_rows(fields: &[FieldDef]) -> Vec<std::ops::Range<usize>> {
+/// The rows of controls, as places among `fields`. An argument that takes a variable has left the
+/// face, where the variable's one control under VARIABLES stands for it (decided 2026-12-23).
+/// Neighbouring dials share a row; other controls retain their full column width.
+fn field_rows(fields: &[FieldDef]) -> Vec<Vec<usize>> {
+    let mut own = (0..fields.len())
+        .filter(|&position| fields[position].has_control())
+        .peekable();
+    let dial = |position: usize| fields[position].control == Kind::Dial;
     let mut rows = Vec::new();
-    let mut start = 0;
-    while start < fields.len() {
-        let paired = fields[start].control == Kind::Dial
-            && fields
-                .get(start + 1)
-                .is_some_and(|f| f.control == Kind::Dial);
-        let end = start + if paired { 2 } else { 1 };
-        rows.push(start..end);
-        start = end;
+    while let Some(first) = own.next() {
+        let second = own.next_if(|&next| dial(first) && dial(next));
+        rows.push(std::iter::once(first).chain(second).collect());
     }
     rows
 }
 
-/// A one-field parameter's title strip already names it, so its control carries no label.
+/// The title strip already names a parameter's only control, so that carries no label.
 fn labelled(fields: &[FieldDef], parameter: bool) -> bool {
-    !(parameter && fields.len() == 1)
+    !(parameter && FieldDef::only_control(fields).is_some())
 }
 
 /// Number box, Text and Enum carry their label in a row above; a Toggle, Slider and
@@ -422,7 +451,7 @@ fn field_height(fields: &[FieldDef], parameter: bool) -> f32 {
     let rows = field_rows(fields);
     let labelled = labelled(fields, parameter);
     rows.iter()
-        .map(|r| match fields[r.start].control {
+        .map(|r| match fields[r[0]].control {
             Kind::Dial => crate::control::dial::HEIGHT,
             control if labelled && label_row(control) => detail::DEVICE_LABELLED_ROW,
             _ => detail::CONTROL_HEIGHT,
@@ -431,11 +460,12 @@ fn field_height(fields: &[FieldDef], parameter: bool) -> f32 {
         + rows.len().saturating_sub(1) as f32 * detail::DEVICE_ROW_GAP
 }
 
-/// A cell: its edge, an 18 px title strip, then its fields' controls.
+/// A cell: its edge, an 18 px title strip, then its fields' controls; the strip alone where no
+/// field has one.
 fn cell_height(fields: &[FieldDef], parameter: bool) -> f32 {
     2.0 * detail::DEVICE_CELL_EDGE
         + detail::DEVICE_CELL_STRIP
-        + if fields.is_empty() {
+        + if !fields.iter().any(FieldDef::has_control) {
             0.0
         } else {
             detail::DEVICE_ROW_GAP + field_height(fields, parameter) + detail::DEVICE_CELL_PADDING
@@ -443,7 +473,7 @@ fn cell_height(fields: &[FieldDef], parameter: bool) -> f32 {
 }
 
 /// One cell of the face: an event or a parameter, by its place in the definition's list, or a
-/// path variable, by its place in the Surface's.
+/// variable, by its place in the Surface's.
 #[derive(Clone, Copy)]
 enum Cell {
     Entry { parameter: bool, index: usize },
@@ -543,17 +573,17 @@ fn sections(surface: SurfaceView<'_>) -> Vec<Section> {
             .map(|index| Cell::Entry { parameter, index })
             .collect()
     };
-    // PATH leads, one cell per path variable, while the Surface declares one.
-    let path = (!surface.variables().is_empty()).then(|| {
-        let variables = (0..surface.variables().len()).map(Cell::Variable).collect();
-        Section::new("PATH".into(), Vec::new(), surface, variables)
+    // VARIABLES leads, one cell per variable, while the Surface declares one.
+    let variables = (!surface.variables().is_empty()).then(|| {
+        let cells = (0..surface.variables().len()).map(Cell::Variable).collect();
+        Section::new("VARIABLES".into(), Vec::new(), surface, cells)
     });
-    let mut result: Vec<Section> = path.into_iter().collect();
+    let mut result: Vec<Section> = variables.into_iter().collect();
     result.extend(entry_sections(surface, cells));
     result
 }
 
-/// The sections of the entries, after any PATH section.
+/// The sections of the entries, after any VARIABLES section.
 fn entry_sections(
     surface: SurfaceView<'_>,
     cells: impl Fn(bool, &mut dyn Iterator<Item = usize>) -> Vec<Cell>,
@@ -632,6 +662,7 @@ pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Elem
         .filter(|drag| device.expanded && drag.device == device.id);
     let moving = drag.filter(|drag| drag.moved);
     let mut dragged_title = None;
+    let lit = super::lit_variable(app, device, surface);
     let mut flow = row![].spacing(detail::CONTROL_GAP);
     for section in sections(surface) {
         let span = section.span();
@@ -684,18 +715,12 @@ pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Elem
                 let name = groups::short_title(&name, &section.segments, path);
                 let entry = EntryRef::surface(parameter, track.id, device.id, key);
                 let subject = Subject::SurfaceEntry(entry.clone());
-                let title = container(
-                    device_layout::title_text(
-                        app.theme,
-                        name.clone(),
-                        crate::device_chain::shown_on(app, device),
-                    )
-                    .wrapping(text::Wrapping::None),
-                )
-                .width(Length::Fill)
-                .height(detail::DEVICE_CELL_STRIP)
-                .align_y(iced::alignment::Vertical::Center)
-                .clip(true);
+                let title = device_layout::marked_title(
+                    app.theme,
+                    name.clone(),
+                    crate::device_chain::shown_on(app, device),
+                    mark(surface, fields, lit),
+                );
                 // Expanded, the face doubles as the item list: the title selects the entry,
                 // and dragging it reorders the entry.
                 let title: Element<'a, Message> = if device.expanded {
@@ -703,7 +728,7 @@ pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Elem
                         .on_press(super::view::msg(Action::Grab(device.id, key.clone())))
                         .into()
                 } else {
-                    title.into()
+                    title
                 };
                 let mut strip = row![title.info_about(
                     if parameter {
@@ -757,11 +782,13 @@ pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Elem
                     strip = strip.push(bang);
                 }
                 let mut body = column![].spacing(detail::DEVICE_ROW_GAP);
-                for range in field_rows(fields) {
-                    let paired = range.len() > 1;
+                let rows = field_rows(fields);
+                let controlled = !rows.is_empty();
+                for positions in rows {
+                    let paired = positions.len() > 1;
                     let mut controls =
                         row![].spacing(if paired { 0.0 } else { detail::CONTROL_GAP });
-                    for position in range {
+                    for position in positions {
                         let field = &fields[position];
                         let label = if labelled(fields, parameter) {
                             field.display_name(position).into_owned()
@@ -793,7 +820,7 @@ pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Elem
                     strip.into(),
                     detail::DEVICE_CELL_WIDTH,
                     Length::Shrink,
-                    (!fields.is_empty()).then(|| body.into()),
+                    controlled.then(|| body.into()),
                     chosen,
                 );
                 let block = if device.expanded {
@@ -857,7 +884,15 @@ pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Elem
     super::reorder::region(face, region, app.theme, super::reorder::Messages::surface())
 }
 
-/// A path variable's cell in the PATH section: its name on the title strip, and its control, a
+/// The mark on the title of an entry with the arguments `fields`: None where none of them takes a
+/// variable, else whether one takes `lit`. A variable in the Target Path marks nothing, since it
+/// reaches every relative entry; an entry's own path holds none.
+fn mark(surface: SurfaceView<'_>, fields: &[FieldDef], lit: Option<&PathVariable>) -> Option<bool> {
+    let taken = surface.argument_variables(fields);
+    (!taken.is_empty()).then(|| lit.is_some_and(|lit| taken.iter().any(|v| v.key == lit.key)))
+}
+
+/// A variable's cell in the VARIABLES section: its name on the title strip, and its control, a
 /// number box for a lone range or else a dropdown of its values in order, holding the
 /// variable's value.
 fn variable_cell<'a>(
@@ -870,18 +905,12 @@ fn variable_cell<'a>(
 ) -> Element<'a, Message> {
     let entry = EntryRef::surface(true, track, device.id, &EntryKey(TARGET_PATH.into()));
     let subject = Subject::SurfaceField(entry, variable.field_key());
-    let title = container(
-        device_layout::title_text(
-            app.theme,
-            variable.name.clone(),
-            crate::device_chain::shown_on(app, device),
-        )
-        .wrapping(text::Wrapping::None),
-    )
-    .width(Length::Fill)
-    .height(detail::DEVICE_CELL_STRIP)
-    .align_y(iced::alignment::Vertical::Center)
-    .clip(true);
+    let title = device_layout::marked_title(
+        app.theme,
+        variable.name.clone(),
+        crate::device_chain::shown_on(app, device),
+        None,
+    );
     // Expanded, the title selects the variable, as an entry's title selects the entry.
     let title: Element<'a, Message> = if device.expanded {
         mouse_area(title)
@@ -891,7 +920,7 @@ fn variable_cell<'a>(
             )))
             .into()
     } else {
-        title.into()
+        title
     };
     let title = title.info_about(Id::SurfaceVariable, subject.clone(), Message::Info);
     let field = variable.field_def();
@@ -1057,29 +1086,39 @@ fn control<'a>(
                         crate::control::Nudge::FLOAT
                     },
                 )
-                .role(SizeRole::Fill)
+                .role(if typed_over(field.control) {
+                    typed_value::field_role(dial)
+                } else {
+                    SizeRole::Fill
+                })
                 .inactive(inactive)
                 .invalid(invalid)
                 .input_id(exact_id);
             let reset = super::view::msg(Action::Reset(key.clone()));
             controls.number(number, draft_text, on_input, on_submit, Some(reset))
         };
-        if dial {
-            column![
-                container(
-                    controls
-                        .readout(label, label_state)
-                        .wrapping(text::Wrapping::None)
-                )
-                .width(Length::Fill)
-                .clip(true),
-                iced::widget::Space::new().height(Length::Fill),
-                input,
-            ]
-            .align_x(iced::Alignment::Center)
-            .into()
-        } else {
-            input
+        let spec = field.spec();
+        let fraction = (value - spec.min) / (spec.max - spec.min);
+        match field.control {
+            Kind::Dial => {
+                let value = String::new();
+                let behind = crate::control::Dial {
+                    fraction,
+                    label,
+                    value,
+                };
+                let behind = Control::new(id, help, behind).inactive(inactive);
+                typed_value::over_dial(controls, behind, input)
+            }
+            Kind::Slider => {
+                let behind = crate::control::Slider {
+                    fraction,
+                    label: String::new(),
+                };
+                let behind = Control::new(id, help, behind).inactive(inactive);
+                typed_value::over_slider(controls, behind, label, input)
+            }
+            _ => input,
         }
     } else {
         match field.control {
@@ -1253,38 +1292,46 @@ fn display(field: &FieldDef, value: f64) -> String {
     ValueFormat::field(field).display(value)
 }
 
+/// The character that opens a field over a selected slider or dial: a digit, a minus or a point
+/// no widget took.
+pub(crate) fn opens_a_number(
+    key: &iced::keyboard::Key,
+    modifiers: iced::keyboard::Modifiers,
+    ignored: bool,
+) -> Option<&str> {
+    ignored
+        .then(|| crate::control::adjustment::opens_a_number(key, modifiers))
+        .flatten()
+}
+
 pub(crate) fn keyboard(
     app: &mut App,
     key: &iced::keyboard::Key,
     modifiers: iced::keyboard::Modifiers,
     ignored: bool,
 ) -> Option<Task<Message>> {
-    if !ignored
-        || modifiers.command()
-        || modifiers.control()
-        || modifiers.alt()
-        || app.device_chain.face.exact.is_some()
-    {
+    if app.device_chain.face.exact.is_some() {
         return None;
     }
-    let iced::keyboard::Key::Character(text) = key else {
-        return None;
-    };
-    if !text
-        .chars()
-        .all(|c| c.is_ascii_digit() || c == '-' || c == '.')
-    {
-        return None;
-    }
-    let DraftKey::Surface(device, SurfaceField::Face(parameter, index, position)) =
-        app.control_focus.current()?.field_key()?
-    else {
-        return None;
-    };
-    let (track, _) = app.project().device(device)?;
+    let text = opens_a_number(key, modifiers, ignored)?;
+    let draft = app.control_focus.current()?.field_key()?;
+    let (key, field) = face_argument(app, draft)?;
+    let (track, _) = app.project().device(key.device)?;
     if super::super::shown_track(app) != Some(track.id) {
         return None;
     }
+    if !typed_over(field.control) {
+        return None;
+    }
+    let action = Action::Exact(key, text.to_string());
+    Some(super::update(app, action))
+}
+
+/// The argument whose control on the face `draft` names.
+fn face_argument(app: &App, draft: DraftKey) -> Option<(FaceField, &FieldDef)> {
+    let DraftKey::Surface(device, SurfaceField::Face(parameter, index, position)) = draft else {
+        return None;
+    };
     let (_, t) = surface(app, device)?;
     let (entry, fields) = if parameter {
         let p = t.parameters().get(index)?;
@@ -1294,19 +1341,18 @@ pub(crate) fn keyboard(
         (&e.key, &e.fields)
     };
     let field = fields.get(position)?;
-    if !matches!(field.control, Kind::Slider | Kind::Dial) {
-        return None;
-    }
-    let action = Action::Exact(
-        FaceField {
-            device,
-            entry: entry.clone(),
-            field: field.key.clone(),
-            parameter,
-        },
-        text.to_string(),
-    );
-    Some(super::update(app, action))
+    let key = FaceField {
+        device,
+        entry: entry.clone(),
+        field: field.key.clone(),
+        parameter,
+    };
+    Some((key, field))
+}
+
+/// Whether `draft` is a slider or dial on the face, which typing opens a field over.
+pub(in crate::device_chain) fn slides(app: &App, draft: DraftKey) -> bool {
+    face_argument(app, draft).is_some_and(|(_, field)| typed_over(field.control))
 }
 
 #[cfg(test)]
@@ -1602,10 +1648,10 @@ mod tests {
         for field in &mut fields {
             field.control = Kind::Dial;
         }
-        assert_eq!(field_rows(&fields), [0..2, 2..4, 4..5]);
+        assert_eq!(field_rows(&fields), [vec![0, 1], vec![2, 3], vec![4]]);
         assert_eq!(field_height(&fields, false), 208.0);
         fields[1].control = Kind::Slider;
-        assert_eq!(field_rows(&fields), [0..1, 1..2, 2..4, 4..5]);
+        assert_eq!(field_rows(&fields), [vec![0], vec![1], vec![2, 3], vec![4]]);
         assert_eq!(field_height(&fields, false), 230.0);
         assert_eq!(columns(&[field_height(&fields, false), 20.0]), [0..1, 1..2]);
         assert_eq!(

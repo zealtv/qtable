@@ -110,7 +110,9 @@ pub fn describe_value(project: &Project, control: &ControlRef) -> Option<Control
             field,
         } => {
             let (device, def) = project.event_def(*track, event)?;
-            let argument = def.fields.iter().find(|f| f.key == *field)?;
+            // One that takes a variable has no control of its own to map.
+            let own = |f: &&FieldDef| f.key == *field && f.variable.is_none();
+            let argument = def.fields.iter().find(own)?;
             let surface = device.surface_view(&project.definitions)?;
             event_argument_value(argument, surface.number(&event.key, argument))
         }

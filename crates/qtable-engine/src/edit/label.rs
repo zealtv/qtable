@@ -1,21 +1,21 @@
 //! Names for the undo history: what the status bar says an undo or redo took back.
-use super::{LaneEdit, ProjectEdit, SurfaceEdit, TriggersEdit};
+use super::{DefinitionEdit, LaneEdit, ProjectEdit, SurfaceEdit, TriggersEdit};
 
-/// The steps an import commits. Importing is silent (decided 2026-12-08): the edit, its undo and its
-/// redo send nothing, so a value goes out only once the user, or playback, changes it.
-const IMPORTS: [&str; 2] = ["Import Receiver", "Place Surfaces"];
+/// The steps that bring in Surfaces with values of their own and send none of them: an import
+/// (decided 2026-12-08) and a preset's load (decided 2026-12-22). The edit, its undo and its redo
+/// send nothing, so a value goes out only once the user, or playback, changes it, or at Play.
+const SILENT: [&str; 3] = ["Import Receiver", "Place Surfaces", "Load Preset"];
 
-/// Whether a step with this label is an import's, so applying it, or undoing or redoing it,
-/// sends nothing.
-pub fn imports(label: &str) -> bool {
-    IMPORTS.contains(&label)
+/// Whether applying a step with this label, or undoing or redoing it, sends nothing.
+pub fn silent(label: &str) -> bool {
+    SILENT.contains(&label)
 }
 
 impl ProjectEdit {
-    /// Whether this edit is an import's (`imports`): it places Surfaces, and perhaps an Output,
-    /// and sends nothing.
-    pub fn imports(&self) -> bool {
-        imports(self.label())
+    /// Whether this edit sends nothing (`silent`): an import or a preset's load, which place
+    /// devices, and perhaps an Output.
+    pub fn silent(&self) -> bool {
+        silent(self.label())
     }
 
     /// A short imperative name for the edit, shown as "Undo: <label>".
@@ -28,6 +28,7 @@ impl ProjectEdit {
             ProjectEdit::EditEnvelope { .. } => "Edit Envelope",
             ProjectEdit::AddDevice { .. } => "Add Device",
             ProjectEdit::PasteDevices { .. } => "Paste Devices",
+            ProjectEdit::LoadPreset { .. } => "Load Preset",
             ProjectEdit::DuplicateDevices { .. } => "Duplicate Devices",
             ProjectEdit::MoveDevice { .. } => "Move Device",
             ProjectEdit::RemoveDevices { .. } => "Delete Devices",
@@ -41,10 +42,11 @@ impl ProjectEdit {
             ProjectEdit::SetMonitor { .. } => "Set Monitor",
             ProjectEdit::SetParticles { .. } => "Set Particles",
             ProjectEdit::EditSurface { edit, .. } => match edit {
-                SurfaceEdit::AddVariable { .. } => "Add Path Variable",
-                SurfaceEdit::RemoveVariable(_) => "Delete Path Variable",
-                SurfaceEdit::RenameVariable { .. } => "Rename Path Variable",
-                SurfaceEdit::SetVariableValues { .. } => "Set Path Variable Values",
+                SurfaceEdit::AddVariable { .. } => "Add Variable",
+                SurfaceEdit::RemoveVariable(_) => "Delete Variable",
+                SurfaceEdit::RenameVariable { .. } => "Rename Variable",
+                SurfaceEdit::SetVariableValues { .. } => "Set Variable Values",
+                SurfaceEdit::SetSendAtPlay(_) => "Set Send at Play",
                 _ => "Edit Surface",
             },
             ProjectEdit::EditTriggers { edit, .. } => match edit {
@@ -57,6 +59,10 @@ impl ProjectEdit {
                 TriggersEdit::Remove(_) => "Delete Triggers",
                 TriggersEdit::SetPath(_) => "Set Triggers Path",
             },
+            ProjectEdit::EditDefinition {
+                edit: DefinitionEdit::SetFieldVariable { .. },
+                ..
+            } => "Set Argument Variable",
             ProjectEdit::EditDefinition { .. } => "Edit Definition",
             ProjectEdit::ReplaceDefinition { .. } => "Replace Definition",
             ProjectEdit::PlaceSurfaces { .. } => "Place Surfaces",
@@ -123,8 +129,8 @@ impl ProjectEdit {
             ProjectEdit::AddEvent { .. } => "Add Hit",
             ProjectEdit::RemoveEvent { .. } => "Delete Hit",
             ProjectEdit::UpdateEvent { .. } => "Edit Hit",
-            ProjectEdit::SetHitsVariable { value: Some(_), .. } => "Set Path Value",
-            ProjectEdit::SetHitsVariable { value: None, .. } => "Clear Path Value",
+            ProjectEdit::SetHitsVariable { value: Some(_), .. } => "Set Variable Value",
+            ProjectEdit::SetHitsVariable { value: None, .. } => "Clear Variable Value",
             ProjectEdit::EditLane { edit, .. } => match edit {
                 LaneEdit::AddMessage(_) => "Add Message",
                 LaneEdit::SetMessage { .. } => "Edit Message",
@@ -179,26 +185,24 @@ mod tests {
                 name: "box".into(),
                 values: VariableValues::range(0, 3)
             }),
-            "Add Path Variable"
+            "Add Variable"
         );
-        assert_eq!(
-            named(SurfaceEdit::RemoveVariable(key())),
-            "Delete Path Variable"
-        );
+        assert_eq!(named(SurfaceEdit::RemoveVariable(key())), "Delete Variable");
         assert_eq!(
             named(SurfaceEdit::RenameVariable {
                 variable: key(),
                 name: "seat".into()
             }),
-            "Rename Path Variable"
+            "Rename Variable"
         );
         assert_eq!(
             named(SurfaceEdit::SetVariableValues {
                 variable: key(),
                 values: VariableValues::range(0, 48)
             }),
-            "Set Path Variable Values"
+            "Set Variable Values"
         );
+        assert_eq!(named(SurfaceEdit::SetSendAtPlay(false)), "Set Send at Play");
         assert_eq!(named(SurfaceEdit::SetPath("/a".into())), "Edit Surface");
     }
 

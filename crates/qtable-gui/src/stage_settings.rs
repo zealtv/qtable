@@ -209,7 +209,7 @@ pub(crate) fn update(app: &mut App, message: OutputMessage) {
                 return;
             };
             let (_, spec, _) = field(key).unwrap();
-            match spec.parse(text) {
+            match spec.parse_to_nearest(text) {
                 Ok(value) => match key {
                     DraftKey::Output(_, OutputField::FrameRate) => stage.frame_rate = value,
                     DraftKey::Output(_, OutputField::Budget) => stage.budget = value as u32,
@@ -285,10 +285,18 @@ mod tests {
         let id = TrackId(2);
         let frame = DraftKey::Output(id, OutputField::FrameRate);
         submit(&mut app, frame, "61");
-        assert_eq!(held_stage(&app, id).frame_rate, 30.0);
-        assert_eq!(app.drafts.values[&frame], "61");
+        assert_eq!(held_stage(&app, id).frame_rate, 60.0, "the nearest end");
+        submit(&mut app, frame, "fast");
+        assert_eq!(held_stage(&app, id).frame_rate, 60.0);
+        assert_eq!(app.drafts.values[&frame], "fast");
         assert!(app.drafts.errors.contains_key(&frame));
-        assert!(app.status.message().unwrap().contains("Frame Rate"));
+        assert!(
+            app.status
+                .message()
+                .unwrap()
+                .to_lowercase()
+                .contains("frame rate")
+        );
         send(
             &mut app,
             OutputMessage::StageDraft(frame, "44.12345678".into()),

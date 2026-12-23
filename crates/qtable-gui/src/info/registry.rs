@@ -6,7 +6,7 @@ pub(crate) struct Entry {
 }
 
 macro_rules! entries {
-    ($($id:ident: $title:literal, $text:literal;)*) => {
+    ($($id:ident: $title:expr, $text:literal;)*) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         // The registry also reserves entries for the concurrent inspector rebuild.
         #[allow(dead_code)]
@@ -28,7 +28,7 @@ macro_rules! entries {
 entries! {
     ReEnableAutomation: "Re-Enable Automation", "Return overridden arguments to their clip envelopes. Manual changes override one argument until re-enabled or a clip containing its envelope launches.";
     CopyReference: "Copy Reference", "Copy the text a message uses to read this argument, such as {surface.opacity}. Paste it into a message on this track: each hit sends the value this control has at the hit's beat.";
-    CopyReferenceUnavailable: "Copy Reference", "Unavailable: a message on this track can't read this control. Two Surfaces on the track share a name and have a parameter with this key, or have a path variable with this name; rename one.";
+    CopyReferenceUnavailable: "Copy Reference", "Unavailable: a message on this track can't read this control. Two Surfaces on the track share a name and have a parameter with this key, or have a variable with this name; rename one.";
     ShowEnvelope: "Show Envelope", "Open this control's envelope at full height in the selected clip's Detail View. The first point you draw adds the envelope if the clip has none.";
     ShowEnvelopeNoClip: "Show Envelope", "Unavailable: no clip is selected. Select a clip on this control's track; a playing clip does not count.";
     CaptureToSelectedClip: "Capture to Selected Clip", "Write this control's current value into the selected clip, replacing its envelope there if it has one. Launching the clip sets the control to this value.";
@@ -37,7 +37,8 @@ entries! {
     TargetPath: "Target Path", "The Surface's own path piece, between the track's path and each relative entry path. The parent is mid-grey; older ancestors are dim. Two Surfaces of one receiver differ only here.";
     SurfaceAddEvent: "Add Event", "Add an event: a momentary message with typed arguments that clips play. It starts with a free path to change.";
     SurfaceAddParameter: "Add Parameter", "Add a parameter: one OSC message with held arguments. Define it here and edit its values on the generated face. It starts with one Float argument from 0 to 1.";
-    SurfaceDeleteEntry: "Delete", "Delete the selected event, parameter or path variable. An event takes its lanes and hits with it; a variable takes its braces, and its hits follow.";
+    SurfaceDeleteEntry: "Delete", "Delete the selected event, parameter or variable. An event takes its lanes and hits with it; a variable takes its braces, and its hits follow.";
+    SurfaceSendAtPlay: "Send at Play", "On: Play and turning the track on send every value here. Off: a value goes only when its control moves, so a receiver such as Live keeps its settings. Every Frame still streams.";
     SurfaceEvent: "Event", "Click the title, while the Surface is expanded, to select this event for editing. Delete removes it with the lanes and hits that play it. Up and Down move the selection.";
     TriggersList: "Triggers", "OSC messages, each fired by its number, a note, a key or a clip hit. Expand to edit. In MIDI Map Mode, click here and press the pad for row 1: the notes above it fire the rows below.";
     TriggersFire: "Fire Trigger", "Sends this row's message now, as a clip hit would. In Map Mode, click it, then press a note or a key to fire the row from a controller.";
@@ -55,11 +56,11 @@ entries! {
     SurfaceValue: "Argument Value", "Drag to change this argument, or type a number and press Return for exact entry. Escape cancels. Parameters send the whole message; event controls edit defaults for new hits and triggers.";
     SurfaceFire: "Trigger Event", "Sends once now, as a clip hit would.";
     SurfaceParameter: "Parameter", "Click the title, while the Surface is expanded, to select this parameter for editing. Delete removes it. Up and Down move the selection.";
-    SurfaceVariable: "Path Variable", "Its value fills its braces in the Target Path. Hits that pin no value and the bang send there; envelopes and mappings move it. A change sends nothing.";
-    SurfaceAddVariable: "Add Path Variable", "Add a path variable named var with values 0..3, and place it at the end of the Target Path as /{var}. Hits then pin a value or follow it.";
-    SurfaceVariableName: "Variable Name", "Lower-case letters, digits, _ and -. Renaming rewrites its braces in the Target Path and the messages on this track that read it, such as {path.box}; hits keep their values.";
+    SurfaceVariable: "Variable", "Its value fills its braces in the Target Path, and the arguments that take it. Hits that pin no value and the bang use it; envelopes and mappings move it. A change sends nothing.";
+    SurfaceAddVariable: "Add Variable", "Add a variable named var with values 0..3, and place it at the end of the Target Path as /{var}. Hits then pin a value or follow it.";
+    SurfaceVariableName: "Variable Name", "Lower-case letters, digits, _ and -. Renaming follows in the Target Path, in arguments that take it and in messages that read it, such as {var.box}; hits keep their values.";
     SurfaceVariableValues: "Variable Values", "Ranges and names, by commas, in order: 0..48, all, g1 is 0 to 48 (both ends), then all and g1. The first is the default. Hits outside a new set follow again.";
-    HitPath: "Path Value", "This hit's value for the path variable: it forms the address and is never sent as an argument. Empty follows the Surface, shown dim. Applies to every selected hit.";
+    HitPath: "Variable Value", "This hit's value for the variable, in its address or an argument that takes it. Empty follows the Surface, shown dim. Applies to every selected hit.";
     SurfaceEnum: "Argument Enum", "Choose an option. Parameters send the whole message; event controls edit defaults for new hits and triggers.";
     SurfaceNumber: "Argument Number", "Type a number and press Return to apply. Escape cancels. Parameters send the whole message; event controls edit defaults for new hits and triggers.";
     SurfaceText: "Argument Text", "Type text and press Return to apply the event argument default for new hits and triggers. Escape cancels.";
@@ -67,12 +68,13 @@ entries! {
     SurfaceName: "Entry Name", "An optional name. Empty shows the path. Clips and lanes keep pointing at the entry when it is renamed.";
     SurfaceEntryPath: "Entry Path", "This entry's OSC path. Its parent is mid-grey; older ancestors are dim. Absolute skips them and dims the bracket. Changing it changes what every clip sends.";
     SurfaceFieldAdd: "Add Argument", "Append a Float argument. Parameters hold 1–16 arguments; events hold 0–16. New event hits use the argument default.";
-    SurfaceFieldRemove: "Remove Argument", "Remove this argument. Event hits lose the matching value. A parameter must keep at least one argument.";
+    SurfaceFieldRemove: "Remove Argument", "Remove this argument. Event hits lose the matching value. A parameter keeps at least one with a control.";
     SurfaceFieldTab: "Argument Tab", "Edit this argument. The face outlines its control. Move or remove the selected tab's argument with ◀ ▶ and ×; + adds an argument.";
     SurfaceFieldMove: "Move Argument", "Move this argument one place left or right, in OSC order. Its key and any existing hit values follow it.";
     SurfaceFieldName: "Argument Name", "An optional argument label; unnamed arguments read Arg 1, Arg 2, .... Renaming preserves the argument key.";
     SurfaceFieldType: "Argument Type", "The OSC wire type: Float, Int, Bool (true/false), or String. Type limits the available controls. Existing event hits convert with it.";
-    SurfaceFieldControl: "Argument Control", "The control generated for this argument. Numeric Toggles send 0/1; Bool sends true/false; Enum sends an option value. Changing Control keeps the wire type.";
+    SurfaceFieldControl: "Argument Control", "The control generated for this argument. Numeric Toggles send 0/1; Bool sends true/false; Enum sends an option value; Variable sends a variable's value. The wire type stays.";
+    SurfaceFieldVariable: "Argument Variable", "The variable whose value this argument sends. Its control, under VARIABLES on the face, serves every argument that takes it. Choose another Control to give the argument its own again.";
     SurfaceFieldRange: "Event Argument Range", "Enable an optional numeric range. Without one only Number box is available. Choose Number box before removing a range.";
     SurfaceOptionLabel: "Option Label", "The name shown in the Enum. For String arguments this is also the value sent.";
     SurfaceOptionValue: "Option Value", "The typed OSC value sent for this Enum option. Numeric labels and values may differ.";
@@ -114,6 +116,15 @@ entries! {
     MappingSensitivity: "Encoder Sensitivity", "How far one step of a relative encoder moves, from 1% to 1000%. 100% crosses a range in 256 steps, or one unit per step. Dimmed while the Mode is Absolute.";
     MappingInvert: "Invert", "Swap Min and Max, so the control runs the other way. Lit while Min is above Max. For a switch under a note or key, it reverses On and Off in Gate mode.";
     InfoView: "Info View", "Point to a control to see what it does. Press ? to show or hide this view.";
+    BrowserTab: "Browser", "Devices and receivers to drag onto tracks.";
+    MonitorTab: "Monitor", "Shows the messages the selection sends. Nothing here is saved with the set.";
+    SentScope: "Monitor Scope", "What the Monitor shows now. It follows the selected track, group, output or device; with a scene or Main selected it shows everything.";
+    SentHold: "Hold", "Keep the Monitor on what it shows now, whatever is selected.";
+    SentView: "Monitor View", "Table lists each address's last values; Log lists messages, newest first. A wider column shows more about each. Nothing here is saved with the set.";
+    SentFilter: "Monitor Filter", "Show only addresses that contain this text. Not saved.";
+    SentPause: "Monitor Pause", "Freeze this view. Messages keep being sent; unpause to catch up.";
+    SentClear: "Monitor Clear", "Hide what was shown so far and count from here. Monitor devices are untouched.";
+    SentRow: "Sent Message", "Click to go to its source. Right-click to inspect or copy.";
     Browser: "Browser", "Show or hide the Browser with Command-Option-B. Option-5 makes it the active region.";
     Detail: "Detail View", "Follow the selected clip, scene, track or output. Command-Option-L hides or shows its views; the two triangles in the status bar show each on its own. Option-3 makes it the active region.";
     ClipThumbnail: "Clip View Selector", "Show the clip, or scene, in Clip View alone; while both views show, give Clip View the keys. Outlined while it shows. After a header click it keeps the last clip.";
@@ -146,8 +157,17 @@ entries! {
     Save: "Save Set", "Save changes to the current set.";
     SaveAs: "Save Set As", "Save this set under a new name.";
     Settings: "Settings", "Open the Settings pane: settings kept for this computer, in tabs. Click again to close it.";
+    PresetFolder: "Preset Folder", "A folder of your library, or one that ships with qtable. ▶ or a double-click opens it. Sort the folders in your file manager: the Browser shows what the disk holds.";
+    Preset: "Preset", "A device saved whole. Drag it onto a track or into a chain, or press Return, to load a copy; loading sends nothing. Dim rows can't load. Right-click to find its file.";
+    SavePreset: "Save Preset", "Save this device, its values and its Output as a preset in your library, under the device's name (rename it first to choose another). A name already taken gets a number.";
+    ShowInFinder: crate::browser::presets::SHOW, "Show this preset or folder on disk, where you can move, rename or delete it. A device's row opens its folder, making it first if it isn't there.";
+    ShowInFinderShipped: crate::browser::presets::SHOW, "Unavailable: this ships inside qtable, so there is no file to show.";
+    LibraryFolder: "Library Folder", "Open your library's folder, which holds your presets, making it first if it isn't there. Changes you make there show here when you come back to qtable.";
     ReceiverServer: "Receiver", "An OSCQuery server. ▶ asks it for its namespace and opens it in place. Drag its row onto a track to import the whole tree. Its notices are listed below.";
-    ReceiverNode: "Receiver Node", "Drag onto a track or into a chain to import this part as a Surface, or double-click. Dim rows make no entry. A chip counts other forms: click it to list and tick them.";
+    ReceiverNode: "Receiver Node", "Drag onto a track or into a chain to import this part as a Surface, or right-click for a relative import. Dim rows make no entry. A chip counts other forms: click it to list and tick them.";
+    ReceiverImport: "Import", "Import this part of the receiver onto the selected track as a Surface, as a drag or Return does.";
+    ReceiverImportRelative: "Import Relative", "Import this node onto the selected track as a Surface that can be pointed at another like it.";
+    ReceiverImportVariable: "Import Relative with Variable", "Import this node onto the selected track as one Surface that reaches every sibling shaped like it, by a variable.";
     ReceiverForm: "Receiver Form", "Another form of this method, which a receiver lists as an overload. Tick it to import it as an event when its node is dropped; unticked, it adds nothing.";
     ReceiverAddress: "Receiver Address", "An OSCQuery server's address, such as 192.168.1.20:9000; a path after the port reads part of its tree. Return adds and opens it for this session.";
     SettingsClose: "Close Settings", "Close the Settings pane. A click outside it closes it too.";

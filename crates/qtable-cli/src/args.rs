@@ -1,13 +1,14 @@
-//! The command line itself: `--version`, `--help` and `play <project.ron>`.
+//! The command line itself: `--version`, `--help` and `play <project.qtable>`.
 use std::path::PathBuf;
 
 pub(super) const USAGE: &str = "\
 qtable: a headless OSC sequencer that plays a project made in the qtable GUI
 
 Usage:
-  qtable play <project.ron>   Load a project and drive it with commands typed on standard
+  qtable play <project.qtable>
+                              Load a project and drive it with commands typed on standard
                               input (type help once it runs)
-  qtable import <project.ron> <url> --track <track>[=<path>] [options]
+  qtable import <project.qtable> <url> --track <track>[=<path>] [options]
                               Add a receiver's OSCQuery namespace to a project and save it
                               (qtable import --help lists the options)
   qtable --version, -V        Print the version

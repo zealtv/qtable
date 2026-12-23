@@ -595,7 +595,8 @@ fn target_path_is_reserved_and_no_entry_takes_it() {
 
 #[test]
 fn the_example_set_s_stepped_clip_sends_four_following_hits_to_four_addresses() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/path-variable.ron");
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/path-variable.qtable");
     let mut p = file::load(&path).unwrap();
     let receiver = TestReceiver::bind().unwrap();
     for output in &mut p.outputs {

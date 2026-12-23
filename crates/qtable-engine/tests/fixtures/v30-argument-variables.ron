@@ -1,11 +1,6 @@
-// Path variables: one Control Surface sends one event to four receivers, sent to 127.0.0.1:9000.
-// The Target Path is /{box}, and box is a path variable with values 0..3. Each of the first clip's
-// four hits pins a box, so the clip sends /0/debug/id, /1/debug/id, /2/debug/id and /3/debug/id, a
-// beat apart. The second clip's four hits pin nothing and follow box, which a stepped envelope moves
-// from 0 to 3: they reach the same four addresses.
 #![enable(implicit_some)]
 (
-    version: 29,
+    version: 30,
     project: (
         tempo: (120.0),
         time_signature: (
@@ -68,6 +63,13 @@
                             path: "/{box}",
                             variables: [
                                 (
+                                    key: ("var"),
+                                    name: "track",
+                                    values: [
+                                        Range(0, 999),
+                                    ],
+                                ),
+                                (
                                     key: ("box"),
                                     name: "box",
                                     values: [
@@ -75,6 +77,52 @@
                                     ],
                                 ),
                             ],
+                            values: {
+                                ("id"): {
+                                    ("track"): 0.0,
+                                },
+                                ("volume"): {
+                                    ("track"): 0.0,
+                                    ("volume"): 0.8500000238418579,
+                                },
+                            },
+                        )),
+                    ),
+                    (
+                        id: (2),
+                        name: "Kites",
+                        expanded: true,
+                        kind: Surface((
+                            definition: (1),
+                            path: "/kites/{seat}",
+                            send_at_play: false,
+                            variables: [
+                                (
+                                    key: ("track"),
+                                    name: "track",
+                                    values: [
+                                        Range(0, 48),
+                                    ],
+                                    value: Int(3),
+                                ),
+                                (
+                                    key: ("seat"),
+                                    name: "seat",
+                                    values: [
+                                        Range(0, 49),
+                                        Name("all"),
+                                    ],
+                                ),
+                            ],
+                            values: {
+                                ("id"): {
+                                    ("track"): 0.0,
+                                },
+                                ("volume"): {
+                                    ("track"): 0.0,
+                                    ("volume"): 0.8500000238418579,
+                                },
+                            },
                         )),
                     ),
                 ],
@@ -109,6 +157,15 @@
                                 ),
                                 time: 4.0,
                             ),
+                            lanes: [
+                                Message((
+                                    key: ("m1"),
+                                    path: Relative("/{path.box}/debug/id"),
+                                    arguments: [
+                                        Expr("path.box"),
+                                    ],
+                                )),
+                            ],
                             events: [
                                 (
                                     position: 0.0,
@@ -116,7 +173,9 @@
                                         device: (1),
                                         key: ("id"),
                                     ),
-                                    arguments: [],
+                                    arguments: [
+                                        Int(0),
+                                    ],
                                     variables: {
                                         ("box"): Int(0),
                                     },
@@ -127,7 +186,9 @@
                                         device: (1),
                                         key: ("id"),
                                     ),
-                                    arguments: [],
+                                    arguments: [
+                                        Int(0),
+                                    ],
                                     variables: {
                                         ("box"): Int(1),
                                     },
@@ -138,7 +199,9 @@
                                         device: (1),
                                         key: ("id"),
                                     ),
-                                    arguments: [],
+                                    arguments: [
+                                        Int(0),
+                                    ],
                                     variables: {
                                         ("box"): Int(2),
                                     },
@@ -149,7 +212,9 @@
                                         device: (1),
                                         key: ("id"),
                                     ),
-                                    arguments: [],
+                                    arguments: [
+                                        Int(0),
+                                    ],
                                     variables: {
                                         ("box"): Int(3),
                                     },
@@ -234,7 +299,9 @@
                                         device: (1),
                                         key: ("id"),
                                     ),
-                                    arguments: [],
+                                    arguments: [
+                                        Int(0),
+                                    ],
                                 ),
                                 (
                                     position: 1.0,
@@ -242,7 +309,9 @@
                                         device: (1),
                                         key: ("id"),
                                     ),
-                                    arguments: [],
+                                    arguments: [
+                                        Int(0),
+                                    ],
                                 ),
                                 (
                                     position: 2.0,
@@ -250,7 +319,9 @@
                                         device: (1),
                                         key: ("id"),
                                     ),
-                                    arguments: [],
+                                    arguments: [
+                                        Int(0),
+                                    ],
                                 ),
                                 (
                                     position: 3.0,
@@ -258,7 +329,9 @@
                                         device: (1),
                                         key: ("id"),
                                     ),
-                                    arguments: [],
+                                    arguments: [
+                                        Int(0),
+                                    ],
                                 ),
                             ],
                         ),
@@ -330,6 +403,44 @@
                         key: ("id"),
                         name: "debug id",
                         path: Relative("/debug/id"),
+                        fields: [
+                            (
+                                key: ("track"),
+                                name: "Track",
+                                value_type: Int,
+                                control: NumberBox,
+                                range: (0.0, 999.0),
+                                default: Int(0),
+                                variable: "track",
+                            ),
+                        ],
+                    ),
+                ],
+                parameters: [
+                    (
+                        key: ("volume"),
+                        name: "Volume",
+                        path: Absolute("/live/track/set/volume"),
+                        fields: [
+                            (
+                                key: ("track"),
+                                name: "Track",
+                                value_type: Int,
+                                control: NumberBox,
+                                range: (0.0, 999.0),
+                                default: Int(0),
+                                variable: "track",
+                            ),
+                            (
+                                key: ("volume"),
+                                name: "Volume",
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.85),
+                            ),
+                        ],
+                        send_mode: Continuous,
                     ),
                 ],
             ),

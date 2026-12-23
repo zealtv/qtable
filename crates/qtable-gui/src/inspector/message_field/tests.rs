@@ -1167,7 +1167,12 @@ fn no_path_stands_before_a_setter() {
     let before = |line: &str| prefix(app.project(), TrackId(1), line).text();
     assert_eq!(before("/a 1"), "/all");
     assert_eq!(before(""), "/all");
-    for line in ["surface.gain += 0.1", "path.box = 2", "-- note"] {
+    for line in [
+        "surface.gain += 0.1",
+        "path.box = 2",
+        "var.box = 2",
+        "-- note",
+    ] {
         assert_eq!(before(line), "", "{line}");
     }
 }

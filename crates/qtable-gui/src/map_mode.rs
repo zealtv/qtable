@@ -529,5 +529,25 @@ pub(crate) fn switch(app: &App, mode: Mode) -> iced::Element<'_, crate::messages
 
 #[cfg(test)]
 mod argument_tests;
+/// The tests' set with one mapping on the first track's level, for tests elsewhere.
+#[cfg(test)]
+pub(crate) fn mapped_app() -> App {
+    let mut app = tests::app();
+    app.engine
+        .execute(qtable_engine::engine::Command::Edit(
+            qtable_engine::edit::ProjectEdit::EditMapping(MappingEdit::Add {
+                source: Source::Midi(qtable_engine::model::MidiSource {
+                    channel: 1,
+                    message: MidiMessage::Cc(7),
+                }),
+                control: tests::volume(),
+                min: 0.0,
+                max: 1.0,
+            }),
+        ))
+        .unwrap();
+    app
+}
+
 #[cfg(test)]
 mod tests;

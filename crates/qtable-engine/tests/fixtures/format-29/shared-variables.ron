@@ -1,9 +1,3 @@
-// Path variables, parameters following them: one Control Surface sends one event and one parameter to four
-// receivers, sent to 127.0.0.1:9000. The Target Path is /{box}, and box is a path variable with
-// values 0..3. The clip's four hits pin nothing and follow box, which a stepped envelope moves from
-// 0 to 3, a beat at a time; an envelope on the parameter gain (/{box}/gain) steps on the same beats.
-// Each hit and each gain value go to the box the variable holds then: /0/gain 0.25 and /0/debug/id,
-// then /1, /2 and /3, ending at /3/gain 1.0. Moving box sends no gain by itself.
 #![enable(implicit_some)]
 (
     version: 29,
@@ -76,11 +70,25 @@
                                     ],
                                 ),
                             ],
-                            values: {
-                                ("gain"): {
-                                    ("f1"): 0.0,
-                                },
-                            },
+                        )),
+                    ),
+                    (
+                        id: (2),
+                        name: "Target",
+                        expanded: true,
+                        kind: Surface((
+                            definition: (1),
+                            path: "/kites/{seat}",
+                            variables: [
+                                (
+                                    key: ("seat"),
+                                    name: "seat",
+                                    values: [
+                                        Range(0, 49),
+                                        Name("all"),
+                                    ],
+                                ),
+                            ],
                         )),
                     ),
                 ],
@@ -88,7 +96,95 @@
                     (
                         clip: (
                             id: (1),
-                            name: "Routed",
+                            name: "Chase",
+                            colour: (
+                                red: 235,
+                                green: 197,
+                                blue: 206,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: false,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            lanes: [
+                                Message((
+                                    key: ("m1"),
+                                    path: Relative("/{path.box}/debug/id"),
+                                    arguments: [
+                                        Expr("path.box"),
+                                    ],
+                                )),
+                            ],
+                            events: [
+                                (
+                                    position: 0.0,
+                                    definition: (
+                                        device: (1),
+                                        key: ("id"),
+                                    ),
+                                    arguments: [],
+                                    variables: {
+                                        ("box"): Int(0),
+                                    },
+                                ),
+                                (
+                                    position: 1.0,
+                                    definition: (
+                                        device: (1),
+                                        key: ("id"),
+                                    ),
+                                    arguments: [],
+                                    variables: {
+                                        ("box"): Int(1),
+                                    },
+                                ),
+                                (
+                                    position: 2.0,
+                                    definition: (
+                                        device: (1),
+                                        key: ("id"),
+                                    ),
+                                    arguments: [],
+                                    variables: {
+                                        ("box"): Int(2),
+                                    },
+                                ),
+                                (
+                                    position: 3.0,
+                                    definition: (
+                                        device: (1),
+                                        key: ("id"),
+                                    ),
+                                    arguments: [],
+                                    variables: {
+                                        ("box"): Int(3),
+                                    },
+                                ),
+                            ],
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (2),
+                            name: "Stepped",
                             colour: (
                                 red: 235,
                                 green: 197,
@@ -153,43 +249,6 @@
                                         ),
                                     ],
                                 )),
-                                Envelope((
-                                    target: (
-                                        device: Chain((1)),
-                                        parameter: "gain",
-                                        field: ("f1"),
-                                    ),
-                                    points: [
-                                        (
-                                            time: 0.0,
-                                            value: 0.25,
-                                        ),
-                                        (
-                                            time: 1.0,
-                                            value: 0.25,
-                                        ),
-                                        (
-                                            time: 1.0,
-                                            value: 0.5,
-                                        ),
-                                        (
-                                            time: 2.0,
-                                            value: 0.5,
-                                        ),
-                                        (
-                                            time: 2.0,
-                                            value: 0.75,
-                                        ),
-                                        (
-                                            time: 3.0,
-                                            value: 0.75,
-                                        ),
-                                        (
-                                            time: 3.0,
-                                            value: 1.0,
-                                        ),
-                                    ],
-                                )),
                             ],
                             events: [
                                 (
@@ -234,7 +293,21 @@
         scenes: [
             (
                 id: (1),
-                name: "Routed",
+                name: "Scene",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+            (
+                id: (2),
+                name: "Stepped",
                 follow_actions: (
                     actions: (
                         enabled: false,
@@ -280,23 +353,6 @@
                         key: ("id"),
                         name: "debug id",
                         path: Relative("/debug/id"),
-                    ),
-                ],
-                parameters: [
-                    (
-                        key: ("gain"),
-                        name: "gain",
-                        path: Relative("/gain"),
-                        fields: [
-                            (
-                                key: ("f1"),
-                                value_type: Float,
-                                control: Slider,
-                                range: (0.0, 1.0),
-                                default: Float(0.0),
-                            ),
-                        ],
-                        send_mode: Continuous,
                     ),
                 ],
             ),

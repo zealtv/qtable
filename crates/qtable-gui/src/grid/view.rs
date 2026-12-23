@@ -243,6 +243,7 @@ fn build<'a, M: 'a>(
         drag: Rc::clone(&header_gestures.tracks),
         pointer: header_gestures.pointer.clone(),
         drag_viewport: Default::default(),
+        rows_viewport: Default::default(),
         drag_h: 0.,
         shown: Default::default(),
         status_row: false,
@@ -353,6 +354,7 @@ fn build<'a, M: 'a>(
         let open_rows: &[Row] = &fitted;
         let mut grid = grid.clone();
         grid.drag_h = body_h;
+        grid.rows_viewport = Default::default();
         grid.shown = shown;
         let mut master = master.clone();
         master.shown = shown;
@@ -529,6 +531,8 @@ fn build<'a, M: 'a>(
             )
         ]
         .spacing(0);
+        let scene_content =
+            crate::control::viewport::report(scene_content, grid.rows_viewport.clone());
         let mut scene_layers = stack![scene_content];
         if !map_mode && !matches!(name_editor.as_ref(), Some((RenameTarget::Scene(_), _))) {
             let viewport = crate::control::viewport::Viewport::default();

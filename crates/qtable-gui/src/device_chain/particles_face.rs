@@ -231,6 +231,40 @@ pub(crate) fn number_box_name(app: &App, key: DraftKey) -> Option<String> {
     change::number_box_name(&particles.settings, field)
 }
 
+/// Whether typing opens a field over this parameter's control: a slider shows none otherwise.
+pub(super) fn typed_over(parameter: ParticleParameter) -> bool {
+    use qtable_engine::model::Control;
+    matches!(parameter.control(), Control::Slider | Control::Dial)
+}
+
+/// A digit, a minus or a point typed at a selected slider opens a field holding only that, as on
+/// a Surface's face. The value waits for Return or a click away.
+pub(crate) fn keyboard(
+    app: &mut App,
+    key: &iced::keyboard::Key,
+    modifiers: iced::keyboard::Modifiers,
+    ignored: bool,
+) -> Option<Task<crate::messages::Message>> {
+    let text = super::surface_face::opens_a_number(key, modifiers, ignored)?;
+    let draft = app.control_focus.current()?.field_key()?;
+    let DraftKey::Particles(device, ParticlesField::Parameter(parameter)) = draft else {
+        return None;
+    };
+    let (track, _) = particles_of(app, device)?;
+    if !typed_over(parameter)
+        || app.drafts.values.contains_key(&draft)
+        || super::shown_track(app) != Some(track)
+    {
+        return None;
+    }
+    // Through the router, which makes the draft the pending field a click away commits.
+    let drafted = crate::update::update(app, msg(Action::Draft(draft, text.to_string())));
+    let id = draft.input_id();
+    let focus = iced::widget::operation::focus(id.clone())
+        .chain(iced::widget::operation::move_cursor_to_end(id));
+    Some(Task::batch([drafted, focus]))
+}
+
 /// Lands a text field's draft as one edit; a rejected draft stays for correction.
 pub(crate) fn submit(app: &mut App, key: DraftKey) {
     let DraftKey::Particles(device, field) = key else {
@@ -275,7 +309,8 @@ fn submit_parameter(
         return;
     };
     let field = reference(track, device, parameter);
-    let value = match parameter.spec(&particles.settings.bounds).parse(text) {
+    let spec = parameter.spec(&particles.settings.bounds);
+    let value = match spec.parse_to_nearest(text) {
         Ok(value) => value,
         Err(error) => {
             app.status.show_error(error.clone());

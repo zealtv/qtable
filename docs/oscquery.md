@@ -158,29 +158,35 @@ it, unasked, and is judged as the method's own form would have been. Rules for a
 ## Identical siblings
 
 A receiver with several identically shaped siblings under one parent (a mixer's `/ch/1`, `/ch/2`, … `/ch/32`,
-or a pair such as `/layer/a` and `/layer/b`) imports as a **template**: one shared definition, and one Control
-Surface per sibling with its own Target Path. In the Browser, shift- or cmd-click the siblings under one parent and
-drag them onto a track; on the command line, `--pick /ch/1 --template` with a `--track name=/ch/N` for each.
-qtable then:
+or a pair such as `/layer/a` and `/layer/b`) can import one of them **relative** to itself: the definition's entries
+sit under that node (`gain`, not `ch_1_gain`, as the entry's key), and the Surface's Target Path says which sibling
+it drives. In the Browser, right-click a sibling:
 
-- builds the definition from the picked sibling (the Browser picks the first in document order), with entries
-  relative to that subtree (`gain`, not `ch_1_gain`, as the entry's key);
-- maps every other sibling's own subtree the same way, and starts each Surface from the `VALUE` its own
-  sibling reports at the same relative address and type, where the first sibling's argument can hold it;
-  anything else keeps the first sibling's value.
+- **Import Relative** makes a Surface whose Target Path is that sibling, `/ch/3`. Type `/ch/7` there and it drives
+  channel 7.
+- **Import Relative with Variable** makes one Surface that reaches them all, to send one stream of events across
+  many siblings from one track (a chase over `/box/0` to `/box/48`). The Target Path is `/box/{box}`, and the
+  variable's values are the siblings that hold the same addresses in the same forms, `0..48`, starting on the one
+  you clicked. Siblings shaped differently are left out and named, and so is one whose name
+  a value can't hold (`1..2` would read as a range).
 
-So: **keep siblings identical in names, types and ranges, and report each sibling's own `VALUE`.** A sibling
-shaped differently gets only the entries the first has, and an entry only a later sibling has isn't imported.
+On the command line, `--pick /box/0 --relative` does the first, and `--variable box` beside it the second.
 
-A template gives each sibling a track of its own, which suits holding a different value per sibling. To send
-one stream of events across many siblings from one track instead (a chase over `/box/0` to `/box/48`), import
-one sibling as a template on one track, then give its Surface a path variable: press + Var, set its Values to
-`0..48`, and type the Target Path as `/box/{var}`. Values may mix ranges and names, separated by commas and
-taken in the order written: `0..48, all, g1` reaches the 49 boxes, then `/box/all` and `/box/g1`, which suits
-a receiver that also answers to group addresses. Each hit pins a box in the clip editor's Path field, or
-follows the variable's control, which an envelope can step through every value in order; a parameter under
-that path sends to whichever box the variable holds when it sends. The import itself doesn't make a variable from
-siblings yet, so number the siblings consecutively (or name them in a list) to make that edit a short one.
+Each hit pins a box in the clip editor's **Variables** group, or follows the variable's control, which an envelope can step
+through every value in order; a parameter under that path sends to whichever box the variable holds when it sends.
+To choose the values yourself, import one sibling relative, press + Var, set its Values and type the Target Path as
+`/box/{var}`. Values may mix ranges and names, separated by commas and taken in the order written: `0..48, all, g1`
+reaches the 49 boxes, then `/box/all` and `/box/g1`, which suits a receiver that also answers to group addresses. The
+import takes the siblings in the order the tree lists them, so list numbered siblings in number order:
+`0, 1, 10, 11, 2` makes several short ranges where `0, 1, 2, 10, 11` makes two.
+
+One Surface holds one value per parameter. To hold a different value per sibling, give each a track: on the command
+line, `--pick /ch/1 --relative` with a `--track name=/ch/N` for each places one Surface per track, all sharing one
+definition. Each Surface starts from the `VALUE` its own sibling reports at the same relative address and type, where
+the picked sibling's argument can hold it; anything else keeps the picked sibling's value. A track whose node is
+shaped differently is refused, naming it.
+
+So: **keep siblings identical in names, types and ranges, and report each sibling's own `VALUE`.**
 
 ## What a good import looks like
 

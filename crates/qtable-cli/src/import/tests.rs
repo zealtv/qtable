@@ -16,7 +16,7 @@ fn words(line: &str) -> Vec<String> {
 fn the_words_after_import_parse_or_say_what_is_missing() {
     let parsed = parse_import_args(&words(
         "set.ron http://127.0.0.1:9/ --track Strings=/strings --track 2=/brass --pick /strings \
-         --template --output none --dry-run",
+         --relative --output none --dry-run",
     ))
     .unwrap();
     assert_eq!(parsed.project, PathBuf::from("set.ron"));
@@ -29,12 +29,21 @@ fn the_words_after_import_parse_or_say_what_is_missing() {
         ]
     );
     assert_eq!(parsed.pick.as_deref(), Some("/strings"));
-    assert!(parsed.template && parsed.dry_run);
+    assert!(parsed.relative && parsed.dry_run);
     assert_eq!(parsed.output, OutputArg::None);
 
     let defaults = parse_import_args(&words("set.ron http://h/ --track 1")).unwrap();
     assert_eq!(defaults.tracks, [(Selector::Index(1), None)]);
-    assert!(!defaults.template && !defaults.dry_run);
+    assert!(!defaults.relative && !defaults.dry_run);
+    assert_eq!(defaults.variable, None);
+    // The older word means the same.
+    let line = "set.ron http://h/ --pick /seat/3 --variable seat --track 1";
+    let relative = parse_import_args(&words(&format!("{line} --relative"))).unwrap();
+    assert_eq!(relative.variable.as_deref(), Some("seat"));
+    assert_eq!(
+        parse_import_args(&words(&format!("{line} --template"))).unwrap(),
+        relative
+    );
     assert_eq!(defaults.output, OutputArg::New);
     assert_eq!(
         parse_import_args(&words("set.ron http://h/ --track 1 --output Stage"))
@@ -47,6 +56,15 @@ fn the_words_after_import_parse_or_say_what_is_missing() {
     assert!(error("set.ron --track 1").contains("a project file and a URL"));
     assert!(error("set.ron http://h/").contains("--track"));
     assert!(error("set.ron http://h/ --track 1 --template").contains("--pick"));
+    assert!(error("set.ron http://h/ --track 1 --relative").contains("--pick"));
+    assert!(error(line).contains("--variable needs --relative"));
+    for tracks in ["--track 2", "--track 2=/seat/2"] {
+        assert!(error(&format!("{line} --relative {tracks}")).contains("a single --track"));
+    }
+    assert!(
+        error("set.ron http://h/ --pick /a/1 --relative --variable a --track 1=/a/2")
+            .contains("a single --track")
+    );
     assert!(error("set.ron http://h/ --track 1 --bogus").contains("--bogus"));
     assert!(error("set.ron http://h/ --track").contains("needs a value"));
     assert!(error("set.ron http://h/ --track 0").contains("start at 1"));
@@ -150,7 +168,7 @@ fn an_import_reads_the_receiver_adds_it_in_one_edit_and_saves_the_set() {
         "{said}"
     );
     assert!(
-        said.contains("Placed on 2 track(s), as a template"),
+        said.contains("Placed on 2 track(s), relative to /strings"),
         "{said}"
     );
     assert!(said.contains("Saved"), "{said}");
@@ -177,6 +195,58 @@ fn an_import_reads_the_receiver_adds_it_in_one_edit_and_saves_the_set() {
     // The track nobody chose is as it was.
     assert!(saved.tracks[2].devices.is_empty());
     let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn a_relative_import_with_a_variable_saves_one_surface_that_reaches_the_like_siblings() {
+    let url = serve_fixture("import/bopos-like");
+    let path = set_file("variable");
+    let run = |pick: &str, name: &str| {
+        let mut words = words(&format!(
+            "{url} --track Strings --relative --pick {pick} --variable {name}"
+        ));
+        words.insert(0, path.display().to_string());
+        run_import(&parse_import_args(&words).unwrap()).map(|lines| lines.join("\n"))
+    };
+    let before = std::fs::read(&path).unwrap();
+    let error = run("/brass", "Part").unwrap_err();
+    assert!(error.contains("lower-case letters"), "{error}");
+    let error = run("/brass/p", "part").unwrap_err();
+    assert!(error.contains("no sibling is shaped like /brass/p"));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    let said = run("/brass", "part").unwrap();
+    assert!(
+        said.contains("Target Path /{part}: part = strings, brass, all, starting on brass"),
+        "{said}"
+    );
+    assert!(!said.contains("unlike"), "{said}");
+    let saved = file::load(&path).unwrap();
+    let surface = saved.tracks[0].devices.last().unwrap();
+    let view = saved.surface_view(surface.id).unwrap();
+    assert_eq!(view.path().as_str(), "/{part}");
+    assert_eq!(view.variables()[0].current().text(), "brass");
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn the_report_names_the_unlike_siblings_and_says_why_there_is_no_variable() {
+    let mut found = ImportVariable {
+        variable: Err(qtable_engine::model::ModelError("too many".into())),
+        unlike: Vec::new(),
+    };
+    let said = |found: &ImportVariable| {
+        let mut lines = Vec::new();
+        report_variable(found, "/seat/3", &mut lines);
+        lines
+    };
+    let none = "No variable, Target Path /seat/3: too many";
+    assert_eq!(said(&found), [none]);
+    found.unlike = ["/seat/a", "/seat/b"].map(String::from).to_vec();
+    assert_eq!(
+        said(&found),
+        [none, "  unlike siblings left out: 2: /seat/a, /seat/b"]
+    );
 }
 
 #[test]

@@ -33,7 +33,8 @@ pub fn event_packet(event: &Event, trigger: TriggerEncoding, resolved_address: &
 }
 
 /// The packet one send of `message` makes at `resolved_address`, carrying `own` (the hit's
-/// arguments, or a fire's current values) where its values live on each hit, else its owner's.
+/// arguments, or a fire's current values) where its values live on each hit, else its owner's; an
+/// argument that takes a variable carries the variable's value (`HitMessage::filled`).
 /// A clip's message lane has a Bare trigger, so an empty one sends a bare bang. A lane's
 /// expressions are drawn as their values go into the packet, with no list between; `draw`
 /// works out their key, and is called once at the first expression, never for a constant lane.
@@ -55,7 +56,11 @@ pub(crate) fn hit_packet<'a>(
         return None;
     }
     let args = match message.values {
-        HitValues::OnHit(_) => own.iter().map(osc_type).collect(),
+        HitValues::OnHit(_) => {
+            let mut args: Vec<_> = own.iter().map(osc_type).collect();
+            message.fill(&mut args, osc_type);
+            args
+        }
         HitValues::OnEvent(arguments) => arguments.iter().map(osc_type).collect(),
         HitValues::OnLane(arguments) => {
             let mut draw = Some(draw);

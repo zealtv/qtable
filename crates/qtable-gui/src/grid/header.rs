@@ -193,6 +193,9 @@ pub(super) struct GestureState {
     drag: std::cell::RefCell<Option<ColumnDrag>>,
     edge: std::cell::Cell<super::edge_scroll::EdgeScroll>,
     requested_scroll: std::cell::Cell<Option<u32>>,
+    /// The columns' offset a clip held at a side edge asked for last (`clip_drag`), None while
+    /// no clip is held there.
+    pub(super) clip_scroll: std::cell::Cell<Option<u32>>,
     /// Only the unattended startup hook freezes preview state.
     capture_hold: std::cell::Cell<bool>,
     pub(super) capture: std::cell::Cell<Option<super::drag_capture::Capture>>,
@@ -266,10 +269,9 @@ impl Gestures {
             Region::Outputs => &self.outputs,
             Region::Main => return true,
         };
-        gesture
-            .requested_scroll
-            .get()
-            .is_none_or(|requested| requested == offset)
+        [&gesture.requested_scroll, &gesture.clip_scroll]
+            .iter()
+            .all(|requested| requested.get().is_none_or(|requested| requested == offset))
     }
 }
 

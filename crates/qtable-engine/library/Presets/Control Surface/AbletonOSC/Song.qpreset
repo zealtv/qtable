@@ -1,0 +1,321 @@
+#![enable(implicit_some)]
+(
+    version: 30,
+    project: (
+        tempo: (120.0),
+        time_signature: (
+            numerator: 4,
+            denominator: 4,
+        ),
+        global_quantisation: Value(Bars(1)),
+        follow_actions_enabled: true,
+        random_seed: 0,
+        next_colour_index: 1,
+        outputs: [
+            (
+                id: (2),
+                kind: Output,
+                name: "AbletonOSC",
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                slots: [],
+                output: (
+                    destination: (
+                        host: "127.0.0.1",
+                        port: 11000,
+                        mode: Unicast,
+                    ),
+                ),
+            ),
+        ],
+        tracks: [
+            (
+                id: (1),
+                name: "Song",
+                route: Outputs([
+                    (2),
+                ]),
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (1),
+                        name: "Song",
+                        kind: Surface((
+                            definition: (1),
+                            send_at_play: false,
+                            values: {
+                                ("launch-scene"): {
+                                    ("scene"): 0.0,
+                                },
+                                ("loop"): {
+                                    ("on"): 0.0,
+                                },
+                                ("metronome"): {
+                                    ("on"): 0.0,
+                                },
+                                ("quantisation"): {
+                                    ("value"): 4.0,
+                                },
+                                ("tempo"): {
+                                    ("bpm"): 120.0,
+                                },
+                            },
+                        )),
+                    ),
+                ],
+                slots: [],
+            ),
+        ],
+        scenes: [],
+        main: (
+            id: (0),
+            kind: Main,
+            name: "Main",
+            route: Outputs([]),
+            colour: (
+                red: 70,
+                green: 70,
+                blue: 70,
+            ),
+            delay_ms: 0.0,
+            mixer: (
+                active: true,
+                solo: false,
+            ),
+            slots: [],
+            output: (
+                destination: (
+                    host: "127.0.0.1",
+                    port: 9000,
+                    mode: Unicast,
+                ),
+            ),
+        ),
+        definitions: [
+            (
+                id: (1),
+                name: "AbletonOSC Song",
+                description: "Ableton Live\'s transport, scenes and global settings, through AbletonOSC. Send at Play is off: pressing Play here sends nothing, and each value goes out when you move its control. Addresses as AbletonOSC\'s README documented them on 2025-11-19 (commit 0ca6821), read 2026-12-23. Checked in Live 12.1.1 with that AbletonOSC on 2026-12-23, all but Capture MIDI: Live took the message, but no captured clip was seen.",
+                events: [
+                    (
+                        key: ("play"),
+                        name: "Play",
+                        path: Absolute("/live/song/start_playing"),
+                        description: "Start from the Arrangement\'s insert marker.",
+                    ),
+                    (
+                        key: ("continue"),
+                        name: "Continue",
+                        path: Absolute("/live/song/continue_playing"),
+                        description: "Start from where the song stopped.",
+                    ),
+                    (
+                        key: ("stop"),
+                        name: "Stop",
+                        path: Absolute("/live/song/stop_playing"),
+                        description: "Stop the song.",
+                    ),
+                    (
+                        key: ("stop-all-clips"),
+                        name: "Stop All Clips",
+                        path: Absolute("/live/song/stop_all_clips"),
+                        description: "Stop every clip; the song keeps running.",
+                    ),
+                    (
+                        key: ("launch-scene"),
+                        name: "Launch Scene",
+                        path: Absolute("/live/scene/fire"),
+                        description: "Launch a scene by its number.",
+                        fields: [
+                            (
+                                key: ("scene"),
+                                name: "Scene",
+                                description: "Counted from 0: Live\'s scene 1 is 0.",
+                                value_type: Int,
+                                control: NumberBox,
+                                range: (0.0, 999.0),
+                                default: Int(0),
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("launch-selected"),
+                        name: "Launch Selected",
+                        path: Absolute("/live/scene/fire_selected"),
+                        description: "Launch the scene selected in Live, then select the next one.",
+                    ),
+                    (
+                        key: ("tap-tempo"),
+                        name: "Tap Tempo",
+                        path: Absolute("/live/song/tap_tempo"),
+                        description: "One tap of Live\'s Tap Tempo button.",
+                    ),
+                    (
+                        key: ("previous-cue"),
+                        name: "Previous Locator",
+                        path: Absolute("/live/song/jump_to_prev_cue"),
+                        description: "Jump to the locator before.",
+                    ),
+                    (
+                        key: ("next-cue"),
+                        name: "Next Locator",
+                        path: Absolute("/live/song/jump_to_next_cue"),
+                        description: "Jump to the locator after.",
+                    ),
+                    (
+                        key: ("capture-midi"),
+                        name: "Capture MIDI",
+                        path: Absolute("/live/song/capture_midi"),
+                        description: "Make a clip from the MIDI just played.",
+                    ),
+                    (
+                        key: ("session-record"),
+                        name: "Session Record",
+                        path: Absolute("/live/song/trigger_session_record"),
+                        description: "Press Live\'s Session Record button.",
+                    ),
+                ],
+                parameters: [
+                    (
+                        key: ("tempo"),
+                        name: "Tempo",
+                        path: Absolute("/live/song/set/tempo"),
+                        description: "Live\'s tempo, in beats a minute.",
+                        fields: [
+                            (
+                                key: ("bpm"),
+                                value_type: Float,
+                                control: NumberBox,
+                                range: (20.0, 999.0),
+                                default: Float(120.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("metronome"),
+                        name: "Metronome",
+                        path: Absolute("/live/song/set/metronome"),
+                        fields: [
+                            (
+                                key: ("on"),
+                                value_type: Int,
+                                control: Toggle,
+                                range: (0.0, 1.0),
+                                default: Int(0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("loop"),
+                        name: "Loop",
+                        path: Absolute("/live/song/set/loop"),
+                        description: "The Arrangement\'s loop switch.",
+                        fields: [
+                            (
+                                key: ("on"),
+                                value_type: Int,
+                                control: Toggle,
+                                range: (0.0, 1.0),
+                                default: Int(0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("quantisation"),
+                        name: "Quantisation",
+                        path: Absolute("/live/song/set/clip_trigger_quantization"),
+                        description: "Live\'s global launch quantisation.",
+                        fields: [
+                            (
+                                key: ("value"),
+                                value_type: Int,
+                                control: Enum,
+                                range: (0.0, 13.0),
+                                options: [
+                                    (
+                                        label: "None",
+                                        value: Int(0),
+                                    ),
+                                    (
+                                        label: "8 Bars",
+                                        value: Int(1),
+                                    ),
+                                    (
+                                        label: "4 Bars",
+                                        value: Int(2),
+                                    ),
+                                    (
+                                        label: "2 Bars",
+                                        value: Int(3),
+                                    ),
+                                    (
+                                        label: "1 Bar",
+                                        value: Int(4),
+                                    ),
+                                    (
+                                        label: "1/2",
+                                        value: Int(5),
+                                    ),
+                                    (
+                                        label: "1/2T",
+                                        value: Int(6),
+                                    ),
+                                    (
+                                        label: "1/4",
+                                        value: Int(7),
+                                    ),
+                                    (
+                                        label: "1/4T",
+                                        value: Int(8),
+                                    ),
+                                    (
+                                        label: "1/8",
+                                        value: Int(9),
+                                    ),
+                                    (
+                                        label: "1/8T",
+                                        value: Int(10),
+                                    ),
+                                    (
+                                        label: "1/16",
+                                        value: Int(11),
+                                    ),
+                                    (
+                                        label: "1/16T",
+                                        value: Int(12),
+                                    ),
+                                    (
+                                        label: "1/32",
+                                        value: Int(13),
+                                    ),
+                                ],
+                                default: Int(4),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
+            ),
+        ],
+    ),
+)

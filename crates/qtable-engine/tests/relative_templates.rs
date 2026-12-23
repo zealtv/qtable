@@ -306,7 +306,7 @@ fn a_destination_group_or_track_path_refuses_the_edit_and_says_which_addresses_w
     // status bar (decided 2026-12-08).
     assert_eq!(
         error,
-        "Stage's Path (/stage) would move 6 addresses. Clear it to use a template."
+        "Stage's Path (/stage) would move 6 addresses. Clear it to use relative paths."
     );
     assert!(error.len() < 80, "{error}");
 

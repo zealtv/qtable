@@ -409,6 +409,7 @@ impl ParticlesDevice {
                 options: Cow::Borrowed(parameter.options()),
                 threshold: 0.0,
                 axis: parameter.axis(),
+                variable: None,
             }],
             // No address (`address_piece` answers None): the parameter sends nothing itself.
             output: Cow::Owned(ParameterOutput::default()),

@@ -454,7 +454,7 @@ fn current_blocks_load_and_older_formats_refuse_the_new_line_shape() {
             .flat_map(|t| &t.entries)
             .any(|r| r.text() == "-- cue\nsurface.cue += 1\n/id 0\nabs /flash 1.0")
     );
-    fs::write(&path, text.replace("version: 29,", "version: 28,")).unwrap();
+    fs::write(&path, text.replace("version: 30,", "version: 28,")).unwrap();
     let error = file::load(&path).unwrap_err().to_string();
     assert!(
         error.contains("`lines`") && error.contains("field"),
@@ -469,7 +469,7 @@ fn current_blocks_load_and_older_formats_refuse_the_new_line_shape() {
     for version in 25..=28 {
         fs::write(
             &path,
-            saved.replace("version: 29,", &format!("version: {version},")),
+            saved.replace("version: 30,", &format!("version: {version},")),
         )
         .unwrap();
         let error = file::load(&path).unwrap_err().to_string();

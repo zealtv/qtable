@@ -4,13 +4,13 @@
 //   Cue                      a line that adds 1 to a cue number, between two that send it: the old number, then the new
 //   Order                    the same in three lanes: the ones above the setter's send the old number, those below the new
 //   Setter over an envelope  a ramp on Gain that a setter takes over in the second bar
-//   Surface controls         setters on an Enum, a Toggle and a path variable; an option such as "1/4" takes quotes
+//   Surface controls         setters on an Enum, a Toggle and a variable; an option such as "1/4" takes quotes
 //   Rows                     a Triggers row that counts at each press, and one that a clip hits
 //   Time and maths           a sine over the clip, a count of hits, a length in milliseconds, linked draws, a hit's chance
 //   Two Surfaces             one message that reads both by name, and a setter that names one
 #![enable(implicit_some)]
 (
-    version: 29,
+    version: 30,
     project: (
         tempo: (120.0),
         time_signature: (
@@ -671,12 +671,12 @@
                                 Message((
                                     key: ("m4"),
                                     lines: [
-                                        Setter("path.box = hit.n % 4"),
+                                        Setter("var.box = hit.n % 4"),
                                         Setter("surface.level = hit.n % 4 / 4"),
                                         Message((
                                             path: Relative("/box/now"),
                                             arguments: [
-                                                Expr("path.box"),
+                                                Expr("var.box"),
                                             ],
                                         )),
                                     ],

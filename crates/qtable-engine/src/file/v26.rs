@@ -16,8 +16,11 @@
 //!   attributes. It edits only [`Project26::upgrade`] and the `upgrade` of each type it reshaped,
 //!   to carry the old shape into the live model.
 //! - **Leaf types stay live until they change.** A type no later format touches (`Slot`, `Clip`,
-//!   `Lane`, `Definitions`...) is read through the live model. Its first change brings
+//!   `Lane`...) is read through the live model. Its first change brings
 //!   its copy here, under the rule above.
+//!
+//! A Control Surface and the definitions are read through format 29's copies
+//! (`v29::SurfaceDevice29`, `v29::Definitions29`), since no format from 24 to 29 changed them.
 //!
 //! Format 27 adds no stored field: it lets an event's unranged Float or Int argument use the
 //! Toggle or Enum control, which every format up to 26 refused. That is a rule about values the
@@ -57,7 +60,7 @@ struct Project26 {
     scenes: Vec<Scene>,
     main: Track26,
     mappings: Vec<RemoteMapping>,
-    definitions: Definitions,
+    definitions: super::v29::Definitions29,
     lane_label_width: Option<u16>,
 }
 
@@ -75,7 +78,7 @@ impl Default for Project26 {
             scenes: Vec::new(),
             main: Track26::main(),
             mappings: Vec::new(),
-            definitions: Definitions::default(),
+            definitions: super::v29::Definitions29::default(),
             lane_label_width: None,
         }
     }
@@ -96,7 +99,7 @@ impl Project26 {
             scenes: self.scenes,
             main: self.main.upgrade(),
             mappings: self.mappings,
-            definitions: self.definitions,
+            definitions: self.definitions.upgrade(),
             lane_label_width: self.lane_label_width,
         }
     }
@@ -203,7 +206,7 @@ fn yes_by_default() -> bool {
 /// The device kinds format 26 holds.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 enum DeviceKind26 {
-    Target(SurfaceDevice),
+    Target(super::v29::SurfaceDevice29),
     Monitor(MonitorDevice),
     Particles(Box<ParticlesDevice>),
     #[cfg(feature = "test-kinds")]
@@ -220,7 +223,7 @@ impl Device26 {
             active: self.active,
             expanded: self.expanded,
             kind: match self.kind {
-                DeviceKind26::Target(target) => DeviceKind::Surface(target),
+                DeviceKind26::Target(target) => DeviceKind::Surface(target.upgrade()),
                 DeviceKind26::Monitor(monitor) => DeviceKind::Monitor(monitor),
                 DeviceKind26::Particles(particles) => DeviceKind::Particles(particles),
                 #[cfg(feature = "test-kinds")]

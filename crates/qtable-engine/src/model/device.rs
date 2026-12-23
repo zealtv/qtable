@@ -20,7 +20,7 @@ pub use monitor::{MonitorDevice, MonitorView};
 
 mod particles;
 pub use particles::{
-    DATAGRAM_LIMIT, MAX_CONSTANT_TEXT, MAX_FRAME_POINT_ARGUMENTS, MAX_POINTS,
+    DATAGRAM_LIMIT, MAX_CONSTANT_TEXT, MAX_FRAME_POINT_ARGUMENTS, MAX_ID_OFFSET, MAX_POINTS,
     MAX_TEMPLATE_ARGUMENTS, MAX_UNITS_LABEL, MessageTemplate, ParticleBounds, ParticleEdges,
     ParticleForm, ParticleMotion, ParticleOutput, ParticleParameter, ParticleValues,
     ParticlesDevice, ParticlesSettings, PointField, TemplateArgument,
@@ -67,10 +67,10 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
-fn yes() -> bool {
+pub(super) fn yes() -> bool {
     true
 }
-fn is_true(value: &bool) -> bool {
+pub(super) fn is_true(value: &bool) -> bool {
     *value
 }
 
@@ -198,6 +198,7 @@ impl Device {
                 options: Cow::Borrowed(&[]),
                 threshold: 0.0,
                 axis: Axis::Discrete,
+                variable: None,
             }],
             output: Cow::Owned(ParameterOutput::default()),
             mapping: None,
@@ -293,6 +294,17 @@ impl DeviceKind {
             has_events: self.has_events(),
             has_parameters,
             user_defined,
+        }
+    }
+
+    /// Whether a device of this kind can be saved as a preset (decided 2026-12-21). A Monitor
+    /// holds only a view and a filter, nothing worth a name of its own.
+    pub fn has_presets(&self) -> bool {
+        match self {
+            Self::Surface(_) | Self::Particles(_) | Self::Triggers(_) => true,
+            Self::Monitor(_) => false,
+            #[cfg(feature = "test-kinds")]
+            Self::Probe(_) | Self::Pulse(_) => false,
         }
     }
 
@@ -547,6 +559,7 @@ impl Track {
                 })?;
                 instance.validate_path(address)?;
                 instance.values.validate(definition)?;
+                instance.validate_argument_variables(definition)?;
             }
             if let DeviceKind::Particles(particles) = &device.kind {
                 // Checked here, where the track is known, so the refusal can name it.

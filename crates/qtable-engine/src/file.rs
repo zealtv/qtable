@@ -14,6 +14,7 @@ mod v25;
 mod v26;
 mod v27;
 mod v28;
+mod v29;
 
 /// Format 17 moved Surface definitions into the project's registry (`Project.definitions`), and
 /// format 18 added to those definitions descriptions, an event's trigger encoding (Bare, Nil or
@@ -32,19 +33,20 @@ mod v28;
 /// that reads format 26 says the set is newer rather than calling it invalid), and shipped in
 /// release 4.4.0. Format 28 was the format that Triggers and target references stored into
 /// (decided 2026-12-20: both ship on one format): it added the Triggers device kind, and shipped in
-/// release 4.5.0. Format 29 opens the format that the next release stores into (decided
-/// 2026-12-21: its stored changes ship together); it stores the Control Surface's device kind as
-/// `Surface`, where formats 24 to 28 wrote `Target` (renamed 2026-12-21), and the frozen readers
-/// rename a device or definition still called "Target" by default to "Control Surface". A release
-/// carries a public format forward (decided 2026-12-15), so this build reads formats 24 to 28
-/// through the frozen readers in `file/v24.rs`, `file/v25.rs`, `file/v26.rs`, `file/v27.rs` and
-/// `file/v28.rs`, each with the controls its format allowed, and its own format. It refuses every
+/// release 4.5.0. Format 29 stores the Control Surface's device kind as `Surface`, where formats
+/// 24 to 28 wrote `Target` (renamed 2026-12-21), and their frozen readers rename a device or
+/// definition still called "Target" by default to "Control Surface"; it added message lines and a
+/// hit's chance, and shipped in release 4.6.0. Format 30 adds an argument's `variable` and a
+/// Control Surface's `send_at_play` (decided 2026-12-23). A release
+/// carries a public format forward (decided 2026-12-15), so this build reads formats 24 to 29
+/// through the frozen readers in `file/v24.rs`, `file/v25.rs`, `file/v26.rs`, `file/v27.rs`,
+/// `file/v28.rs` and `file/v29.rs`, each with the controls its format allowed, and its own format. It refuses every
 /// other by its header: formats 17 to 23 never
 /// shipped, and the frozen readers for formats 1 to 15 went with format 16 (no migration, decided
 /// 2026-12-06: there were no production sets to carry). A reader for format 19, which format 20
 /// only adds one optional field to, was cut on 2026-12-08: no release wrote it, and only sets saved
 /// by that week's development builds hold it.
-pub const FORMAT_VERSION: u32 = 29;
+pub const FORMAT_VERSION: u32 = 30;
 
 #[derive(Debug)]
 pub enum FileError {
@@ -80,7 +82,7 @@ struct ProjectFile {
 /// Bump checklist, in order:
 /// 1. Before reshaping or adding to a stored type, copy its present shape (and the types above it
 ///    that aren't copied yet) into the frozen reader `file/vN.rs` that still reads the format
-///    (today `file/v24.rs` to `file/v28.rs`, which state the rule), and extend
+///    (today `file/v24.rs` to `file/v29.rs`, which state the rule), and extend
 ///    that reader's upgrade step to the new model. Only a format that shipped needs a reader; a development-only format may be refused
 ///    instead, as formats 17 and 18 are.
 /// 2. Bump `FORMAT_VERSION` for any new stored field or enum variant, defaulted or not, and for a
@@ -109,10 +111,11 @@ fn read(version: u32, source: &str, options: &ron::Options) -> Result<Project, F
         }
         27 => v27::read(source, options),
         28 => v28::read(source, options),
+        29 => v29::read(source, options),
         _ => Err(FileError::UnsupportedVersion(version)),
     }
     .map(|mut project| {
-        if version < FORMAT_VERSION {
+        if version <= 28 {
             name_surfaces(&mut project);
         }
         project
@@ -157,15 +160,19 @@ fn name_surfaces(project: &mut Project) {
 
 /// Load a versioned RON project, retaining newly invalid address characters for repair.
 pub fn load(path: impl AsRef<Path>) -> Result<Project, FileError> {
-    let source = fs::read_to_string(path).map_err(FileError::Io)?;
+    parse(&fs::read_to_string(path).map_err(FileError::Io)?)
+}
+
+/// `load`, for the text of a file already read.
+pub fn parse(source: &str) -> Result<Project, FileError> {
     #[derive(Deserialize)]
     struct Header {
         version: u32,
     }
     let options =
         ron::Options::default().with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME);
-    let header: Header = options.from_str(&source).map_err(FileError::Ron)?;
-    let mut project = read(header.version, &source, &options)?;
+    let header: Header = options.from_str(source).map_err(FileError::Ron)?;
+    let mut project = read(header.version, source, &options)?;
     project.renumber_colliding_outputs();
     project.normalise_main();
     project.fill_unset_colours();
@@ -252,12 +259,15 @@ fn replace_file(
 /// which compare a fixture read through its reader with the same set read as the live format.
 #[cfg(test)]
 pub(crate) fn as_current(text: &str, from: u32) -> String {
-    text.replace(
+    let text = text.replace(
         &format!("version: {from},"),
         &format!("version: {FORMAT_VERSION},"),
-    )
-    .replace("Target((", "Surface((")
-    .replace(
+    );
+    // Format 29 renamed the kind and its default names; a set it saved holds only the new ones.
+    if from > 28 {
+        return text;
+    }
+    text.replace("Target((", "Surface((").replace(
         &format!("name: \"{}\",", crate::model::OLD_SURFACE_NAME),
         &format!("name: \"{}\",", crate::model::SURFACE_NAME),
     )
@@ -267,11 +277,24 @@ pub(crate) fn as_current(text: &str, from: u32) -> String {
 /// Control Surface's kind. Only for sets that hold nothing else `to` lacks.
 #[cfg(test)]
 pub(crate) fn as_format(text: &str, to: u32) -> String {
-    text.replace(
+    let text = text.replace(
         &format!("version: {FORMAT_VERSION},"),
         &format!("version: {to},"),
-    )
-    .replace("Surface((", "Target((")
+    );
+    if to > 28 {
+        return text;
+    }
+    text.replace("Surface((", "Target((")
+}
+
+/// A path for a test's scratch set file, different at every call: tests run side by side as
+/// threads of one process under plain `cargo test`, where a name two of them share is one file.
+#[cfg(test)]
+fn scratch(name: &str) -> std::path::PathBuf {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static CALLS: AtomicU32 = AtomicU32::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("qtable-{name}-{}-{call}.ron", std::process::id()))
 }
 
 #[cfg(test)]
@@ -518,13 +541,13 @@ mod tests {
     #[test]
     fn examples_load_and_validate() {
         for file in [
-            "../../examples/generic-receiver.ron",
-            "../../examples/bopos.ron",
-            "../../examples/follow-demo.ron",
-            "../../examples/grid-demo.ron",
-            "../../examples/particles-small-groups.ron",
-            "../../examples/particles-large-groups.ron",
-            "../../examples/surfaces.ron",
+            "../../examples/generic-receiver.qtable",
+            "../../examples/bopos.qtable",
+            "../../examples/follow-demo.qtable",
+            "../../examples/grid-demo.qtable",
+            "../../examples/particles-small-groups.qtable",
+            "../../examples/particles-large-groups.qtable",
+            "../../examples/surfaces.qtable",
         ] {
             let project =
                 load(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file)).unwrap();
@@ -538,7 +561,7 @@ mod tests {
         let mut seen = 0;
         for entry in fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
-            if path.extension().is_none_or(|e| e != "ron") {
+            if path.extension().is_none_or(|e| e != "qtable") {
                 continue;
             }
             seen += 1;
@@ -627,7 +650,7 @@ mod tests {
         );
         assert_eq!(
             error.to_string(),
-            "unsupported project format version 16; this build supports version 29"
+            "unsupported project format version 16; this build supports version 30"
         );
         // Formats 17 and 18 never shipped and have no reader either: each only adds to the shapes
         // before it, but a reader would have to say so in the version error, and no set in use

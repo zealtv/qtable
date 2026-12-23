@@ -236,7 +236,7 @@ fn request(tracks: &[(TrackId, &str)]) -> ImportRequest {
             .map(|(track, path)| ImportTrack::at(*track, *path))
             .collect(),
         pick: Some("/strings".into()),
-        template: true,
+        relative: true,
         ..ImportRequest::default()
     }
 }
@@ -332,7 +332,7 @@ fn a_template_import_addresses_what_the_absolute_import_of_the_same_subtree_does
         let mut project = fleet();
         let strings = names(&project, &["Strings"])[0];
         let mut asked = request(&[(strings, "")]);
-        asked.template = template;
+        asked.relative = template;
         let plan = oscquery::plan(&project, &fetched, &asked).unwrap();
         edit::apply(&mut project, plan.edit).unwrap();
         let id = project.definitions.iter().next().unwrap().id;
@@ -402,7 +402,7 @@ fn a_refused_import_leaves_no_output_no_definition_and_no_undo_step() {
 
     // The same import without the template is accepted: its absolute entries ignore the Path.
     let mut asked = request(&[(ids[0], ""), (ids[1], "")]);
-    asked.template = false;
+    asked.relative = false;
     let plan = oscquery::plan(&before, &fetched, &asked).unwrap();
     engine.execute(Command::Edit(plan.edit)).unwrap();
     assert_eq!(engine.project().outputs.len(), 1);
@@ -429,7 +429,7 @@ fn the_output_is_new_or_chosen_and_an_existing_one_keeps_its_destination() {
     };
     let import = |project: &mut Project, track: TrackId, output: OutputChoice| {
         let mut asked = request(&[(track, "")]);
-        asked.template = false;
+        asked.relative = false;
         asked.pick = None;
         asked.output = output;
         let plan = oscquery::plan(project, &fetched, &asked).unwrap();
@@ -574,19 +574,19 @@ fn a_request_the_tree_cannot_serve_is_refused_before_any_edit() {
     assert_eq!(err(ImportRequest::default()), ImportError::NoTracks);
     assert_eq!(
         err(ImportRequest {
-            template: true,
+            relative: true,
             ..one()
         }),
-        ImportError::TemplateNeedsSubtree
+        ImportError::RelativeNeedsSubtree
     );
     // The whole tree is no template mount.
     assert_eq!(
         err(ImportRequest {
-            template: true,
+            relative: true,
             pick: Some("/".into()),
             ..one()
         }),
-        ImportError::TemplateNeedsSubtree
+        ImportError::RelativeNeedsSubtree
     );
     for pick in ["/nowhere", "/strings/p/nothing", "strings", "/strings/"] {
         assert_eq!(
@@ -663,7 +663,7 @@ fn a_template_of_unlike_siblings_or_of_one_method_is_refused_naming_the_first_th
     assert_eq!(refused, unlike("/all/trig", Some("/all/tilt")));
     assert_eq!(
         refused.to_string(),
-        "/all/tilt isn't shaped like /all/trig: drop them one at a time"
+        "/all/tilt isn't shaped like /all/trig: import it by itself"
     );
     // The first that differs, wherever it stands; bg has fewer entries than tilt.
     assert_eq!(
@@ -680,7 +680,7 @@ fn a_template_of_unlike_siblings_or_of_one_method_is_refused_naming_the_first_th
     assert_eq!(lone, unlike("/all/trig/gain", None));
     assert_eq!(
         lone.to_string(),
-        "/all/trig/gain has nothing under it to share: import it without a template"
+        "nothing under /all/trig/gain to be relative to"
     );
     // Like nodes still make a fleet, and a Target Path the fetched tree doesn't list has nothing
     // to compare: it keeps the picked subtree's defaults, as before.
@@ -730,13 +730,13 @@ fn formats_before_24_are_refused_by_their_header() {
     // the format 24 tests in `file/v24/tests.rs` cover that.
     let kept = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v19-template.ron");
     let text = fs::read_to_string(&kept).unwrap();
-    assert!(text.contains("version: 29,"));
+    assert!(text.contains("version: 30,"));
     assert!(file::load(&kept).is_ok());
     for version in [23, 22, 21, 20, 19, 18] {
         let path = temp(&format!("v{version}"));
         fs::write(
             &path,
-            text.replace("version: 29,", &format!("version: {version},")),
+            text.replace("version: 30,", &format!("version: {version},")),
         )
         .unwrap();
         let loaded = file::load(&path);
@@ -792,7 +792,7 @@ fn the_format_20_fixture_of_an_import_keeps_what_the_receiver_sent() {
     assert!(
         fs::read_to_string(&file_path)
             .unwrap()
-            .contains("version: 29,")
+            .contains("version: 30,")
     );
     let project = file::load(&file_path).unwrap();
     let definition = project.definitions.iter().next().unwrap();
@@ -1143,4 +1143,354 @@ fn bopos_all_imports_each_nodes_own_form_and_a_ticked_overload_as_an_event() {
         .and_then(|s| s.snapshot.as_deref())
         .unwrap();
     assert_eq!(snapshot.tree, fetched.tree_text);
+}
+
+/// A tree with a family under `/seat`, each seat `gain` and `trig/note`, its gain its number in
+/// hundredths; beside the seats, a master with an entry more, a seat whose gain is a string and a
+/// lone method. Outside the family, a mixer with no sibling like it, two bare faders and a
+/// container of nothing importable.
+fn family(seats: &[&str]) -> (Stub, Fetched) {
+    let seat = |at: &str, kind: &str, more: &str| {
+        let gain: String = at.chars().filter(char::is_ascii_digit).collect();
+        let gain: u32 = gain.parse().unwrap_or(99);
+        let value = match kind {
+            "f" => format!("{}", f64::from(gain) / 100.0),
+            _ => "\"loud\"".to_owned(),
+        };
+        format!(
+            r#""{at}":{{"FULL_PATH":"/seat/{at}","CONTENTS":{{
+                "gain":{{"FULL_PATH":"/seat/{at}/gain","TYPE":"{kind}","ACCESS":3,"VALUE":[{value}]}},
+                "trig":{{"FULL_PATH":"/seat/{at}/trig","CONTENTS":{{
+                    "note":{{"FULL_PATH":"/seat/{at}/trig/note","TYPE":"if","ACCESS":2}}}}}}{more}}}}}"#
+        )
+    };
+    let mut children: Vec<String> = seats.iter().map(|at| seat(at, "f", "")).collect();
+    let more = r#","mute":{"FULL_PATH":"/seat/master/mute","TYPE":"T","ACCESS":3,"VALUE":[true]}"#;
+    children.insert(1, seat("master", "f", more));
+    children.push(seat("text", "s", ""));
+    children
+        .push(r#""count":{"FULL_PATH":"/seat/count","TYPE":"i","ACCESS":3,"VALUE":[4]}"#.into());
+    let tree = format!(
+        r#"{{"FULL_PATH":"/","CONTENTS":{{"seat":{{"FULL_PATH":"/seat","CONTENTS":{{{}}}}},
+            "mixer":{{"FULL_PATH":"/mixer","CONTENTS":{{
+                "level":{{"FULL_PATH":"/mixer/level","TYPE":"f","ACCESS":3,"VALUE":[0.5]}}}}}},
+            "fader":{{"FULL_PATH":"/fader","CONTENTS":{{
+                "1":{{"FULL_PATH":"/fader/1","TYPE":"f","ACCESS":3,"VALUE":[0.5]}},
+                "2":{{"FULL_PATH":"/fader/2","TYPE":"f","ACCESS":3,"VALUE":[0.5]}}}}}},
+            "meters":{{"FULL_PATH":"/meters","CONTENTS":{{
+                "in":{{"FULL_PATH":"/meters/in","TYPE":"f","ACCESS":1,"VALUE":[0.5]}}}}}}}}}}"#,
+        children.join(",")
+    );
+    let host_info = r#"{"NAME":"seats","OSC_IP":"127.0.0.1","OSC_PORT":9,"OSC_TRANSPORT":"UDP"}"#;
+    let stub = Stub::start();
+    stub.serve_server(&tree, host_info);
+    let fetched = fetch(&stub.url(), &Limits::default()).unwrap();
+    (stub, fetched)
+}
+
+/// A relative import of `pick` onto `track`, with a variable of the name its parent gives.
+fn with_variable(track: TrackId, pick: &str) -> ImportRequest {
+    ImportRequest {
+        tracks: vec![ImportTrack::new(track)],
+        pick: Some(pick.into()),
+        relative: true,
+        variable: Some(oscquery::variable_name(pick)),
+        ..ImportRequest::default()
+    }
+}
+
+/// Every address the tree publishes, by its `FULL_PATH`s.
+fn published(node: &oscquery::SourceNode, all: &mut Vec<String>) {
+    all.extend(node.full_path().map(str::to_owned));
+    for (_, child) in node.contents().unwrap_or_default() {
+        published(child, all);
+    }
+}
+
+#[test]
+fn a_relative_import_with_a_variable_reaches_every_like_sibling_and_rests_on_the_picked_one() {
+    let (_stub, fetched) = family(&["0", "1", "2", "3", "all"]);
+    let mut engine = Engine::new(fleet()).unwrap();
+    let before = engine.project().clone();
+    let track = names(&before, &["Strings"])[0];
+    let plan = oscquery::plan(&before, &fetched, &with_variable(track, "/seat/3")).unwrap();
+
+    // Unlike siblings are left out and named: one with an entry more, one whose gain takes
+    // another type, and a method.
+    let found = plan.variable.clone().unwrap();
+    assert_eq!(found.unlike, ["/seat/master", "/seat/text", "/seat/count"]);
+    let declared = found.variable.unwrap();
+    assert_eq!(declared.values.text(), "0..3, all");
+
+    engine.execute(Command::Edit(plan.edit)).unwrap();
+    let after = engine.project().clone();
+    after.validate().unwrap();
+    let id = after.definitions.iter().next().unwrap().id;
+    let source = after.definitions.get(id).unwrap().source.clone().unwrap();
+    assert_eq!(source.mount.as_str(), "/seat/3");
+    let [(_, device)] = after.users_of(id)[..] else {
+        panic!("one Surface")
+    };
+    let view = after.surface_view(device).unwrap();
+    assert_eq!(view.path().as_str(), "/seat/{seat}");
+    assert_eq!(view.variables(), std::slice::from_ref(&declared));
+    // At rest the Surface addresses exactly what was picked, holding the values it reported.
+    assert_eq!(declared.current(), PathValue::Int(3));
+    let at_rest = addresses(&after, id);
+    assert_eq!(
+        at_rest.values().map(String::as_str).collect::<Vec<_>>(),
+        ["/seat/3/gain", "/seat/3/trig/note"]
+    );
+    assert_eq!(
+        view.instance
+            .values
+            .get(&EntryKey("gain".into()), &FieldKey("arg_1".into())),
+        Some(&CurrentValue::Number(0.03f32.into()))
+    );
+
+    // Each value of the control makes addresses the receiver published.
+    let mut all = Vec::new();
+    published(&fetched.tree.root, &mut all);
+    let mut reached = Vec::new();
+    for value in declared.values.iter() {
+        let mut moved = after.clone();
+        let edit = ProjectEdit::SetParameter {
+            target: ParameterRef {
+                track,
+                device: DeviceRef::Chain(device),
+                key: ParameterKey(TARGET_PATH.into()),
+            },
+            values: vec![(
+                declared.field_key(),
+                declared.values.number(&value).unwrap(),
+            )],
+        };
+        edit::apply(&mut moved, edit).unwrap();
+        for address in addresses(&moved, id).into_values() {
+            assert!(all.contains(&address), "{address}");
+            reached.push(address);
+        }
+    }
+    reached.dedup();
+    assert_eq!(reached.len(), 10, "{reached:?}");
+
+    assert_eq!(engine.undo_label(), Some("Import Receiver"));
+    engine.execute(Command::Undo).unwrap();
+    assert_eq!(engine.project(), &before);
+}
+
+#[test]
+fn a_variable_over_a_family_at_the_trees_root_holds_the_nodes_names() {
+    let (_stub, fetched) = serve("import/bopos-like");
+    let mut project = fleet();
+    let track = names(&project, &["Other"])[0];
+    let plan = oscquery::plan(&project, &fetched, &with_variable(track, "/brass")).unwrap();
+    let found = plan.variable.clone().unwrap();
+    assert_eq!(found.unlike, Vec::<String>::new());
+    edit::apply(&mut project, plan.edit).unwrap();
+    let device = project.track(track).unwrap().devices.last().unwrap().id;
+    let view = project.surface_view(device).unwrap();
+    assert_eq!(view.path().as_str(), "/{var}");
+    let [variable] = view.variables() else {
+        panic!("one variable")
+    };
+    assert_eq!(variable.values.text(), "strings, brass, all");
+    assert_eq!(variable.current(), PathValue::String("brass".into()));
+}
+
+/// A relative import opens with the editor showing, which holds its Target Path; any other opens
+/// collapsed.
+#[test]
+fn only_a_relative_import_opens_with_its_editor_showing() {
+    let (_stub, fetched) = family(&["0", "1"]);
+    let project = fleet();
+    let track = names(&project, &["Strings"])[0];
+    let relative = ImportRequest {
+        variable: None,
+        ..with_variable(track, "/seat/1")
+    };
+    let absolute = ImportRequest {
+        relative: false,
+        ..relative.clone()
+    };
+    for (asked, expanded) in [
+        (absolute, false),
+        (relative, true),
+        (with_variable(track, "/seat/1"), true),
+    ] {
+        let mut project = project.clone();
+        let plan = oscquery::plan(&project, &fetched, &asked).unwrap();
+        edit::apply(&mut project, plan.edit).unwrap();
+        let [device] = &project.track(track).unwrap().devices[..] else {
+            panic!("one Surface")
+        };
+        assert_eq!(device.expanded, expanded, "{asked:?}");
+    }
+}
+
+/// `check` answers for a request before a track is chosen, as `plan` would once one is.
+#[test]
+fn a_check_with_no_track_gives_what_the_plan_gives() {
+    let (_stub, fetched) = family(&["0", "1", "all"]);
+    let project = fleet();
+    let track = names(&project, &["Strings"])[0];
+    for pick in ["/", "/seat/1", "/mixer", "/fader/1", "/meters", "/nowhere"] {
+        for (template, variable) in [(false, false), (true, false), (true, true), (false, true)] {
+            let mut asked = with_variable(track, pick);
+            asked.relative = template;
+            if !variable {
+                asked.variable = None;
+            }
+            let planned = oscquery::plan(&project, &fetched, &asked);
+            asked.tracks.clear();
+            let checked = oscquery::check(&fetched, &asked);
+            assert_eq!(
+                checked.map(|c| (c.mapping, c.variable)),
+                planned.map(|p| (p.mapping, p.variable)),
+                "{pick} {template} {variable}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_relative_import_that_cannot_apply_is_refused_and_says_why() {
+    let (_stub, fetched) = family(&["0", "1"]);
+    let project = fleet();
+    let ids = names(&project, &["Strings", "Brass"]);
+    let refused = |asked: &ImportRequest| oscquery::plan(&project, &fetched, asked).unwrap_err();
+    let relative = |pick: &str| ImportRequest {
+        variable: None,
+        ..with_variable(ids[0], pick)
+    };
+    let variable = |pick: &str| with_variable(ids[0], pick);
+
+    // The whole tree, a method with nothing under it, and a node that makes no entry: refused
+    // with a variable or without one.
+    for asked in [relative("/"), variable("/")] {
+        let error = refused(&asked);
+        assert_eq!(error, ImportError::RelativeNeedsSubtree);
+        assert_eq!(
+            error.to_string(),
+            "the whole tree has nothing to be relative to"
+        );
+    }
+    for asked in [relative("/fader/1"), variable("/fader/1")] {
+        assert_eq!(
+            refused(&asked).to_string(),
+            "nothing under /fader/1 to be relative to"
+        );
+    }
+    for asked in [relative("/meters"), variable("/meters")] {
+        assert_eq!(refused(&asked), ImportError::NothingToImport { skipped: 1 });
+    }
+    // A container with no sibling of its shape imports relatively, but not with a variable.
+    oscquery::plan(&project, &fetched, &relative("/mixer")).unwrap();
+    let error = refused(&variable("/mixer"));
+    assert_eq!(error, ImportError::NoLikeSibling("/mixer".into()));
+    assert_eq!(error.to_string(), "no sibling is shaped like /mixer");
+
+    // A variable needs a relative import, a name it can hold, and one track whose Target Path
+    // it makes.
+    assert_eq!(
+        refused(&ImportRequest {
+            relative: false,
+            ..variable("/seat/0")
+        }),
+        ImportError::VariableNeedsRelative
+    );
+    for name in ["", "Seat", "a b", "{seat}"] {
+        let error = refused(&ImportRequest {
+            variable: Some(name.into()),
+            ..variable("/seat/0")
+        });
+        assert!(
+            matches!(&error, ImportError::BadVariableName { name: n, .. } if n == name),
+            "{error}"
+        );
+    }
+    for tracks in [
+        vec![ImportTrack::new(ids[0]), ImportTrack::new(ids[1])],
+        vec![ImportTrack::at(ids[0], "/seat/1")],
+    ] {
+        assert_eq!(
+            refused(&ImportRequest {
+                tracks,
+                ..variable("/seat/0")
+            }),
+            ImportError::VariableTakesOneTrack
+        );
+    }
+}
+
+#[test]
+fn a_sibling_named_like_a_range_is_left_out_and_the_rest_make_the_variable() {
+    let (_stub, fetched) = family(&["1", "2", "1..2", "3"]);
+    let project = fleet();
+    let track = names(&project, &["Strings"])[0];
+    let plan = oscquery::plan(&project, &fetched, &with_variable(track, "/seat/1")).unwrap();
+    let found = plan.variable.unwrap();
+    assert_eq!(found.variable.unwrap().values.text(), "1..3");
+    assert!(
+        found.unlike.contains(&"/seat/1..2".to_owned()),
+        "{:?}",
+        found.unlike
+    );
+}
+
+#[test]
+fn a_family_too_large_for_a_variable_imports_relative_without_one_and_says_why() {
+    let seats: Vec<String> = (0..257).map(|n| format!("s{n}")).collect();
+    let seats: Vec<&str> = seats.iter().map(String::as_str).collect();
+    let mut project = fleet();
+    let track = names(&project, &["Strings"])[0];
+    let import = |project: &mut Project, seats: &[&str]| {
+        let (_stub, fetched) = family(seats);
+        let plan = oscquery::plan(project, &fetched, &with_variable(track, "/seat/s1")).unwrap();
+        edit::apply(project, plan.edit).unwrap();
+        let device = project.track(track).unwrap().devices.last().unwrap().id;
+        let view = project.surface_view(device).unwrap();
+        let path = view.path().as_str().to_owned();
+        (path, view.variables().len(), plan.variable.unwrap())
+    };
+    let (path, declared, found) = import(&mut project, &seats);
+    assert_eq!((path.as_str(), declared), ("/seat/s1", 0));
+    assert_eq!(
+        found.variable.unwrap_err().to_string(),
+        "a variable's values hold at most 256 names"
+    );
+    // One fewer fits.
+    let (path, declared, _) = import(&mut project, &seats[..256]);
+    assert_eq!((path.as_str(), declared), ("/seat/{seat}", 1));
+}
+
+#[test]
+fn an_import_edit_refuses_a_brace_without_its_variable_and_a_path_that_would_move_an_address() {
+    let (_stub, fetched) = family(&["0", "1"]);
+    let mut project = fleet();
+    let track = names(&project, &["Strings"])[0];
+    let plan = oscquery::plan(&project, &fetched, &with_variable(track, "/seat/0")).unwrap();
+    let ProjectEdit::ImportReceiver(import) = &plan.edit else {
+        panic!("an import")
+    };
+    let mut undeclared = import.clone();
+    undeclared.surfaces[0].variables.clear();
+    let before = project.clone();
+    let error = edit::apply(&mut project, ProjectEdit::ImportReceiver(undeclared)).unwrap_err();
+    assert!(error.to_string().contains("no variable named seat"));
+    assert_eq!(project, before);
+
+    // The variable changes nothing about the refusal a relative import gives.
+    edit::apply(
+        &mut project,
+        ProjectEdit::SetTrackPath {
+            track,
+            path: "/stage".into(),
+        },
+    )
+    .unwrap();
+    let before = project.clone();
+    let error = edit::apply(&mut project, plan.edit).unwrap_err();
+    assert!(error.to_string().contains("/stage"), "{error}");
+    assert_eq!(project, before);
 }

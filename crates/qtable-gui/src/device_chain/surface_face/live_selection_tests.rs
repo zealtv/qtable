@@ -1310,14 +1310,197 @@ fn exact_blur_reply_ignores_stale_drafts_projects_and_focus() {
         assert!(app.device_chain.face.exact.is_some());
         assert_eq!(held(&app, id, 0, 0), Some(0.0));
     }
-    act(&mut app, Action::Exact(field.clone(), "2".into()));
+}
+
+/// Types at the selected control as the window does: the first character reaches the app, whose
+/// task opens the field, and the field takes the rest.
+fn type_at(
+    interaction: &mut Interaction,
+    app: &mut App,
+    id: DeviceId,
+    point: Point,
+    characters: &str,
+) {
+    let mut characters = characters.chars().map(|c| c.to_string());
+    let task = crate::update::update(
+        app,
+        Message::KeyPressed {
+            key: keyboard::Key::Character(characters.next().unwrap().into()),
+            modifiers: keyboard::Modifiers::NONE,
+            repeat: false,
+            ignored: true,
+        },
+    );
+    interaction.task(app, id, task);
+    for c in characters {
+        let key = key(
+            keyboard::Key::Character(c.clone().into()),
+            Some(&c),
+            keyboard::Modifiers::NONE,
+        );
+        interaction.step(app, id, key, point);
+    }
+}
+
+fn named(named: keyboard::key::Named) -> Event {
+    key(keyboard::Key::Named(named), None, keyboard::Modifiers::NONE)
+}
+
+/// Return, and the window's report of its release, which ends the undo step.
+fn enter(interaction: &mut Interaction, app: &mut App, id: DeviceId, point: Point) {
+    let enter = keyboard::key::Named::Enter;
+    interaction.step(app, id, named(enter), point);
+    let released = Message::KeyReleased(keyboard::Key::Named(enter));
+    let _ = crate::update::update(app, released);
+}
+
+/// As observed in Live 12 on 2026-12-22: 500 typed at a 0 to 100 % control gives 100 %.
+#[test]
+fn a_number_typed_past_a_slider_or_dial_s_range_goes_to_its_nearest_end() {
+    for kind in [Control::Slider, Control::Dial] {
+        let (mut app, id, _) = fixture(kind, true, true);
+        let receiver = receiver(&mut app);
+        let control = control(id, true);
+        let point = Interaction::bounds(&app, id, control).center();
+        let mut interaction = Interaction::new();
+        interaction.press(&mut app, id, point);
+        interaction.release(&mut app, id, point);
+        for (text, value) in [("500", 1.0), ("-3", 0.0)] {
+            type_at(&mut interaction, &mut app, id, point, text);
+            assert_eq!(app.device_chain.face.exact.as_ref().unwrap().1, text);
+            no_send(&receiver);
+            enter(&mut interaction, &mut app, id, point);
+            assert!(app.device_chain.face.exact.is_none());
+            assert_eq!(held(&app, id, 0, 0), Some(value), "{kind:?} {text}");
+            // Still selected, so the next number can be typed at once.
+            assert!(app.control_focus.has(control));
+            receiver
+                .wait_for_messages(1, Duration::from_secs(1))
+                .unwrap();
+        }
+        app.engine
+            .execute(qtable_engine::engine::Command::Undo)
+            .unwrap();
+        assert_eq!(held(&app, id, 0, 0), Some(1.0), "one undo, one value");
+    }
+}
+
+#[test]
+fn an_arrow_leaves_what_is_being_typed_at_a_slider() {
+    let (mut app, id, field) = fixture(Control::Slider, true, true);
+    let point = Interaction::bounds(&app, id, control(id, true)).center();
+    let mut interaction = Interaction::new();
+    interaction.press(&mut app, id, point);
+    interaction.release(&mut app, id, point);
+    type_at(&mut interaction, &mut app, id, point, "0.2");
+    interaction.step(&mut app, id, named(keyboard::key::Named::ArrowUp), point);
+    assert!(interaction.captured);
+    assert_eq!(app.device_chain.face.exact, Some((field, "0.2".into())));
+    assert_eq!(held(&app, id, 0, 0), Some(0.0));
+}
+
+#[test]
+fn a_click_away_from_text_a_slider_refuses_shows_its_value_again_and_names_it() {
+    let (mut app, id, field) = fixture(Control::Slider, true, true);
+    let generation = app.project_generation;
+    // Return keeps the text to be put right.
+    act(&mut app, Action::Exact(field.clone(), "-".into()));
+    act(&mut app, Action::CommitExact(field.clone()));
+    assert!(app.device_chain.face.error);
+    assert_eq!(app.device_chain.face.exact.as_ref().unwrap().1, "-");
     act(
         &mut app,
-        Action::ExactFocusChecked(field, "2".into(), generation, false),
+        Action::ExactFocusChecked(field.clone(), "-".into(), generation, false),
     );
-    assert!(app.device_chain.face.error);
-    assert_eq!(app.device_chain.face.exact.as_ref().unwrap().1, "2");
+    assert!(!app.device_chain.face.error);
+    assert!(app.device_chain.face.exact.is_none());
     assert_eq!(held(&app, id, 0, 0), Some(0.0));
+    let said = app.status.message().unwrap();
+    assert!(said.contains(": Enter a valid "), "{said}");
+    // Nothing typed is no refusal.
+    app.status.clear_transient();
+    act(&mut app, Action::Exact(field.clone(), "".into()));
+    act(&mut app, Action::CommitExact(field));
+    assert!(app.device_chain.face.exact.is_none());
+    assert!(!app.device_chain.face.error);
+}
+
+/// A Particles slider takes typing as a Surface's does, through the same widgets.
+#[test]
+fn a_particles_slider_opens_a_field_for_typing_and_lands_it_once() {
+    use crate::drafts::ParticlesField;
+    use qtable_engine::model::{NewDevice, ParticleParameter};
+    let mut app = App::new(
+        Engine::new(crate::files::new_project()).unwrap(),
+        "120".into(),
+        None,
+    );
+    let track = app.project().tracks[0].id;
+    run(
+        &mut app,
+        ProjectEdit::AddDevice {
+            track,
+            kind: NewDevice::Particles,
+            at: None,
+        },
+    );
+    let id = app.project().track(track).unwrap().devices[0].id;
+    let parameter = ParticleParameter::Size;
+    let draft = DraftKey::Particles(id, ParticlesField::Parameter(parameter));
+    let control = ControlId::field(View::Track, draft);
+    let value = |app: &App| {
+        let device = app.project().device(id).unwrap().1;
+        device.particles().unwrap().values.get(parameter)
+    };
+    let _ = crate::update::update(
+        &mut app,
+        Message::Grid(crate::grid::Action::SelectTrack(track, false)),
+    );
+    let before = value(&app);
+    let max = {
+        let device = app.project().device(id).unwrap().1;
+        parameter
+            .spec(&device.particles().unwrap().settings.bounds)
+            .max
+    };
+    let point = Interaction::bounds(&app, id, control).center();
+    let mut interaction = Interaction::new();
+    interaction.press(&mut app, id, point);
+    interaction.release(&mut app, id, point);
+    assert!(app.control_focus.has(control));
+    assert!(app.drafts.values.is_empty(), "a click opens no field");
+
+    // Escape drops the typing and leaves the slider selected.
+    type_at(&mut interaction, &mut app, id, point, "0.2");
+    assert_eq!(app.drafts.values.get(&draft).unwrap(), "0.2");
+    assert_eq!(app.pending_field, Some(draft));
+    interaction.step(&mut app, id, named(keyboard::key::Named::ArrowUp), point);
+    assert_eq!(app.drafts.values.get(&draft).unwrap(), "0.2");
+    interaction.step(&mut app, id, named(keyboard::key::Named::Escape), point);
+    let _ = crate::update::update(&mut app, Message::CancelField);
+    assert!(app.drafts.values.is_empty());
+    assert_eq!(value(&app), before);
+    assert!(app.control_focus.has(control));
+
+    // Return lands it; past the range is the nearest end; one undo takes one value back.
+    for (text, landed) in [("0.25", 0.25), ("99999", max)] {
+        type_at(&mut interaction, &mut app, id, point, text);
+        enter(&mut interaction, &mut app, id, point);
+        assert!(app.drafts.values.is_empty(), "{text}");
+        assert_eq!(value(&app), landed);
+        assert!(app.control_focus.has(control));
+    }
+    app.engine
+        .execute(qtable_engine::engine::Command::Undo)
+        .unwrap();
+    assert_eq!(value(&app), 0.25);
+
+    // Losing the keyboard lands it too.
+    type_at(&mut interaction, &mut app, id, point, "0.5");
+    let blurred = Message::FieldFocusChecked(draft, "0.5".into(), app.project_generation, false);
+    let _ = crate::update::update(&mut app, blurred);
+    assert!(app.drafts.values.is_empty());
+    assert_eq!(value(&app), 0.5);
 }
 
 #[test]

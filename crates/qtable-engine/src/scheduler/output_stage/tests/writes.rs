@@ -241,6 +241,85 @@ fn a_write_the_budget_defers_waits_for_the_frames() {
     assert!(sent[1].0 >= 100 && sent[1].0.is_multiple_of(20), "{sent:?}");
 }
 
+/// `Writing` over two tracks, each on an output of its own (100 and 101), whose frames wait for
+/// `send_next`. Both outputs send to the rig's one socket.
+fn two_outputs() -> Writing {
+    let mut p = many(2, SendMode::Continuous);
+    let mut other = p.outputs[0].clone();
+    other.id = TrackId(101);
+    p.outputs.push(other);
+    p.tracks[1].route = Route::single(TrackId(101));
+    let mut w = Writing::new(p);
+    let address = w.rig.receiver.local_addr().unwrap();
+    w.rig.sender.insert_resolved(&w.p.outputs[1], address);
+    w.rig.stages.resumable = true;
+    w
+}
+
+impl Writing {
+    /// Ask the gate for a hit on `output` due at `at`, as the worker does before the hit goes.
+    fn ahead(&mut self, output: u64, at: u64) -> bool {
+        let at = ms(self.rig.anchor, at);
+        let (tx, _rx) = mpsc::sync_channel(100);
+        self.rig.stages.start_ahead(
+            &self.p,
+            &mut self.rig.sender,
+            &self.rig.activity,
+            &mut EventSink::new(tx),
+            (TrackId(output), at),
+            at,
+        )
+    }
+
+    /// Send every packet waiting, as `p` stands, and read what went, in order.
+    fn send_all(&mut self, p: &Project) -> Vec<f32> {
+        let (tx, _rx) = mpsc::sync_channel(100);
+        let mut tx = EventSink::new(tx);
+        while self.rig.stages.sending() {
+            self.rig
+                .stages
+                .send_next(p, &mut self.rig.sender, &self.rig.activity, &mut tx);
+        }
+        let read = self.rig.read().into_iter();
+        read.map(|packet| match packet {
+            OscPacket::Message(message) => value(&message),
+            OscPacket::Bundle(_) => panic!("expected a message"),
+        })
+        .collect()
+    }
+}
+
+#[test]
+fn a_frame_abandoned_with_a_hit_waiting_leaves_the_next_one_no_place_ahead() {
+    let mut w = two_outputs();
+    w.write(2, 0.6, 7);
+    assert!(w.ahead(101, 7), "the hit waits for the control's message");
+    // The output's address goes before the message does.
+    let mut gone = w.p.clone();
+    gone.outputs[1].destination_mut().unwrap().port = 1;
+    assert_eq!(w.send_all(&gone), []);
+    let p = w.p.clone();
+    w.write(1, 0.5, 21);
+    w.write(2, 0.7, 23);
+    assert!(w.rig.values(&p, 23).is_empty());
+    assert_eq!(w.send_all(&p), [0.5, 0.7], "the earlier due goes first");
+}
+
+#[test]
+fn the_frames_up_to_the_one_a_hit_waits_for_go_before_another_outputs() {
+    let mut w = two_outputs();
+    let p = w.p.clone();
+    for (track, value, at) in [(2, 0.4, 41), (1, 0.3, 43)] {
+        w.write(track, value, at);
+        assert!(w.rig.values(&p, at).is_empty());
+    }
+    w.write(2, 0.6, 47);
+    assert!(w.ahead(101, 47));
+    w.write(2, 0.8, 49);
+    assert!(w.rig.values(&p, 49).is_empty());
+    assert_eq!(w.send_all(&p), [0.4, 0.6, 0.3, 0.8]);
+}
+
 /// Hits a stall made late run in order, and the parameter sends the last of them.
 #[test]
 fn a_burst_of_late_writes_all_land_and_the_last_is_sent() {

@@ -237,7 +237,7 @@ pub(crate) fn commit_text(
                 }
             }
         }
-        ClipField::PointValue => match spec.parse(text) {
+        ClipField::PointValue => match spec.parse_to_nearest(text) {
             Ok(value) => points[index].value = value,
             Err(error) => {
                 app.drafts.errors.insert(key, error);
@@ -248,7 +248,7 @@ pub(crate) fn commit_text(
             let last = index + 1 == points.len();
             match text.trim().parse::<f32>() {
                 _ if axis == Axis::Discrete || last => return,
-                Ok(curve) if (-1.0..=1.0).contains(&curve) => points[index].curve = curve,
+                Ok(curve) if curve.is_finite() => points[index].curve = curve.clamp(-1.0, 1.0),
                 _ => {
                     app.drafts
                         .errors

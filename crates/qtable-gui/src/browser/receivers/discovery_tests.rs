@@ -24,7 +24,7 @@ fn hear(app: &mut App, event: Event) {
 }
 
 fn texts(app: &App) -> Vec<String> {
-    crate::browser::tests::rendered_texts(crate::browser::view(app))
+    crate::browser::tests::rendered_texts(crate::browser::content(app))
 }
 
 /// The stub's address as a found service would give it.
@@ -197,6 +197,9 @@ fn the_search_asks_only_while_the_browser_is_open() {
     app.chrome.browser_open = true;
     assert!(super::discovery::wanted(&app));
     app.chrome.browser_open = false;
+    assert!(!super::discovery::wanted(&app));
+    // Nor behind another of the column's views.
+    crate::sidebar::show(&mut app, crate::sidebar::ColumnView::Monitor);
     assert!(!super::discovery::wanted(&app));
 }
 

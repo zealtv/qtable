@@ -442,12 +442,16 @@ impl Queue {
         });
     }
 
-    /// Clip actions win ties; otherwise dispatch the earliest due one-shot.
+    /// The one-shot to dispatch now: the earliest due, but clip actions win ties.
+    pub fn due(&self, now: Instant, clip_at: Option<Instant>) -> Option<&Shot> {
+        self.shots
+            .front()
+            .filter(|shot| shot.at <= now && clip_at.is_none_or(|clip| clip > shot.at))
+    }
+
+    /// Take the one-shot `due` names.
     pub fn pop_due(&mut self, now: Instant, clip_at: Option<Instant>) -> Option<Shot> {
-        let at = self.deadline()?;
-        if at > now || clip_at.is_some_and(|clip| clip <= at) {
-            return None;
-        }
+        self.due(now, clip_at)?;
         self.shots.pop_front()
     }
 }

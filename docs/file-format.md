@@ -1,10 +1,10 @@
 # The set file format
 
-A set (a project) saves as RON text, by convention with the `.ron` extension. The first lines of the file name its format:
+A set (a project) saves as RON text, by convention with the `.qtable` extension. Sets saved before that name was chosen end in `.ron`: they open and save the same way, under their own names. The first lines of the file name its format:
 
 ```ron
 (
-    version: 29,
+    version: 30,
     project: ( ... ),
 )
 ```
@@ -13,7 +13,7 @@ A set (a project) saves as RON text, by convention with the `.ron` extension. Th
 
 ## What a build reads and writes
 
-- A build reads the formats its release notes say it reads. Up to format 16 every release read every older format, through a frozen reader per format that walked a set forward one format at a time. Format 24 read only itself (formats 17 to 23 existed only in development builds, and no set in production use needed carrying forward, decided 2026-12-06). From 2026-12-15 a release carries a public format forward: format 25 read format 24 through a frozen reader, format 26 (release 4.3.0) read formats 24 and 25, format 27 (release 4.4.0) read formats 24, 25 and 26, format 28 (release 4.5.0) read formats 24 to 27, and format 29 reads formats 24 to 28 through frozen readers (`file/v24.rs` to `file/v28.rs`) as well as its own format 29. It refuses a set from format 23 or earlier with "unsupported project format version N", and reads a set from format 24 to 28 as a set it then saves as format 29. A later format that must open older sets brings a frozen reader for each format it reads.
+- A build reads the formats its release notes say it reads. Up to format 16 every release read every older format, through a frozen reader per format that walked a set forward one format at a time. Format 24 read only itself (formats 17 to 23 existed only in development builds, and no set in production use needed carrying forward, decided 2026-12-06). From 2026-12-15 a release carries a public format forward: format 25 read format 24 through a frozen reader, format 26 (release 4.3.0) read formats 24 and 25, format 27 (release 4.4.0) read formats 24, 25 and 26, format 28 (release 4.5.0) read formats 24 to 27, format 29 (release 4.6.0) read formats 24 to 28, and format 30 (release 4.7.0) reads formats 24 to 29 through frozen readers (`file/v24.rs` to `file/v29.rs`) as well as its own format 30. It refuses a set from format 23 or earlier with "unsupported project format version N", and reads a set from format 24 to 29 as a set it then saves as format 30. A later format that must open older sets brings a frozen reader for each format it reads.
 - No build reads a newer format than its own `FORMAT_VERSION`.
 - No build writes an older format. Saving a set always writes the current one. Keep a copy first if you may want to open it with an older build.
 - Format 12 was the first public format.
@@ -61,7 +61,7 @@ From format 20 an imported definition's `source` may also hold `snapshot`, the r
 
 It is a record of one moment, not the receiver's present state, and nothing edits it. A set keeps it once per definition however many Surfaces share the definition.
 
-From format 21 a Surface may declare path variables, and place each in its Target Path with braces:
+From format 21 a Surface may declare variables, and place each in its Target Path with braces:
 
 ```ron
 kind: Surface((
@@ -96,6 +96,28 @@ An Enum argument holds 1 to 64 options, for an event and for a parameter alike.
 
 From format 27 an event's Float or Int argument with no `range` may take the Toggle or Enum control (decided 2026-12-19): neither shows nor uses a range. Formats up to 26 refused it, and so does the frozen reader of each: a set that says `version: 24`, `25` or `26` and holds one is refused with "control is not allowed for this argument type and range". The frozen format-27 reader takes one. Format 27 adds no stored field for it; the bump only makes a build that reads format 26 report the set as newer, by its header, rather than as invalid. A parameter's number argument still needs a range.
 
+From format 30 an argument may take one of its Surface's variables, and a Surface may stay quiet at Play (decided 2026-12-23):
+
+```ron
+// in a definition's event or parameter
+(key: ("track"), name: "Track", value_type: Int, control: NumberBox, range: (0.0, 999.0), default: Int(0), variable: "track"),
+
+// in each Surface that uses the definition
+kind: Surface((
+    definition: (1),
+    send_at_play: false,
+    variables: [
+        (key: ("track"), name: "track", values: [Range(0, 999)], value: Int(3)),
+    ],
+)),
+```
+
+- `variable` holds the **name** of a variable, as the Target Path and a message do. The definition is shared and the variables are not, so every Surface using the definition must declare a variable of that name, each with its own `values` and `value`; a set where one doesn't is an error. An argument that takes none doesn't write it.
+- An Int argument takes a variable of whole numbers up to 2147483647, a Float whole numbers, and a String any. A Bool takes none. A variable whose values its argument can't send is an error.
+- A parameter keeps at least one argument without a `variable`. An event need not.
+- The argument's `control`, `range`, `options`, `default` and `threshold` are still written, as are the Surface's value for it in `values` and each hit's in `arguments`, and must still be valid. They are what the argument goes back to without its variable.
+- `send_at_play: false` says the Surface doesn't send its values by itself. It belongs to the Surface, not the definition, and isn't written when true, the default and what every set up to format 29 opens with.
+
 Every definition must be used by at least one Surface in the set: a set holding a definition no Surface uses fails to load. A new Surface, and each copy of a Surface, gets a definition of its own.
 
 ## Scene tempo and signature
@@ -115,6 +137,29 @@ scenes: [
 - The change happens at the beat the scene's clips start (its launch quantisation boundary), or at once when the transport is stopped. The beat runs on unbroken; a new signature starts its first bar there, and later launch grids and bar numbers count from it.
 - A launch also writes the new tempo and signature into the project's `tempo` and `time_signature`, so a save keeps them, as Live keeps the tempo a scene set. That isn't an undo step.
 
+## Preset files
+
+What follows is the file itself; [presets.md](presets.md) says how to use one.
+
+A device preset is a file with the `.qpreset` extension, and inside it is a set in the format above: one track holding the one device, no scenes and no clips. A Control Surface's definition is in `definitions`, and the Outputs the device's track sends to are in `outputs`, with the track's `route` naming them. Nothing about it is a format of its own: it carries a set's `version`, an older one reads as an older set does, and it opens as a set. The extension only says what the file is for; the loader never reads it.
+
+- A preset is the first device of the file's first track. Anything else in the file is ignored, so a set renamed to `.qpreset` offers that device.
+- Control Surfaces, Particles and Triggers have presets. A Monitor has none, and a file whose first device is one is refused as a preset.
+- It holds the whole stored device: its name, its Device On switch, whether its editor shows, and its settings and values. It leaves out clips, envelopes, hits and mappings, the Path of the track the device was on, and an imported definition's `snapshot`; the definition's `mount` and each entry's `source` stay.
+- An Output keeps its name, Path, latency, destination and output stage. A track that sends to Main names no Output for it: every set has its own Main.
+
+Loading one copies the device onto a track, a Control Surface with its own copy of the definition. For each Output the preset names, the track is routed to the set's Output with that name, else to the one with the same host and port, else to a new one made from the preset. Main stands for an Output that no Output of the set has the name of, when the track already sends to Main and Main has the same host and port; when it stands for all the preset names, the route stays as it is. The Outputs the track already sent to stay, except on a track that follows its group (`route: Group`), which takes the preset's Outputs alone. A preset that names none leaves the route alone. A set doesn't record which preset a device came from, and never reads a preset file when it opens.
+
+Loading a preset doesn't send its values, stopped or playing, and nor does undoing or redoing the load. The Control Surface shows them, and each goes out when its control next moves, or all of them at Play. Nor does the load send the values of the other Control Surfaces on the track to an Output it newly routes the track to. A few things still send by rules of their own, as they do from a device made by hand:
+
+- Turning on a track that was off sends every value on it, a loaded preset's included.
+- While playing, a parameter set to Every Frame sends on each frame, an envelope on the track sends as it moves, and a Particles device's points run.
+- An Output with Refresh on resends its values at its interval, playing or stopped.
+
+A Control Surface with `send_at_play: false` sends nothing at Play or as its track turns on, and Refresh repeats only a value it has already sent, to the address it sent it to.
+
+A library keeps presets in a folder per device, `Presets/Control Surface`, `Presets/Particles` and `Presets/Triggers`, with any folders inside. A file's name, without the extension, is the preset's name. **Save Preset** on a device's title bar writes one there, named after the device: a `/`, `\` or `:` in the name becomes `-`, and a name already taken gets a number.
+
 ## Unknown fields are errors
 
 Every stored type rejects a field it doesn't know (`#[serde(deny_unknown_fields)]`). A hand-edited typo such as `delay:` for `delay_ms:` fails to load with the field named, rather than loading as the default.
@@ -132,9 +177,9 @@ two lanes in a clip may hold the same message. A clip's hits on one beat send in
 the track's devices, in chain order, then the message lanes in the order `lanes` holds them. Hits stacked in
 one lane send in the order `events` holds them.
 
-A message hit uses `(position: 0.0, message: ("m1"))`, naming a lane in that clip, with no arguments or path
+A message hit uses `(position: 0.0, message: ("m1"))`, naming a lane in that clip, with no arguments or
 variable pins. Surface hits keep their `definition: (device: ..., key: ...)` spelling. Exactly one of
-`definition` and `message` must be present. See `examples/messages.ron` for a set with no device.
+`definition` and `message` must be present. See `examples/messages.qtable` for a set with no device.
 
 ## The Clip Activator (format 25)
 
@@ -184,7 +229,7 @@ format-25 reader parses expressions by the live grammar, so it takes a `step` ty
 refuses it first. `truepick`, `trueshuffle`
 and `truerand` also mix in a seed the engine takes
 from the system each time it starts, so they differ between sessions. See
-`crates/qtable-engine/tests/fixtures/v25-message-expressions.ron`, and `examples/random-debug-id.ron` for a
+`crates/qtable-engine/tests/fixtures/v25-message-expressions.ron`, and `examples/random-debug-id.qtable` for a
 set that sends to a random box.
 
 ## Track widths (format 26)
@@ -231,7 +276,7 @@ Format 28 is the format that Triggers and target references store into (decided 
 
 ## The frozen format-28 reader
 
-`file/v28.rs` reads exactly what format 28 holds, on the same terms as the format-27 reader. Format 28 shipped in release 4.5.0 with the Triggers device kind, and takes a target reference as text inside a stored expression. Its copies run from the file to the device kind: the file, `Project`, `Track` and a track's devices (the device and its kind, Triggers included), so the next format can add to a track or a device, or to a device kind, with this reader refusing it. Format 29 brought copies of a clip's types and of a message lane and a Triggers row (below); what has no copy it reads through the live model, and the first change to one of those types brings its copy here.
+`file/v28.rs` reads exactly what format 28 holds, on the same terms as the format-27 reader. Format 28 shipped in release 4.5.0 with the Triggers device kind, and takes a target reference as text inside a stored expression. Its copies run from the file to the device kind: the file, `Project`, `Track` and a track's devices (the device and its kind, Triggers included), so the next format can add to a track or a device, or to a device kind, with this reader refusing it. Format 29 brought copies of a clip's types and of a message lane and a Triggers row (below); a Control Surface and the definitions it reads through format 29's copies (below); what has no copy it reads through the live model, and the first change to one of those types brings its copy here.
 
 **The rule:** a field added to a live type later must still be refused by the v28 reader, and by the v27, v26, v25 and v24 readers. So before adding a field to a stored type, removing one or reshaping one, copy its present shape into `file/v28.rs` (and into each older reader that reads the type through the live model), with every type between it and the root that isn't copied yet, then change the live type.
 
@@ -239,11 +284,21 @@ Format 28 is the format that Triggers and target references store into (decided 
 
 Format 29 gave a hit its chance, so the copies now run down a clip too: `Slot28`, `Clip28`, `Lane28` and `Event28`, a hit without `chance`. The format-24 reader reads its hits through `Event28`, and formats 25 to 27 read clips through `Slot28`, so each of them refuses a hit that holds `chance`. The copies of a message lane and a Triggers row (`MessageLane28`, `TriggerRow28`) quote each bare set item that the grammar of 2026-12-21 would read as arithmetic or a reference (`pick(1/4, 1/8)`, `pick(hit.wav, a)`), then parse the text by the live grammar.
 
-Format 29 is the format that the next release stores into (decided 2026-12-21, so that its stored changes ship together). It opens with no stored shape of its own: each change adds its shape to it, and the frozen readers for formats 24 to 28 refuse what it adds.
+Format 29 is the format release 4.6.0 stores into (decided 2026-12-21, so that its stored changes ship together), and the frozen readers for formats 24 to 28 refuse what it added.
 
-From format 29 the device that formats 24 to 28 stored as `kind: Target((…))` is stored as `kind: Surface((…))`: the Target device became the Control Surface (decided 2026-12-21). The fields inside are unchanged, and so are `target_path`, the parameter its path variables answer under, and an envelope lane's `target:`, which names what a lane drives on any device. The frozen readers turn `Target` into `Surface` on the way in, and a device or definition named "Target", the name a new one had, opens named "Control Surface"; a name the user typed stays. Format 29 takes no alias: a version-29 file holding `Target((` is refused, so each format has one spelling.
+From format 29 the device that formats 24 to 28 stored as `kind: Target((…))` is stored as `kind: Surface((…))`: the Target device became the Control Surface (decided 2026-12-21). The fields inside are unchanged, and so are `target_path`, the parameter its variables answer under, and an envelope lane's `target:`, which names what a lane drives on any device. The frozen readers turn `Target` into `Surface` on the way in, and a device or definition named "Target", the name a new one had, opens named "Control Surface"; a name the user typed stays. Format 29 takes no alias: a version-29 file holding `Target((` is refused, so each format has one spelling.
 
 From format 29 a track's `devices` may stand in any order (decided 2026-12-21). The stored shape is unchanged. Up to format 28 a chain had to keep its devices in category order (Particles, then Targets, as Control Surfaces were called then, and Triggers, then Monitors), which stays a valid order, so a format-24 to format-28 set opens with each chain as it was saved. Placement stays: a Control Surface, a Triggers device or Particles only on a track that holds clips, a Monitor on any chain. The order is the order a track's messages pass the chain in: a Monitor on a track shows the clip's own messages and what the devices stored before it send, so moving a device across it changes what it shows and nothing else.
+
+## The frozen format-29 reader
+
+`file/v29.rs` reads exactly what format 29 holds, on the same terms as the format-28 reader. Format 29 shipped in release 4.6.0. Its copies follow the two chains format 30 changed: from the file to a Control Surface (the file, `Project`, `Track`, the device, its kind and the Surface), and down a definition (the definition, its events and parameters, and their arguments). What has no copy, a clip and its hits and messages among them, it reads through the live model, and the first change to one of those types brings its copy here.
+
+No format from 24 to 29 changed a Control Surface or a definition, so the readers for formats 24 to 28 read both through these copies, and each refuses `variable` and `send_at_play`. A set from any of them opens with no argument taking a variable and `send_at_play` true. The names that formats 24 to 28 gave a new device ("Target") are still changed as those sets open; in format 29 that name was typed, so it stays.
+
+**The rule:** a field added to a live type later must still be refused by the v29 reader, and by the older ones. So before adding a field to a stored type, removing one or reshaping one, copy its present shape into `file/v29.rs` (and into each older reader that reads the type through the live model), with every type between it and the root that isn't copied yet, then change the live type.
+
+`crates/qtable-engine/tests/fixtures/format-29/` holds sets the format-29 writer saved, and `abletonosc-track.ron`, an AbletonOSC preset laid out by hand (the `version: 29` line stays as it is). Tests load each through the frozen reader, compare it with the same text read as the current format, check that it saves with only its header changed, plant an unknown field in each copied type, and give each frozen reader a set that holds `variable` or `send_at_play`, which it refuses. `v30-argument-variables.ron`, beside that directory, holds both, and the current writer saves it byte for byte.
 
 ## The Triggers device (format 28)
 
@@ -259,11 +314,11 @@ kind: Triggers((
 )),
 ```
 
-- `path` is the device's Path, which each relative row sits under after the track's: `/debug` and a row `/id 0` send `/debug/id 0` (under the output's and track's paths). It holds no brace: path variables belong to a Target Path. The writer leaves it out while empty.
+- `path` is the device's Path, which each relative row sits under after the track's: `/debug` and a row `/id 0` send `/debug/id 0` (under the output's and track's paths). It holds no brace: variables belong to a Target Path. The writer leaves it out while empty.
 - `entries` holds the rows in list order, at most 128. Each has a `key`, lowercase letters, digits, `_` or `-`, fixed when the row is made and unique in the list; a hit names it as `definition: (device: ..., key: ...)`, as it names a Surface's event, and so does a mapping's `Event` control. Reordering the rows re-points nothing.
 - A row's `path` and `arguments` store as a clip's message lane's do (see "Clip-owned messages" above): `Relative` or `Absolute`, and at most 16 finite, typed values. A row with no `arguments` sends a bare address. A row may hold expressions, as a message lane does (`/{pick(0..3)}/go {rand(0, 9)}`); they store as typed.
 - `name` is optional, shown instead of the message when set, and left out while empty.
-- A hit of a row holds no `arguments` and no path-variable pins: the row holds the message, so a change to it changes what every hit sends.
+- A hit of a row holds no `arguments` and no variable pins: the row holds the message, so a change to it changes what every hit sends.
 - Two rows may hold the same message.
 
 Fill expands a list in the new-row field before rows are stored: a brace group fills only when it
@@ -292,7 +347,7 @@ arguments: [Float(0.0), Expr("surface.opacity"), Int(3000)],
 
 From format 29 the text may name the Surface as well, by its device's name in quotes (`Expr("surface(\"Layer B\").opacity")` in the file, `\"` being RON's own escape; accepted 2026-12-21, built 2026-12-22): the device's `name` exactly, with a `\` before a quote or a backslash in it, and no space outside the quotes. It resolves on that Surface alone, and to nothing when no Surface on the track has the name or when two do. Renaming a Surface in qtable rewrites these texts on its track (decided 2026-12-22), so a file edited by hand needs the same change in both. No new field or variant comes with it, and no older writer saved one, since every older parser took `surface(…)` for a function it didn't have.
 
-From format 29 the text may also be `path.` and the **name** of a path variable of the Surface on the clip's own track (`Expr("path.box")`, `/{path.box}/debug/id`; decided 2026-12-22): the variable's `name`, not its `key`, as the Target Path's braces hold it. It is lowercase letters, digits, `_` and `-`. Renaming a variable in qtable rewrites these texts on its track, so a file edited by hand needs the same change in both. It resolves to nothing when no Surface there has the name or when two do, and a variable whose values mix numbers and names can't be read in an argument; such a message opens and sends nothing, as above. No new field or variant comes with it, and no older writer saved one, since every older parser refused `path.` in braces. A bare set item spelled that way in an older set (`pick(path.wav, a)`) opens quoted.
+From format 29 the text may also be `path.`, or from format 30 `var.` (decided 2026-12-23), and the **name** of a variable of the Surface on the clip's own track (`Expr("path.box")`, `/{path.box}/debug/id`; decided 2026-12-22): the variable's `name`, not its `key`, as the Target Path's braces hold it. It is lowercase letters, digits, `_` and `-`. Renaming a variable in qtable rewrites these texts on its track, so a file edited by hand needs the same change in both. It resolves to nothing when no Surface there has the name or when two do, and a variable whose values mix numbers and names can't be read in an argument; such a message opens and sends nothing, as above. No new field or variant comes with it, and no older writer saved one, since every older parser refused `path.` in braces. A bare set item spelled that way in an older set (`pick(path.wav, a)`) opens quoted. `var.` reads what `path.` does, each stays as typed, and a build before format 30 calls a set that holds one newer rather than invalid.
 
 From format 29 a Triggers row's arguments may hold one too, stored the same way (`arguments: [Expr("surface.opacity"), Int(2000)]`) and under the same rules; it reads the Surface on the track its device sits on, and a row is counted with the message lanes that read nothing. No new field or variant comes with it. The frozen format-28 reader (the one older format with Triggers) reads a row through its own copy, `StoredTriggerRow28`, but reads the expressions in it with the live parser, so it takes a row reference typed by hand into a format-28 file; no older writer saved one.
 

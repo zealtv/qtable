@@ -43,8 +43,9 @@ impl Engine {
             // The file would differ from the snapshot's, so this is a state of its own.
             restored_id = self.fresh_content_id();
         }
-        // Taking back or bringing back an import is as silent as the import (`edit::imports`).
-        self.send_restore(&restored, crate::edit::imports(label))?;
+        // Taking back or bringing back an import or a preset's load is as silent as the step
+        // itself (`edit::silent`).
+        self.send_restore(&restored, crate::edit::silent(label))?;
         // A step that leaves message lanes reading a Surface value their track no longer has
         // says so, as the edit that first left them so did.
         let stranded_messages = crate::edit::stranded_messages(&self.project, &restored);

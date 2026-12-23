@@ -64,6 +64,7 @@ impl<'a> SurfaceView<'a> {
                 options: Cow::Borrowed(&f.options),
                 threshold: f.effective_threshold(),
                 axis: f.axis(),
+                variable: f.variable.as_deref().map(Cow::Borrowed),
             })
             .collect();
         ParameterInfo {
@@ -128,6 +129,7 @@ fn variable_info(variable: &PathVariable) -> FieldInfo<'_> {
         options: Cow::Owned(variable.options()),
         threshold: 0.0,
         axis: variable.axis(),
+        variable: None,
     }
 }
 

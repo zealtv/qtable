@@ -10,8 +10,8 @@ usage() {
 qtable.sh: start qtable, the OSC sequencer modelled on Ableton Live's Session View.
 
 Usage:
-  ./qtable.sh [stable|fast] [project.ron]                     open the GUI
-  ./qtable.sh [stable|fast] cli <project.ron>                 play a project headless in the terminal
+  ./qtable.sh [stable|fast] [project.qtable]                  open the GUI
+  ./qtable.sh [stable|fast] cli <project.qtable>              play a project headless in the terminal
   ./qtable.sh help                                            this help (also -h, --h, -help, --help)
 
 Which build:
@@ -28,10 +28,10 @@ Command line (cli):
   commands at its prompt; "help" there lists them. It doesn't edit or save projects.
 
 Examples:
-  ./qtable.sh examples/grid-demo.ron
-  ./qtable.sh stable examples/grid-demo.ron
-  ./qtable.sh cli examples/generic-receiver.ron
-  printf 'launch 1 1\nstatus\n' | ./qtable.sh stable cli examples/generic-receiver.ron
+  ./qtable.sh examples/grid-demo.qtable
+  ./qtable.sh stable examples/grid-demo.qtable
+  ./qtable.sh cli examples/generic-receiver.qtable
+  printf 'launch 1 1\nstatus\n' | ./qtable.sh stable cli examples/generic-receiver.qtable
 
 More: README.md, docs/cli.md, docs/releasing.md.
 EOF

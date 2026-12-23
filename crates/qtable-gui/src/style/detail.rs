@@ -181,6 +181,21 @@ pub const MONITOR_TIME_WIDTH: f32 = 82.0;
 pub const MONITOR_SOURCE_WIDTH: f32 = 150.0;
 /// The Output column of a Group's or Main's Monitor, between the address and the arguments.
 pub const MONITOR_OUTPUT_WIDTH: f32 = 64.0;
+/// The left column's Monitor view: Hold, the least room its arguments take (a third of the width,
+/// up to `MONITOR_ARGS_WIDTH`), and the width from which each other column joins them and the
+/// address, and from which its controls share one line.
+pub const SENT_HOLD_WIDTH: f32 = 34.0;
+/// Room for the heading "Arguments".
+pub const SENT_ARGS_MIN_WIDTH: f32 = 46.0;
+/// An Output's name until the counts join; from there it has `MONITOR_OUTPUT_WIDTH`.
+pub const SENT_OUTPUT_MIN_WIDTH: f32 = 40.0;
+pub const SENT_OUTPUT_FROM: f32 = 150.0;
+pub const SENT_COUNT_FROM: f32 = 260.0;
+pub const SENT_RATE_FROM: f32 = 300.0;
+pub const SENT_TIME_FROM: f32 = 300.0;
+pub const SENT_SOURCE_FROM: f32 = 460.0;
+pub const SENT_AGE_FROM: f32 = 510.0;
+pub const SENT_ONE_LINE_FROM: f32 = 440.0;
 
 /// A scrolling column of cells: its 2 px scrollbar and 2 px spacing, beside the cells.
 pub const DEVICE_SCROLL_GUTTER: f32 = 4.0;
@@ -231,6 +246,11 @@ pub const MAPPING_INSPECTOR_INSET: f32 = 8.0;
 /// The Browser's width before anyone drags its divider. Map Mode's list and inspector are sized
 /// against it (`MAPPING_INSPECTOR_MIN_WIDTH`), so they fit at the default without scrolling.
 pub const DEFAULT_BROWSER_WIDTH: f32 = 220.0;
+/// The left column's header, and a view's tab in it: two tabs and a tool button fit the column at
+/// its narrowest (120 px).
+pub const COLUMN_HEADER_HEIGHT: f32 = 20.0;
+pub const COLUMN_TAB_WIDTH: f32 = 48.0;
+pub const COLUMN_TAB_HEIGHT: f32 = 16.0;
 /// The inspector's least content width: the default Browser inside its `REGION_FRAME` on both
 /// sides. A narrower Browser scrolls the inspector sideways instead of squeezing its columns.
 pub const MAPPING_INSPECTOR_MIN_WIDTH: f32 = DEFAULT_BROWSER_WIDTH - 2.0 * REGION_FRAME;

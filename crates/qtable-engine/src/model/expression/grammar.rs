@@ -234,7 +234,7 @@ impl Maths {
 }
 
 /// The scope words, the first word of a read: in use (`surface`, `target`, and those the later
-/// reads take: `hit`, `path`, `clip`, `set`) and held back (`track`, `mixer`, `var`) (decided
+/// reads take: `hit`, `var` and `path`, `clip`, `set`) and held back (`track`, `mixer`) (decided
 /// 2026-12-21). A bare name that starts with one and a dot must be quoted to stay text.
 pub(super) const SCOPES: [&str; 9] = [
     "surface", "target", "hit", "path", "clip", "set", "track", "mixer", "var",
@@ -1614,7 +1614,8 @@ fn key_len(text: &str) -> usize {
 /// names its Surface (`surface("Layer B").Cut Off`), whatever follows the dot.
 pub(super) fn named_scope(text: &str) -> Option<(&'static str, String, &str)> {
     let len = ident_len(text);
-    let scope = Reference::scope_of(&text[..len]).filter(|scope| *scope != Reference::PATH)?;
+    let scope =
+        Reference::scope_of(&text[..len]).filter(|scope| !Reference::names_variable(scope))?;
     text[len..].strip_prefix('(')?;
     let mut reader = Reader::new(text, Place::Argument);
     reader.at = len + 1;
@@ -2054,8 +2055,8 @@ impl<'a> Reader<'a> {
 
     /// A read that names its Surface, `surface("Layer B").opacity`, with the reader at `scope`.
     fn named_surface(&mut self, scope: &'static str) -> Read<Raw<'a>> {
-        if scope == Reference::PATH {
-            return refuse("a path variable is read by its name: {path.box}");
+        if Reference::names_variable(scope) {
+            return refuse(super::VARIABLE_USAGE);
         }
         let start = self.at;
         self.at += scope.len();

@@ -41,7 +41,10 @@ pub struct ImportSurface {
     /// The Target Path: which of the receiver's targets this track drives (`/strings`). Empty
     /// for an absolute import, whose entries ignore it. For a template, the path each track
     /// drives, applied after the template's mount (which the placing would otherwise give them).
+    /// It may place `variables` in braces (`/seat/{seat}`).
     pub path: Path,
+    /// The path variables the Surface declares, each resting on its own value.
+    pub variables: Vec<PathVariable>,
     /// The gap it goes in, or none chosen, as `NewSurface`'s.
     pub at: Option<ChainGap>,
     /// Current values by entry and argument key that replace the definition's defaults on this
@@ -100,6 +103,14 @@ pub(super) fn apply(
         Some(mount) => mount.clone(),
         None => surface.path.clone(),
     };
+    // Checked here, with the variables beside it: a brace needs its variable in place, and the
+    // set's own validation takes the looser rules a stored path follows.
+    for surface in &surfaces {
+        let mut declared = SurfaceDevice::new(id);
+        declared.path = surface.path.clone();
+        declared.variables = surface.variables.clone();
+        declared.validate_path(validate_address)?;
+    }
     let placing = surfaces
         .iter()
         .map(|surface| NewSurface {
@@ -111,10 +122,11 @@ pub(super) fn apply(
         .collect();
     let devices = place_surfaces(project, vec![definition], placing)?;
     // An imported Surface opens collapsed: its face is the receiver's controls, and the editor
-    // beside it isn't needed to use them (decided 2026-12-09).
+    // beside it isn't needed to use them (decided 2026-12-09). A relative import opens with the
+    // editor showing: it holds the Target Path, the point of that import (decided 2026-12-21).
     for device in &devices {
         if let Some(device) = project.device_mut(*device) {
-            device.expanded = false;
+            device.expanded = template.is_some();
         }
     }
     for (surface, device) in surfaces.iter().zip(&devices) {
@@ -142,6 +154,15 @@ pub(super) fn apply(
         add_to_routes(project, tracks, output)?;
     }
 
+    for (surface, device) in surfaces.iter().zip(&devices) {
+        if !surface.variables.is_empty() {
+            let (track, definitions) = project
+                .track_and_definitions_mut(surface.track)
+                .expect("just placed");
+            instance_mut(track, definitions, *device).variables = surface.variables.clone();
+        }
+    }
+
     let mut report = EditReport::default();
     if let Some(mount) = template {
         // Absolute at first, so the picked subtree addresses what it did; `make_relative` then
@@ -154,7 +175,8 @@ pub(super) fn apply(
         }
         report = relative::make_relative(project, id, mount.clone())?;
         // Each Surface now drives the path its track chose, which moves the addresses by exactly
-        // what the user asked for.
+        // what the user asked for. A path with braces waits until here too: `make_relative`
+        // refuses one, since it compares addresses at one value of each variable.
         for (surface, device) in surfaces.iter().zip(&devices) {
             if surface.path != mount && !surface.path.is_empty() {
                 let (track, definitions) = project
@@ -168,7 +190,7 @@ pub(super) fn apply(
 }
 
 /// A new Output, its name made unique among the Outputs.
-fn add_output(
+pub(super) fn add_output(
     project: &mut Project,
     name: String,
     destination: Destination,
@@ -195,7 +217,7 @@ fn add_output(
 
 /// Add `output` to each track's route, keeping the others it has. A track that inherited its
 /// route from a group takes the Output alone, as ticking an Output does.
-fn add_to_routes(
+pub(super) fn add_to_routes(
     project: &mut Project,
     tracks: Vec<TrackId>,
     output: TrackId,

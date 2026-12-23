@@ -10,7 +10,7 @@ pub(crate) fn capture(app: &mut App) {
         return;
     };
     if matches!(mode.as_str(), "drag-monitor" | "drag-monitor-drop") {
-        app.chrome.browser_open = true;
+        crate::sidebar::show(app, crate::sidebar::ColumnView::Browser);
         capture_particles(app, track, "drift-open");
         // Playback keeps the capture phases on the ordinary 33 ms tick, rather than idle's 250 ms.
         let _ = crate::update::update(app, Message::Play);
@@ -18,7 +18,7 @@ pub(crate) fn capture(app: &mut App) {
     }
     if matches!(mode.as_str(), "drag-right" | "drag-right-drop") {
         // A Surface in a wide chain, so the Monitor is held in the empty area right of it.
-        app.chrome.browser_open = true;
+        crate::sidebar::show(app, crate::sidebar::ColumnView::Browser);
         crate::edit_actions::run_edit(
             app,
             Command::Edit(ProjectEdit::AddDevice {
@@ -45,6 +45,9 @@ pub(crate) fn capture(app: &mut App) {
     }
     if let Some(view) = mode.strip_prefix("boxes") {
         return capture_path_variables(app, track, view);
+    }
+    if let Some(view) = mode.strip_prefix("track-preset") {
+        return capture_argument_variables(app, track, view);
     }
     if let Some(view) = mode.strip_prefix("shared") {
         return capture_shared(app, track, view);
@@ -1032,6 +1035,9 @@ fn capture_shared(app: &mut App, track: TrackId, view: &str) {
         "-edit" => {
             let _ = surface_face::update(app, Face::Add(first, false));
         }
+        "-quiet" => {
+            let _ = surface_face::update(app, Face::SendAtPlay(first, false));
+        }
         "-menu" => {
             let _ = update(app, Action::Menu(copy, Point::new(520.0, 380.0)));
         }
@@ -1043,14 +1049,203 @@ fn capture_shared(app: &mut App, track: TrackId, view: &str) {
     }
 }
 
+/// The shipped AbletonOSC Track preset on `track` (`shipped_preset`).
+pub(super) fn track_preset(app: &mut App, track: TrackId) -> DeviceId {
+    shipped_preset(app, track, "Track")
+}
+
+/// The shipped AbletonOSC preset called `name`, loaded on `track` as the Browser loads it, its
+/// Output then turned away from Live.
+pub(super) fn shipped_preset(app: &mut App, track: TrackId, name: &str) -> DeviceId {
+    let library = qtable_engine::library::scan(None);
+    let shipped = library
+        .devices
+        .iter()
+        .flat_map(|(_, folder)| &folder.folders);
+    let preset = shipped
+        .filter(|folder| folder.name == "AbletonOSC")
+        .flat_map(|folder| &folder.presets)
+        .find(|preset| preset.name == name)
+        .expect("it ships");
+    let edit = ProjectEdit::LoadPreset {
+        track,
+        preset: Box::new(preset.read().expect("it reads")),
+        at: None,
+    };
+    crate::edit_actions::run_edit(app, Command::Edit(edit));
+    crate::capture::turn_from_live(app);
+    reconcile(app);
+    let device = app.project().track(track).unwrap().devices.last().unwrap();
+    device.id
+}
+
+/// Gives every argument of `device` a control of its own again and deletes its variables, so what
+/// links them starts from the same place whether or not the preset ships linked.
+pub(super) fn unlink_arguments(app: &mut App, device: DeviceId) {
+    use super::surface_face::{self, Action as Face};
+    use qtable_engine::edit::{DefinitionEdit, SurfaceEdit};
+    let (_, surface) = surface_face::surface(app, device).expect("a Surface");
+    let events = surface.events().iter().map(|e| (&e.key, &e.fields));
+    let entries = events.chain(surface.parameters().iter().map(|p| (&p.key, &p.fields)));
+    let linked: Vec<_> = entries
+        .flat_map(|(key, fields)| fields.iter().map(move |f| (key, f)))
+        .filter(|(_, f)| !f.has_control())
+        .map(|(entry, f)| DefinitionEdit::SetFieldControl {
+            entry: entry.clone(),
+            field: f.key.clone(),
+            control: f.control,
+        })
+        .collect();
+    let variables: Vec<_> = surface.variables().iter().map(|v| v.key.clone()).collect();
+    for edit in linked {
+        let _ = surface_face::update(app, Face::Definition(device, edit));
+    }
+    for key in variables {
+        let edit = ProjectEdit::EditSurface {
+            device,
+            edit: SurfaceEdit::RemoveVariable(key),
+        };
+        crate::edit_actions::run_edit(app, Command::Edit(edit));
+    }
+}
+
+/// What choosing Variable in the Control menu of the argument `field` of `entry` does, with the
+/// entry's editor open.
+pub(super) fn choose_variable(
+    app: &mut App,
+    device: DeviceId,
+    entry: &qtable_engine::model::EntryKey,
+    field: &str,
+) {
+    use super::surface_face::{self, Action as Face};
+    use qtable_engine::edit::DefinitionEdit;
+    let _ = surface_face::update(app, Face::Select(device, entry.clone()));
+    let field = qtable_engine::model::FieldKey(field.to_owned());
+    let _ = surface_face::update(app, Face::SelectField(device, field.clone()));
+    let Some((_, surface)) = surface_face::surface(app, device) else {
+        return;
+    };
+    let events = surface.events().iter().map(|e| (&e.key, &e.fields));
+    let mut entries = events.chain(surface.parameters().iter().map(|p| (&p.key, &p.fields)));
+    let argument = entries
+        .find(|(key, _)| *key == entry)
+        .and_then(|(_, fields)| fields.iter().find(|f| f.key == field))
+        .expect("the entry has the argument");
+    let edit = DefinitionEdit::SetFieldVariable {
+        entry: entry.clone(),
+        field,
+        variable: surface_face::definitions::variable_for(app, device, argument),
+    };
+    let _ = surface_face::update(app, Face::Definition(device, edit));
+}
+
+/// `QTABLE_CAPTURE_CHAIN=track-preset[-one|-linked|-editor|-shared|-hit]`: the shipped AbletonOSC
+/// Track preset on the shown track, as it ships, or with Variable chosen for the Track argument of
+/// Volume (`-one`) or of all eight entries, one by one: collapsed (`-linked`); expanded on
+/// Volume's Track (`-editor`), with a second Surface sharing the definition too (`-shared`); or a
+/// clip on it with three hits of Stop Clips, the second pinned to track 3 and selected (`-hit`).
+fn capture_argument_variables(app: &mut App, track: TrackId, view: &str) {
+    use super::surface_face::{self, Action as Face};
+    use crate::inspector::event_editor::{self, ClipKey};
+    use qtable_engine::edit::{NewSurface, PlacedDefinition};
+    use qtable_engine::model::{BeatTime, EntryKey, EventRef};
+    let device = track_preset(app, track);
+    let _ = update(app, Action::Select(device));
+    let expand = |app: &mut App, expanded| {
+        let edit = ProjectEdit::SetDeviceExpanded { device, expanded };
+        crate::edit_actions::run_edit(app, Command::Edit(edit));
+    };
+    if view.is_empty() {
+        return expand(app, false);
+    }
+    expand(app, true);
+    unlink_arguments(app, device);
+    let volume = EntryKey("volume".into());
+    let entries = if view == "-one" {
+        vec![volume.clone()]
+    } else {
+        surface_face::surface_keys(app, device)
+    };
+    for entry in entries {
+        choose_variable(app, device, &entry, "track");
+    }
+    if view == "-shared" {
+        let definition = surface_face::shared::definition_of(app, device).unwrap();
+        let edit = ProjectEdit::PlaceSurfaces {
+            definitions: vec![],
+            surfaces: vec![NewSurface {
+                track,
+                definition: PlacedDefinition::Existing(definition),
+                path: Default::default(),
+                at: None,
+            }],
+        };
+        crate::edit_actions::run_edit(app, Command::Edit(edit));
+    }
+    let _ = update(app, Action::Select(device));
+    let _ = surface_face::update(app, Face::Select(device, volume));
+    let first = qtable_engine::model::FieldKey("track".into());
+    let _ = surface_face::update(app, Face::SelectField(device, first));
+    match view {
+        "-linked" => expand(app, false),
+        "-hit" => {
+            expand(app, false);
+            let length = BeatTime(3840);
+            let edit = ProjectEdit::CreateClip {
+                track,
+                slot: 0,
+                length,
+            };
+            crate::edit_actions::run_edit(app, Command::Edit(edit));
+            let _ =
+                crate::update::update(app, Message::Grid(crate::grid::Action::Select(track, 0)));
+            event_editor::reconcile(app);
+            let key = ClipKey {
+                track,
+                slot: 0,
+                id: app.project().clip(track, 0).unwrap().id,
+                epoch: app.clip_view.editor.epoch,
+            };
+            let event = EventRef {
+                device,
+                key: EntryKey("stop-clips".into()),
+            };
+            for beat in 0..3u64 {
+                let add =
+                    event_editor::Action::Add(key, BeatTime(beat * 960), event.clone().into());
+                let add = crate::inspector::Message::Timeline(add);
+                let _ = crate::update::update(app, Message::Inspector(add));
+            }
+            let variable = surface_face::surface(app, device)
+                .and_then(|(_, view)| view.variables().first().map(|v| v.key.clone()))
+                .unwrap();
+            let pin = crate::inspector::Message::HitPath(
+                track,
+                0,
+                vec![1],
+                crate::inspector::hit_path::FieldRef {
+                    place: 0,
+                    device,
+                    key: variable,
+                },
+                "3".into(),
+            );
+            let _ = crate::update::update(app, Message::Inspector(pin));
+            let clip = app.project().clip(track, 0).unwrap().clone();
+            app.clip_view.editor.select_hit(&clip, key, Some(1));
+        }
+        _ => {}
+    }
+}
+
 /// `QTABLE_CAPTURE_CHAIN=boxes-<view>`: the path-variable test built on the shown track
 /// of a new set through the editor's own actions, each what a click or a typed Return sends: a
 /// Surface, + Event with its path typed as `/debug/id`, + Var, then (`-editor`) the variable named
-/// `box`; then a clip with four hits on the event's lane, each pinned by its Path field to 0, 1, 2
+/// `box`; then a clip with four hits on the event's lane, each pinned by its Variables field to 0, 1, 2
 /// and 3. `-var` stops after + Var; `-editor` shows the entry editor on the variable; `-mixed`
 /// then types its Values as `0..3, all, g1`, ranges and names mixed; `-hits`
-/// selects all four hits, so the Path field edits them together, with the Info View on the first
-/// hit's Path field; `-play` plays and launches the clip, which sends `/0/debug/id` …
+/// selects all four hits, so the Variables field edits them together, with the Info View on the first
+/// hit's Variables field; `-play` plays and launches the clip, which sends `/0/debug/id` …
 /// `/3/debug/id` a beat apart to Main (127.0.0.1:9000).
 fn capture_path_variables(app: &mut App, track: TrackId, view: &str) {
     use super::surface_face::{self, Action as Face};
@@ -1126,7 +1321,7 @@ fn capture_path_variables(app: &mut App, track: TrackId, view: &str) {
         .and_then(|(_, view)| view.variables().first().map(|v| v.key.clone()))
         .unwrap();
     for hit in 0..4usize {
-        // What the hit row's Path field sends when the box number is typed and Return pressed.
+        // What the hit row's Variables field sends when the box number is typed and Return pressed.
         inspector(
             app,
             crate::inspector::Message::HitPath(

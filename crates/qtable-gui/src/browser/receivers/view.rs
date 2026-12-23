@@ -4,6 +4,7 @@
 //! Built like the built-in devices' rows above it, so the Browser reads as one list.
 use super::*;
 use crate::browser::Item;
+use crate::browser::tree_row::{self, DISCLOSURE, INDENT, TreeRow};
 use crate::control::help::Help;
 use crate::control::{SizeRole, Text};
 use crate::control_focus::{ControlOwner, View};
@@ -13,10 +14,6 @@ use crate::style::detail;
 use iced::widget::{Space, column, container, mouse_area, row, text};
 use iced::{Alignment, Element, Length};
 
-/// How far each level of the namespace steps in.
-const INDENT: f32 = 10.0;
-/// The width of a row's ▶ or ▼.
-const DISCLOSURE: f32 = 12.0;
 /// The side of a form row's tick box.
 const TICK: f32 = 9.0;
 
@@ -147,19 +144,10 @@ fn row_view(app: &App, node: NodeRef) -> Element<'_, Message> {
     let namespace = server.namespace.as_ref();
     let found = namespace.and_then(|namespace| namespace.node(&node.address));
     let is_server = found.is_none_or(|found| found.depth == 0);
-    let chosen = app.browser.selected.as_ref() == Some(&Item::Node(node.clone()))
-        || app.browser.nodes.contains(&node);
+    let chosen = app.browser.selected.as_ref() == Some(&Item::Node(node.clone()));
     // A node that makes no entry reads dim; a server not yet fetched reads as usual.
     let dim = found.is_some_and(|found| found.entries == 0);
-    // A chosen row takes the selection's ink, dim or not: grey on the selection reads poorly,
-    // and the Info View says why a dim row is dim.
-    let ink = if chosen {
-        theme.control_on_foreground
-    } else if dim {
-        theme.text_disabled
-    } else {
-        theme.control_foreground
-    };
+    let ink = TreeRow::ink(app, chosen, dim);
     let (depth, open, container_row) = match (is_server, found) {
         (true, _) => (0, server.open, true),
         (false, Some(found)) => (
@@ -169,24 +157,14 @@ fn row_view(app: &App, node: NodeRef) -> Element<'_, Message> {
         ),
         (false, None) => (0, false, false),
     };
-    let disclosure: Element<'_, Message> = if container_row {
-        let glyph = if open { "▼" } else { "▶" };
+    let opens = container_row.then(|| {
         let toggle = if is_server {
             Message::Receivers(Action::Toggle(node.server))
         } else {
             Message::Receivers(Action::Expand(node.clone()))
         };
-        mouse_area(
-            container(text(glyph).size(detail::COMPACT_TEXT_SIZE).color(ink))
-                .width(DISCLOSURE)
-                .align_x(iced::alignment::Horizontal::Center),
-        )
-        .on_press(toggle)
-        .interaction(iced::mouse::Interaction::Pointer)
-        .into()
-    } else {
-        Space::new().width(DISCLOSURE).into()
-    };
+        (open, toggle)
+    });
     let name = if is_server {
         server.name().to_owned()
     } else {
@@ -205,14 +183,7 @@ fn row_view(app: &App, node: NodeRef) -> Element<'_, Message> {
         Some(found) => found.type_tag.clone().unwrap_or_default(),
         None => String::new(),
     };
-    let content = row![
-        Space::new().width(INDENT * depth as f32),
-        disclosure,
-        text(name)
-            .size(detail::TEXT_SIZE)
-            .color(ink)
-            .wrapping(text::Wrapping::None),
-        Space::new().width(Length::Fill),
+    let aside = row![
         chip(app, &node, found),
         text(aside)
             .size(detail::TEXT_SIZE)
@@ -231,21 +202,19 @@ fn row_view(app: &App, node: NodeRef) -> Element<'_, Message> {
     } else {
         Id::ReceiverNode
     };
-    mouse_area(
-        container(content)
-            .padding([2, 4])
-            .width(Length::Fill)
-            .height(20)
-            .clip(true)
-            .style(move |_| iced::widget::container::Style {
-                background: chosen.then_some(theme.selection_background.into()),
-                ..Default::default()
-            }),
+    tree_row::view(
+        app,
+        TreeRow {
+            depth,
+            opens,
+            name,
+            aside: Some(aside.into()),
+            chosen,
+            dim,
+            press: Message::Browser(crate::browser::Action::Press(Item::Node(node.clone()))),
+            menu: Some(Message::Receivers(Action::Menu(node))),
+        },
     )
-    .on_press(Message::Browser(crate::browser::Action::Press(Item::Node(
-        node,
-    ))))
-    .interaction(iced::mouse::Interaction::Pointer)
     .info_about(id, subject, Message::Info)
 }
 

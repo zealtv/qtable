@@ -1407,8 +1407,8 @@ fn a_reordered_set_saves_and_reloads_in_its_new_order_at_format_20() {
     let text = std::fs::read_to_string(&path).unwrap();
     let loaded = qtable_engine::file::load(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
-    assert_eq!(qtable_engine::file::FORMAT_VERSION, 29);
-    assert!(text.contains("version: 29"), "{}", &text[..80]);
+    assert_eq!(qtable_engine::file::FORMAT_VERSION, 30);
+    assert!(text.contains("version: 30"), "{}", &text[..80]);
     for device in [s.strings.1, s.brass.1] {
         assert_eq!(event_keys(&loaded, device), ["cue", "stop", "go"]);
         assert_eq!(parameter_keys(&loaded, device), ["pan", "gain"]);

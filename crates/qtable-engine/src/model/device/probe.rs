@@ -288,6 +288,7 @@ impl ProbeDevice {
                     0.0
                 },
                 axis,
+                variable: None,
             }],
             output: if level {
                 Cow::Borrowed(&self.level_output)

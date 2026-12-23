@@ -637,7 +637,13 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
                 .width(Length::Fixed(Glyph::SIZE))
                 .height(Length::Fixed(Glyph::SIZE))
                 .into(),
-                [3, 10],
+                match control.role {
+                    // Too narrow for the usual sides: the glyph sits in the middle.
+                    super::SizeRole::Fixed { width, height } if width < Glyph::SIZE + 20.0 => {
+                        [height, width].map(|side| ((side - Glyph::SIZE) / 2.0).max(0.0) as u16)
+                    }
+                    _ => [3, 10],
+                },
             ),
         };
         let mut widget = button(content)
@@ -733,6 +739,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
             },
         )
         .enabled(control.state.enabled)
+        .selected(self.focus.has(control.id))
         .nudge(
             control.nudge.unwrap_or(super::Nudge::FLOAT),
             move |s| on_input(s),

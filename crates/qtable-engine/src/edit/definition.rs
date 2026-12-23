@@ -3,7 +3,7 @@
 //! change carries every user track's hits, values, lanes and envelopes across by key in the same
 //! edit (decided 2026-12-06). A track the change doesn't reach is never taken for writing, so it
 //! stays shared with the undo snapshot (`Track` copies on write).
-use super::{EditReport, lanes};
+use super::{EditReport, FieldVariable, argument_variable, lanes};
 use crate::model::*;
 
 /// A change to a definition's entries or arguments. Every Surface that uses the definition sees
@@ -89,6 +89,14 @@ pub enum DefinitionEdit {
         field: FieldKey,
         threshold: f64,
     },
+    /// Have the argument send a variable's value in place of one of its own, or give it its own
+    /// control again (decided 2026-12-23). Every Surface sharing the definition gets the variable,
+    /// each with its own value. `SetFieldControl` takes the variable away too.
+    SetFieldVariable {
+        entry: EntryKey,
+        field: FieldKey,
+        variable: FieldVariable,
+    },
     SetParameterSendMode {
         key: EntryKey,
         mode: SendMode,
@@ -132,6 +140,16 @@ pub(super) fn edit(
     }
     if let DefinitionEdit::MakeRelative { mount } = edit {
         return super::relative::make_relative(project, id, mount);
+    }
+    // It writes no value and no hit: what they hold stays for when the argument has its own
+    // control again.
+    if let DefinitionEdit::SetFieldVariable {
+        entry,
+        field,
+        variable,
+    } = edit
+    {
+        return argument_variable::set(project, id, &entry, &field, variable);
     }
     let users = project.users_of(id);
     let mut report = EditReport::default();
@@ -239,7 +257,9 @@ pub(super) fn edit(
         Some(DefinitionEdit::SetParameterSendMode { key, mode }) => {
             parameter(target, &key)?.send_mode = mode
         }
-        Some(DefinitionEdit::MakeRelative { .. }) => unreachable!("handled above"),
+        Some(DefinitionEdit::MakeRelative { .. } | DefinitionEdit::SetFieldVariable { .. }) => {
+            unreachable!("handled above")
+        }
         Some(
             DefinitionEdit::AddField { .. }
             | DefinitionEdit::RemoveField { .. }
@@ -497,6 +517,7 @@ fn set_field(
             if control == Control::Enum && f.value_type == FieldType::Bool {
                 return Err(err("control is not allowed for this field type and range"));
             }
+            f.variable = None;
             // A Control chosen by hand ends any wait to bring a forced one back.
             f.set_aside.control = None;
             let was_continuous =
@@ -854,7 +875,8 @@ pub struct NewSurface {
 /// one step. Several Surfaces may name one definition, each on its own track with its own Target
 /// Path: placing a definition on several tracks is one of the deliberate ways to share it (decided
 /// 2026-12-06), and how an import commits a receiver template. Each Surface is named after its
-/// definition and seeded with its defaults. Refused when a new definition would have no Surface.
+/// definition and seeded with its defaults. One that places an existing definition gets a copy of
+/// each variable its arguments take. Refused when a new definition would have no Surface.
 pub(super) fn place(
     project: &mut Project,
     definitions: Vec<DefinitionData>,
@@ -908,6 +930,7 @@ pub(super) fn place_surfaces(
         let device = Device::new_surface(DeviceId(0), name, instance);
         let device_id = project.next_device_id();
         super::devices::insert(project, target.track, vec![device], target.at)?;
+        argument_variable::share_missing(project, id);
         placed.push(device_id);
     }
     Ok(placed)
@@ -937,6 +960,7 @@ pub(super) fn replace(
     for (track, device) in project.users_of(id) {
         conform_user(project, track, device, &old, &new, &mut report)?;
     }
+    argument_variable::share_missing(project, id);
     Ok(report)
 }
 

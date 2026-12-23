@@ -1,0 +1,114 @@
+#![enable(implicit_some)]
+(
+    version: 29,
+    project: (
+        tempo: (120.0),
+        time_signature: (
+            numerator: 4,
+            denominator: 4,
+        ),
+        global_quantisation: Value(Bars(1)),
+        follow_actions_enabled: true,
+        random_seed: 0,
+        next_colour_index: 1,
+        outputs: [],
+        tracks: [
+            (
+                id: (1),
+                name: "T",
+                route: Outputs([
+                    (0),
+                ]),
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (1),
+                        name: "Control Surface",
+                        expanded: true,
+                        kind: Surface((
+                            definition: (1),
+                            values: {
+                                ("cue"): {
+                                    ("f1"): 0.0,
+                                    ("f2"): 0.0,
+                                },
+                            },
+                        )),
+                    ),
+                ],
+                slots: [],
+            ),
+        ],
+        scenes: [],
+        main: (
+            id: (0),
+            kind: Main,
+            name: "Main",
+            route: Outputs([]),
+            colour: (
+                red: 70,
+                green: 70,
+                blue: 70,
+            ),
+            delay_ms: 0.0,
+            mixer: (
+                active: true,
+                solo: false,
+            ),
+            slots: [],
+            output: (
+                destination: (
+                    host: "127.0.0.1",
+                    port: 9000,
+                    mode: Unicast,
+                ),
+            ),
+        ),
+        definitions: [
+            (
+                id: (1),
+                name: "Control Surface",
+                events: [
+                    (
+                        key: ("cue"),
+                        name: "Cue",
+                        path: Relative("/cue"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                value_type: Float,
+                                control: Toggle,
+                                default: Float(0.0),
+                            ),
+                            (
+                                key: ("f2"),
+                                value_type: Float,
+                                control: Enum,
+                                options: [
+                                    (
+                                        label: "One",
+                                        value: Float(1.0),
+                                    ),
+                                    (
+                                        label: "Two",
+                                        value: Float(2.0),
+                                    ),
+                                ],
+                                default: Float(1.0),
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+        ],
+    ),
+)

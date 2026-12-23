@@ -165,6 +165,14 @@ pub struct FieldDef {
     pub default: OscArgument,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub threshold: f64,
+    /// The variable whose value the argument sends in place of one of its own (format 30), by the
+    /// name the Target Path and messages know it by. Every Surface using the definition declares
+    /// a variable of that name, each with its own value. By name and not by key: a variable's
+    /// key is fixed when it is made, so two Surfaces' unrelated variables may share one. The
+    /// argument's control, range, options, default and Threshold stay stored, and a Surface's
+    /// value and a hit's with them, so taking the variable away brings them all back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variable: Option<String>,
     /// What an imported argument records about its source; None for one typed by hand.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<FieldSource>,
@@ -277,6 +285,7 @@ impl FieldDef {
             options,
             default,
             threshold: 0.0,
+            variable: None,
             source: None,
             set_aside: SetAside::default(),
         }
@@ -308,6 +317,22 @@ impl FieldDef {
         let held = self.default_value();
         [min.min(held), max.max(held)]
     }
+
+    /// Whether the argument has a control of its own: one that takes a variable sends the
+    /// variable's value, and leaves the face, the lanes and Map Mode (decided 2026-12-23).
+    pub fn has_control(&self) -> bool {
+        self.variable.is_none()
+    }
+
+    /// The place of the only argument of `fields` with a control of its own; None for several, and
+    /// for none.
+    pub fn only_control(fields: &[Self]) -> Option<usize> {
+        let mut own = fields.iter().enumerate().filter(|(_, f)| f.has_control());
+        own.next()
+            .filter(|_| own.next().is_none())
+            .map(|(position, _)| position)
+    }
+
     /// How an unnamed argument at the 0-based `position` reads: `Arg 1`, `Arg 2`, ... The word marks a
     /// position, so it does not read as a value ("1 0.50").
     pub fn position_label(position: usize) -> String {
@@ -439,10 +464,17 @@ impl FieldDef {
             field.validate(parameter)?;
             require(keys.insert(&field.key), "duplicate argument key")?;
         }
-        Ok(())
+        // With no control left to move, a parameter could only ever send at Play.
+        require(
+            !parameter || fields.iter().any(|field| field.variable.is_none()),
+            "a parameter keeps at least one argument with a control of its own; make it an event instead",
+        )
     }
     pub fn validate(&self, parameter: bool) -> ModelResult {
         self.key.validate()?;
+        if let Some(name) = &self.variable {
+            validate_variable_name(name)?;
+        }
         require(
             self.value_type
                 .controls(parameter, self.range.is_some())
@@ -614,6 +646,20 @@ mod tests {
         assert!(FieldDef::validate_fields(&fields[..FieldDef::MAX_ARGUMENTS], true).is_ok());
         assert!(FieldDef::validate_fields(&fields, true).is_err());
         assert!(FieldDef::validate_fields(&[], false).is_ok());
+        assert!(FieldDef::validate_fields(&fields, false).is_ok());
+    }
+
+    #[test]
+    fn a_parameter_keeps_an_argument_with_a_control_and_an_event_need_not() {
+        let mut fields = vec![
+            FieldDef::new(FieldKey("track".into()), FieldType::Int, true),
+            FieldDef::new(FieldKey("level".into()), FieldType::Float, true),
+        ];
+        fields[0].variable = Some("track".into());
+        assert!(FieldDef::validate_fields(&fields, true).is_ok());
+        fields[1].variable = Some("level".into());
+        let error = FieldDef::validate_fields(&fields, true).unwrap_err().0;
+        assert!(error.contains("make it an event"), "{error}");
         assert!(FieldDef::validate_fields(&fields, false).is_ok());
     }
 }

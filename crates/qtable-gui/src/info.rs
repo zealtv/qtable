@@ -12,10 +12,10 @@ use crate::style::detail::{HEADER_SIZE, INFO_VIEW_WIDTH, TEXT_SIZE};
 use iced::widget::{column, container, scrollable, text};
 use iced::{Element, Length};
 use qtable_engine::model::{
-    Assign, Definitions, DeviceId, DeviceRef, EntryKey, EventRef, Expression, FieldKey, FieldRef,
-    Gives, MessageBlock, MessageLine, NO_END, OscAddress, ParameterKey, ParameterRef, PathLevel,
-    PathVariable, Project, Reach, ReadValue, Reference, ReferenceError, ResolvedRead, Setter,
-    Summary, SurfaceView, TARGET_PATH, TimeRead, Track, TrackId, ValuePart, VariableKey,
+    Assign, Definitions, DeviceId, DeviceRef, EntryKey, EventRef, Expression, FieldDef, FieldKey,
+    FieldRef, Gives, MessageBlock, MessageLine, NO_END, OscAddress, ParameterKey, ParameterRef,
+    PathLevel, PathVariable, Project, Reach, ReadValue, Reference, ReferenceError, ResolvedRead,
+    Setter, Summary, SurfaceView, TARGET_PATH, TimeRead, Track, TrackId, ValuePart, VariableKey,
 };
 use qtable_engine::scheduler::AutomationValue;
 pub(crate) use registry::Id;
@@ -65,7 +65,7 @@ impl EntryRef {
         }
     }
 
-    fn device(&self) -> Option<DeviceId> {
+    pub(crate) fn device(&self) -> Option<DeviceId> {
         match self {
             Self::Parameter(ParameterRef {
                 device: DeviceRef::Chain(device),
@@ -79,7 +79,7 @@ impl EntryRef {
         matches!(self, Self::Parameter(_))
     }
 
-    fn key(&self) -> &str {
+    pub(crate) fn key(&self) -> &str {
         match self {
             Self::Parameter(parameter) => &parameter.key.0,
             Self::Event { event, .. } => &event.key.0,
@@ -105,7 +105,16 @@ pub(crate) enum Subject {
     ReceiverNode(crate::browser::receivers::NodeRef),
     /// One of a node's other forms (an `OVERLOADS` entry), by its place in the node's list.
     ReceiverForm(crate::browser::receivers::NodeRef, usize),
-    /// The hits a Path field in the hit row edits, through one of their path variables: one
+    /// An item of the menu on a receiver's row.
+    ReceiverImport(
+        crate::browser::receivers::NodeRef,
+        crate::browser::receivers::ImportKind,
+    ),
+    /// A folder of presets in the Browser.
+    PresetFolder(crate::browser::presets::Place),
+    /// A preset in the Browser.
+    Preset(crate::browser::presets::Place),
+    /// The hits a Variables field in the hit row edits, through one of their variables: one
     /// hit's value and the address it sends to, or how several hits stand.
     Hit {
         track: TrackId,
@@ -126,6 +135,8 @@ pub(crate) enum Subject {
     DevicePath(TrackId, DeviceId),
     /// A Monitor, for what its place in the chain lets it show.
     Monitor(DeviceId),
+    /// A row of the left column's Monitor view, by the lines that tell its message whole.
+    Sent(Vec<String>),
 }
 
 impl Subject {
@@ -332,7 +343,11 @@ fn path_subject(
         Subject::Receiver(_)
         | Subject::ReceiverNode(_)
         | Subject::ReceiverForm(..)
+        | Subject::ReceiverImport(..)
+        | Subject::PresetFolder(_)
+        | Subject::Preset(_)
         | Subject::Line(_)
+        | Subject::Sent(_)
         | Subject::Monitor(_) => None,
     }
 }
@@ -429,14 +444,9 @@ impl<'a> Here<'a> {
             .track
             .resolve_setter(self.definitions, reference)
             .ok()?;
-        let published = self
-            .automation
-            .iter()
-            .find(|value| value.field == control.field)
-            .map(|value| (value.value, value.state));
         Some(read.at(qtable_engine::scheduler::in_force(
             control.stored,
-            published,
+            published(self.automation, &control.field),
         )))
     }
 
@@ -449,18 +459,19 @@ impl<'a> Here<'a> {
     }
 
     /// What a read names, by the names its Surface shows: `Gain on Layer`, `Pos y on Layer`,
-    /// `path variable box on Layer`.
+    /// `variable box on Layer`.
     fn name(&self, read: &ResolvedRead) -> String {
         let name = match read {
             ResolvedRead::Parameter(resolved) => {
                 let name = resolved.parameter.display_name();
-                if resolved.parameter.fields.len() > 1 {
-                    format!("{name} {}", resolved.field.display_name(resolved.position))
-                } else {
+                let only = qtable_engine::model::FieldDef::only_control(&resolved.parameter.fields);
+                if only == Some(resolved.position) {
                     name.to_owned()
+                } else {
+                    format!("{name} {}", resolved.field.display_name(resolved.position))
                 }
             }
-            ResolvedRead::Variable(resolved) => format!("path variable {}", resolved.variable.name),
+            ResolvedRead::Variable(resolved) => format!("variable {}", resolved.variable.name),
         };
         format!("{name} on {}", self.track.name)
     }
@@ -529,7 +540,7 @@ fn setter_line(setter: &Setter, here: Here) -> String {
     ) else {
         return text;
     };
-    // An Enum, or a path variable with a list of values: += and -= step through what it has.
+    // An Enum, or a variable with a list of values: += and -= step through what it has.
     let choice = match &read {
         ResolvedRead::Parameter(resolved) => {
             resolved.field.control == qtable_engine::model::Control::Enum
@@ -585,10 +596,10 @@ fn message_expression_lines<'a>(
 ) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     for expression in expressions {
-        // A read alone in the address (`/{path.box}`) needs no line of its own for the part.
+        // A read alone in the address (`/{var.box}`) needs no line of its own for the part.
         match (expression.lone_read(), here) {
             (Some(reference), Some(here)) => {
-                // What it reads may be there and still not suit where it stands (a path variable
+                // What it reads may be there and still not suit where it stands (a variable
                 // of numbers and names, in an argument).
                 lines.push(
                     match here.track.expression_strands(here.definitions, expression) {
@@ -687,9 +698,7 @@ fn names_nothing(why: &ReferenceError) -> String {
         ReferenceError::NoSurfaceNamed { name, .. } => {
             format!("no Surface '{name}' on this track")
         }
-        ReferenceError::NoVariable { .. } => {
-            "no such path variable on this track's Surface".to_owned()
-        }
+        ReferenceError::NoVariable { .. } => "no such variable on this track's Surface".to_owned(),
         why => why.to_string(),
     }
 }
@@ -806,11 +815,10 @@ fn values(count: u64) -> &'static str {
 const SHOWN_PARTS: usize = 6;
 
 /// A variable's set of values as the Info View says it, part by part, without listing a range:
-/// `box: 0 to 48, 49 addresses`, `group: strings, brass, all, 3 addresses`, `box: 0 to 49, all,
-/// g1, 52 addresses`.
+/// `box: 0 to 48, 49 values`, `group: strings, brass, all, 3 values`, `box: 0 to 49, all,
+/// g1, 52 values`.
 fn variable_span(variable: &PathVariable) -> String {
     let count = variable.values.len();
-    let addresses = if count == 1 { "address" } else { "addresses" };
     // Values may hold hundreds of names: the first few parts stand for them on one short line.
     let parts = variable.values.parts();
     let shown = &parts[..parts.len().min(SHOWN_PARTS)];
@@ -826,10 +834,10 @@ fn variable_span(variable: &PathVariable) -> String {
         let rest = count - shown.iter().map(ValuePart::count).sum::<u64>();
         text = format!("{text} and {rest} more");
     }
-    format!("{}: {text}, {count} {addresses}", variable.name)
+    format!("{}: {text}, {count} {}", variable.name, values(count))
 }
 
-/// The variable a PATH cell (or the editor's Name and Values) stands for: a field of the
+/// The variable a VARIABLES cell (or the editor's Name and Values) stands for: a field of the
 /// reserved `TARGET_PATH` entry, keyed by the variable.
 fn subject_variable<'a>(
     project: &'a Project,
@@ -846,13 +854,13 @@ fn subject_variable<'a>(
     Some((surface, variable))
 }
 
-/// What the Info View says first about a path variable (design of 2026-12-09, Seeing it): on
-/// a variable, its name, span and value; on a hit's Path field, its value or that it follows.
+/// What the Info View says first about a variable (design of 2026-12-09, Seeing it): on
+/// a variable, its name, span and value; on a hit's Variables field, its value or that it follows.
 /// The addresses follow these lines.
 pub(crate) fn variable_lines(project: &Project, subject: &Subject) -> Vec<String> {
     if let Some((surface, variable)) = subject_variable(project, subject) {
         return vec![
-            format!("Path variable {}", variable.name),
+            format!("Variable {}", variable.name),
             variable_span(variable),
             format!("Value: {}", surface.surface_value(variable).text()),
         ];
@@ -922,24 +930,19 @@ pub(crate) fn variable_lines(project: &Project, subject: &Subject) -> Vec<String
             _ => format!("{count} selected hits: their values differ"),
         }
     };
-    vec![format!("Path variable {}", found.name), standing]
+    vec![format!("Variable {}", found.name), standing]
 }
 
-/// Under a Target Path, or an entry or lane under it, each path variable it holds and how many
-/// addresses it spans, after the addresses (which show the braces as typed).
+/// Under a Target Path, each variable it holds, and under an entry each one a send of it takes, in
+/// its address or an argument, with how many values it has, after the addresses (which show the
+/// braces as typed).
 pub(crate) fn variable_spans(project: &Project, subject: &Subject) -> Vec<String> {
-    let spans = |target: SurfaceView<'_>, path: Option<&OscAddress>| -> Vec<String> {
-        match path {
-            Some(path) => target.entry_variables(path),
-            None => target.placed_variables(),
-        }
-        .into_iter()
-        .map(variable_span)
-        .collect()
+    let spans = |variables: Vec<&PathVariable>| -> Vec<String> {
+        variables.into_iter().map(variable_span).collect()
     };
     match subject {
         Subject::TargetPath(track, device) => surface_of(project, *track, *device)
-            .map(|(_, target)| spans(target, None))
+            .map(|(_, target)| spans(target.placed_variables()))
             .unwrap_or_default(),
         Subject::SurfaceEntry(entry) | Subject::SurfaceField(entry, _) => {
             let Some((_, target)) = entry
@@ -948,23 +951,91 @@ pub(crate) fn variable_spans(project: &Project, subject: &Subject) -> Vec<String
             else {
                 return Vec::new();
             };
-            let path = if entry.is_parameter() {
-                target
-                    .parameters()
-                    .iter()
-                    .find(|p| p.key.0 == entry.key())
-                    .map(|p| &p.path)
-            } else {
-                target
-                    .events()
-                    .iter()
-                    .find(|e| e.key.0 == entry.key())
-                    .map(|e| &e.path)
-            };
-            path.map(|path| spans(target, Some(path)))
+            entry_parts(target, entry)
+                .map(|(path, fields)| spans(target.entry_variables(path, fields)))
                 .unwrap_or_default()
         }
         _ => Vec::new(),
+    }
+}
+
+/// Under a Surface entry, a line for each variable its own arguments take, saying which take it and
+/// the value in force: `Track follows track, now 3`. A variable in the Target Path isn't the entry's
+/// own, so it has its span alone (`variable_spans`).
+pub(crate) fn follow_lines(
+    project: &Project,
+    automation: &[AutomationValue],
+    subject: &Subject,
+) -> Vec<String> {
+    let Subject::SurfaceEntry(entry) = subject else {
+        return Vec::new();
+    };
+    let Some((device, surface)) = entry
+        .device()
+        .and_then(|d| surface_of(project, entry.track(), d))
+    else {
+        return Vec::new();
+    };
+    let Some((_, fields)) = entry_parts(surface, entry) else {
+        return Vec::new();
+    };
+    let line = |variable: &PathVariable| {
+        let names: Vec<_> = (fields.iter().enumerate())
+            .filter(|(_, field)| field.variable.as_ref() == Some(&variable.name))
+            .map(|(position, field)| field.display_name(position))
+            .collect();
+        let names: Vec<&str> = names.iter().map(|name| &**name).collect();
+        let control = FieldRef {
+            parameter: ParameterRef {
+                track: entry.track(),
+                device: DeviceRef::Chain(device.id),
+                key: ParameterKey(TARGET_PATH.into()),
+            },
+            field: variable.field_key(),
+        };
+        let number = qtable_engine::scheduler::in_force(
+            variable.control_number(),
+            published(automation, &control),
+        );
+        format!(
+            "{} {} {}, now {}",
+            listed(&names),
+            if names.len() == 1 {
+                "follows"
+            } else {
+                "follow"
+            },
+            variable.name,
+            variable.values.quantise(number).text()
+        )
+    };
+    let taken = surface.argument_variables(fields);
+    taken.into_iter().map(line).collect()
+}
+
+/// What the engine publishes of `control`, if anything drives it.
+fn published(
+    automation: &[AutomationValue],
+    control: &FieldRef,
+) -> Option<(f64, qtable_engine::scheduler::AutomationState)> {
+    automation
+        .iter()
+        .find(|value| value.field == *control)
+        .map(|value| (value.value, value.state))
+}
+
+/// The path and arguments of the entry `entry` names on `surface`.
+fn entry_parts<'a>(
+    surface: SurfaceView<'a>,
+    entry: &EntryRef,
+) -> Option<(&'a OscAddress, &'a [FieldDef])> {
+    if entry.is_parameter() {
+        let mut parameters = surface.parameters().iter();
+        let found = parameters.find(|p| p.key.0 == entry.key())?;
+        Some((&found.path, &found.fields))
+    } else {
+        let found = surface.events().iter().find(|e| e.key.0 == entry.key())?;
+        Some((&found.path, &found.fields))
     }
 }
 
@@ -1222,6 +1293,7 @@ pub(crate) fn view(
     project: &Project,
     automation: &[AutomationValue],
     receivers: &crate::browser::receivers::State,
+    presets: &crate::browser::presets::State,
 ) -> Element<'static, Message> {
     let entry = state.id().entry();
     // Under one line of a block's stack: the lane's or row's subject, told for that line.
@@ -1231,6 +1303,16 @@ pub(crate) fn view(
     };
     if let Some(Subject::Line(source)) = subject {
         return frame(line_body(project, automation, entry, source, line));
+    }
+    if let Some(Subject::Sent(lines)) = subject {
+        let mut body = column![text(entry.title).size(HEADER_SIZE)].spacing(6);
+        for line in lines {
+            body = body.push(text(line.clone()).size(TEXT_SIZE));
+        }
+        let hint = text(entry.text)
+            .size(TEXT_SIZE)
+            .color(crate::style::DISABLED);
+        return frame(body.push(hint));
     }
     let mut body = column![
         text(entry.title).size(HEADER_SIZE),
@@ -1253,7 +1335,10 @@ pub(crate) fn view(
         for description in descriptions(project, subject) {
             body = body.push(text(description).size(TEXT_SIZE));
         }
-        for (line, dim) in crate::browser::receivers::info_lines(receivers, subject) {
+        let browser = crate::browser::receivers::info_lines(receivers, subject)
+            .into_iter()
+            .chain(crate::browser::presets::info_lines(presets, subject));
+        for (line, dim) in browser {
             let line = text(line).size(TEXT_SIZE);
             body = body.push(if dim {
                 line.color(crate::style::DISABLED)
@@ -1276,7 +1361,8 @@ pub(crate) fn view(
         }
     }
     if let Some(subject) = subject {
-        for line in variable_spans(project, subject) {
+        let spans = variable_spans(project, subject);
+        for line in (follow_lines(project, automation, subject).into_iter()).chain(spans) {
             body = body.push(text(line).size(TEXT_SIZE));
         }
     }

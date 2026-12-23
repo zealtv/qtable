@@ -24,6 +24,7 @@ pub(crate) fn update(app: &mut App, action: grid::Action) {
         grid::Action::ScrollColumns { .. }
         | grid::Action::ScrollScenes { .. }
         | grid::Action::DragScrollScenes { .. }
+        | grid::Action::DragScrollClips { .. }
         | grid::Action::Info(_)
         | grid::Action::ControlFocused(_) => {}
         grid::Action::LaunchClip(track, slot) => {

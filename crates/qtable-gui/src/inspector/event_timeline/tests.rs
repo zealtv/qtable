@@ -2163,7 +2163,7 @@ fn a_label_reads_its_values_as_the_path_group_lists_them_and_drops_pins_the_path
     use qtable_engine::model::{PathValue, PathVariable, VariableKey, VariableValues};
     let mut project = crate::inspector::hit_path::tests::example();
     let track = project.tracks[0].id;
-    // `/{box}/{a}`, declared box then a, as the Path group lists them; key order would put `a` first.
+    // `/{box}/{a}`, declared box then a, as the Variables group lists them; key order would put `a` first.
     let surface = project.tracks[0].devices[0].kind.surface_mut().unwrap();
     surface.variables.push(PathVariable::new(
         VariableKey("a".into()),
@@ -2180,7 +2180,7 @@ fn a_label_reads_its_values_as_the_path_group_lists_them_and_drops_pins_the_path
         .insert(VariableKey("a".into()), PathValue::Int(1));
     let event = event.clone();
     assert_eq!(pinned_text(&project, track, &event).as_deref(), Some("2 1"));
-    // Once the braces of `a` go, its stored pin carries no label (no Path field could clear it).
+    // Once the braces of `a` go, its stored pin carries no label (no Variables field could clear it).
     let mut set_path = |path: &str| {
         let surface = project.tracks[0].devices[0].kind.surface_mut().unwrap();
         surface.path = braced(path);

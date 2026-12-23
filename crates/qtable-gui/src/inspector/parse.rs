@@ -6,9 +6,12 @@ pub fn parse_argument(
     use qtable_engine::model::OscArgument;
     match kind {
         "int" => value
-            .parse::<i32>()
-            .map(OscArgument::Int)
-            .map_err(|_| "Enter a 32-bit integer".into()),
+            .parse::<f64>()
+            .ok()
+            // One past what an OSC Int holds gives its nearest end, as past any box's range.
+            .filter(|v| v.is_finite() && v.fract() == 0.0)
+            .map(|v| OscArgument::Int(v.clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32))
+            .ok_or_else(|| "Enter a 32-bit integer".into()),
         "float" => value
             .parse::<f32>()
             .ok()

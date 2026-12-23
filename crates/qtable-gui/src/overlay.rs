@@ -105,6 +105,8 @@ fn still_valid(app: &App, overlay: &Overlay) -> bool {
             }
             MenuTarget::Header(owner) => project.track_capabilities(*owner).is_some(),
             MenuTarget::Scene(id) => project.scenes.iter().any(|s| s.id == *id),
+            MenuTarget::Receiver(node) => app.receivers.offers_for(node).is_some(),
+            MenuTarget::Preset(item) => app.presets.holds(item),
             MenuTarget::Region(_) => true,
         },
         Overlay::SectionsMenu | Overlay::Settings(_) | Overlay::MonitorMessage(_) => true,

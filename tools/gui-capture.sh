@@ -1,6 +1,6 @@
 #!/bin/bash
 # Capture the qtable GUI window, unattended, with no clicks or key input (the machine stays in use meanwhile).
-#   tools/gui-capture.sh <output.png> [--show-map-mode | --show-map-learn | --show-map-inspect-cc | --show-map-inspect-note | --show-map-inspect-encoder | --show-map-inspect-trigger | --show-map-inspect-none | --show-key-map | --show-key-learn | --show-key-inspect | --show-events-hits | --show-message-lanes | --show-lanes | --show-tab-events | --show-tab-envelopes | --show-tab-overview | --show-one-lane | --show-one-lane-unlinked | --show-one-lane-level | --show-segment-hover | --show-segment-hover-lanes | --show-no-lane | --show-device-chooser | --show-control-chooser | --show-menu-point | --show-menu-space | --show-menu-selection | --show-menu-envelope-enabled | --show-menu-envelope-disabled | --show-envelope | --show-points-gestures | --show-points-curvature | --show-points-discrete | --show-points-typed | --show-draw-switch | --show-draw-steps | --show-draw-hits | --show-multi-clip-selected | --show-multi-clip-moved | --show-multi-clip-block | --show-multi-clip-pasted | --select-first-clip | --select-first-scene | --select-first-track | --select-first-group | --select-first-output | --select-main | --show-typed-slot-open | --show-typed-slot-made | --show-typed-slot-refused | --show-launch | --show-hit-menu | --show-hit-copy | --show-menu | --show-menu-empty | --show-menu-track | --show-menu-group | --show-menu-output | --show-menu-main | --show-menu-argument | --show-route-dropdown | --show-track-paste | --show-group-paste | --show-output-paste | --show-menu-track-paste | --show-track-duplicate | --show-group-duplicate | --show-output-duplicate | --show-undo | --show-redo | --show-shortcut-settings | --show-shortcut-settings-typing | --show-shortcut-save-rejected | --show-shortcut-save-as] [project.ron]
+#   tools/gui-capture.sh <output.png> [--show-map-mode | --show-map-learn | --show-map-inspect-cc | --show-map-inspect-note | --show-map-inspect-encoder | --show-map-inspect-trigger | --show-map-inspect-none | --show-key-map | --show-key-learn | --show-key-inspect | --show-events-hits | --show-message-lanes | --show-lanes | --show-tab-events | --show-tab-envelopes | --show-tab-overview | --show-one-lane | --show-one-lane-unlinked | --show-one-lane-level | --show-segment-hover | --show-segment-hover-lanes | --show-no-lane | --show-device-chooser | --show-control-chooser | --show-menu-point | --show-menu-space | --show-menu-selection | --show-menu-envelope-enabled | --show-menu-envelope-disabled | --show-envelope | --show-points-gestures | --show-points-curvature | --show-points-discrete | --show-points-typed | --show-draw-switch | --show-draw-steps | --show-draw-hits | --show-multi-clip-selected | --show-multi-clip-moved | --show-multi-clip-block | --show-multi-clip-pasted | --select-first-clip | --select-first-scene | --select-first-track | --select-first-group | --select-first-output | --select-main | --show-typed-slot-open | --show-typed-slot-made | --show-typed-slot-refused | --show-launch | --show-hit-menu | --show-hit-copy | --show-menu | --show-menu-empty | --show-menu-track | --show-menu-group | --show-menu-output | --show-menu-main | --show-menu-argument | --show-route-dropdown | --show-track-paste | --show-group-paste | --show-output-paste | --show-menu-track-paste | --show-track-duplicate | --show-group-duplicate | --show-output-duplicate | --show-undo | --show-redo | --show-shortcut-settings | --show-shortcut-settings-typing | --show-shortcut-save-rejected | --show-shortcut-save-as] [project.qtable]
 # Builds the debug GUI with the dev-hooks feature (release builds have none of the hooks), opens it (with the project if given), brings it to the front for ~5 s,
 # captures just its window, then quits it. Run from anywhere; paths are relative to the repo root.
 # --show-multi-clip-selected selects three clips of the first track (A, B on rows 1-2, C on row 4) with a click, a Shift-click and a
@@ -31,7 +31,7 @@
 # argument, as a right-click on its control does (try crates/qtable-gui/tests/fixtures/target-values.ron).
 # QTABLE_CAPTURE_DETAIL_VIEW=devices|clip|closed|both|both-header|clip-only|devices-only|empty-slot|blank-header|no-devices|device-selected|device-off sets up the status bar's
 # clip and device thumbnails after the selection flag has run (e.g. --select-first-clip with devices, or
-# --select-first-scene with devices; try examples/grid-demo.ron). both stacks Clip View above Device View through the toggles;
+# --select-first-scene with devices; try examples/grid-demo.qtable). both stacks Clip View above Device View through the toggles;
 # with QTABLE_CAPTURE_WINDOW=1280x640 Device View waits for room.
 # QTABLE_CAPTURE_PLAY=1 starts real transport for an Every Frame fixture.
 # QTABLE_CAPTURE_LAUNCH_SCENE=<n> plays and launches scene n (from 1), as its launch button would (the README screenshot:
@@ -54,13 +54,15 @@
 # QTABLE_CAPTURE_CHAIN=drag-monitor[-drop] holds a Browser Monitor at the chain's right edge, then optionally drops it.
 # QTABLE_CAPTURE_CHAIN=order-drag puts Particles before the shown track's Target and an open Monitor after both, then
 # holds the Monitor over the gap before the Target; order-drop moves it there and shows its Info View text (try
-# examples/grid-demo.ron with --select-first-clip, QTABLE_CAPTURE_LAUNCH_SCENE=1 and QTABLE_CAPTURE_DETAIL_VIEW=both).
+# examples/grid-demo.qtable with --select-first-clip, QTABLE_CAPTURE_LAUNCH_SCENE=1 and QTABLE_CAPTURE_DETAIL_VIEW=both).
 # QTABLE_CAPTURE_CHAIN=drag-right[-drop] holds a Browser Monitor far right of a Target in a wide window (try QTABLE_CAPTURE_WINDOW=1600x800), then optionally drops it.
 # QTABLE_CAPTURE_OTHER_ENVELOPES=off hides the Envelopes tab's other envelopes, as the Control chooser's
 # Show other envelopes does, without saving the choice (try --show-one-lane or --show-control-chooser).
 # QTABLE_CAPTURE_WAIT_SECONDS=<seconds> waits after activation before capture (default 2).
 # QTABLE_CAPTURE_CHAIN_SCROLL=<points> starts the device chain scrolled right (clamped to its end).
 # QTABLE_CAPTURE_BROWSER_WIDTH=<points> opens the Browser (the mapping list too) at that width.
+# QTABLE_CAPTURE_SIDEBAR=table|log opens that column on its Monitor view, which shows what the selection sends (try --select-main,
+# examples/grid-demo.qtable and QTABLE_CAPTURE_LAUNCH_SCENE=1); QTABLE_CAPTURE_SIDEBAR_FILTER=<text> filters it.
 # QTABLE_CAPTURE_DETAIL_HEIGHT=<points> drags the Detail View to that height (clamped like a drag), for short or minimum Detail View checks.
 # QTABLE_CAPTURE_WINDOW=<width>x<height> opens the window at that size in points (short-window checks).
 # QTABLE_CAPTURE_CHAIN=triggers adds a Triggers device of sixteen rows to the shown track (with --select-first-track),
@@ -70,39 +72,45 @@
 # list, and triggers-range-map shows that in MIDI Map Mode.
 # QTABLE_CAPTURE_CHAIN=monitor-table or monitor-log adds an expanded Monitor to the shown track's chain, plays and
 # launches the first scene (with --select-first-track, --select-first-group or --select-first-output and
-# examples/grid-demo.ron); QTABLE_CAPTURE_MONITOR_FILTER=<text> stores that filter on it.
+# examples/grid-demo.qtable); QTABLE_CAPTURE_MONITOR_FILTER=<text> stores that filter on it.
 # QTABLE_CAPTURE_MONITOR_INSPECT=1 with particles-stream grabs a real 64-point frame (192 values plus count) in the inspector.
 # QTABLE_CAPTURE_MONITOR_SECOND=off|clear adds a second Monitor, and QTABLE_CAPTURE_MONITOR_AT ticks (33 ms, default 100) in turns the first one's Device On
 # off (its rows freeze, dimmed) or presses its Clear (its counts start again), so one capture shows both.
 # QTABLE_CAPTURE_CHAIN=particles-stream adds a Particles device at 64 points and QTABLE_CAPTURE_STREAM_HZ (default 25) with a
 # Monitor after it, plays and launches the first scene: a real stream. QTABLE_CAPTURE_METER_KIND=bands|raster draws that meter
 # kind over real traffic (QTABLE_CAPTURE_METER_BANDS and _RASTER hold simulated traffic instead).
-# QTABLE_CAPTURE_CHAIN=shared[-edit|-menu|-choice] (with --select-first-track and examples/grid-demo.ron) adds a "Video sampler" Target, a
+# QTABLE_CAPTURE_CHAIN=shared[-edit|-quiet|-menu|-choice] (with --select-first-track and examples/grid-demo.qtable) adds a "Video sampler" Target, a
 # second one on the same track and one on the second track that use its definition (Use Definition…), so three Targets share it: the
-# editor's Definition row ("used by 3 Targets"; the row shows only while a definition is shared); -edit adds an event to it; -menu opens
+# editor's Definition row ("used by 3 Targets"; the row shows only while a definition is shared); -edit adds an event to it; -quiet turns the first's Send at Play off; -menu opens
 # the second Target's menu (Make Unique, Use Definition…); -choice opens the Use Definition… list.
-# QTABLE_CAPTURE_RECEIVERS=empty|discovery|open|server|forms|drag|imported|siblings-drag|siblings opens the Browser and the Info View; from open on it starts a stub OSCQuery receiver
+# QTABLE_CAPTURE_RECEIVERS=empty|discovery|open|server|forms|drag|imported|menu|relative|variable opens the Browser and the Info View; from open on it starts a stub OSCQuery receiver
 # in the app (crates/qtable-gui/tests/fixtures/receivers.json) and adds it by its typed address: open (/strings and /strings/p opened, the dim
 # /strings/p/wide chosen with its reason in the Info View); server (its row chosen, the grouped notices shown); drag (/strings held over the
 # second track); imported (/strings dropped on the first track of its own three-track set, whose Output already sends there and is reused);
-# siblings-drag (/strings, /brass and /all chosen together, held over the second of four tracks); siblings (dropped there: three Targets, one definition).
+# menu (the menu a right-click on /brass opens, the Info View on the item QTABLE_CAPTURE_RECEIVER_ITEM names: import|relative|variable, the
+# default); relative, variable (as imported, but /brass by that menu's Import Relative, or Import Relative with Variable).
 # `discovery` leaves the list to the network search (servers advertising _oscjson._tcp, bopOS when it runs); the other steps silence it.
-# Refused drops: QTABLE_CAPTURE_DROP_OVER=last|title|blank|<x>,<y> holds the drag that QTABLE_CAPTURE_RECEIVERS=drag|siblings-drag or
+# QTABLE_CAPTURE_PRESETS=folded|open|unreadable|menu|drag|loaded|save-menu|saved|shipped-Song|shipped-Track|shipped-Clip opens the Browser on a library of presets made for the
+# capture (crates/qtable-gui/src/browser/presets/capture.rs). Every capture gets an empty library folder of its own,
+# removed at the end, so none lists or changes yours; set QTABLE_LIBRARY_PATH to show another.
+# Refused drops: QTABLE_CAPTURE_DROP_OVER=last|title|blank|<x>,<y> holds the drag that QTABLE_CAPTURE_RECEIVERS=drag or
 # QTABLE_CAPTURE_BROWSER=grid-drag makes over the last track, the last track's title, the blank area right of the last track, or a window point
 # in points (500,15 is the transport bar, where nothing takes a drop) instead of over the second track, so its label says why it would
-# be refused; QTABLE_CAPTURE_DROP_RELEASE=1 lets go there a few ticks in, so the status bar shows the message instead
-# (e.g. siblings-drag with last: two nodes on the last of four tracks; with blank: several nodes right of the last track).
+# be refused; QTABLE_CAPTURE_DROP_RELEASE=1 lets go there a few ticks in, so the status bar shows the message instead.
 # QTABLE_CAPTURE_RECEIVER_ADDRESS=<host:port> uses a real receiver instead; QTABLE_CAPTURE_RECEIVER_OPEN=<a>,<b> the containers to open and
-# QTABLE_CAPTURE_RECEIVER_NODE=<address> the node to choose, hold or drop, or for the siblings steps <a>,<b>,… the siblings (e.g. bopOS: 127.0.0.1:5552, /all,/all/trig, /all).
+# QTABLE_CAPTURE_RECEIVER_NODE=<address> the node to choose, hold or drop (e.g. bopOS: 127.0.0.1:5552, /all,/all/trig, /all).
 # QTABLE_CAPTURE_RECEIVERS=forms clicks the chip of that node (one with OVERLOADS, e.g. bopOS's /all/trig/gain; the stub has none) and shows the
 # Info View on its form number QTABLE_CAPTURE_RECEIVER_FORM; QTABLE_CAPTURE_RECEIVER_TICK=<n>,<n> ticks those forms first (imported then drops them).
 # QTABLE_CAPTURE_CHAIN=particles-<drift|bounce|orbit|flock>[-open] with QTABLE_CAPTURE_PARTICLES_PLAY=1 plays the transport, so the points move.
 # QTABLE_CAPTURE_PARTICLES_PHASE=held|muted|off|cleared|reopen, QTABLE_CAPTURE_PARTICLES_AT ticks (33 ms, default 90) after launch, stops the
 # transport, mutes the track, turns the device off, turns Clear on, or (reopen) stops, selects the next track and, 45 ticks later, the first again.
-# QTABLE_CAPTURE_CHAIN=boxes-var|-editor|-mixed|-hits|-play (with --select-first-track and no project) builds the path-variable test
+# QTABLE_CAPTURE_CHAIN=boxes-var|-editor|-mixed|-hits|-play (with --select-first-track and no project) builds the variable test
 # on the new set's track through the editor's own actions: a Target with event /debug/id, + Var (-var stops there), the variable named box
-# (-editor), its Values typed as 0..3, all, g1 (-mixed stops there), or else a clip of four hits pinned 0..3 by their Path field with all four selected (-hits), or played with hit 2 selected (-play),
+# (-editor), its Values typed as 0..3, all, g1 (-mixed stops there), or else a clip of four hits pinned 0..3 by their Variables field with all four selected (-hits), or played with hit 2 selected (-play),
 # which sends /0/debug/id … /3/debug/id to 127.0.0.1:9000 (run tools/osc-monitor.py 9000 alongside).
+# QTABLE_CAPTURE_CHAIN=track-preset[-one|-linked|-editor|-shared|-hit] (with --select-first-track and no project) loads the shipped AbletonOSC
+# Track preset, as it ships, or with Variable chosen for the Track argument of Volume (-one) or of all eight entries: collapsed (-linked),
+# expanded on Volume's Track argument (-editor), its definition shared too (-shared), or a clip with a hit pinned to track 3 selected (-hit).
 # QTABLE_CAPTURE_THROUGHPUT=1 holds illustrative busy/deferring counters (not measured traffic).
 # QTABLE_CAPTURE_METER=1 holds simulated traffic on the strip meters (streams and separate hits in turn, run through the
 # real ballistics; not measured traffic).
@@ -330,7 +338,7 @@ elif case "${1:-}" in --show-map-mode | --show-map-learn | --show-map-inspect-* 
     # Float, Value Scaling), -note (a note on a switch, Gate), -encoder (relative CC at 250 % on an
     # event's Int argument), -trigger (a note on a Bang), -none (nothing selected), and
     # --show-key-inspect (a key on a Bang in Key Map Mode).
-    # All open examples/grid-demo.ron unless a project is given; add --show-info to see Info View help.
+    # All open examples/grid-demo.qtable unless a project is given; add --show-info to see Info View help.
     case "$1" in
         --show-key-map) export QTABLE_CAPTURE_MAP=key-list ;;
         --show-key-learn) export QTABLE_CAPTURE_MAP=key-learn ;;
@@ -340,7 +348,7 @@ elif case "${1:-}" in --show-map-mode | --show-map-learn | --show-map-inspect-* 
     [ "$QTABLE_CAPTURE_MAP" = "mode" ] && export QTABLE_CAPTURE_MAP=list
     export QTABLE_CAPTURE_CLIP=1
     shift
-    [ $# -gt 0 ] || set -- examples/grid-demo.ron
+    [ $# -gt 0 ] || set -- examples/grid-demo.qtable
 elif [ "${1:-}" = "--select-main" ]; then
     export QTABLE_CAPTURE_MAIN=1
     shift
@@ -357,9 +365,14 @@ fi
 mkdir -p "$(dirname "$out")"
 # The capture hooks and the layout switches exist only with the dev-hooks feature.
 cargo build -q -p qtable-gui --features dev-hooks
+library=""
+if [ -z "${QTABLE_LIBRARY_PATH:-}" ]; then
+    library=$(mktemp -d -t qtable-library)
+    export QTABLE_LIBRARY_PATH="$library"
+fi
 "${CARGO_TARGET_DIR:-target}/debug/qtable-gui" "$@" &
 pid=$!
-trap 'kill $pid 2>/dev/null || true' EXIT
+trap 'kill $pid 2>/dev/null || true; [ -z "$library" ] || rm -rf "$library"' EXIT
 swiftfile=$(mktemp -t qtable-wid).swift
 cat > "$swiftfile" <<'SWIFT'
 import Foundation

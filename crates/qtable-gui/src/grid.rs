@@ -201,6 +201,12 @@ pub enum Action {
     DragScrollScenes {
         offset: u32,
     },
+    /// A clip held at an edge of the slots: scroll the track columns, the scene rows or, in a
+    /// corner, both.
+    DragScrollClips {
+        columns: Option<u32>,
+        rows: Option<u32>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -444,6 +450,9 @@ struct Grid<'a> {
     drag: header::Gesture,
     pointer: crate::control::pointer::Pointer,
     drag_viewport: crate::control::viewport::Viewport,
+    /// The part of the scene rows on screen, the pinned header over its top. `drag_viewport` is
+    /// the columns' own scrollable's, which stands inside the rows and is as tall as all of them.
+    rows_viewport: crate::control::viewport::Viewport,
     drag_h: f32,
     /// What the canvases show on screen. The cached layers key on it: iced's wgpu renderer clips a
     /// cached layer's text to the area visible when it uploads that text, and uploads it again

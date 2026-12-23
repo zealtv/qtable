@@ -437,8 +437,11 @@ pub(super) fn add_event(
         }
         event.definition = HitRef::Message(rehome::adopt_message(&mut clip, lane));
     }
-    clip.events.push(event);
+    // Only the new hit comes from elsewhere: those already here stay as they are, on the same event
+    // too.
+    let held = std::mem::replace(&mut clip.events, vec![event]);
     let report = rehome::rehome_clip(project, track, &mut clip, carried.as_slice())?;
+    clip.events.splice(0..0, held);
     *get_clip(project, track, slot)? = clip;
     Ok(report)
 }

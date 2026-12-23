@@ -1,10 +1,3 @@
-// A Triggers device: a list of whole OSC messages, sent to 127.0.0.1:9000 (the Main output). The one
-// Triggers device on the track holds 49 rows, `/0/debug/id` to `/48/debug/id`, each lighting one of 49
-// boxes, and a last row, "Any box", whose message `/{pick(0..48)}/debug/id` picks a box at each send.
-// The first clip, Walk, hits rows 1 to 4 on the four beats of its bar; the second, Any box, hits the last
-// row on every beat. In the app, click a row's number to fire it. In MIDI Map Mode, the device's title strip
-// holds a range already learned: note C1 (36) fires the first row, C#1 the second, and so on up the list.
-// Typing `/{0..48}/debug/id` in the list's last row and pressing Return made the rows.
 #![enable(implicit_some)]
 (
     version: 29,

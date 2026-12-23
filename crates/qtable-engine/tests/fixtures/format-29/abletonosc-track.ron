@@ -1,0 +1,336 @@
+#![enable(implicit_some)]
+(
+    version: 29,
+    project: (
+        tempo: (120.0),
+        time_signature: (
+            numerator: 4,
+            denominator: 4,
+        ),
+        global_quantisation: Value(Bars(1)),
+        follow_actions_enabled: true,
+        random_seed: 0,
+        next_colour_index: 1,
+        outputs: [
+            (
+                id: (2),
+                kind: Output,
+                name: "AbletonOSC",
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                slots: [],
+                output: (
+                    destination: (
+                        host: "127.0.0.1",
+                        port: 11000,
+                        mode: Unicast,
+                    ),
+                ),
+            ),
+        ],
+        tracks: [
+            (
+                id: (1),
+                name: "Track",
+                route: Outputs([
+                    (2),
+                ]),
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (1),
+                        name: "Track",
+                        kind: Surface((
+                            definition: (1),
+                            values: {
+                                ("arm"): {
+                                    ("on"): 0.0,
+                                    ("track"): 0.0,
+                                },
+                                ("mute"): {
+                                    ("on"): 0.0,
+                                    ("track"): 0.0,
+                                },
+                                ("pan"): {
+                                    ("pan"): 0.0,
+                                    ("track"): 0.0,
+                                },
+                                ("select"): {
+                                    ("track"): 0.0,
+                                },
+                                ("send"): {
+                                    ("amount"): 0.0,
+                                    ("send"): 0.0,
+                                    ("track"): 0.0,
+                                },
+                                ("solo"): {
+                                    ("on"): 0.0,
+                                    ("track"): 0.0,
+                                },
+                                ("stop-clips"): {
+                                    ("track"): 0.0,
+                                },
+                                ("volume"): {
+                                    ("track"): 0.0,
+                                    ("volume"): 0.8500000238418579,
+                                },
+                            },
+                        )),
+                    ),
+                ],
+                slots: [],
+            ),
+        ],
+        scenes: [],
+        main: (
+            id: (0),
+            kind: Main,
+            name: "Main",
+            route: Outputs([]),
+            colour: (
+                red: 70,
+                green: 70,
+                blue: 70,
+            ),
+            delay_ms: 0.0,
+            mixer: (
+                active: true,
+                solo: false,
+            ),
+            slots: [],
+            output: (
+                destination: (
+                    host: "127.0.0.1",
+                    port: 9000,
+                    mode: Unicast,
+                ),
+            ),
+        ),
+        definitions: [
+            (
+                id: (1),
+                name: "AbletonOSC Track",
+                description: "One Ableton Live track\'s mixer, through AbletonOSC. Every entry has its own Track number. Pressing Play here sends every parameter, so set them to match Live first. Addresses as AbletonOSC\'s README documented them on 2025-11-19 (commit 0ca6821), read 2026-12-23. Not yet checked in Live.",
+                events: [
+                    (
+                        key: ("stop-clips"),
+                        name: "Stop Clips",
+                        path: Absolute("/live/track/stop_all_clips"),
+                        description: "Stop the clips on a track.",
+                        fields: [
+                            (
+                                key: ("track"),
+                                name: "Track",
+                                description: "Counted from 0: Live\'s track 1 is 0.",
+                                value_type: Int,
+                                control: NumberBox,
+                                range: (0.0, 999.0),
+                                default: Int(0),
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("select"),
+                        name: "Select",
+                        path: Absolute("/live/view/set/selected_track"),
+                        description: "Select a track in Live.",
+                        fields: [
+                            (
+                                key: ("track"),
+                                name: "Track",
+                                description: "Counted from 0: Live\'s track 1 is 0.",
+                                value_type: Int,
+                                control: NumberBox,
+                                range: (0.0, 999.0),
+                                default: Int(0),
+                            ),
+                        ],
+                    ),
+                ],
+                parameters: [
+                    (
+                        key: ("volume"),
+                        name: "Volume",
+                        path: Absolute("/live/track/set/volume"),
+                        description: "The track\'s fader: 0.85 is 0 dB, 1 is +6 dB.",
+                        fields: [
+                            (
+                                key: ("track"),
+                                name: "Track",
+                                description: "Counted from 0: Live\'s track 1 is 0.",
+                                value_type: Int,
+                                control: NumberBox,
+                                range: (0.0, 999.0),
+                                default: Int(0),
+                            ),
+                            (
+                                key: ("volume"),
+                                name: "Volume",
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.85),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("pan"),
+                        name: "Pan",
+                        path: Absolute("/live/track/set/panning"),
+                        description: "-1 is left, 1 is right.",
+                        fields: [
+                            (
+                                key: ("track"),
+                                name: "Track",
+                                description: "Counted from 0: Live\'s track 1 is 0.",
+                                value_type: Int,
+                                control: NumberBox,
+                                range: (0.0, 999.0),
+                                default: Int(0),
+                            ),
+                            (
+                                key: ("pan"),
+                                name: "Pan",
+                                value_type: Float,
+                                control: Dial,
+                                range: (-1.0, 1.0),
+                                default: Float(0.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("send"),
+                        name: "Send",
+                        path: Absolute("/live/track/set/send"),
+                        description: "How much of the track goes to a return track.",
+                        fields: [
+                            (
+                                key: ("track"),
+                                name: "Track",
+                                description: "Counted from 0: Live\'s track 1 is 0.",
+                                value_type: Int,
+                                control: NumberBox,
+                                range: (0.0, 999.0),
+                                default: Int(0),
+                            ),
+                            (
+                                key: ("send"),
+                                name: "Send",
+                                description: "Counted from 0: Send A is 0.",
+                                value_type: Int,
+                                control: NumberBox,
+                                range: (0.0, 999.0),
+                                default: Int(0),
+                            ),
+                            (
+                                key: ("amount"),
+                                name: "Amount",
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("mute"),
+                        name: "Mute",
+                        path: Absolute("/live/track/set/mute"),
+                        description: "On silences the track: Live\'s Track Activator is off.",
+                        fields: [
+                            (
+                                key: ("track"),
+                                name: "Track",
+                                description: "Counted from 0: Live\'s track 1 is 0.",
+                                value_type: Int,
+                                control: NumberBox,
+                                range: (0.0, 999.0),
+                                default: Int(0),
+                            ),
+                            (
+                                key: ("on"),
+                                name: "Mute",
+                                value_type: Int,
+                                control: Toggle,
+                                range: (0.0, 1.0),
+                                default: Int(0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("solo"),
+                        name: "Solo",
+                        path: Absolute("/live/track/set/solo"),
+                        fields: [
+                            (
+                                key: ("track"),
+                                name: "Track",
+                                description: "Counted from 0: Live\'s track 1 is 0.",
+                                value_type: Int,
+                                control: NumberBox,
+                                range: (0.0, 999.0),
+                                default: Int(0),
+                            ),
+                            (
+                                key: ("on"),
+                                name: "Solo",
+                                value_type: Int,
+                                control: Toggle,
+                                range: (0.0, 1.0),
+                                default: Int(0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("arm"),
+                        name: "Arm",
+                        path: Absolute("/live/track/set/arm"),
+                        description: "Arm the track for recording. A group track can\'t be armed.",
+                        fields: [
+                            (
+                                key: ("track"),
+                                name: "Track",
+                                description: "Counted from 0: Live\'s track 1 is 0.",
+                                value_type: Int,
+                                control: NumberBox,
+                                range: (0.0, 999.0),
+                                default: Int(0),
+                            ),
+                            (
+                                key: ("on"),
+                                name: "Arm",
+                                value_type: Int,
+                                control: Toggle,
+                                range: (0.0, 1.0),
+                                default: Int(0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
+            ),
+        ],
+    ),
+)

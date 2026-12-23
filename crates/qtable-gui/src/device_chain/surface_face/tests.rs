@@ -225,7 +225,7 @@ fn rejected_defaults_and_ranges_keep_their_draft_and_status_error() {
         (DefinitionField::Min, "nope"),
         (DefinitionField::Default, "NaN"),
         (DefinitionField::Max, "1e100"),
-        (DefinitionField::Threshold, "-1"),
+        (DefinitionField::Threshold, "low"),
     ] {
         property(&mut app, id, 0, property_kind, text);
         let key = DraftKey::Surface(id, SurfaceField::Definition(0, property_kind));
@@ -233,6 +233,8 @@ fn rejected_defaults_and_ranges_keep_their_draft_and_status_error() {
         assert!(app.drafts.errors.contains_key(&key));
         assert!(app.status.message().is_some());
     }
+    property(&mut app, id, 0, DefinitionField::Threshold, "-1");
+    assert_eq!(fields(&app, id)[0].threshold, 0.0, "the nearest end");
     property(&mut app, id, 0, DefinitionField::Default, "0.125");
     assert_eq!(fields(&app, id)[0].default, OscArgument::Float(0.125));
     assert_eq!(selected_values(&app, id)[0], Some(0.0));
@@ -865,14 +867,14 @@ fn face_drag_defers_on_release_and_exact_entry_rejects_then_commits() {
         app.project().device(id).unwrap().1,
         &app.project().definitions,
     );
-    act(&mut app, Action::Exact(field.clone(), "2.0".into()));
-    commit_exact(&mut app);
+    act(&mut app, Action::Exact(field.clone(), "-".into()));
+    act(&mut app, Action::CommitExact(field.clone()));
     assert!(app.device_chain.face.error);
     assert!(app.device_chain.face.exact.is_some());
-    // The refusal names the argument, never a bare "must be between".
+    // The refusal names the argument, never a bare "Enter a valid value".
     let message = app.status.message().unwrap().to_owned();
     assert!(
-        message.ends_with(" must be between 0.00 and 1.00") && !message.starts_with(' '),
+        message.starts_with("Enter a valid ") && message != "Enter a valid value",
         "{message}"
     );
     assert_eq!(held(&app, id, 0, 1), Some(0.625));

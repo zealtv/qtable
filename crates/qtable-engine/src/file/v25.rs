@@ -18,10 +18,13 @@
 //!   attributes. It edits only [`Project25::upgrade`] and the `upgrade` of each type it reshaped,
 //!   to carry the old shape into the live model.
 //! - **Leaf types stay live until they change.** A type no later format touches (`Slot`, `Clip`,
-//!   `Lane`, `BeatTime`, `Colour`, `Definitions`...) is read through the live model, as
+//!   `Lane`, `BeatTime`, `Colour`...) is read through the live model, as
 //!   formats 8 to 14 did. Its first change brings its copy here, under the rule above. That
 //!   includes the expression text a message lane holds: it is read as the live model reads it, so
 //!   this reader takes whatever expression text the live reader takes.
+//!
+//! A Control Surface and the definitions are read through format 29's copies
+//! (`v29::SurfaceDevice29`, `v29::Definitions29`), since no format from 24 to 29 changed them.
 //!
 //! The copied chain today runs from the file's root to the track, which the widths saved with
 //! the set reshape in format 26: `ProjectFile25` > `Project25` > `Track25`,
@@ -58,7 +61,7 @@ struct Project25 {
     scenes: Vec<Scene>,
     main: Track25,
     mappings: Vec<RemoteMapping>,
-    definitions: Definitions,
+    definitions: super::v29::Definitions29,
 }
 
 impl Default for Project25 {
@@ -75,7 +78,7 @@ impl Default for Project25 {
             scenes: Vec::new(),
             main: Track25::main(),
             mappings: Vec::new(),
-            definitions: Definitions::default(),
+            definitions: super::v29::Definitions29::default(),
         }
     }
 }
@@ -95,7 +98,7 @@ impl Project25 {
             scenes: self.scenes,
             main: self.main.upgrade(),
             mappings: self.mappings,
-            definitions: self.definitions,
+            definitions: self.definitions.upgrade(),
             lane_label_width: None,
         }
     }
@@ -199,7 +202,7 @@ fn yes_by_default() -> bool {
 /// The device kinds format 25 holds.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 enum DeviceKind25 {
-    Target(SurfaceDevice),
+    Target(super::v29::SurfaceDevice29),
     Monitor(MonitorDevice),
     Particles(Box<ParticlesDevice>),
     #[cfg(feature = "test-kinds")]
@@ -216,7 +219,7 @@ impl Device25 {
             active: self.active,
             expanded: self.expanded,
             kind: match self.kind {
-                DeviceKind25::Target(target) => DeviceKind::Surface(target),
+                DeviceKind25::Target(target) => DeviceKind::Surface(target.upgrade()),
                 DeviceKind25::Monitor(monitor) => DeviceKind::Monitor(monitor),
                 DeviceKind25::Particles(particles) => DeviceKind::Particles(particles),
                 #[cfg(feature = "test-kinds")]

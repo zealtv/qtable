@@ -8,9 +8,7 @@ pub fn validate_address_part(part: &str) -> ModelResult {
         let reason = match character {
             ' ' => Some("space".to_owned()),
             '\0' => Some("NUL".to_owned()),
-            '{' | '}' => Some(format!(
-                "'{character}': a path variable goes in the Target Path"
-            )),
+            '{' | '}' => Some(format!("'{character}': a variable goes in the Target Path")),
             '#' | '*' | ',' | '/' | '?' | '[' | ']' => Some(format!("'{character}'")),
             _ => None,
         };
@@ -47,7 +45,7 @@ pub(crate) fn refuse_braces(text: &str, place: impl FnOnce() -> String) -> Model
     match text.chars().find(|c| matches!(c, '{' | '}')) {
         None => Ok(()),
         Some(brace) => Err(ModelError(format!(
-            "{} holds '{brace}': a path variable goes in the Target Path, not here",
+            "{} holds '{brace}': a variable goes in the Target Path, not here",
             place()
         ))),
     }

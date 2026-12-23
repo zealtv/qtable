@@ -170,7 +170,7 @@ pub(crate) fn update(app: &mut App, message: OutputMessage) -> Task<Message> {
                 .filter(|t| t.capabilities().destination)
                 .map(|t| t.delay_ms)
             {
-                match OUTPUT_LATENCY.parse(&input) {
+                match OUTPUT_LATENCY.parse_to_nearest(&input) {
                     Ok(_)
                         if !app
                             .drafts
@@ -222,7 +222,7 @@ fn submit_delay(
     current: Option<f64>,
     command: impl FnOnce(f64) -> Command,
 ) {
-    match TRACK_DELAY.parse(input) {
+    match TRACK_DELAY.parse_to_nearest(input) {
         Ok(_)
             if !app.drafts.values.contains_key(&key)
                 && current.is_some_and(|c| TRACK_DELAY.is_untouched_display(input, c)) => {}
@@ -406,8 +406,8 @@ mod tests {
             ),
             (
                 DraftKey::Output(id, OutputField::Latency),
-                OutputMessage::OutputLatencyChanged(id, "1001".into()),
-                OutputMessage::OutputLatencySubmitted(id, "1001".into()),
+                OutputMessage::OutputLatencyChanged(id, "late".into()),
+                OutputMessage::OutputLatencySubmitted(id, "late".into()),
             ),
         ] {
             let _ = update(&mut app, changed);

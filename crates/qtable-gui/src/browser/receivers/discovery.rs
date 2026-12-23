@@ -139,7 +139,7 @@ impl Drop for Shutdown {
     }
 }
 
-/// The browse as a subscription: running while `app` asks for it (the Browser is open).
+/// The browse as a subscription: running while `app` asks for it (the column is open on the Browser).
 pub(crate) fn subscription(app: &App) -> iced::Subscription<Message> {
     if !wanted(app) {
         return iced::Subscription::none();
@@ -150,10 +150,11 @@ pub(crate) fn subscription(app: &App) -> iced::Subscription<Message> {
     })
 }
 
-/// Whether the section should be looking: the Browser is open, and no capture asked for a still
+/// Whether the section should be looking: the left column is open on the Browser (Map Mode, which
+/// stands over it for a moment, stops nothing), and no capture asked for a still
 /// picture of something else.
 pub(super) fn wanted(app: &App) -> bool {
-    app.chrome.browser_open && !muted()
+    crate::sidebar::open_on(app, crate::sidebar::ColumnView::Browser) && !muted()
 }
 
 /// Captures of the stub receiver stay the same whatever else is on the network; only the
@@ -216,10 +217,6 @@ pub(super) fn remove(app: &mut App, id: ServerId) {
     if matches!(&app.browser.selected, Some(crate::browser::Item::Node(node)) if node.server == id)
     {
         app.browser.selected = None;
-    }
-    app.browser.nodes.retain(|node| node.server != id);
-    if app.browser.nodes.len() < 2 {
-        app.browser.nodes.clear();
     }
 }
 

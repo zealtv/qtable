@@ -173,6 +173,7 @@ pub(super) fn arguments(
             default,
             threshold: 0.0,
             set_aside: Default::default(),
+            variable: None,
             source: Some(FieldSource {
                 unit: units[index].clone(),
                 extended_type: extended[index].clone(),

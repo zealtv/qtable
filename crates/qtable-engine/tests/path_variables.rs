@@ -214,7 +214,8 @@ fn no_brace_reaches_the_wire() {
 
 #[test]
 fn the_example_set_plays_the_four_addresses() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/path-variable.ron");
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/path-variable.qtable");
     let mut p = file::load(&path).unwrap();
     let receiver = TestReceiver::bind().unwrap();
     for output in &mut p.outputs {
@@ -240,7 +241,7 @@ fn braces_go_in_the_target_path_only_and_name_a_declared_variable() {
         edit_surface(device, SurfaceEdit::SetPath("/{box}".into())),
     );
     assert!(
-        error.contains("no path variable named box on this Surface"),
+        error.contains("no variable named box on this Surface"),
         "{error}"
     );
     apply(
@@ -272,7 +273,7 @@ fn braces_go_in_the_target_path_only_and_name_a_declared_variable() {
         },
     );
     assert!(
-        error.contains("a path variable goes in the Target Path"),
+        error.contains("a variable goes in the Target Path"),
         "{error}"
     );
     let definition = p.surface_view(device).unwrap().instance.definition;
@@ -287,7 +288,7 @@ fn braces_go_in_the_target_path_only_and_name_a_declared_variable() {
         },
     );
     assert!(
-        error.contains("a path variable goes in the Target Path"),
+        error.contains("a variable goes in the Target Path"),
         "{error}"
     );
 }
@@ -586,7 +587,7 @@ fn a_set_round_trips_its_variables_pins_and_control_value() {
     let outside = file::load(&path);
     std::fs::remove_dir_all(&dir).unwrap();
     for written in [
-        "version: 29,",
+        "version: 30,",
         "path: \"/{box}/{group}\"",
         "values: [Range(0, 3),]",
         "values: [Name(\"strings\"), Name(\"brass\")",
@@ -632,7 +633,10 @@ fn a_definition_is_not_made_relative_while_a_target_path_holds_braces() {
         },
     };
     let error = refused(&p, make_relative.clone());
-    assert!(error.contains("path variable"), "{error}");
+    assert!(
+        error.contains("places a variable in its Target Path"),
+        "{error}"
+    );
     // Without braces the edit is judged by its own rules again: here, that the entries are
     // already relative.
     apply(
@@ -640,7 +644,7 @@ fn a_definition_is_not_made_relative_while_a_target_path_holds_braces() {
         edit_surface(device, SurfaceEdit::SetPath("/kites".into())),
     );
     let error = refused(&p, make_relative);
-    assert!(!error.contains("path variable"), "{error}");
+    assert!(!error.contains("places a variable"), "{error}");
 }
 
 /// The example set with `from` replaced by `to`, loaded from a file as a hand edit would be.
@@ -673,7 +677,7 @@ fn loading_refuses_a_brace_outside_the_target_path_and_says_where() {
     .expect_err("a brace in a track Path is refused");
     assert!(
         track.contains("the Path of track \"Chase\"")
-            && track.contains("a path variable goes in the Target Path"),
+            && track.contains("a variable goes in the Target Path"),
         "{track}"
     );
     let entry = load_edited("Relative(\"/debug/id\")", "Relative(\"/debug/{box}\")")
@@ -700,7 +704,8 @@ fn every_other_path_that_reaches_an_address_refuses_a_brace_naming_itself() {
     assert!(output.contains("the Path of output \"Boxes\""), "{output}");
     // A Particles message address, naming its track.
     let particles = load_edited_in(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/particles-small-groups.ron"),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/particles-small-groups.qtable"),
         "Relative(\"/pt\")",
         "Relative(\"/p{t}\")",
     )
@@ -752,5 +757,5 @@ fn every_other_path_that_reaches_an_address_refuses_a_brace_naming_itself() {
 }
 
 fn example_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/path-variable.ron")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/path-variable.qtable")
 }

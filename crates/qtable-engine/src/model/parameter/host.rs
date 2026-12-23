@@ -58,13 +58,19 @@ pub struct ParameterInfo<'a> {
 }
 impl ParameterInfo<'_> {
     /// The one name for an argument: a parameter with several arguments names each after both,
-    /// as an event's argument reads ("Position x"); a one-argument parameter keeps its own name.
+    /// as an event's argument reads ("Position x"); the only argument with a control goes by the
+    /// parameter's name. One that takes a variable has no control, so it doesn't count.
     pub fn argument_name(&self, field: &FieldInfo<'_>) -> String {
-        if self.fields.len() > 1 {
-            format!("{} {}", self.name, field.name)
-        } else {
+        if self.is_only_control(field) {
             self.name.to_string()
+        } else {
+            format!("{} {}", self.name, field.name)
         }
+    }
+
+    /// Whether `field` is the only argument with a control of its own.
+    pub fn is_only_control(&self, field: &FieldInfo<'_>) -> bool {
+        field.variable.is_none() && self.fields.iter().filter(|f| f.variable.is_none()).count() == 1
     }
 
     /// The OSC argument `field` sends for the control value `value`, as the scheduler sends it
@@ -95,6 +101,9 @@ pub struct FieldInfo<'a> {
     pub options: Cow<'a, [EnumOption]>,
     pub threshold: f64,
     pub axis: Axis,
+    /// The variable whose value the argument sends (`FieldDef::variable`): it then has no control
+    /// of its own to move, draw an envelope for or map, and `value` is what it keeps for later.
+    pub variable: Option<Cow<'a, str>>,
 }
 impl FieldInfo<'_> {
     pub fn conversion(&self) -> Conversion {
@@ -290,6 +299,7 @@ impl Track {
         })
     }
 
+    /// Every argument with a control of its own: one that takes a variable has none.
     pub fn fields<'a>(
         &'a self,
         definitions: &'a Definitions,
@@ -297,14 +307,19 @@ impl Track {
         self.hosts(definitions).flat_map(move |(device, host)| {
             host.parameters().into_iter().flat_map(move |parameter| {
                 let key = parameter.key;
-                parameter.fields.into_iter().map(move |field| FieldRef {
-                    parameter: ParameterRef {
-                        track: self.id,
-                        device,
-                        key: key.clone(),
-                    },
-                    field: field.key.into_owned(),
-                })
+                let own = |field: &FieldInfo| field.variable.is_none();
+                parameter
+                    .fields
+                    .into_iter()
+                    .filter(own)
+                    .map(move |field| FieldRef {
+                        parameter: ParameterRef {
+                            track: self.id,
+                            device,
+                            key: key.clone(),
+                        },
+                        field: field.key.into_owned(),
+                    })
             })
         })
     }
@@ -337,7 +352,8 @@ impl Track {
         )
     }
 
-    /// An argument as its device kind describes it, with the names clients show for it.
+    /// An argument as its device kind describes it, with the names clients show for it. None for
+    /// one that takes a variable: it has no control of its own.
     pub fn argument_info<'a>(
         &'a self,
         definitions: &'a Definitions,
@@ -348,7 +364,7 @@ impl Track {
         let position = parameter
             .fields
             .iter()
-            .position(|f| *f.key == target.field)?;
+            .position(|f| *f.key == target.field && f.variable.is_none())?;
         Some(ArgumentInfo {
             device_name: host.host_name(),
             parameter,
@@ -382,11 +398,13 @@ impl Project {
             .parameter(&target.key)
     }
 
-    /// Whether the argument exists.
+    /// Whether the argument exists and has a control of its own.
     pub fn contains_field(&self, target: &FieldRef) -> bool {
         self.field(target).is_some()
     }
 
+    /// The argument, where it has a control of its own; None for one that takes a variable, whose
+    /// envelopes and mappings go as a deleted argument's do.
     pub fn field(&self, target: &FieldRef) -> Option<FieldInfo<'_>> {
         if target.parameter.key.0 == TARGET_PATH {
             let DeviceRef::Chain(device) = target.parameter.device;
@@ -398,7 +416,7 @@ impl Project {
         self.parameter(&target.parameter)?
             .fields
             .into_iter()
-            .find(|f| *f.key == target.field)
+            .find(|f| *f.key == target.field && f.variable.is_none())
     }
 
     /// The stored output settings of a parameter that keeps its own (`ParameterHost::output_mut`).

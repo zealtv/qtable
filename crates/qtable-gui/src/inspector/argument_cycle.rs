@@ -1,8 +1,8 @@
-//! Tab inside a hit's boxes: the Path variable fields, then the arguments, then its Chance, in
+//! Tab inside a hit's boxes: the Variables fields, then the arguments, then its Chance, in
 //! the order they are drawn. Tab commits the box (the caller does that first) and moves to the next one,
 //! Shift+Tab to the previous, and each wraps from the last box to the first and back, so the
 //! keys cycle among the hit's boxes and the hit stays selected. A box iced cannot focus (a
-//! Bool toggle, a listed Path variable's dropdown) is not in the cycle. From anywhere else,
+//! Bool toggle, a listed variable's dropdown) is not in the cycle. From anywhere else,
 //! Tab keeps moving through the window's fields as before. Shift+Tab with no field focused is
 //! Live's Toggle Clip/Device View (`detail_switch::switch`), not a step to the last field.
 use crate::app::App;

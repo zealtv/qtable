@@ -23,7 +23,10 @@ use std::time::Duration;
 
 pub use fetch::{FetchError, Fetched, fetch};
 pub use http::{HttpError, HttpUrl, is_own_address};
-pub use import::{ImportError, ImportPlan, ImportRequest, ImportTrack, OutputChoice, plan};
+pub use import::{
+    ImportCheck, ImportError, ImportPlan, ImportRequest, ImportTrack, ImportVariable, OutputChoice,
+    check, plan, variable_name,
+};
 pub use json::{Json, JsonError, JsonErrorKind};
 pub use map::{
     AddressForms, Category, CategoryOverride, Endpoint, FormChoice, FormReport, FormStatus,

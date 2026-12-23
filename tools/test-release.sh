@@ -109,8 +109,8 @@ EOF
     echo readme > "$F/README.md"
     echo licence > "$F/LICENSE"
     echo notices > "$F/THIRD_PARTY_NOTICES.md"
-    echo '(example: 1)' > "$F/examples/one.ron"
-    echo '(example: 2)' > "$F/examples/two.ron"
+    echo '(example: 1)' > "$F/examples/one.qtable"
+    echo '(example: 2)' > "$F/examples/two.qtable"
     mkdir -p "$F/assets/icon"
     echo icns > "$F/assets/icon/qtable.icns"
     (
@@ -397,7 +397,7 @@ if [ "$(uname -s)" = Darwin ]; then
     zip_list=$(unzip -Z1 "$zip")
     for entry in /LICENSE /THIRD_PARTY_NOTICES.md /CHANGELOG.md /README.txt /qtable-gui /qtable \
         /qtable.app/Contents/MacOS/qtable-gui /qtable.app/Contents/Resources/qtable.icns \
-        /qtable.app/Contents/Info.plist /examples/one.ron /examples/two.ron; do
+        /qtable.app/Contents/Info.plist /examples/one.qtable /examples/two.qtable; do
         assert "zip carries $entry" sh -c "printf '%s\n' '$zip_list' | grep -q '$entry\$'"
     done
     unzip -p "$zip" '*/qtable.app/Contents/Info.plist' > "$T/Info.plist"

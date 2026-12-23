@@ -122,6 +122,8 @@ pub(crate) enum Glyph {
     Down,
     /// Live's Draw Mode pencil, its tip at the bottom-left corner.
     Pencil,
+    /// A folder on disk, in outline.
+    Folder,
     Linked,
     Unlinked,
     /// The seven envelope shapes of the Insert Shape menu, drawn as thin lines.
@@ -141,7 +143,7 @@ type Line = (Vec<(f32, f32)>, bool);
 impl Glyph {
     pub(crate) const SIZE: f32 = 12.0;
 
-    /// The lines of a shape glyph; `None` for every other glyph.
+    /// The lines of a glyph drawn in outline (a shape, the folder); `None` for every other.
     fn shape_lines(self) -> Option<Vec<Line>> {
         let solid = |points: &[(f32, f32)]| (points.to_vec(), false);
         let dotted = |points: &[(f32, f32)]| (points.to_vec(), true);
@@ -167,6 +169,15 @@ impl Glyph {
                     })
                     .collect::<Vec<_>>(),
             )],
+            Self::Folder => vec![solid(&[
+                (0.0, 0.85),
+                (0.0, 0.2),
+                (0.4, 0.2),
+                (0.5, 0.35),
+                (1.0, 0.35),
+                (1.0, 0.85),
+                (0.0, 0.85),
+            ])],
             Self::ShapeTriangle => vec![solid(&[(0.0, 0.9), (0.5, 0.1), (1.0, 0.9)])],
             Self::ShapeSawDown => vec![solid(&[(0.0, 0.1), (1.0, 0.9)])],
             Self::ShapeSawUp => vec![solid(&[(0.0, 0.9), (1.0, 0.1)])],
@@ -307,7 +318,7 @@ impl Glyph {
                 Point::new(bounds.x + 1.0, bounds.y + 1.0),
                 Size::new(bounds.width - 2.0, bounds.height - 2.0),
             ),
-            Self::Linked | Self::Unlinked => unreachable!(),
+            Self::Folder | Self::Linked | Self::Unlinked => unreachable!(),
             Self::ShapeSine
             | Self::ShapeTriangle
             | Self::ShapeSawDown

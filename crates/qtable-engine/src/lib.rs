@@ -8,6 +8,7 @@ pub mod clock;
 pub mod edit;
 pub mod file;
 pub mod generator;
+pub mod library;
 pub mod meter;
 pub mod model;
 pub mod oscquery;

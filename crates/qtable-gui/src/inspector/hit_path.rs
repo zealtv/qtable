@@ -1,5 +1,5 @@
-//! The hit row's Path group: one field per path variable in the selected hits' path, before
-//! Hit arguments. An empty field means the hits follow the Surface, and shows the Surface's
+//! The hit row's Variables group: one field per variable the selected hits send with, in their path
+//! or an argument, before the arguments. An empty field means the hits follow the Surface, and shows the Surface's
 //! value dim as its placeholder; typing a value pins it, clearing it unpins. With several hits
 //! selected, a field sets or clears the variable on every one of them, as one edit (decided
 //! 2026-12-09: no Fill; a value is typed here, or the hits follow the variable's control).
@@ -13,14 +13,14 @@ use iced::Element;
 use iced::widget::text;
 use qtable_engine::edit::ProjectEdit;
 use qtable_engine::model::{
-    Clip, DeviceId, Event, PathValue, PathVariable, Project, SurfaceView, TrackId, ValuePart,
-    VariableKey, VariableValues,
+    AutomationEnvelope, Clip, DeviceId, Event, HitValues, PathValue, PathValues, PathVariable,
+    Project, SurfaceView, TrackId, ValuePart, VariableKey, VariableValues,
 };
 
 /// What the empty field of a selection whose hits disagree shows.
 pub(crate) const MIXED: &str = "mixed";
 
-/// One variable's field in the Path group.
+/// One variable's field in the Variables group.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PathField {
     /// The Surface declaring the variable: each Surface keys its variables apart from the others',
@@ -29,7 +29,7 @@ pub(crate) struct PathField {
     pub(crate) key: VariableKey,
     pub(crate) name: String,
     pub(crate) values: VariableValues,
-    /// The selected hits whose path holds the variable, which the field sets or clears.
+    /// The selected hits that send with the variable, which the field sets or clears.
     pub(crate) hits: Vec<usize>,
     /// The value every one of those hits pins, when they all pin the same one.
     pub(crate) pinned: Option<PathValue>,
@@ -47,16 +47,23 @@ impl PathField {
     }
 }
 
-/// The Surface, and the variables its relative path holds, of one hit on `track`.
+/// The Surface, and the variables one hit on `track` sends with: those its relative path holds, and
+/// those its event's arguments take.
 pub(crate) fn hit_variables<'a>(
     project: &'a Project,
     track: TrackId,
     hit: &Event,
 ) -> Option<(SurfaceView<'a>, Vec<&'a PathVariable>)> {
-    // Path variables are a Surface's own: another owner's hit has none.
+    #[cfg(test)]
+    tests::LOOKUPS.with(|count| count.set(count.get() + 1));
+    // Variables are a Surface's own: another owner's hit has none.
     let (device, event) = project.event(track, hit.definition.event()?)?;
     let surface = device.surface_view(&project.definitions)?;
-    let variables = surface.entry_variables(event.path);
+    let fields = match event.values {
+        HitValues::OnHit(fields) => fields,
+        HitValues::OnEvent(_) | HitValues::OnLane(_) => &[],
+    };
+    let variables = surface.entry_variables(event.path, fields);
     Some((surface, variables))
 }
 
@@ -70,21 +77,32 @@ pub(crate) fn envelope_value(
     variable: &PathVariable,
     at: qtable_engine::model::BeatTime,
 ) -> Option<PathValue> {
-    use qtable_engine::model::{DeviceRef, Lane, TARGET_PATH};
-    clip.lanes
-        .iter()
-        .find_map(|lane| match lane {
-            Lane::Envelope(envelope)
-                if envelope.region.is_none()
-                    && envelope.target.device == DeviceRef::Chain(device)
-                    && envelope.target.parameter.0 == TARGET_PATH
-                    && envelope.target.field.0 == variable.key.0 =>
-            {
-                envelope.value_at(at.ticks() as f64, variable.axis())
-            }
-            _ => None,
-        })
-        .map(|number| variable.values.quantise(number))
+    read_envelope(own_envelope(clip, device, variable)?, variable, at)
+}
+
+/// `clip`'s own envelope on `variable`, as `envelope_value` counts one.
+fn own_envelope<'a>(
+    clip: &'a Clip,
+    device: DeviceId,
+    variable: &PathVariable,
+) -> Option<&'a AutomationEnvelope> {
+    use qtable_engine::model::{DeviceRef, TARGET_PATH};
+    clip.lanes.iter().filter_map(|l| l.envelope()).find(|e| {
+        e.region.is_none()
+            && !e.points.is_empty()
+            && e.target.device == DeviceRef::Chain(device)
+            && e.target.parameter.0 == TARGET_PATH
+            && e.target.field.0 == variable.key.0
+    })
+}
+
+fn read_envelope(
+    envelope: &AutomationEnvelope,
+    variable: &PathVariable,
+    at: qtable_engine::model::BeatTime,
+) -> Option<PathValue> {
+    let number = envelope.value_at(at.ticks() as f64, variable.axis())?;
+    Some(variable.values.quantise(number))
 }
 
 /// The values `hit` of `clip` sends with, as far as the clip shows: its pins, and for each
@@ -95,19 +113,38 @@ pub(crate) fn sounding_pins(
     track: TrackId,
     clip: &Clip,
     hit: &Event,
-) -> qtable_engine::model::PathValues {
-    let mut pins = hit.variables.clone();
-    if let Some((target, variables)) = hit_variables(project, track, hit) {
-        for variable in variables {
-            if pins.contains_key(&variable.key) {
-                continue;
-            }
-            if let Some(value) = envelope_value(clip, target.id(), variable, hit.position) {
+) -> PathValues {
+    Followed::by(project, track, clip, hit).pins(hit)
+}
+
+/// The clip's own envelopes on the variables one event sends with, looked up once for however many
+/// of its hits are read.
+pub(crate) struct Followed<'a>(Vec<(&'a PathVariable, &'a AutomationEnvelope)>);
+
+impl<'a> Followed<'a> {
+    /// For the event `hit` is of, in `clip`.
+    pub(crate) fn by(project: &'a Project, track: TrackId, clip: &'a Clip, hit: &Event) -> Self {
+        let (device, variables) = hit_variables(project, track, hit)
+            .map_or((None, Vec::new()), |(s, found)| (Some(s.id()), found));
+        let envelope = |variable| own_envelope(clip, device?, variable);
+        let followed = variables
+            .into_iter()
+            .filter_map(|v| Some((v, envelope(v)?)));
+        Self(followed.collect())
+    }
+
+    /// `sounding_pins` for a hit of that event.
+    pub(crate) fn pins(&self, hit: &Event) -> PathValues {
+        let mut pins = hit.variables.clone();
+        for (variable, envelope) in &self.0 {
+            if !pins.contains_key(&variable.key)
+                && let Some(value) = read_envelope(envelope, variable, hit.position)
+            {
                 pins.insert(variable.key.clone(), value);
             }
         }
+        pins
     }
-    pins
 }
 
 /// The field a Path edit comes from: its place in the group, which keys its draft, and the
@@ -119,7 +156,7 @@ pub(crate) struct FieldRef {
     pub(crate) key: VariableKey,
 }
 
-/// The Path group's fields for `hits` of `clip`, in the order the variables are declared and
+/// The Variables group's fields for `hits` of `clip`, in the order the variables are declared and
 /// first met: one per variable any of the hits' paths holds. Nothing here lists a range's
 /// values, which may run to billions.
 pub(crate) fn fields(
@@ -198,7 +235,7 @@ pub(crate) fn selected_hits(app: &App, track: TrackId, slot: usize) -> Vec<usize
         .unwrap_or_default()
 }
 
-/// The draft key of a Path field: by the first hit it edits and the field's place.
+/// The draft key of a Variables field: by the first hit it edits and the field's place.
 pub(crate) fn draft_key(track: TrackId, slot: usize, field: &PathField, place: usize) -> DraftKey {
     field_key(
         track,
@@ -210,8 +247,9 @@ pub(crate) fn draft_key(track: TrackId, slot: usize, field: &PathField, place: u
     )
 }
 
-/// Reads a Path field's text: empty clears the pin (the hits follow), anything else must be
-/// one of the variable's values.
+/// Reads a Variables field's text: empty clears the pin (the hits follow), a whole number past either
+/// end of a lone range (the number box's case) gives that end, and anything else must be one of
+/// the variable's values.
 pub(crate) fn parse(
     values: &VariableValues,
     name: &str,
@@ -221,8 +259,18 @@ pub(crate) fn parse(
     if text.is_empty() {
         return Ok(None);
     }
+    let nearest = match (values.parts(), text.parse::<f64>()) {
+        ([ValuePart::Range(first, last)], Ok(n)) if n.is_finite() && n.fract() == 0.0 => {
+            let (low, high) = (*first.min(last), *first.max(last));
+            Some(PathValue::Int(
+                n.clamp(f64::from(low), f64::from(high)) as u32
+            ))
+        }
+        _ => None,
+    };
     values
         .value_of(text)
+        .or(nearest)
         .map(Some)
         .ok_or_else(|| format!("{text} isn't one of {name}'s values ({})", values.text()))
 }
@@ -291,8 +339,8 @@ fn choices(values: &VariableValues) -> Vec<Choice> {
         .collect()
 }
 
-/// The Path group's items, or None when no selected hit's path holds a variable: the label
-/// "Path" and a field for each variable: a number box for a lone range, else a dropdown of the
+/// The Variables group's items, or None when no selected hit sends with a variable: the label
+/// "Variables" and a field for each variable: a number box for a lone range, else a dropdown of the
 /// values in order.
 pub(super) fn group(
     project: &Project,
@@ -306,7 +354,7 @@ pub(super) fn group(
         return None;
     }
     let mut group: Vec<Element<'static, Message>> = vec![
-        text("Path")
+        text("Variables")
             .size(crate::style::detail::TEXT_SIZE)
             .height(crate::style::detail::CONTROL_HEIGHT)
             .align_y(iced::Alignment::Center)

@@ -64,3 +64,19 @@ fn a_spec_nobody_named_still_has_a_subject() {
     );
     assert_eq!(unnamed.parse("x").unwrap_err(), "Enter a valid value");
 }
+
+#[test]
+fn an_argument_that_takes_a_variable_leaves_the_other_the_parameters_name() {
+    let mut p = parameter(
+        "Volume",
+        vec![float("track", "Track"), float("level", "Level")],
+    );
+    let subject = |p: &ParameterDef, at| p.field_spec(at).unwrap().check(2.0).unwrap_err();
+    assert!(subject(&p, 1).starts_with("Level must"));
+    p.fields[0].variable = Some("track".into());
+    assert!(subject(&p, 1).starts_with("Volume must"));
+    assert!(subject(&p, 0).starts_with("Track must"));
+    // With one more control beside it, each goes by its own name again.
+    p.fields.push(float("pan", "Pan"));
+    assert!(subject(&p, 1).starts_with("Level must"));
+}

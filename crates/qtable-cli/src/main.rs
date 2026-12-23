@@ -165,7 +165,7 @@ fn main() {
             }
         }
         Invocation::Usage => {
-            eprintln!("usage: qtable play <project.ron>   (qtable --help for more)");
+            eprintln!("usage: qtable play <project.qtable>   (qtable --help for more)");
             std::process::exit(2);
         }
     }

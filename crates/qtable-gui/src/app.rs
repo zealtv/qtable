@@ -51,6 +51,8 @@ pub(crate) struct App {
     pub(crate) last_message_rejected: bool,
     pub(crate) selection: selection::SelectionState,
     pub(crate) clip_actions: crate::clip_actions::ClipActions,
+    /// Which view the left column shows; GUI session state, kept when another set is opened.
+    pub(crate) sidebar: crate::sidebar::State,
     pub(crate) browser: crate::browser::State,
     /// MIDI Map Mode: the switch, the control waiting to learn and the selected list row.
     pub(crate) map_mode: crate::map_mode::State,
@@ -82,7 +84,7 @@ pub(crate) struct App {
     pub(crate) scene_follow: grid::scene_follow::SceneFollow,
     /// Window regions live for this GUI session, independently of project files.
     pub(crate) chrome: crate::chrome::State,
-    /// Browser width and Detail View height, set by dragging the dividers.
+    /// The left column's widths and the Detail View's height, set by dragging the dividers.
     pub(crate) dividers: crate::dividers::Sizes,
     pub(crate) info: crate::info::State,
     /// The one open popover; GUI session state, not part of the set.
@@ -90,6 +92,8 @@ pub(crate) struct App {
     /// The Browser's Receivers: the servers added and what each answered; GUI session state,
     /// kept when another set is opened.
     pub(crate) receivers: crate::browser::receivers::State,
+    /// The Browser's presets: the library on disk; kept when another set is opened.
+    pub(crate) presets: crate::browser::presets::State,
     /// The row the keyboard has reached in the open menu or chooser list (`menu_keys.rs`):
     /// an index among its pressable rows. Reset whenever the overlay changes.
     pub(crate) menu_highlight: Option<usize>,
@@ -153,6 +157,7 @@ impl App {
             last_message_rejected: false,
             selection: selection::SelectionState::default(),
             clip_actions: Default::default(),
+            sidebar: Default::default(),
             browser: Default::default(),
             map_mode: Default::default(),
             device_drag: None,
@@ -177,6 +182,7 @@ impl App {
             info: crate::info::State::default(),
             overlay: None,
             receivers: Default::default(),
+            presets: Default::default(),
             menu_highlight: None,
             cursor: iced::Point::ORIGIN,
             fast_poll_until: None,
@@ -243,10 +249,12 @@ impl App {
         self.header_gestures = Default::default();
         self.device_chain = Default::default();
         self.monitors = Default::default();
+        self.sidebar.monitor.reset_for_project();
         // The pictures belong to the old set; the watch stays, so the engine keeps feeding.
         self.points.forget_pictures();
         self.device_drag = None;
         self.browser = Default::default();
+        self.receivers.reset_for_project();
         self.map_mode.reset_for_project();
         self.info.update(crate::info::Hover::Clear);
         self.grid_scroll_x = 0;

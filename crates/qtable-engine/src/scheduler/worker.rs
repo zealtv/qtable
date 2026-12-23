@@ -232,7 +232,7 @@ pub struct SchedulerHandle {
 impl SchedulerHandle {
     /// An engine-checked project for `UpdateValidatedProject`, with its send controls built here,
     /// on the caller's thread, so the scheduler only merges the changed strips' slots. A `quiet`
-    /// update's new slots owe no send (an import, its undo and its redo).
+    /// update's new slots owe no send (an import or a preset's load, its undo and its redo).
     pub(crate) fn prepare(
         &mut self,
         project: crate::ingress::ValidatedProject,

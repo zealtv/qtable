@@ -92,7 +92,7 @@ impl From<Setter> for String {
 
 /// The scope words a line may open with to be read as a setter, whether or not they can be set:
 /// `hit.n = 1` is told why it can't.
-const SCOPES: [&str; 6] = ["surface", "target", "path", "hit", "clip", "set"];
+const SCOPES: [&str; 7] = ["surface", "target", "var", "path", "hit", "clip", "set"];
 
 /// Whether `line` is typed as a setter, well formed or not, rather than as a message: it opens with
 /// a read, or puts an `=` after one word that isn't an address.

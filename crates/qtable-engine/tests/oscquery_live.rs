@@ -531,7 +531,7 @@ fn a_template_import_from_a_live_server_reaches_each_surface() {
                 })
                 .collect(),
             pick: Some(pick.clone()),
-            template: true,
+            relative: true,
             ..ImportRequest::default()
         },
     )

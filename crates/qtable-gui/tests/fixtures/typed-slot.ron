@@ -2,7 +2,7 @@
 // empty slots. The capture of typing a message into an empty slot opens this.
 #![enable(implicit_some)]
 (
-    version: 29,
+    version: 30,
     project: (
         tempo: (120.0),
         time_signature: (

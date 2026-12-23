@@ -4,7 +4,7 @@ use crate::app::App;
 use crate::drafts::ClipField;
 use crate::inspector_update::execute_inspector_edit;
 use qtable_engine::edit::ProjectEdit;
-use qtable_engine::model::{Chance, Event, Project, TrackId};
+use qtable_engine::model::{Chance, Event, OscArgument, Project, TrackId};
 
 pub(crate) fn event(project: &Project, track: TrackId, slot: usize, index: usize) -> Option<Event> {
     super::clip_panel_update::clip(project, track, slot)?
@@ -51,6 +51,8 @@ pub(crate) fn handle(app: &mut App, message: Message) -> Option<Message> {
             );
             match super::parse_argument(&kind, &raw) {
                 Ok(parsed) => {
+                    let parsed =
+                        within_range(app.project(), track, slot, (index, argument), parsed);
                     if let Some(mut value) = event(app.project(), track, slot, index)
                         && let Some(slot_value) = value.arguments.get_mut(argument)
                     {
@@ -73,6 +75,29 @@ pub(crate) fn handle(app: &mut App, message: Message) -> Option<Message> {
         other => return Some(other),
     }
     None
+}
+
+/// A typed number past its argument's Min or Max, where it has them, gives that end.
+fn within_range(
+    project: &Project,
+    track: TrackId,
+    slot: usize,
+    (index, argument): (usize, usize),
+    typed: OscArgument,
+) -> OscArgument {
+    let range = event(project, track, slot, index).and_then(|event| {
+        let field = super::event_strip::hit_fields(project, track, &event).get(argument)?;
+        super::event_strip::number_range(field)
+    });
+    match (typed, range) {
+        (OscArgument::Int(n), Some([min, max])) => {
+            OscArgument::Int(f64::from(n).max(min.ceil()).min(max.floor()) as i32)
+        }
+        (OscArgument::Float(n), Some([min, max])) => {
+            OscArgument::Float(n.max(min as f32).min(max as f32))
+        }
+        (typed, _) => typed,
+    }
 }
 
 fn set_argument(
@@ -106,12 +131,12 @@ fn set_argument(
 /// follow action's percentages read. Anything else stays in the field, outlined.
 fn chance(app: &mut App, track: TrackId, slot: usize, index: usize, text: &str) {
     let key = field_key(track, slot, ClipField::HitChance { event: index });
-    let parsed = text.trim().trim_end_matches('%').trim().parse::<u8>();
-    let Some(chance) = parsed.ok().and_then(|percent| Chance::new(percent).ok()) else {
-        app.drafts
-            .errors
-            .insert(key, "Enter a whole percentage from 0 to 100".into());
-        return;
+    let chance = match crate::fields::parse_percent(text) {
+        Ok(percent) => Chance::new(percent).expect("a percentage from 0 to 100"),
+        Err(error) => {
+            app.drafts.errors.insert(key, error);
+            return;
+        }
     };
     let Some(mut value) = event(app.project(), track, slot, index) else {
         return;

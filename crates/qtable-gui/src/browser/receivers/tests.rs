@@ -52,11 +52,11 @@ pub(super) fn app_of(project: Project) -> App {
     App::new(Engine::new(project).unwrap(), "120".into(), None)
 }
 
-pub(super) fn app_with(names: &[&str]) -> App {
+pub(in crate::browser) fn app_with(names: &[&str]) -> App {
     app_of(project(names))
 }
 
-pub(super) fn track(app: &App, name: &str) -> TrackId {
+pub(in crate::browser) fn track(app: &App, name: &str) -> TrackId {
     app.project()
         .tracks
         .iter()
@@ -83,7 +83,7 @@ pub(super) fn run(app: &mut App, task: Task<Message>) {
 
 /// `run`, passing over the widget operations (focus checks) a Browser release also asks for
 /// when `widgets` is set, since no window holds the widgets here.
-fn drive(app: &mut App, task: Task<Message>, widgets: bool) {
+pub(in crate::browser) fn drive(app: &mut App, task: Task<Message>, widgets: bool) {
     use iced::futures::{FutureExt, StreamExt};
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut pending = vec![task];
@@ -785,7 +785,7 @@ fn arrow_keys_run_on_from_the_devices_into_the_receivers_and_open_containers() {
 fn the_browser_draws_the_section_and_the_bar_has_no_import_button() {
     let stub = serve();
     let mut app = app_with(&["Strings"]);
-    let texts = crate::browser::tests::rendered_texts(crate::browser::view(&app));
+    let texts = crate::browser::tests::rendered_texts(crate::browser::content(&app));
     assert!(texts.iter().any(|t| t == "Receivers"), "{texts:?}");
     assert!(
         texts.iter().any(|t| t == "No OSCQuery servers found"),
@@ -793,12 +793,12 @@ fn the_browser_draws_the_section_and_the_bar_has_no_import_button() {
     );
     let _ = send(&mut app, Action::AddressChanged(host_port(&stub)));
     let task = send(&mut app, Action::Add);
-    let texts = crate::browser::tests::rendered_texts(crate::browser::view(&app));
+    let texts = crate::browser::tests::rendered_texts(crate::browser::content(&app));
     assert!(texts.iter().any(|t| t == "Fetching…"), "{texts:?}");
     run(&mut app, task);
     let id = app.receivers.servers()[0].id;
     app.browser.selected = Some(Item::Node(node(id, "/strings")));
-    let texts = crate::browser::tests::rendered_texts(crate::browser::view(&app));
+    let texts = crate::browser::tests::rendered_texts(crate::browser::content(&app));
     for expected in ["bopOS", &host_port(&stub), "strings", "brass", "all"] {
         assert!(texts.iter().any(|t| t == expected), "{expected}: {texts:?}");
     }
@@ -891,7 +891,7 @@ fn laid_out(app: &App) -> (Vec<(String, f32)>, Option<f32>) {
             operate(self);
         }
     }
-    let mut element = crate::browser::view(app);
+    let mut element = crate::browser::content(app);
     let renderer = crate::grid::test_renderer();
     let mut tree = Tree::new(&element);
     let node = element.as_widget_mut().layout(

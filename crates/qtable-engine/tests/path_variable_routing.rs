@@ -352,11 +352,11 @@ fn an_envelope_jump_goes_to_the_address_the_variable_gives_at_the_jump() {
 
 #[test]
 fn the_routed_example_walks_hits_and_the_gain_across_four_boxes() {
-    // examples/path-variable-routed.ron: one envelope on box moves the following hits and the
+    // examples/path-variable-routed.qtable: one envelope on box moves the following hits and the
     // gain together. A gain step and a hit on the same beat may leave in either order, so each
     // stream is checked in its own order.
     let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/path-variable-routed.ron");
+        .join("../../examples/path-variable-routed.qtable");
     let mut p = qtable_engine::file::load(&path).unwrap();
     let receiver = TestReceiver::bind().unwrap();
     for output in &mut p.outputs {

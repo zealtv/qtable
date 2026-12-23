@@ -237,3 +237,29 @@ fn an_outputs_own_send_reveals_nothing() {
     reveal(&mut app, Source::Output(OUT));
     assert_eq!(app.selection.tracks, vec![LEAD]);
 }
+
+/// The first argument may take a variable, and has no control to pick out: the next one is.
+#[test]
+fn revealing_a_parameter_whose_first_argument_takes_a_variable_picks_out_its_own_control() {
+    use qtable_engine::edit::{DefinitionEdit, FieldVariable};
+    let (mut app, _) = app();
+    let entry = EntryKey("cutoff".into());
+    let add = DefinitionEdit::AddField {
+        entry: entry.clone(),
+        value_type: FieldType::Float,
+    };
+    let link = DefinitionEdit::SetFieldVariable {
+        entry: entry.clone(),
+        field: FieldKey("f".into()),
+        variable: FieldVariable::New,
+    };
+    for edit in [add, link] {
+        let edit = ProjectEdit::edit_definition_of(app.project(), DEVICE, edit).unwrap();
+        crate::edit_actions::run_edit(&mut app, Command::Edit(edit));
+    }
+    let fields = &app.project().definition_of(DEVICE).unwrap().parameters[0].fields;
+    assert!(!fields[0].has_control() && fields[1].has_control());
+    let own = fields[1].key.clone();
+    reveal(&mut app, parameter("cutoff"));
+    assert_eq!(surface_face::edited_field(&app, DEVICE), Some((entry, own)));
+}

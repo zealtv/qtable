@@ -171,8 +171,17 @@ pub(super) fn hit_fields<'a>(
         .unwrap_or_default()
 }
 
-/// Several selected items: their summary, and the Path group of the selected hits whose path
-/// holds a variable, which sets or clears it on every one of them.
+/// The Min and Max a hit's number for `field` stays within. A Toggle's and an Enum's values are
+/// its options, not a range.
+pub(super) fn number_range(field: &FieldDef) -> Option<[f64; 2]> {
+    use qtable_engine::model::Control as Kind;
+    matches!(field.control, Kind::NumberBox | Kind::Slider | Kind::Dial)
+        .then_some(field.range)
+        .flatten()
+}
+
+/// Several selected items: their summary, and the Variables group of the selected hits that
+/// send with a variable, which sets or clears it on every one of them.
 pub(super) fn several(
     project: &Project,
     clip: &Clip,
@@ -443,7 +452,7 @@ fn argument_label(definitions: &[FieldDef], position: usize) -> String {
         .unwrap_or_else(|| FieldDef::position_label(position))
 }
 
-/// The hit's Path group (`hit_path`), when its path holds a variable, then its arguments, its
+/// The hit's Variables group (`hit_path`), when it sends with a variable, then its other arguments, its
 /// Chance and Remove hit, wrapping onto further lines as the width runs out. The argument names label the
 /// fields and the message line above says whose they are, so the row carries no label of its
 /// own, nor a hint when there are none (decided 2026-12-14).
@@ -459,6 +468,11 @@ fn hit_row(
         .width(Length::Fill)
         .align_y(iced::alignment::Vertical::Bottom);
     for (argument, arg) in event.arguments.iter().enumerate() {
+        // One that takes a variable sends the variable's value, set in the Variables group. The
+        // hit keeps its own, for when the argument has a control again.
+        if definitions.get(argument).is_some_and(|f| !f.has_control()) {
+            continue;
+        }
         let label = argument_label(definitions, argument);
         let width = argument_role(arg).width();
         args = args.push(
@@ -467,7 +481,7 @@ fn hit_row(
                 .labelled(
                     label,
                     State::default(),
-                    argument_control(fields, index, argument, arg),
+                    argument_control(fields, index, argument, arg, definitions.get(argument)),
                 )
                 .width(width),
         );
@@ -494,6 +508,7 @@ fn argument_control(
     event: usize,
     argument: usize,
     value: &OscArgument,
+    definition: Option<&FieldDef>,
 ) -> Element<'static, Message> {
     let (track, slot) = (fields.track, fields.slot);
     let field = ClipField::EventArgument { event, argument };
@@ -536,10 +551,17 @@ fn argument_control(
                     Id::ArgumentValue,
                     Number::new(""),
                 )
-                .nudge(if matches!(value, OscArgument::Int(_)) {
-                    crate::control::Nudge::integer(f64::from(i32::MIN), f64::from(i32::MAX))
-                } else {
-                    crate::control::Nudge::FLOAT
+                .nudge({
+                    let range = definition.and_then(number_range);
+                    if matches!(value, OscArgument::Int(_)) {
+                        let [min, max] =
+                            range.unwrap_or([f64::from(i32::MIN), f64::from(i32::MAX)]);
+                        crate::control::Nudge::integer(min, max)
+                    } else {
+                        range.map_or(crate::control::Nudge::FLOAT, |[min, max]| {
+                            crate::control::Nudge::continuous(min, max, 0.01)
+                        })
+                    }
                 })
                 .role(SizeRole::HitNumber)
                 .invalid(error.is_some()),
@@ -672,7 +694,7 @@ mod tests {
             OscArgument::Float(0.125),
             OscArgument::String("payload".into()),
         ] {
-            let control = argument_control(&fields, 0, 0, &value);
+            let control = argument_control(&fields, 0, 0, &value, None);
             let tree = Tree::new(&control);
             let expected_width = match value {
                 OscArgument::Bool(_) => 36.0,
@@ -690,9 +712,10 @@ mod tests {
     }
     #[test]
     fn strip_has_finite_compact_layout_and_leaves_space_for_the_lanes() {
-        let project =
-            qtable_engine::file::load(std::path::Path::new("../../examples/generic-receiver.ron"))
-                .unwrap();
+        let project = qtable_engine::file::load(std::path::Path::new(
+            "../../examples/generic-receiver.qtable",
+        ))
+        .unwrap();
         let track = &project.tracks[0];
         let clip = track.slots[0].clip.as_ref().unwrap();
         let mut future = std::pin::pin!(Renderer::new(
@@ -749,9 +772,10 @@ mod tests {
         }
     }
     fn seven_argument_clip() -> (Project, usize) {
-        let mut project =
-            qtable_engine::file::load(std::path::Path::new("../../examples/generic-receiver.ron"))
-                .unwrap();
+        let mut project = qtable_engine::file::load(std::path::Path::new(
+            "../../examples/generic-receiver.qtable",
+        ))
+        .unwrap();
         let arguments = vec![
             OscArgument::Int(0),
             OscArgument::Float(0.5),

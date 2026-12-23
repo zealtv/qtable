@@ -154,14 +154,31 @@ impl ParameterSpec {
                 .ok_or_else(|| format!("Choose one of: {}", items.join(", ")))?;
             return self.check(value);
         }
-        let value = text.parse::<f64>().map_err(|_| {
+        self.check(self.number(text)?)
+    }
+
+    /// `parse`, but a number past an end of the range gives that end: what every slider, dial and
+    /// number box makes of a typed value (as observed in Live 12 on 2026-12-22).
+    pub fn parse_to_nearest(&self, input: &str) -> Result<f64, String> {
+        if matches!(self.kind, ParameterKind::Enum(_)) {
+            return self.parse(input);
+        }
+        let value = self.number(input.trim())?;
+        self.check(if value.is_finite() {
+            value.max(self.min).min(self.max)
+        } else {
+            value
+        })
+    }
+
+    fn number(&self, text: &str) -> Result<f64, String> {
+        text.parse::<f64>().map_err(|_| {
             format!(
                 "Enter a valid {}{}",
                 self.subject().to_lowercase(),
                 self.unit.words()
             )
-        })?;
-        self.check(value)
+        })
     }
 
     /// Checks a numeric value directly, using the same range and snapping as typed edits.
@@ -374,6 +391,18 @@ mod tests {
             assert!(TRACK_DELAY.parse(input).is_err(), "{input}");
         }
         assert_eq!(TRACK_DELAY.parse("-1000").unwrap(), -1000.0);
+    }
+
+    #[test]
+    fn a_number_past_the_range_can_go_to_the_nearest_end() {
+        for (input, value) in [("5000", 1000.0), ("-5000", -1000.0), (" 2.5 ", 2.5)] {
+            assert_eq!(TRACK_DELAY.parse_to_nearest(input), Ok(value), "{input}");
+        }
+        for input in ["", "-", "abc", "NaN", "inf"] {
+            assert!(TRACK_DELAY.parse_to_nearest(input).is_err(), "{input}");
+        }
+        assert_eq!(STEPS.parse_to_nearest("4.4"), Ok(4.0));
+        assert!(MODES.parse_to_nearest("Loop").is_err());
     }
 
     #[test]

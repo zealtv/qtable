@@ -8,15 +8,16 @@ use qtable_engine::edit::{DefinitionEdit, EditReport, ProjectEdit, SurfaceEdit};
 use qtable_engine::engine::Command;
 use qtable_engine::model::{
     Control as FieldControl, DeviceId, EntryKey, FieldDef, FieldType, OscAddress, OscArgument,
-    ParameterDef, RangeEnd, SurfaceView, Track, VariableKey, VariableValues, slide_range,
+    ParameterDef, PathVariable, RangeEnd, SurfaceView, Track, VariableKey, VariableValues,
+    slide_range,
 };
 
 pub(super) mod collapsed;
-mod definitions;
+pub(super) mod definitions;
 mod groups;
 pub(super) mod reorder;
 pub(crate) mod shared;
-pub(crate) use collapsed::{FaceField, check_exact, keyboard, reset_face};
+pub(crate) use collapsed::{FaceField, check_exact, keyboard, opens_a_number, reset_face};
 pub(super) use collapsed::{column_count, width};
 mod view;
 pub(super) use view::{EDITOR_WIDTH, view};
@@ -36,9 +37,9 @@ pub(crate) enum Action {
     Select(DeviceId, EntryKey),
     /// A press on a title strip while expanded: selects the entry and arms a reorder drag.
     Grab(DeviceId, EntryKey),
-    /// A press on a PATH cell's title while expanded: selects the path variable.
+    /// A press on a VARIABLES cell's title while expanded: selects the variable.
     SelectVariable(DeviceId, VariableKey),
-    /// + Var: declare a path variable and place it at the end of the Target Path.
+    /// + Var: declare a variable and place it at the end of the Target Path.
     AddVariable(DeviceId),
     /// Where the dragged entry would land now (`reorder`).
     ReorderOver(Option<reorder::Landing>),
@@ -49,6 +50,8 @@ pub(crate) enum Action {
     SelectField(DeviceId, qtable_engine::model::FieldKey),
     /// Delete the device's selected entry.
     Remove(DeviceId),
+    /// Turn the Surface's Send at Play on or off.
+    SendAtPlay(DeviceId, bool),
     /// Add an event, or a parameter when `true`.
     Add(DeviceId, bool),
     Draft(DraftKey, String),
@@ -119,13 +122,31 @@ pub(super) fn selected(app: &App, id: DeviceId) -> Option<EntryKey> {
     entry(surface(app, id)?.1, key).map(|_| key.clone())
 }
 
-/// The selected path variable of a device, if the model still has it.
+/// The selected variable of a device, if the model still has it.
 pub(super) fn selected_variable(app: &App, id: DeviceId) -> Option<VariableKey> {
     let key = app.device_chain.variable.get(&id)?;
     surface(app, id)?.1.variable(key).map(|_| key.clone())
 }
 
-/// Selects the path variable, and its device as the only selected one.
+/// The variable whose uses the face lights: the selected one while expanded. Collapsed, where a
+/// title selects nothing, it is the one whose box was clicked last and still has the focus.
+pub(super) fn lit_variable<'a>(
+    app: &App,
+    device: &qtable_engine::model::Device,
+    surface: SurfaceView<'a>,
+) -> Option<&'a PathVariable> {
+    if device.expanded {
+        return surface.variable(&selected_variable(app, device.id)?);
+    }
+    match app.control_focus.current()?.field_key()? {
+        DraftKey::Surface(id, SurfaceField::Variable(index)) if id == device.id => {
+            surface.variables().get(index)
+        }
+        _ => None,
+    }
+}
+
+/// Selects the variable, and its device as the only selected one.
 pub(super) fn select_variable(app: &mut App, id: DeviceId, key: VariableKey) {
     set_variable(app, id, key);
     app.control_focus.clear();
@@ -356,7 +377,7 @@ fn add_variable(app: &mut App, id: DeviceId) {
     }
 }
 
-/// Delete on a selected path variable: the variable and its braces go, and hits that pinned it
+/// Delete on a selected variable: the variable and its braces go, and hits that pinned it
 /// follow again; the status bar says how many.
 fn remove_variable(app: &mut App, id: DeviceId, key: VariableKey) -> bool {
     let Some(name) = surface(app, id).and_then(|(_, t)| t.variable(&key).map(|v| v.name.clone()))
@@ -366,9 +387,9 @@ fn remove_variable(app: &mut App, id: DeviceId, key: VariableKey) -> bool {
     if let Some(report) = run(app, edit(id, SurfaceEdit::RemoveVariable(key))) {
         let hits = report.unpinned_hits;
         let notice = match hits {
-            0 => format!("Deleted path variable {name}"),
-            1 => format!("Deleted path variable {name}; 1 hit that pinned it follows again"),
-            n => format!("Deleted path variable {name}; {n} hits that pinned it follow again"),
+            0 => format!("Deleted variable {name}"),
+            1 => format!("Deleted variable {name}; 1 hit that pinned it follows again"),
+            n => format!("Deleted variable {name}; {n} hits that pinned it follow again"),
         };
         app.status.show(notice, crate::status::Severity::Notice);
         super::reconcile(app);
@@ -527,7 +548,7 @@ pub(super) fn number(text: &str) -> Result<f64, String> {
 /// Commit before a selection change can remove the exact input from the view.
 pub(crate) fn commit_exact(app: &mut App) {
     if let Some((field, _)) = app.device_chain.face.exact.clone() {
-        collapsed::commit(app, &field);
+        collapsed::leave(app, &field);
     }
 }
 
@@ -584,7 +605,7 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<crate::messages::Mes
                 && app.project_generation == generation
                 && app.device_chain.face.exact.as_ref() == Some(&(field.clone(), text))
             {
-                crate::gesture_steps::isolated(app, |app| collapsed::commit(app, &field));
+                crate::gesture_steps::isolated(app, |app| collapsed::leave(app, &field));
             }
         }
         Action::Reset(field) => collapsed::reset(app, field),
@@ -617,6 +638,10 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<crate::messages::Mes
             app.drafts.errors.remove(&key);
         }
         Action::Submit(key) => submit(app, key),
+        Action::SendAtPlay(id, on) => {
+            let edit = edit(id, SurfaceEdit::SetSendAtPlay(on));
+            crate::edit_actions::run_edit(app, Command::Edit(edit));
+        }
         Action::MakeUnique(id) => shared::make_unique(app, id),
         Action::ChooseDefinition(id) => shared::choose_definition(app, id),
         Action::UseDefinition(id, definition) => shared::use_definition(app, id, definition),
@@ -748,14 +773,7 @@ pub(crate) fn submit(app: &mut App, key: DraftKey) {
             );
             // After the edit, which clears the status bar's transient text on landing.
             if let (Some(_), Some(notice)) = (landed, notice) {
-                // What the edit itself reported (a Default or a held value that moved) stays.
-                let said = match app.status.message() {
-                    Some(earlier) if app.status.severity() == crate::status::Severity::Notice => {
-                        format!("{notice}; {earlier}")
-                    }
-                    _ => notice,
-                };
-                app.status.show(said, crate::status::Severity::Notice);
+                notice_first(app, notice);
             }
         }
         Ok(None) => app.drafts.forget(key),
@@ -764,6 +782,17 @@ pub(crate) fn submit(app: &mut App, key: DraftKey) {
             app.status.show_error(error);
         }
     }
+}
+
+/// Shows `notice`, then what the edit itself reported (a Default or a held value that moved).
+fn notice_first(app: &mut App, notice: String) {
+    let said = match app.status.message() {
+        Some(earlier) if app.status.severity() == crate::status::Severity::Notice => {
+            format!("{notice}; {earlier}")
+        }
+        _ => notice,
+    };
+    app.status.show(said, crate::status::Severity::Notice);
 }
 
 /// Commits the selected variable's Name (a rename, which rewrites its braces in the Target
@@ -789,6 +818,15 @@ fn submit_variable(app: &mut App, key: DraftKey, id: DeviceId, field: SurfaceFie
                 Command::Edit(edit(id, change)),
                 Some(key),
             );
+            // A name arguments take is every sharing Surface's: the rename reached them all.
+            if let Some(report) = report.as_ref().filter(|r| r.shared_definition_users > 1)
+                && field == SurfaceField::VariableName
+            {
+                notice_first(
+                    app,
+                    format!("Renamed on {} Surfaces", report.shared_definition_users),
+                );
+            }
             // A narrower set unpins the hits whose value it no longer holds.
             match report.map_or(0, |r| r.unpinned_hits) {
                 0 => {}
@@ -810,11 +848,15 @@ fn submit_variable(app: &mut App, key: DraftKey, id: DeviceId, field: SurfaceFie
 }
 
 #[cfg(test)]
+mod argument_variable_tests;
+#[cfg(test)]
 mod path_tests;
 #[cfg(test)]
 mod shared_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod variable_mark_tests;
 
 pub(super) fn argument(kind: FieldType, text: &str) -> Result<OscArgument, String> {
     match kind {
@@ -944,7 +986,8 @@ fn definition_edit(
         DefinitionField::Threshold => DefinitionEdit::SetFieldThreshold {
             entry,
             field: key,
-            threshold: number(text)?,
+            // Never below none; past the largest Float it stays refused, as Min and Max are.
+            threshold: number(text)?.max(0.0),
         },
         DefinitionField::OptionLabel(index) | DefinitionField::OptionValue(index) => {
             let mut options = field.options.clone();

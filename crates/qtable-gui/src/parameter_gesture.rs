@@ -282,6 +282,10 @@ pub(crate) fn subject_track(
         Subject::Receiver(_)
         | Subject::ReceiverNode(_)
         | Subject::ReceiverForm(..)
+        | Subject::ReceiverImport(..)
+        | Subject::Sent(_)
+        | Subject::PresetFolder(_)
+        | Subject::Preset(_)
         | Subject::Monitor(_) => None,
     }
 }

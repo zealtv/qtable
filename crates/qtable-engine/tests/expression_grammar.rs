@@ -345,7 +345,7 @@ fn each_call_draws_on_its_own_spelling_wherever_it_sits() {
 
 #[test]
 fn a_scope_word_and_a_dot_is_kept_for_reads() {
-    for scope in ["track", "mixer", "var"] {
+    for scope in ["track", "mixer"] {
         let name = format!("{scope}.wav");
         assert_eq!(
             refused(&format!("pick({name}, b)"), Place::Argument),
@@ -370,6 +370,10 @@ fn a_scope_word_and_a_dot_is_kept_for_reads() {
         argument(&format!("pick(\"{name}\", b)"));
     }
     argument("pick(clip, set)");
+    // `var` alone is a name, as `path` is; with a dot it reads a variable.
+    argument("pick(var, path)");
+    assert_eq!(argument("pick(var.wav, 1)").references().len(), 1);
+    assert!(argument("pick(\"var.wav\", b)").references().is_empty());
     // Each hint offers only a spelling that works where the read stands.
     assert_eq!(
         refused("track.n", Place::Argument),
@@ -693,7 +697,7 @@ fn an_older_set_opens_with_its_number_only_and_scoped_names_quoted() {
             ("Expr(\"rand(0.2, 0.8)\")", "Expr(\"pick(1/4, 1/8)\")"),
             (
                 "Expr(\"pick(intro, \\\"two words\\\")\")",
-                "Expr(\"pick( hit.wav , 2024-01-05, kick-1, 50%, \\\"x\\\")\")",
+                "Expr(\"pick( hit.wav , var.wav, 2024-01-05, kick-1, 50%, \\\"x\\\")\")",
             ),
         ],
     );
@@ -702,7 +706,7 @@ fn an_older_set_opens_with_its_number_only_and_scoped_names_quoted() {
     assert_eq!(texts[0], "/{pick(\"1-2\", 5)}/debug/id 1");
     assert_eq!(
         texts[1],
-        "/trig/gain {pick(\"1/4\", \"1/8\")} {pick( \"hit.wav\" , \"2024-01-05\", kick-1, 50%, \"x\")}"
+        "/trig/gain {pick(\"1/4\", \"1/8\")} {pick( \"hit.wav\" , \"var.wav\", \"2024-01-05\", kick-1, 50%, \"x\")}"
     );
     // The same text in a set of this format reads as arithmetic.
     let current = older.replacen(

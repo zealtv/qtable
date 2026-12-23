@@ -17,7 +17,8 @@ pub(super) struct Control {
     pub output: TrackId,
     /// The full address; under a variable path, with the Target Path's braces in place.
     pub address: String,
-    /// Under a variable path: the address the slot resolves at each send.
+    /// Under a variable path, or with an argument that takes a variable: what the slot resolves
+    /// at each send.
     pub variables: Option<Arc<VariableAddress>>,
     /// The value in its receiver's OSC type and units.
     pub send: SendValues,
@@ -303,7 +304,8 @@ impl Controls {
 pub struct PreparedProject {
     project: crate::ingress::ValidatedProject,
     controls: Controls,
-    /// Whether the slots this update brings owe no send: an import, its undo and its redo.
+    /// Whether the slots this update brings owe no send: an import or a preset's load, its undo
+    /// and its redo.
     quiet: bool,
 }
 
@@ -390,7 +392,11 @@ fn track_controls(project: &Project, track: &Track, templates: &mut Templates) -
                 let Some(send) = prepared.template.convert(values) else {
                     continue;
                 };
-                let template = view.parameter_template(&entry.path);
+                let piece = view.piece(&entry.path);
+                let fills = entry.fields.iter().any(|field| field.variable.is_some());
+                let template = view
+                    .parameter_template(&entry.path)
+                    .or_else(|| fills.then(|| piece.clone()));
                 let variables = template.as_ref().map(|template| {
                     let (parameter, list) = variables.get_or_insert_with(|| {
                         (
@@ -398,16 +404,16 @@ fn track_controls(project: &Project, track: &Track, templates: &mut Templates) -
                             view.variables().into(),
                         )
                     });
-                    (template, &*parameter, &*list)
+                    (template, &*parameter, &*list, &entry.fields[..])
                 });
                 push(
                     &mut controls,
                     &routes,
                     target(&prepared.key),
-                    &view.piece(&entry.path),
+                    &piece,
                     variables,
                     SendValues(send.into()),
-                    prepared.mode,
+                    (prepared.mode, view.instance.send_at_play),
                     &prepared.thresholds,
                 );
             }
@@ -430,7 +436,7 @@ fn track_controls(project: &Project, track: &Track, templates: &mut Templates) -
                 &piece,
                 None,
                 send,
-                parameter.output.send_mode,
+                (parameter.output.send_mode, true),
                 &thresholds,
             );
         }
@@ -438,36 +444,43 @@ fn track_controls(project: &Project, track: &Track, templates: &mut Templates) -
     controls
 }
 
-/// One parameter's control for each of the strip's routes. Under a variable path, `variables`
-/// holds the piece with its braces, the Surface's `TARGET_PATH` parameter and its variables: each
-/// control then carries the address its slot resolves at every send, else the stored value's.
+/// The piece with its braces, the Surface's `TARGET_PATH` parameter, its variables and the
+/// parameter's arguments.
+type Taken<'a> = (
+    &'a crate::model::OscAddress,
+    &'a ParameterRef,
+    &'a Arc<[crate::model::PathVariable]>,
+    &'a [crate::model::FieldDef],
+);
+
+/// One parameter's control for each of the strip's routes. Where its address or an argument takes
+/// a variable, `variables` holds what gives it: each control then carries what its slot resolves at
+/// every send, else the stored value's address.
+/// `mode` comes with whether the parameter also sends by itself (`Settings::send_at_play`).
 #[allow(clippy::too_many_arguments)]
 fn push(
     controls: &mut Vec<Control>,
     routes: &[crate::model::ParameterRoute],
     target: ParameterRef,
     piece: &crate::model::OscAddress,
-    variables: Option<(
-        &crate::model::OscAddress,
-        &ParameterRef,
-        &Arc<[crate::model::PathVariable]>,
-    )>,
+    variables: Option<Taken>,
     send: SendValues,
-    mode: crate::model::SendMode,
+    (mode, send_at_play): (crate::model::SendMode, bool),
     thresholds: &Arc<[f64]>,
 ) {
     let source = target.source();
     for route in routes {
         #[cfg(test)]
         built::control();
-        let (address, variables) = match variables.and_then(|(template, parameter, list)| {
-            let address = route.address(template);
-            let variables = VariableAddress::new(&address, parameter.clone(), list)?;
-            Some((address, Some(Arc::new(variables))))
-        }) {
-            Some(routed) => routed,
-            None => (route.address(piece), None),
-        };
+        let (address, variables) =
+            match variables.and_then(|(template, parameter, list, fields)| {
+                let address = route.address(template);
+                let variables = VariableAddress::new(&address, parameter.clone(), list, fields)?;
+                Some((address, Some(Arc::new(variables))))
+            }) {
+                Some(routed) => routed,
+                None => (route.address(piece), None),
+            };
         controls.push(Control {
             source,
             target: target.clone(),
@@ -479,6 +492,7 @@ fn push(
                 mode,
                 thresholds: Arc::clone(thresholds),
                 delay_ms: route.delay_ms,
+                send_at_play,
             },
         });
     }

@@ -106,6 +106,19 @@ impl Nudge {
     }
 }
 
+/// The digit, minus or point that starts a number at a selected control.
+pub(crate) fn opens_a_number(key: &Key, modifiers: Modifiers) -> Option<&str> {
+    if modifiers.command() || modifiers.control() || modifiers.alt() {
+        return None;
+    }
+    let Key::Character(text) = key else {
+        return None;
+    };
+    text.chars()
+        .all(|c| c.is_ascii_digit() || c == '-' || c == '.')
+        .then_some(text.as_str())
+}
+
 pub(super) fn arrow(key: &Key, modifiers: Modifiers) -> Option<bool> {
     if modifiers.intersects(Modifiers::ALT | Modifiers::CTRL | Modifiers::LOGO) {
         return None;

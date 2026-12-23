@@ -52,6 +52,8 @@ mod meter_raster;
 mod meter_setting;
 mod meter_state;
 mod mixer_band;
+#[cfg(test)]
+mod number_box_tests;
 mod output_band;
 mod output_detail;
 mod outputs;
@@ -66,6 +68,7 @@ mod sections_menu;
 mod selection;
 mod settings_pane;
 mod shortcuts;
+mod sidebar;
 mod source_name;
 mod stage_settings;
 mod state_capture;
@@ -116,6 +119,8 @@ fn main() -> iced::Result {
                 initial_path.clone(),
             );
             app.chrome = chrome;
+            app.presets
+                .use_folder(qtable_engine::library::user_folder());
             if let Err(error) = app.remote.start() {
                 app.status.show_error(error);
             }
@@ -204,6 +209,9 @@ fn window_event(event: iced::Event, status: iced::event::Status) -> Option<Messa
             Some(Message::CheckFieldFocus)
         }
         iced::Event::Window(iced::window::Event::Unfocused) => Some(Message::ReleaseKeys),
+        iced::Event::Window(iced::window::Event::Focused) => {
+            Some(Message::Presets(browser::presets::Action::Rescan))
+        }
         iced::Event::Window(iced::window::Event::Resized(size)) => {
             Some(Message::WindowResized(size))
         }

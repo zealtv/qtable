@@ -103,7 +103,7 @@ pub enum Message {
     Argument(TrackId, usize, usize, usize, String, String),
     /// The Chance field's text for one hit: a whole percentage from 0 to 100.
     HitChance(TrackId, usize, usize, String),
-    /// A Path field's text for the hits it edits: a value pins it on every one, empty clears it.
+    /// A Variables field's text for the hits it edits: a value pins it on every one, empty clears it.
     HitPath(TrackId, usize, Vec<usize>, hit_path::FieldRef, String),
     /// The Message field's text: retypes the selected message lane, or adds one.
     TypedLane(TrackId, usize, String),
