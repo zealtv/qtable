@@ -238,6 +238,7 @@ fn the_blank_area_right_of_the_last_track_says_there_is_no_track() {
         &cols,
         &[20.0],
         None,
+        app.theme,
     );
     let viewport = Rectangle::new(Point::ORIGIN, Size::new(600.0, 400.0));
     draw(
@@ -364,6 +365,7 @@ fn rendered_columns_clip_hit_testing_and_follow_scrolled_coordinates() {
         &cols,
         &[20.0],
         None,
+        app.theme,
     );
     let viewport = Rectangle::new(Point::new(50.0, 40.0), Size::new(70.0, 100.0));
     draw(

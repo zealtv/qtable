@@ -330,7 +330,13 @@ fn browser_tooltip_clears_its_switch_at_the_top_window_edge() {
     use iced::advanced::{Layout, Shell, layout, widget::Tree};
     use iced::{Point, Rectangle, Size, Vector, mouse};
     for open in [false, true] {
-        let mut element = toggle("▶", "Browser (⌘⌥B)", Region::Browser, open);
+        let mut element = toggle(
+            "▶",
+            "Browser (⌘⌥B)",
+            Region::Browser,
+            open,
+            crate::control::LIVE_DARK,
+        );
         let renderer = crate::grid::test_renderer();
         let mut tree = Tree::new(&element);
         let viewport = Rectangle::with_size(Size::new(896.0, 672.0));

@@ -37,8 +37,7 @@ impl Timeline {
                 point.y < RULER_HEIGHT
                     && (point.x < layout.label
                         || self
-                            .axis(layout, style::TEXT)
-                            .brace(style::TEXT)
+                            .axis(layout, self.theme.control_foreground)
                             .part_at(point)
                             .is_none())
             }

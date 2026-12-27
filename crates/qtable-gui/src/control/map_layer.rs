@@ -7,6 +7,7 @@
 //! leaves the widget tree below it, with its scroll offsets and focus, untouched.
 use super::Theme;
 use super::help::{Declared, DeclaredRegions};
+use super::viewport::Cut;
 use iced::advanced::text::{self, Renderer as _};
 use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Layout, Renderer as _, Shell, Widget, layout, overlay, renderer};
@@ -44,7 +45,9 @@ pub(crate) fn map_layer<'a, M: 'a>(
 }
 
 /// Every mappable region of `operate`'s tree that shows on screen, in drawing order. A region
-/// scrolled out of its scrollable's viewport is cut to what remains, or dropped.
+/// scrolled out of its scrollable's viewport is cut to what remains, or dropped, and so is one that
+/// reaches past the canvas that declares it or under what is pinned over it: the blue ends where the
+/// drawing does.
 pub(crate) fn collect(operate: impl FnOnce(&mut dyn Operation)) -> Vec<(Rectangle, ControlRef)> {
     let mut found = Vec::new();
     let mut collector = Collector {
@@ -60,7 +63,8 @@ struct Frame {
     shift: Vector,
 }
 
-/// Where an operation's bounds show in the window: each scrollable it is inside moves and cuts them.
+/// Where an operation's bounds show in the window: each scrollable it is inside moves and cuts them, and
+/// each `Cut` cuts them.
 #[derive(Default)]
 pub(super) struct Shown {
     frames: Vec<Frame>,
@@ -87,6 +91,15 @@ impl Shown {
         self.pending = Some(Frame {
             clip: bounds + shift,
             shift: shift - translation,
+        });
+    }
+
+    /// A `Cut`, for what the next `enter` goes into.
+    fn cut(&mut self, bounds: Rectangle) {
+        let shift = self.shift();
+        self.pending = Some(Frame {
+            clip: bounds + shift,
+            shift,
         });
     }
 
@@ -149,8 +162,12 @@ impl Operation for Collector<'_> {
             self.add(bounds, declared.0.clone());
         } else if let Some(regions) = state.downcast_ref::<DeclaredRegions>() {
             for (rect, control) in &regions.0 {
-                self.add(*rect, control.clone());
+                if let Some(drawn) = rect.intersection(&bounds) {
+                    self.add(drawn, control.clone());
+                }
             }
+        } else if state.is::<Cut>() {
+            self.shown.cut(bounds);
         }
     }
 }
@@ -360,23 +377,30 @@ const SELECTED_FRAME: f32 = 2.0;
 fn paint(renderer: &mut Renderer, theme: &Theme, ink: Color, rect: Rectangle, mark: Option<&Mark>) {
     let mapped = mark.is_some_and(|mark| mark.label.is_some());
     let selected = mark.is_some_and(|mark| mark.selected);
-    let blue = Color {
-        a: if mapped { MAPPED_ALPHA } else { MAPPABLE_ALPHA },
-        ..ink
-    };
+    let strength = if mapped { MAPPED_ALPHA } else { MAPPABLE_ALPHA };
+    let blue = super::theme::faded(ink, strength);
     renderer.fill_quad(
         renderer::Quad {
             bounds: rect,
             border: Border {
                 color: theme.control_selection_frame,
-                width: if selected { SELECTED_FRAME } else { 0.0 },
-                radius: theme.corner_control.into(),
+                width: if selected {
+                    theme.pixels.line(SELECTED_FRAME)
+                } else {
+                    0.0
+                },
+                radius: crate::style::detail::CORNER_CONTROL.into(),
             },
             ..Default::default()
         },
         blue,
     );
     if let Some(label) = mark.and_then(|mark| mark.label.as_ref()) {
+        let label_ink = if ink == theme.learn_key {
+            theme.key_label
+        } else {
+            theme.map_label
+        };
         renderer.fill_text(
             text::Text {
                 content: label.clone(),
@@ -390,7 +414,7 @@ fn paint(renderer: &mut Renderer, theme: &Theme, ink: Color, rect: Rectangle, ma
                 wrapping: text::Wrapping::None,
             },
             Point::new(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0),
-            Color::WHITE,
+            label_ink,
             rect,
         );
     }

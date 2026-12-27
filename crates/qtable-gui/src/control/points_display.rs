@@ -25,7 +25,9 @@
 use super::Theme;
 use super::cached::Cached;
 use super::measure::{self, Face, width_kept};
-use iced::widget::canvas::{self, Frame, Geometry, LineDash, Path, Program, Stroke, Text};
+use super::theme::faded;
+use crate::control::pixels::Frame;
+use iced::widget::canvas::{self, Geometry, LineDash, Path, Program, Stroke, Text};
 use iced::{Color, Element, Point, Rectangle, Renderer, Size, Vector, mouse};
 use std::sync::Arc;
 
@@ -36,6 +38,15 @@ pub(crate) use handles::{Drag, Handle, Handles, Moved};
 const DOT: f32 = 2.0;
 /// How much of the ink a disc keeps, so overlapping discs show where they stack.
 const DISC_ALPHA: f32 = 0.4;
+/// The dark rim under a guide's lines, which keeps them clear of the points.
+const HALO_ALPHA: f32 = 0.55;
+/// The plate under the word in the corner.
+const PLATE_ALPHA: f32 = 0.85;
+/// The lines through the room while its centre is dragged, and the ground inside the centre's square.
+const THROUGH_ALPHA: f32 = 0.22;
+const CENTRE_ALPHA: f32 = 0.6;
+/// How far a dashed guide goes toward its ground.
+const DASHED_DIM: f32 = 0.2;
 /// The margin between the box's edge and the room's outline, so the outline is a line of its own
 /// whatever the room's shape, never one with the box's edge.
 const INSET: f32 = 2.0;
@@ -397,30 +408,40 @@ fn crisp(at: Point) -> Point {
     Point::new(at.x.floor() + 0.5, at.y.floor() + 0.5)
 }
 
-/// `amount` of `colour`.
-fn faded(colour: Color, amount: f32) -> Color {
-    Color {
-        a: colour.a * amount,
-        ..colour
-    }
+fn square(at: Point, side: f32) -> Rectangle {
+    let half = Vector::new(side / 2.0, side / 2.0);
+    Rectangle::new(at - half, Size::new(side, side))
 }
 
-fn square(at: Point, side: f32) -> Path {
-    let half = Vector::new(side / 2.0, side / 2.0);
-    Path::rectangle(at - half, Size::new(side, side))
+/// A square's outline in `ink`, on a halo that parts it from the points.
+fn halo_and_edge(frame: &mut Frame, square: Rectangle, halo: Color, ink: Color) {
+    frame.outline(square, halo, 3.0);
+    frame.outline(square, ink, 1.0);
+}
+
+/// Two lines as one shape, each from an end to the next, so that where they cross isn't drawn twice.
+fn cross(frame: &mut Frame, ends: [Point; 4], ink: Color) {
+    let pixels = frame.pixels();
+    let path = Path::new(|path| {
+        for pair in ends.chunks(2) {
+            path.move_to(pixels.corner(pair[0], 1.0));
+            path.line_to(pixels.corner(pair[1], 1.0));
+        }
+    });
+    frame.stroke(&path, line(ink, pixels.line(1.0)));
 }
 
 /// The layer under the points: the box, the room and its figures.
 fn paint_room(frame: &mut Frame, size: Size, scene: &Scene, theme: &Theme) {
     frame.fill_rectangle(Point::ORIGIN, size, theme.display_background);
     let room = room_rect(&scene.room, size);
-    let outline = Path::rectangle(
+    let outline = Rectangle::new(
         Point::new(room.x + 0.5, room.y + 0.5),
         Size::new((room.width - 1.0).max(0.0), (room.height - 1.0).max(0.0)),
     );
-    frame.stroke(&outline, line(theme.display_outline, 1.0));
+    frame.outline(outline, theme.display_outline, 1.0);
     for words in figures(scene, size) {
-        words.draw(frame, FIGURE_SIZE, theme.text_disabled);
+        words.draw(frame, FIGURE_SIZE, theme.surface_hint);
     }
 }
 
@@ -459,11 +480,8 @@ fn paint_over(
     if let Some((dot, label)) = pointed.and_then(|(at, label)| Some((scene.dots.get(*at)?, label)))
     {
         let at = crisp(place(&scene.room, size, dot.x, dot.y));
-        frame.stroke(
-            &square(at, FRAME),
-            line(faded(theme.display_background, 0.55), 3.0),
-        );
-        frame.stroke(&square(at, FRAME), line(theme.display_held, 1.0));
+        let halo = faded(theme.display_background, HALO_ALPHA);
+        halo_and_edge(frame, square(at, FRAME), halo, theme.display_held);
         let width = width_kept(label, Face::canvas(WORD_SIZE));
         let right = at.x + FRAME / 2.0 + 3.0;
         let left = at.x - FRAME / 2.0 - 3.0 - width;
@@ -475,7 +493,7 @@ fn paint_over(
         Words::new(label.clone(), x, at.y, WORD_SIZE).draw(frame, WORD_SIZE, theme.display_held);
     }
     if let Some(plate) = plate(scene.word, size) {
-        let fill = faded(theme.surface_background, 0.85);
+        let fill = faded(theme.surface_background, PLATE_ALPHA);
         frame.fill_rectangle(plate.position(), plate.size(), fill);
         Words::new(
             scene.word.to_owned(),
@@ -500,7 +518,7 @@ fn paint_guide(
         Line::Solid => (theme.display_guide, None),
         // One step dimmer: it holds nothing that is there.
         Line::Dashed(word) => (
-            super::theme::blend(theme.display_guide, theme.display_background, 0.2),
+            super::theme::blend(theme.display_guide, theme.display_background, DASHED_DIM),
             Some(word),
         ),
     };
@@ -511,7 +529,7 @@ fn paint_guide(
             rest
         }
     };
-    let halo = line(faded(theme.display_background, 0.55), 3.0);
+    let halo = faded(theme.display_background, HALO_ALPHA);
     let centre = crisp(on.centre);
     if on.radius > 0.0 {
         let circle = Path::circle(on.centre, on.radius);
@@ -522,41 +540,41 @@ fn paint_guide(
                 offset: 0,
             };
         }
-        frame.stroke(&circle, halo);
+        frame.stroke(&circle, line(halo, 3.0));
         frame.stroke(&circle, drawn);
     }
     if dragged == Some(Handle::Centre) {
         // Lines through the room, to place the cross by.
         let room = room_rect(room, size);
-        let through = Path::new(|path| {
-            path.move_to(Point::new(centre.x, room.y));
-            path.line_to(Point::new(centre.x, room.y + room.height));
-            path.move_to(Point::new(room.x, centre.y));
-            path.line_to(Point::new(room.x + room.width, centre.y));
-        });
-        frame.stroke(&through, line(faded(theme.display_held, 0.22), 1.0));
+        let ends = [
+            Point::new(centre.x, room.y),
+            Point::new(centre.x, room.y + room.height),
+            Point::new(room.x, centre.y),
+            Point::new(room.x + room.width, centre.y),
+        ];
+        cross(frame, ends, faded(theme.display_held, THROUGH_ALPHA));
     }
     let boxed = square(centre, SQUARE);
     let arm = SQUARE / 2.0;
-    let cross = Path::new(|path| {
-        path.move_to(Point::new(centre.x - arm, centre.y));
-        path.line_to(Point::new(centre.x + arm, centre.y));
-        path.move_to(Point::new(centre.x, centre.y - arm));
-        path.line_to(Point::new(centre.x, centre.y + arm));
-    });
-    frame.stroke(&boxed, halo);
-    frame.fill(&boxed, faded(theme.display_background, 0.6));
-    frame.stroke(&boxed, line(ink(Handle::Centre), 1.0));
-    frame.stroke(&cross, line(ink(Handle::Centre), 1.0));
+    let arms = [
+        Point::new(centre.x - arm, centre.y),
+        Point::new(centre.x + arm, centre.y),
+        Point::new(centre.x, centre.y - arm),
+        Point::new(centre.x, centre.y + arm),
+    ];
+    frame.outline(boxed, halo, 3.0);
+    frame.fill_area(boxed, faded(theme.display_background, CENTRE_ALPHA));
+    frame.outline(boxed, ink(Handle::Centre), 1.0);
+    cross(frame, arms, ink(Handle::Centre));
     let node = square(crisp(on.node), NODE - 1.0);
     let filled = if dragged == Some(Handle::Ring) {
         theme.display_held
     } else {
         theme.display_background
     };
-    frame.stroke(&node, halo);
-    frame.fill(&node, filled);
-    frame.stroke(&node, line(ink(Handle::Ring), 1.0));
+    frame.outline(node, halo, 3.0);
+    frame.fill_area(node, filled);
+    frame.outline(node, ink(Handle::Ring), 1.0);
     if let Some(words) = start.and_then(|word| ring_word(word, on, size)) {
         words.draw(frame, FIGURE_SIZE, rest);
     }
@@ -577,11 +595,14 @@ pub(crate) fn view<'a, M: 'a>(
     size: Size,
     handles: Option<Handles<'a, M>>,
 ) -> Element<'a, M> {
-    canvas::Canvas::new(Display {
-        scene,
-        theme: *theme,
-        handles,
-    })
+    crate::control::pixels::Canvas::new(
+        theme.pixels,
+        Display {
+            scene,
+            theme: *theme,
+            handles,
+        },
+    )
     .width(size.width)
     .height(size.height)
     .into()
@@ -660,7 +681,9 @@ impl<M> Program<M> for Display<'_, M> {
         };
         let draw = |cached: &Cached<Key>, key: Key, paint: &dyn Fn(&mut Frame, &Key)| {
             cached.refresh(&key);
-            (cached.cache).draw(renderer, size, |frame| paint(frame, &key))
+            (cached.cache).draw(renderer, self.theme.pixels, size, |frame| {
+                paint(frame, &key)
+            })
         };
         vec![
             draw(&state.room, layer(bare, None), &|frame, key| {

@@ -1,5 +1,5 @@
 use super::*;
-use qtable_engine::model::{Colour, SceneId, TrackId, TrackKind};
+use qtable_engine::model::{Colour, LIVE_CLIP_PALETTE, SceneId, TrackId, TrackKind};
 
 fn labels(entries: &[Entry]) -> Vec<&'static str> {
     entries
@@ -83,15 +83,13 @@ fn paste_is_enabled_only_with_something_on_the_clipboard() {
 }
 
 #[test]
-fn the_palette_fills_five_rows_of_fourteen() {
-    assert_eq!(LIVE_CLIP_PALETTE.len(), 70);
-    assert_eq!(LIVE_CLIP_PALETTE.len() / SWATCHES_PER_ROW, 5);
+fn a_clip_menu_is_tall_enough_for_the_palette() {
+    let clip = Some((LIVE_CLIP_PALETTE[0], true));
     assert!(
-        height(&slot_entries(
-            Some((LIVE_CLIP_PALETTE[0], true)),
-            true,
-            false
-        )) > palette_h()
+        height(
+            crate::control::pixels::Pixels::UNFITTED,
+            &slot_entries(clip, true, false)
+        ) > palette_h()
     );
 }
 
@@ -314,23 +312,4 @@ fn slot_and_header_menus_offer_tracks_only_where_they_can_paste() {
         enabled(&current_entries(&app, MenuTarget::Header(source)), "Paste"),
         Some(false)
     );
-}
-
-#[test]
-fn colour_swatches_are_square_in_every_state() {
-    let colour = Colour {
-        red: 10,
-        green: 20,
-        blue: 30,
-    };
-    for current in [false, true] {
-        for status in [
-            button::Status::Active,
-            button::Status::Hovered,
-            button::Status::Pressed,
-        ] {
-            let style = swatch_style(colour, current, status);
-            assert_eq!(style.border.radius, iced::border::Radius::from(0.0));
-        }
-    }
 }

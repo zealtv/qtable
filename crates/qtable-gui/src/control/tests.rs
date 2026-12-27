@@ -256,7 +256,7 @@ fn swapping_the_theme_reskins_every_kind() {
         chosen_default: Color::from_rgb(0.1, 0.2, 0.9),
         control_background: Color::from_rgb(0.3, 0.0, 0.0),
         chosen_alternative: Color::from_rgb(0.0, 0.4, 0.0),
-        display_background: Color::from_rgb(0.0, 0.0, 0.3),
+        field_background: Color::from_rgb(0.0, 0.0, 0.3),
         ..LIVE_DARK
     };
     let lit = state(Lit::On, true);
@@ -275,7 +275,7 @@ fn swapping_the_theme_reskins_every_kind() {
     );
     assert_eq!(
         Dropdown.look(&custom, State::default(), idle).fill,
-        custom.display_background
+        custom.field_background
     );
     assert_eq!(
         FollowToggle.look(&custom, lit, idle).fill,
@@ -653,6 +653,7 @@ fn a_text_button_keeps_its_row_height_when_squeezed() {
 #[test]
 fn tooltip_leaves_its_trigger_layout_alone() {
     let mut element: iced::Element<'_, TestMessage> = tooltip(
+        &crate::control::LIVE_DARK,
         iced::widget::Space::new().width(40).height(20),
         "Stop All Clips",
         iced::widget::tooltip::Position::Top,
@@ -812,8 +813,8 @@ fn label_ink_follows_the_control_state_and_matches_the_old_fixed_ink_when_enable
     };
     let enabled = text.look(&LIVE_DARK, state(Lit::Off, true), Interaction::Idle);
     let disabled = text.look(&LIVE_DARK, state(Lit::Off, false), Interaction::Idle);
-    assert_eq!(enabled.ink, crate::style::TEXT);
-    assert_eq!(disabled.ink, crate::style::DISABLED);
+    assert_eq!(enabled.ink, crate::control::LIVE_DARK.control_foreground);
+    assert_eq!(disabled.ink, crate::control::LIVE_DARK.text_disabled);
 }
 
 /// The focus ids a Number box publishes for each of `presses` left presses on it; `on_reset`
@@ -1493,4 +1494,37 @@ fn a_button_in_a_strip_shorter_than_a_control_takes_the_compact_label() {
 fn pad(shape: pad::Shape) -> pad::Pad {
     let size = Size::new(22.0, 16.0);
     pad::Pad { size, shape }
+}
+
+/// Light frames what Dark draws flat, and a lit button as an unlit one.
+#[test]
+fn light_frames_the_buttons_that_dark_draws_flat() {
+    use super::canvas_kinds::FollowToggle;
+    let button = Button {
+        face: Face::Text("Save".into()),
+        latched: false,
+    };
+    let idle = Interaction::Idle;
+    let flat = button.look(&LIVE_DARK, state(Lit::Off, true), idle);
+    assert_eq!(flat.frame, flat.fill);
+    for lit in [Lit::Off, Lit::On] {
+        let framed = button.look(&LIVE_LIGHT, state(lit, true), idle);
+        assert_eq!(framed.frame, LIVE_LIGHT.mark_frame);
+        let follow = FollowToggle.look(&LIVE_LIGHT, state(lit, true), idle);
+        assert_eq!(follow.frame, LIVE_LIGHT.mark_frame);
+        let follow = FollowToggle.look(&LIVE_DARK, state(lit, true), idle);
+        assert_eq!(follow.frame, LIVE_DARK.control_on_foreground);
+    }
+}
+
+/// A dropdown under the pointer takes a frame that stands out more than the one it has at rest.
+#[test]
+fn a_hovered_dropdown_stands_out_in_both_themes() {
+    let frame = |theme: &Theme, interaction| {
+        let look = Dropdown.look(theme, state(Lit::Off, true), interaction);
+        look.frame.into_rgba8()[0].abs_diff(look.fill.into_rgba8()[0])
+    };
+    for theme in [LIVE_DARK, LIVE_LIGHT] {
+        assert!(frame(&theme, Interaction::Hovered) > frame(&theme, Interaction::Idle));
+    }
 }

@@ -89,7 +89,7 @@ nothing: the row holds no message, or it reads something its Surface doesn't hav
 the track. It is missing on every row while the device is off, or while the track is muted or has no active output to send
 to. Pointing at a row sends nothing, and a note, a key or a clip leaves the line as it is.
 
-**That a row fired.** Its pad flashes white, however it was fired: by hand, by a note, by a key or by a clip.
+**That a row fired.** Its pad flashes, however it was fired: by hand, by a note, by a key or by a clip.
 
 **Where it is in a long list.** From eight rows the list scrolls, and its scrollbar has a tick for each row.
 A tick lights white when its row fires and fades within a second, so you see a row fire that is out of view. While the device
@@ -139,6 +139,10 @@ selected. Otherwise the device shows its first line that isn't a comment and how
 (`/cue/go 14  +2 lines`), or, while collapsed, its name when it has one. The new-row field types one row per line:
 Shift-Return there adds the row, as Return does. See [Typing a
 block](expressions.md#typing-a-block).
+
+While you type, a list offers the names an expression or a setter takes there, as in a clip's Message field
+([The list of names](expressions.md#the-list-of-names)). In the new-row field, where a brace may also open a
+fill, it waits for a name's second letter.
 
 Several lines pasted into a selected row become lines of that row, up to 16, and Return keeps them.
 A pasted list in the new-row field still makes separate rows. Fill is for that field: a fill group

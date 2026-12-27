@@ -18,11 +18,11 @@
 //!
 //! It prints the mean, the 95th percentile and the worst of each, and the busiest strip's marks.
 use super::*;
+use crate::control::pixels::Frame;
 use crate::control::{ControlKind, Interaction, Meter, State};
 use crate::messages::Message;
 use crate::meter_setting::MeterChoice;
 use crate::update::update;
-use iced::widget::canvas::Frame;
 use qtable_engine::engine::{Command, Engine};
 use qtable_engine::model::*;
 use std::time::{Duration, Instant};
@@ -112,7 +112,7 @@ fn paint_meters(app: &App, strips: &[TrackId], renderer: &iced::Renderer) {
             (None, None) => Meter::new(&app.theme, face.marks, state),
         };
         let look = meter.look(&app.theme, State::default(), Interaction::Idle);
-        let mut frame = Frame::new(renderer, size);
+        let mut frame = Frame::new(renderer, app.theme.pixels, size);
         meter.paint(&mut frame, iced::Rectangle::with_size(size), &look);
         let _ = frame.into_geometry();
     }

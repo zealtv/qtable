@@ -24,6 +24,8 @@ pub(super) struct Fields<'a> {
     pub(super) drafts: &'a HashMap<DraftKey, String>,
     pub(super) errors: &'a HashMap<DraftKey, String>,
     pub(super) controls: Controls<'a>,
+    /// What the engine publishes of the Surfaces' controls.
+    pub(super) automation: &'a [qtable_engine::scheduler::AutomationValue],
 }
 impl Fields<'_> {
     fn value(&self, field: ClipField, model: String) -> String {
@@ -70,7 +72,11 @@ pub(super) fn view(
     ),
 ) -> Element<'static, Message> {
     if let Some(target) = envelope {
-        return detail::panel(envelope_row(project, clip, fields, (&target, point))).into();
+        return detail::panel(
+            fields.controls.theme(),
+            envelope_row(project, clip, fields, (&target, point)),
+        )
+        .into();
     }
     let lanes = clip.lane_refs();
     let hit = selected
@@ -93,6 +99,7 @@ pub(super) fn view(
 /// offers its Chance and Remove hit.
 fn message_hit(fields: &Fields, index: usize, event: &Event) -> Element<'static, Message> {
     detail::panel(
+        fields.controls.theme(),
         iced::widget::row![chance(fields, index, event), remove_hit(fields, index)]
             .spacing(detail::CONTROL_GAP)
             .width(Length::Fill)
@@ -134,7 +141,7 @@ fn chance(fields: &Fields, index: usize, event: &Event) -> Element<'static, Mess
 }
 
 fn remove_hit(fields: &Fields, index: usize) -> Element<'static, Message> {
-    style::flat("Remove hit")
+    style::flat(&fields.controls.theme(), "Remove hit")
         .on_press(Message::RemoveEvent(fields.track, fields.slot, index))
         .info(Id::RemoveEvent, Message::Info)
 }
@@ -150,7 +157,11 @@ pub(super) fn hit_panel(
         .clip(fields.track, fields.slot)
         .and_then(|clip| super::hit_path::group(project, fields, clip, &[index]))
         .unwrap_or_default();
-    detail::panel(hit_row(fields, index, event, definitions, path)).into()
+    detail::panel(
+        fields.controls.theme(),
+        hit_row(fields, index, event, definitions, path),
+    )
+    .into()
 }
 
 /// The arguments a hit holds, as its event's owner declares them: a Surface's fields, which
@@ -194,9 +205,10 @@ pub(super) fn several(
         .height(detail::CONTROL_HEIGHT)
         .align_y(iced::Alignment::Center);
     let Some(path) = super::hit_path::group(project, fields, clip, hits) else {
-        return detail::panel(summary).into();
+        return detail::panel(fields.controls.theme(), summary).into();
     };
     detail::panel(
+        fields.controls.theme(),
         iced::widget::Row::with_children(path)
             .push(summary)
             .spacing(detail::CONTROL_GAP)
@@ -634,6 +646,7 @@ mod tests {
             drafts: &drafts,
             errors: &errors,
             controls: Controls::new(crate::control::LIVE_DARK, &focus),
+            automation: &[],
         };
         let input: Element<'_, Message> = iced::widget::text_input("", "").into();
         let button: Element<'_, Message> = iced::widget::button("Remove hit").into();
@@ -679,6 +692,7 @@ mod tests {
             drafts: &drafts,
             errors: &errors,
             controls: Controls::new(crate::control::LIVE_DARK, &focus),
+            automation: &[],
         };
         let input: Element<'_, Message> = iced::widget::text_input("", "").into();
         let button: Element<'_, Message> = iced::widget::button("true").into();
@@ -738,6 +752,7 @@ mod tests {
             drafts: &drafts,
             errors: &errors,
             controls: Controls::new(crate::control::LIVE_DARK, &focus),
+            automation: &[],
         };
         let mut strip = view(&project, clip, &fields, (Some(0), Some(0), None, None));
         let mut tree = Tree::new(&strip);
@@ -809,6 +824,7 @@ mod tests {
             drafts: &drafts,
             errors: &errors,
             controls: Controls::new(crate::control::LIVE_DARK, &focus),
+            automation: &[],
         };
         let lines = |width: f32| {
             let mut row = hit_row(&fields, 0, event, &[], Vec::new());

@@ -986,7 +986,7 @@ mod tests {
 
     /// The Mixer cell as the grid frames it: under its rule, in one Session column.
     fn cell(app: &App, strip: TrackId) -> Element<'_, Message> {
-        crate::grid::band::framed(Row::Mixer, mixer(app, strip, Fit::ALL))
+        crate::grid::band::framed(&app.theme, Row::Mixer, mixer(app, strip, Fit::ALL))
     }
 
     const CELL: iced::Size = iced::Size::new(COLUMN_W, Row::Mixer.height());

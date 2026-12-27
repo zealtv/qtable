@@ -209,6 +209,7 @@ pub(crate) fn bar(
         .lit(markers.looping),
         Message::Timeline(Action::LaneRegion(target.clone(), Some(loop_region))),
     );
+    let ink = controls.theme().control_foreground;
     let mut pairs = Vec::with_capacity(2);
     for fields in [[Field::Start, Field::End], [Field::Position, Field::Length]] {
         let mut pair = row![]
@@ -248,7 +249,7 @@ pub(crate) fn bar(
                 Message::Timeline(Action::LaneRegionText(target.clone(), field, value.clone())),
             );
             pair = pair
-                .push(label(field.label()).size(detail::TEXT_SIZE))
+                .push(label(field.label()).size(detail::TEXT_SIZE).color(ink))
                 .push(number);
         }
         pairs.push(pair.into());

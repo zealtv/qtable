@@ -93,7 +93,9 @@ pub(super) fn pinned_text(
         .collect();
     (!texts.is_empty()).then(|| texts.join(" "))
 }
+#[allow(clippy::too_many_arguments)]
 pub(super) fn hit(
+    theme: &crate::control::Theme,
     frame: &mut Frame,
     layout: &Layout,
     position: BeatTime,
@@ -105,38 +107,36 @@ pub(super) fn hit(
     if !layout.axis.shows(position, MARKER_HALF) {
         return;
     }
-    let marker = Path::rectangle(
+    let marker = Rectangle::new(
         Point::new(layout.x(position) - MARKER_HALF, RULER_HEIGHT + top + 6.0),
         Size::new(MARKER_HALF * 2.0, 12.0),
     );
-    let fill = if selected { style::ACCENT } else { colour };
-    frame.fill(
-        &marker,
+    let fill = if selected {
+        theme.chosen_default
+    } else {
+        colour
+    };
+    frame.fill_area(
+        marker,
         if ghost {
-            iced::Color {
-                a: crate::style::detail::DIM_ALPHA,
-                ..fill
-            }
+            crate::control::theme::faded(fill, crate::style::detail::DIM_ALPHA)
         } else {
             fill
         },
     );
-    frame.stroke(
-        &marker,
-        Stroke::default()
-            .with_color(if selected {
-                style::TEXT
-            } else {
-                style::CONTROL
-            })
-            .with_width(1.0),
-    );
+    let edge = if selected {
+        theme.control_foreground
+    } else {
+        theme.framed(theme.control_background)
+    };
+    frame.outline(marker, edge, 1.0);
 }
 
 /// A grouped lane's hit: a chip on `level` of the lane at `top`, its left edge at the hit's time,
 /// reading `label` in the ink that stays legible on its fill.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn chip(
+    theme: &crate::control::Theme,
     frame: &mut Frame,
     layout: &Layout,
     position: BeatTime,
@@ -153,31 +153,28 @@ pub(super) fn chip(
         return;
     }
     let y = RULER_HEIGHT + top + group::chip_top(level);
-    let fill = if selected { style::ACCENT } else { colour };
+    let fill = if selected {
+        theme.chosen_default
+    } else {
+        colour
+    };
     let alpha = if ghost {
         crate::style::detail::DIM_ALPHA
     } else {
         1.0
     };
-    let body = Path::rectangle(Point::new(x, y), Size::new(width, group::CHIP_HEIGHT));
-    frame.fill(&body, iced::Color { a: alpha, ..fill });
-    frame.stroke(
-        &body,
-        Stroke::default()
-            .with_color(if selected {
-                style::TEXT
-            } else {
-                style::CONTROL
-            })
-            .with_width(1.0),
-    );
+    let body = Rectangle::new(Point::new(x, y), Size::new(width, group::CHIP_HEIGHT));
+    frame.fill_area(body, crate::control::theme::faded(fill, alpha));
+    let edge = if selected {
+        theme.control_foreground
+    } else {
+        theme.framed(theme.control_background)
+    };
+    frame.outline(body, edge, 1.0);
     frame.fill_text(Text {
         content: label.to_owned(),
         position: Point::new(x + group::CHIP_PAD, y + group::CHIP_HEIGHT / 2.0),
-        color: iced::Color {
-            a: alpha,
-            ..crate::control::theme::ink(fill)
-        },
+        color: crate::control::theme::faded(crate::control::theme::ink_on(theme, fill), alpha),
         size: iced::Pixels(group::CHIP_TEXT),
         align_y: iced::alignment::Vertical::Center,
         ..Default::default()

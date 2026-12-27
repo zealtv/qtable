@@ -1,10 +1,10 @@
-//! Live 12 "Default Dark Neutral Medium" look: palette aliases and the older widget helpers.
-//! Colours come from `control::LIVE_DARK`; the helpers style through the control kinds' looks.
+//! The iced palette and the older widget helpers.
+//! Each takes its colours from the theme it is given, most through the control kinds' looks.
 use crate::control::widgets::Looks;
-use crate::control::{self, LIVE_DARK, State};
+use crate::control::{self, State};
 use control::text_field::TextField;
 use iced::widget::{Button, button, text};
-use iced::{Border, Color, Theme};
+use iced::{Border, Theme};
 
 pub(crate) mod detail;
 
@@ -16,13 +16,6 @@ pub(crate) const VALUE_FONT: iced::Font = iced::Font {
     weight: iced::font::Weight::Semibold,
     ..iced::Font::DEFAULT
 };
-
-pub(crate) const CONTROL: Color = LIVE_DARK.control_background;
-pub(crate) const HIGHLIGHT: Color = LIVE_DARK.surface_highlight;
-pub(crate) const DISPLAY: Color = LIVE_DARK.display_background;
-pub(crate) const TEXT: Color = LIVE_DARK.control_foreground;
-pub(crate) const DISABLED: Color = LIVE_DARK.text_disabled;
-pub(crate) const ACCENT: Color = LIVE_DARK.chosen_default;
 
 /// The iced palette, derived from the same theme as the controls.
 pub fn live_theme(theme: &crate::control::Theme) -> Theme {
@@ -39,8 +32,20 @@ pub fn live_theme(theme: &crate::control::Theme) -> Theme {
     )
 }
 
+/// The window itself: the theme's ground behind the regions. iced's own palette keeps the regions' ground,
+/// since what it makes of that decides whether the title bar is a light or a dark one.
+pub(crate) fn window(theme: &control::Theme, live: &Theme) -> iced::theme::Style {
+    iced::theme::Style {
+        background_color: theme.window_background,
+        ..iced::theme::Base::base(live)
+    }
+}
+
 /// Small flat button with a dark control background, as in Live's top bar.
-pub fn flat<'a, M: Clone + 'a>(label: impl text::IntoFragment<'a>) -> Button<'a, M> {
+pub fn flat<'a, M: Clone + 'a>(
+    theme: &control::Theme,
+    label: impl text::IntoFragment<'a>,
+) -> Button<'a, M> {
     let kind = control::Button {
         face: control::Face::Text(String::new()),
         latched: false,
@@ -49,29 +54,24 @@ pub fn flat<'a, M: Clone + 'a>(label: impl text::IntoFragment<'a>) -> Button<'a,
         .padding([2, 8])
         .style(control::widgets::flat_style(Looks::of(
             &kind,
-            &LIVE_DARK,
+            theme,
             State::default(),
         )))
 }
 
-/// A recessed display with an outline, as behind Live's Arrangement
-/// Position fields. (A value readout is `Controls::readout_box`, not this.)
-pub fn panel(_: &Theme) -> iced::widget::container::Style {
-    framed_panel(crate::control::LIVE_DARK.corner_control)
+/// The Info View's frame: a view, so it rounds at `CORNER_VIEW` (a tooltip keeps a control's radius).
+pub fn view_panel(theme: &control::Theme) -> iced::widget::container::Style {
+    framed_panel(theme, detail::CORNER_VIEW)
 }
 
-/// The Info View's frame: a view, so it rounds at `corner_view` (a tooltip keeps `panel`'s radius).
-pub fn view_panel(_: &Theme) -> iced::widget::container::Style {
-    framed_panel(crate::control::LIVE_DARK.corner_view)
-}
-
-fn framed_panel(radius: f32) -> iced::widget::container::Style {
+/// A recessed display with an outline.
+fn framed_panel(theme: &control::Theme, radius: f32) -> iced::widget::container::Style {
     iced::widget::container::Style {
-        text_color: Some(TEXT),
-        background: Some(DISPLAY.into()),
+        text_color: Some(theme.control_foreground),
+        background: Some(theme.field_background.into()),
         border: Border {
-            color: HIGHLIGHT,
-            width: 1.0,
+            color: theme.framed(theme.surface_highlight),
+            width: theme.pixels.line(1.0),
             radius: radius.into(),
         },
         ..Default::default()
@@ -79,17 +79,17 @@ fn framed_panel(radius: f32) -> iced::widget::container::Style {
 }
 
 /// Small dark tooltip bubble.
-pub fn tooltip(_: &Theme) -> iced::widget::container::Style {
-    panel(&Theme::Dark)
+pub fn tooltip(theme: &control::Theme) -> iced::widget::container::Style {
+    framed_panel(theme, detail::CORNER_CONTROL)
 }
 
-fn text_looks(invalid: bool) -> Looks {
+fn text_looks(theme: &control::Theme, invalid: bool) -> Looks {
     let kind = control::Text {
         placeholder: "".into(),
     };
     Looks::of(
         &kind,
-        &LIVE_DARK,
+        theme,
         State {
             invalid,
             ..State::default()
@@ -98,55 +98,27 @@ fn text_looks(invalid: bool) -> Looks {
 }
 
 /// Dark display-style text field.
-pub fn input<'a, M: Clone + 'a>(placeholder: &str, value: &str) -> TextField<'a, M> {
-    control::widgets::field(text_looks(false), placeholder, value)
+pub fn input<'a, M: Clone + 'a>(
+    theme: &control::Theme,
+    placeholder: &str,
+    value: &str,
+) -> TextField<'a, M> {
+    control::widgets::field(text_looks(theme, false), placeholder, value)
 }
 
 /// Keep rejected text visible with the same validation colour in every panel.
 pub(crate) fn field_style(
+    theme: &control::Theme,
     invalid: bool,
-) -> impl Fn(&Theme, iced::widget::text_input::Status) -> iced::widget::text_input::Style {
-    control::widgets::field_style(text_looks(invalid))
+) -> impl Fn(&Theme, iced::widget::text_input::Status) -> iced::widget::text_input::Style + use<> {
+    control::widgets::field_style(text_looks(theme, invalid))
 }
 
 /// The status bar and its controls retain their normal background at every severity.
 pub(crate) fn status_strip(theme: control::Theme) -> iced::widget::container::Style {
     iced::widget::container::Style {
         text_color: Some(theme.control_foreground),
-        background: Some(theme.control_background.into()),
+        background: Some(theme.status_background.into()),
         ..Default::default()
     }
 }
-
-/// The Detail View's clip colour chooser labels.
-pub(crate) struct PaletteColour {
-    pub inspector_label: &'static str,
-    pub colour: qtable_engine::model::Colour,
-}
-
-const fn colour(red: u8, green: u8, blue: u8) -> qtable_engine::model::Colour {
-    qtable_engine::model::Colour { red, green, blue }
-}
-
-pub(crate) const PALETTE: [PaletteColour; 5] = [
-    PaletteColour {
-        inspector_label: "Coral",
-        colour: colour(225, 90, 80),
-    },
-    PaletteColour {
-        inspector_label: "Amber",
-        colour: colour(240, 170, 70),
-    },
-    PaletteColour {
-        inspector_label: "Green",
-        colour: colour(125, 195, 110),
-    },
-    PaletteColour {
-        inspector_label: "Blue",
-        colour: colour(85, 165, 205),
-    },
-    PaletteColour {
-        inspector_label: "Purple",
-        colour: colour(145, 120, 205),
-    },
-];

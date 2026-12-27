@@ -64,10 +64,31 @@ pub(crate) mod shaped {
     }
 }
 
+/// How far below the top of its line text in `face` stands on its baseline. The value weight may come
+/// from another font than the plain one (it does on macOS, where the system font has no such weight
+/// to pick), and centred on one line the two stand on different baselines.
+pub(crate) fn baseline(face: Face) -> f32 {
+    use std::collections::HashMap;
+    type Baselines = HashMap<(u32, Font, text::Shaping), f32>;
+    thread_local!(static KEPT: std::cell::RefCell<Baselines> = std::cell::RefCell::default());
+    let key = (face.size.0.to_bits(), face.font, face.shaping);
+    KEPT.with_borrow_mut(|kept| {
+        *kept.entry(key).or_insert_with(|| {
+            let line = paragraph("x", face);
+            let run = line.buffer().layout_runs().next();
+            run.map_or(0.0, |run| run.line_y)
+        })
+    })
+}
+
 /// Rendered width of `content` on one line.
 pub(crate) fn width(content: &str, face: Face) -> f32 {
     #[cfg(test)]
     shaped::add();
+    paragraph(content, face).min_bounds().width
+}
+
+fn paragraph(content: &str, face: Face) -> Para {
     Para::with_text(text::Text {
         content,
         bounds: Size::INFINITE,
@@ -79,8 +100,6 @@ pub(crate) fn width(content: &str, face: Face) -> f32 {
         shaping: face.shaping,
         wrapping: text::Wrapping::None,
     })
-    .min_bounds()
-    .width
 }
 
 /// `width`, remembered: for short texts that stay the same from frame to frame, such as names, which a

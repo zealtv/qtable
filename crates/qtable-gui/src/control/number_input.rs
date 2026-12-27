@@ -13,8 +13,7 @@ use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, renderer};
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::text_input;
 use iced::{
-    Border, Color, Event, Font, Length, Pixels, Point, Rectangle, Renderer, Size, Theme, alignment,
-    mouse,
+    Color, Event, Font, Length, Pixels, Point, Rectangle, Renderer, Size, Theme, alignment, mouse,
 };
 use std::time::{Duration, Instant};
 
@@ -80,12 +79,7 @@ impl State {
         let amount = ((1.0 - (phase * std::f64::consts::PI).cos()) * 0.5) as f32;
         let white = looks.theme.numeric_cursor;
         let red = looks.theme.chosen_record;
-        Color::from_rgba(
-            white.r * (1.0 - amount) + red.r * amount,
-            white.g * (1.0 - amount) + red.g * amount,
-            white.b * (1.0 - amount) + red.b * amount,
-            white.a * (1.0 - amount) + red.a * amount,
-        )
+        super::theme::blend(white, red, amount)
     }
 }
 
@@ -257,8 +251,8 @@ impl<'a, M: Clone + 'a> NumberInput<'a, M> {
         };
         if self.surface == NumberSurface::Chrome && (focused || self.selected) && !state.pressed {
             look.fill = self.looks.theme.transport_selection_background;
-            if look.frame != self.looks.theme.chosen_alert {
-                look.frame = look.fill;
+            if look.frame != self.looks.theme.alert_ink {
+                look.frame = self.looks.theme.framed(look.fill);
             }
         }
         look
@@ -631,11 +625,7 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for NumberInput<'a, M> {
         renderer.fill_quad(
             renderer::Quad {
                 bounds: layout.bounds(),
-                border: Border {
-                    color: look.frame,
-                    width: 1.0,
-                    radius: self.looks.theme.corner_control.into(),
-                },
+                border: self.looks.field_border(look.frame),
                 ..Default::default()
             },
             look.fill,
@@ -681,10 +671,10 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for NumberInput<'a, M> {
                         },
                         ..Default::default()
                     },
-                    Color {
-                        a: 0.4,
-                        ..self.looks.theme.selection_background
-                    },
+                    super::theme::faded(
+                        self.looks.theme.selection_background,
+                        crate::style::detail::TEXT_SELECTION_ALPHA,
+                    ),
                 );
             }
             renderer.fill_paragraph(
@@ -707,7 +697,7 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for NumberInput<'a, M> {
                         bounds: Rectangle {
                             x: (x + position(index)).floor(),
                             y: text_bounds.y,
-                            width: 1.0,
+                            width: self.looks.theme.pixels.line(1.0),
                             height: text_bounds.height,
                         },
                         ..Default::default()

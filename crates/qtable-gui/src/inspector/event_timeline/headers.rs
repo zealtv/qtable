@@ -1,7 +1,8 @@
 //! Lane headers and envelope curves. The curves come from `EnvelopeRow::samples`, the
 //! engine's own evaluation; nothing here knows curve maths.
 use super::*;
-use crate::control::{LIVE_DARK, measure};
+use crate::control::theme::ink_on;
+use crate::control::{Theme, measure};
 use qtable_engine::model::Breakpoint;
 
 /// Where a header's automation dot sits, and how far from it a click still counts.
@@ -33,11 +34,11 @@ fn face() -> measure::Face {
 }
 
 /// An envelope's ink: the lane's red while it follows the clip, grey once overridden.
-fn ink(live: Option<Effective>) -> iced::Color {
+fn ink(theme: &Theme, live: Option<Effective>) -> iced::Color {
     if live.is_some_and(|l| l.overridden()) {
-        LIVE_DARK.automation_disabled
+        theme.automation_disabled
     } else {
-        LIVE_DARK.automation_color
+        theme.automation_color
     }
 }
 
@@ -56,6 +57,7 @@ fn is_message(lane: &crate::inspector::lane_model::LaneRow) -> bool {
 /// loses its middle, not its end (`measure::fit_message`, design of 2026-12-16), so lanes that
 /// differ only at the end still read apart; the Message field and the Info View show it whole.
 fn message_label(
+    theme: &Theme,
     frame: &mut Frame,
     lane: &crate::inspector::lane_model::LaneRow,
     width: f32,
@@ -66,9 +68,9 @@ fn message_label(
     for (x, shown, run_ink) in message_runs(lane, width) {
         let colour = match run_ink {
             // A lane whose reference names nothing on its track reads in the notice ink.
-            _ if lane.dangling => LIVE_DARK.search_indication,
+            _ if lane.dangling => theme.search_indication,
             HeaderInk::Text => ink,
-            HeaderInk::Parent => LIVE_DARK.path_parent,
+            HeaderInk::Parent => theme.path_parent,
         };
         text(frame, shown, Point::new(x, y + 5.0), colour);
     }
@@ -169,9 +171,9 @@ pub(super) fn header(frame: &mut Frame, timeline: &Timeline, row: usize, chosen:
     let lane = &timeline.model.rows[row];
     let y = RULER_HEIGHT + lane.top;
     let ink_text = if chosen {
-        LIVE_DARK.clip_text_light
+        ink_on(&timeline.theme, timeline.theme.surface_highlight)
     } else {
-        style::TEXT
+        timeline.theme.control_foreground
     };
     // Lane labels stay within their own column; the full address is in the event strip.
     let clip = Rectangle::new(
@@ -212,14 +214,14 @@ pub(super) fn header(frame: &mut Frame, timeline: &Timeline, row: usize, chosen:
     }
     if let Some(entry) = &lane.nested {
         frame.with_clip(clip, |frame| {
-            nested_header(frame, entry, (y, clip.width), ink_text);
+            nested_header(&timeline.theme, frame, entry, (y, clip.width), ink_text);
         });
         return;
     }
     let Some(envelope) = timeline.envelope(row) else {
         frame.with_clip(clip, |frame| {
             if is_message(lane) {
-                message_label(frame, lane, clip.width, y, ink_text);
+                message_label(&timeline.theme, frame, lane, clip.width, y, ink_text);
                 return;
             }
             text(
@@ -235,13 +237,13 @@ pub(super) fn header(frame: &mut Frame, timeline: &Timeline, row: usize, chosen:
         crate::control::Glyph::Unlinked.paint(
             frame,
             Rectangle::new(Point::new(label - 20.0, y + 5.0), Size::new(12.0, 12.0)),
-            LIVE_DARK.chosen_alternative,
+            timeline.theme.chosen_alternative,
         );
     }
     let live = timeline.live.get(row).copied().flatten();
     frame.fill(
         &Path::circle(Point::new(DOT_X, y + 11.0), DOT_RADIUS),
-        ink(live),
+        ink(&timeline.theme, live),
     );
     frame.with_clip(clip, |frame| {
         // Device and name read as one run: the device takes at most half of it, and the name
@@ -258,7 +260,7 @@ pub(super) fn header(frame: &mut Frame, timeline: &Timeline, row: usize, chosen:
             frame,
             device,
             Point::new(ENVELOPE_LABEL_X, y + 5.0),
-            LIVE_DARK.path_parent,
+            timeline.theme.path_parent,
         );
         text(
             frame,
@@ -275,15 +277,15 @@ pub(super) fn header(frame: &mut Frame, timeline: &Timeline, row: usize, chosen:
             &Path::rounded_rectangle(
                 origin,
                 Size::new(width, height),
-                LIVE_DARK.corner_control.into(),
+                crate::style::detail::CORNER_CONTROL.into(),
             ),
-            LIVE_DARK.display_background,
+            timeline.theme.field_background,
         );
         frame.with_clip(Rectangle::new(origin, Size::new(width, height)), |frame| {
             frame.fill_text(Text {
                 content,
                 position: Point::new(origin.x + width - 6.0, origin.y + 3.0),
-                color: style::TEXT,
+                color: timeline.theme.control_foreground,
                 size: iced::Pixels(crate::style::detail::TEXT_SIZE as f32),
                 align_x: iced::alignment::Horizontal::Right.into(),
                 ..Default::default()
@@ -343,6 +345,7 @@ fn nested_runs(
 }
 
 fn nested_header(
+    theme: &Theme,
     frame: &mut Frame,
     entry: &crate::inspector::lane_model::GroupEntry,
     (y, width): (f32, f32),
@@ -350,9 +353,9 @@ fn nested_header(
 ) {
     for (x, content, run_ink) in nested_runs(entry, width) {
         let (color, align_x) = match run_ink {
-            NestedInk::Number => (style::DISABLED, iced::alignment::Horizontal::Right),
+            NestedInk::Number => (theme.label_ink, iced::alignment::Horizontal::Right),
             NestedInk::Text => (ink, iced::alignment::Horizontal::Left),
-            NestedInk::Parent => (LIVE_DARK.path_parent, iced::alignment::Horizontal::Left),
+            NestedInk::Parent => (theme.path_parent, iced::alignment::Horizontal::Left),
         };
         frame.fill_text(Text {
             content,
@@ -399,7 +402,7 @@ fn group_header(
             frame,
             count,
             Point::new(after, y + 4.0),
-            LIVE_DARK.path_parent,
+            timeline.theme.path_parent,
         );
     }
     let Some(entry) = timeline
@@ -414,7 +417,7 @@ fn group_header(
     if !entry.name.is_empty() {
         runs.push((format!("{}  ", entry.name), ink));
     }
-    runs.push((entry.text.clone(), LIVE_DARK.path_parent));
+    runs.push((entry.text.clone(), timeline.theme.path_parent));
     for (run, colour) in runs {
         if x >= width {
             break;
@@ -459,16 +462,16 @@ fn curve(
     if points.is_empty() {
         return;
     }
-    let colour = ink(timeline.live.get(row).copied().flatten());
+    let colour = ink(&timeline.theme, timeline.live.get(row).copied().flatten());
     if envelope.region.is_some() {
         let path = envelope.overview_polyline(timeline.clip.start, &lane);
         frame.stroke(
             &path,
             Stroke::default()
-                .with_color(iced::Color {
-                    a: crate::style::detail::NON_EDITABLE_ALPHA,
-                    ..colour
-                })
+                .with_color(crate::control::theme::faded(
+                    colour,
+                    crate::style::detail::NON_EDITABLE_ALPHA,
+                ))
                 .with_width(1.5),
         );
         return;
@@ -523,11 +526,13 @@ pub(super) fn points(frame: &mut Frame, timeline: &Timeline, state: &State, layo
                 row: usize,
                 lane: &crate::inspector::point_gesture::Lane,
                 point: &Breakpoint| {
-        let colour = ink(timeline.live.get(row).copied().flatten());
+        let colour = ink(&timeline.theme, timeline.live.get(row).copied().flatten());
         let at = Point::new(lane.x(point.time), lane.y(point.value));
         frame.stroke(
             &Path::circle(at, RING_RADIUS),
-            Stroke::default().with_color(style::TEXT).with_width(1.5),
+            Stroke::default()
+                .with_color(timeline.theme.control_foreground)
+                .with_width(1.5),
         );
         frame.fill(&Path::circle(at, POINT_RADIUS), colour);
     };
@@ -602,23 +607,15 @@ pub(super) fn guides(frame: &mut Frame, timeline: &Timeline, layout: &Layout) {
             continue;
         }
         let y = timeline.lane(row, layout).map_or(0.0, |l| l.y(live.value));
-        frame.stroke(
-            &Path::line(
-                Point::new(layout.label, y),
-                Point::new(layout.label + layout.span(), y),
+        frame.rule_dashed(
+            Point::new(layout.label, y),
+            Point::new(layout.label + layout.span(), y),
+            crate::control::theme::faded(
+                ink(&timeline.theme, Some(live)),
+                crate::style::detail::DIM_ALPHA,
             ),
-            Stroke {
-                line_dash: canvas::LineDash {
-                    segments: &[2.0, 4.0],
-                    offset: 0,
-                },
-                ..Stroke::default()
-                    .with_color(iced::Color {
-                        a: crate::style::detail::DIM_ALPHA,
-                        ..ink(Some(live))
-                    })
-                    .with_width(1.0)
-            },
+            1.0,
+            &[2.0, 4.0],
         );
     }
 }

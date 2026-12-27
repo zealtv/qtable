@@ -457,6 +457,9 @@ const PAD_HEIGHT: f32 = 30.0;
 /// The line of a name on that pad.
 const PAD_NAME: f32 = 15.0;
 
+/// From a pad's or a key's left edge to its name.
+const PAD_LEFT: f32 = detail::DEVICE_CELL_EDGE + detail::DEVICE_CELL_PADDING;
+
 /// The height of a module on one row.
 pub(super) const KEY_HEIGHT: f32 = (HEIGHT - detail::CONTROL_GAP) / grid::ROWS as f32;
 
@@ -500,7 +503,7 @@ pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Elem
                 "Expand to add events and parameters"
             })
             .size(detail::TEXT_SIZE)
-            .color(app.theme.text_disabled),
+            .color(app.theme.label_ink),
         )
         .height(Length::Fill);
         return over_the_foot(app, device, hint.into(), location);
@@ -929,7 +932,7 @@ impl<'a> Over<'a, '_> {
         if self.app.device_chain.renaming.as_ref() != Some(&renaming) {
             return None;
         }
-        let field = crate::style::input(self.name, &self.app.device_chain.draft)
+        let field = crate::style::input(&self.app.theme, self.name, &self.app.device_chain.draft)
             .id(rename_id(&renaming))
             .size(detail::TEXT_SIZE)
             .padding([0, 2])
@@ -984,31 +987,34 @@ impl<'a> Over<'a, '_> {
         grip.info_about(self.help, self.subject.clone(), Message::Info)
     }
 
-    /// A cell that is all `control`, a pad or a key, with its name on it.
-    fn whole(&self, control: Element<'a, Message>, ground: marks::Ground) -> Element<'a, Message> {
+    /// A cell that is all `control`, a pad or a key, with its name, `title`, on it.
+    fn whole(
+        &self,
+        control: Element<'a, Message>,
+        title: Element<'a, Message>,
+    ) -> Element<'a, Message> {
         let theme = self.app.theme;
         let chosen = self.chosen;
         let Size { width, height } = self.size;
-        let title = self.named(ground, strip(width));
         // On one line with the names of the cells beside it, inside their edge.
-        let title = container(title.on_key(detail::DEVICE_CELL_STRIP)).padding(iced::Padding {
+        let title = container(title).padding(iced::Padding {
             top: detail::DEVICE_CELL_EDGE,
             right: detail::DEVICE_CELL_EDGE,
             bottom: 0.0,
-            left: detail::DEVICE_CELL_EDGE + detail::DEVICE_CELL_PADDING,
+            left: PAD_LEFT,
         });
         let edge = container(iced::widget::Space::new())
             .width(width)
             .height(height)
             .style(move |_| container::Style {
                 border: iced::Border {
-                    color: theme.selection_background,
+                    color: theme.selection_ink,
                     width: if chosen {
-                        detail::DEVICE_CELL_EDGE
+                        theme.pixels.line(detail::DEVICE_CELL_EDGE)
                     } else {
                         0.0
                     },
-                    radius: theme.corner_cell.into(),
+                    radius: crate::style::detail::CORNER_CELL.into(),
                 },
                 ..Default::default()
             });
@@ -1074,7 +1080,8 @@ impl<'a> Over<'a, '_> {
         let controls = app.controls().about(&subject);
         let room = detail::DEVICE_CELL_STRIP;
         let latch = toggle(app, device, controls, id, &key, field, self.size, room);
-        let cell = self.whole(latch, ground);
+        let title = self.named(ground, strip(self.size.width));
+        let cell = self.whole(latch, title.on_key(detail::DEVICE_CELL_STRIP));
         parameter_gesture::menu_at(app, iced::alignment::Horizontal::Right, cell, &subject)
     }
 
@@ -1139,11 +1146,16 @@ impl<'a> Over<'a, '_> {
         if !scrolls {
             return container(body).width(area.width).height(area.height).into();
         }
-        scrollable(container(body).width(area.width))
-            .direction(scrollable::Direction::Vertical(detail::compact_scrollbar()))
-            .width(area.width)
-            .height(area.height)
-            .into()
+        crate::control::viewport::scrolled(
+            self.app.theme.pixels,
+            container(body).width(area.width),
+            |shown| {
+                scrollable(shown)
+                    .direction(scrollable::Direction::Vertical(detail::compact_scrollbar()))
+                    .width(area.width)
+                    .height(area.height)
+            },
+        )
     }
 
     /// The controls of an event with few arguments, on one line `width` wide, each after its label.
@@ -1181,7 +1193,7 @@ impl<'a> Over<'a, '_> {
                     name_room: detail::DEVICE_CELL_STRIP,
                 },
             );
-            return self.whole(pad, ground);
+            return self.whole(pad, self.high_title(ground, self.size.width));
         }
         let padding = detail::DEVICE_CELL_PADDING;
         let edges = 2.0 * detail::DEVICE_CELL_EDGE;
@@ -1210,36 +1222,44 @@ impl<'a> Over<'a, '_> {
         )
     }
 
-    /// The pad under an event's controls, with the name on it: half way down a low one, at the top of a
-    /// high one, as on a pad that is a cell.
+    /// The name on a pad `width` wide with room for a title row, which the burst ends (decided 2026-12-27).
+    fn high_title(&self, ground: marks::Ground, width: f32) -> Element<'a, Message> {
+        let title = self.named(ground, width - PAD_LEFT - pad::BURST_ROOM);
+        title.on_pad(detail::DEVICE_CELL_STRIP, width - 2.0 * PAD_LEFT)
+    }
+
+    /// The pad under an event's controls, with the name on it: half way down a low one, and on a high one
+    /// in a title row, as on a pad that is a cell.
     fn wide_pad(&self, size: Size) -> Element<'a, Message> {
-        let low = size.height < 1.5 * PAD_HEIGHT;
-        let left = detail::DEVICE_CELL_EDGE + detail::DEVICE_CELL_PADDING;
-        // The burst stands beside the name on a low pad, and under its line on a high one.
-        let burst = if low { pad::BURST_ROOM } else { 0.0 };
-        let room = size.width - left - burst;
-        let above = if low {
-            let ground = marks::Ground::Pad;
-            let taken = PAD_NAME + self.named(ground, room).below_the_name();
-            (size.height - taken) / 2.0
-        } else {
-            detail::DEVICE_CELL_EDGE
-        };
+        if size.height >= 1.5 * PAD_HEIGHT {
+            let strip = detail::DEVICE_CELL_STRIP;
+            let above = detail::DEVICE_CELL_EDGE;
+            let shape = Shape::Wide {
+                name_room: strip,
+                name_middle: above + strip / 2.0,
+            };
+            let (pad, ground) = self.pad(size, shape);
+            let title = container(self.high_title(ground, size.width));
+            let title = title.padding(iced::Padding::ZERO.top(above).left(PAD_LEFT));
+            return iced::widget::stack![pad, title, self.grip(size.width, 0.0, strip)].into();
+        }
+        let room = size.width - PAD_LEFT - pad::BURST_ROOM;
+        let taken = PAD_NAME + self.named(marks::Ground::Pad, room).below_the_name();
+        let above = (size.height - taken) / 2.0;
         // Whatever selects, and whatever Map Mode leaves clear, goes down to the end of the name.
-        let (pad, ground) = self.pad(
-            size,
-            Shape::Wide {
-                name_room: above + PAD_NAME,
-            },
-        );
-        let title = container(self.named(ground, room).on_key(PAD_NAME)).width(left + room);
-        let title = title.padding(iced::Padding::ZERO.top(above).left(left));
+        let shape = Shape::Wide {
+            name_room: above + PAD_NAME,
+            name_middle: above + PAD_NAME / 2.0,
+        };
+        let (pad, ground) = self.pad(size, shape);
+        let title = container(self.named(ground, room).on_pad(PAD_NAME, room));
+        let title = title.padding(iced::Padding::ZERO.top(above).left(PAD_LEFT));
         // The burst's end of the pad plays while the editor is open; Map Mode covers it from the same
         // line down, and nothing above that line plays.
         let grip = if self.app.map_mode.on {
             size.width
         } else {
-            left + room
+            PAD_LEFT + room
         };
         iced::widget::stack![pad, title, self.grip(grip, above, PAD_NAME)].into()
     }
@@ -1255,7 +1275,7 @@ impl<'a> Over<'a, '_> {
         let hit = app.event_feedback.lit(track, &event, now);
         let on = crate::device_chain::shown_on(app, device);
         let ground = if hit {
-            marks::Ground::Lit(app.theme.control_on_foreground)
+            marks::Ground::Lit(app.theme.pad_hit_ink)
         } else if on {
             marks::Ground::Pad
         } else {
@@ -1550,7 +1570,7 @@ fn control<'a>(
     // Control focus already identifies this argument. Leave the editor-selection edge to
     // arguments selected from the editor, so it cannot paint a box over focused brackets.
     let selection_edge = edited && !app.control_focus.has(id);
-    let colour = app.theme.selection_background;
+    let colour = app.theme.selection_ink;
     let control: Element<'a, Message> = iced::widget::stack![
         container(widget).width(area.width).height(area.height),
         container(iced::widget::Space::new())
@@ -1565,7 +1585,7 @@ fn control<'a>(
                 border: iced::Border {
                     color: colour,
                     width: if selection_edge {
-                        detail::DEVICE_CELL_EDGE
+                        app.theme.pixels.line(detail::DEVICE_CELL_EDGE)
                     } else {
                         0.0
                     },

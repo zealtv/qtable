@@ -4,6 +4,7 @@ use qtable_engine::model::{Project, Scene, Track};
 
 pub(super) fn grid(project: &Project) -> Grid<'_> {
     Grid {
+        theme: crate::control::LIVE_DARK,
         drag: Default::default(),
         pointer: Default::default(),
         drag_viewport: Default::default(),
@@ -48,6 +49,7 @@ pub(super) fn grid(project: &Project) -> Grid<'_> {
 
 pub(super) fn master<'a>(main: &'a Track, scenes: &'a [Scene]) -> Master<'a> {
     Master {
+        theme: crate::control::LIVE_DARK,
         width: crate::grid::MASTER_W,
         pointer: Default::default(),
         header_h: crate::grid::HEADER_H,

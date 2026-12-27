@@ -160,7 +160,7 @@ fn inspector_fits_its_text_and_stays_beside_a_monitor_click_near_window_edges() 
         },
         time: "12:34:56.789".into(),
     };
-    let size = panel_size(&open, window);
+    let size = panel_size(crate::control::pixels::Pixels::UNFITTED, &open, window);
     assert!(
         size.width > 100.0 && size.width < 250.0,
         "compact numeric message: {size:?}"
@@ -179,15 +179,15 @@ fn inspector_fits_its_text_and_stays_beside_a_monitor_click_near_window_edges() 
 
     open.snapshot.address = "/a/longer/address/that/needs/more/space/for/inspection".into();
     assert!(
-        panel_size(&open, window).width > size.width,
+        panel_size(crate::control::pixels::Pixels::UNFITTED, &open, window).width > size.width,
         "address determines the width too"
     );
     open.snapshot.args = vec![OscType::String("long ".repeat(200))];
     assert_eq!(
-        panel_size(&open, window).width,
+        panel_size(crate::control::pixels::Pixels::UNFITTED, &open, window).width,
         detail::MESSAGE_POPUP_MAX_WIDTH
     );
     let small = Size::new(140.0, 250.0);
-    let bounded = panel_size(&open, small);
+    let bounded = panel_size(crate::control::pixels::Pixels::UNFITTED, &open, small);
     assert!(bounded.width <= small.width && bounded.height <= small.height);
 }

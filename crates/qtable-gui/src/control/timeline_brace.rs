@@ -2,14 +2,15 @@
 //! and later Arrangement's loop and punch braces (`keep-room-for-arrangement-view-and-richer-
 //! clips`). Given a time axis and a region it draws, hit-tests its parts and turns a drag into
 //! a new region. It knows nothing about clips or lanes; hosts choose the inks and publish.
+use crate::control::Theme;
+use crate::control::pixels::Frame;
 use crate::control::time_axis::TimeAxis;
-use crate::style;
 use crate::style::detail::{
     CLIP_BRACE_TOP, CLIP_FLAG_BOTTOM, CLIP_FLAG_TOP, CLIP_FLAG_WIDTH, CLIP_MARKER_DRAG_THRESHOLD,
     CLIP_MARKER_HIT_SLOP, INSERT_STRIP_TOP,
 };
-use iced::widget::canvas::{Frame, Path, Stroke};
-use iced::{Color, Point, Size, mouse};
+use iced::widget::canvas::Path;
+use iced::{Color, Point, Rectangle, Size, mouse};
 use qtable_engine::model::BeatTime;
 use qtable_engine::model::region::Region;
 
@@ -41,6 +42,7 @@ impl Part {
 /// One brace and its flags. `ink` fills the brace while its loop is on; `flag_ink` draws Start
 /// and, with the loop off, End.
 pub(crate) struct Brace {
+    pub theme: Theme,
     pub axis: TimeAxis,
     pub region: Region,
     pub ink: Color,
@@ -54,45 +56,50 @@ impl Brace {
         let r = &self.region;
         let (left, right) = (self.axis.x(r.loop_start), self.axis.x(r.loop_end));
         let fill = if dragged {
-            crate::control::LIVE_DARK.selection_background
+            self.theme.selection_background
         } else if r.looping {
             self.ink
         } else {
-            style::DISABLED
+            self.theme.text_disabled
         };
-        frame.fill_rectangle(
+        let body = Rectangle::new(
             Point::new(left, CLIP_BRACE_TOP),
             Size::new(right - left, INSERT_STRIP_TOP - CLIP_BRACE_TOP),
-            fill,
         );
+        frame.fill_rectangle(body.position(), body.size(), self.theme.framed(fill));
+        if self.theme.mark().is_some() {
+            let inner = body.shrink([frame.pixels().line(1.0), 0.0]);
+            frame.fill_rectangle(inner.position(), inner.size(), fill);
+        }
         for x in [left, right] {
             line(
                 frame,
                 Point::new(x, CLIP_BRACE_TOP),
                 Point::new(x, INSERT_STRIP_TOP),
-                style::TEXT,
+                self.theme.control_foreground,
             );
         }
         // ▷ inside the loop start, ◁ inside the loop end; a brace too short for both shows none.
         if right - left >= 2.0 * (END_MARK_WIDTH + END_MARK_INSET) + 2.0 {
-            let ink = crate::control::LIVE_DARK.brace_end_mark;
+            let ink = self.theme.brace_end_mark;
             let (top, bottom) = (
                 CLIP_BRACE_TOP + END_MARK_INSET,
                 INSERT_STRIP_TOP - END_MARK_INSET,
             );
             for (x, direction) in [(left + END_MARK_INSET, 1.0), (right - END_MARK_INSET, -1.0)] {
+                let x = frame.pixels().edge(x);
                 frame.fill(&triangle(x, direction, END_MARK_WIDTH, top, bottom), ink);
             }
         }
         let end_ink = if r.looping {
-            style::DISABLED
+            self.theme.text_disabled
         } else {
             self.flag_ink
         };
         for (position, direction, ink) in [(r.start, 1.0, self.flag_ink), (r.end, -1.0, end_ink)] {
             frame.fill(
                 &triangle(
-                    self.axis.x(position),
+                    frame.pixels().edge(self.axis.x(position)),
                     direction,
                     CLIP_FLAG_WIDTH,
                     CLIP_FLAG_TOP,
@@ -142,12 +149,12 @@ impl Brace {
 
 /// Another region's brace as a thin line above the active one, such as the clip's own above
 /// an unlinked envelope's; it takes no gestures.
-pub(crate) fn reference(frame: &mut Frame, axis: &TimeAxis, region: Region) {
+pub(crate) fn reference(theme: &Theme, frame: &mut Frame, axis: &TimeAxis, region: Region) {
     line(
         frame,
         Point::new(axis.x(region.loop_start), CLIP_BRACE_TOP - 2.0),
         Point::new(axis.x(region.loop_end), CLIP_BRACE_TOP - 2.0),
-        style::DISABLED,
+        theme.text_disabled,
     );
 }
 
@@ -217,10 +224,7 @@ impl Drag {
 }
 
 fn line(frame: &mut Frame, a: Point, b: Point, colour: Color) {
-    frame.stroke(
-        &Path::line(a, b),
-        Stroke::default().with_color(colour).with_width(1.0),
-    );
+    frame.rule(a, b, colour, 1.0);
 }
 
 /// A triangle with its upright side at `x`, pointing right (1) or left (-1).
@@ -236,9 +240,11 @@ fn triangle(x: f32, direction: f32, width: f32, top: f32, bottom: f32) -> Path {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::control::LIVE_DARK;
 
     fn brace() -> Brace {
         Brace {
+            theme: LIVE_DARK,
             axis: TimeAxis::fitted(0.0, 768.0, BeatTime(7680)),
             region: Region {
                 start: BeatTime(480),
@@ -247,8 +253,8 @@ mod tests {
                 loop_end: BeatTime(2880),
                 looping: true,
             },
-            ink: style::ACCENT,
-            flag_ink: style::TEXT,
+            ink: LIVE_DARK.chosen_default,
+            flag_ink: LIVE_DARK.control_foreground,
         }
     }
 

@@ -121,11 +121,17 @@ pub(super) fn insertion_line(cols: &[Column], xs: &[f32], drop: &Drop, height: f
     )
 }
 
-pub(in crate::grid) fn draw_drop(frame: &mut Frame, cols: &[Column], xs: &[f32], drop: &Drop) {
+pub(in crate::grid) fn draw_drop(
+    theme: &crate::control::Theme,
+    frame: &mut Frame,
+    cols: &[Column],
+    xs: &[f32],
+    drop: &Drop,
+) {
     draw::rect(
         frame,
         insertion_line(cols, xs, drop, frame.height()),
-        crate::control::LIVE_DARK.control_selection_frame,
+        theme.drop_line,
     );
 }
 
@@ -144,7 +150,7 @@ impl canvas::Program<Action> for DropContinuation<'_> {
         bounds: Rectangle,
         _cursor: mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
+        let mut frame = Frame::new(renderer, self.0.theme.pixels, bounds.size());
         if let Some(drop) = self
             .0
             .drag
@@ -159,11 +165,7 @@ impl canvas::Program<Action> for DropContinuation<'_> {
             );
             line.y = 0.;
             line.height = bounds.height;
-            draw::rect(
-                &mut frame,
-                line,
-                crate::control::LIVE_DARK.control_selection_frame,
-            );
+            draw::rect(&mut frame, line, self.0.theme.drop_line);
         }
         vec![frame.into_geometry()]
     }

@@ -17,23 +17,53 @@
 //! into one (decided 2026-12-22): the stack takes them as lines. A paste of one line is the
 //! input's own.
 //!
+//! A field that takes message text also offers what may be typed at its caret (`completing`,
+//! 2026-12-27): `completion` holds the list and answers its keys, and this wrapper tells it of
+//! each edit and lends it the caret.
+//!
+//! Several keys may come in one frame, before the app has heard of the first and built the field again
+//! (2026-12-27). So what a key publishes is made of the text the keys before it left (`on_submit_text`,
+//! `lines`), a row typed from the list goes into the input at once (`catch_up`), and the list's keys are
+//! answered here, in their order, once one has gone to the input. After a key that hands over to the app
+//! (a submit, a line key, Tab) the rest of the frame's keys are dropped: where they belong isn't built
+//! yet, and the text here is no longer theirs.
+//!
 //! `withhold_text` is the place for a later per-field input filter (2026-11-15, wants
 //! Live's quiet rejection of invalid characters "at the level of the interface object"): it
 //! sees each press before the input does. That filter is not built yet.
+use super::completion::{self, Completing};
+use super::measure::Face;
 use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use iced::keyboard;
 use iced::widget::{TextInput, text_input};
 use iced::{Element, Event, Length, Pixels, Rectangle, Renderer, Size, Theme, Vector, alignment};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 pub(crate) struct TextField<'a, M> {
     input: TextInput<'a, M>,
     on_enter: Option<M>,
     height: f32,
     padding: iced::Padding,
-    lines: Option<LineKeys<M>>,
+    lines: Option<Rc<OfText<'a, LineKeys<M>>>>,
+    on_submit: Option<Rc<OfText<'a, M>>>,
+    /// Whether a key press has come since the app last built the field.
+    heard: bool,
+    /// Whether one of them handed over to the app.
+    handed: bool,
     value: text_input::Value,
+    on_input: Option<Rc<dyn Fn(String) -> M + 'a>>,
+    /// The text the input last published, until the wrapper has seen it.
+    typed: Rc<RefCell<Option<String>>>,
+    face: Face,
+    completing: Option<Completing<'a, M>>,
 }
+
+type Input = text_input::State<<Renderer as iced::advanced::text::Renderer>::Paragraph>;
+
+/// Something made of the text a field holds.
+pub(super) type OfText<'a, T> = dyn Fn(&str) -> T + 'a;
 
 /// What a line of a stack publishes for the keys it answers itself (module docs). `None`
 /// leaves that key to the input and the window, as in any field.
@@ -53,7 +83,7 @@ pub(crate) struct LineKeys<M> {
 
 /// What a paste publishes, given the line's text before the caret (or the selection it replaces),
 /// the clipboard's text, and the line's text after; None leaves the paste to the input.
-pub(crate) type LinePaste<M> = std::rc::Rc<dyn Fn(&str, &str, &str) -> Option<M>>;
+pub(crate) type LinePaste<M> = Rc<dyn Fn(&str, &str, &str) -> Option<M>>;
 
 impl<M> Default for LineKeys<M> {
     fn default() -> Self {
@@ -130,7 +160,14 @@ impl<'a, M: Clone + 'a> TextField<'a, M> {
             height: crate::style::detail::CONTROL_HEIGHT,
             padding: [2, 4].into(),
             lines: None,
+            on_submit: None,
+            heard: false,
+            handed: false,
             value: text_input::Value::new(value),
+            on_input: None,
+            typed: Rc::default(),
+            face: Face::value(Pixels(crate::style::detail::TEXT_SIZE as f32)),
+            completing: None,
         }
         .padding([2, 4])
     }
@@ -139,11 +176,22 @@ impl<'a, M: Clone + 'a> TextField<'a, M> {
         self
     }
     pub(crate) fn on_input(mut self, on_input: impl Fn(String) -> M + 'a) -> Self {
-        self.input = self.input.on_input(on_input);
+        let on_input: Rc<dyn Fn(String) -> M + 'a> = Rc::new(on_input);
+        self.on_input = Some(on_input.clone());
+        let typed = self.typed.clone();
+        self.input = self.input.on_input(move |text| {
+            typed.replace(Some(text.clone()));
+            on_input(text)
+        });
         self
     }
     pub(crate) fn on_submit(mut self, message: M) -> Self {
         self.input = self.input.on_submit(message);
+        self
+    }
+    /// `on_submit`, of the text the field holds as it is submitted.
+    pub(crate) fn on_submit_text(mut self, message: impl Fn(&str) -> M + 'a) -> Self {
+        self.on_submit = Some(Rc::new(message));
         self
     }
     /// Published right after `on_submit` when Enter submits the field. The app answers it by
@@ -153,12 +201,18 @@ impl<'a, M: Clone + 'a> TextField<'a, M> {
         self.on_enter = Some(message);
         self
     }
-    /// Makes the field a line of a stack, answering `keys` itself while focused.
-    pub(crate) fn lines(mut self, keys: LineKeys<M>) -> Self {
-        self.lines = Some(keys);
+    /// Makes the field a line of a stack, answering `keys` of its text itself while focused.
+    pub(crate) fn lines(mut self, keys: impl Fn(&str) -> LineKeys<M> + 'a) -> Self {
+        self.lines = Some(Rc::new(keys));
+        self
+    }
+    /// Offers what may be typed at the caret, as it is typed.
+    pub(crate) fn completing(mut self, completing: Option<Completing<'a, M>>) -> Self {
+        self.completing = completing;
         self
     }
     pub(crate) fn font(mut self, font: iced::Font) -> Self {
+        self.face.font = font;
         self.input = self.input.font(font);
         self
     }
@@ -183,7 +237,8 @@ impl<'a, M: Clone + 'a> TextField<'a, M> {
         self
     }
     pub(crate) fn size(mut self, size: impl Into<Pixels>) -> Self {
-        self.input = self.input.size(size);
+        self.face.size = size.into();
+        self.input = self.input.size(self.face.size);
         self
     }
     pub(crate) fn align_x(mut self, alignment: impl Into<alignment::Horizontal>) -> Self {
@@ -206,6 +261,105 @@ impl<'a, M: Clone + 'a> TextField<'a, M> {
         value: Option<&text_input::Value>,
     ) -> layout::Node {
         self.input.layout(tree, renderer, limits, value)
+    }
+
+    /// Hands the open list a key press that iced's overlay left to the field; whether the list took it.
+    fn offer(
+        &mut self,
+        tree: &mut Tree,
+        press: (&keyboard::Key, keyboard::Modifiers),
+        shell: &mut Shell<'_, M>,
+    ) -> bool {
+        let (Some(completing), Some(on_input)) = (&self.completing, &self.on_input) else {
+            return false;
+        };
+        let Tree {
+            state, children, ..
+        } = tree;
+        let list = children[0].state.downcast_mut::<completion::State>();
+        let mut line = completion::Line {
+            completing,
+            input: state.downcast_mut(),
+            value: &mut self.value,
+            on_input: &**on_input,
+        };
+        let took = list.press(press, &mut line, shell);
+        list.tell(completing, shell);
+        took
+    }
+
+    /// Gives the input the row that was typed from the list, which it has no other way to take before the
+    /// app builds it again: as if it were committed over all its text. The app was told of it then.
+    fn catch_up(
+        &mut self,
+        tree: &mut Tree,
+        (layout, cursor): (Layout<'_>, mouse::Cursor),
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        viewport: &Rectangle,
+    ) {
+        let list = tree.children.first_mut();
+        if !list.is_some_and(|list| list.state.downcast_mut::<completion::State>().take_ahead()) {
+            return;
+        }
+        let input = tree.state.downcast_mut::<Input>();
+        let held = input.cursor().state(&self.value);
+        input.select_all();
+        let text = iced::advanced::input_method::Event::Commit(self.value.to_string());
+        let mut told = Vec::new();
+        Widget::<M, Theme, Renderer>::update(
+            &mut self.input,
+            tree,
+            &Event::InputMethod(text),
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            &mut Shell::new(&mut told),
+            viewport,
+        );
+        self.typed.take();
+        let input = tree.state.downcast_mut::<Input>();
+        match held {
+            text_input::cursor::State::Index(at) => input.move_cursor_to(at),
+            text_input::cursor::State::Selection { start, end } => input.select_range(start, end),
+        }
+    }
+
+    /// Tells the list of what the input just did, for `completing`.
+    fn follow(&mut self, tree: &mut Tree, shell: &mut Shell<'_, M>) {
+        let typed = self.typed.take();
+        let edited = typed.is_some();
+        if let Some(typed) = typed {
+            self.value = text_input::Value::new(&typed);
+        }
+        let Some(completing) = &self.completing else {
+            return;
+        };
+        let Tree {
+            state, children, ..
+        } = tree;
+        let list = children[0].state.downcast_mut::<completion::State>();
+        if edited || list.is_open() {
+            let input = state.downcast_ref::<Input>();
+            let caret = match input.cursor().state(&self.value) {
+                text_input::cursor::State::Index(at) if input.is_focused() => {
+                    Some(self.value.until(at).to_string().len())
+                }
+                _ => None,
+            };
+            list.follow(completing, &self.value.to_string(), caret, edited);
+        }
+        list.tell(completing, shell);
+    }
+
+    /// The state of the list, held beside the inner input's own.
+    fn list(&self) -> Option<Tree> {
+        self.completing.as_ref().map(|_| Tree {
+            tag: tree::Tag::of::<completion::State>(),
+            state: tree::State::new(completion::State::default()),
+            children: Vec::new(),
+        })
     }
 }
 
@@ -247,7 +401,7 @@ fn is_enter_press(event: &Event) -> bool {
     )
 }
 
-impl<M: Clone> Widget<M, Theme, Renderer> for TextField<'_, M> {
+impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for TextField<'a, M> {
     // The inner input's tag, state and tree stand in for this widget's, so code that reads a
     // field's `text_input::State` out of the tree (number_input, path_field) sees no wrapper.
     fn tag(&self) -> tree::Tag {
@@ -257,7 +411,13 @@ impl<M: Clone> Widget<M, Theme, Renderer> for TextField<'_, M> {
         Widget::<M, Theme, Renderer>::state(&self.input)
     }
     fn diff(&self, tree: &mut Tree) {
-        Widget::<M, Theme, Renderer>::diff(&self.input, tree)
+        Widget::<M, Theme, Renderer>::diff(&self.input, tree);
+        if self.completing.is_some() != (tree.children.len() == 1) {
+            tree.children = self.children();
+        }
+    }
+    fn children(&self) -> Vec<Tree> {
+        self.list().into_iter().collect()
     }
     fn size(&self) -> Size<Length> {
         Widget::<M, Theme, Renderer>::size(&self.input)
@@ -290,24 +450,54 @@ impl<M: Clone> Widget<M, Theme, Renderer> for TextField<'_, M> {
         shell: &mut Shell<'_, M>,
         viewport: &Rectangle,
     ) {
-        if let Some(keys) = &self.lines
-            && !shell.is_event_captured()
-        {
-            let state = tree
-                .state
-                .downcast_ref::<text_input::State<<Renderer as iced::advanced::text::Renderer>::Paragraph>>();
-            if state.is_focused()
-                && let Some(message) = keys
-                    .answer(event, self.value.is_empty())
-                    .or_else(|| keys.pasted(event, &self.value, state.cursor(), clipboard))
-            {
-                shell.publish(message);
+        let captured = shell.is_event_captured();
+        let focused = !captured && tree.state.downcast_ref::<Input>().is_focused();
+        let press = match event {
+            Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) if focused => {
+                Some((key, *modifiers))
+            }
+            _ => None,
+        };
+        if focused {
+            use iced::advanced::input_method::Event::{Commit, Preedit};
+            let composed = matches!(event, Event::InputMethod(Preedit(..) | Commit(_)));
+            let types = press.is_some() || composed;
+            if self.handed && types {
                 shell.capture_event();
                 return;
             }
+            self.catch_up(tree, (layout, cursor), renderer, clipboard, viewport);
+        }
+        if let Some(press) = press {
+            // The first of a frame has been by the list already. One scrolled out of sight takes none.
+            if std::mem::replace(&mut self.heard, true)
+                && viewport.intersection(&layout.bounds()).is_some()
+                && self.offer(tree, press, shell)
+            {
+                return;
+            }
+            if let Some(keys) = &self.lines {
+                let keys = keys(&self.value.to_string());
+                let cursor = tree.state.downcast_ref::<Input>().cursor();
+                if let Some(message) = keys
+                    .answer(event, self.value.is_empty())
+                    .or_else(|| keys.pasted(event, &self.value, cursor, clipboard))
+                {
+                    shell.publish(message);
+                    shell.capture_event();
+                    self.handed = true;
+                    return;
+                }
+            }
+            if let Some(submit) = &self.on_submit
+                && is_enter_press(event)
+            {
+                let message = submit(&self.value.to_string());
+                let input = std::mem::replace(&mut self.input, text_input("", ""));
+                self.input = input.on_submit(message);
+            }
         }
         let withheld = withhold_text(event);
-        let captured = shell.is_event_captured();
         Widget::<M, Theme, Renderer>::update(
             &mut self.input,
             tree,
@@ -320,13 +510,17 @@ impl<M: Clone> Widget<M, Theme, Renderer> for TextField<'_, M> {
             viewport,
         );
         // The input captures Enter only when it is focused and has an `on_submit` to publish.
-        if let Some(message) = &self.on_enter
-            && !captured
-            && shell.is_event_captured()
-            && is_enter_press(event)
-        {
-            shell.publish(message.clone());
+        if !captured && shell.is_event_captured() && is_enter_press(event) {
+            self.handed = true;
+            if let Some(message) = &self.on_enter {
+                shell.publish(message.clone());
+            }
         }
+        self.handed |= press.is_some_and(|(key, modifiers)| {
+            let chord = modifiers.control() || modifiers.alt() || modifiers.logo();
+            !chord && *key == keyboard::Key::Named(keyboard::key::Named::Tab)
+        });
+        self.follow(tree, shell);
     }
     fn draw(
         &self,
@@ -374,6 +568,29 @@ impl<M: Clone> Widget<M, Theme, Renderer> for TextField<'_, M> {
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
+        if let (Some(completing), Some(on_input)) = (&self.completing, &self.on_input) {
+            let Tree {
+                state, children, ..
+            } = tree;
+            let bounds = layout.bounds();
+            let text = layout.children().next()?.bounds();
+            // Scrolled out of sight, it has nothing to hang a list by.
+            viewport.intersection(&bounds)?;
+            return completion::overlay(
+                children[0].state.downcast_mut(),
+                completion::Field {
+                    line: completion::Line {
+                        completing,
+                        input: state.downcast_mut(),
+                        value: &mut self.value,
+                        on_input: &**on_input,
+                    },
+                    bounds: bounds + translation,
+                    text: text + translation,
+                    face: self.face,
+                },
+            );
+        }
         Widget::<M, Theme, Renderer>::overlay(
             &mut self.input,
             tree,

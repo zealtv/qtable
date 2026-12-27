@@ -50,6 +50,12 @@ pub(crate) enum Message {
     /// Press on a divider between window regions; the drag follows the cursor until release.
     BeginDrag(crate::dividers::Divider),
     WindowResized(iced::Size),
+    /// The window is on the screen, at this size.
+    WindowOpened(iced::Size),
+    /// The size of the screen the window opened on, in qtable's points.
+    ScreenMeasured(iced::Size),
+    /// How many pixels a point has on the screen the window is on: at opening, and when it moves to another.
+    ScreenScale(f32),
     GridKey(crate::focus::GridKey),
     KeyPressed {
         key: iced::keyboard::Key,

@@ -143,6 +143,10 @@ fn new_row<'a>(app: &'a App, device: &'a Device, on: bool, location: View) -> El
         .inactive(!on)
         .invalid(app.drafts.errors.contains_key(&draft));
     let typed = move |v| msg(Action::Draft(draft, v));
-    let field = (app.controls()).text(control, &value, typed, msg(Action::Submit(draft)));
+    // A brace here may open a fill (`{1..8}`), so the list waits for a name's letters.
+    let track = app.project().device(id).map(|(track, _)| track.id);
+    let completing = crate::completion::of_new_row(app, track);
+    let submit = msg(Action::Submit(draft));
+    let field = (app.controls()).text_completing(control, &value, typed, submit, completing);
     container(field).width(Length::Fill).into()
 }

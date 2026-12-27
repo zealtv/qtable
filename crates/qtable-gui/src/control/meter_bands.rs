@@ -16,7 +16,7 @@
 //! less 1 px wide, at most `MAX_PITCH`). Their height leaves the fault cell its corner: bands
 //! never rise into the rows the cell takes, whichever band stands below it.
 use super::meter::{fault_cell, interior};
-use iced::widget::canvas::Frame;
+use crate::control::pixels::Frame;
 use iced::{Color, Point, Rectangle, Size};
 
 /// A band's look, which follows what its address sends (`Other` folds both).
@@ -196,10 +196,7 @@ pub(crate) fn paint(frame: &mut Frame, bounds: Rectangle, bands: &[BandMark], in
         } else {
             1.0
         };
-        let shade = |alpha: f32| Color {
-            a: ink.a * alpha * keeps,
-            ..ink
-        };
+        let shade = |alpha: f32| super::theme::faded(ink, alpha * keeps);
         let rects = rects(bounds, index, count, *mark);
         frame.fill_rectangle(
             rects.foot.position(),

@@ -2,7 +2,8 @@
 //! Follow Actions and fold buttons. Painting moved here from `mixer_band` and `grid::draw`
 //! unchanged; the grid passes playback colours as a `Look` where state alone cannot decide.
 use super::{ControlKind, Interaction, Lit, Look, SizeRole, State, Theme};
-use iced::widget::canvas::{Frame, Path, Stroke, Text as CanvasText};
+use crate::control::pixels::Frame;
+use iced::widget::canvas::{Path, Stroke, Text as CanvasText};
 use iced::{Color, Point, Rectangle, Size, alignment};
 
 fn rect(frame: &mut Frame, area: Rectangle, fill: Color) {
@@ -70,13 +71,7 @@ impl ControlKind for Solo {
         });
         frame.fill(&half, look.accent);
         // A 1 px edge inside the bounds, over both halves.
-        frame.stroke(
-            &Path::rectangle(
-                Point::new(bounds.x + 0.5, bounds.y + 0.5),
-                Size::new(bounds.width - 1.0, bounds.height - 1.0),
-            ),
-            Stroke::default().with_color(look.frame).with_width(1.0),
-        );
+        frame.outline(bounds.shrink(0.5), look.frame, 1.0);
         frame.fill_text(CanvasText {
             content: "S".into(),
             position: Point::new(bounds.center_x(), bounds.center_y()),
@@ -109,17 +104,14 @@ impl ControlKind for Stop {
     fn paint(&self, frame: &mut Frame, bounds: Rectangle, look: &Look) {
         rect(frame, bounds, look.fill);
         let s = 7.0;
-        rect(
-            frame,
-            Rectangle::new(
-                Point::new(
-                    bounds.x + (bounds.width - s) / 2.0,
-                    bounds.y + (bounds.height - s) / 2.0,
-                ),
-                Size::new(s, s),
+        let square = Rectangle::new(
+            Point::new(
+                bounds.x + (bounds.width - s) / 2.0,
+                bounds.y + (bounds.height - s) / 2.0,
             ),
-            look.ink,
+            Size::new(s, s),
         );
+        rect(frame, frame.pixels().mark(square), look.ink);
     }
 }
 
@@ -142,7 +134,9 @@ impl ControlKind for Launch {
     fn paint(&self, frame: &mut Frame, area: Rectangle, look: &Look) {
         let size = 9.0;
         if !self.follow {
-            let x = area.x + (area.width - size * 0.85) / 2.0;
+            let x = frame
+                .pixels()
+                .edge(area.x + (area.width - size * 0.85) / 2.0);
             let y = area.y + (area.height - size) / 2.0;
             let path = Path::new(|b| {
                 b.move_to(Point::new(x, y));
@@ -155,15 +149,17 @@ impl ControlKind for Launch {
         }
         let x = area.x + (area.width - size) / 2.0;
         let y = area.y + (area.height - size) / 2.0;
+        let pixels = frame.pixels();
         // Slice the arrowhead vertically, retaining its taper across both stripes.
         let path = Path::new(|b| {
             for (left, right) in [(0.0, 1.5), (3.0, 4.5), (6.0, size)] {
                 let top_left = size * left / (2.0 * size);
                 let top_right = size * right / (2.0 * size);
-                b.move_to(Point::new(x + left, y + top_left));
-                b.line_to(Point::new(x + right, y + top_right));
-                b.line_to(Point::new(x + right, y + size - top_right));
-                b.line_to(Point::new(x + left, y + size - top_left));
+                let (left, right) = (pixels.edge(x + left), pixels.edge(x + right));
+                b.move_to(Point::new(left, y + top_left));
+                b.line_to(Point::new(right, y + top_right));
+                b.line_to(Point::new(right, y + size - top_right));
+                b.line_to(Point::new(left, y + size - top_left));
                 b.close();
             }
         });
@@ -188,7 +184,7 @@ impl ControlKind for FollowToggle {
         Look {
             fill,
             ink,
-            frame: theme.control_on_foreground,
+            frame: theme.framed(theme.control_on_foreground),
             accent: theme.chosen_default,
         }
     }
@@ -203,14 +199,7 @@ impl ControlKind for FollowToggle {
             Size::new(area.width - 2.0, area.height - 4.0),
         );
         rect(frame, button, look.frame);
-        rect(
-            frame,
-            Rectangle::new(
-                Point::new(button.x + 1.0, button.y + 1.0),
-                Size::new(button.width - 2.0, button.height - 2.0),
-            ),
-            look.fill,
-        );
+        rect(frame, frame.pixels().inside(button, 1.0), look.fill);
         let (cx, cy) = (area.center_x(), area.center_y());
         let arrow = Path::new(|b| {
             b.move_to(Point::new(cx - 5.0, cy - 4.0));
@@ -307,9 +296,9 @@ impl ControlKind for ViewToggle {
                 theme.chosen_default,
             ),
             Lit::Off => (
-                theme.display_background,
+                theme.field_background,
                 theme.control_foreground,
-                theme.display_background,
+                theme.field_background,
             ),
         };
         Look {
@@ -328,27 +317,16 @@ impl ControlKind for ViewToggle {
     }
 
     fn paint(&self, frame: &mut Frame, area: Rectangle, look: &Look) {
-        let corner = super::LIVE_DARK.corner_device;
-        let face = Path::rounded_rectangle(
-            area.position(),
-            area.size(),
-            iced::border::Radius::default()
-                .top_left(corner)
-                .bottom_left(corner),
-        );
-        frame.fill(&face, look.fill);
+        let corner = crate::style::detail::CORNER_DEVICE;
+        let face = iced::border::Radius::default()
+            .top_left(corner)
+            .bottom_left(corner);
+        frame.fill_rounded(area, face, look.fill);
         if look.frame != look.fill {
-            let edge = Path::rounded_rectangle(
-                Point::new(area.x + 0.5, area.y + 0.5),
-                Size::new(area.width - 1.0, area.height - 1.0),
-                iced::border::Radius::default()
-                    .top_left(corner - 0.5)
-                    .bottom_left(corner - 0.5),
-            );
-            frame.stroke(
-                &edge,
-                Stroke::default().with_color(look.frame).with_width(1.0),
-            );
+            let edge = iced::border::Radius::default()
+                .top_left(corner - 0.5)
+                .bottom_left(corner - 0.5);
+            frame.outline_rounded(area.shrink(0.5), edge, look.frame, 1.0);
         }
         // Filled and pointed, not a chevron: right while closed, up while open.
         let (c, long, short) = (
@@ -394,9 +372,8 @@ impl ControlKind for Fold {
 
     fn paint(&self, frame: &mut Frame, area: Rectangle, look: &Look) {
         let centre = area.center();
-        let stroke = Stroke::default()
-            .with_color(look.ink)
-            .with_width(crate::style::detail::FOLD_STROKE);
+        let (pixels, width) = (frame.pixels(), crate::style::detail::FOLD_STROKE);
+        let stroke = Stroke::default().with_color(look.ink).with_width(width);
         frame.stroke(
             &Path::circle(centre, crate::style::detail::FOLD_RADIUS),
             stroke,
@@ -404,10 +381,11 @@ impl ControlKind for Fold {
         let path = Path::new(|b| {
             for (i, dy) in [-2.5_f32, 0.0, 2.5].into_iter().enumerate() {
                 let indent = if self.folded { 0.0 } else { i as f32 };
-                b.move_to(Point::new(centre.x - 3.0 + indent, centre.y + dy));
-                b.line_to(Point::new(centre.x + 3.0, centre.y + dy));
+                let at = |x, y| pixels.corner(Point::new(x, y), width);
+                b.move_to(at(centre.x - 3.0 + indent, centre.y + dy));
+                b.line_to(at(centre.x + 3.0, centre.y + dy));
             }
         });
-        frame.stroke(&path, stroke);
+        frame.stroke(&path, stroke.with_width(pixels.line(width)));
     }
 }

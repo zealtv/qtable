@@ -18,7 +18,7 @@ use qtable_engine::model::{Control, NewDevice, ParticleParameter, Project, Track
 /// Tall enough that no box needs scrolling to.
 const SIZE: Size = Size::new(2400.0, 2400.0);
 
-fn load(path: &str) -> App {
+pub(crate) fn load(path: &str) -> App {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let project = qtable_engine::file::load(root.join(path)).unwrap();
     App::new(Engine::new(project).unwrap(), "120.00".into(), None)
@@ -29,7 +29,7 @@ fn new() -> App {
     App::new(engine, "120.00".into(), None)
 }
 
-fn send(app: &mut App, message: Message) {
+pub(crate) fn send(app: &mut App, message: Message) {
     let _ = crate::update::update(app, message);
 }
 
@@ -52,7 +52,7 @@ fn transport_and_mixer() -> App {
     app
 }
 
-fn output() -> App {
+pub(crate) fn output() -> App {
     let mut app = transport_and_mixer();
     let output = app.project().outputs[0].id;
     let owner = crate::selection::ColumnOwner::Track(output);
@@ -71,7 +71,7 @@ fn output() -> App {
     app
 }
 
-fn hit() -> App {
+pub(crate) fn hit() -> App {
     let mut app = load("tests/fixtures/hit-arguments.ron");
     let track = select_clip(&mut app, 0);
     let clip = app.project().clip(track, 0).unwrap().clone();
@@ -104,12 +104,12 @@ fn hit() -> App {
     lengthened(app)
 }
 
-fn surface_number() -> App {
+pub(crate) fn surface_number() -> App {
     let face = crate::device_chain::typing_tests::surface(Control::NumberBox, true);
     face.window.app
 }
 
-fn particles() -> App {
+pub(crate) fn particles() -> App {
     let (mut app, id) = crate::device_chain::typing_tests::device(NewDevice::Particles);
     if !app.project().device(id).unwrap().1.expanded {
         let edit = ProjectEdit::SetDeviceExpanded {
@@ -122,7 +122,7 @@ fn particles() -> App {
 }
 
 /// A looping clip whose Follow Action has its own time, with an envelope's point selected.
-fn point() -> App {
+pub(crate) fn point() -> App {
     use crate::inspector::event_editor::{Action, PointTarget};
     use crate::inspector::{Message as Inspector, lane_view::EditorTab};
     let mut app = load("tests/fixtures/lanes.ron");
@@ -163,7 +163,7 @@ fn point() -> App {
     lengthened(app)
 }
 
-fn path_variable() -> App {
+pub(crate) fn path_variable() -> App {
     let mut app = load("../../examples/path-variable.qtable");
     let track = select_clip(&mut app, 0);
     let clip = app.project().clip(track, 0).unwrap().clone();
@@ -177,7 +177,7 @@ fn path_variable() -> App {
     lengthened(app)
 }
 
-fn scene() -> App {
+pub(crate) fn scene() -> App {
     let mut app = new();
     let id = app.project().scenes[0].id;
     let action = crate::grid::Action::SelectScene(id);
@@ -185,7 +185,7 @@ fn scene() -> App {
     app
 }
 
-fn mapping() -> App {
+pub(crate) fn mapping() -> App {
     let mut app = crate::map_mode::mapped_app();
     let row = app.project().mappings[0].id;
     send(&mut app, Message::Map(crate::map_mode::Action::Toggle));

@@ -332,6 +332,8 @@ pub(super) fn fit(written: &Written, when: &str, room: f32) -> Fitted {
     place(front, widths, true, false)
 }
 
+/// The ground of the line that is chosen.
+const CHOSEN_ALPHA: f32 = 0.05;
 /// The display in the panel, and a line of it.
 pub(super) const DISPLAY: Rectangle = at(134.0, 48.0, 504.0, 74.0);
 const PAD: f32 = 4.0;
@@ -387,9 +389,9 @@ pub(super) fn view<'a>(shown: Shown<'a>) -> Element<'a, Message> {
     display.push(
         at(0.0, 0.0, DISPLAY.width, DISPLAY.height),
         ground.style(move |_| container::Style {
-            background: Some(theme.display_background.into()),
+            background: Some(theme.field_background.into()),
             border: Border {
-                radius: theme.corner_cell.into(),
+                radius: crate::style::detail::CORNER_CELL.into(),
                 ..Default::default()
             },
             ..Default::default()
@@ -430,10 +432,10 @@ fn push_line<'a>(
         display.push(
             at(0.0, y, DISPLAY.width, LINE),
             ground.style(move |_| {
-                container::Style::default().background(Color {
-                    a: 0.05,
-                    ..theme.control_foreground
-                })
+                container::Style::default().background(crate::control::theme::faded(
+                    theme.control_foreground,
+                    CHOSEN_ALPHA,
+                ))
             }),
         );
     }
@@ -460,7 +462,7 @@ fn push_line<'a>(
             display.push(place, area.info(help, Message::Info));
         };
     let ink = if chosen == Some(Part::Name) {
-        theme.selection_background
+        theme.selection_ink
     } else {
         bright
     };
@@ -562,9 +564,9 @@ fn plain<'a>(
 /// The frame of a chosen part.
 fn frame(theme: &Theme, lit: bool) -> Option<Border> {
     lit.then(|| Border {
-        color: theme.selection_background,
-        width: 1.0,
-        radius: theme.corner_control.into(),
+        color: theme.selection_ink,
+        width: theme.pixels.line(1.0),
+        radius: crate::style::detail::CORNER_CONTROL.into(),
     })
 }
 
@@ -582,7 +584,7 @@ fn boxed<'a>(
         (PADDING, DOT_GAP)
     };
     let (ink, dot) = if active {
-        (theme.control_foreground, theme.value_arc)
+        (theme.control_foreground, theme.value_ink)
     } else {
         (theme.text_disabled, theme.text_disabled)
     };

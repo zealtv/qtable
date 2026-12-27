@@ -449,3 +449,57 @@ fn a_note_or_key_mode_chooser_takes_the_left_of_two_columns_and_a_cc_s_the_full_
     assert!(note < cc * 0.6, "note {note}, cc {cc}");
     assert_eq!(width(Kind::KeyGate), note);
 }
+
+/// Where what scrolls stands, in the list and the inspector, the list first.
+struct Scrolls(Vec<Rectangle>);
+
+impl Operation for Scrolls {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+    fn scrollable(
+        &mut self,
+        _: Option<&iced::widget::Id>,
+        bounds: Rectangle,
+        _: Rectangle,
+        _: iced::Vector,
+        _: &mut dyn iced::advanced::widget::operation::Scrollable,
+    ) {
+        self.0.push(bounds);
+    }
+}
+
+#[test]
+fn a_frame_fitted_to_the_pixels_leaves_the_inspector_whole_at_every_zoom() {
+    let scrolls = |app: &App| {
+        let mut element = crate::map_mode::list_view(app);
+        let renderer = test_renderer();
+        let mut tree = Tree::new(&element);
+        let limits = layout::Limits::new(Size::ZERO, WINDOW);
+        let widget = element.as_widget_mut();
+        let node = widget.layout(&mut tree, &renderer, &limits);
+        let mut found = Scrolls(vec![]);
+        widget.operate(&mut tree, Layout::new(&node), &renderer, &mut found);
+        found.0
+    };
+    let mut app = mapped(Kind::CcAbsolute, &targets()[0].1).unwrap();
+    let whole = scrolls(&app).len();
+    for screen in [1.0, 2.0] {
+        for zoom in crate::zoom::OFFERED {
+            app.theme.pixels = crate::control::pixels::Pixels::of(screen, zoom.factor());
+            let found = scrolls(&app);
+            assert_eq!(found.len(), whole, "{screen} at {zoom:?}");
+            let frame = app.theme.pixels.line(REGION_FRAME);
+            let inside = WINDOW.width - 2.0 * frame;
+            assert_eq!(
+                (found[0].x, found[0].y),
+                (frame, frame),
+                "{screen} at {zoom:?}"
+            );
+            assert!(
+                (found[0].width - inside).abs() < 0.01,
+                "{screen} at {zoom:?}"
+            );
+        }
+    }
+}

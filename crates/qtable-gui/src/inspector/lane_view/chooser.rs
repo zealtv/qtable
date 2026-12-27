@@ -302,10 +302,11 @@ pub(crate) fn view<'a>(app: &App, open: OpenChooser) -> Element<'a, Message> {
         })
         .collect();
     let content = menu::capped_height(rows.iter().map(|_| true), VISIBLE_ROWS);
-    let size = Size::new(PANEL_W, menu::panel_height(content));
+    let size = Size::new(PANEL_W, menu::panel_height(app.theme.pixels, content));
     let theme = app.theme;
     menu::layer(open.at, Message::CloseOverlay, move || {
         let list = menu::scrolling(
+            theme.pixels,
             rows.iter()
                 .cloned()
                 .map(|row| row_button(&theme, row, Id::LaneChooserEntry)),

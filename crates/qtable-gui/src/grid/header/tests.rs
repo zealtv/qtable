@@ -63,6 +63,7 @@ fn main_is_selected_after_its_header_and_not_after_a_scene() {
     );
     assert!(app.selection.view(&[]).column_selected(&col));
     let look = look(
+        &crate::control::LIVE_DARK,
         &col,
         &HeaderFacts::track(&app.project().main),
         &app.selection.view(&[]),
@@ -82,9 +83,22 @@ fn groups_selected_by_header_range_or_owner_use_the_shared_look() {
         ..SelectionState::default()
     };
     let facts = HeaderFacts::track(&project.tracks[0]);
-    assert!(!look(col, &facts, &selection.view(&project.tracks)).selected);
+    assert!(
+        !look(
+            &crate::control::LIVE_DARK,
+            col,
+            &facts,
+            &selection.view(&project.tracks)
+        )
+        .selected
+    );
     selection.tracks.push(TrackId(101));
-    let selected = look(col, &facts, &selection.view(&project.tracks));
+    let selected = look(
+        &crate::control::LIVE_DARK,
+        col,
+        &facts,
+        &selection.view(&project.tracks),
+    );
     assert!(selected.selected);
     assert_eq!(
         selected.fill,
@@ -92,9 +106,25 @@ fn groups_selected_by_header_range_or_owner_use_the_shared_look() {
     );
     assert_eq!(selected.title, "1 Group");
     selection.tracks.pop();
-    assert!(!look(col, &facts, &selection.view(&project.tracks)).selected);
+    assert!(
+        !look(
+            &crate::control::LIVE_DARK,
+            col,
+            &facts,
+            &selection.view(&project.tracks)
+        )
+        .selected
+    );
     selection.owner = Some(ColumnOwner::Group(TrackId(101)));
-    assert!(!look(col, &facts, &selection.view(&project.tracks)).selected);
+    assert!(
+        !look(
+            &crate::control::LIVE_DARK,
+            col,
+            &facts,
+            &selection.view(&project.tracks)
+        )
+        .selected
+    );
     selection.tracks.push(TrackId(101));
     selection.cell = Some(ColumnCell {
         owner: col.owner(),
@@ -102,7 +132,13 @@ fn groups_selected_by_header_range_or_owner_use_the_shared_look() {
         active: true,
     });
     assert_eq!(
-        look(col, &facts, &selection.view(&project.tracks)).fill,
+        look(
+            &crate::control::LIVE_DARK,
+            col,
+            &facts,
+            &selection.view(&project.tracks)
+        )
+        .fill,
         facts.colour
     );
 }
@@ -116,6 +152,7 @@ fn output_titles_are_names_and_member_bands_are_capability_driven() {
         ..SelectionState::default()
     };
     let look = look(
+        &crate::control::LIVE_DARK,
         col,
         &HeaderFacts::track(&project.outputs[0]),
         &selection.view(&project.outputs),
@@ -155,7 +192,12 @@ fn selected_group_band_follows_its_title_at_every_depth_and_fold_combination() {
             let selection = app.selection.view(&p.tracks);
             for col in layout::columns(p, Region::Tracks) {
                 let track = &p.tracks[col.index.unwrap()];
-                let look = look(&col, &HeaderFacts::track(track), &selection);
+                let look = look(
+                    &crate::control::LIVE_DARK,
+                    &col,
+                    &HeaderFacts::track(track),
+                    &selection,
+                );
                 assert_eq!(
                     look.fill,
                     if track.id == TrackId(selected) {
@@ -199,6 +241,7 @@ fn ancestor_bands_use_explicit_headers_and_the_same_active_cell_rule_as_titles()
             };
             for col in layout::columns(&p, Region::Tracks) {
                 let look = look(
+                    &crate::control::LIVE_DARK,
                     &col,
                     &HeaderFacts::track(&p.tracks[col.index.unwrap()]),
                     &selection.view(&p.tracks),
@@ -254,7 +297,12 @@ fn main_header_facts_come_from_the_project_and_a_clip_moves_the_selection_off_it
     let mut app = App::new(Engine::new(project()).unwrap(), "120".into(), None);
     let main = app.project().main.clone();
     let col = Column::main(main.id, crate::grid::MASTER_W);
-    let unselected = look(&col, &HeaderFacts::track(&main), &app.selection.view(&[]));
+    let unselected = look(
+        &crate::control::LIVE_DARK,
+        &col,
+        &HeaderFacts::track(&main),
+        &app.selection.view(&[]),
+    );
     assert_eq!(unselected.title, "Main");
     assert_eq!(
         unselected.fill,
@@ -282,6 +330,7 @@ fn main_band_rows_go_through_the_shared_band_builder() {
     };
     let seen = std::cell::RefCell::new(Vec::new());
     let _ = band::tracks::<Message>(
+        &crate::control::LIVE_DARK,
         &layout,
         &app.selection.view(&[]),
         &|cell, _| {

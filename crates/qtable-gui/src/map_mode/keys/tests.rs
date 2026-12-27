@@ -44,7 +44,7 @@ fn send(app: &mut App, value: &str, pressed: bool, repeat: bool) {
     };
     send_typed(app, &base, value, modifiers, pressed, repeat);
 }
-fn bind(app: &mut App, name: &str, control: ControlRef) {
+pub(crate) fn bind(app: &mut App, name: &str, control: ControlRef) {
     act(app, Action::ToggleKey);
     act(app, Action::Pick(control));
     send(app, name, true, false);

@@ -10,8 +10,9 @@
 //! in the box's top right corner. A press takes no focus; it clears a latched dropped mark.
 use super::meter_bands::{self, BandMark};
 use super::meter_raster::{self, Raster};
+use super::theme::{faded, shade, tint};
 use super::{ControlKind, Interaction, Look, SizeRole, State, Theme};
-use iced::widget::canvas::{Frame, Path, Stroke};
+use crate::control::pixels::{Frame, Pixels};
 use iced::{Color, Point, Rectangle, Size};
 
 /// What colour the meter's marks take, and whether the well is lit at all.
@@ -99,6 +100,7 @@ pub(crate) struct Meter {
     /// The fault cell's colours, resolved when the strip builds the meter: dropped on the
     /// left half, deferring on the right (the mockups' order).
     cell: [Color; 2],
+    pixels: Pixels,
 }
 
 impl Meter {
@@ -109,6 +111,7 @@ impl Meter {
             raster: None,
             state,
             cell: [theme.dropped(), theme.deferring()],
+            pixels: theme.pixels,
         }
     }
 
@@ -142,10 +145,7 @@ impl Meter {
             frame.fill_rectangle(
                 rect.position(),
                 rect.size(),
-                Color {
-                    a: COLUMN_ALPHA,
-                    ..look.accent
-                },
+                faded(look.accent, COLUMN_ALPHA),
             );
         }
         if let Some(rect) = flow_rect {
@@ -155,7 +155,7 @@ impl Meter {
             frame.fill_rectangle(
                 rect.position(),
                 rect.size(),
-                lighten(look.accent, HOLD_LIGHTEN),
+                tint(look.accent, HOLD_LIGHTEN),
             );
         }
         if [column_rect, flow_rect, hold_rect]
@@ -181,21 +181,6 @@ impl Meter {
             look.accent,
         );
     }
-}
-
-/// Mix `base` toward black by `amount`, for a well that has gone dark.
-fn darken(base: Color, amount: f32) -> Color {
-    let keep = 1.0 - amount;
-    Color::from_rgb(base.r * keep, base.g * keep, base.b * keep)
-}
-
-/// Mix `base` toward white by `amount`: the peak line's brighter shade of the ink.
-fn lighten(base: Color, amount: f32) -> Color {
-    Color::from_rgb(
-        base.r + (1.0 - base.r) * amount,
-        base.g + (1.0 - base.g) * amount,
-        base.b + (1.0 - base.b) * amount,
-    )
 }
 
 /// The box's width on a strip: a 104 px Session column less the 4 px band inset on each side, so
@@ -256,6 +241,9 @@ pub(crate) fn column(bounds: Rectangle) -> Rectangle {
 const COLUMN_ALPHA: f32 = 0.36;
 /// How much of the way to white the peak line goes.
 const HOLD_LIGHTEN: f32 = 0.58;
+/// What a dark well keeps of its light, and its edge.
+const OFF_WELL: f32 = 0.4;
+const OFF_EDGE: f32 = 0.5;
 /// The peak line shows above this position, and stands at least this many pixels off the floor.
 const HOLD_SHOWS: f32 = 0.015;
 const HOLD_MIN_RISE: f32 = 2.0;
@@ -311,13 +299,13 @@ impl ControlKind for Meter {
         Look {
             // A dark well loses its lift: the fill sinks and the edge fades into it.
             fill: if off {
-                darken(theme.fader_well, 0.6)
+                shade(theme.meter_background, OFF_WELL)
             } else {
-                theme.fader_well
+                theme.meter_background
             },
             ink: theme.text_disabled,
             frame: if off {
-                darken(theme.fader_edge, 0.5)
+                shade(theme.fader_edge, OFF_EDGE)
             } else {
                 theme.fader_edge
             },
@@ -336,24 +324,41 @@ impl ControlKind for Meter {
     /// The address band under the pointer, when the meter draws bands.
     fn part_at(&self, bounds: Rectangle, point: Point) -> Option<usize> {
         let bands = self.bands.as_ref().filter(|_| self.raster.is_none())?;
-        meter_bands::band_at(bounds, bands.len(), point)
+        // The bands stand in cells, and so must the point.
+        let (size, cell) = self.pixels.cells(bounds.size());
+        let point = Point::ORIGIN + (point - bounds.position()) * (1.0 / cell);
+        meter_bands::band_at(Rectangle::with_size(size), bands.len(), point)
     }
     fn paint(&self, frame: &mut Frame, bounds: Rectangle, look: &Look) {
         let well = well(bounds);
         // The 1 px edge sits wholly inside the box, so the box keeps its size on screen.
-        let path = Path::rounded_rectangle(
+        let edge = Rectangle::new(
             Point::new(well.x + EDGE / 2.0, well.y + EDGE / 2.0),
             Size::new((well.width - EDGE).max(0.0), (well.height - EDGE).max(0.0)),
-            super::LIVE_DARK.corner_cell.into(),
         );
-        frame.fill(&path, look.fill);
-        frame.stroke(
-            &path,
-            Stroke::default().with_color(look.frame).with_width(EDGE),
-        );
+        let corner = crate::style::detail::CORNER_CELL;
+        frame.fill_rounded(edge, corner, look.fill);
+        frame.outline_rounded(edge, corner, look.frame, EDGE);
         if self.state.ink == Ink::Off {
             return;
         }
+        if self.in_cells() {
+            // Segments and rows repeat every few pixels, so they all have to be alike.
+            frame.in_cells(bounds, |frame, room| self.paint_marks(frame, room, look));
+        } else {
+            self.paint_marks(frame, bounds, look);
+        }
+    }
+}
+
+impl Meter {
+    /// Whether the marks are a picture of cells (`Pixels::cells`): the bands' and the raster's are.
+    fn in_cells(&self) -> bool {
+        self.raster.is_some() || self.bands.is_some()
+    }
+
+    /// Everything inside the well.
+    fn paint_marks(&self, frame: &mut Frame, bounds: Rectangle, look: &Look) {
         if let Some(raster) = &self.raster {
             if raster.marks.is_empty() && self.state.ink == Ink::Nowhere {
                 self.floor(frame, bounds, look);
@@ -468,7 +473,7 @@ mod tests {
         assert_eq!(look.accent, super::super::LIVE_DARK.orange_vu_meter);
         let renderer = crate::grid::test_renderer();
         for size in [Size::new(BOX_WIDTH, BOX_HEIGHT), Size::new(27., 96.)] {
-            let mut frame = Frame::new(&renderer, size);
+            let mut frame = Frame::new(&renderer, crate::control::pixels::Pixels::UNFITTED, size);
             meter.paint(&mut frame, Rectangle::with_size(size), &look);
             let _ = frame.into_geometry();
         }
@@ -489,7 +494,7 @@ mod tests {
         assert_eq!(sending.accent, theme.orange_vu_meter);
         assert_eq!(
             (sending.fill, sending.frame),
-            (theme.fader_well, theme.fader_edge)
+            (theme.meter_background, theme.fader_edge)
         );
         let nowhere = look_of(MeterState {
             ink: Ink::Nowhere,
@@ -503,7 +508,7 @@ mod tests {
         });
         let luminance = |c: Color| c.r + c.g + c.b;
         assert!(
-            luminance(off.fill) < luminance(theme.fader_well),
+            luminance(off.fill) < luminance(theme.meter_background),
             "darker well"
         );
         assert!(
@@ -579,7 +584,11 @@ mod tests {
                     };
                     let meter = Meter::new(&super::super::LIVE_DARK, marks(level), state);
                     let look = look_of(state);
-                    let mut frame = Frame::new(&renderer, Size::new(BOX_WIDTH, BOX_HEIGHT));
+                    let mut frame = Frame::new(
+                        &renderer,
+                        crate::control::pixels::Pixels::UNFITTED,
+                        Size::new(BOX_WIDTH, BOX_HEIGHT),
+                    );
                     meter.paint(
                         &mut frame,
                         Rectangle::with_size(Size::new(BOX_WIDTH, BOX_HEIGHT)),
@@ -614,7 +623,8 @@ mod tests {
                     assert!(meter.bands.is_some());
                     assert_eq!(meter.marks, Marks::default(), "no level marks come with it");
                     let size = Size::new(BOX_WIDTH, BOX_HEIGHT);
-                    let mut frame = Frame::new(&renderer, size);
+                    let mut frame =
+                        Frame::new(&renderer, crate::control::pixels::Pixels::UNFITTED, size);
                     meter.paint(&mut frame, Rectangle::with_size(size), &look_of(state));
                     let _ = frame.into_geometry();
                 }
@@ -658,7 +668,8 @@ mod tests {
                     assert!(meter.raster.is_some() && meter.bands.is_none());
                     assert_eq!(meter.marks, Marks::default(), "no level marks come with it");
                     let size = Size::new(BOX_WIDTH, BOX_HEIGHT);
-                    let mut frame = Frame::new(&renderer, size);
+                    let mut frame =
+                        Frame::new(&renderer, crate::control::pixels::Pixels::UNFITTED, size);
                     meter.paint(&mut frame, Rectangle::with_size(size), &look_of(state));
                     let _ = frame.into_geometry();
                 }
@@ -827,7 +838,8 @@ mod tests {
                 };
                 let meter = Meter::new(&super::super::LIVE_DARK, marks, MeterState::default());
                 let look = look_of(MeterState::default());
-                let mut frame = Frame::new(&renderer, size);
+                let mut frame =
+                    Frame::new(&renderer, crate::control::pixels::Pixels::UNFITTED, size);
                 meter.paint(&mut frame, Rectangle::with_size(size), &look);
                 let _ = frame.into_geometry();
             }

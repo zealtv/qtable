@@ -69,6 +69,16 @@ pub(crate) fn settings_file() -> Option<PathBuf> {
     settings::location().ok().map(|location| location.current)
 }
 
+/// The zoom to open the window at, read before there is an app to ask. A file that can't be read is
+/// reported when the app starts.
+pub(crate) fn saved_zoom() -> crate::zoom::Zoom {
+    settings::location()
+        .and_then(|location| settings::load(&location))
+        .ok()
+        .and_then(|settings| crate::zoom::Zoom::of_percent(settings.display.zoom))
+        .unwrap_or_default()
+}
+
 impl State {
     /// Only the actual app boot starts hardware I/O; App::new stays deterministic for tests.
     pub fn start(&mut self) -> Result<(), String> {
@@ -108,6 +118,55 @@ impl State {
     /// for the session even when the file cannot be written; the error says so.
     pub fn set_meter(&mut self, choice: crate::meter_setting::MeterChoice) -> Result<(), String> {
         self.settings.display.meter = choice;
+        let path = self
+            .settings_path
+            .as_deref()
+            .ok_or("Settings could not be loaded; changes apply for this session only")?;
+        settings::save(path, &self.settings)
+    }
+
+    /// How large the interface is drawn: what the settings file says, or 100 % where it says a size
+    /// that isn't offered.
+    pub fn zoom(&self) -> crate::zoom::Zoom {
+        crate::zoom::Zoom::of_percent(self.settings.display.zoom).unwrap_or_default()
+    }
+
+    /// The percent the settings file holds, if it isn't one of those offered.
+    pub fn zoom_not_offered(&self) -> Option<u32> {
+        let percent = self.settings.display.zoom;
+        crate::zoom::Zoom::of_percent(percent)
+            .is_none()
+            .then_some(percent)
+    }
+
+    /// Choose the zoom and save it for this computer. Like `set_meter`, the choice holds for the
+    /// session even when the file cannot be written; the error says so.
+    pub fn set_zoom(&mut self, zoom: crate::zoom::Zoom) -> Result<(), String> {
+        self.settings.display.zoom = zoom.percent();
+        let path = self
+            .settings_path
+            .as_deref()
+            .ok_or("Settings could not be loaded; changes apply for this session only")?;
+        settings::save(path, &self.settings)
+    }
+
+    /// The theme: what the settings file names, or Dark where it names one that isn't offered.
+    pub fn theme(&self) -> crate::theme_setting::ThemeChoice {
+        crate::theme_setting::ThemeChoice::of_name(&self.settings.display.theme).unwrap_or_default()
+    }
+
+    /// The name the settings file holds, if it isn't one of those offered.
+    pub fn theme_not_offered(&self) -> Option<&str> {
+        let name = &self.settings.display.theme;
+        crate::theme_setting::ThemeChoice::of_name(name)
+            .is_none()
+            .then_some(name)
+    }
+
+    /// Choose the theme and save it for this computer. Like `set_meter`, the choice holds for the
+    /// session even when the file cannot be written; the error says so.
+    pub fn set_theme(&mut self, theme: crate::theme_setting::ThemeChoice) -> Result<(), String> {
+        self.settings.display.theme = theme.name().into();
         let path = self
             .settings_path
             .as_deref()

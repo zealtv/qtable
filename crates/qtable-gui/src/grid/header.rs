@@ -2,10 +2,11 @@
 use super::layout::{Column, ColumnKey, column_at};
 use super::{Action, Grid, TrackId};
 use super::{FOLD_W, GAP, cache, draw};
-use crate::control::theme::ink;
-use crate::control::{ControlKind, Fold, Look as ControlLook};
+use crate::control::pixels::Frame;
+use crate::control::theme::ink_on;
+use crate::control::{ControlKind, Fold, Look as ControlLook, Theme};
 use crate::selection::{ColumnOwner, SelectionState, SelectionView};
-use iced::widget::canvas::{self, Frame};
+use iced::widget::canvas;
 use iced::{Color, Point, Rectangle, Size, mouse};
 use qtable_engine::model::Track;
 
@@ -23,6 +24,14 @@ impl<'a> HeaderFacts<'a> {
             folded: track.fold_state,
         }
     }
+
+    /// Main's, whose colour in the set is one fixed dark grey: drawn from the theme.
+    pub fn main(theme: &Theme, main: &'a Track) -> Self {
+        Self {
+            colour: theme.surface_highlight,
+            ..Self::track(main)
+        }
+    }
 }
 
 pub(super) struct Look {
@@ -33,16 +42,22 @@ pub(super) struct Look {
     pub folded: bool,
 }
 
-pub(super) fn look(col: &Column, facts: &HeaderFacts<'_>, selection: &SelectionView<'_>) -> Look {
+pub(super) fn look(
+    theme: &Theme,
+    col: &Column,
+    facts: &HeaderFacts<'_>,
+    selection: &SelectionView<'_>,
+) -> Look {
     let selected = selection.column_selected(col);
     Look {
         selected,
-        fill: title_fill(facts.colour, selected, selection.active_column(col)),
+        fill: title_fill(theme, facts.colour, selected, selection.active_column(col)),
         band_colours: col
             .ancestors
             .iter()
             .map(|(id, colour)| {
                 title_fill(
+                    theme,
                     *colour,
                     SelectionState::group_selected(selection.tracks, selection.models, *id),
                     selection.active_owner(ColumnOwner::Group(*id)),
@@ -61,20 +76,36 @@ pub(super) fn look(col: &Column, facts: &HeaderFacts<'_>, selection: &SelectionV
     }
 }
 
-fn title_fill(colour: Color, selected: bool, active: bool) -> Color {
+fn title_fill(theme: &Theme, colour: Color, selected: bool, active: bool) -> Color {
     if selected && !active {
-        crate::control::LIVE_DARK.selection_background
+        theme.selection_background
     } else {
         colour
     }
 }
 
-pub(super) fn draw(frame: &mut Frame, col: &Column, x: f32, look: &Look, names: &cache::Names) {
-    draw::rect(frame, col.title(x), look.fill);
+pub(super) fn draw(
+    frame: &mut Frame,
+    theme: &Theme,
+    col: &Column,
+    x: f32,
+    look: &Look,
+    names: &cache::Names,
+) {
+    let gaps = Size::new(GAP, GAP);
+    let title = frame.pixels().cell(col.title(x), gaps);
+    draw::rect(frame, title, look.fill);
     for ((band, _), colour) in col.bands(x).zip(&look.band_colours) {
+        // It starts over the gap before the column, where the last one's ended.
+        let over = frame.pixels().line(GAP);
+        let band = frame.pixels().cell(band, gaps);
+        let band = Rectangle::new(
+            Point::new(title.x - over, band.y),
+            Size::new(title.width + over, band.height),
+        );
         draw::rect(frame, band, *colour);
     }
-    let ink = ink(look.fill);
+    let ink = ink_on(theme, look.fill);
     let room = col.width - 10.0 - if col.caps.foldable { FOLD_W } else { 0.0 };
     draw::label(
         frame,
@@ -96,13 +127,18 @@ pub(super) fn draw(frame: &mut Frame, col: &Column, x: f32, look: &Look, names: 
     }
 }
 
-pub(super) fn tint(frame: &mut Frame, col: &Column, x: f32, body_h: f32, look: &Look) {
+pub(super) fn tint(
+    theme: &Theme,
+    frame: &mut Frame,
+    col: &Column,
+    x: f32,
+    body_h: f32,
+    look: &Look,
+) {
     if look.selected {
-        draw::rect(
-            frame,
-            Rectangle::new(Point::new(x, col.header_h), Size::new(col.width, body_h)),
-            draw::COLUMN_TINT,
-        );
+        let body = Rectangle::new(Point::new(x, col.header_h), Size::new(col.width, body_h));
+        let body = frame.pixels().cell(body, draw::COLUMN_GAP);
+        draw::rect(frame, body, theme.column_tint());
     }
 }
 

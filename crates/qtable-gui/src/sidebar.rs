@@ -114,7 +114,7 @@ pub(crate) fn view(app: &App) -> Element<'_, Message> {
         .style(move |_| container::Style {
             background: Some(theme.surface_background.into()),
             text_color: Some(theme.control_foreground),
-            border: crate::focus::border(app.focus == Focus::Browser),
+            border: crate::focus::border(&theme, app.focus == Focus::Browser),
             ..Default::default()
         })
         .into()

@@ -2,27 +2,30 @@
 //! styles it from the kind's `look`, registers its help and wraps it for focus, so call sites
 //! no longer repeat those steps.
 use super::canvas::Hosted;
+use super::completion::Completing;
 use super::help::{self, HelpId, Hover, Identity};
 use super::path_field::{CURSOR_FLOOR, PathFrame, PrefixText, measure};
 use super::path_readout::{PathReadout, SpanLine};
 use super::picker::Picker;
-use super::text_field::{LineKeys, TextField};
+use super::text_field::{LineKeys, OfText, TextField};
 use super::{
-    Activator, Button, Control, ControlKind, Dropdown, Face, Glyph, Interaction, LIVE_DARK, Look,
-    MultiFace, NAME_MAX_WIDTH, Number, PathField, Readout, State, Text, Theme, Toggle, Unit,
-    ViewTab,
+    Activator, Button, Control, ControlKind, Dropdown, Face, Glyph, Interaction, Look, MultiFace,
+    NAME_MAX_WIDTH, Number, PathField, Readout, State, Text, Theme, Toggle, Unit, ViewTab,
 };
-use crate::control_focus::{ControlFocus, ControlId, ControlKey};
+use crate::control::pixels::{Canvas, Frame, Pixels};
+use crate::control_focus::{ControlFocus, ControlId, ControlKey, Outlines};
 use crate::style::VALUE_FONT;
 use crate::style::detail::{
     BLOCK_LINE_GAP, COMPACT_TEXT_SIZE, CONTROL_HEIGHT, INLINE_ROW_HEIGHT, TEXT_SIZE,
 };
-use iced::widget::Canvas;
-use iced::widget::canvas::{Frame, Geometry, Program};
+use iced::widget::canvas::{Geometry, Program};
 use iced::widget::tooltip::{Position, Tooltip};
 use iced::widget::{Space, button, container, pick_list, text, text_input};
 use iced::{Border, Color, Element, Length, Rectangle, Renderer, alignment, mouse};
 use std::borrow::Borrow;
+
+/// The keys of a line of a stack, of the text it holds.
+type LineKeysOf<'e, M> = Box<OfText<'e, LineKeys<M>>>;
 
 /// Padding inside every tooltip bubble (unified from 4 and 6 px, shared tooltips 2026-10-16).
 const TOOLTIP_PADDING: u16 = 6;
@@ -33,10 +36,12 @@ const TOOLTIP_MAX_WIDTH: u32 = 600;
 /// and `TEXT_SIZE`. An empty label opens no bubble. Hand-built `iced::widget::tooltip` bubbles are a
 /// departure from the library.
 pub(crate) fn tooltip<'a, M: 'a>(
+    theme: &Theme,
     trigger: impl Into<Element<'a, M>>,
     label: impl text::IntoFragment<'a>,
     position: Position,
 ) -> Element<'a, M> {
+    let theme = *theme;
     let label = label.into_fragment();
     let bubble: Element<'a, M> = if label.is_empty() {
         iced::widget::Space::new().into()
@@ -44,7 +49,7 @@ pub(crate) fn tooltip<'a, M: 'a>(
         container(text(label).size(TEXT_SIZE))
             .padding(TOOLTIP_PADDING)
             .max_width(TOOLTIP_MAX_WIDTH)
-            .style(crate::style::tooltip)
+            .style(move |_| crate::style::tooltip(&theme))
             .into()
     };
     Tooltip::new(trigger, bubble, position).into()
@@ -53,11 +58,12 @@ pub(crate) fn tooltip<'a, M: 'a>(
 /// `tooltip` whose bubble comes and goes with the text: `None` shows nothing, but the widget
 /// keeps its place in the tree, so a trigger with state of its own (a canvas) keeps that state.
 pub(crate) fn tooltip_if<'a, M: 'a>(
+    theme: &Theme,
     trigger: impl Into<Element<'a, M>>,
     label: Option<String>,
     position: Position,
 ) -> Element<'a, M> {
-    tooltip(trigger, label.unwrap_or_default(), position)
+    tooltip(theme, trigger, label.unwrap_or_default(), position)
 }
 
 /// A kind's colours for each pointer state, computed once so style closures stay `'static`.
@@ -67,6 +73,8 @@ pub(crate) struct Looks {
     pub(super) hovered: Look,
     pub(super) pressed: Look,
     pub(super) disabled: Look,
+    /// What was typed is refused.
+    refused: bool,
     pub(super) theme: Theme,
 }
 
@@ -81,7 +89,29 @@ impl Looks {
             hovered: kind.look(theme, state, Interaction::Hovered),
             pressed: kind.look(theme, state, Interaction::Pressed),
             disabled: kind.look(theme, disabled, Interaction::Idle),
+            refused: state.invalid,
             theme: *theme,
+        }
+    }
+
+    /// Whether what was typed is refused, so that the field's frame is a thicker one.
+    pub(super) fn refused(&self) -> bool {
+        self.refused
+    }
+
+    /// A field's frame, inside the field's own size. A refused one has square corners: iced's software
+    /// renderer, the fallback where there is no graphics card, loses most of a border whose corners are
+    /// rounded by no more than half its width.
+    pub(super) fn field_border(&self, color: Color) -> Border {
+        let (points, corner) = if self.refused {
+            (super::kinds::REFUSED_FRAME, 0.0)
+        } else {
+            (1.0, crate::style::detail::CORNER_CONTROL)
+        };
+        Border {
+            color,
+            width: self.theme.pixels.line(points),
+            radius: corner.into(),
         }
     }
 
@@ -119,7 +149,7 @@ pub(crate) fn toggle_style(looks: Looks) -> impl Fn(&iced::Theme, button::Status
             text_color: look.ink,
             border: Border {
                 color: look.frame,
-                width: 1.0,
+                width: looks.theme.pixels.line(1.0),
                 radius: 0.0.into(),
             },
             ..Default::default()
@@ -142,7 +172,7 @@ pub(crate) fn activator_style(
             background: Some(look.fill.into()),
             border: Border {
                 color: look.frame,
-                width: 1.0,
+                width: looks.theme.pixels.line(1.0),
                 radius: (size / 2.0).into(),
             },
             ..Default::default()
@@ -155,7 +185,7 @@ pub(crate) fn activator_style(
 pub(crate) fn flat_toggle_style(
     theme: &Theme,
     state: State,
-) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
+) -> impl Fn(&iced::Theme, button::Status) -> button::Style + use<> {
     let mut looks = Looks::of(
         &Toggle {
             label: String::new(),
@@ -169,14 +199,22 @@ pub(crate) fn flat_toggle_style(
     flat_style(looks)
 }
 
-/// Flat action button: no frame, 1 px rounding, as in Live's top bar.
+/// Flat action button, 1 px rounding, as in Live's top bar: a frame only in a theme that gives one.
 pub(crate) fn flat_style(looks: Looks) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
     move |_, status| {
         let look = looks.for_button(status);
         button::Style {
             background: Some(look.fill.into()),
             text_color: look.ink,
-            border: Border::default().rounded(LIVE_DARK.corner_control),
+            border: Border {
+                color: looks.theme.mark_frame,
+                width: if looks.theme.mark().is_some() {
+                    looks.theme.pixels.line(1.0)
+                } else {
+                    0.0
+                },
+                radius: crate::style::detail::CORNER_CONTROL.into(),
+            },
             ..Default::default()
         }
     }
@@ -207,18 +245,11 @@ pub(crate) fn field_style(
         };
         text_input::Style {
             background: look.fill.into(),
-            border: Border {
-                color: look.frame,
-                width: 1.0,
-                radius: LIVE_DARK.corner_control.into(),
-            },
+            border: looks.field_border(look.frame),
             icon: look.ink,
             placeholder: looks.theme.text_disabled,
             value: look.ink,
-            selection: Color {
-                a: 0.4,
-                ..look.accent
-            },
+            selection: super::theme::faded(look.accent, crate::style::detail::TEXT_SELECTION_ALPHA),
         }
     }
 }
@@ -246,9 +277,9 @@ where
     L: Borrow<[T]>,
     M: Clone + 'a,
 {
-    let frame = |color| Border {
+    let frame = move |color| Border {
         color,
-        width: 1.0,
+        width: looks.theme.pixels.line(1.0),
         radius: 0.0.into(),
     };
     Picker::new(
@@ -327,6 +358,7 @@ pub(super) fn compact_label(role: super::SizeRole) -> bool {
 
 /// The transport glyph inside a flat button.
 struct GlyphCanvas {
+    pixels: Pixels,
     glyph: Glyph,
     ink: Color,
 }
@@ -342,7 +374,7 @@ impl<M> Program<M> for GlyphCanvas {
         bounds: Rectangle,
         _: mouse::Cursor,
     ) -> Vec<Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
+        let mut frame = Frame::new(renderer, self.pixels, bounds.size());
         self.glyph
             .paint(&mut frame, Rectangle::with_size(bounds.size()), self.ink);
         vec![frame.into_geometry()]
@@ -380,6 +412,11 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         }
     }
 
+    /// The theme these controls draw in, for a shared part that isn't one of them.
+    pub(crate) fn theme(&self) -> Theme {
+        self.theme
+    }
+
     /// A 1 px rule in this control set's theme (`control::rule`).
     pub(crate) fn rule<'e, M: 'e>(
         &self,
@@ -401,6 +438,11 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
     }
 
     /// Focus for a control that Return presses, while Return is its to take.
+    /// The focus that outlines these controls, in their theme.
+    pub(super) fn outlines(&self) -> Outlines<'a, Key> {
+        self.focus.outlines(self.theme)
+    }
+
     pub(super) fn wrap_enter<'e, M: ControlMessage<Key> + 'e>(
         &self,
         id: ControlId<Key>,
@@ -410,9 +452,12 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
     ) -> Element<'e, M> {
         let (enabled, invalid) = (state.enabled, state.invalid);
         if self.keyboard_elsewhere {
-            return self.focus.wrap(id, enabled, invalid, content, M::focused);
+            return self
+                .outlines()
+                .wrap(id, enabled, invalid, content, M::focused);
         }
-        (self.focus).wrap_enter(id, enabled, invalid, content, M::focused, on_enter)
+        self.outlines()
+            .wrap_enter(id, enabled, invalid, content, M::focused, on_enter)
     }
 
     /// Give this group of controls contextual help about a model subject.
@@ -495,7 +540,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         control: &Control<K, Key>,
         element: impl Into<Element<'e, M>>,
     ) -> Element<'e, M> {
-        self.focus.wrap(
+        self.outlines().wrap(
             control.id,
             control.state.enabled,
             control.state.invalid,
@@ -511,7 +556,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         invalid: bool,
         element: impl Into<Element<'e, M>>,
     ) -> Element<'e, M> {
-        self.focus.wrap(id, true, invalid, element, M::focused)
+        self.outlines().wrap(id, true, invalid, element, M::focused)
     }
 
     pub(crate) fn toggle<'e, M: ControlMessage<Key> + 'e>(
@@ -555,7 +600,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         }
         let element = self.help(widget, control.identity.clone());
         // The focus stroke follows the circle, as the button's own frame does.
-        self.focus.wrap_as(
+        self.outlines().wrap_as(
             control.id,
             control.state.enabled,
             control.state.invalid,
@@ -629,14 +674,18 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
             }
             Face::Link(linked) => (
                 iced::widget::row![
-                    Canvas::new(GlyphCanvas {
-                        glyph: if *linked {
-                            Glyph::Linked
-                        } else {
-                            Glyph::Unlinked
-                        },
-                        ink: looks.idle.ink
-                    })
+                    Canvas::new(
+                        self.theme.pixels,
+                        GlyphCanvas {
+                            pixels: self.theme.pixels,
+                            glyph: if *linked {
+                                Glyph::Linked
+                            } else {
+                                Glyph::Unlinked
+                            },
+                            ink: looks.idle.ink
+                        }
+                    )
                     .width(Glyph::SIZE)
                     .height(Glyph::SIZE),
                     text(if *linked { "Linked" } else { "Unlinked" }).size(TEXT_SIZE)
@@ -647,10 +696,14 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
                 [2, 6],
             ),
             Face::Glyph(glyph) => (
-                Canvas::new(GlyphCanvas {
-                    glyph: *glyph,
-                    ink: looks.idle.ink,
-                })
+                Canvas::new(
+                    self.theme.pixels,
+                    GlyphCanvas {
+                        pixels: self.theme.pixels,
+                        glyph: *glyph,
+                        ink: looks.idle.ink,
+                    },
+                )
                 .width(Length::Fixed(Glyph::SIZE))
                 .height(Length::Fixed(Glyph::SIZE))
                 .into(),
@@ -798,7 +851,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
             crate::control_focus::Outline::Box
         };
         let widget = self.help(widget, control.identity.clone());
-        self.focus.wrap_as(
+        self.outlines().wrap_as(
             control.id,
             control.state.enabled,
             control.state.invalid,
@@ -846,6 +899,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         value: impl Into<String>,
     ) -> Element<'e, M> {
         let look = Looks::of(&control.kind, &self.theme, control.state).idle;
+        let pixels = self.theme.pixels;
         let compact = control.role.is_compact();
         let (size, padding) = if compact {
             (COMPACT_TEXT_SIZE, [2, 3])
@@ -868,7 +922,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
                 background: Some(look.fill.into()),
                 border: Border {
                     color: look.frame,
-                    width: 1.0,
+                    width: pixels.line(1.0),
                     ..Default::default()
                 },
                 ..Default::default()
@@ -883,7 +937,20 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         on_input: impl Fn(String) -> M + 'e,
         on_submit: M,
     ) -> Element<'e, M> {
-        let (face, control) = self.text_face(control, value, on_input, on_submit, None);
+        self.text_completing(control, value, on_input, on_submit, None)
+    }
+
+    /// A text field that offers what may be typed in it.
+    pub(crate) fn text_completing<'e, M: ControlMessage<Key> + 'e>(
+        &self,
+        control: Control<Text, Key>,
+        value: &str,
+        on_input: impl Fn(String) -> M + 'e,
+        on_submit: M,
+        completing: Option<Completing<'e, M>>,
+    ) -> Element<'e, M> {
+        let line = (None, completing);
+        let (face, control) = self.text_face(control, value, on_input, on_submit, line);
         self.finish_focus(&control, face)
     }
 
@@ -895,10 +962,11 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         value: &str,
         on_input: impl Fn(String) -> M + 'e,
         on_submit: M,
-        keys: LineKeys<M>,
+        keys: impl Fn(&str) -> LineKeys<M> + 'e,
+        completing: Option<Completing<'e, M>>,
     ) -> Element<'e, M> {
-        self.text_face(control, value, on_input, on_submit, Some(keys))
-            .0
+        let line = (Some(Box::new(keys) as LineKeysOf<'e, M>), completing);
+        self.text_face(control, value, on_input, on_submit, line).0
     }
 
     /// A text field with its help, before the focus outline: the face and the control back.
@@ -908,7 +976,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         value: &str,
         on_input: impl Fn(String) -> M + 'e,
         on_submit: M,
-        keys: Option<LineKeys<M>>,
+        (keys, completing): (Option<LineKeysOf<'e, M>>, Option<Completing<'e, M>>),
     ) -> (Element<'e, M>, Control<Text, Key>) {
         let looks = Looks::of(&control.kind, &self.theme, control.state);
         let mut widget = field(looks, &control.kind.placeholder, value)
@@ -922,7 +990,8 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
             widget = widget
                 .on_input(on_input)
                 .on_submit(on_submit)
-                .on_enter(M::field_entered());
+                .on_enter(M::field_entered())
+                .completing(completing);
             if let Some(keys) = keys {
                 widget = widget.lines(keys);
             }
@@ -964,11 +1033,12 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
             control,
             value,
             on_input,
-            (on_submit, on_focus),
+            (Box::new(move |_: &str| on_submit.clone()), on_focus),
             on_absolute,
             None,
         );
-        self.focus.wrap(id, enabled, invalid, element, M::focused)
+        self.outlines()
+            .wrap(id, enabled, invalid, element, M::focused)
     }
 
     /// One line of a stack of path fields (`stack`): a path field without its own focus
@@ -982,16 +1052,18 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         control: Control<PathField<S>, Key>,
         value: &str,
         on_input: impl Fn(String) -> M + 'e,
-        (on_submit, on_focus): (M, M),
-        keys: LineKeys<M>,
+        // `on_submit` is of the line's text as it is submitted.
+        (on_submit, on_focus): (impl Fn(&str) -> M + 'e, M),
+        keys: impl Fn(&str) -> LineKeys<M> + 'e,
+        completing: Option<Completing<'e, M>>,
     ) -> Element<'e, M> {
         self.path_face(
             control,
             value,
             on_input,
-            (on_submit, on_focus),
+            (Box::new(on_submit), on_focus),
             None,
-            Some(keys),
+            Some((Box::new(keys), completing)),
         )
     }
 
@@ -1007,7 +1079,8 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         let column = iced::widget::Column::with_children(lines)
             .spacing(BLOCK_LINE_GAP)
             .width(Length::Fill);
-        self.focus.wrap(id, enabled, invalid, column, M::focused)
+        self.outlines()
+            .wrap(id, enabled, invalid, column, M::focused)
     }
 
     fn path_face<
@@ -1019,9 +1092,9 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         control: Control<PathField<S>, Key>,
         value: &str,
         on_input: impl Fn(String) -> M + 'e,
-        (on_submit, on_focus): (M, M),
+        (on_submit, on_focus): (Box<OfText<'e, M>>, M),
         on_absolute: Option<M>,
-        keys: Option<LineKeys<M>>,
+        line: Option<(LineKeysOf<'e, M>, Option<Completing<'e, M>>)>,
     ) -> Element<'e, M> {
         let height = control.role.height().unwrap_or(CONTROL_HEIGHT);
         let compact = control.role.is_compact();
@@ -1052,10 +1125,10 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         if control.state.enabled {
             input = input
                 .on_input(on_input)
-                .on_submit(on_submit)
+                .on_submit_text(on_submit)
                 .on_enter(M::field_entered());
-            if let Some(keys) = keys {
-                input = input.lines(keys);
+            if let Some((keys, completing)) = line {
+                input = input.lines(keys).completing(completing);
             }
         }
         if let Some(id) = control
@@ -1170,7 +1243,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         &self,
         tabs: impl IntoIterator<Item = (Control<ViewTab, Key>, M)>,
     ) -> Element<'e, M> {
-        let mut bar = iced::widget::row![].spacing(1);
+        let mut bar = iced::widget::row![].spacing(self.theme.pixels.line(1.0));
         let mut rule = None;
         for (control, on_press) in tabs {
             let looks = Looks::of(&control.kind, &self.theme, control.state);
@@ -1200,7 +1273,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         }
         let rule = rule.unwrap_or(self.theme.control_contrast_frame);
         container(bar)
-            .padding(1)
+            .padding(self.theme.pixels.line(1.0))
             .style(move |_| container::Style {
                 background: Some(rule.into()),
                 ..Default::default()
@@ -1230,7 +1303,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
             );
         }
         for pip in control.kind.pips.iter().take(MAX_PIPS) {
-            content = content.push(super::multi_select::pip(*pip));
+            content = content.push(super::multi_select::pip(&self.theme, *pip));
         }
         let mut label = text(control.kind.text.clone())
             .size(TEXT_SIZE)
@@ -1243,7 +1316,10 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
             content
                 .push(label)
                 .push(iced::widget::Space::new().width(Length::Fill))
-                .push(super::arrow::alone(looks.arrow_ink(control.state.enabled))),
+                .push(super::arrow::alone(
+                    self.theme.pixels,
+                    looks.arrow_ink(control.state.enabled),
+                )),
         )
         .width(control.role.width())
         .height(CONTROL_HEIGHT)
@@ -1308,7 +1384,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
                 iced::widget::row![
                     text(face).size(TEXT_SIZE).font(VALUE_FONT),
                     iced::widget::Space::new().width(Length::Fill),
-                    super::arrow::alone(looks.arrow_ink(false)),
+                    super::arrow::alone(self.theme.pixels, looks.arrow_ink(false)),
                 ]
                 .align_y(iced::Alignment::Center),
             )
@@ -1337,7 +1413,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         }
         self.finish(
             &control,
-            super::arrow::over(widget, width, looks.arrow_ink(true)),
+            super::arrow::over(widget, width, self.theme.pixels, looks.arrow_ink(true)),
         )
     }
 
@@ -1352,18 +1428,21 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
     ) -> Element<'e, M> {
         let role = control.role;
         let (id, help, state) = (control.id, control.identity.clone(), control.state);
-        let widget = Canvas::new(super::slider::Hosted {
-            focused: self.focus.has(id),
-            shift: self.shift,
-            control,
-            theme: self.theme,
-            on_change,
-            on_release,
-        })
+        let widget = Canvas::new(
+            self.theme.pixels,
+            super::slider::Hosted {
+                focused: self.focus.has(id),
+                shift: self.shift,
+                control,
+                theme: self.theme,
+                on_change,
+                on_release,
+            },
+        )
         .width(role.width())
         .height(role.height().map_or(Length::Shrink, Length::Fixed));
         let widget = self.help(widget, help);
-        self.focus.wrap_as(
+        self.outlines().wrap_as(
             id,
             state.enabled,
             state.invalid,
@@ -1383,18 +1462,21 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
     ) -> Element<'e, M> {
         let role = control.role;
         let (id, help, state) = (control.id, control.identity.clone(), control.state);
-        let widget = Canvas::new(super::dial::Hosted {
-            focused: self.focus.has(id),
-            shift: self.shift,
-            control,
-            theme: self.theme,
-            on_change,
-            on_release,
-        })
+        let widget = Canvas::new(
+            self.theme.pixels,
+            super::dial::Hosted {
+                focused: self.focus.has(id),
+                shift: self.shift,
+                control,
+                theme: self.theme,
+                on_change,
+                on_release,
+            },
+        )
         .width(role.width())
         .height(role.height().map_or(Length::Shrink, Length::Fixed));
         let widget = self.help(widget, help);
-        self.focus.wrap_as(
+        self.outlines().wrap_as(
             id,
             state.enabled,
             state.invalid,
@@ -1417,12 +1499,15 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
     ) -> Element<'e, M> {
         let role = control.role;
         let help = control.identity.clone();
-        let widget = Canvas::new(Hosted {
-            control,
-            theme: self.theme,
-            on_press: Some(on_press),
-            on_secondary: Some(std::sync::Arc::new(on_secondary)),
-        })
+        let widget = Canvas::new(
+            self.theme.pixels,
+            Hosted {
+                control,
+                theme: self.theme,
+                on_press: Some(on_press),
+                on_secondary: Some(std::sync::Arc::new(on_secondary)),
+            },
+        )
         .width(role.width())
         .height(role.height().map_or(Length::Shrink, Length::Fixed));
         self.help(widget, help)
@@ -1441,12 +1526,15 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         let activation = on_press
             .clone()
             .filter(|_| control.kind.activates_on_enter());
-        let widget = Canvas::new(Hosted {
-            control,
-            theme: self.theme,
-            on_press,
-            on_secondary: None,
-        })
+        let widget = Canvas::new(
+            self.theme.pixels,
+            Hosted {
+                control,
+                theme: self.theme,
+                on_press,
+                on_secondary: None,
+            },
+        )
         .width(role.width())
         .height(role.height().map_or(Length::Shrink, Length::Fixed));
         let widget = self.help(widget, help);
@@ -1456,7 +1544,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         if let Some(activate) = activation {
             self.wrap_enter(id, state, widget, activate)
         } else {
-            self.focus
+            self.outlines()
                 .wrap(id, state.enabled, state.invalid, widget, M::focused)
         }
     }

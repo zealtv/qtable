@@ -201,6 +201,7 @@ mod tests {
             app.project(),
             &app.snapshot,
             grid::ViewState {
+                theme: app.theme,
                 ghost: None,
                 owner: None,
                 cell: None,

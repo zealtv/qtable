@@ -13,6 +13,9 @@ use iced::widget::{Row, column, container, row, text};
 use iced::{Color, Element, Length};
 use qtable_engine::model::{Device, FieldDef, OscAddress, PathVariable, SurfaceView, VariableKey};
 
+/// What a mark's ink keeps while it isn't lit.
+const UNLIT_ALPHA: f32 = 0.65;
+
 /// A name is never shortened below this many letters before its `…`.
 const FEWEST_BEFORE_ELLIPSIS: usize = 3;
 
@@ -86,7 +89,7 @@ impl Ground {
             Self::Dark { enabled } => variable_mark_ink(theme, enabled, lit),
             Self::Pad => variable_mark_ink(theme, true, lit),
             Self::Lit(ink) if lit => ink,
-            Self::Lit(ink) => Color { a: 0.65, ..ink },
+            Self::Lit(ink) => crate::control::theme::faded(ink, UNLIT_ALPHA),
         }
     }
 }
@@ -109,7 +112,7 @@ impl Named<'_> {
         self.line(detail::DEVICE_CELL_STRIP, self.mark(self.beside()))
     }
 
-    /// On a pad or a key, its line `height` tall: the mark at the right where it fits whole, else on
+    /// On a key, its line `height` tall: the mark at the right where it fits whole, else on
     /// a second line under the name, with all the room to itself.
     pub(super) fn on_key<'e, M: 'e>(&self, height: f32) -> Element<'e, M> {
         if !self.takes_two_lines() {
@@ -120,7 +123,28 @@ impl Named<'_> {
         column![self.line(height, None)].push(mark).into()
     }
 
-    /// The height `on_key` adds under the name's line: that of a mark on a line of its own.
+    /// On a pad, whose burst follows the room: as on a key, but a name too long ends in a `…` clear of the
+    /// burst. A mark on the second line has `below`, which on a high pad reaches under the burst.
+    pub(super) fn on_pad<'e, M: 'e>(&self, height: f32, below: f32) -> Element<'e, M> {
+        let face = Face::canvas(detail::TEXT_SIZE as f32);
+        let most = self.room - detail::DEVICE_CELL_PADDING;
+        let name = cut(self.name, |shown| width_kept(shown, face) <= most);
+        let shown = Named {
+            name: &name,
+            ..*self
+        };
+        // Beside the whole name, or under it on a line of its own.
+        let (beside, under) = if self.takes_two_lines() {
+            (None, self.mark(below))
+        } else {
+            (self.mark(self.beside()), None)
+        };
+        let line = container(shown.line(height, beside)).width(self.room);
+        let under = under.map(|mark| container(mark).height(MARK_LINE));
+        column![line].push(under).into()
+    }
+
+    /// The height `on_key` and `on_pad` add under the name's line: that of a mark on a line of its own.
     pub(super) fn below_the_name(&self) -> f32 {
         if self.takes_two_lines() {
             MARK_LINE
@@ -129,7 +153,7 @@ impl Named<'_> {
         }
     }
 
-    /// Whether `on_key` sets the mark on a line of its own.
+    /// Whether `on_key` and `on_pad` set the mark on a line of its own.
     fn takes_two_lines(&self) -> bool {
         let names: Vec<&str> = self.taken().iter().map(|v| v.name.as_str()).collect();
         !names.is_empty() && mark_width(&format!("{{{}}}", names.join(" "))) > self.beside()

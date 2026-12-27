@@ -10,7 +10,8 @@
 //! adds the other side; then a selection changes only what each view shows.
 use std::rc::Rc;
 
-use iced::widget::canvas::{self, Canvas, Frame, Geometry, Path, Program, Stroke};
+use crate::control::pixels::{Canvas, Frame};
+use iced::widget::canvas::{self, Geometry, Path, Program, Stroke};
 use iced::widget::{container, text};
 use iced::{Alignment, Color, Element, Length, Point, Rectangle, Renderer, Size, mouse};
 
@@ -505,39 +506,32 @@ impl<F: Paint + Clone + PartialEq + 'static> Program<Message> for Thumbnail<F> {
         _: mouse::Cursor,
     ) -> Vec<Geometry> {
         state.refresh(&(self.face.stable(), self.lit, self.theme));
-        let still = state.cache.draw(renderer, bounds.size(), |frame| {
-            let size = frame.size();
-            // The selector's right end is the pair's outer end, rounded as Live's (measured
-            // 2026-12-16); its left edge joins the toggle square.
-            let corner = crate::control::LIVE_DARK.corner_device;
-            let well = iced::border::Radius::default()
-                .top_right(corner)
-                .bottom_right(corner);
-            frame.fill(
-                &Path::rounded_rectangle(Point::ORIGIN, size, well),
-                self.theme.display_background,
-            );
-            self.face.paint(frame, size, &self.theme);
-            if self.lit {
+        let still = state
+            .cache
+            .draw(renderer, self.theme.pixels, bounds.size(), |frame| {
+                let size = frame.size();
+                // The selector's right end is the pair's outer end, rounded as Live's (measured
+                // 2026-12-16); its left edge joins the toggle square.
+                let corner = crate::style::detail::CORNER_DEVICE;
+                let whole = Rectangle::with_size(size);
+                let well = iced::border::Radius::default()
+                    .top_right(corner)
+                    .bottom_right(corner);
+                frame.fill_rounded(whole, well, self.theme.display_background);
+                self.face.paint(frame, size, &self.theme);
                 // A light outline marks the view showing, as in Live; the orange is the toggle's.
-                frame.stroke(
-                    &Path::rounded_rectangle(
-                        Point::new(0.5, 0.5),
-                        Size::new(size.width - 1.0, size.height - 1.0),
-                        iced::border::Radius::default()
-                            .top_right(corner - 0.5)
-                            .bottom_right(corner - 0.5),
-                    ),
-                    Stroke::default()
-                        .with_color(self.theme.control_selection_frame)
-                        .with_width(1.0),
-                );
-            }
-        });
+                let edge = (self.lit).then_some(self.theme.control_selection_frame);
+                if let Some(edge) = edge.or(self.theme.mark()) {
+                    let round = iced::border::Radius::default()
+                        .top_right(corner - 0.5)
+                        .bottom_right(corner - 0.5);
+                    frame.outline_rounded(whole.shrink(0.5), round, edge, 1.0);
+                }
+            });
         if !self.face.has_live() {
             return vec![still];
         }
-        let mut live = Frame::new(renderer, bounds.size());
+        let mut live = Frame::new(renderer, self.theme.pixels, bounds.size());
         self.face.paint_live(&mut live, bounds.size(), &self.theme);
         vec![still, live.into_geometry()]
     }
@@ -565,12 +559,15 @@ fn thumbnail<'a, F: Paint + Clone + PartialEq + 'static>(
     help: crate::info::Id,
 ) -> Element<'a, Message> {
     crate::info::help(
-        Canvas::new(Thumbnail {
-            face,
-            lit,
-            theme,
-            on_press,
-        })
+        Canvas::new(
+            theme.pixels,
+            Thumbnail {
+                face,
+                lit,
+                theme,
+                on_press,
+            },
+        )
         .width(Length::Fixed(size.width))
         .height(Length::Fixed(size.height)),
         help,
@@ -604,7 +601,12 @@ fn view_toggle<'a>(
         View::Clip => "Clip View (⌘⌥3)",
         View::Devices => "Device View (⌘⌥4)",
     };
-    crate::control::tooltip(toggle, hint, iced::widget::tooltip::Position::Top)
+    crate::control::tooltip(
+        &controls.theme(),
+        toggle,
+        hint,
+        iced::widget::tooltip::Position::Top,
+    )
 }
 
 /// The switch's parts, in the status bar's order (`status::view` places them).
@@ -643,7 +645,7 @@ pub(crate) fn parts<'a>(
         crate::info::Id::DeviceThumbnail,
     );
     let well = move |_: &iced::Theme| container::Style {
-        background: Some(theme.display_background.into()),
+        background: Some(theme.field_background.into()),
         ..Default::default()
     };
     let name = container(
@@ -658,6 +660,7 @@ pub(crate) fn parts<'a>(
     .style(well)
     .clip(true);
     let name = crate::control::tooltip(
+        &theme,
         name,
         slots.name.clone(),
         iced::widget::tooltip::Position::Top,

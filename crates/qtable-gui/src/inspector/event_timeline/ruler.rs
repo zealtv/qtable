@@ -1,14 +1,13 @@
 //! The ruler, grid, playhead and marker gestures, which the All lanes view and the one-lane view
 //! draw the same way: x comes from the canvas's `TimeAxis`.
 //! The brace and its flags are the control layer's `timeline_brace` element.
-use crate::style;
-use iced::widget::canvas::{Frame, Path, Stroke, Text};
+use crate::control::pixels::Frame;
+use iced::widget::canvas::{Path, Text};
 use iced::{Point, Size};
 use qtable_engine::model::{BeatTime, TimeSignature};
 use std::ops::RangeInclusive;
 
 use super::super::event_timeline_math::RULER_HEIGHT;
-use crate::control::LIVE_DARK;
 use crate::control::time_axis::{TimeAxis, Window};
 use crate::control::timeline_brace::Brace;
 pub(crate) use crate::control::timeline_brace::Drag;
@@ -21,6 +20,7 @@ use crate::style::detail::{
 /// What the time axis shows: the window of a clip's content that the canvas lays across its
 /// pixels.
 pub(crate) struct Axis {
+    pub theme: crate::control::Theme,
     pub time: TimeAxis,
     pub signature: TimeSignature,
     /// Grid lines at this many ticks (thinned when they would crowd).
@@ -35,9 +35,14 @@ impl Axis {
     pub(crate) fn x(&self, position: BeatTime) -> f32 {
         self.time.x(position)
     }
+    /// The part of the brace or its flags under `p`.
+    pub(crate) fn part_at(&self, p: Point) -> Option<crate::control::timeline_brace::Part> {
+        self.brace(self.theme.control_foreground).part_at(p)
+    }
     /// The brace and flags of `markers`, the timeline element both canvases share.
     pub(crate) fn brace(&self, flag_ink: iced::Color) -> Brace {
         Brace {
+            theme: self.theme,
             axis: self.time,
             region: self.markers,
             ink: self.colour,
@@ -47,10 +52,7 @@ impl Axis {
 }
 
 fn line(frame: &mut Frame, a: Point, b: Point, colour: iced::Color) {
-    frame.stroke(
-        &Path::line(a, b),
-        Stroke::default().with_color(colour).with_width(1.0),
-    )
+    frame.rule(a, b, colour, 1.0)
 }
 
 /// The multiples of `step` ticks that fall in the axis's window, as indices.
@@ -66,7 +68,7 @@ fn lines(time: &TimeAxis, step: u64) -> RangeInclusive<u64> {
 /// the same frame drew itself, whatever the order of the calls. So this belongs in a frame of
 /// its own, after the frames that fill the background.
 pub(crate) fn paint(frame: &mut Frame, axis: &Axis, size: Size) {
-    paint_with_flags(frame, axis, size, style::TEXT);
+    paint_with_flags(frame, axis, size, axis.theme.control_foreground);
 }
 
 pub(crate) fn paint_with_flags(frame: &mut Frame, axis: &Axis, size: Size, flag_ink: iced::Color) {
@@ -87,7 +89,7 @@ pub(crate) fn paint_with_flags(frame: &mut Frame, axis: &Axis, size: Size, flag_
                 frame,
                 Point::new(x, RULER_HEIGHT),
                 Point::new(x, size.height),
-                style::HIGHLIGHT,
+                axis.theme.lane_grid,
             );
         }
         // Bar lines down the lanes, at the numbered bars once the numbers step over bars.
@@ -98,12 +100,12 @@ pub(crate) fn paint_with_flags(frame: &mut Frame, axis: &Axis, size: Size, flag_
                 frame,
                 Point::new(x, RULER_HEIGHT),
                 Point::new(x, size.height),
-                style::CONTROL,
+                axis.theme.lane_rule,
             );
         }
         let rule = |frame: &mut Frame, x: f32, top: f32, colour| {
             frame.fill_rectangle(
-                Point::new(x.round(), top),
+                Point::new(frame.pixels().tick(x), top),
                 Size::new(1.0, CLIP_BRACE_TOP - top),
                 colour,
             );
@@ -116,24 +118,24 @@ pub(crate) fn paint_with_flags(frame: &mut Frame, axis: &Axis, size: Size, flag_
                     frame,
                     x,
                     CLIP_BRACE_TOP - RULER_MINOR_TICK,
-                    LIVE_DARK.text_disabled,
+                    axis.theme.label_ink,
                 );
             }
         }
         // Each number just right of its tick, which has a foot at its top, as in Live.
         for (ticks, content) in labels(axis, marks.label) {
             let x = axis.x(BeatTime(ticks));
-            rule(frame, x, RULER_TICK_TOP, LIVE_DARK.path_parent);
+            rule(frame, x, RULER_TICK_TOP, axis.theme.path_parent);
             frame.fill_rectangle(
-                Point::new(x.round(), RULER_TICK_TOP),
+                Point::new(frame.pixels().tick(x), RULER_TICK_TOP),
                 Size::new(RULER_TICK_FOOT, 1.0),
-                LIVE_DARK.path_parent,
+                axis.theme.path_parent,
             );
             if x + 20.0 <= size.width {
                 frame.fill_text(Text {
                     content,
-                    position: Point::new(x.round() + RULER_LABEL_INSET, 1.0),
-                    color: style::TEXT,
+                    position: Point::new(frame.pixels().tick(x) + RULER_LABEL_INSET, 1.0),
+                    color: axis.theme.control_foreground,
                     size: iced::Pixels(crate::style::detail::TEXT_SIZE as f32),
                     ..Default::default()
                 });
@@ -142,7 +144,7 @@ pub(crate) fn paint_with_flags(frame: &mut Frame, axis: &Axis, size: Size, flag_
         frame.fill_rectangle(
             Point::new(time.left, INSERT_STRIP_TOP),
             Size::new(time.span, RULER_HEIGHT - INSERT_STRIP_TOP),
-            style::CONTROL,
+            axis.theme.control_background,
         );
         axis.brace(flag_ink).draw(frame, axis.dragging);
     });
@@ -150,7 +152,7 @@ pub(crate) fn paint_with_flags(frame: &mut Frame, axis: &Axis, size: Size, flag_
         frame,
         Point::new(time.left, 0.0),
         Point::new(time.left, size.height),
-        style::CONTROL,
+        axis.theme.lane_rule,
     );
 }
 
@@ -283,7 +285,7 @@ pub(crate) fn bands(frame: &mut Frame, axis: &Axis, top: f32, height: f32) {
         frame.fill_rectangle(
             Point::new(a, top),
             Size::new(b - a, height.max(0.0)),
-            LIVE_DARK.time_band,
+            axis.theme.time_band(),
         );
     }
 }
@@ -322,7 +324,7 @@ pub(crate) fn insert(
     focused: bool,
 ) {
     let x = axis.x(position);
-    let ink = crate::control::LIVE_DARK.chosen_alternative;
+    let ink = axis.theme.chosen_alternative;
     let triangle = Path::new(|p| {
         p.move_to(Point::new(
             x - INSERT_MARKER_HALF,
@@ -366,7 +368,7 @@ pub(crate) fn playhead_line(
         frame,
         Point::new(x, top),
         Point::new(x, bottom),
-        style::TEXT,
+        axis.theme.control_foreground,
     );
 }
 
@@ -379,7 +381,7 @@ pub(crate) fn playhead_marker(frame: &mut Frame, axis: &Axis, position: BeatTime
         p.line_to(Point::new(x, RULER_HEIGHT));
         p.close();
     });
-    frame.fill(&marker, style::TEXT);
+    frame.fill(&marker, axis.theme.control_foreground);
 }
 
 /// The x extent a time selection's shading covers. A zoomed window shows part of the range: the
@@ -414,10 +416,10 @@ pub(crate) fn selection(
     frame.fill_rectangle(
         Point::new(left, top),
         Size::new((right - left).max(0.0), height),
-        iced::Color {
-            a: crate::style::detail::DIM_ALPHA,
-            ..crate::control::LIVE_DARK.selection_background
-        },
+        crate::control::theme::faded(
+            axis.theme.selection_background,
+            crate::style::detail::DIM_ALPHA,
+        ),
     );
 }
 
@@ -435,10 +437,10 @@ pub(crate) fn dim(frame: &mut Frame, axis: &Axis, height: f32) {
     } else {
         axis.markers.start
     };
-    let ink = iced::Color {
-        a: crate::style::detail::DIM_ALPHA,
-        ..crate::control::LIVE_DARK.surface_background
-    };
+    let ink = crate::control::theme::faded(
+        axis.theme.surface_background,
+        crate::style::detail::DIM_ALPHA,
+    );
     for (a, b) in [
         (axis.time.left, axis.x(start)),
         (axis.x(end), axis.time.left + axis.time.span),
@@ -475,7 +477,7 @@ pub(crate) fn interact(
     match event {
         Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
             let at = cursor.position_in(bounds)?;
-            let part = axis.brace(style::TEXT).part_at(at)?;
+            let part = axis.part_at(at)?;
             *drag = Some(Drag::new(part, at.x, axis.markers));
             Some(Action::publish(super::Message::Timeline(super::Action::Focus(key))).and_capture())
         }
@@ -544,7 +546,7 @@ pub(crate) fn zoom_zone(axis: &Axis, at: Point) -> bool {
     at.x >= time.left
         && at.x <= time.left + time.span
         && (0.0..crate::style::detail::CLIP_BRACE_TOP).contains(&at.y)
-        && axis.brace(style::TEXT).part_at(at).is_none()
+        && axis.part_at(at).is_none()
 }
 
 /// The ruler's zoom gesture, run after the marker gesture in both canvases. A press in the zone
@@ -740,7 +742,7 @@ pub(crate) fn reference_brace(
     axis: &Axis,
     region: qtable_engine::model::region::Region,
 ) {
-    crate::control::timeline_brace::reference(frame, &axis.time, region);
+    crate::control::timeline_brace::reference(&axis.theme, frame, &axis.time, region);
 }
 
 #[cfg(test)]

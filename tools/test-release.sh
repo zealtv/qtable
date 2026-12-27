@@ -1,7 +1,7 @@
 #!/bin/sh
 # Tests for tools/release.sh (build, list) and tools/package-macos.sh on throwaway fixture repositories:
 # which tags build accepts (the old record, --unrecorded, a tag the maintainer's release tool prepared),
-# the development-hook checks, and the macOS zip. Nothing here touches this repository, its tags or its
+# the development-hook checks, the builder's home folder kept out, and the macOS zip. Nothing here touches this repository, its tags or its
 # origin. ./check.sh does not run this script.
 #
 #   tools/test-release.sh
@@ -27,6 +27,7 @@ mkdir "$T/stubs"
 cat > "$T/stubs/cargo" <<'EOF'
 #!/bin/sh
 echo "cargo $*" >> "$STUB_LOG"
+echo "flags ${CARGO_ENCODED_RUSTFLAGS:-}" | tr '\037' '|' >> "$STUB_LOG"
 if [ "$1" = tree ]; then
     echo 'qtable-engine v3.9.0 (/stub)'
     echo '`-- qtable-engine feature "default"'
@@ -39,6 +40,8 @@ echo binary > "$dir/qtable-gui"
 echo binary > "$dir/qtable"
 chmod +x "$dir/qtable-gui" "$dir/qtable"
 [ -z "${STUB_HOOKS:-}" ] || echo QTABLE_CAPTURE_CLIP >> "$dir/qtable-gui"
+# STUB_HOME=<program>: a path in the home folder in that one, as an unmapped build leaves.
+[ -z "${STUB_HOME:-}" ] || echo "panicked at $HOME/registry/src/x.rs" >> "$dir/$STUB_HOME"
 # STUB_HANG=<file>: write this process's id there, then wait, as a long build does.
 if [ -n "${STUB_HANG:-}" ]; then
     echo $$ > "$STUB_HANG"
@@ -67,7 +70,7 @@ new_fixture() {
     rm -f "$STUB_LOG"
     mkdir -p "$F/tools" "$F/crates/qtable-engine/src" "$F/examples"
     git init -q -b main "$F"
-    cp "$here/tools/release.sh" "$here/tools/package-macos.sh" "$F/tools/"
+    cp "$here/tools/release.sh" "$here/tools/package-macos.sh" "$here/tools/home-paths.sh" "$F/tools/"
     echo '#!/bin/sh' > "$F/check.sh"
     chmod +x "$F/check.sh" "$F/tools/release.sh" "$F/tools/package-macos.sh"
     cat > "$F/Cargo.toml" <<'EOF'
@@ -244,6 +247,15 @@ assert "--unrecorded warns" grep -F "WARNING" "$T/out"
 assert "build: cargo ran" called "cargo build --quiet --release -p qtable-gui -p qtable-cli"
 assert "build: binaries in dist/v3.8.0" test -f "$F/dist/v3.8.0/qtable-gui" -a -f "$F/dist/v3.8.0/qtable"
 assert "build: dist/current -> v3.8.0" test "$(readlink "$F/dist/current")" = v3.8.0
+assert "build: the home folder is remapped" called "--remap-path-prefix=${HOME%/}=/builder"
+rm -rf "${F:?}/dist"
+for program in qtable-gui qtable; do
+    STUB_HOME=$program; export STUB_HOME
+    refuses "build: a home path in $program" "$program holds a path in the builder's home folder" tools/release.sh build v3.8.0 --unrecorded
+    unset STUB_HOME
+    assert "a home path in $program: the refusal doesn't print it" sh -c "! grep -F -- '$HOME/' '$T/out'"
+    assert "a home path in $program: nothing in dist" test ! -e "$F/dist"
+done
 refuses "an unknown tag" "no tag v9.9.9" tools/release.sh build v9.9.9
 refuses "a tag without the v" "expected a version tag" tools/release.sh build 3.8.0
 refuses "a short tag" "expected a version tag" tools/release.sh build v3.8
@@ -435,7 +447,21 @@ if [ "$(uname -s)" = Darwin ]; then
     STUB_ENGINE_HOOKS=1; export STUB_ENGINE_HOOKS
     refuses "package: the engine's dev-hooks feature alone" "enables the engine's dev-hooks feature" tools/package-macos.sh "$T/zips4"
     unset STUB_ENGINE_HOOKS
+    for program in qtable-gui qtable; do
+        STUB_HOME=$program; export STUB_HOME
+        refuses "package: a home path in $program" "$program holds a path in the builder's home folder" tools/package-macos.sh "$T/zips4"
+        unset STUB_HOME
+        assert "a home path in $program: the refusal doesn't print it" sh -c "! grep -F -- '$HOME/' '$T/out'"
+    done
     assert "a refused package writes no zip" test ! -e "$T/zips4"
+
+    # A home folder with a space in its name, reached by a link, and flags of the builder's own.
+    new_fixture
+    mkdir "$T/a home" && ln -s "$T/a home" "$T/linked"
+    real=$(cd "$T/a home" && pwd -P)
+    succeeds "package from another home" env HOME="$T/linked" RUSTFLAGS="-C opt-level=2" tools/package-macos.sh "$T/zips6"
+    assert "the builder's own flags stay" called "flags -C|opt-level=2|--remap-path-prefix=$T/linked=/builder|--remap-path-prefix=$real=/builder"
+    refuses "package: no HOME" "no home folder in HOME" env HOME= tools/package-macos.sh "$T/zips7"
 
     new_fixture; rm -f "$F/assets/icon/qtable.icns"
     refuses "package: no icon" "no assets/icon/qtable.icns" tools/package-macos.sh "$T/zips5"

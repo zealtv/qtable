@@ -287,7 +287,7 @@ fn message_validation_checks_local_identity_bangs_and_message_uniqueness() {
                     MessagePath::literal(OscAddress::Relative("/{n}".into()));
             }
         },
-        "Target Path",
+        "path part cannot contain '{'; braces in a message hold an expression: {pick(0..48)}",
     );
 }
 

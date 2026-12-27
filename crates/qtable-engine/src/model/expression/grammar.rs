@@ -54,15 +54,17 @@ pub(super) enum Function {
 }
 
 impl Function {
+    /// Every one by the name it is typed with, in the order a refusal lists them.
+    const ALL: [(&'static str, Self); 5] = [
+        ("pick", Self::Pick),
+        ("shuffle", Self::Shuffle),
+        ("step", Self::Step),
+        ("rand", Self::Rand),
+        ("chance", Self::Chance),
+    ];
+
     fn of(name: &str) -> Option<Self> {
-        Some(match name {
-            "pick" => Self::Pick,
-            "shuffle" => Self::Shuffle,
-            "step" => Self::Step,
-            "rand" => Self::Rand,
-            "chance" => Self::Chance,
-            _ => return None,
-        })
+        named(&Self::ALL, name)
     }
 
     /// Whether it draws, so has a `true` form; `step` follows its lane's count of hits.
@@ -71,9 +73,22 @@ impl Function {
     }
 }
 
-pub(super) const FUNCTIONS: &str = "pick, shuffle, step, rand, chance, min, max, clamp, scale, \
-     round, floor, ceil, int, float, abs, sin, cos, tan, sqrt, pow, exp, log, pi, mix, sign, not, \
-     ms, sec, beats, truepick, trueshuffle, truerand, truechance";
+/// What `all` holds under `name`.
+fn named<T: Copy>(all: &[(&str, T)], name: &str) -> Option<T> {
+    all.iter().find(|(own, _)| *own == name).map(|(_, it)| *it)
+}
+
+/// Every function's name, from the lists the reader looks them up in, as a refusal lists them.
+pub(super) fn functions() -> String {
+    let drawing = Function::ALL
+        .iter()
+        .filter(|(_, function)| function.draws());
+    let names: Vec<_> = (Function::ALL.iter().map(|(name, _)| (*name).to_owned()))
+        .chain(Maths::ALL.iter().map(|(name, _)| (*name).to_owned()))
+        .chain(drawing.map(|(name, _)| format!("true{name}")))
+        .collect();
+    names.join(", ")
+}
 
 /// The functions that draw nothing and work a number out of numbers (decided 2026-12-14, built
 /// 2026-12-22): each takes numbers, a Bool counting as 1 or 0, and refuses text when typed.
@@ -131,34 +146,36 @@ pub(super) enum Maths {
 }
 
 impl Maths {
+    /// Every one by the name it is typed with, in the order a refusal lists them.
+    const ALL: [(&'static str, Self); 24] = [
+        ("min", Self::Min),
+        ("max", Self::Max),
+        ("clamp", Self::Clamp),
+        ("scale", Self::Scale),
+        ("round", Self::Round),
+        ("floor", Self::Floor),
+        ("ceil", Self::Ceil),
+        ("int", Self::Int),
+        ("float", Self::Float),
+        ("abs", Self::Abs),
+        ("sin", Self::Sin),
+        ("cos", Self::Cos),
+        ("tan", Self::Tan),
+        ("sqrt", Self::Sqrt),
+        ("pow", Self::Pow),
+        ("exp", Self::Exp),
+        ("log", Self::Log),
+        ("pi", Self::Pi),
+        ("mix", Self::Mix),
+        ("sign", Self::Sign),
+        ("not", Self::Not),
+        ("ms", Self::Ms),
+        ("sec", Self::Sec),
+        ("beats", Self::Beats),
+    ];
+
     fn of(name: &str) -> Option<Self> {
-        Some(match name {
-            "min" => Self::Min,
-            "max" => Self::Max,
-            "clamp" => Self::Clamp,
-            "scale" => Self::Scale,
-            "round" => Self::Round,
-            "floor" => Self::Floor,
-            "ceil" => Self::Ceil,
-            "int" => Self::Int,
-            "float" => Self::Float,
-            "abs" => Self::Abs,
-            "sin" => Self::Sin,
-            "cos" => Self::Cos,
-            "tan" => Self::Tan,
-            "sqrt" => Self::Sqrt,
-            "pow" => Self::Pow,
-            "exp" => Self::Exp,
-            "log" => Self::Log,
-            "pi" => Self::Pi,
-            "mix" => Self::Mix,
-            "sign" => Self::Sign,
-            "not" => Self::Not,
-            "ms" => Self::Ms,
-            "sec" => Self::Sec,
-            "beats" => Self::Beats,
-            _ => return None,
-        })
+        named(&Self::ALL, name)
     }
 
     /// How many numbers it takes, as said when it is given another count.
@@ -260,7 +277,7 @@ impl Op {
         }
     }
 
-    fn of(c: u8) -> Option<Self> {
+    pub(super) fn of(c: u8) -> Option<Self> {
         Some(match c {
             b'+' => Self::Add,
             b'-' => Self::Sub,
@@ -1589,13 +1606,13 @@ fn refuse<T>(message: impl Into<String>) -> Read<T> {
 }
 
 /// Whether `c` ends a run of text: a space, a bracket, a comma, a quote or a brace.
-fn ends_run(c: char) -> bool {
+pub(super) fn ends_run(c: char) -> bool {
     c.is_whitespace() || matches!(c, '(' | ')' | ',' | ';' | '"' | '{' | '}')
 }
 
 /// The length of the read `text` opens with, `scope.key…`, as far as its key goes: letters,
 /// digits, `_`, `-` and the dots between keys.
-fn read_len(text: &str) -> Option<usize> {
+pub(super) fn read_len(text: &str) -> Option<usize> {
     let scope = SCOPES.into_iter().find(|scope| {
         text.strip_prefix(scope)
             .is_some_and(|rest| rest.starts_with('.'))
@@ -1605,7 +1622,7 @@ fn read_len(text: &str) -> Option<usize> {
 
 /// How far a read's keys go in `text`, which opens after the scope's dot: letters, digits, `_`,
 /// `-` and the dots between keys.
-fn key_len(text: &str) -> usize {
+pub(super) fn key_len(text: &str) -> usize {
     text.find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')))
         .unwrap_or(text.len())
 }
@@ -1631,7 +1648,7 @@ pub(super) fn named_scope(text: &str) -> Option<(&'static str, String, &str)> {
 
 /// The length of the number `text` opens with: an optional sign, digits with an optional point
 /// (not the first of a range's two) or a point and digits, then an optional exponent.
-fn number_len(text: &str) -> Option<usize> {
+pub(super) fn number_len(text: &str) -> Option<usize> {
     let bytes = text.as_bytes();
     let mut at = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
     let digits = |at: &mut usize| {
@@ -1661,7 +1678,7 @@ fn number_len(text: &str) -> Option<usize> {
     Some(at)
 }
 
-fn ident_len(text: &str) -> usize {
+pub(super) fn ident_len(text: &str) -> usize {
     text.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
         .unwrap_or(text.len())
 }
@@ -2162,7 +2179,7 @@ impl<'a> Reader<'a> {
         };
         let maths = Maths::of(name);
         if draws.is_none() && maths.is_none() {
-            return refuse(format!("no function '{name}': {FUNCTIONS}"));
+            return refuse(format!("no function '{name}': {}", functions()));
         }
         self.at += name.len();
         self.skip_spaces();

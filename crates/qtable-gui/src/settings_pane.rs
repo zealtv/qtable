@@ -8,9 +8,11 @@ use crate::drafts::{Control, ControlId};
 use crate::info::Id;
 use crate::meter_setting::{self, MeterChoice};
 use crate::overlay::Overlay;
+use crate::theme_setting::{self, ThemeChoice};
+use crate::zoom::{self, Zoom};
 use crate::{App, Message};
 use iced::widget::{Space, column, container, mouse_area, opaque, row, stack};
-use iced::{Alignment, Element, Length};
+use iced::{Alignment, Element, Length, Task};
 
 /// One tab of the pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,9 +54,13 @@ pub(crate) enum Action {
     ChooseTab(Tab),
     /// The Display tab's Meter dropdown.
     SetMeter(MeterChoice),
+    /// The Display tab's Zoom dropdown.
+    SetZoom(Zoom),
+    /// The Display tab's Theme dropdown.
+    SetTheme(ThemeChoice),
 }
 
-pub(crate) fn update(app: &mut App, action: Action) {
+pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
     match action {
         Action::Toggle => {
             if matches!(app.overlay, Some(Overlay::Settings(_))) {
@@ -70,7 +76,10 @@ pub(crate) fn update(app: &mut App, action: Action) {
             }
             apply_meter(app);
         }
+        Action::SetZoom(zoom) => return zoom::choose(app, zoom),
+        Action::SetTheme(theme) => theme_setting::choose(app, theme),
     }
+    Task::none()
 }
 
 /// Make every meter follow the saved choice: the engine gathers what that kind draws. Called at
@@ -79,28 +88,67 @@ pub(crate) fn apply_meter(app: &App) {
     app.engine.set_meter_kind(app.remote.meter().kind());
 }
 
-/// The Display tab: one choice per row, the Meter first. It sits in the left of a pair, as a
-/// lone dropdown does elsewhere, so the control keeps the width of the paired fields.
-fn display_tab(app: &App) -> Element<'_, Message> {
+/// One option of a tab, on a row of its own: its label in the left column, its dropdown in the right. The
+/// columns are of one width on every row, so the controls of a tab start at one x and are as wide (decided
+/// 2026-12-27, as Live 12's Settings window does).
+fn option<'a, T>(
+    app: &'a App,
+    (label, name, help): (&'static str, &'static str, Id),
+    offered: &'static [T],
+    chosen: T,
+    set: impl Fn(T) -> Action + 'a,
+) -> Element<'a, Message>
+where
+    T: Copy + PartialEq + std::fmt::Display + 'static,
+{
     let controls = app.controls();
-    let meter = controls.labelled(
-        "Meter",
-        crate::control::State::default(),
-        controls.dropdown(
-            Control::new(
-                ControlId::action(View::Settings, "settings-meter", ControlOwner::Song),
-                Id::SettingsMeter,
-                crate::control::Dropdown,
-            )
-            .role(crate::control::SizeRole::Fill),
-            meter_setting::OFFERED,
-            Some(meter_setting::offered(app.remote.meter())),
-            |entry| Message::Settings(Action::SetMeter(entry.choice)),
-        ),
+    let label = controls.readout(label, crate::control::State::default());
+    let dropdown = controls.dropdown(
+        Control::new(
+            ControlId::action(View::Settings, name, ControlOwner::Song),
+            help,
+            crate::control::Dropdown,
+        )
+        .role(crate::control::SizeRole::Fill),
+        offered,
+        Some(chosen),
+        move |chosen| Message::Settings(set(chosen)),
     );
-    crate::style::detail::pair(meter, Space::new().width(Length::Fill))
+    let label = container(label.wrapping(iced::widget::text::Wrapping::None))
         .width(Length::Fill)
+        .clip(true);
+    crate::style::detail::pair(label, dropdown)
+        .align_y(Alignment::Center)
         .into()
+}
+
+/// The Display tab: the Zoom, the Theme and the Meter, one to a row.
+fn display_tab(app: &App) -> Element<'_, Message> {
+    column![
+        option(
+            app,
+            ("Zoom", "settings-zoom", Id::SettingsZoom),
+            zoom::OFFERED,
+            app.remote.zoom(),
+            Action::SetZoom,
+        ),
+        option(
+            app,
+            ("Theme", "settings-theme", Id::SettingsTheme),
+            theme_setting::OFFERED,
+            app.remote.theme(),
+            Action::SetTheme,
+        ),
+        option(
+            app,
+            ("Meter", "settings-meter", Id::SettingsMeter),
+            meter_setting::OFFERED,
+            meter_setting::offered(app.remote.meter()),
+            |entry| Action::SetMeter(entry.choice),
+        ),
+    ]
+    .spacing(crate::style::detail::CONTROL_GAP)
+    .into()
 }
 
 /// The Settings button, lit while the pane is open.
@@ -176,7 +224,18 @@ pub(crate) fn view(app: &App, shown: Tab) -> Element<'_, Message> {
         .padding(crate::style::detail::PANEL_INSET)
         .height(Length::Fill),
     ];
-    let pane = container(content)
+    // A framed theme draws the frame over the title strip too, which would otherwise hide it there.
+    let edge = container(Space::new())
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_| container::Style {
+            border: iced::Border {
+                color: theme.mark_frame,
+                ..pane_style(&theme).border
+            },
+            ..Default::default()
+        });
+    let pane = container(stack![content, edge])
         .width(Length::Fill)
         .max_width(crate::style::detail::SETTINGS_PANE_WIDTH)
         .height(crate::style::detail::SETTINGS_PANE_HEIGHT)
@@ -189,29 +248,32 @@ pub(crate) fn view(app: &App, shown: Tab) -> Element<'_, Message> {
     .into()
 }
 
-/// The pane's frame: a panel on the Detail View's ground, framed and rounded at `corner_view`
+/// The pane's frame: a panel on the Detail View's ground, framed and rounded at `CORNER_VIEW`
 /// as a view is, in place of the popup menu's look.
 fn pane_style(theme: &crate::control::Theme) -> container::Style {
     container::Style {
         background: Some(theme.detail_view_background.into()),
         text_color: Some(theme.control_foreground),
         border: iced::Border {
-            color: theme.surface_highlight,
-            width: 1.0,
-            radius: theme.corner_view.into(),
+            color: theme.framed(theme.surface_highlight),
+            width: theme.pixels.line(1.0),
+            radius: crate::style::detail::CORNER_VIEW.into(),
         },
         ..Default::default()
     }
 }
 
-/// The title strip: the title ink on `surface_highlight`, its top corners the frame's curve
+/// The title strip: the title ink on `pane_title_background`, its top corners the frame's curve
 /// less the frame's own width.
 fn title_strip_style(theme: &crate::control::Theme) -> container::Style {
     container::Style {
-        background: Some(theme.surface_highlight.into()),
-        text_color: Some(crate::control::theme::ink(theme.surface_highlight)),
+        background: Some(theme.pane_title_background.into()),
+        text_color: Some(crate::control::theme::ink_on(
+            theme,
+            theme.pane_title_background,
+        )),
         border: iced::Border {
-            radius: iced::border::top((theme.corner_view - 1.0).max(0.0)),
+            radius: iced::border::top((crate::style::detail::CORNER_VIEW - 1.0).max(0.0)),
             ..Default::default()
         },
         ..Default::default()

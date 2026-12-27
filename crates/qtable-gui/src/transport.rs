@@ -204,7 +204,9 @@ pub(crate) fn signature_fields(app: &App) -> Element<'_, Message> {
     use crate::drafts::DraftKey::{SignatureDenominator, SignatureNumerator};
     row![
         signature_field(app, SignatureNumerator),
-        text("/").size(crate::style::detail::TEXT_SIZE),
+        text("/")
+            .size(crate::style::detail::TEXT_SIZE)
+            .color(app.theme.control_foreground),
         signature_field(app, SignatureDenominator),
     ]
     .align_y(Alignment::Center)

@@ -1,7 +1,8 @@
 //! Kinds backed by iced widgets: toggle, button, number, text and dropdown.
 //! Their colours come from `look`, which the canvas adapter reads too.
 use super::{ControlKind, Interaction, Lit, Look, SizeRole, State, Theme};
-use iced::widget::canvas::{Frame, Path};
+use crate::control::pixels::Frame;
+use iced::widget::canvas::Path;
 use iced::{Color, Point, Rectangle, Size};
 use std::borrow::Cow;
 
@@ -199,17 +200,20 @@ impl Glyph {
     }
 
     /// The Draw Mode cursor: a pencil whose tip sits on the pointer.
-    pub(crate) fn paint_cursor(self, frame: &mut Frame, tip: Point) {
+    pub(crate) fn paint_cursor(self, frame: &mut Frame, tip: Point, ink: Color) {
         let size = 16.0;
         let bounds = Rectangle::new(Point::new(tip.x, tip.y - size), Size::new(size, size));
-        self.paint(frame, bounds, crate::style::TEXT);
+        self.paint(frame, bounds, ink);
     }
 
     pub(crate) fn paint(self, frame: &mut Frame, bounds: Rectangle, ink: Color) {
+        let pixels = frame.pixels();
+        let on = |x: f32, y: f32| {
+            let at = Point::new(bounds.x + x * bounds.width, bounds.y + y * bounds.height);
+            pixels.corner(at, 1.0)
+        };
         if let Some(lines) = self.shape_lines() {
-            let at = |(x, y): (f32, f32)| {
-                Point::new(bounds.x + x * bounds.width, bounds.y + y * bounds.height)
-            };
+            let at = |(x, y): (f32, f32)| on(x, y);
             for (points, dotted) in lines {
                 let path = Path::new(|p| {
                     if dotted {
@@ -243,15 +247,13 @@ impl Glyph {
                     &path,
                     iced::widget::canvas::Stroke::default()
                         .with_color(ink)
-                        .with_width(1.0),
+                        .with_width(pixels.line(1.0)),
                 );
             }
             return;
         }
         if matches!(self, Self::Linked | Self::Unlinked) {
-            let at = |x: f32, y: f32| {
-                Point::new(bounds.x + x * bounds.width, bounds.y + y * bounds.height)
-            };
+            let at = on;
             let path = Path::new(|p| {
                 if self == Self::Linked {
                     for (left, right) in [(0.08, 0.55), (0.45, 0.92)] {
@@ -280,18 +282,19 @@ impl Glyph {
                 &path,
                 iced::widget::canvas::Stroke::default()
                     .with_color(ink)
-                    .with_width(1.0),
+                    .with_width(pixels.line(1.0)),
             );
             return;
         }
         let path = match self {
             Self::Play => Path::new(|p| {
-                p.move_to(Point::new(bounds.x + 1.0, bounds.y));
+                let left = pixels.edge(bounds.x + 1.0);
+                p.move_to(Point::new(left, bounds.y));
                 p.line_to(Point::new(
                     bounds.x + bounds.width,
                     bounds.y + bounds.height / 2.0,
                 ));
-                p.line_to(Point::new(bounds.x + 1.0, bounds.y + bounds.height));
+                p.line_to(Point::new(left, bounds.y + bounds.height));
                 p.close();
             }),
             Self::Up | Self::Down => Path::new(|p| {
@@ -314,10 +317,10 @@ impl Glyph {
                 }
                 p.close();
             }),
-            Self::Stop => Path::rectangle(
-                Point::new(bounds.x + 1.0, bounds.y + 1.0),
-                Size::new(bounds.width - 2.0, bounds.height - 2.0),
-            ),
+            Self::Stop => {
+                let square = pixels.area(bounds.shrink(1.0));
+                Path::rectangle(square.position(), square.size())
+            }
             Self::Folder | Self::Linked | Self::Unlinked => unreachable!(),
             Self::ShapeSine
             | Self::ShapeTriangle
@@ -357,6 +360,9 @@ impl Glyph {
     }
 }
 
+/// What a lit button's fill keeps under the pointer.
+const LIT_HOVERED_ALPHA: f32 = 0.85;
+
 /// A flat action button, as in Live's top bar. Lit means playing (ChosenPlay), so only the
 /// transport lights one; pressing an ordinary button never leaves it looking on.
 pub(crate) struct Button {
@@ -379,10 +385,7 @@ impl ControlKind for Button {
             (false, true, _) => (theme.control_on_inactive, theme.control_on_foreground),
             (false, false, _) => (theme.control_background, theme.text_disabled),
             (true, true, Interaction::Hovered) => (
-                Color {
-                    a: 0.85,
-                    ..lit_fill
-                },
+                super::theme::faded(lit_fill, LIT_HOVERED_ALPHA),
                 theme.control_on_foreground,
             ),
             (true, true, _) => (lit_fill, theme.control_on_foreground),
@@ -399,7 +402,7 @@ impl ControlKind for Button {
         Look {
             fill,
             ink,
-            frame: fill,
+            frame: theme.framed(fill),
             accent: lit_fill,
         }
     }
@@ -410,6 +413,9 @@ impl ControlKind for Button {
 
     fn paint(&self, frame: &mut Frame, bounds: Rectangle, look: &Look) {
         frame.fill_rectangle(bounds.position(), bounds.size(), look.fill);
+        if look.frame != look.fill {
+            frame.outline(bounds.shrink(0.5), look.frame, 1.0);
+        }
         if let Face::Glyph(glyph) = self.face {
             let size = Glyph::SIZE.min(bounds.width).min(bounds.height);
             let at = Rectangle::new(
@@ -433,20 +439,24 @@ fn pointer(state: State, interaction: Interaction) -> Interaction {
     }
 }
 
+/// The frame round what was refused, in points: twice as thick as any other. Its red alone doesn't say it,
+/// since in Light it is no lighter or darker than the frame at rest (1.05 to 1; decided 2026-12-27).
+pub(super) const REFUSED_FRAME: f32 = 2.0;
+
 /// Field colours shared by numbers and text: a recessed display box whose border turns
-/// orange while editing and alert-red while its draft is rejected.
+/// orange while editing, and alert-red and twice as thick while its draft is rejected.
 pub(super) fn field_look(theme: &Theme, state: State, interaction: Interaction) -> Look {
     // A disabled field takes no pointer: it keeps its idle frame under a press.
     let interaction = pointer(state, interaction);
     let frame = if state.invalid {
-        theme.chosen_alert
+        theme.alert_ink
     } else if interaction == Interaction::Pressed {
         theme.chosen_default
     } else {
-        theme.surface_highlight
+        theme.framed(theme.surface_highlight)
     };
     Look {
-        fill: theme.display_background,
+        fill: theme.field_background,
         ink: if state.enabled {
             theme.control_foreground
         } else {
@@ -518,14 +528,14 @@ impl ControlKind for Number {
         let fill = match interaction {
             Interaction::Idle => theme.transport_off_background,
             Interaction::Hovered => theme.transport_selection_background,
-            Interaction::Pressed => theme.control_selection_frame,
+            Interaction::Pressed => theme.chrome_pressed,
         };
         Look {
             fill,
             frame: if state.invalid {
-                theme.chosen_alert
+                theme.alert_ink
             } else {
-                fill
+                theme.framed(fill)
             },
             ink: if state.enabled {
                 theme.control_foreground
@@ -583,7 +593,7 @@ impl Readout {
 impl ControlKind for Readout {
     fn look(&self, theme: &Theme, state: State, _: Interaction) -> Look {
         Look {
-            fill: theme.display_background,
+            fill: theme.field_background,
             ink: if state.enabled {
                 theme.control_foreground
             } else {
@@ -625,7 +635,7 @@ impl ControlKind for Dropdown {
     fn look(&self, theme: &Theme, state: State, interaction: Interaction) -> Look {
         let interaction = pointer(state, interaction);
         Look {
-            fill: theme.display_background,
+            fill: theme.field_background,
             ink: if state.enabled {
                 theme.control_foreground
             } else {
@@ -633,7 +643,7 @@ impl ControlKind for Dropdown {
             },
             frame: match interaction {
                 Interaction::Pressed => theme.chosen_default,
-                Interaction::Hovered => theme.surface_highlight,
+                Interaction::Hovered => theme.hovered_frame(),
                 Interaction::Idle => theme.control_contrast_frame,
             },
             accent: theme.selection_background,

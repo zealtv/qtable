@@ -4,8 +4,9 @@
 //! measured about 4 by 2 pt, so every chooser face draws this instead: the boxed pick list
 //! (an overlay over its face), the disabled face and the multi-select face (a fixed-size
 //! triangle beside their text).
-use iced::widget::canvas::{Frame, Geometry, Path, Program};
-use iced::widget::{Canvas, stack};
+use crate::control::pixels::{Canvas, Frame, Pixels};
+use iced::widget::canvas::{Geometry, Path, Program};
+use iced::widget::stack;
 use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, mouse};
 
 /// The triangle's width and height.
@@ -31,6 +32,7 @@ pub(crate) fn corners(size: Size) -> [Point; 3] {
 
 /// A triangle filling a whole face, laid over the face and answering no pointer.
 struct Overlay {
+    pixels: Pixels,
     ink: Color,
 }
 
@@ -45,7 +47,7 @@ impl<M> Program<M> for Overlay {
         bounds: Rectangle,
         _: mouse::Cursor,
     ) -> Vec<Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
+        let mut frame = Frame::new(renderer, self.pixels, bounds.size());
         paint(&mut frame, bounds.size(), self.ink);
         vec![frame.into_geometry()]
     }
@@ -54,6 +56,7 @@ impl<M> Program<M> for Overlay {
 /// A triangle alone in a 6 by 4 box, for a face that lays its text and arrow out in a row (its
 /// right padding supplies the inset).
 struct Alone {
+    pixels: Pixels,
     ink: Color,
 }
 
@@ -68,7 +71,7 @@ impl<M> Program<M> for Alone {
         bounds: Rectangle,
         _: mouse::Cursor,
     ) -> Vec<Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
+        let mut frame = Frame::new(renderer, self.pixels, bounds.size());
         let [a, b, c] = [
             Point::new(0.0, 0.0),
             Point::new(WIDTH, 0.0),
@@ -89,7 +92,9 @@ fn triangle(a: Point, b: Point, c: Point) -> Path {
 }
 
 fn paint(frame: &mut Frame, size: Size, ink: Color) {
-    let [a, b, c] = corners(size);
+    let [mut a, mut b, c] = corners(size);
+    a.y = frame.pixels().edge(a.y);
+    b.y = a.y;
     frame.fill(&triangle(a, b, c), ink);
 }
 
@@ -98,11 +103,12 @@ fn paint(frame: &mut Frame, size: Size, ink: Color) {
 pub(crate) fn over<'a, M: 'a>(
     face: impl Into<Element<'a, M>>,
     width: impl Into<Length>,
+    pixels: Pixels,
     ink: Color,
 ) -> Element<'a, M> {
     stack![
         face.into(),
-        Canvas::new(Overlay { ink })
+        Canvas::new(pixels, Overlay { pixels, ink })
             .width(Length::Fill)
             .height(Length::Fill)
     ]
@@ -111,8 +117,8 @@ pub(crate) fn over<'a, M: 'a>(
 }
 
 /// The arrow alone, 6 by 4 pt, for a row that holds a face's text beside it.
-pub(crate) fn alone<'a, M: 'a>(ink: Color) -> Element<'a, M> {
-    Canvas::new(Alone { ink })
+pub(crate) fn alone<'a, M: 'a>(pixels: Pixels, ink: Color) -> Element<'a, M> {
+    Canvas::new(pixels, Alone { pixels, ink })
         .width(Length::Fixed(WIDTH))
         .height(Length::Fixed(HEIGHT))
         .into()

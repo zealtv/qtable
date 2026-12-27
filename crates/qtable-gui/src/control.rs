@@ -12,6 +12,7 @@ pub(crate) mod automation_mark;
 pub(crate) mod cached;
 mod canvas;
 mod canvas_kinds;
+pub(crate) mod completion;
 pub(crate) mod device_layout;
 pub(crate) mod dial;
 pub(crate) mod double_click;
@@ -37,12 +38,14 @@ pub(crate) use number_input::NumberBox;
 pub(crate) mod path_field;
 pub(crate) mod path_readout;
 pub(crate) mod picker;
+pub(crate) mod pixels;
 pub(crate) mod pointer;
 pub(crate) mod points_display;
 pub(crate) mod reach;
 pub(crate) mod rule;
 pub(crate) mod slider;
 pub(crate) mod step_key;
+pub(crate) mod swatches;
 pub(crate) mod text_field;
 pub(crate) mod theme;
 pub(crate) mod time_axis;
@@ -67,11 +70,11 @@ pub(crate) use option_list::OptionList;
 pub(crate) use path_field::PathField;
 pub(crate) use slider::Slider;
 pub(crate) use step_key::StepKey;
-pub(crate) use theme::{LIVE_DARK, Theme};
+pub(crate) use theme::{LIVE_DARK, LIVE_LIGHT, Theme};
 pub(crate) use widgets::{Controls, tooltip, tooltip_if};
 
+use crate::control::pixels::Frame;
 use crate::control_focus::{ControlId, ControlKey};
-use iced::widget::canvas::Frame;
 use iced::{Color, Length, Point, Rectangle};
 use qtable_engine::model::{FieldDef, FieldType, OscArgument, ParameterSpec};
 
@@ -435,11 +438,8 @@ pub(crate) trait ControlKind {
     /// Draw inside `bounds` on a canvas frame. The default is a framed box.
     fn paint(&self, frame: &mut Frame, bounds: Rectangle, look: &Look) {
         frame.fill_rectangle(bounds.position(), bounds.size(), look.frame);
-        frame.fill_rectangle(
-            Point::new(bounds.x + 1.0, bounds.y + 1.0),
-            iced::Size::new(bounds.width - 2.0, bounds.height - 2.0),
-            look.fill,
-        );
+        let inside = frame.pixels().inside(bounds, 1.0);
+        frame.fill_rectangle(inside.position(), inside.size(), look.fill);
     }
 
     /// Toggle-like canvas controls can use Enter as their ordinary click action.
@@ -460,5 +460,7 @@ pub(crate) trait ControlKind {
     }
 }
 
+#[cfg(test)]
+mod refused_tests;
 #[cfg(test)]
 mod tests;

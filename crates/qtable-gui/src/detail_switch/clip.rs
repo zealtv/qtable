@@ -5,12 +5,14 @@
 //! revision (see [`super::Memo`]), never on an idle frame.
 use std::rc::Rc;
 
-use iced::widget::canvas::{Frame, Path, Stroke};
-use iced::{Color, Point, Size};
+use crate::control::pixels::Frame;
+use iced::widget::canvas::{Path, Stroke};
+use iced::{Color, Point, Rectangle, Size};
 use qtable_engine::model::{BeatTime, Clip, Project, SceneId, TrackId};
 
 use super::{CLIP_EDGE, CLIP_SIZE, Drawing};
 use crate::control::Theme;
+use crate::control::theme::faded;
 use crate::inspector::lane_model::{LaneModel, RowKind};
 
 /// The columns between the 1 px frame's inner edges.
@@ -28,6 +30,8 @@ const FIRST_ROW_TOP: f32 = CLIP_EDGE + 1.0;
 const LOWER_LIMIT: f32 = CLIP_SIZE.height - 2.0;
 /// Every envelope after the first draws at this strength; the first draws in full.
 const LATER_ENVELOPE_ALPHA: f32 = 0.55;
+/// The bar lines of an empty clip.
+const QUARTER_ALPHA: f32 = 0.5;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ClipPicture {
@@ -169,10 +173,7 @@ impl ClipPicture {
             frame.stroke(
                 &line,
                 Stroke::default()
-                    .with_color(Color {
-                        a: alpha,
-                        ..theme.automation_color
-                    })
+                    .with_color(faded(theme.automation_color, alpha))
                     .with_width(1.0),
             );
         }
@@ -215,10 +216,7 @@ pub(crate) fn paint_playhead(frame: &mut Frame, place: f32, theme: &Theme) {
 
 /// The bare well: faint bar lines at the quarters, as Live shows an empty clip.
 pub(crate) fn paint_well(frame: &mut Frame, theme: &Theme) {
-    let colour = Color {
-        a: 0.5,
-        ..theme.surface_highlight
-    };
+    let colour = faded(theme.surface_highlight, QUARTER_ALPHA);
     for quarter in 1..4 {
         let x = (CLIP_SIZE.width * quarter as f32 / 4.0).round();
         frame.fill_rectangle(
@@ -255,10 +253,15 @@ pub(crate) fn paint_scene(frame: &mut Frame, tiles: &[Option<Color>], theme: &Th
     let width = (inner - gap * (tiles.len() - 1) as f32) / tiles.len() as f32;
     for (index, tile) in tiles.iter().enumerate() {
         let x = 1.0 + index as f32 * (width + gap);
-        frame.fill_rectangle(
+        let area = Rectangle::new(
             Point::new(x.round(), 1.0),
             Size::new(width.round().max(1.0), CLIP_SIZE.height - 2.0),
-            tile.unwrap_or(theme.control_background),
+        );
+        let area = frame.pixels().cell(area, Size::new(gap, 0.0));
+        frame.fill_rectangle(
+            area.position(),
+            area.size(),
+            tile.unwrap_or(theme.slot_well),
         );
     }
 }

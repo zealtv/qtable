@@ -4,7 +4,7 @@
 #   tools/package-macos.sh <out-dir>
 #
 # Runs cargo build --release for the GUI and the command-line client (no cargo features), refuses a
-# build that carries development hooks, and writes qtable-vX.Y.Z-macos-<arch>.zip into <out-dir>
+# build that carries development hooks or a path in the builder's home folder, and writes qtable-vX.Y.Z-macos-<arch>.zip into <out-dir>
 # (created if missing). The zip holds qtable.app (the GUI with its icon, ad-hoc signed), a link to
 # /Applications to drag it onto, the bare qtable-gui and qtable, the example sets in examples/, LICENSE,
 # THIRD_PARTY_NOTICES.md, CHANGELOG.md and a README.txt.
@@ -15,6 +15,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 root=$(pwd)
+. tools/home-paths.sh
 
 die() {
     echo "package-macos: $*" >&2
@@ -40,6 +41,7 @@ for f in LICENSE THIRD_PARTY_NOTICES.md CHANGELOG.md assets/icon/qtable.icns; do
 done
 [ -d examples ] && ls examples/*.qtable >/dev/null 2>&1 || die "no example sets in examples/ to put in the zip"
 
+remap_home_paths || die "no home folder in HOME, so its paths can't be kept out of the build"
 cargo build --quiet --release -p qtable-gui -p qtable-cli
 
 target=${CARGO_TARGET_DIR:-$root/target}
@@ -60,6 +62,12 @@ features=$(cargo tree -p qtable-gui -p qtable-cli -e normal,build,features -i qt
 if printf '%s\n' "$features" | grep -F 'feature "dev-hooks"' >/dev/null; then
     die "this build enables the engine's dev-hooks feature; a release build must not"
 fi
+
+for binary in "$gui" "$cli"; do
+    if holds_home_path "$binary"; then
+        die "$(basename "$binary") holds a path in the builder's home folder; a release build must not"
+    fi
+done
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/qtable-package.XXXXXX")
 trap 'rm -rf "${work:?}"' EXIT

@@ -138,7 +138,12 @@ impl ControlKind for ToggleSwitch {
 }
 
 /// A box of `side` that fills when `on`.
-fn lamp<'e, M: 'e>(on: bool, ink: iced::Color, side: f32) -> Element<'e, M> {
+fn lamp<'e, M: 'e>(
+    pixels: super::pixels::Pixels,
+    on: bool,
+    ink: iced::Color,
+    side: f32,
+) -> Element<'e, M> {
     container(Space::new())
         .width(side)
         .height(side)
@@ -146,7 +151,7 @@ fn lamp<'e, M: 'e>(on: bool, ink: iced::Color, side: f32) -> Element<'e, M> {
             background: on.then(|| ink.into()),
             border: Border {
                 color: ink,
-                width: 1.0,
+                width: pixels.line(1.0),
                 ..Default::default()
             },
             ..Default::default()
@@ -171,7 +176,7 @@ impl<Key: ControlKey> Controls<'_, Key> {
             name_room,
         } = control.kind;
         let ink = looks.idle.ink;
-        let lamp = parts.lamp.then(|| lamp(on, ink, LAMP));
+        let lamp = parts.lamp.then(|| lamp(theme.pixels, on, ink, LAMP));
         // The word takes what the value leaves, and is cut there.
         let word = container(
             text(if parts.word { word } else { String::new() })
@@ -200,7 +205,7 @@ impl<Key: ControlKey> Controls<'_, Key> {
             control.role.height().unwrap_or(CONTROL_HEIGHT),
         );
         let radius = if name_room > 0.0 {
-            theme.corner_cell
+            crate::style::detail::CORNER_CELL
         } else {
             0.0
         };
@@ -215,7 +220,7 @@ impl<Key: ControlKey> Controls<'_, Key> {
                     text_color: look.ink,
                     border: Border {
                         color: look.frame,
-                        width: 1.0,
+                        width: theme.pixels.line(1.0),
                         radius: radius.into(),
                     },
                     ..Default::default()
@@ -263,7 +268,7 @@ impl<Key: ControlKey> Controls<'_, Key> {
         let name = row![
             words(control.kind.name),
             Space::new().width(Length::Fill),
-            lamp(on, ink, LAMP - 1.0),
+            lamp(self.theme.pixels, on, ink, LAMP - 1.0),
             words(if on { "On" } else { "Off" }),
         ]
         .spacing(CONTROL_GAP)
@@ -322,11 +327,14 @@ impl<Key: ControlKey> Controls<'_, Key> {
                 .wrapping(text::Wrapping::None);
             let light = (chosen && raised).then_some(theme.pad_light);
             let fill = (chosen && raised).then_some(theme.pad_background);
-            let line = container(Space::new().width(Length::Fill).height(1.0)).style(move |_| {
-                container::Style {
-                    background: light.map(Into::into),
-                    ..Default::default()
-                }
+            let line = container(
+                Space::new()
+                    .width(Length::Fill)
+                    .height(theme.pixels.line(1.0)),
+            )
+            .style(move |_| container::Style {
+                background: light.map(Into::into),
+                ..Default::default()
             });
             let half = container(column![
                 line,
@@ -342,7 +350,7 @@ impl<Key: ControlKey> Controls<'_, Key> {
             .height(Length::Fill)
             .style(move |_| container::Style {
                 background: fill.map(Into::into),
-                border: Border::default().rounded(theme.corner_control),
+                border: Border::default().rounded(crate::style::detail::CORNER_CONTROL),
                 ..Default::default()
             });
             // The chosen value still takes the press, so a click there selects the switch.
@@ -356,12 +364,12 @@ impl<Key: ControlKey> Controls<'_, Key> {
         let well = container(halves)
             .width(control.role.width())
             .height(control.role.height().unwrap_or(CONTROL_HEIGHT))
-            .padding(1)
+            .padding(theme.pixels.line(1.0))
             .style(move |_| container::Style {
                 background: Some(look.fill.into()),
                 border: Border {
                     color: look.frame,
-                    width: 1.0,
+                    width: theme.pixels.line(1.0),
                     ..Default::default()
                 },
                 ..Default::default()

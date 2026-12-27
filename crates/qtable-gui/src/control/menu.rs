@@ -16,6 +16,7 @@
 use super::Theme;
 use super::kinds::Glyph;
 use super::multi_select::{Pip, pip};
+use super::pixels::{Canvas, Frame, Pixels};
 use super::rule::{Axis, Level, rule};
 use crate::style::detail::{
     MENU_CHECK_INSET, MENU_FRAME, MENU_LABEL_INSET, MENU_LEAD_WIDTH, MENU_ROW_HEIGHT,
@@ -190,8 +191,12 @@ pub(crate) fn item<'a, M: Clone + 'a, H>(
     .align_y(iced::Alignment::Center);
     let lead: Option<Element<'a, M>> = match lead {
         Lead::None => None,
-        Lead::Glyph(shape) => Some(glyph_view(shape, ink(theme, dim || press.is_none()))),
-        Lead::Swatch(swatch) => Some(pip(swatch)),
+        Lead::Glyph(shape) => Some(glyph_view(
+            theme.pixels,
+            shape,
+            ink(theme, dim || press.is_none()),
+        )),
+        Lead::Swatch(swatch) => Some(pip(theme, swatch)),
         Lead::Dot(colour) => Some(
             text(if colour.is_some() { "●" } else { "" })
                 .size(TEXT_SIZE)
@@ -229,8 +234,8 @@ pub(crate) fn item<'a, M: Clone + 'a, H>(
 }
 
 /// A glyph at its own size, in `ink`.
-fn glyph_view<'a, M: 'a>(glyph: Glyph, ink: Color) -> Element<'a, M> {
-    struct Drawn(Glyph, Color);
+fn glyph_view<'a, M: 'a>(pixels: Pixels, glyph: Glyph, ink: Color) -> Element<'a, M> {
+    struct Drawn(Pixels, Glyph, Color);
     impl<M> iced::widget::canvas::Program<M> for Drawn {
         type State = ();
         fn draw(
@@ -241,16 +246,16 @@ fn glyph_view<'a, M: 'a>(glyph: Glyph, ink: Color) -> Element<'a, M> {
             bounds: Rectangle,
             _: iced::mouse::Cursor,
         ) -> Vec<iced::widget::canvas::Geometry> {
-            let mut frame = iced::widget::canvas::Frame::new(renderer, bounds.size());
-            self.0.paint(
+            let mut frame = Frame::new(renderer, self.0, bounds.size());
+            self.1.paint(
                 &mut frame,
                 Rectangle::new(Point::ORIGIN, bounds.size()),
-                self.1,
+                self.2,
             );
             vec![frame.into_geometry()]
         }
     }
-    iced::widget::canvas(Drawn(glyph, ink))
+    Canvas::new(pixels, Drawn(pixels, glyph, ink))
         .width(Length::Fixed(Glyph::SIZE))
         .height(Length::Fixed(Glyph::SIZE))
         .into()
@@ -300,7 +305,7 @@ pub(crate) fn paragraph<'a, M: 'a>(theme: &Theme, content: String) -> Element<'a
 pub(crate) fn readout<'a, M: 'a>(theme: &Theme, label: &'a str, value: String) -> Element<'a, M> {
     container(
         row![
-            text(label).size(TEXT_SIZE).color(theme.text_disabled),
+            text(label).size(TEXT_SIZE).color(theme.label_ink),
             Space::new().width(Length::Fill),
             text(value).size(TEXT_SIZE).color(ink(theme, false)),
         ]
@@ -320,20 +325,16 @@ pub(crate) fn readout<'a, M: 'a>(theme: &Theme, label: &'a str, value: String) -
 /// A dim note row inside a menu, at `NOTE_TEXT_SIZE`, in a row's height so the list keeps its
 /// rhythm. Like a heading it takes no press and no hover.
 pub(crate) fn note<'a, M: 'a>(theme: &Theme, content: String) -> Element<'a, M> {
-    container(
-        text(content)
-            .size(NOTE_TEXT_SIZE)
-            .color(theme.text_disabled),
-    )
-    .height(MENU_ROW_HEIGHT)
-    .width(Length::Fill)
-    .align_y(iced::alignment::Vertical::Center)
-    .padding(Padding {
-        left: MENU_LABEL_INSET,
-        right: MENU_SHORTCUT_INSET,
-        ..Padding::ZERO
-    })
-    .into()
+    container(text(content).size(NOTE_TEXT_SIZE).color(theme.label_ink))
+        .height(MENU_ROW_HEIGHT)
+        .width(Length::Fill)
+        .align_y(iced::alignment::Vertical::Center)
+        .padding(Padding {
+            left: MENU_LABEL_INSET,
+            right: MENU_SHORTCUT_INSET,
+            ..Padding::ZERO
+        })
+        .into()
 }
 
 /// The gap between a table row's columns.
@@ -358,7 +359,7 @@ pub(crate) fn columns<'a, M: 'a>(
     dim: bool,
 ) -> Element<'a, M> {
     let (size, colour) = if header {
-        (NOTE_TEXT_SIZE, theme.text_disabled)
+        (NOTE_TEXT_SIZE, theme.label_ink)
     } else {
         (TEXT_SIZE, ink(theme, dim))
     };
@@ -417,7 +418,7 @@ pub(crate) fn row_room(width: f32) -> f32 {
 
 /// A 1 px `Light` rule (`control::rule`) across the whole width, with equal room above and below.
 pub(crate) fn separator<'a, M: 'a>(theme: &Theme) -> Element<'a, M> {
-    let room = (MENU_SEPARATOR_HEIGHT - 1.0) / 2.0;
+    let room = (MENU_SEPARATOR_HEIGHT - theme.pixels.line(1.0)) / 2.0;
     container(rule(theme, Axis::Horizontal, Level::Light))
         .padding(Padding {
             top: room,
@@ -434,8 +435,8 @@ pub(crate) fn panel_style(theme: &Theme) -> container::Style {
         text_color: Some(theme.control_foreground),
         background: Some(theme.control_background.into()),
         border: Border {
-            color: theme.surface_highlight,
-            width: MENU_FRAME,
+            color: theme.framed(theme.surface_highlight),
+            width: theme.pixels.line(MENU_FRAME),
             radius: 0.0.into(),
         },
         ..Default::default()
@@ -450,7 +451,7 @@ pub(crate) fn panel<'a, M: 'a>(
 ) -> Container<'a, M> {
     let theme = *theme;
     container(content)
-        .padding(MENU_FRAME)
+        .padding(theme.pixels.line(MENU_FRAME))
         .width(Length::Fixed(width))
         .style(move |_| panel_style(&theme))
 }
@@ -484,17 +485,18 @@ pub(crate) fn capped_height(entries: impl IntoIterator<Item = bool>, visible: us
 /// A scrolling list: `lines` in a column, `height` tall (`capped_height`), the rest reached by
 /// scrolling.
 pub(crate) fn scrolling<'a, M: 'a>(
+    pixels: Pixels,
     lines: impl IntoIterator<Item = Element<'a, M>>,
     height: f32,
 ) -> Element<'a, M> {
-    scrollable(column(lines))
-        .height(Length::Fixed(height))
-        .into()
+    super::viewport::scrolled(pixels, column(lines), |shown| {
+        scrollable(shown).height(Length::Fixed(height))
+    })
 }
 
 /// A panel's height around `content` px of rows.
-pub(crate) fn panel_height(content: f32) -> f32 {
-    content + 2.0 * MENU_FRAME
+pub(crate) fn panel_height(pixels: Pixels, content: f32) -> f32 {
+    content + 2.0 * pixels.line(MENU_FRAME)
 }
 
 /// The row after `from` going down or up, stopping at the ends (as the route list does). With

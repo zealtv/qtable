@@ -186,6 +186,8 @@ entries! {
     SettingsClose: "Close Settings", "Close the Settings pane. A click outside it closes it too.";
     SettingsMidi: "MIDI Settings", "MIDI input ports on this computer. Switch Remote on for a port to let its controller drive qtable.";
     SettingsDisplay: "Display Settings", "How qtable looks on this computer. Kept with this computer's settings, not in any project.";
+    SettingsZoom: "Zoom", "How large everything in the window is drawn. The window keeps its size, so a larger zoom shows less at once. Kept on this computer, not in the project.";
+    SettingsTheme: "Theme", "The colours of the whole window: Dark or Light. Clips and tracks keep their own colours. Kept on this computer, not in the project.";
     SettingsMeter: "Meter", "What every strip's OSC meter draws, for all tracks at once. Kept on this computer, not in the project, so changing it never marks the project as changed.";
     MidiInIndicator: "MIDI In", "Flashes when MIDI arrives from a port with Remote on. Switch ports in Settings, MIDI.";
     MainTrack: "Main Track", "Select Main to view its output, mixer, launch quantisation and global follow actions. Scene cells select their scene; clicking the title keeps a ghost scene cell.";
@@ -226,7 +228,7 @@ entries! {
     ToggleSlotStop: "Slot Stop Button", "Add or remove the selected empty slots' stop buttons (⌘E or the right-click menu); over several, all go off if any has one. Without one, scene launches leave the track playing.";
     TrackName: "Track Name", "Rename the selected track. Press Return to apply.";
     TrackColour: "Track Colour", "Choose a colour for the selected track. With several tracks selected, the colour goes to all of them in one undo step; Main cannot be recoloured.";
-    ClipName: "Clip Name", "Rename the selected clip. Command-R starts renaming in the grid; Return applies the name, to every selected clip when several are. A clip with no name shows its first message.";
+    ClipName: "Clip Name", "Command-R renames the selected clips in the grid. Return applies the name; Tab also goes on to the next clip in the scene, Shift-Tab to the one before. A clip with no name shows its first message.";
     DuplicateClip: "Duplicate Clip", "Copy this clip, or every selected clip as a block, directly below, replacing what is there. Scenes are added only past the last. Command-D does the same.";
     CutClip: "Cut Clip", "Copy this clip, or every selected clip in its layout, to the clipboard and remove it. Command-X does the same in the grid.";
     CopyClip: "Copy Clip", "Copy this clip, or every selected clip in its layout, to the clipboard. Command-C does the same in the grid.";
@@ -268,7 +270,7 @@ entries! {
     TrackDelayUnit: "Milliseconds", "The unit of the Track Delay field beside it.";
     GroupRoute: "Group Route", "The group's route summary. Change it with the colour-matched toggles in the I/O band.";
     GroupName: "Group Name", "Rename this group. Press Return to apply.";
-    GroupColour: "Group Colour", "Cycle through the colours for this group.";
+    GroupColour: "Group Colour", "Choose a colour for this group.";
     Ungroup: "Ungroup Tracks", "Remove the group and keep its tracks (⇧⌘G with the group header selected).";
     SceneName: "Scene Name", "Rename this scene. Select it and press ⌘R to type over its name in Main; Return applies.";
     SceneTempo: "Scene Tempo", "The tempo the transport takes when this scene launches, at the beat its clips start. Empty leaves it as it is.";
@@ -322,7 +324,7 @@ entries! {
     HeldEventHit: "Hit", "This hit sends its lane's event as its device holds it at the moment it plays; it holds no values of its own.";
     EnvelopeLane: "Envelope lane", "This envelope moves one argument of a parameter. The parameter sends all its arguments together, the others at their current values.";
     MessageField: "Message", "An address, then values: 1 Int, 1.0 Float, true Bool, else a String; or a setter: surface.gain += 0.1. {pick(0..48)} picks at each send. abs skips the Paths. Shift-Return adds a line";
-    MessageLine: "Message", "What the selected lane (on Envelopes, the chosen argument) sends: older Paths dim, the Target Path mid-grey, its own path bright, then its values. Its Surface defines the path and types.";
+    MessageLine: "Message", "What the selected lane (on Envelopes, the chosen argument) sends: older Paths dim, the Target Path mid-grey, its own path in full ink, then its values. Its Surface defines the path and types.";
     EditorTabEvents: "Events Tab", "Show this clip's event lanes, one row per event, as Live's Notes tab. Select a hit to edit it below.";
     EditorTabEnvelopes: "Envelopes Tab", "Edit one envelope at full height. Choose it with the Device and Control choosers; with no choice yet, the clip's first envelope shows.";
     EditorTabOverview: "Overview Tab", "Show every lane of this clip stacked, events and envelopes.";

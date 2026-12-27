@@ -9,7 +9,8 @@
 //! easily over the Outputs or the Browser beside the tracks; past the top or bottom it stops.
 use super::edge_scroll::{EdgeScroll, Step};
 use super::{Action, CELL_H, Grid, Hit, Selection, cache::GridState, draw, hit_test_layout};
-use iced::widget::canvas::{self, Frame};
+use crate::control::pixels::Frame;
+use iced::widget::canvas;
 use iced::{Point, Rectangle, Size, keyboard, mouse};
 use qtable_engine::model::ClipId;
 
@@ -400,19 +401,14 @@ fn outline(frame: &mut Frame, grid: &Grid<'_>, to: Selection, copy: bool) {
         ),
         Size::new(col.width - 2.0, CELL_H - 2.0),
     );
-    draw::outline(
-        frame,
-        area,
-        crate::control::LIVE_DARK.selection_background,
-        2.0,
-    );
+    draw::outline(frame, area, grid.theme.selection_background, 2.0);
     if copy {
         draw::label(
             frame,
             "+".into(),
             area.x + area.width - 8.0,
             area.y + area.height / 2.0,
-            crate::control::LIVE_DARK.selection_background,
+            grid.theme.selection_background,
             true,
         );
     }

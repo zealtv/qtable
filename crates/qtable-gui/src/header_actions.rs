@@ -253,12 +253,10 @@ pub(crate) fn rename_editor<'a>(app: &'a App) -> Option<grid::NameEditor<'a, Mes
     let target = app.header_actions.renaming?;
     let draft = app.header_actions.draft.clone();
     let editor = move |width: f32| -> Element<'a, Message> {
-        crate::style::input("Name", &draft)
+        crate::style::input(&app.theme, "Name", &draft)
             .id(rename_editor_id())
             .on_input(|name| Message::Edit(EditMessage::RenameHeaderDraftChanged(name)))
-            .on_submit(Message::Edit(EditMessage::CommitRenameHeader(
-                draft.clone(),
-            )))
+            .on_submit_text(|name| Message::Edit(EditMessage::CommitRenameHeader(name.to_owned())))
             .width(Length::Fixed(width))
             .into()
     };

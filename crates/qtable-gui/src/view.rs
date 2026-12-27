@@ -12,6 +12,7 @@ pub(crate) fn view(app: &App) -> Element<'_, Message> {
         app.project(),
         &app.snapshot,
         grid::ViewState {
+            theme: app.theme,
             selected: app.selection.clip,
             selected_clips: app.selection.selected_clips(app.project()),
             ghost: app.selection.ghost_clip,
@@ -118,7 +119,7 @@ pub(crate) fn clip_view(app: &App) -> Element<'_, Message> {
         )
         .map(Message::Inspector),
     };
-    layout.view(Message::Info)
+    layout.view(app.theme, Message::Info)
 }
 
 /// Device View: the chain of the selected track, output or Main.
@@ -128,7 +129,7 @@ pub(crate) fn device_view(app: &App) -> Element<'_, Message> {
         inspector_panel::Tab::Main => crate::main_detail::view(app),
         _ => crate::track_detail::view(app),
     };
-    layout.view(Message::Info)
+    layout.view(app.theme, Message::Info)
 }
 
 /// The view on the selection's side, for tests that look at one view.

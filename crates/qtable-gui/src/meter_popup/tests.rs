@@ -439,8 +439,11 @@ fn the_panel_is_as_tall_as_its_rows_and_separators() {
         Line::Note("n".into()),
     ];
     assert_eq!(
-        height(&lines),
-        menu::panel_height(menu::content_height(4, 1))
+        height(crate::control::pixels::Pixels::UNFITTED, &lines),
+        menu::panel_height(
+            crate::control::pixels::Pixels::UNFITTED,
+            menu::content_height(4, 1)
+        )
     );
 }
 

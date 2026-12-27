@@ -16,6 +16,7 @@ fn setup() -> Timeline {
     clip.events
         .push(track.hit(&mut definitions, BeatTime(960), x, vec![], || DeviceId(1)));
     Timeline {
+        theme: crate::control::LIVE_DARK,
         playhead: None,
         lane_playheads: vec![],
         context: Context::default(),
@@ -246,7 +247,9 @@ fn events_filter_keeps_hit_targets_and_maps_headers_back_to_mixed_rows() {
     timeline.context.lane_range = Some((0, 1));
     assert!(timeline.chosen(0));
     assert_eq!(
-        timeline.axis(&layout, style::TEXT).markers,
+        timeline
+            .axis(&layout, crate::control::LIVE_DARK.control_foreground)
+            .markers,
         timeline.clip.region()
     );
 }
@@ -694,6 +697,7 @@ mod envelope_lanes {
             })
             .collect();
         Timeline {
+            theme: crate::control::LIVE_DARK,
             playhead: None,
             lane_playheads: vec![],
             context: Context::default(),
@@ -800,6 +804,9 @@ mod envelope_lanes {
         edited.context.revision = 1;
         assert_ne!(edited.curve_key(None), key);
         assert_ne!(mixed(true).curve_key(None), key);
+        let mut swapped = timeline.clone();
+        swapped.theme = crate::control::Theme::sentinel(0);
+        assert_ne!(swapped.curve_key(None), key, "another theme redraws them");
     }
 }
 
@@ -1477,7 +1484,7 @@ mod info_regions {
         let timeline = mixed(false);
         let size = Size::new(558.0, 400.0);
         let layout = timeline.layout(Rectangle::new(Point::ORIGIN, size));
-        let axis = timeline.axis(&layout, style::TEXT);
+        let axis = timeline.axis(&layout, crate::control::LIVE_DARK.control_foreground);
         let (flag, brace) = (
             (CLIP_FLAG_TOP + CLIP_FLAG_BOTTOM) / 2.0,
             (CLIP_BRACE_TOP + INSERT_STRIP_TOP) / 2.0,
@@ -1807,7 +1814,10 @@ mod zoom {
         let timeline = headed(setup());
         let mut state = State::default();
         let start = timeline
-            .axis(&timeline.layout(bounds()), style::TEXT)
+            .axis(
+                &timeline.layout(bounds()),
+                crate::control::LIVE_DARK.control_foreground,
+            )
             .x(BeatTime(0));
         let published = action(&timeline, &mut state, &press(), (start + 2.0, 15.0));
         assert!(matches!(published, Some(Action::Focus(_))));
@@ -1928,7 +1938,10 @@ mod zoom {
         let spans = |window: Option<Window>| {
             let mut timeline = setup();
             timeline.context.window = window;
-            let axis = timeline.axis(&timeline.layout(bounds()), style::TEXT);
+            let axis = timeline.axis(
+                &timeline.layout(bounds()),
+                crate::control::LIVE_DARK.control_foreground,
+            );
             (
                 super::super::ruler::selection_span(&axis, &range),
                 (axis.time.left, axis.time.left + axis.time.span),
@@ -2083,7 +2096,7 @@ mod zoom {
             let mut timeline = setup();
             timeline.context.window = window;
             let layout = timeline.layout(bounds());
-            let axis = timeline.axis(&layout, style::TEXT);
+            let axis = timeline.axis(&layout, crate::control::LIVE_DARK.control_foreground);
             super::super::ruler::label_texts(&axis)
         };
         assert_eq!(

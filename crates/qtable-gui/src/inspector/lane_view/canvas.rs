@@ -8,7 +8,8 @@
 //! tick on the floor for every hit. They take no clicks. The Control chooser's *Show other
 //! envelopes* hides the ghosts (decided 2026-12-16; on by default, as they were drawn before);
 //! the floor ticks stay either way.
-use crate::control::LIVE_DARK;
+use crate::control::pixels::Frame;
+use crate::control::theme::faded;
 use crate::control::time_axis::TimeAxis;
 use crate::info::Id;
 use crate::inspector::Message;
@@ -19,9 +20,9 @@ use crate::inspector::event_timeline_math::{Grid, RULER_HEIGHT};
 use crate::inspector::lane_model::{EnvelopeRow, LaneModel, RowKind};
 use crate::inspector::point_gesture::{Gesture, Hit, Keys, Lane, Plot, Readout};
 use crate::parameter_gesture::Effective;
-use crate::style::{self, detail};
+use crate::style::detail;
 use iced::keyboard::{Key, key::Named};
-use iced::widget::canvas::{self, Frame, Geometry, Path, Stroke, Text};
+use iced::widget::canvas::{self, Geometry, Path, Stroke, Text};
 use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme, mouse};
 use qtable_engine::model::{ArgumentRef, Axis, BeatTime, Breakpoint, Clip, TimeSignature};
 use std::cell::RefCell;
@@ -38,6 +39,8 @@ const RING_RADIUS: f32 = 6.0;
 const CURVE_WIDTH: f32 = 2.0;
 /// Levels closer than this stack their labels on each other, so only the ends are labelled.
 const MIN_LEVEL_GAP: f32 = 14.0;
+/// The dashed line of a lane with no points, a little stronger than what is only dimmed.
+const INVITATION_ALPHA: f32 = detail::DIM_ALPHA + 0.25;
 /// The floor ticks of the clip's hits.
 const TICK: Size = Size::new(3.0, 8.0);
 
@@ -52,6 +55,7 @@ fn scale_label(content: &str) -> String {
 }
 
 pub(in crate::inspector) struct Input<'a> {
+    pub theme: crate::control::Theme,
     pub clip: std::rc::Rc<Clip>,
     /// Every lane of the clip, for the ghosts; `live` has one entry per row.
     pub model: std::rc::Rc<LaneModel>,
@@ -74,6 +78,7 @@ pub(in crate::inspector) struct Input<'a> {
 pub(in crate::inspector) fn view(input: Input<'_>) -> Element<'static, Message> {
     let hover = input.hover.clone();
     let lane = OneLane {
+        theme: input.theme,
         clip: input.clip,
         model: input.model,
         live: input.live.to_vec(),
@@ -90,17 +95,23 @@ pub(in crate::inspector) fn view(input: Input<'_>) -> Element<'static, Message> 
     };
     let probe = lane.clone();
     let canvas = crate::info::region(
-        canvas::Canvas::new(lane)
+        crate::control::pixels::Canvas::new(lane.theme.pixels, lane)
             .width(Length::Fill)
             .height(Length::Fill),
         move |at, size| Some(probe.info_at(at, size)),
         Message::Info,
     );
-    crate::control::tooltip_if(canvas, hover, iced::widget::tooltip::Position::FollowCursor)
+    crate::control::tooltip_if(
+        &input.theme,
+        canvas,
+        hover,
+        iced::widget::tooltip::Position::FollowCursor,
+    )
 }
 
 #[derive(Clone)]
 struct OneLane {
+    theme: crate::control::Theme,
     clip: std::rc::Rc<Clip>,
     model: std::rc::Rc<LaneModel>,
     live: Vec<Option<Effective>>,
@@ -122,10 +133,11 @@ struct PointDrag {
     lane: PointTarget,
 }
 
-/// What the static layer depends on: the clip, its revision, which lanes are overridden (their
+/// What the static layer depends on: the theme, the clip, its revision, which lanes are overridden (their
 /// ghosts grey), the grid (its lines), the lane the labels describe, the zoom window, and whether
 /// the ghosts show.
 type StaticKey = (
+    crate::control::Theme,
     ClipKey,
     u64,
     Vec<bool>,
@@ -139,7 +151,7 @@ type StaticKey = (
 struct StaticLayer {
     key: Option<StaticKey>,
     /// One cache for each frame `paint_static` fills.
-    caches: [canvas::Cache; 4],
+    caches: [crate::control::pixels::Cache; 4],
 }
 
 #[derive(Default)]
@@ -196,12 +208,13 @@ impl OneLane {
 
     fn axis(&self, plot: &Plot) -> ruler::Axis {
         ruler::Axis {
+            theme: self.theme,
             time: self.time(plot),
             signature: self.signature,
             grid: self.grid.ticks(),
             markers: self.chosen.region.unwrap_or_else(|| self.clip.region()),
             colour: if self.chosen.region.is_some() {
-                LIVE_DARK.automation_color
+                self.theme.automation_color
             } else {
                 crate::outputs::to_colour(self.clip.colour)
             },
@@ -215,9 +228,9 @@ impl OneLane {
             axis,
             size,
             if self.chosen.region.is_some() {
-                LIVE_DARK.automation_color
+                self.theme.automation_color
             } else {
-                style::TEXT
+                self.theme.control_foreground
             },
         );
     }
@@ -251,16 +264,17 @@ impl OneLane {
     }
 
     /// The lane's ink: red while it follows the clip, grey once overridden.
-    fn ink(live: Option<Effective>) -> Color {
+    fn ink(theme: &crate::control::Theme, live: Option<Effective>) -> Color {
         if live.is_some_and(|l| l.overridden()) {
-            LIVE_DARK.automation_disabled
+            theme.automation_disabled
         } else {
-            LIVE_DARK.automation_color
+            theme.automation_color
         }
     }
 
     fn static_key(&self) -> StaticKey {
         (
+            self.theme,
             self.key,
             self.context.revision,
             self.live
@@ -283,11 +297,11 @@ impl OneLane {
         let axis = self.axis(&plot);
         match layer {
             0 => {
-                frame.fill_rectangle(Point::ORIGIN, size, detail::DETAIL_BACKGROUND);
+                frame.fill_rectangle(Point::ORIGIN, size, self.theme.detail_view_background);
                 frame.fill_rectangle(
                     Point::new(plot.left, RULER_HEIGHT),
                     Size::new(plot.width, size.height - RULER_HEIGHT),
-                    LIVE_DARK.surface_background,
+                    self.theme.lane_alternate,
                 );
                 ruler::bands(frame, &axis, RULER_HEIGHT, size.height - RULER_HEIGHT);
             }
@@ -303,10 +317,8 @@ impl OneLane {
             _ => axis.time.within(frame, |frame| {
                 self.paint_ghosts(frame, &plot);
                 let floor = plot.top + plot.height;
-                let tick = Color {
-                    a: detail::NON_EDITABLE_ALPHA,
-                    ..crate::outputs::to_colour(self.clip.colour)
-                };
+                let clip = crate::outputs::to_colour(self.clip.colour);
+                let tick = faded(self.theme.framed(clip), detail::NON_EDITABLE_ALPHA);
                 for event in &self.clip.events {
                     frame.fill_rectangle(
                         Point::new(axis.x(event.position) - TICK.width / 2.0, floor + 2.0),
@@ -354,19 +366,16 @@ impl OneLane {
         for (content, at) in self.scale(plot) {
             let y = at.y;
             let content = scale_label(&content);
-            frame.stroke(
-                &Path::line(
-                    Point::new(plot.left, y),
-                    Point::new(plot.left + plot.width, y),
-                ),
-                Stroke::default()
-                    .with_color(style::HIGHLIGHT)
-                    .with_width(1.0),
+            frame.rule(
+                Point::new(plot.left, y),
+                Point::new(plot.left + plot.width, y),
+                self.theme.lane_grid,
+                1.0,
             );
             frame.fill_text(Text {
                 content,
                 position: at,
-                color: style::DISABLED,
+                color: self.theme.label_ink,
                 size: iced::Pixels(detail::TEXT_SIZE as f32),
                 align_x: iced::alignment::Horizontal::Right.into(),
                 align_y: iced::alignment::Vertical::Center,
@@ -396,10 +405,8 @@ impl OneLane {
     /// The clip's other envelopes at half alpha, each scaled to its own range.
     fn paint_ghosts(&self, frame: &mut Frame, plot: &Plot) {
         for (index, other) in self.ghosts() {
-            let colour = Color {
-                a: detail::NON_EDITABLE_ALPHA,
-                ..Self::ink(self.live.get(index).copied().flatten())
-            };
+            let ink = Self::ink(&self.theme, self.live.get(index).copied().flatten());
+            let colour = faded(ink, detail::NON_EDITABLE_ALPHA);
             let ghost = other
                 .lane(
                     *plot,
@@ -447,7 +454,7 @@ impl OneLane {
             .as_deref()
             .or(preview)
             .unwrap_or(&self.chosen.points);
-        let ink = Self::ink(self.live_chosen);
+        let ink = Self::ink(&self.theme, self.live_chosen);
         let whole = (
             0.0,
             crate::inspector::clip_markers::extent(&self.clip, self.signature).ticks() as f64,
@@ -462,10 +469,7 @@ impl OneLane {
                         .chosen
                         .polyline(points, &lane, Some(Axis::Stepped), whole),
                     Stroke::default()
-                        .with_color(Color {
-                            a: detail::DIM_ALPHA,
-                            ..ink
-                        })
+                        .with_color(faded(ink, detail::DIM_ALPHA))
                         .with_width(1.0),
                 );
             }
@@ -492,7 +496,7 @@ impl OneLane {
                     (a.time.ticks() as f64, b.time.ticks() as f64),
                 ),
                 Stroke::default()
-                    .with_color(LIVE_DARK.automation_mouse_over)
+                    .with_color(self.theme.automation_mouse_over)
                     .with_width(CURVE_WIDTH),
             );
         }
@@ -502,7 +506,7 @@ impl OneLane {
             let colour = if hovered == Some(Hit::Point(index))
                 || matches!(hovered, Some(Hit::Segment(left)) if index == left || index == left + 1)
             {
-                LIVE_DARK.automation_mouse_over
+                self.theme.automation_mouse_over
             } else {
                 ink
             };
@@ -529,7 +533,9 @@ impl OneLane {
                     Point::new(lane.x(point.time), lane.y(point.value)),
                     RING_RADIUS,
                 ),
-                Stroke::default().with_color(style::TEXT).with_width(1.5),
+                Stroke::default()
+                    .with_color(self.theme.control_foreground)
+                    .with_width(1.5),
             );
         }
         ruler::dim(frame, &self.axis(&plot), size.height);
@@ -565,23 +571,12 @@ impl OneLane {
                 self.grid.ticks(),
             )
             .y(live.value);
-        frame.stroke(
-            &Path::line(
-                Point::new(plot.left, y),
-                Point::new(plot.left + plot.width, y),
-            ),
-            Stroke {
-                line_dash: canvas::LineDash {
-                    segments: &[2.0, 4.0],
-                    offset: 0,
-                },
-                ..Stroke::default()
-                    .with_color(Color {
-                        a: detail::DIM_ALPHA + 0.25,
-                        ..Self::ink(Some(live))
-                    })
-                    .with_width(1.5)
-            },
+        frame.rule_dashed(
+            Point::new(plot.left, y),
+            Point::new(plot.left + plot.width, y),
+            faded(Self::ink(&self.theme, Some(live)), INVITATION_ALPHA),
+            1.5,
+            &[2.0, 4.0],
         );
         frame.fill_text(Text {
             content: if self.laned {
@@ -599,7 +594,7 @@ impl OneLane {
                     y + 10.0
                 },
             ),
-            color: style::TEXT,
+            color: self.theme.control_foreground,
             size: iced::Pixels(detail::HEADER_SIZE as f32),
             align_x: iced::alignment::Horizontal::Center.into(),
             ..Default::default()
@@ -907,7 +902,7 @@ impl canvas::Program<Message> for OneLane {
         &self,
         state: &State,
         renderer: &Renderer,
-        _: &Theme,
+        _iced: &Theme,
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
@@ -935,13 +930,16 @@ impl canvas::Program<Message> for OneLane {
             }) {
                 preview.chosen = e;
             }
-            return preview.draw(&State::default(), renderer, &Theme::Dark, bounds, cursor);
+            return preview.draw(&State::default(), renderer, _iced, bounds, cursor);
         }
 
         let key = self.static_key();
         let mut layer = state.layer.borrow_mut();
         if layer.key.as_ref() != Some(&key) {
-            layer.caches.iter().for_each(canvas::Cache::clear);
+            layer
+                .caches
+                .iter()
+                .for_each(crate::control::pixels::Cache::clear);
             layer.key = Some(key);
         }
         let mut base: Vec<Geometry> = layer
@@ -949,12 +947,12 @@ impl canvas::Program<Message> for OneLane {
             .iter()
             .enumerate()
             .map(|(which, cache)| {
-                cache.draw(renderer, bounds.size(), |frame| {
+                cache.draw(renderer, self.theme.pixels, bounds.size(), |frame| {
                     self.paint_static(which, frame, bounds.size())
                 })
             })
             .collect();
-        let mut top = Frame::new(renderer, bounds.size());
+        let mut top = Frame::new(renderer, self.theme.pixels, bounds.size());
         // The pointer relative to the canvas; a capture may place it (QTABLE_CAPTURE_HOVER).
         let at = self
             .lane(bounds.size())
@@ -969,7 +967,7 @@ impl canvas::Program<Message> for OneLane {
                 .position_in(bounds)
                 .filter(|p| p.y >= RULER_HEIGHT && p.x >= detail::VALUE_SCALE_WIDTH)
         {
-            crate::control::Glyph::Pencil.paint_cursor(&mut top, at);
+            crate::control::Glyph::Pencil.paint_cursor(&mut top, at, self.theme.control_foreground);
         }
         // Capture-only (`capture::brace_drag`): the brace body dragged a beat right.
         let scripted = crate::capture::brace_drag().then(|| {
@@ -987,13 +985,13 @@ impl canvas::Program<Message> for OneLane {
             let mut axis = self.axis(&self.plot(bounds.size()));
             axis.markers = drag.preview;
             axis.dragging = true;
-            let mut cover = Frame::new(renderer, bounds.size());
+            let mut cover = Frame::new(renderer, self.theme.pixels, bounds.size());
             cover.fill_rectangle(
                 Point::ORIGIN,
                 Size::new(bounds.width, RULER_HEIGHT),
-                detail::DETAIL_BACKGROUND,
+                self.theme.detail_view_background,
             );
-            let mut preview = Frame::new(renderer, bounds.size());
+            let mut preview = Frame::new(renderer, self.theme.pixels, bounds.size());
             self.paint_ruler(&mut preview, &axis, Size::new(bounds.width, RULER_HEIGHT));
             if self.chosen.region.is_some() {
                 axis.time.within(&mut preview, |preview| {
@@ -1017,11 +1015,9 @@ impl canvas::Program<Message> for OneLane {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> mouse::Interaction {
-        let part = cursor.position_in(bounds).and_then(|p| {
-            self.axis(&self.plot(bounds.size()))
-                .brace(style::TEXT)
-                .part_at(p)
-        });
+        let part = cursor
+            .position_in(bounds)
+            .and_then(|p| self.axis(&self.plot(bounds.size())).part_at(p));
         let in_zone = cursor
             .position_in(bounds)
             .is_some_and(|p| ruler::zoom_zone(&self.axis(&self.plot(bounds.size())), p));
@@ -1058,7 +1054,7 @@ impl OneLane {
     /// The Info View entry under `at`: a brace part or flag, the envelope's line and points, or
     /// the view's own entry.
     pub(super) fn info_at(&self, at: Point, size: Size) -> Id {
-        if let Some(part) = self.axis(&self.plot(size)).brace(style::TEXT).part_at(at) {
+        if let Some(part) = self.axis(&self.plot(size)).part_at(at) {
             return ruler::info(part);
         }
         if ruler::zoom_zone(&self.axis(&self.plot(size)), at) {

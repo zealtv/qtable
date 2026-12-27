@@ -35,7 +35,7 @@ pub(crate) fn keyboard(
     let key = key(event_key, modifiers, ignored)?;
     if let Some(Overlay::Dropdown(mut dropdown)) = app.overlay {
         let DropdownOwner::Route(owner) = dropdown.owner;
-        let (rows, choices) = route_rows(app.project(), &route_targets(app, owner));
+        let (rows, choices) = route_rows(&app.theme, app.project(), &route_targets(app, owner));
         match key {
             RouteKey::Escape => app.close_overlay(),
             RouteKey::Up | RouteKey::Down => {
@@ -112,7 +112,7 @@ impl App {
         }
     }
     pub(crate) fn open_route_dropdown(&mut self, owner: TrackId) {
-        let (rows, _) = route_rows(self.project(), &route_targets(self, owner));
+        let (rows, _) = route_rows(&self.theme, self.project(), &route_targets(self, owner));
         let highlight = rows
             .iter()
             .position(|row| matches!(row, Row::Item(item) if item.mark == Mark::Ticked))

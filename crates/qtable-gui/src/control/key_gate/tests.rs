@@ -84,7 +84,7 @@ fn a_captured_key_runs_before_a_latched_button_and_repeat_is_forwarded() {
     let id = ControlId::<TestKey>::action(View::ControlBar, "button", ControlOwner::Song);
     let mut focus = ControlFocus::default();
     focus.claim(id);
-    let button = focus.wrap_enter(
+    let button = focus.outlines(crate::control::LIVE_DARK).wrap_enter(
         id,
         true,
         false,
@@ -186,9 +186,10 @@ fn each_widget_hears_a_key_once_whether_or_not_the_selected_box_takes_it() {
             TestMessage::Commit,
             None,
         );
-        let listener = iced::widget::canvas::Canvas::new(Listener)
-            .width(20)
-            .height(20);
+        let listener =
+            crate::control::pixels::Canvas::new(crate::control::pixels::Pixels::UNFITTED, Listener)
+                .width(20)
+                .height(20);
         let content = column![listener, number.map(|_| Msg::Submit)].width(150);
         let mut element = key_gate(
             content,

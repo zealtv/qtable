@@ -116,7 +116,7 @@ fn heights_count_rows_separators_and_the_frame() {
         content_height(3, 1),
         3.0 * MENU_ROW_HEIGHT + MENU_SEPARATOR_HEIGHT
     );
-    assert_eq!(panel_height(60.0), 62.0);
+    assert_eq!(panel_height(Pixels::UNFITTED, 60.0), 62.0);
 }
 
 #[test]
@@ -169,16 +169,8 @@ fn a_table_row_and_a_readout_build_at_a_rows_height_with_the_panel_room_left_by_
 }
 
 #[test]
-fn popup_panels_are_square_whatever_the_theme_rounds() {
-    let rounder = Theme {
-        corner_cell: 5.0,
-        corner_control: 4.0,
-        corner_device: 6.0,
-        ..LIVE_DARK
-    };
-    for theme in [LIVE_DARK, rounder] {
-        let style = panel_style(&theme);
-        assert_eq!(style.border.radius, iced::border::Radius::from(0.0));
-        assert_eq!(style.border.width, MENU_FRAME);
-    }
+fn popup_panels_are_square() {
+    let style = panel_style(&LIVE_DARK);
+    assert_eq!(style.border.radius, iced::border::Radius::from(0.0));
+    assert_eq!(style.border.width, MENU_FRAME);
 }

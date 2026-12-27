@@ -197,7 +197,7 @@ pub(crate) fn view<'a>(app: &'a App, window: Element<'a, Message>) -> Element<'a
 fn dropdown_layer<'a>(app: &'a App, dropdown: OpenDropdown) -> Element<'a, Message> {
     menu::layer(dropdown.at, Message::CloseOverlay, move || {
         let (list, height) = dropdown.owner.list(app, dropdown.highlight);
-        let size = Size::new(DROPDOWN_W, menu::panel_height(height));
+        let size = Size::new(DROPDOWN_W, menu::panel_height(app.theme.pixels, height));
         (menu::panel(list, size.width, &app.theme).into(), size)
     })
 }

@@ -4,10 +4,11 @@ use super::{
     Layout, cache, header,
     layout::{Column, column_at},
 };
+use crate::control::pixels::{Canvas, Frame};
 use crate::info::{Id, region_declaring};
 use crate::selection::SelectionView;
 use iced::widget::canvas;
-use iced::widget::canvas::{Frame, Geometry, Program};
+use iced::widget::canvas::{Geometry, Program};
 use iced::{Element, Length, Point, Rectangle, Size, Theme, mouse};
 use qtable_engine::model::{Scene, SceneId, Track};
 use std::rc::Rc;
@@ -35,6 +36,7 @@ pub(crate) fn selected_row(
 
 #[derive(Clone)]
 pub(super) struct OutputArea<'a> {
+    pub theme: crate::control::Theme,
     pub scenes: &'a [Scene],
     pub selected_row: Option<usize>,
     pub outputs: &'a [Track],
@@ -78,7 +80,7 @@ impl<'a> OutputArea<'a> {
         let declared = self.clone();
         crate::control::viewport::report(
             region_declaring(
-                canvas(self)
+                Canvas::new(self.theme.pixels, self)
                     .width(Length::Fixed(width))
                     .height(Length::Fixed(height)),
                 move |p, _| {
@@ -98,7 +100,10 @@ impl<'a> OutputArea<'a> {
                         .filter_map(|(ci, col)| {
                             let super::layout::ColumnKey::Track(id) = col.key;
                             declared.visible.then_some((
-                                col.name(declared.layout.xs[ci]),
+                                declared.theme.pixels.cell(
+                                    col.name(declared.layout.xs[ci]),
+                                    super::draw::COLUMN_GAP,
+                                ),
                                 qtable_engine::model::ControlRef::TrackSelect(id),
                             ))
                         })
@@ -263,13 +268,13 @@ impl Program<Action> for OutputArea<'_> {
         bounds: Rectangle,
         _: mouse::Cursor,
     ) -> Vec<Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
+        let mut frame = Frame::new(renderer, self.theme.pixels, bounds.size());
         state.names.begin_frame();
         if self.visible {
             super::draw::rect(
                 &mut frame,
                 Rectangle::new(Point::ORIGIN, bounds.size()),
-                super::draw::GAP_COLOUR,
+                self.theme.desktop,
             );
             for (ci, col) in self.layout.columns.iter().enumerate() {
                 let Some(output) = col.index.and_then(|index| self.outputs.get(index)) else {
@@ -277,30 +282,30 @@ impl Program<Action> for OutputArea<'_> {
                 };
                 let x = self.layout.xs[ci];
                 let body_h = (bounds.height - self.layout.header_h).max(0.0);
-                super::draw::rect(
-                    &mut frame,
-                    Rectangle::new(
-                        Point::new(x, self.layout.header_h),
-                        Size::new(col.width, body_h),
-                    ),
-                    super::draw::TRACK_BODY,
+                let body = Rectangle::new(
+                    Point::new(x, self.layout.header_h),
+                    Size::new(col.width, body_h),
                 );
-                let look =
-                    header::look(col, &header::HeaderFacts::track(output), &self.selection());
-                header::draw(&mut frame, col, x, &look, &state.names);
+                let body = frame.pixels().cell(body, super::draw::COLUMN_GAP);
+                super::draw::rect(&mut frame, body, self.theme.surface_area);
+                let look = header::look(
+                    &self.theme,
+                    col,
+                    &header::HeaderFacts::track(output),
+                    &self.selection(),
+                );
+                header::draw(&mut frame, &self.theme, col, x, &look, &state.names);
                 for row in 0..self.scenes.len() {
-                    let area = Rectangle::new(
-                        Point::new(x, self.layout.header_h + row as f32 * (CELL_H + GAP)),
-                        Size::new(col.width, CELL_H),
-                    );
+                    let y = self.layout.header_h + row as f32 * (CELL_H + GAP);
+                    let area = super::draw::slot(&frame, Point::new(x, y), col.width);
                     let fill = self
                         .cell
                         .filter(|cell| cell.owner == col.owner() && cell.row == row)
-                        .map_or(super::draw::SLOT_BODY, |cell| {
+                        .map_or(self.theme.slot_background, |cell| {
                             if cell.active {
-                                crate::control::LIVE_DARK.selection_background
+                                self.theme.selection_background
                             } else {
-                                super::draw::SELECTION_INACTIVE
+                                self.theme.selection_inactive
                             }
                         });
                     super::draw::rect(&mut frame, area, fill);
@@ -313,7 +318,7 @@ impl Program<Action> for OutputArea<'_> {
                 "Right-click or ⌘⌥T".into(),
                 GAP + 4.0,
                 self.layout.header_h + 12.0,
-                super::draw::DISABLED,
+                self.theme.surface_hint,
                 false,
             );
             super::draw::label(
@@ -321,7 +326,7 @@ impl Program<Action> for OutputArea<'_> {
                 "to insert an output".into(),
                 GAP + 4.0,
                 self.layout.header_h + 28.0,
-                super::draw::DISABLED,
+                self.theme.surface_hint,
                 false,
             );
         }
@@ -332,7 +337,7 @@ impl Program<Action> for OutputArea<'_> {
                     Point::new(0.0, self.layout.header_h + row as f32 * (CELL_H + GAP)),
                     Size::new(bounds.width, CELL_H),
                 ),
-                super::draw::ROW_TINT,
+                self.theme.row_tint(),
             );
         }
         if self.visible {
@@ -340,9 +345,14 @@ impl Program<Action> for OutputArea<'_> {
                 let Some(output) = col.index.and_then(|index| self.outputs.get(index)) else {
                     continue;
                 };
-                let look =
-                    header::look(col, &header::HeaderFacts::track(output), &self.selection());
+                let look = header::look(
+                    &self.theme,
+                    col,
+                    &header::HeaderFacts::track(output),
+                    &self.selection(),
+                );
                 header::tint(
+                    &self.theme,
                     &mut frame,
                     col,
                     self.layout.xs[ci],
@@ -365,7 +375,13 @@ impl Program<Action> for OutputArea<'_> {
                 drag.cursor,
             )
         {
-            header::draw_drop(&mut frame, &self.layout.columns, &self.layout.xs, &drop);
+            header::draw_drop(
+                &self.theme,
+                &mut frame,
+                &self.layout.columns,
+                &self.layout.xs,
+                &drop,
+            );
         }
         vec![frame.into_geometry()]
     }

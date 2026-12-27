@@ -65,6 +65,7 @@ fn timeline(app: &App, part: Part) -> Timeline {
     let key = key(app);
     let clip = app.project().clip(key.track, key.slot).unwrap();
     Timeline {
+        theme: crate::control::LIVE_DARK,
         playhead: None,
         lane_playheads: vec![],
         context: Context {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::control::LIVE_DARK;
 use crate::control_focus::test_registry::TestKey;
 use iced::Point;
 use iced::advanced::renderer::Headless;
@@ -74,7 +75,9 @@ fn viewport() -> Rectangle {
 fn control_bounds_operation_finds_only_the_requested_face() {
     let focus = ControlFocus::<TestKey>::default();
     let target = id("route", 1);
-    let mut control = focus.wrap(target, true, false, live_button(), |id| id);
+    let mut control = focus
+        .outlines(LIVE_DARK)
+        .wrap(target, true, false, live_button(), |id| id);
     let renderer = renderer();
     let mut tree = Tree::new(&control);
     let node = control
@@ -105,7 +108,7 @@ fn control_bounds_follow_scroll_translation_and_clip_hidden_faces() {
     use iced::widget::{Space, row, scrollable};
     let focus = ControlFocus::<TestKey>::default();
     let target = id("route", 1);
-    let face = focus.wrap(
+    let face = focus.outlines(LIVE_DARK).wrap(
         target,
         true,
         false,
@@ -192,8 +195,13 @@ fn the_same_help_entry_with_different_owners_moves_focus_between_them() {
 #[test]
 fn enabled_control_claims_on_click() {
     let target = id("delay", 1);
-    let mut control =
-        ControlFocus::<TestKey>::default().wrap(target, true, false, live_button(), |id| id);
+    let mut control = ControlFocus::<TestKey>::default().outlines(LIVE_DARK).wrap(
+        target,
+        true,
+        false,
+        live_button(),
+        |id| id,
+    );
     assert_eq!(
         press(&mut control, Point::new(3.0, 3.0), viewport()),
         [target]
@@ -203,14 +211,29 @@ fn enabled_control_claims_on_click() {
 #[test]
 fn disabled_and_clipped_controls_do_not_claim() {
     let target = id("delay", 1);
-    let mut disabled =
-        ControlFocus::<TestKey>::default().wrap(target, false, false, live_button(), |id| id);
+    let mut disabled = ControlFocus::<TestKey>::default().outlines(LIVE_DARK).wrap(
+        target,
+        false,
+        false,
+        live_button(),
+        |id| id,
+    );
     assert!(!press(&mut disabled, Point::new(3.0, 3.0), viewport()).contains(&target));
-    let mut inert =
-        ControlFocus::<TestKey>::default().wrap(target, true, false, dead_button(), |id| id);
+    let mut inert = ControlFocus::<TestKey>::default().outlines(LIVE_DARK).wrap(
+        target,
+        true,
+        false,
+        dead_button(),
+        |id| id,
+    );
     assert!(press(&mut inert, Point::new(3.0, 3.0), viewport()).is_empty());
-    let mut clipped =
-        ControlFocus::<TestKey>::default().wrap(target, true, false, live_button(), |id| id);
+    let mut clipped = ControlFocus::<TestKey>::default().outlines(LIVE_DARK).wrap(
+        target,
+        true,
+        false,
+        live_button(),
+        |id| id,
+    );
     let away = Rectangle::new(Point::new(0.0, 100.0), Size::new(100.0, 40.0));
     assert!(!press(&mut clipped, Point::new(3.0, 3.0), away).contains(&target));
 }
@@ -219,8 +242,12 @@ fn disabled_and_clipped_controls_do_not_claim() {
 fn nested_wrappers_leave_focus_with_the_deepest_control() {
     let (outer, inner) = (id("group", 1), id("delay", 1));
     let focus = ControlFocus::<TestKey>::default();
-    let child = focus.wrap(inner, true, false, live_button(), |id| id);
-    let mut control = focus.wrap(outer, true, false, child, |id| id);
+    let child = focus
+        .outlines(LIVE_DARK)
+        .wrap(inner, true, false, live_button(), |id| id);
+    let mut control = focus
+        .outlines(LIVE_DARK)
+        .wrap(outer, true, false, child, |id| id);
     let claims = press(&mut control, Point::new(3.0, 3.0), viewport());
     assert!(claims.contains(&inner) && !claims.contains(&outer));
 }
@@ -239,7 +266,7 @@ fn a_dropdown_keeps_focus_while_its_menu_row_is_chosen() {
     let picked = id("picked", 9);
     let renderer = renderer();
     let options = ["1 Bar", "1/4"];
-    let mut control = ControlFocus::<TestKey>::default().wrap(
+    let mut control = ControlFocus::<TestKey>::default().outlines(LIVE_DARK).wrap(
         target,
         true,
         false,
@@ -310,7 +337,7 @@ fn indexed_field_actions_have_distinct_focus_from_values_and_other_arguments() {
 #[test]
 fn corner_brackets_are_one_px_arms_in_each_corner_and_never_cross() {
     let bounds = Rectangle::new(Point::new(10.0, 20.0), iced::Size::new(40.0, 20.0));
-    let bars = corner_brackets(bounds, 4.0);
+    let bars = corner_brackets(crate::control::pixels::Pixels::UNFITTED, bounds, 4.0);
     // Top-left: a 4 px bar along the top and one down the left edge.
     assert_eq!(
         bars[0],
@@ -331,6 +358,7 @@ fn corner_brackets_are_one_px_arms_in_each_corner_and_never_cross() {
     );
     // A control smaller than two arms shortens them to meet in the middle.
     let tiny = corner_brackets(
+        crate::control::pixels::Pixels::UNFITTED,
         Rectangle::new(Point::ORIGIN, iced::Size::new(6.0, 6.0)),
         4.0,
     );
@@ -338,29 +366,27 @@ fn corner_brackets_are_one_px_arms_in_each_corner_and_never_cross() {
 }
 
 #[test]
-fn corner_tokens_follow_the_measured_live_radii() {
-    let theme = crate::control::LIVE_DARK;
+fn corner_radii_are_the_ones_measured_in_live() {
     assert_eq!(
         (
-            theme.corner_view,
-            theme.corner_device,
-            theme.corner_cell,
-            theme.corner_control
+            crate::style::detail::CORNER_VIEW,
+            crate::style::detail::CORNER_DEVICE,
+            crate::style::detail::CORNER_CELL,
+            crate::style::detail::CORNER_CONTROL
         ),
         (4.0, 3.0, 2.0, 1.0)
     );
-    let strip = crate::control::device_layout::strip_border(theme.corner_device);
+    let strip = crate::control::device_layout::strip_border(crate::style::detail::CORNER_DEVICE);
     assert_eq!(strip.radius, iced::border::top(2.0));
 }
 
 #[test]
 fn every_view_frame_rounds_at_the_view_radius_focused_or_not() {
-    let radius = iced::border::Radius::from(crate::control::LIVE_DARK.corner_view);
+    let radius = iced::border::Radius::from(crate::style::detail::CORNER_VIEW);
     // The Session View, Browser, mapping list, Clip View and Device View take `focus::border`.
-    assert_eq!(crate::focus::border(false).radius, radius);
-    assert_eq!(crate::focus::border(true).radius, radius);
+    assert_eq!(crate::focus::border(&LIVE_DARK, false).radius, radius);
+    assert_eq!(crate::focus::border(&LIVE_DARK, true).radius, radius);
     // The Info View has its own frame; a tooltip keeps the smaller one.
-    let theme = iced::Theme::Dark;
-    assert_eq!(crate::style::view_panel(&theme).border.radius, radius);
-    assert_ne!(crate::style::panel(&theme).border.radius, radius);
+    assert_eq!(crate::style::view_panel(&LIVE_DARK).border.radius, radius);
+    assert_ne!(crate::style::tooltip(&LIVE_DARK).border.radius, radius);
 }

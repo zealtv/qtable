@@ -25,6 +25,7 @@ fn lane_for(project: &Project, target: &ArgumentRef) -> OneLane {
         .iter()
         .any(|l| l.envelope().is_some_and(|e| e.target == *target));
     OneLane {
+        theme: crate::control::LIVE_DARK,
         clip: clip.clone().into(),
         live_chosen: crate::inspector::lane_model::live_value(project, &[], &chosen.field),
         model: model.into(),
@@ -413,6 +414,13 @@ fn the_static_layer_depends_on_the_lane_grid_and_overrides_but_not_the_playhead(
     let mut grid = lane_for(&project, &argument("opacity", "value"));
     grid.grid = Grid::Quarter;
     assert_ne!(grid.static_key(), key);
+    let mut swapped = lane.clone();
+    swapped.theme = crate::control::Theme::sentinel(0);
+    assert_ne!(
+        swapped.static_key(),
+        lane.static_key(),
+        "another theme redraws it"
+    );
 }
 
 #[test]
@@ -963,4 +971,42 @@ fn a_right_click_on_the_ruler_the_value_scale_or_the_gutter_opens_nothing_and_ca
     assert!(state.drag.is_some());
     assert!(send(&lane, &mut state, &right(), Some((LEFT / 2.0, y(0.5)))).is_none());
     assert!(state.drag.is_none());
+}
+
+/// A lane drawn at 100 % and then at 125 %, in a room that covers the same pixels: nothing about it changes
+/// but how its lines fall on them, and that alone has to draw it again.
+#[test]
+fn a_zoom_repaints_what_the_lane_keeps_in_a_room_of_the_same_pixels() {
+    use iced::advanced::graphics::geometry::Renderer as _;
+    use iced::advanced::{Renderer as _, renderer::Headless};
+    use iced::widget::canvas::Program;
+    let lane = lane_for(&mixed_project(), &argument("opacity", "value"));
+    let mut renderer = crate::grid::test_renderer();
+    let on_screen = Size::new(500.0, 200.0);
+    let mut drawn = |state: &State, zoom: f32| {
+        let mut lane = lane.clone();
+        lane.theme.pixels = crate::control::pixels::Pixels::of(1.0, zoom);
+        let bounds = Rectangle::with_size(on_screen * (1.0 / zoom));
+        let layers = lane.draw(
+            state,
+            &renderer,
+            &iced::Theme::Dark,
+            bounds,
+            mouse::Cursor::Unavailable,
+        );
+        renderer.reset(Rectangle::with_size(on_screen));
+        for layer in layers {
+            renderer.draw_geometry(layer);
+        }
+        let whole = Size::new(on_screen.width as u32, on_screen.height as u32);
+        renderer.screenshot(whole, 1.0, Color::BLACK)
+    };
+    let state = State::default();
+    let before = drawn(&state, 1.0);
+    let changed = drawn(&state, 1.25);
+    assert!(changed != before, "the zoom changes the picture");
+    assert!(
+        changed == drawn(&State::default(), 1.25),
+        "the lane keeps lines fitted to the zoom before"
+    );
 }

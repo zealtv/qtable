@@ -543,6 +543,9 @@ impl Widget<Message, iced::Theme, Renderer> for Slot<'_> {
     }
 }
 
+/// How much of the body lies over a cell while it is dragged.
+const VEIL_ALPHA: f32 = 0.55;
+
 impl Slot<'_> {
     fn draw_drag(
         &self,
@@ -554,8 +557,8 @@ impl Slot<'_> {
         use iced::advanced::Renderer as _;
         if drag.dragged {
             // The cell stays where it is, dimmed, until the drop moves it.
-            let mut veil = self.theme.detail_view_background;
-            veil.a = 0.55;
+            let ground = self.theme.detail_view_background;
+            let veil = crate::control::theme::faded(ground, VEIL_ALPHA);
             renderer.fill_quad(
                 renderer::Quad {
                     bounds,
@@ -566,7 +569,7 @@ impl Slot<'_> {
         }
         if let Some(after) = drag.line.filter(|_| drag.moves) {
             // As wide as the track drop line.
-            let width = detail::TRACK_DROP_LINE;
+            let width = self.theme.pixels.line(detail::TRACK_DROP_LINE);
             let line = (self.edges).line(after, bounds, self.messages.gap, width);
             if let Some(line) = line.intersection(viewport) {
                 renderer.fill_quad(
@@ -693,8 +696,8 @@ fn draw_tag(renderer: &mut Renderer, theme: &Theme, title: &str, at: Point) {
                 bounds: tag,
                 border: iced::Border {
                     color: theme.control_contrast_frame,
-                    width: 1.0,
-                    radius: theme.corner_cell.into(),
+                    width: theme.pixels.line(1.0),
+                    radius: crate::style::detail::CORNER_CELL.into(),
                 },
                 ..Default::default()
             },

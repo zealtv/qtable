@@ -32,7 +32,8 @@ Braces mean nothing special in these places:
 
 - **Inside quotes.** `"{pick(a, b)}"` sends that text as a String.
 - **A track, group, output or device Path, and a Control Surface's event and parameter paths.** These refuse braces.
-- **A Surface hit's values.** A hit on a Surface event holds plain values.
+- **A Surface hit's values.** A hit on a Surface event sends the plain values set on it. For a value worked out at
+  each send, type the message in a [Triggers](triggers.md) row and place hits on that.
 
 Two other features use braces and are not expressions; see [Other braces](#other-braces).
 
@@ -100,6 +101,40 @@ so a block's hit shows as several rows sent together.
 
 A block stores typed lines, so a Float stays a Float when the set is saved and opened. A lane or row
 holding one message keeps its existing stored spelling. See [file-format.md](file-format.md#message-blocks-format-29).
+
+### The list of names
+
+While you type, a list under the line (or over it, near the window's foot) offers what may stand there: the
+functions, `surface.`, `var.`, `hit.`, `clip.` and `set.`, then what each of those holds on this track. It
+offers only what the message would take at that place, so a word an address can't hold isn't on it.
+
+It opens by itself in the Message field, on each line of a block, in an empty slot typed into after `/`, and
+in a Triggers row:
+
+- **In a message,** straight after `{`, after a name's `.`, and at the second letter of a name anywhere else in
+  an expression.
+- **In a [setter](#setters),** from the first letter of the line, which offers `surface.` and `var.`, and after
+  `=`, which offers an Enum's options, or the values of a variable that lists them; a letter there offers the
+  names an expression takes beside them. For any other value, `=` offers those names alone.
+- **In the Triggers new-row field** a brace may also open a [fill](triggers.md#filling-many-rows-at-once), so
+  there the list waits for a name's second letter.
+
+Each row shows what it types, its name on the Surface, its type and its value now. Letters narrow the list, by
+the start of a key, of a later part of it (`off` finds `cut-off`) or of the name on the Surface. At most eight
+rows show at a time; the foot says how many there are. Info View tells the lit row, with an example.
+
+- **Return** or **Tab** types the lit row. It commits nothing: a function goes in with its bracket open, and
+  `surface.` with the list of its keys. Where the lit row is exactly what you typed, Return closes the list and
+  commits the message in one press, and Tab closes the list.
+- **Up** and **Down** move the light, and stop at the ends. A click on a row types it, and the keyboard stays
+  in the field.
+- **Escape** closes the list and nothing else, until you type again. Shift-Return closes it and adds a line.
+- **Moving the caret** within the word keeps the list open, and leaving the word closes it.
+
+Where a track holds several Surfaces, their keys stand under each one's name. A key two of them have is typed in
+the form that names its own, `surface("Layer B").opacity`; where the two Surfaces share a name as well, its row
+is dim and can't be taken until you rename one. A name in quotes and an option that would read as something else
+(`"1/4"`) go in quoted.
 
 ## Grammar
 
@@ -721,7 +756,7 @@ variable's options, with the ones there are: "surface.blend has no option scren:
 tell for a value that is worked out, such as `pick(normal, scren)`, so that is taken and says so when it runs. So does
 a line whose option has been renamed or removed since: it stays as typed, and the set still opens.
 
-**How it reads.** A lane's header shows what it sets in the bright ink and the rest dim: `surface.gain`, then
+**How it reads.** A lane's header shows what it sets in the full ink and the rest dim: `surface.gain`, then
 `+= 0.1`. A lane of setters alone has no address, and Info View lists none for it. Info View says what a setter
 does, and what its control holds now, after any write:
 
@@ -870,6 +905,8 @@ field, outlined, and the status bar says why. Nothing is stored and nothing play
 | `/{round(scale(5, 0, pick(0, 10), 0, 7))}/x` | an address needs a value at every send, and round(scale(5, 0, pick(0, 10), 0, 7)) may have none |
 | `{pick(0..3)` | the brace before pick is never closed |
 | `{pick(0..3)}tail` | put a space after an expression's closing brace |
+| `/a}b 1`, `/x {pick(0..3)}}` | a '}' closes no expression; braces in a message hold an expression: {pick(0..48)} |
+| `/a{` | the brace at the end is never closed; braces in a message hold an expression: {pick(0..48)} |
 | `x{pick(0..3)}` | an expression is a whole argument; quote text that holds a brace: "x{pick(0..3)}" |
 | `{surface.opacty}` | no parameter 'opacty' on this track's Surface: opacity, gain, pos |
 | `{surface.opacity}`, where Layer A and Layer B both have it | two Surfaces on this track have a parameter 'opacity'; write surface("Layer A").opacity or surface("Layer B").opacity |

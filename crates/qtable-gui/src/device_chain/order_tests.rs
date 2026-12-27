@@ -96,6 +96,7 @@ fn host_messages(app: &App, track: TrackId, event: Event, x: f32) -> Vec<Message
         &app.project().definitions,
         &app.device_chain,
         Point::ORIGIN,
+        app.theme,
     );
     let mut tree = Tree::new(&widget);
     let size = Size::new(5000.0, 200.0);

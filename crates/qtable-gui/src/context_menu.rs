@@ -5,23 +5,18 @@
 //! Insert Scene. These entries, with their shortcuts, replace the Detail View's old button row.
 use crate::app::App;
 use crate::control::menu::{self, Anchor, Item};
+use crate::control::swatches;
 use crate::device_chain::surface_face::entry_menu;
 use crate::header_actions;
 use crate::info::{Help, Id};
 use crate::messages::{EditMessage, Message, OutputMessage};
-use crate::outputs::to_colour;
-use crate::style::TEXT;
-use iced::widget::{Space, button, column, container, row};
-use iced::{Border, Color, Element, Length, Point, Size};
+use crate::style::detail::MENU_SWATCH_WIDTH;
+use iced::widget::{column, container};
+use iced::{Element, Length, Point, Size};
 use qtable_engine::model::TrackId;
-use qtable_engine::model::{Capabilities, Colour, LIVE_CLIP_PALETTE, Region, SceneId};
+use qtable_engine::model::{Capabilities, Colour, Region, SceneId};
 
 const MENU_W: f32 = 262.0;
-/// Live lays its 70 clip colours out 14 across.
-const SWATCHES_PER_ROW: usize = 14;
-const SWATCH_W: f32 = 16.0;
-const SWATCH_H: f32 = 14.0;
-const SWATCH_GAP: f32 = 2.0;
 const PALETTE_PAD: f32 = 6.0;
 
 /// What a menu acts on.
@@ -397,12 +392,12 @@ pub(crate) fn scene_entries(scene: SceneId) -> Vec<Entry> {
 }
 
 fn palette_h() -> f32 {
-    let rows = LIVE_CLIP_PALETTE.len().div_ceil(SWATCHES_PER_ROW) as f32;
-    2.0 * PALETTE_PAD + rows * SWATCH_H + (rows - 1.0) * SWATCH_GAP
+    2.0 * PALETTE_PAD + swatches::height()
 }
 
-fn height(entries: &[Entry]) -> f32 {
+fn height(pixels: crate::control::pixels::Pixels, entries: &[Entry]) -> f32 {
     menu::panel_height(
+        pixels,
         entries
             .iter()
             .map(|entry| match entry {
@@ -567,7 +562,7 @@ pub(crate) fn rows(app: &App, open: &OpenMenu) -> crate::menu_keys::Rows {
 /// on the side of the click with room (`menu::Anchor`).
 pub(crate) fn view<'a>(app: &App, open: OpenMenu) -> Element<'a, Message> {
     let entries = current_entries(app, open.target);
-    let size = Size::new(MENU_W, height(&entries));
+    let size = Size::new(MENU_W, height(app.theme.pixels, &entries));
     let theme = app.theme;
     let highlight = app.menu_highlight;
     menu::layer(Anchor::point(open.at), Message::CloseOverlay, move || {
@@ -638,58 +633,31 @@ fn entry_view<'a>(
             current,
             owner,
             info,
-        } => palette_view(*current, *owner, *info),
+        } => palette_view(theme, *current, *owner, *info),
     }
 }
 
-fn palette_view<'a>(current: Colour, owner: Option<TrackId>, info: Id) -> Element<'a, Message> {
-    let rows = LIVE_CLIP_PALETTE.chunks(SWATCHES_PER_ROW).map(|chunk| {
-        row(chunk
-            .iter()
-            .map(|&colour| swatch(colour, colour == current, owner, info)))
-        .spacing(SWATCH_GAP)
-        .into()
-    });
-    container(column(rows).spacing(SWATCH_GAP))
-        .padding(PALETTE_PAD)
-        .into()
-}
-
-fn swatch<'a>(
-    colour: Colour,
-    current: bool,
+fn palette_view<'a>(
+    theme: &crate::control::Theme,
+    current: Colour,
     owner: Option<TrackId>,
     info: Id,
 ) -> Element<'a, Message> {
-    let recolour = match owner {
-        Some(owner) => EditMessage::RecolourHeader(owner, colour),
-        None => EditMessage::RecolourSelected(colour),
+    let recolour = move |colour| {
+        Message::Edit(match owner {
+            Some(owner) => EditMessage::RecolourHeader(owner, colour),
+            None => EditMessage::RecolourSelected(colour),
+        })
     };
-    button(Space::new())
-        .width(Length::Fixed(SWATCH_W))
-        .height(Length::Fixed(SWATCH_H))
-        .padding(0)
-        .on_press(Message::Edit(recolour))
-        .style(move |_, status| swatch_style(colour, current, status))
-        .info(info, Message::Info)
-}
-
-/// A colour swatch is a plain square, as Live's are (decided 2026-12-17): the current colour takes
-/// a 2 px light ring and a hovered one a 1 px ring, with no rounding.
-fn swatch_style(colour: Colour, current: bool, status: button::Status) -> button::Style {
-    button::Style {
-        background: Some(to_colour(colour).into()),
-        border: Border {
-            color: match (current, status) {
-                (true, _) => crate::control::LIVE_DARK.clip_text_light,
-                (false, button::Status::Hovered) => TEXT,
-                _ => Color::TRANSPARENT,
-            },
-            width: if current { 2.0 } else { 1.0 },
-            radius: 0.0.into(),
-        },
-        ..button::Style::default()
-    }
+    container(swatches::grid(
+        *theme,
+        MENU_SWATCH_WIDTH,
+        current,
+        recolour,
+        |swatch| swatch.info(info, Message::Info),
+    ))
+    .padding(PALETTE_PAD)
+    .into()
 }
 
 /// Unattended screenshots: `QTABLE_CAPTURE_CLIP=menu` opens the menu on the first clip,

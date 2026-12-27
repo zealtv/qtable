@@ -41,12 +41,12 @@ impl Theme {
     }
 }
 
-/// A 1 px rule.
+/// A 1 pt rule, on whole pixels (`Pixels::line`).
 pub(crate) fn rule<'a, M: 'a>(theme: &Theme, axis: Axis, level: Level) -> Element<'a, M> {
     rule_sized(theme, axis, level, 1.0)
 }
 
-/// A rule `thickness` px across, for the few places a heavier line separates rows.
+/// A rule `thickness` pt across, for the few places a heavier line separates rows.
 pub(crate) fn rule_sized<'a, M: 'a>(
     theme: &Theme,
     axis: Axis,
@@ -54,6 +54,7 @@ pub(crate) fn rule_sized<'a, M: 'a>(
     thickness: f32,
 ) -> Element<'a, M> {
     let ink = theme.rule_ink(level);
+    let thickness = theme.pixels.line(thickness);
     let (width, height) = match axis {
         Axis::Horizontal => (Length::Fill, Length::Fixed(thickness)),
         Axis::Vertical => (Length::Fixed(thickness), Length::Fill),

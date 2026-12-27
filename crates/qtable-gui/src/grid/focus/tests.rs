@@ -104,6 +104,7 @@ fn the_outline_rectangle_is_the_rectangle_that_was_hit() {
 fn main_buttons_claim_scene_stop_all_and_follow_actions() {
     let project = crate::files::new_project();
     let master = Master {
+        theme: crate::control::LIVE_DARK,
         width: crate::grid::MASTER_W,
         pointer: Default::default(),
         header_h: crate::grid::HEADER_H,
@@ -134,6 +135,7 @@ fn main_buttons_claim_scene_stop_all_and_follow_actions() {
         Some(id("follow-actions", ControlOwner::Song))
     );
     let rows = Master {
+        theme: crate::control::LIVE_DARK,
         width: crate::grid::MASTER_W,
         pointer: Default::default(),
         header_h: crate::grid::HEADER_H,

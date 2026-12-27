@@ -715,7 +715,7 @@ fn menu_pictures() {
         ("menu-slider", well(&window, "volume")),
     ] {
         window.click_with(at, mouse::Button::Right);
-        let pixels = window.picture();
+        let pixels = window.picture(2.0);
         let (width, height) = (SIZE.width as usize * 2, SIZE.height as usize * 2);
         let mut ppm = format!("P6 {width} {height} 255\n").into_bytes();
         ppm.extend(pixels.chunks(4).flat_map(|p| [p[0], p[1], p[2]]));

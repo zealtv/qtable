@@ -67,6 +67,7 @@ fn large_grid_view_construction_budget() {
             &project,
             &snapshot,
             ViewState {
+                theme: crate::control::LIVE_DARK,
                 owner: None,
                 cell: None,
                 ghost: None,
@@ -221,6 +222,7 @@ fn master_program_maps_canvas_clicks_to_scene_ids_and_rejects_blank_space() {
     let event = canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
     {
         let master = Master {
+            theme: crate::control::LIVE_DARK,
             width: crate::grid::MASTER_W,
             pointer: Default::default(),
             header_h: crate::grid::HEADER_H,
@@ -357,13 +359,13 @@ fn pulsing_icon_alternates_green_and_black_only_when_follow_queued() {
         selected: false,
         ghost: false,
     };
-    let green = pulsing_icon(&cell, true).unwrap();
-    let dark = pulsing_icon(&cell, false).unwrap();
+    let green = pulsing_icon(&crate::control::LIVE_DARK, &cell, true).unwrap();
+    let dark = pulsing_icon(&crate::control::LIVE_DARK, &cell, false).unwrap();
     assert_eq!(green, iced::Color::from_rgb8(0, 211, 141));
     assert_eq!(dark, iced::Color::BLACK);
     cell.follow_queued = false;
-    assert_eq!(pulsing_icon(&cell, true), None);
-    assert_eq!(pulsing_icon(&cell, false), None);
+    assert_eq!(pulsing_icon(&crate::control::LIVE_DARK, &cell, true), None);
+    assert_eq!(pulsing_icon(&crate::control::LIVE_DARK, &cell, false), None);
 }
 #[test]
 fn blink_phase_toggles_every_five_ticks() {

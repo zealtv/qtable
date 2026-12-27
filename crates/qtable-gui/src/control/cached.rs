@@ -3,7 +3,7 @@
 //! rebuilt every frame; the program asks `refresh` with the key of what it would draw, and only
 //! a different key drops the geometry. Whatever the key leaves out (a tick number, a clock)
 //! never causes a redraw.
-use iced::widget::canvas::Cache;
+use crate::control::pixels::Cache;
 use std::cell::{Cell, RefCell};
 
 pub(crate) struct Cached<K> {

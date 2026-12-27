@@ -434,7 +434,12 @@ mod tests {
     fn captured_child_events_still_report_hover_and_clipped_controls_do_not_claim_it() {
         let renderer = renderer();
         let mut control = widget(
-            canvas::Canvas::new(Capturing).width(100).height(20),
+            crate::control::pixels::Canvas::new(
+                crate::control::pixels::Pixels::UNFITTED,
+                Capturing,
+            )
+            .width(100)
+            .height(20),
             TestHelp::Tempo,
             |hover| hover,
         );

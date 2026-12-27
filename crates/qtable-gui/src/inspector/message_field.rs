@@ -75,15 +75,16 @@ fn prefix(project: &Project, track: TrackId, line: &str) -> Prefix {
 /// lane selected: the field. A Surface event or envelope lane, its hits or points: the same
 /// message read out, which takes no typing. Several lanes (no line): nothing, and no typing.
 /// The row keeps its height in every state.
-pub(super) fn bar(
-    project: &Project,
+pub(super) fn bar<'a>(
+    project: &'a Project,
     key: ClipKey,
-    fields: &Fields<'_>,
+    fields: &Fields<'a>,
     line: Option<&Line>,
     selected: Option<&MessageKey>,
-) -> Element<'static, Message> {
+) -> Element<'a, Message> {
     let (track, slot) = (key.track, key.slot);
-    let shown: Element<'static, Message> = match line {
+    let ink = fields.controls.theme().control_foreground;
+    let shown: Element<'a, Message> = match line {
         Some(line) if line.editable => field(project, key, fields, selected),
         Some(line) => super::message_line::readout(
             &fields.controls,
@@ -95,7 +96,7 @@ pub(super) fn bar(
     };
     row![
         // The label sits by the first line; a block's further lines stack below it.
-        container(text("Message").size(detail::TEXT_SIZE))
+        container(text("Message").size(detail::TEXT_SIZE).color(ink))
             .height(detail::CONTROL_HEIGHT)
             .align_y(iced::alignment::Vertical::Center),
         // A row gives its fill child an exact width; the outer container loosens it so the field
@@ -116,13 +117,14 @@ pub(super) fn bar(
 /// The Message field: the selected message lane's text, or empty to add one. A block shows
 /// as a stack of line fields, one per line (`block_lines`), each message with the Paths it
 /// inherits; the field is one control round them all.
-fn field(
-    project: &Project,
+fn field<'a>(
+    project: &'a Project,
     key: ClipKey,
-    fields: &Fields<'_>,
+    fields: &Fields<'a>,
     selected: Option<&MessageKey>,
-) -> Element<'static, Message> {
+) -> Element<'a, Message> {
     let (track, slot) = (key.track, key.slot);
+    let here = crate::info::Here::of(project, track, fields.automation);
     let draft = self::key(track, slot);
     let value = value(project, fields, selected);
     let error = crate::drafts::field_error(fields.drafts, fields.errors, draft, Ok(()));
@@ -140,6 +142,9 @@ fn field(
         .enumerate()
         .map(|(at, line)| {
             let whole = value.clone();
+            // The block with this line as it is typed.
+            let block = move |typed: &str| crate::block_lines::replaced(&whole, at, typed);
+            let (submitted, keyed) = (block.clone(), block.clone());
             let subject = source.clone().map(|source| {
                 let subject = Subject::Line(source);
                 if stacked {
@@ -169,13 +174,17 @@ fn field(
                 .input_id(Some(crate::block_lines::input_id(draft, at)))
                 .invalid(crate::block_lines::refuses(error.as_deref(), at)),
                 line,
-                move |typed| {
-                    Message::Draft(draft, crate::block_lines::replaced(&whole, at, &typed))
+                move |typed| Message::Draft(draft, block(&typed)),
+                (
+                    move |typed: &str| Message::TypedLane(track, slot, submitted(typed)),
+                    on_focus,
+                ),
+                move |typed: &str| {
+                    crate::block_lines::keys(&keyed(typed), at, move |text, line| {
+                        Message::Lines(draft, text, line)
+                    })
                 },
-                (Message::TypedLane(track, slot, value.clone()), on_focus),
-                crate::block_lines::keys(&value, at, move |text, line| {
-                    Message::Lines(draft, text, line)
-                }),
+                crate::completion::on(here, fields.controls.theme(), Message::Info),
             )
         })
         .collect();

@@ -1041,7 +1041,10 @@ fn list_corner(
         chooser::OpenChooser::at_click(TrackId(1), 0, chooser::Which::Control, face.position())
             .anchored(face);
     let content = crate::control::menu::capped_height(std::iter::repeat_n(true, rows), 14);
-    let size = iced::Size::new(190.0, crate::control::menu::panel_height(content));
+    let size = iced::Size::new(
+        190.0,
+        crate::control::menu::panel_height(crate::control::pixels::Pixels::UNFITTED, content),
+    );
     (open.at.place(size, window), size)
 }
 

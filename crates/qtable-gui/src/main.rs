@@ -17,6 +17,7 @@ mod capture;
 mod chrome;
 mod clip_actions;
 mod clip_shortcuts;
+mod completion;
 mod context_menu;
 mod control;
 mod control_focus;
@@ -53,6 +54,8 @@ mod meter_setting;
 mod meter_state;
 mod mixer_band;
 #[cfg(test)]
+mod name_field_tests;
+#[cfg(test)]
 mod number_box_tests;
 mod output_band;
 mod output_detail;
@@ -78,6 +81,9 @@ mod style;
 mod surface_reference;
 #[cfg(test)]
 mod test_level;
+#[cfg(test)]
+mod theme_pictures;
+mod theme_setting;
 mod throughput;
 mod track_clipboard;
 mod track_detail;
@@ -86,6 +92,7 @@ mod typing;
 mod undo;
 mod update;
 mod view;
+mod zoom;
 
 fn main() -> iced::Result {
     let (initial_path, chrome) =
@@ -106,6 +113,7 @@ fn main() -> iced::Result {
         std::process::exit(2);
     });
     let engine = Arc::new(Mutex::new(Some(engine)));
+    let zoom = remote::saved_zoom();
     iced::application(
         move || {
             let mut app = App::new(
@@ -125,6 +133,8 @@ fn main() -> iced::Result {
                 app.status.show_error(error);
             }
             settings_pane::apply_meter(&app);
+            zoom::start(&mut app);
+            theme_setting::start(&mut app);
             let column = sidebar::remembered::start(&mut app, sidebar::remembered::location());
             let (app, task) = capture::apply(app);
             (app, iced::Task::batch([column, task]))
@@ -133,16 +143,19 @@ fn main() -> iced::Result {
         view,
     )
     .window(iced::window::Settings {
-        min_size: Some(iced::Size::new(480.0, dividers::MIN_WINDOW_HEIGHT)),
+        // iced doesn't scale this one by the zoom, as it does the size below.
+        min_size: Some(zoom.least_on_screen()),
         icon: window_icon(),
         platform_specific: platform_specific_window(),
         ..iced::window::Settings::default()
     })
-    .window_size(capture::window_size().unwrap_or(iced::Size::new(1024.0, 768.0)))
+    .window_size(zoom.opening(capture::window_size().unwrap_or(dividers::DEFAULT_WINDOW)))
+    .scale_factor(|app: &App| app.remote.zoom().factor())
     .title(App::title)
     .exit_on_close_request(false)
     .subscription(subscription)
     .theme(|app: &App| style::live_theme(&app.theme))
+    .style(|app: &App, live| style::window(&app.theme, live))
     .settings(iced::Settings {
         default_text_size: iced::Pixels(style::detail::TEXT_SIZE as f32),
         ..iced::Settings::default()
@@ -216,6 +229,12 @@ fn window_event(event: iced::Event, status: iced::event::Status) -> Option<Messa
         }
         iced::Event::Window(iced::window::Event::Resized(size)) => {
             Some(Message::WindowResized(size))
+        }
+        iced::Event::Window(iced::window::Event::Opened { size, .. }) => {
+            Some(Message::WindowOpened(size))
+        }
+        iced::Event::Window(iced::window::Event::Rescaled(scale)) => {
+            Some(Message::ScreenScale(scale))
         }
         iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
             Some(Message::CursorMoved(position))

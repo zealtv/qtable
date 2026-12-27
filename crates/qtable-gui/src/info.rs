@@ -138,6 +138,8 @@ pub(crate) enum Subject {
     Monitor(DeviceId),
     /// A row of the left column's Monitor view, by the lines that tell its message whole.
     Sent(Vec<String>),
+    /// The row lit in the list of what may be typed.
+    Offer(Box<crate::completion::Told>),
 }
 
 impl Subject {
@@ -349,6 +351,7 @@ fn path_subject(
         | Subject::Preset(_)
         | Subject::Line(_)
         | Subject::Sent(_)
+        | Subject::Offer(_)
         | Subject::Monitor(_) => None,
     }
 }
@@ -455,6 +458,56 @@ impl<'a> Here<'a> {
         )))
     }
 
+    pub(crate) fn track_id(&self) -> TrackId {
+        self.track.id
+    }
+
+    /// What may be typed at byte `caret` of `line`, a line of a message here.
+    pub(crate) fn completion(
+        &self,
+        line: &str,
+        caret: usize,
+    ) -> Option<qtable_engine::model::Completion> {
+        self.track.completion(self.definitions, line, caret)
+    }
+
+    /// What `reference` names here, the number its control holds now, and its value as the
+    /// control writes it.
+    pub(crate) fn held(&self, reference: &Reference) -> Option<crate::control::completion::Held> {
+        let read = self.track.resolve_read(self.definitions, reference).ok()?;
+        let control = self
+            .track
+            .resolve_setter(self.definitions, reference)
+            .ok()?;
+        let number = qtable_engine::scheduler::in_force(
+            control.stored,
+            published(self.automation, &control.field),
+        );
+        let value = read.at(number).value.map(|value| {
+            let shown = match &read {
+                ResolvedRead::Parameter(read) => {
+                    crate::inspector::message_line::as_shown(read.field, &value)
+                }
+                ResolvedRead::Variable(_) => None,
+            };
+            shown.unwrap_or_else(|| crate::control::argument_text(&value))
+        });
+        let (surface, chooses) = match &read {
+            ResolvedRead::Parameter(read) => (
+                read.surface,
+                read.field.control == qtable_engine::model::Control::Enum,
+            ),
+            ResolvedRead::Variable(read) => (read.surface, false),
+        };
+        Some(crate::control::completion::Held {
+            name: Self::bare_name(&read),
+            surface: surface.device.name.clone(),
+            chooses,
+            number,
+            value,
+        })
+    }
+
     /// Whether `expression` can send nothing here, whatever its Surface holds.
     pub(crate) fn strands(&self, expression: &Expression) -> bool {
         (self.track.expression_strands(self.definitions, expression)).is_some()
@@ -495,7 +548,11 @@ impl<'a> Here<'a> {
     /// What a read names, by the names its Surface shows: `Gain on Layer`, `Pos y on Layer`,
     /// `variable box on Layer`.
     fn name(&self, read: &ResolvedRead) -> String {
-        let name = match read {
+        format!("{} on {}", Self::bare_name(read), self.track.name)
+    }
+
+    fn bare_name(read: &ResolvedRead) -> String {
+        match read {
             ResolvedRead::Parameter(resolved) => {
                 let name = resolved.parameter.display_name();
                 let only = qtable_engine::model::FieldDef::only_control(&resolved.parameter.fields);
@@ -506,8 +563,7 @@ impl<'a> Here<'a> {
                 }
             }
             ResolvedRead::Variable(resolved) => format!("variable {}", resolved.variable.name),
-        };
-        format!("{name} on {}", self.track.name)
+        }
     }
 }
 
@@ -1323,6 +1379,7 @@ pub(crate) fn help<'a>(content: impl Into<Element<'a, Message>>, id: Id) -> Elem
 }
 
 pub(crate) fn view(
+    theme: crate::control::Theme,
     state: &State,
     project: &Project,
     automation: &[AutomationValue],
@@ -1336,17 +1393,30 @@ pub(crate) fn view(
         subject => (subject, None),
     };
     if let Some(Subject::Line(source)) = subject {
-        return frame(line_body(project, automation, entry, source, line));
+        return frame(
+            theme,
+            line_body(&theme, project, automation, entry, source, line),
+        );
     }
     if let Some(Subject::Sent(lines)) = subject {
         let mut body = column![text(entry.title).size(HEADER_SIZE)].spacing(6);
         for line in lines {
             body = body.push(text(line.clone()).size(TEXT_SIZE));
         }
-        let hint = text(entry.text)
-            .size(TEXT_SIZE)
-            .color(crate::style::DISABLED);
-        return frame(body.push(hint));
+        let hint = text(entry.text).size(TEXT_SIZE).color(theme.label_ink);
+        return frame(theme, body.push(hint));
+    }
+    if let Some(Subject::Offer(told)) = subject {
+        let [said, example] = offer_texts(project, automation, told);
+        return frame(
+            theme,
+            column![
+                text(told.head.clone()).size(HEADER_SIZE),
+                text(said).size(TEXT_SIZE),
+                text(example).size(TEXT_SIZE).color(theme.label_ink),
+            ]
+            .spacing(6),
+        );
     }
     let mut body = column![
         text(entry.title).size(HEADER_SIZE),
@@ -1375,18 +1445,14 @@ pub(crate) fn view(
         for (line, dim) in browser {
             let line = text(line).size(TEXT_SIZE);
             body = body.push(if dim {
-                line.color(crate::style::DISABLED)
+                line.color(theme.label_ink)
             } else {
                 line
             });
         }
     }
     if let Some(lines) = subject.and_then(|s| address_details(project, s)) {
-        body = body.push(
-            text("Addresses")
-                .size(TEXT_SIZE)
-                .color(crate::style::DISABLED),
-        );
+        body = body.push(text("Addresses").size(TEXT_SIZE).color(theme.label_ink));
         for line in lines {
             body = body.push(text(line.address).size(TEXT_SIZE));
             if !line.breakdown.is_empty() {
@@ -1406,7 +1472,23 @@ pub(crate) fn view(
     if let Some(line) = subject.and_then(|s| reference_line_of(project, s)) {
         body = body.push(text(line).size(TEXT_SIZE));
     }
-    frame(body)
+    frame(theme, body)
+}
+
+/// What a row of the completion list says below its name, with the value now, and its example.
+pub(crate) fn offer_texts(
+    project: &Project,
+    automation: &[AutomationValue],
+    told: &crate::completion::Told,
+) -> [String; 2] {
+    let held = told.reads.as_ref().and_then(|reference| {
+        Here::of(project, told.track, automation)?
+            .held(reference)?
+            .value
+    });
+    let now = held.map_or_else(String::new, |value| format!("; now {value}"));
+    let said = format!("{}{now}.{}", told.text, told.more);
+    [said, told.example.clone()]
 }
 
 /// A lane of a clip, its hits or points, read as the message line reads them: the whole message
@@ -1415,13 +1497,14 @@ pub(crate) fn view(
 /// says, dim. A setter goes to no address, so it shows what it does alone. A lane that has gone
 /// shows the entry alone.
 fn line_body(
+    theme: &crate::control::Theme,
     project: &Project,
     automation: &[AutomationValue],
     entry: registry::Entry,
     source: &crate::inspector::message_line::Source,
     block_line: Option<usize>,
 ) -> iced::widget::Column<'static, Message> {
-    let dim = crate::style::DISABLED;
+    let dim = theme.label_ink;
     let mut body = column![text(entry.title).size(HEADER_SIZE)].spacing(6);
     for (line, dimmed) in line_texts(project, automation, source, block_line) {
         let line = text(line).size(TEXT_SIZE);
@@ -1520,13 +1603,20 @@ pub(crate) fn line_lines(project: &Project, subject: &Subject) -> Option<Vec<Str
     )
 }
 
-fn frame(body: iced::widget::Column<'static, Message>) -> Element<'static, Message> {
-    container(scrollable(body))
-        .padding(8)
-        .width(Length::Fixed(INFO_VIEW_WIDTH))
-        .height(Length::Fill)
-        .style(crate::style::view_panel)
-        .into()
+fn frame(
+    theme: crate::control::Theme,
+    body: iced::widget::Column<'static, Message>,
+) -> Element<'static, Message> {
+    container(crate::control::viewport::scrolled(
+        theme.pixels,
+        body,
+        scrollable,
+    ))
+    .padding(8)
+    .width(Length::Fixed(INFO_VIEW_WIDTH))
+    .height(Length::Fill)
+    .style(move |_| crate::style::view_panel(&theme))
+    .into()
 }
 
 #[cfg(test)]

@@ -4,6 +4,7 @@ use super::follow_edit::Owner;
 use super::musical_time::{format_duration, format_multiplier};
 use super::{Message, choices::LaunchQuantChoice, field_key};
 use crate::control::rule::{Axis, Level};
+use crate::control::swatches;
 use crate::control::{
     Activator, Dropdown, Number, Readout, SizeRole, State as ControlState, TimeField, Toggle,
 };
@@ -140,6 +141,7 @@ pub(super) fn sections(
     states: (&State, &detail_layout::State),
     controls: Controls<'_>,
 ) -> Layout<'static, Message> {
+    let theme = controls.theme();
     let (state, layout_state) = states;
     let (track, slot) = selected;
     let fields = Fields {
@@ -173,7 +175,7 @@ pub(super) fn sections(
     let header = if clip.active {
         colour
     } else {
-        crate::control::LIVE_DARK.deactivated_clip
+        theme.deactivated_clip
     };
     let title = Header {
         colour: header,
@@ -181,7 +183,7 @@ pub(super) fn sections(
             activator,
             button(
                 container(iced::widget::Space::new().width(9).height(9))
-                    .style(move |_| title_swatch_style(colour))
+                    .style(move |_| title_swatch_style(&theme, colour))
             )
             .padding(1)
             .on_press(Message::TogglePalette)
@@ -194,17 +196,17 @@ pub(super) fn sections(
             controls.wrap(
                 ControlId::field(View::Clip, name_key),
                 name_invalid,
-                style::input(placeholder, &name)
+                style::input(&fields.controls.theme(), placeholder, &name)
                     .id(name_key.input_id())
                     .on_input(move |value| Message::Draft(name_key, value))
-                    .on_submit(Message::ClipName(track, slot, name))
+                    .on_submit_text(move |text| Message::ClipName(track, slot, text.to_owned()))
                     .on_enter(Message::FieldEntered)
                     .size(detail::HEADER_SIZE)
                     .font(iced::Font {
                         weight: iced::font::Weight::Semibold,
                         ..Default::default()
                     })
-                    .style(move |_, status| title_name_style(header, name_invalid, status))
+                    .style(move |_, status| title_name_style(&theme, header, name_invalid, status))
                     .info(Id::ClipName, Message::Info),
             ),
         ]
@@ -214,29 +216,13 @@ pub(super) fn sections(
     };
     let mut body = column![].spacing(0);
     if state.palette_open {
-        let mut palette = row![].spacing(3);
-        for entry in &style::PALETTE {
-            let colour = entry.colour;
-            let label = entry.inspector_label;
-            palette = palette.push(crate::control::tooltip(
-                button(iced::widget::Space::new().width(18).height(16))
-                    .padding(0)
-                    .on_press(Message::Colour(track, slot, colour))
-                    .style(move |_, _| button::Style {
-                        background: Some(crate::outputs::to_colour(colour).into()),
-                        border: Border {
-                            color: style::TEXT,
-                            width: 1.0,
-                            ..Default::default()
-                        },
-                        ..Default::default()
-                    })
-                    .info(Id::ClipColour, Message::Info),
-                label,
-                iced::widget::tooltip::Position::Top,
-            ));
-        }
-        body = body.push(palette);
+        body = body.push(swatches::grid(
+            controls.theme(),
+            detail::PANEL_SWATCH_WIDTH,
+            clip.colour,
+            move |colour| Message::Colour(track, slot, colour),
+            |swatch| swatch.info(Id::ClipColour, Message::Info),
+        ));
     }
     let signature = project.time_signature;
     let playing = state.editor.playing;
@@ -336,7 +322,7 @@ pub(super) fn sections(
             Section {
                 id: detail_layout::CLIP,
                 title: "Clip",
-                icon: Some(section_icon(false)),
+                icon: Some(section_icon(theme, false)),
                 expanded: layout_state.expanded(Tab::Clip, detail_layout::CLIP),
                 on_toggle: Message::ToggleSection(Tab::Clip, detail_layout::CLIP),
                 help: Id::ClipSection,
@@ -345,7 +331,7 @@ pub(super) fn sections(
             Section {
                 id: detail_layout::LAUNCH,
                 title: "Launch",
-                icon: Some(section_icon(true)),
+                icon: Some(section_icon(theme, true)),
                 expanded: layout_state.expanded(Tab::Clip, detail_layout::LAUNCH),
                 on_toggle: Message::ToggleSection(Tab::Clip, detail_layout::LAUNCH),
                 help: Id::LaunchSection,
@@ -357,12 +343,13 @@ pub(super) fn sections(
 }
 
 pub(super) fn title_name_style(
+    theme: &crate::control::Theme,
     colour: Color,
     invalid: bool,
     status: iced::widget::text_input::Status,
 ) -> iced::widget::text_input::Style {
-    let ink = crate::control::theme::ink(colour);
-    let mut field = (style::field_style(invalid))(&iced::Theme::Dark, status);
+    let ink = crate::control::theme::ink_on(theme, colour);
+    let mut field = (style::field_style(theme, invalid))(&iced::Theme::Dark, status);
     field.background = colour.into();
     field.value = ink;
     field.placeholder = ink;
@@ -372,12 +359,12 @@ pub(super) fn title_name_style(
     field
 }
 
-fn title_swatch_style(colour: Color) -> container::Style {
+fn title_swatch_style(theme: &crate::control::Theme, colour: Color) -> container::Style {
     container::Style {
         background: Some(colour.into()),
         border: Border {
-            color: crate::control::theme::ink(colour),
-            width: 1.0,
+            color: crate::control::theme::ink_on(theme, colour),
+            width: theme.pixels.line(1.0),
             ..Default::default()
         },
         ..Default::default()
@@ -413,6 +400,7 @@ fn launch(project: &Project, clip: &Clip, fields: &Fields<'_>) -> Element<'stati
     };
     let signature = project.time_signature;
     let mut controls = super::follow_controls::FollowControls {
+        theme: fields.controls.theme(),
         toggle: fields.toggle(
             ("follow-action", Id::FollowEnabled),
             "Follow Action",
@@ -445,7 +433,7 @@ fn launch(project: &Project, clip: &Clip, fields: &Fields<'_>) -> Element<'stati
                 fields.controls.wrap(
                     fields.id("legato"),
                     false,
-                    detail::toggle("Legato", clip.legato)
+                    detail::toggle(&fields.controls.theme(), "Legato", clip.legato)
                         .on_press(Message::ToggleLegato(track, slot))
                         .width(Length::Fill)
                         .info(Id::Legato, Message::Info),
@@ -507,10 +495,14 @@ fn follow_timing(
     detail::pair(toggle, value).into()
 }
 
-pub(super) fn section_icon(launch: bool) -> Element<'static, Message> {
-    use iced::widget::canvas::{self, Frame, Geometry, Path, Stroke};
+pub(super) fn section_icon(
+    theme: crate::control::Theme,
+    launch: bool,
+) -> Element<'static, Message> {
+    use crate::control::pixels::Frame;
+    use iced::widget::canvas::{self, Geometry, Path};
     use iced::{Point, Rectangle, Size, mouse};
-    struct Icon(bool);
+    struct Icon(crate::control::Theme, bool);
     impl canvas::Program<Message> for Icon {
         type State = ();
         fn draw(
@@ -521,35 +513,41 @@ pub(super) fn section_icon(launch: bool) -> Element<'static, Message> {
             bounds: Rectangle,
             _: mouse::Cursor,
         ) -> Vec<Geometry> {
-            let mut frame = Frame::new(renderer, bounds.size());
+            let mut frame = Frame::new(renderer, self.0.pixels, bounds.size());
             let triangle = Path::new(|p| {
                 p.move_to(Point::new(4.0, 3.0));
                 p.line_to(Point::new(9.0, 6.0));
                 p.line_to(Point::new(4.0, 9.0));
                 p.close();
             });
-            frame.fill(&triangle, style::TEXT);
-            if self.0 {
+            frame.fill(&triangle, self.0.control_foreground);
+            if self.1 {
                 for x in [1.0, 11.0] {
-                    frame.stroke(
-                        &Path::line(Point::new(x, 2.0), Point::new(x, 10.0)),
-                        Stroke::default().with_color(style::TEXT).with_width(1.0),
+                    frame.rule(
+                        Point::new(x, 2.0),
+                        Point::new(x, 10.0),
+                        self.0.control_foreground,
+                        1.0,
                     );
                 }
             } else {
-                frame.stroke(
-                    &Path::rectangle(Point::new(1.0, 1.0), Size::new(10.0, 10.0)),
-                    Stroke::default().with_color(style::TEXT).with_width(1.0),
+                frame.outline(
+                    Rectangle::new(Point::new(1.0, 1.0), Size::new(10.0, 10.0)),
+                    self.0.control_foreground,
+                    1.0,
                 );
             }
             vec![frame.into_geometry()]
         }
     }
-    canvas::Canvas::new(Icon(launch))
+    crate::control::pixels::Canvas::new(theme.pixels, Icon(theme, launch))
         .width(12)
         .height(12)
         .into()
 }
+
+#[cfg(test)]
+mod palette_tests;
 
 #[cfg(test)]
 mod tests {
@@ -563,33 +561,60 @@ mod tests {
             .map(|c| Color::from_rgb8(c.red, c.green, c.blue))
             .chain([Color::BLACK, Color::WHITE])
         {
-            let ink = crate::control::theme::ink(colour);
+            let ink = crate::control::theme::ink_on(&crate::control::LIVE_DARK, colour);
             for status in [
                 Status::Active,
                 Status::Hovered,
                 Status::Focused { is_hovered: false },
             ] {
-                let name = title_name_style(colour, false, status);
+                let name = title_name_style(&crate::control::LIVE_DARK, colour, false, status);
                 assert_eq!(name.value, ink);
                 assert_eq!(name.placeholder, ink);
                 assert_eq!(name.background, colour.into());
                 assert_eq!(name.border.width, 0.0);
-                let invalid = title_name_style(colour, true, status);
+                let invalid = title_name_style(&crate::control::LIVE_DARK, colour, true, status);
                 assert_eq!(invalid.value, ink);
                 assert_eq!(invalid.border.color, Color::from_rgb8(231, 105, 66));
-                assert_eq!(invalid.border.width, 1.0);
+                assert_eq!(invalid.border.width, 2.0);
             }
-            assert_eq!(title_swatch_style(colour).border.color, ink);
+            assert_eq!(
+                title_swatch_style(&crate::control::LIVE_DARK, colour)
+                    .border
+                    .color,
+                ink
+            );
         }
         assert_eq!(
-            title_name_style(Color::BLACK, false, Status::Active).value,
+            title_name_style(
+                &crate::control::LIVE_DARK,
+                Color::BLACK,
+                false,
+                Status::Active
+            )
+            .value,
             Color::WHITE
         );
-        assert_eq!(title_swatch_style(Color::BLACK).border.color, Color::WHITE);
         assert_eq!(
-            title_name_style(Color::WHITE, false, Status::Active).value,
+            title_swatch_style(&crate::control::LIVE_DARK, Color::BLACK)
+                .border
+                .color,
+            Color::WHITE
+        );
+        assert_eq!(
+            title_name_style(
+                &crate::control::LIVE_DARK,
+                Color::WHITE,
+                false,
+                Status::Active
+            )
+            .value,
             Color::BLACK
         );
-        assert_eq!(title_swatch_style(Color::WHITE).border.color, Color::BLACK);
+        assert_eq!(
+            title_swatch_style(&crate::control::LIVE_DARK, Color::WHITE)
+                .border
+                .color,
+            Color::BLACK
+        );
     }
 }

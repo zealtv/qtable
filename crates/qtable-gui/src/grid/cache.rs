@@ -2,7 +2,7 @@
 use super::{CellStatus, Column, Grid, Master, Selection, x_positions};
 
 use super::{draw, feedback, status_row};
-use iced::widget::canvas::{self, Geometry};
+use iced::widget::canvas::Geometry;
 use iced::{Point, Rectangle};
 use qtable_engine::model::{Project, SceneId, TrackId};
 use std::cell::RefCell;
@@ -121,9 +121,9 @@ impl Names {
 #[derive(Default)]
 pub(super) struct GridState {
     pub feedback: feedback::Feedback,
-    base: canvas::Cache,
+    base: crate::control::pixels::Cache,
     key: RefCell<Option<BaseKey>>,
-    overlay: canvas::Cache,
+    overlay: crate::control::pixels::Cache,
     overlay_key: RefCell<Option<OverlayKey>>,
     names: Names,
     clicks: Clicks,
@@ -188,6 +188,7 @@ impl Clicks {
 }
 
 struct BaseKey {
+    theme: crate::control::Theme,
     revision: u64,
     shown: super::Shown,
     selected_tracks: Vec<TrackId>,
@@ -200,6 +201,7 @@ struct BaseKey {
 
 #[derive(Debug, PartialEq)]
 struct OverlayKey {
+    theme: crate::control::Theme,
     drag: Option<super::header::ColumnDrag>,
     revision: u64,
     shown: super::Shown,
@@ -240,6 +242,7 @@ impl OverlayKey {
                 *status == CellStatus::Triggered || *follow_queued
             });
         Self {
+            theme: grid.theme,
             drag: grid.drag.get(),
             revision: grid.revision,
             shown: grid.shown,
@@ -276,7 +279,8 @@ impl GridState {
     fn invalidate_base(&self, grid: &Grid<'_>) -> bool {
         let mut key = self.key.borrow_mut();
         let changed = key.as_ref().is_none_or(|key| {
-            key.revision != grid.revision
+            key.theme != grid.theme
+                || key.revision != grid.revision
                 || key.shown != grid.shown
                 || key.selected_tracks != grid.selected_tracks
                 || key.selected != grid.selected
@@ -287,6 +291,7 @@ impl GridState {
         });
         if changed {
             *key = Some(BaseKey {
+                theme: grid.theme,
                 revision: grid.revision,
                 shown: grid.shown,
                 selected_tracks: grid.selected_tracks.to_vec(),
@@ -316,37 +321,46 @@ impl GridState {
             *overlay_key = Some(next_overlay);
         }
         vec![
-            self.base.draw(renderer, bounds.size(), |frame| {
-                self.names.begin_frame();
-                if !grid.status_row {
-                    draw::grid_base(grid, frame, &self.names);
-                }
-            }),
-            self.overlay.draw(renderer, bounds.size(), |frame| {
-                if grid.status_row {
-                    status_row::tracks(grid, frame);
-                } else {
-                    draw::grid_overlay(grid, frame);
-                }
-                feedback::grid(grid, self.feedback, frame);
-                grid.draw_focus(frame);
-                if let Some(drag) = self.clip_drag.as_ref()
-                    && let Some(to) = grid.clip_drop(drag, drag.cursor)
-                {
-                    super::clip_drag::draw(
-                        frame,
-                        grid,
-                        drag,
-                        to,
-                        super::clip_drag::copy_modifier(self.modifiers),
-                    );
-                }
-                if !grid.status_row
-                    && let Some(drop) = grid.drag.get().and_then(|drag| grid.pending_drop(&drag))
-                {
-                    super::header::draw_drop(frame, &grid.layout.columns, &grid.layout.xs, &drop);
-                }
-            }),
+            self.base
+                .draw(renderer, grid.theme.pixels, bounds.size(), |frame| {
+                    self.names.begin_frame();
+                    if !grid.status_row {
+                        draw::grid_base(grid, frame, &self.names);
+                    }
+                }),
+            self.overlay
+                .draw(renderer, grid.theme.pixels, bounds.size(), |frame| {
+                    if grid.status_row {
+                        status_row::tracks(grid, frame);
+                    } else {
+                        draw::grid_overlay(grid, frame);
+                    }
+                    feedback::grid(grid, self.feedback, frame);
+                    grid.draw_focus(frame);
+                    if let Some(drag) = self.clip_drag.as_ref()
+                        && let Some(to) = grid.clip_drop(drag, drag.cursor)
+                    {
+                        super::clip_drag::draw(
+                            frame,
+                            grid,
+                            drag,
+                            to,
+                            super::clip_drag::copy_modifier(self.modifiers),
+                        );
+                    }
+                    if !grid.status_row
+                        && let Some(drop) =
+                            grid.drag.get().and_then(|drag| grid.pending_drop(&drag))
+                    {
+                        super::header::draw_drop(
+                            &grid.theme,
+                            frame,
+                            &grid.layout.columns,
+                            &grid.layout.xs,
+                            &drop,
+                        );
+                    }
+                }),
         ]
     }
 }
@@ -355,8 +369,8 @@ impl GridState {
 pub(super) struct MasterState {
     pub clicks: Clicks,
     pub feedback: feedback::Feedback,
-    overlay: canvas::Cache,
-    geometry: canvas::Cache,
+    overlay: crate::control::pixels::Cache,
+    geometry: crate::control::pixels::Cache,
     key: RefCell<Option<MasterKey>>,
     /// Focus only touches the overlay, so it is keyed apart from the geometry.
     focused: std::cell::Cell<Option<crate::drafts::ControlId>>,
@@ -370,6 +384,7 @@ pub(super) struct MasterState {
 
 #[derive(Debug, PartialEq)]
 struct MasterKey {
+    theme: crate::control::Theme,
     revision: u64,
     shown: super::Shown,
     selected_scene: Option<SceneId>,
@@ -385,6 +400,7 @@ struct MasterKey {
 impl MasterKey {
     fn new(master: &Master<'_>) -> Self {
         Self {
+            theme: master.theme,
             revision: master.revision,
             shown: master.shown,
             selected_scene: master.selected_scene,
@@ -433,21 +449,23 @@ impl MasterState {
             self.overlay.clear();
         }
         vec![
-            self.geometry.draw(renderer, bounds.size(), |frame| {
-                self.names.begin_frame();
-                if master.status_row {
-                    status_row::master(frame, master);
-                } else {
-                    draw::master(master, frame, &self.names);
-                }
-            }),
-            self.overlay.draw(renderer, bounds.size(), |frame| {
-                feedback::master(master, self.feedback, frame);
-                if let Some(bar) = bar {
-                    bar.draw(master, frame);
-                }
-                master.draw_focus(frame);
-            }),
+            self.geometry
+                .draw(renderer, master.theme.pixels, bounds.size(), |frame| {
+                    self.names.begin_frame();
+                    if master.status_row {
+                        status_row::master(frame, master);
+                    } else {
+                        draw::master(master, frame, &self.names);
+                    }
+                }),
+            self.overlay
+                .draw(renderer, master.theme.pixels, bounds.size(), |frame| {
+                    feedback::master(master, self.feedback, frame);
+                    if let Some(bar) = bar {
+                        bar.draw(master, frame);
+                    }
+                    master.draw_focus(frame);
+                }),
         ]
     }
 }

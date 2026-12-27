@@ -400,6 +400,7 @@ fn chain_pointer_host_hit_tests_titles_bodies_and_clipped_devices() {
         &app.project().definitions,
         &app.device_chain,
         Point::new(20.0, 30.0),
+        app.theme,
     );
     let mut tree = Tree::new(&widget);
     let node = widget.as_widget_mut().layout(
@@ -463,6 +464,7 @@ fn a_moved_device_dropped_right_of_the_last_device_goes_to_the_end() {
         &app.project().definitions,
         &app.device_chain,
         Point::ORIGIN,
+        app.theme,
     );
     let mut tree = Tree::new(&widget);
     let node = widget.as_widget_mut().layout(
@@ -786,6 +788,7 @@ fn chain_batch(app: &mut App, events: &[(Event, Point)]) {
             &app.project().definitions,
             &app.device_chain,
             Point::ORIGIN,
+            app.theme,
         );
         let mut tree = Tree::new(&widget);
         let node = widget.as_widget_mut().layout(

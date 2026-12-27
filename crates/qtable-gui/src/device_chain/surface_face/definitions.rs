@@ -657,7 +657,7 @@ impl<'a> Editor<'a> {
         let heading = |label: &'static str| {
             text(label)
                 .size(detail::HEADING_TEXT_SIZE)
-                .color(self.app.theme.text_disabled)
+                .color(self.app.theme.label_ink)
                 .wrapping(text::Wrapping::None)
         };
         let value = if field.value_type == FieldType::String {
@@ -751,13 +751,19 @@ impl<'a> Editor<'a> {
         }
         let inset = f32::from(detail::PANEL_INSET);
         crate::control::reach::right(
-            scrollable(container(body).padding(iced::Padding {
-                right: inset,
-                ..iced::Padding::ZERO
-            }))
-            .direction(scrollable::Direction::Vertical(detail::column_scrollbar()))
-            .width(Length::Fill)
-            .height(Length::Fill),
+            crate::control::viewport::scrolled(
+                self.app.theme.pixels,
+                container(body).padding(iced::Padding {
+                    right: inset,
+                    ..iced::Padding::ZERO
+                }),
+                |shown| {
+                    scrollable(shown)
+                        .direction(scrollable::Direction::Vertical(detail::column_scrollbar()))
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                },
+            ),
             inset,
         )
     }

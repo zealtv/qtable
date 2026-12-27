@@ -7,9 +7,7 @@ use crate::style::VALUE_FONT;
 use iced::advanced::text::{self, Paragraph as _};
 use iced::advanced::widget::{Operation, Tree};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, overlay, renderer};
-use iced::{
-    Border, Color, Element, Event, Length, Padding, Pixels, Rectangle, Renderer, Size, mouse,
-};
+use iced::{Color, Element, Event, Length, Padding, Pixels, Rectangle, Renderer, Size, mouse};
 
 /// Minimum editable width, including padding and room for the cursor.
 pub(crate) const CURSOR_FLOOR: f32 = 12.0;
@@ -393,7 +391,7 @@ impl<M: Clone> Widget<M, iced::Theme, Renderer> for PathFrame<'_, M> {
             limits,
             self.width,
             Length::Fixed(self.height),
-            Padding::new(BORDER),
+            Padding::new(self.looks.theme.pixels.line(BORDER)),
             |limits| {
                 self.content
                     .as_widget_mut()
@@ -489,18 +487,12 @@ impl<M: Clone> Widget<M, iced::Theme, Renderer> for PathFrame<'_, M> {
             .downcast_ref::<iced::widget::text_input::State<Para>>()
             .is_focused();
         let look = frame_look(&self.looks, focused);
-        renderer.fill_quad(
-            renderer::Quad {
-                bounds: layout.bounds(),
-                border: Border {
-                    color: look.frame,
-                    width: BORDER,
-                    radius: crate::control::LIVE_DARK.corner_control.into(),
-                },
-                ..Default::default()
-            },
-            look.fill,
-        );
+        let frame = renderer::Quad {
+            bounds: layout.bounds(),
+            border: self.looks.field_border(look.frame),
+            ..Default::default()
+        };
+        renderer.fill_quad(frame, look.fill);
         self.content.as_widget().draw(
             &tree.children[0],
             renderer,
@@ -510,6 +502,10 @@ impl<M: Clone> Widget<M, iced::Theme, Renderer> for PathFrame<'_, M> {
             cursor,
             viewport,
         );
+        // The parts leave room for a frame of one point, and the switch has a ground of its own.
+        if self.looks.refused() {
+            renderer.fill_quad(frame, Color::TRANSPARENT);
+        }
         if !focused {
             let content = layout.children().next().expect("frame content");
             let input = content.children().nth(INPUT_PART).expect("input");

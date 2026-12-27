@@ -36,8 +36,10 @@ const WINDOW_CHROME_HEIGHT: f32 = 90.0;
 /// for both lets Device View wait rather than raising this.
 pub(crate) const MIN_WINDOW_HEIGHT: f32 =
     WINDOW_CHROME_HEIGHT + MIN_GRID_HEIGHT + MIN_DETAIL_HEIGHT;
-/// The window size iced opens with, assumed until the first resize event.
-const DEFAULT_WINDOW: Size = Size::new(1024.0, 768.0);
+/// The narrowest window that shows the left column beside the grid.
+pub(crate) const MIN_WINDOW_WIDTH: f32 = MIN_COLUMN_WIDTH + MIN_GRID_WIDTH;
+/// The size the window opens at, in points of the screen, and the one assumed until it says its own.
+pub(crate) const DEFAULT_WINDOW: Size = Size::new(1024.0, 768.0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Divider {
@@ -212,6 +214,11 @@ impl Sizes {
         (self.window.height - WINDOW_CHROME_HEIGHT) * DEFAULT_DETAIL_SHARE
     }
 
+    /// The window's size in qtable's points.
+    pub(crate) fn window(&self) -> Size {
+        self.window
+    }
+
     pub(crate) fn resize_window(&mut self, window: Size) {
         self.window = window;
     }
@@ -263,7 +270,11 @@ impl Sizes {
 }
 
 /// The strip between two regions that starts a drag when pressed.
-pub(crate) fn handle<'a>(divider: Divider, draggable: bool) -> Element<'a, Message> {
+pub(crate) fn handle<'a>(
+    theme: crate::control::Theme,
+    divider: Divider,
+    draggable: bool,
+) -> Element<'a, Message> {
     let (width, height, interaction) = match divider {
         Divider::Column(_) => (
             Length::Fixed(THICKNESS),
@@ -279,8 +290,8 @@ pub(crate) fn handle<'a>(divider: Divider, draggable: bool) -> Element<'a, Messa
     let strip = container("")
         .width(width)
         .height(height)
-        .style(|_| container::Style {
-            background: Some(crate::control::LIVE_DARK.divider.into()),
+        .style(move |_| container::Style {
+            background: Some(theme.divider.into()),
             ..Default::default()
         });
     if draggable {

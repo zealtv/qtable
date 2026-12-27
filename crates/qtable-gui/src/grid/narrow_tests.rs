@@ -147,6 +147,7 @@ fn a_narrow_title_shows_the_names_first_letter() {
         .map(|col| {
             let track = &project.tracks[col.index.unwrap()];
             header::look(
+                &crate::control::LIVE_DARK,
                 col,
                 &header::HeaderFacts::track(track),
                 &grid.selection_view(),

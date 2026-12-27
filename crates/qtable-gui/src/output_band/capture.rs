@@ -112,7 +112,7 @@ mod tests {
             );
             let _ = setup_state(&mut app, state);
             let targets = route_targets(&app, TrackId(1));
-            let face = route_face(app.project(), &targets);
+            let face = route_face(&app.theme, app.project(), &targets);
             assert_eq!(face.text, expected);
             if state == "fanout" {
                 assert_eq!(face.pips.len(), 2);
@@ -125,7 +125,7 @@ mod tests {
                 );
             }
             if state == "list" {
-                let (rows, _) = route_rows(app.project(), &targets);
+                let (rows, _) = route_rows(&app.theme, app.project(), &targets);
                 assert_eq!(rows.len(), 7);
                 assert!(matches!(rows[1], Row::Divider) && matches!(rows[5], Row::Divider));
                 assert!(

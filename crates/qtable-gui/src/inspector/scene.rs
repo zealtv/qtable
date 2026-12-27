@@ -25,8 +25,9 @@ pub fn scene_view(
     state: &detail_layout::State,
     controls: Controls<'_>,
 ) -> Layout<'static, Message> {
+    let theme = controls.theme();
     let Some(scene) = selected.and_then(|id| project.scenes.iter().find(|s| s.id == id)) else {
-        return Layout::empty("Select a scene to inspect it.");
+        return Layout::empty(&theme, "Select a scene to inspect it.");
     };
     let id = scene.id;
     let owner = Owner::Scene(id);
@@ -116,6 +117,7 @@ pub fn scene_view(
         .filter(|follow| follow.scene == id)
         .map(|follow| format_remaining(follow.remaining, project.time_signature));
     let follow = FollowControls {
+        theme,
         toggle: controls.toggle(
             Control::new(
                 ControlId::action(View::Scene, "follow-action", ControlOwner::Scene(id)),
@@ -179,7 +181,7 @@ pub fn scene_view(
     .view(Message::Info);
     // The name sits on the title's colour, as the Clip title's does: plain text that edits on
     // rename, with the validation border only while its draft is rejected.
-    let title_colour = crate::control::LIVE_DARK.selection_background;
+    let title_colour = theme.selection_background;
     let name_invalid = errors.contains_key(&name_key);
     Layout {
         header: Header {
@@ -187,10 +189,10 @@ pub fn scene_view(
             content: controls.wrap(
                 ControlId::field(View::Scene, name_key),
                 name_invalid,
-                crate::style::input("Scene name", &name)
+                crate::style::input(&theme, "Scene name", &name)
                     .id(name_key.input_id())
                     .on_input(move |text| Message::SceneDraft(name_key, text))
-                    .on_submit(Message::SceneName(id, name.clone()))
+                    .on_submit_text(move |text| Message::SceneName(id, text.to_owned()))
                     .on_enter(Message::FieldEntered)
                     .size(crate::style::detail::HEADER_SIZE)
                     .font(iced::Font {
@@ -198,7 +200,12 @@ pub fn scene_view(
                         ..Default::default()
                     })
                     .style(move |_, status| {
-                        super::clip_panels::title_name_style(title_colour, name_invalid, status)
+                        super::clip_panels::title_name_style(
+                            &theme,
+                            title_colour,
+                            name_invalid,
+                            status,
+                        )
                     })
                     .info(Id::SceneName, Message::Info),
             ),
@@ -207,7 +214,7 @@ pub fn scene_view(
         sections: vec![Section {
             id: detail_layout::LAUNCH,
             title: "Launch",
-            icon: Some(super::clip_panels::section_icon(true)),
+            icon: Some(super::clip_panels::section_icon(theme, true)),
             expanded: state.expanded(Tab::Scene, detail_layout::LAUNCH),
             on_toggle: Message::ToggleSection(Tab::Scene, detail_layout::LAUNCH),
             help: Id::SceneLaunchSection,

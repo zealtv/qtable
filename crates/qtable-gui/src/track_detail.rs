@@ -14,7 +14,7 @@ pub(crate) fn view(app: &App) -> Layout<'_, Message> {
         .track()
         .and_then(|id| app.project().tracks.iter().find(|t| t.id == id))
     else {
-        return Layout::empty("No track selected.");
+        return Layout::empty(&app.theme, "No track selected.");
     };
 
     Layout {

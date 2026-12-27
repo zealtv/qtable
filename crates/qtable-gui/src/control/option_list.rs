@@ -5,11 +5,12 @@
 use super::measure::{Face, fit_ellipsis_kept, width_kept};
 use super::widgets::{ControlMessage, Controls};
 use super::{Control, ControlKind, Interaction, Look, SizeRole, State, Theme};
+use crate::control::pixels::{Canvas, Frame};
 use crate::control_focus::{ControlId, ControlKey};
 use crate::style::VALUE_FONT;
 use crate::style::detail::TEXT_SIZE;
 use iced::keyboard::key::Named;
-use iced::widget::canvas::{self, Canvas, Frame, Program, Text};
+use iced::widget::canvas::{self, Program, Text};
 use iced::{Element, Point, Rectangle, Renderer, Size, keyboard, mouse};
 
 /// The rows in sight.
@@ -19,6 +20,7 @@ const INSET: f32 = 5.0;
 /// The bar that shows which rows are in sight.
 const BAR: f32 = 3.0;
 
+/// Drawn by `Controls::option_list`, which holds the theme and how far it is scrolled.
 pub(crate) struct OptionList {
     /// Each option's label, and the value it sends where that reads otherwise.
     pub options: Vec<(String, Option<String>)>,
@@ -80,7 +82,8 @@ impl OptionList {
             } else {
                 (look.fill, look.ink)
             };
-            frame.fill_rectangle(tab.position(), tab.size(), fill);
+            let face = frame.pixels().cell(tab, Size::new(1.0, 1.0));
+            frame.fill_rectangle(face.position(), face.size(), fill);
             let face = Face::canvas(TEXT_SIZE as f32);
             frame.fill_text(Text {
                 content: fit_ellipsis_kept(label, tab.width - 4.0, face),
@@ -117,7 +120,7 @@ impl OptionList {
             return self.paint_across(frame, bounds, look, theme);
         }
         frame.fill_rectangle(bounds.position(), bounds.size(), look.frame);
-        let well = bounds.shrink(1.0);
+        let well = frame.pixels().inside(bounds, 1.0);
         frame.fill_rectangle(well.position(), well.size(), look.fill);
         let hidden = self.hidden();
         let bar = if hidden > 0 { BAR + 1.0 } else { 0.0 };
@@ -191,10 +194,6 @@ impl ControlKind for OptionList {
 
     fn role(&self) -> SizeRole {
         SizeRole::Fill
-    }
-
-    fn paint(&self, frame: &mut Frame, bounds: Rectangle, look: &Look) {
-        self.paint_from(frame, bounds, look, &super::LIVE_DARK, self.first(0, None));
     }
 }
 
@@ -300,7 +299,7 @@ impl<M, F: Fn(usize) -> M, Key: ControlKey> Program<M> for Hosted<F, Key> {
         bounds: Rectangle,
         _: mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
+        let mut frame = Frame::new(renderer, self.theme.pixels, bounds.size());
         let list = &self.control.kind;
         let look = list.look(&self.theme, self.control.state, Interaction::Idle);
         let bounds = Rectangle::with_size(bounds.size());
@@ -319,16 +318,19 @@ impl<Key: ControlKey> Controls<'_, Key> {
     ) -> Element<'e, M> {
         let (role, state) = (control.role, control.state);
         let (id, help) = (control.id, control.identity.clone());
-        let widget = Canvas::new(Hosted {
-            focused: self.focus.has(id),
-            control,
-            theme: self.theme,
-            on_choose,
-        })
+        let widget = Canvas::new(
+            self.theme.pixels,
+            Hosted {
+                focused: self.focus.has(id),
+                control,
+                theme: self.theme,
+                on_choose,
+            },
+        )
         .width(role.width())
         .height(role.height().map_or(iced::Length::Fill, Into::into));
         let widget = self.help(widget, help);
-        self.focus
+        self.outlines()
             .wrap(id, state.enabled, state.invalid, widget, M::focused)
     }
 }

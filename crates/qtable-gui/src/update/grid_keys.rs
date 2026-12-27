@@ -42,6 +42,44 @@ pub(super) fn update(app: &mut App, key: GridKey) -> Task<Message> {
     }
 }
 
+/// Tab in a clip's name field, as Live 12 took it on 2026-12-27: the name goes to every clip the field was
+/// opened over, and the field opens on the next clip along the same scene, whatever was selected, with only
+/// that clip selected. Shift+Tab goes the other way, and both wrap. Empty slots are passed over, and so are
+/// a group's own slot, which has no name, and tracks a folded group hides (decided 2026-12-27). A clip alone
+/// in its scene keeps the field.
+pub(super) fn rename_next(app: &mut App, backwards: bool) -> Task<Message> {
+    let Some(from) = app.clip_actions.renaming else {
+        return Task::none();
+    };
+    // A step of its own even while Tab is held down.
+    if !crate::typing::commit(app, &[crate::typing::Draft::ClipRename]).all_committed() {
+        return Task::none();
+    }
+    let Some(next) = next_clip(app.project(), from, backwards) else {
+        return Task::none();
+    };
+    app.selection.move_clip = false;
+    grid_actions::update(app, grid::Action::Select(next.track, next.slot));
+    crate::clip_actions::begin_rename(app);
+    app.scene_follow.show_again();
+    Task::batch([
+        grid::reveal_column(app.project(), next.track),
+        crate::clip_actions::focus_rename_editor(),
+    ])
+}
+
+/// The next clip the grid shows in `from`'s scene, round to `from` itself.
+fn next_clip(project: &Project, from: grid::Selection, backwards: bool) -> Option<grid::Selection> {
+    let grid = SlotGrid::of(project);
+    let (column, _) = grid.place(crate::selection::SlotKey::of(project, from)?)?;
+    let count = grid.columns();
+    (1..=count)
+        .map(|step| if backwards { count - step } else { step })
+        .filter_map(|step| grid.column((column + step) % count))
+        .map(|track| grid::Selection { track, ..from })
+        .find(|at| project.clip(at.track, at.slot).is_some())
+}
+
 /// Scroll the track columns to show the cursor's column when the tracks overflow the window,
 /// so the selection the keys move stays in sight. The scene rows follow on `Tick`
 /// (`grid::scene_follow`); scenes sit in Main, which never scrolls sideways.

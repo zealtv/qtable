@@ -95,7 +95,7 @@ fn contents(open: &Open) -> String {
 
 /// Fit the full text and header, with the shared menu insets and scrollbar room. Oversized
 /// strings wrap at the maximum width; the body still scrolls vertically.
-fn panel_size(open: &Open, window: Size) -> Size {
+fn panel_size(pixels: crate::control::pixels::Pixels, open: &Open, window: Size) -> Size {
     let face = Face::canvas(detail::TEXT_SIZE as f32);
     let content = contents(open);
     let longest = content
@@ -110,16 +110,16 @@ fn panel_size(open: &Open, window: Size) -> Size {
         .min(window.width);
     let fixed = menu::content_height(2, 1);
     let body = menu::content_height(detail::MESSAGE_POPUP_ROWS, 0)
-        .min((window.height - menu::panel_height(fixed)).max(0.0));
-    Size::new(width, menu::panel_height(fixed + body))
+        .min((window.height - menu::panel_height(pixels, fixed)).max(0.0));
+    Size::new(width, menu::panel_height(pixels, fixed + body))
 }
 
 pub(crate) fn view<'a>(app: &App, open: Open) -> Element<'a, Message> {
     let theme = app.theme;
     let highlighted = crate::menu_keys::highlighted(app, 0, false);
     responsive(move |window| {
-        let size = panel_size(&open, window);
-        let body = size.height - menu::panel_height(menu::content_height(2, 1));
+        let size = panel_size(theme.pixels, &open, window);
+        let body = size.height - menu::panel_height(theme.pixels, menu::content_height(2, 1));
         let open = open.clone();
         menu::layer(Anchor::point(open.at), Message::CloseOverlay, move || {
             let copy = menu::item(
@@ -135,9 +135,11 @@ pub(crate) fn view<'a>(app: &App, open: Open) -> Element<'a, Message> {
                     menu::heading(&theme, "Monitor message"),
                     copy,
                     menu::separator(&theme),
-                    scrollable(text)
-                        .direction(scrollable::Direction::Vertical(detail::scrollbar()))
-                        .height(Length::Fixed(body)),
+                    crate::control::viewport::scrolled(theme.pixels, text, |shown| {
+                        scrollable(shown)
+                            .direction(scrollable::Direction::Vertical(detail::scrollbar()))
+                            .height(Length::Fixed(body))
+                    }),
                 ],
                 size.width,
                 &theme,
@@ -237,7 +239,7 @@ pub(super) fn capture_row<'a>(
     row: Element<'a, Message>,
 ) -> Element<'a, Message> {
     if frame && std::env::var_os("QTABLE_CAPTURE_MONITOR_INSPECT").is_some() {
-        app.control_focus.wrap(
+        app.control_focus.outlines(app.theme).wrap(
             capture_id(device),
             false,
             false,

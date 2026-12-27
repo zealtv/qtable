@@ -346,6 +346,50 @@ fn a_brace_outside_a_whole_argument_is_refused_with_a_hint() {
 }
 
 #[test]
+fn a_stray_brace_in_a_message_says_what_braces_hold_there() {
+    let hint = "braces in a message hold an expression: {pick(0..48)}";
+    let closes = format!("a '}}' closes no expression; {hint}");
+    let ends = format!("the brace at the end is never closed; {hint}");
+    let whole = "an expression is a whole argument; quote text that holds a brace: ";
+    let whole = |text: &str| format!("{whole}\"{text}\"");
+    for (text, error) in [
+        ("/a}b 1", closes.clone()),
+        ("abs /a}b 1", closes.clone()),
+        ("/{pick(a)}} 1", closes.clone()),
+        ("/x}/{pick(a, b)}", closes.clone()),
+        ("/x {pick(1, 2)}}", closes.clone()),
+        ("/a{", ends.clone()),
+        ("/x {", ends),
+        ("/a{b 1", "the brace before b is never closed".to_owned()),
+        ("/x 1 b}", whole("b}")),
+        ("/x a{b", whole("a{b")),
+        // A name an address can't take has a brace of its own.
+        (
+            "/{pick(\"a}\", b)}/x",
+            "an address can't take \"a}\": path part cannot contain '}'".to_owned(),
+        ),
+    ] {
+        let refused = parse_message(text).expect_err(text).to_string();
+        assert_eq!(refused, error, "{text}");
+        // A line of a block, a Triggers row's too, says it with its number.
+        let block = MessageBlock::parse(&format!("/first\n{text}"));
+        let refused = block.expect_err(text).to_string();
+        assert_eq!(refused, format!("Line 2: {error}"), "{text}");
+    }
+    // A Path holds no expression, and keeps its own words.
+    for path in ["/a}b", "/a{b", "/{pick(0..3)}"] {
+        let refused = validate_address(path).expect_err(path).to_string();
+        assert!(
+            refused.ends_with(": a variable goes in the Target Path"),
+            "{path}: {refused}"
+        );
+    }
+    // The advice is for the brace, not for what is refused before it.
+    let refused = validate_address("/a#{").unwrap_err().to_string();
+    assert_eq!(refused, "path part cannot contain '#'");
+}
+
+#[test]
 fn an_invalid_address_is_refused_when_typed_and_when_loaded() {
     for (text, error) in [
         ("/{pick(0.5, 1)}/x", "an address can't take 0.5"),
@@ -373,7 +417,6 @@ fn an_invalid_address_is_refused_when_typed_and_when_loaded() {
             "/x {intro, verse}",
             "braces in a message hold an expression: {pick(intro, verse)}",
         ),
-        ("/a}/x", "path part cannot contain '}'"),
     ] {
         let refused = MessageLane::parse(key("m1"), text)
             .map(|lane| lane.text())

@@ -178,6 +178,9 @@ fn update_received(app: &mut App, message: Message) -> Task<Message> {
                 | Message::Grid(grid::Action::ControlFocused(_))
                 | Message::CursorMoved(_)
                 | Message::WindowResized(_)
+                | Message::WindowOpened(_)
+                | Message::ScreenMeasured(_)
+                | Message::ScreenScale(_)
                 | Message::RouteAnchored(..)
                 | Message::ChooserAnchored(..)
                 | Message::KeyPressed { .. }
@@ -386,6 +389,9 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             }
         }
         Message::WindowResized(size) => app.dividers.resize_window(size),
+        Message::WindowOpened(size) => return crate::zoom::opened(app, size),
+        Message::ScreenMeasured(size) => crate::zoom::screen_measured(app, size),
+        Message::ScreenScale(scale) => crate::zoom::on_screen(app, scale),
         Message::CloseOverlay => app.close_overlay(),
         Message::CancelField => {
             app.close_overlay();
@@ -437,6 +443,11 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
                 crate::typing::commit(app, &[Draft::Field]);
             }
             app.control_focus.clear();
+            // Now, not by way of an operation on the widgets: a key could come before its answer.
+            let names = app.clip_actions.field == crate::clip_actions::CellField::Name;
+            if names && app.clip_actions.renaming.is_some() {
+                return grid_keys::rename_next(app, backwards);
+            }
             // The field Tab reaches is the selected control, as after a click.
             return crate::inspector::argument_cycle::tab(app, backwards)
                 .chain(crate::control_focus::with_keyboard().map(Message::ControlFocused));
@@ -460,7 +471,7 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             ignored,
         } => {
             // An open dropdown kept this key: not even Escape or Tab does more.
-            if crate::control::picker::kept_key(ignored) {
+            if crate::control::picker::kept_key(&key, ignored) {
                 return Task::none();
             }
             // Undo, redo, Save, Save As and Settings run wherever the focus is, even in a field
@@ -801,7 +812,7 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             ));
         }
         Message::Remote(action) => remote::update(app, action),
-        Message::Settings(action) => crate::settings_pane::update(app, action),
+        Message::Settings(action) => return crate::settings_pane::update(app, action),
         Message::Receivers(action) => return crate::browser::receivers::update(app, action),
         Message::Presets(action) => return crate::browser::presets::update(app, action),
         Message::Play => execute(app, Command::Play),

@@ -257,7 +257,11 @@ fn the_label_draws_inside_the_well_without_touching_its_edge_rows() {
     host.theme = theme;
     host.control.kind.fraction = 0.0;
     let size = Size::new(100.0, 20.0);
-    let mut widget: Element<'_, f64> = iced::widget::Canvas::new(host).width(100).height(20).into();
+    let mut widget: Element<'_, f64> =
+        crate::control::pixels::Canvas::new(crate::control::pixels::Pixels::UNFITTED, host)
+            .width(100)
+            .height(20)
+            .into();
     let mut tree = Tree::new(&widget);
     let node =
         widget

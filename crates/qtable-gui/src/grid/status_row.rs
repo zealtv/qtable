@@ -1,34 +1,33 @@
 //! Fixed status canvases share their local geometry with drawing and hit testing.
-use super::draw::{DISABLED, INK, LIT, colour, rect, stop_button};
+use super::draw::{COLUMN_GAP, colour, rect, stop_button};
 use super::{CELL_H, CellStatus, Column, FOOTER_H, GAP, Grid, Hit, Layout, Master, x_positions};
-use crate::control::{self, ControlKind, FollowToggle, LIVE_DARK};
+use crate::control::pixels::Frame;
+use crate::control::{self, ControlKind, FollowToggle, Theme};
 use crate::selection::SelectionView;
-use iced::widget::canvas::{Frame, Geometry, Program};
+use iced::widget::canvas::{Geometry, Program};
 use iced::{Color, Point, Rectangle, Renderer, Size, mouse};
 use std::rc::Rc;
-
-const BACKGROUND: Color = LIVE_DARK.status_row_background;
-const BORDER: Color = LIVE_DARK.status_row_border;
 
 pub(super) fn area(x: f32, width: f32) -> Rectangle {
     Rectangle::new(Point::new(x, GAP), Size::new(width, FOOTER_H - GAP))
 }
 
-pub(super) fn cell_background(selection: &SelectionView<'_>, col: &Column) -> Color {
+pub(super) fn cell_background(theme: &Theme, selection: &SelectionView<'_>, col: &Column) -> Color {
     if selection.column_selected(col) {
-        crate::style::HIGHLIGHT
+        theme.surface_highlight
     } else {
-        BACKGROUND
+        theme.status_row_background
     }
 }
 
-fn background(frame: &mut Frame, x: f32, width: f32, fill: Color) {
-    rect(frame, area(x, width), fill);
-    rect(
-        frame,
+fn background(theme: &Theme, frame: &mut Frame, x: f32, width: f32, fill: Color) {
+    let pixels = frame.pixels();
+    rect(frame, pixels.cell(area(x, width), COLUMN_GAP), fill);
+    let border = pixels.cell(
         Rectangle::new(Point::new(x, 0.0), Size::new(width, GAP)),
-        BORDER,
+        COLUMN_GAP,
     );
+    rect(frame, border, theme.status_row_border);
 }
 
 pub(super) fn track_hit(point: Point, cols: &[Column]) -> Option<Hit> {
@@ -69,9 +68,9 @@ pub(super) fn master(frame: &mut Frame, master: &Master<'_>) {
         clip: master.clip,
         scene: master.selected_scene,
     };
-    let fill = cell_background(&selection, &master.column());
-    background(frame, 0.0, master.width - GAP, fill);
-    stop_button(frame, area(0.0, CELL_H), fill, DISABLED);
+    let fill = cell_background(&master.theme, &selection, &master.column());
+    background(&master.theme, frame, 0.0, master.width - GAP, fill);
+    stop_button(frame, area(0.0, CELL_H), fill, master.theme.label_ink);
     let state = control::State {
         lit: if master.follow_enabled {
             control::Lit::On
@@ -80,15 +79,15 @@ pub(super) fn master(frame: &mut Frame, master: &Master<'_>) {
         },
         ..control::State::default()
     };
-    let look = FollowToggle.look(&LIVE_DARK, state, control::Interaction::Idle);
+    let look = FollowToggle.look(&master.theme, state, control::Interaction::Idle);
     FollowToggle.paint(frame, follow_area(master.width), &look);
 }
 
 pub(super) fn tracks(grid: &Grid<'_>, frame: &mut Frame) {
     for (ci, col) in grid.layout.columns.iter().enumerate() {
         let x = grid.layout.xs[ci];
-        let idle = cell_background(&grid.selection_view(), col);
-        background(frame, x, col.width, idle);
+        let idle = cell_background(&grid.theme, &grid.selection_view(), col);
+        background(&grid.theme, frame, x, col.width, idle);
         let playing = col.leaves.iter().find_map(|ti| {
             grid.cells[*ti]
                 .iter()
@@ -98,9 +97,9 @@ pub(super) fn tracks(grid: &Grid<'_>, frame: &mut Frame) {
                 })
         });
         let (bg, fg) = if playing.is_some() {
-            (LIT, INK)
+            (grid.theme.surface_highlight, grid.theme.control_foreground)
         } else {
-            (idle, DISABLED)
+            (idle, grid.theme.label_ink)
         };
         stop_button(frame, area(x, CELL_H), bg, fg);
         // A column too narrow for the line keeps the stop button alone.
@@ -108,20 +107,22 @@ pub(super) fn tracks(grid: &Grid<'_>, frame: &mut Frame) {
             .filter(|_| super::narrow::Fit::at(col.width).shows(super::narrow::Part::Progress))
         {
             let bar = (col.width - CELL_H - 4.0).max(0.0);
-            rect(
-                frame,
-                Rectangle::new(
-                    Point::new(x + CELL_H + 2.0, FOOTER_H / 2.0),
-                    Size::new(bar * progress, 2.0),
-                ),
-                colour(clip_colour),
+            let line = Rectangle::new(
+                Point::new(x + CELL_H + 2.0, FOOTER_H / 2.0),
+                Size::new(bar * progress, 2.0),
             );
+            if let Some(edge) = grid.theme.mark().filter(|_| line.width > 0.0) {
+                let line = frame.pixels().area(line).expand(frame.pixels().line(1.0));
+                rect(frame, line, edge);
+            }
+            rect(frame, line, colour(clip_colour));
         }
     }
 }
 
 /// Outputs have no stop control, but their pinned status cell follows column selection.
 pub(super) struct Outputs<'a> {
+    pub theme: Theme,
     pub layout: Rc<Layout>,
     pub selection: SelectionView<'a>,
 }
@@ -135,13 +136,14 @@ impl<M> Program<M> for Outputs<'_> {
         bounds: Rectangle,
         _: mouse::Cursor,
     ) -> Vec<Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
+        let mut frame = Frame::new(renderer, self.theme.pixels, bounds.size());
         for (ci, col) in self.layout.columns.iter().enumerate() {
             background(
+                &self.theme,
                 &mut frame,
                 self.layout.xs[ci],
                 col.width,
-                cell_background(&self.selection, col),
+                cell_background(&self.theme, &self.selection, col),
             );
         }
         vec![frame.into_geometry()]

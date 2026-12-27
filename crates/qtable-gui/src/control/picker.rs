@@ -19,12 +19,14 @@ use iced::{
     touch,
 };
 use std::borrow::Borrow;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 thread_local! {
-    /// Key presses an open list kept that the app has not heard of yet.
-    static KEPT: Cell<u32> = const { Cell::new(0) };
+    /// Key presses an open list kept that the app has not heard of yet, and when.
+    static KEPT: RefCell<VecDeque<(Key, Instant)>> = const { RefCell::new(VecDeque::new()) };
     /// The press that last closed an open list.
     static PRESSED_SHUT: Cell<Option<Press>> = const { Cell::new(None) };
     /// How often `close_open` was called. A list stays open as long as the count it opened at stands.
@@ -46,20 +48,27 @@ pub(crate) fn forget_press() {
     PRESSED_SHUT.set(None);
 }
 
-/// Whether an open list kept the key press the app hears of now. The app hears of every press, after
+/// How long the app may take to hear of a press.
+const HEARD: Duration = Duration::from_secs(1);
+
+/// Notes a key press that an open list keeps from the app.
+pub(crate) fn keep_key(key: &Key) {
+    let press = (key.clone(), crate::gesture_clock::now());
+    KEPT.with_borrow_mut(|kept| kept.push_back(press));
+}
+
+/// Whether an open list kept the press of `key` the app hears of now. The app hears of every press, after
 /// the widgets have, and acts on Escape and Tab even when a field took them. iced runs the widgets
-/// and the app on one thread, and tells the app of keys in their order. So by a press nothing took
-/// (`ignored`) every kept one before it has been heard, and a count still left is of presses that
-/// never came: it goes, rather than swallow a later Escape.
-pub(crate) fn kept_key(ignored: bool) -> bool {
-    KEPT.with(|kept| {
-        if ignored {
-            kept.set(0);
-            return false;
-        }
-        let left = kept.get().checked_sub(1);
-        kept.set(left.unwrap_or(0));
-        left.is_some()
+/// and the app on one thread, and tells the app of keys in their order, but the widgets may have had
+/// several before the app hears of the first: so a press is known by its key, not by a count. One
+/// nothing took (`ignored`) was not kept, and one the app never heard of goes in time, rather than
+/// swallow a later Escape.
+pub(crate) fn kept_key(key: &Key, ignored: bool) -> bool {
+    let now = crate::gesture_clock::now();
+    KEPT.with_borrow_mut(|kept| {
+        kept.retain(|(_, at)| now.saturating_duration_since(*at) < HEARD);
+        let found = kept.iter().position(|(kept, _)| !ignored && kept == key);
+        found.map(|at| kept.drain(..=at)).is_some()
     })
 }
 
@@ -427,7 +436,7 @@ impl<T: Clone, M> overlay::Overlay<M, Theme, Renderer> for Open<'_, T, M> {
                 if modifiers.control() || modifiers.alt() || modifiers.logo() {
                     return;
                 }
-                KEPT.with(|kept| kept.set(kept.get() + 1));
+                keep_key(key);
                 match key.as_ref() {
                     Key::Named(Named::Escape) => *self.open = false,
                     Key::Named(Named::Enter) => {

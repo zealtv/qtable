@@ -2,6 +2,54 @@
 
 One entry per release, newest first. "Format" is the project file version the release writes. Releases up to format 16 read all older formats; format 24 read only itself; format 25 read formats 24 and 25; format 26 read formats 24, 25 and 26; format 27 read formats 24 to 27; format 28 read formats 24 to 28; format 29 read formats 24 to 29; format 30 reads formats 24 to 30. See docs/releasing.md for how releases are made. Entries before v3.12.0 were written while qtable was developed privately: before each version shipped, the maintainer tried it by hand in "tour" rounds, and older entries mention them.
 
+## v4.9.0 (2026-12-27) — format 30
+
+Choose how large qtable draws and whether it's dark or light, and pick names from a list as you type a message.
+
+### What's new
+
+- **Zoom.** Draw everything at 75, 100, 125 or 150 %, in Settings, Display.
+- **A light theme.** Choose Dark or Light, in Settings, Display.
+- **A list of names while you type.** In a message, a list offers the functions and what the track's Surface holds, with their values now.
+- **Tab from name to name.** While you rename a clip, Tab goes on to the next clip in the scene.
+- **Live's 70 colours in the clip's settings**, as in the right-click menus.
+
+### Fixed
+
+- A Group's stripes no longer lie over its launch button in the narrowest column.
+- Fast typing keeps every letter: Return pressed together with the last key could lose it, or the whole line.
+- In the Map Modes, the blue over the scenes stays inside the grid, and so do clicks on it.
+- A stray brace in a message is refused with words that say what braces are for.
+
+### Before you upgrade
+
+The file format is still 30, so v4.8.0 opens sets saved here. Your settings are another matter: while the zoom isn't 100 % or the theme is Light, v4.8.0 and earlier can't read them. They start with default settings and MIDI Remote off. Set both back here first if you go back.
+
+### Details
+
+### Added
+
+- **Zoom.** Settings (⌘,) has a Zoom choice in its Display tab: 75, 100, 125 or 150 %. It changes at once and scales everything in the window, and lines stay sharp at every step. The window keeps its size, so a larger zoom shows less at once, and the smallest size the window can have grows with it. The choice is kept on your computer, not in the set. At 75 % on a screen that isn't Retina, small text is hard to read, and the caret in a text field can vanish in places.
+- **A light theme.** The Display tab also has Theme: Dark, as before, or Light, in the colours of Live's light theme. It recolours the whole window at once. Clips and tracks keep their own colours. The choice is kept on your computer, not in the set.
+- **A zoom other than 100 %, or Light, makes a settings file that v4.8.0 and earlier can't read.** They say so in the status bar, start with default settings and MIDI Remote off, and leave the file as it is. Set the zoom to 100 % and the theme to Dark here, and they read it again.
+- **A list of names while you type a message.** It opens after `{`, after a name's `.` and as you type a name, and offers the functions, the track's Surface values and variables, and the reads of hits and time. Each row shows its type and its value now, and Info View explains the lit one. Up and Down move, Return or Tab types the lit row, and Escape closes the list. It works in the Message field, in an empty slot typed into after `/`, in Triggers rows and in setters. See "The list of names" in docs/expressions.md.
+- **Tab while renaming a clip** keeps the name and opens the next clip in the scene to rename, and Shift-Tab the one before. The selection goes along, empty slots are passed over, and the last clip leads back to the first.
+
+### Changed
+
+- **The clip's settings offer Live's 70 colours**, where they had five. The clip's own colour is ringed. A clip in one of the old five keeps it until you choose another.
+- **Every event pad has its burst in the same place**, at the top right beside the name, and at the same size. A name too long for its pad ends in "…" before the burst, where it was cut off mid-letter. On a Triggers row the burst stands on the first line.
+- **A value qtable refuses has a red frame twice as thick**, so that more than its colour sets it apart.
+
+### Fixed
+
+- A Group's stripes keep clear of its launch button in the narrowest column, where they lay half over it. A slim bar of the same colour stands in for them there, at the right.
+- Keys typed very fast do what they do typed slowly. When Return came together with the last key, a name, a message or a Triggers row could lose its last letter or be left as it was.
+- A stray brace in a message, as in `/a}b 1`, is refused with "a '}' closes no expression; braces in a message hold an expression: {pick(0..48)}". It pointed to the Target Path, which was no help there.
+- Info View said that a Group's colour choice cycles through colours. It offers the same 70 as a track's, and now it says to choose one.
+- In MIDI and Key Map Mode, the blue over scenes and clip slots stays inside the grid. With more scenes than fit, it lay over the track titles, the stop row and the mixer too, and a click on the mixer could choose a hidden scene. Track titles and launch buttons no longer wear it twice, so their names are easier to read.
+- The programs in the download no longer hold the path of the home folder they were built in. It stood in the text of their crash messages.
+
 ## v4.8.0 (2026-12-24) — format 30
 
 New faces for Control Surface, Particles and Triggers: bigger controls to play, and the message each one sends in plain sight.

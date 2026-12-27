@@ -94,7 +94,7 @@ pub(crate) fn unresolved_note<'a>(app: &App, output: &Track) -> Option<Element<'
     Some(
         text(format!("unresolved: {}", item.reason))
             .size(detail::TEXT_SIZE)
-            .color(app.theme.chosen_alert)
+            .color(app.theme.alert_ink)
             .into(),
     )
 }

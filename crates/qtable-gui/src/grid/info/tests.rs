@@ -103,6 +103,7 @@ fn group_controls_and_folded_slots_report_their_group_scope() {
 fn main_canvas_routes_scene_launch_labels_and_stop_all() {
     let project = project();
     let mut master = Master {
+        theme: crate::control::LIVE_DARK,
         width: crate::grid::MASTER_W,
         pointer: Default::default(),
         header_h: crate::grid::HEADER_H,

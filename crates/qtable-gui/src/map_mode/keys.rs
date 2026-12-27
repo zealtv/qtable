@@ -112,4 +112,4 @@ pub(crate) fn release_all(app: &mut App) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

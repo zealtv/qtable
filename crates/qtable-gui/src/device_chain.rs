@@ -69,7 +69,7 @@ pub(crate) fn view<'a>(app: &'a App, track: &'a Track, location: View) -> Elemen
                 // Every chain takes a Monitor, so every empty chain says the same.
                 text(EMPTY_CHAIN)
                     .size(detail::TEXT_SIZE)
-                    .color(app.theme.text_disabled),
+                    .color(app.theme.surface_hint),
             )
             .center(Length::Fill)
             .into(),
@@ -85,7 +85,8 @@ pub(crate) fn view<'a>(app: &'a App, track: &'a Track, location: View) -> Elemen
             .map(|device| frame::device(app, device, location)))
         .spacing(detail::CHAIN_GAP)
         .height(Length::Fill);
-        let scrolling = scrollable(
+        let scrolling = crate::control::viewport::scrolled(
+            app.theme.pixels,
             row![crate::browser::chain(
                 app,
                 track,
@@ -94,16 +95,20 @@ pub(crate) fn view<'a>(app: &'a App, track: &'a Track, location: View) -> Elemen
                     track,
                     &app.project().definitions,
                     &app.device_chain,
-                    app.cursor
+                    app.cursor,
+                    app.theme
                 ),
             )]
             .spacing(detail::CHAIN_GAP)
             .height(Length::Fill),
-        )
-        .id(iced::widget::Id::new(SCROLL))
-        .direction(scrollable::Direction::Horizontal(detail::scrollbar()))
-        .width(Length::Fill)
-        .height(Length::Fill);
+            |shown| {
+                scrollable(shown)
+                    .id(iced::widget::Id::new(SCROLL))
+                    .direction(scrollable::Direction::Horizontal(detail::scrollbar()))
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+            },
+        );
         let dragging = app
             .device_chain
             .drag
@@ -139,8 +144,8 @@ pub(crate) fn view<'a>(app: &'a App, track: &'a Track, location: View) -> Elemen
     )
     .width(Length::Fill)
     .height(Length::Fill)
-    .style(|_| container::Style {
-        background: Some(detail::CHAIN_BACKGROUND.into()),
+    .style(move |_| container::Style {
+        background: Some(app.theme.chain_background.into()),
         ..Default::default()
     })
     .into()

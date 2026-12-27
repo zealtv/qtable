@@ -16,6 +16,10 @@
 //! and only then does the file say version 3, so a version-2 build refuses that file rather than
 //! drop the field, and keeps reading every file whose choice was never changed.
 //!
+//! Version 4 adds the Display section's `zoom`, a whole percent (decided 2026-12-27), by the same rule:
+//! written only while it isn't 100, and only then does the file say version 4. The section's `theme`
+//! joined version 4 before any release wrote one: a name, written only while it isn't Dark.
+//!
 //! The first builds stored an unversioned `(remote: {...})` in `settings.ron`. Newer builds
 //! read that shape once, when `config.ron` does not exist yet, and write only `config.ron`. They
 //! never touch `settings.ron`, so a build from before the version keeps working beside them.
@@ -25,10 +29,11 @@ use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use crate::meter_setting::MeterChoice;
+use crate::theme_setting::ThemeChoice;
 
 /// The newest settings format this build reads. It writes the lowest that holds the settings
 /// (`Settings::version`).
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(super) struct Settings {
@@ -40,7 +45,9 @@ impl Settings {
     /// The lowest format that holds these settings, so a build that does not know a section
     /// still reads a file that never needed it.
     fn version(&self) -> u32 {
-        if !self.display.show_other_envelopes {
+        if self.display.zoom != FULL_SIZE || !is_dark(&self.display.theme) {
+            4
+        } else if !self.display.show_other_envelopes {
             3
         } else if self.display.is_default() {
             1
@@ -61,6 +68,15 @@ pub(super) struct Display {
     /// On by default; version 3 only, and written only while off.
     #[serde(default = "shown", skip_serializing_if = "is_shown")]
     pub show_other_envelopes: bool,
+    /// How large everything is drawn, in percent; version 4 only, and written only while not 100.
+    /// It is kept as the file has it, offered or not (`State::zoom` reads it), so saving another
+    /// setting never changes it.
+    #[serde(default = "full_size", skip_serializing_if = "is_full_size")]
+    pub zoom: u32,
+    /// The theme's name (`ThemeChoice::name`); version 4 only, and written only while not Dark. Kept as
+    /// the file has it, as the zoom is.
+    #[serde(default = "dark", skip_serializing_if = "is_dark")]
+    pub theme: String,
 }
 
 impl Default for Display {
@@ -68,8 +84,31 @@ impl Default for Display {
         Self {
             meter: MeterChoice::default(),
             show_other_envelopes: true,
+            zoom: FULL_SIZE,
+            theme: dark(),
         }
     }
+}
+
+/// The zoom of a file that names none.
+const FULL_SIZE: u32 = 100;
+
+fn full_size() -> u32 {
+    FULL_SIZE
+}
+
+/// serde's `skip_serializing_if` passes a reference.
+fn is_full_size(percent: &u32) -> bool {
+    *percent == FULL_SIZE
+}
+
+/// The theme of a file that names none.
+fn dark() -> String {
+    ThemeChoice::Dark.name().into()
+}
+
+fn is_dark(name: &str) -> bool {
+    name == ThemeChoice::Dark.name()
 }
 
 fn shown() -> bool {
@@ -440,6 +479,89 @@ mod tests {
         );
     }
 
+    /// The Display section as a version-3 build reads it.
+    #[derive(Default, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    #[allow(dead_code)]
+    struct DisplayV3 {
+        #[serde(default)]
+        meter: MeterChoice,
+        #[serde(default)]
+        show_other_envelopes: bool,
+    }
+
+    /// The whole file as a version-3 build reads it, after its header check.
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    #[allow(dead_code)]
+    struct StoredV3 {
+        version: u32,
+        #[serde(default)]
+        midi: Midi,
+        #[serde(default)]
+        display: DisplayV3,
+    }
+
+    #[test]
+    fn a_zoom_is_version_4_and_at_100_the_file_stays_what_a_version_3_build_reads() {
+        let dir = Dir::new("zoom");
+        let location = dir.location();
+        let mut settings = hiding_others(MeterChoice::RasterScope);
+        settings.display.zoom = 125;
+        save(&location.current, &settings).unwrap();
+        let text = fs::read_to_string(&location.current).unwrap();
+        assert!(text.contains("version: 4"), "{text}");
+        assert!(text.contains("zoom: 125"), "{text}");
+        assert!(ron::from_str::<StoredV3>(&text).is_err(), "{text}");
+        assert_eq!(load(&location).unwrap(), settings);
+
+        settings.display.zoom = 100;
+        save(&location.current, &settings).unwrap();
+        let text = fs::read_to_string(&location.current).unwrap();
+        assert!(!text.contains("zoom"), "{text}");
+        let before: StoredV3 = ron::from_str(&text).unwrap();
+        assert_eq!(before.version, 3);
+    }
+
+    #[test]
+    fn every_older_file_opens_at_full_size_and_dark() {
+        let dir = Dir::new("zoom-old-file");
+        let location = dir.location();
+        for old in [
+            "(version: 1, midi: (remote: {\"Pad\": true}))",
+            "(version: 2, display: (meter: RasterScope))",
+            "(version: 3, display: (show_other_envelopes: false))",
+            "(version: 4, display: ())",
+        ] {
+            fs::write(&location.current, old).unwrap();
+            let display = load(&location).unwrap().display;
+            assert_eq!(display.zoom, 100, "{old}");
+            assert_eq!(display.theme, "Dark", "{old}");
+        }
+    }
+
+    #[test]
+    fn a_theme_is_version_4_and_in_dark_the_file_stays_what_a_version_3_build_reads() {
+        let dir = Dir::new("theme");
+        let location = dir.location();
+        let mut settings = hiding_others(MeterChoice::RasterScope);
+        settings.display.theme = "Light".into();
+        save(&location.current, &settings).unwrap();
+        let text = fs::read_to_string(&location.current).unwrap();
+        assert!(text.contains("version: 4"), "{text}");
+        assert!(text.contains("theme: \"Light\""), "{text}");
+        assert!(!text.contains("zoom"), "{text}");
+        assert!(ron::from_str::<StoredV3>(&text).is_err(), "{text}");
+        assert_eq!(load(&location).unwrap(), settings);
+
+        settings.display.theme = "Dark".into();
+        save(&location.current, &settings).unwrap();
+        let text = fs::read_to_string(&location.current).unwrap();
+        assert!(!text.contains("theme"), "{text}");
+        let before: StoredV3 = ron::from_str(&text).unwrap();
+        assert_eq!(before.version, 3);
+    }
+
     #[test]
     fn saved_file_names_its_version_and_a_midi_section() {
         let dir = Dir::new("shape");
@@ -489,7 +611,7 @@ mod tests {
         let dir = Dir::new("newer");
         let location = dir.location();
         // A newer build may add sections this one does not know.
-        let newer = "(version: 4, midi: (remote: {\"Pad\": true}), osc: (port: 9000))";
+        let newer = "(version: 5, midi: (remote: {\"Pad\": true}), osc: (port: 9000))";
         fs::write(&location.current, newer).unwrap();
         let error = load(&location).unwrap_err();
         assert!(error.contains("written by a newer qtable"), "{error}");

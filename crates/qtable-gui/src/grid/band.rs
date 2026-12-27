@@ -3,11 +3,11 @@
 use super::layout::ColumnKey;
 use super::narrow::Fit;
 use super::{CELL_H, FOOTER_H, GAP, HEADER_H, Layout};
-use crate::control::LIVE_DARK;
+use crate::control::Theme;
 use crate::control::rule::{Axis, Level, rule_sized};
 use crate::selection::SelectionView;
 use iced::widget::{Space, column, container, row};
-use iced::{Element, Length};
+use iced::{Element, Length, Point, Rectangle, Size};
 use qtable_engine::model::TrackId;
 use std::rc::Rc;
 
@@ -90,9 +90,13 @@ pub(crate) const fn least_height() -> f32 {
 pub(crate) type CellBuilder<'a, M> = Rc<dyn Fn(Row, TrackId, Fit) -> Element<'a, M> + 'a>;
 
 /// A row's content under its rule, `row.height()` tall in all.
-pub(crate) fn framed<'a, M: 'a>(row: Row, content: Element<'a, M>) -> Element<'a, M> {
+pub(crate) fn framed<'a, M: 'a>(
+    theme: &Theme,
+    row: Row,
+    content: Element<'a, M>,
+) -> Element<'a, M> {
     column![
-        rule_sized(&LIVE_DARK, Axis::Horizontal, Level::Group, RULE_H),
+        rule_sized(theme, Axis::Horizontal, Level::Group, RULE_H),
         container(content)
             .width(Length::Fill)
             .height(row.content_height()),
@@ -102,7 +106,12 @@ pub(crate) fn framed<'a, M: 'a>(row: Row, content: Element<'a, M>) -> Element<'a
 
 /// A column's cell. Its content keeps inside the column: what a narrow column can't hold leaves
 /// whole (`narrow`), and the clip is a backstop so nothing ever draws over its neighbour.
-fn cell<'a, M: 'a>(content: Element<'a, M>, width: f32, selected: bool) -> Element<'a, M> {
+fn cell<'a, M: 'a>(
+    theme: Theme,
+    content: Element<'a, M>,
+    width: f32,
+    selected: bool,
+) -> Element<'a, M> {
     container(content)
         .width(Length::Fixed(width))
         .height(Length::Fill)
@@ -110,9 +119,9 @@ fn cell<'a, M: 'a>(content: Element<'a, M>, width: f32, selected: bool) -> Eleme
         .style(move |_| container::Style {
             background: Some(
                 if selected {
-                    crate::style::HIGHLIGHT
+                    theme.surface_highlight
                 } else {
-                    crate::style::detail::DETAIL_BACKGROUND
+                    theme.strip_background
                 }
                 .into(),
             ),
@@ -123,13 +132,23 @@ fn cell<'a, M: 'a>(content: Element<'a, M>, width: f32, selected: bool) -> Eleme
 
 /// A band's track side: a cell under every column, group tracks included.
 pub(super) fn tracks<'a, M: 'a>(
+    theme: &Theme,
     layout: &Layout,
     selection: &SelectionView<'_>,
     build: &dyn Fn(TrackId, Fit) -> Element<'a, M>,
     row: Row,
 ) -> Element<'a, M> {
-    let mut cells = row![Space::new().width(0)].spacing(GAP);
-    for col in &layout.columns {
+    let mut cells = row![];
+    // The first cell starts the row, a gap left of its column.
+    let mut end = theme
+        .pixels
+        .edge(layout.xs.first().copied().unwrap_or_default());
+    for (x, col) in layout.xs.iter().zip(&layout.columns) {
+        // As wide and as far from the next as the grid above draws the column, to the pixel.
+        let column = Rectangle::new(Point::new(*x, 0.0), Size::new(col.width, row.height()));
+        let column = theme.pixels.cell(column, super::draw::COLUMN_GAP);
+        cells = cells.push(Space::new().width(column.x - end));
+        end = column.x + column.width;
         let ColumnKey::Track(owner) = col.key;
         let fit = Fit::at(col.width);
         let content = if fit.shows_row(row) {
@@ -138,8 +157,9 @@ pub(super) fn tracks<'a, M: 'a>(
             Space::new().into()
         };
         cells = cells.push(cell(
-            framed(row, content),
-            col.width,
+            *theme,
+            framed(theme, row, content),
+            column.width,
             selection.column_selected(col),
         ));
     }

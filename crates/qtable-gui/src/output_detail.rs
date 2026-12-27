@@ -16,7 +16,7 @@ use qtable_engine::model::{Track, TrackId};
 
 pub(crate) fn view(app: &App) -> Layout<'_, Message> {
     let Some(output) = app.selection.anchor.and_then(|id| app.project().output(id)) else {
-        return Layout::empty("No output selected.");
+        return Layout::empty(&app.theme, "No output selected.");
     };
     let section = |id, title, help, body| {
         app.detail_layout.section(

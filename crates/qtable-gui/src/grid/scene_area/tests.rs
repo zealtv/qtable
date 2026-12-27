@@ -3,6 +3,7 @@ use qtable_engine::model::{Project, Region, TrackId};
 fn area(project: &Project) -> OutputArea<'_> {
     let cols = super::super::layout::columns(project, Region::Outputs);
     OutputArea {
+        theme: crate::control::LIVE_DARK,
         scenes: &project.scenes,
         selected_row: None,
         outputs: &project.outputs,

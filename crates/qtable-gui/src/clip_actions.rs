@@ -903,12 +903,15 @@ pub(crate) fn rename_editor<'a>(app: &'a App) -> Option<grid::RenameEditor<'a, M
         .map(|clip| clip.label().into_owned())
         .filter(|label| !label.is_empty())
         .unwrap_or_else(|| "Name".into());
+    let message = app.clip_actions.field == CellField::Message;
     let editor = move |width: f32| -> Element<'a, Message> {
-        crate::style::input(&placeholder, &draft)
-            .style(crate::style::field_style(invalid))
+        let track = message.then_some(sel.track);
+        crate::style::input(&app.theme, &placeholder, &draft)
+            .completing(crate::completion::of_app(app, track))
+            .style(crate::style::field_style(&app.theme, invalid))
             .id(rename_editor_id())
             .on_input(|name| Message::Edit(EditMessage::RenameDraftChanged(name)))
-            .on_submit(Message::Edit(EditMessage::CommitRenameClip(draft.clone())))
+            .on_submit_text(|name| Message::Edit(EditMessage::CommitRenameClip(name.to_owned())))
             .width(Length::Fixed(width))
             .into()
     };

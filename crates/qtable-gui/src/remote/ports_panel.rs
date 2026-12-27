@@ -134,6 +134,7 @@ pub(crate) fn tab(app: &App) -> Element<'_, Message> {
                 .width(Length::Fill)
                 .clip(true),
                 container(control::tooltip(
+                    &app.theme,
                     switch(
                         app,
                         if enabled { "On" } else { "Off" },
@@ -149,12 +150,13 @@ pub(crate) fn tab(app: &App) -> Element<'_, Message> {
             .align_y(Alignment::Center),
         );
     }
-    scrollable(ports)
-        .height(Length::Fill)
-        .direction(scrollable::Direction::Vertical(
-            crate::style::detail::column_scrollbar(),
-        ))
-        .into()
+    crate::control::viewport::scrolled(app.theme.pixels, ports, |shown| {
+        scrollable(shown)
+            .height(Length::Fill)
+            .direction(scrollable::Direction::Vertical(
+                crate::style::detail::column_scrollbar(),
+            ))
+    })
 }
 
 #[cfg(test)]

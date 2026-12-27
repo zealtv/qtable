@@ -1,7 +1,7 @@
 //! Reusable input/output activity light, a bare square as in Live's top right; level and ink belong to the caller, appearance
 //! belongs to the control library. It is a readout and never claims focus.
 use super::{ControlKind, Interaction, Look, SizeRole, State, Theme};
-use iced::widget::canvas::{Frame, Path};
+use crate::control::pixels::Frame;
 use iced::{Color, Rectangle};
 
 pub(crate) struct ActivityDot {
@@ -26,20 +26,20 @@ impl ControlKind for ActivityDot {
         }
     }
     fn paint(&self, frame: &mut Frame, bounds: Rectangle, look: &Look) {
-        frame.fill(
-            &Path::rectangle(bounds.position(), bounds.size()),
-            look.accent,
-        );
+        frame.fill_area(bounds, look.accent);
     }
 }
 
 impl ActivityDot {
     pub(crate) fn view<'a, M: 'a>(self, theme: &Theme) -> iced::Element<'a, M> {
         let role = self.role();
-        iced::widget::Canvas::new(Dot {
-            dot: self,
-            theme: *theme,
-        })
+        crate::control::pixels::Canvas::new(
+            theme.pixels,
+            Dot {
+                dot: self,
+                theme: *theme,
+            },
+        )
         .width(role.width())
         .height(role.height().unwrap())
         .into()
@@ -59,7 +59,7 @@ impl<M> iced::widget::canvas::Program<M> for Dot {
         bounds: Rectangle,
         _: iced::mouse::Cursor,
     ) -> Vec<iced::widget::canvas::Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
+        let mut frame = Frame::new(renderer, self.theme.pixels, bounds.size());
         let look = self
             .dot
             .look(&self.theme, State::default(), Interaction::Idle);

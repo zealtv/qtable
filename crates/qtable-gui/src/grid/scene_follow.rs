@@ -31,6 +31,11 @@ impl SceneFollow {
     pub(crate) fn scrolled(&self, offset: f32) {
         self.offset.set(offset);
     }
+
+    /// Show the selected row at the next look, though it was shown before: a field has opened in it.
+    pub(crate) fn show_again(&self) {
+        self.handled.take();
+    }
 }
 
 /// The scroll offset that brings `row` fully into view, or `None` when it already is.

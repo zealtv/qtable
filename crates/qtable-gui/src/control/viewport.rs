@@ -1,6 +1,8 @@
 //! Reports a child's actual clipped viewport in the same coordinates as its cursor.
+use crate::control::pixels::Pixels;
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer, widget};
-use iced::{Element, Event, Length, Rectangle, Renderer, Size, Theme, Vector};
+use iced::widget::Scrollable;
+use iced::{Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, Vector};
 use std::{cell::Cell, rc::Rc};
 use widget::Tree;
 
@@ -13,24 +15,68 @@ pub(crate) fn report<'a, M: 'a>(
     Element::new(Reporter {
         content: content.into(),
         visible,
-        clip_top: None,
+        paint: Paint::Plain,
     })
 }
 
 /// Keep a pinned region clear while its content scrolls underneath it. Layout
-/// and content coordinates stay unchanged; only painting is clipped.
+/// and content coordinates stay unchanged; only painting is clipped, and what the
+/// content says of itself to a widget operation that heeds `Cut`.
 pub(crate) fn clip_top<'a, M: 'a>(content: impl Into<Element<'a, M>>, top: f32) -> Element<'a, M> {
     Element::new(Reporter {
         content: content.into(),
         visible: Default::default(),
-        clip_top: Some(top),
+        paint: Paint::Below(top),
     })
 }
+
+/// Told to widget operations before the content it holds for: nothing of that shows outside the bounds
+/// that come with it.
+pub(crate) struct Cut;
 
 struct Reporter<'a, M> {
     content: Element<'a, M>,
     visible: Viewport,
-    clip_top: Option<f32>,
+    paint: Paint,
+}
+
+/// What a `Reporter` does to its content's painting.
+enum Paint {
+    Plain,
+    /// Nothing shows above this far down.
+    Below(f32),
+    /// Says where on the window the part in sight of a scrollable begins.
+    Scrollable(Rc<Cell<Point>>),
+    /// The content of that scrollable, moved to the nearest whole pixel.
+    Scrolled(Rc<Cell<Point>>, Pixels),
+}
+
+/// `content` in the scrollable that `build` puts round it. iced scrolls by whole points, which between
+/// whole scales are no whole number of pixels, and what is drawn on pixels would leave them.
+pub(crate) fn scrolled<'a, M: 'a>(
+    pixels: Pixels,
+    content: impl Into<Element<'a, M>>,
+    build: impl FnOnce(Element<'a, M>) -> Scrollable<'a, M>,
+) -> Element<'a, M> {
+    let seen = Rc::new(Cell::new(Point::ORIGIN));
+    let reporter = |content, paint| {
+        Element::new(Reporter {
+            content,
+            visible: Default::default(),
+            paint,
+        })
+    };
+    let content = reporter(content.into(), Paint::Scrolled(seen.clone(), pixels));
+    reporter(build(content).into(), Paint::Scrollable(seen))
+}
+
+/// What is left of `bounds` without its first `top`.
+fn below(bounds: Rectangle, top: f32) -> Rectangle {
+    Rectangle {
+        y: bounds.y + top,
+        height: (bounds.height - top).max(0.),
+        ..bounds
+    }
 }
 
 impl<M> Widget<M, Theme, Renderer> for Reporter<'_, M> {
@@ -63,9 +109,20 @@ impl<M> Widget<M, Theme, Renderer> for Reporter<'_, M> {
         renderer: &Renderer,
         operation: &mut dyn widget::Operation,
     ) {
-        self.content
-            .as_widget_mut()
-            .operate(&mut tree.children[0], layout, renderer, operation);
+        let mut content = |operation: &mut dyn widget::Operation| {
+            self.content.as_widget_mut().operate(
+                &mut tree.children[0],
+                layout,
+                renderer,
+                operation,
+            );
+        };
+        if let Paint::Below(top) = self.paint {
+            operation.custom(None, below(layout.bounds(), top), &mut Cut);
+            operation.traverse(&mut content);
+        } else {
+            content(operation);
+        }
     }
     fn update(
         &mut self,
@@ -119,15 +176,32 @@ impl<M> Widget<M, Theme, Renderer> for Reporter<'_, M> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        if let Some(top) = self.clip_top {
-            use iced::advanced::Renderer as _;
-            let bounds = layout.bounds();
-            let body = Rectangle {
-                y: bounds.y + top,
-                height: (bounds.height - top).max(0.),
-                ..bounds
-            };
-            if let Some(clip) = body.intersection(viewport) {
+        use iced::advanced::Renderer as _;
+        if let Paint::Scrolled(seen, pixels) = &self.paint {
+            let by = viewport.position() - seen.get();
+            let rest = by - Vector::new(pixels.edge(by.x), pixels.edge(by.y));
+            if rest != Vector::ZERO {
+                renderer.with_translation(rest, |renderer| {
+                    self.content.as_widget().draw(
+                        &tree.children[0],
+                        renderer,
+                        theme,
+                        style,
+                        layout,
+                        cursor,
+                        viewport,
+                    );
+                });
+                return;
+            }
+        }
+        if let Paint::Scrollable(seen) = &self.paint
+            && let Some(shown) = layout.bounds().intersection(viewport)
+        {
+            seen.set(shown.position());
+        }
+        if let Paint::Below(top) = self.paint {
+            if let Some(clip) = below(layout.bounds(), top).intersection(viewport) {
                 renderer.with_layer(clip, |renderer| {
                     self.content.as_widget().draw(
                         &tree.children[0],

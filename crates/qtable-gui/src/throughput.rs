@@ -106,7 +106,7 @@ fn load(app: &App, id: TrackId, rate_shown: bool) -> Element<'_, Message> {
             .color(if !enabled {
                 theme.text_disabled
             } else if value.deferring {
-                theme.deferring()
+                theme.notice_ink
             } else {
                 theme.control_foreground
             })
@@ -132,9 +132,7 @@ pub(crate) fn view(app: &App, id: TrackId) -> Element<'_, Message> {
     };
     let readout = |label: &'static str, number: String, help| {
         column![
-            text(label)
-                .size(detail::TEXT_SIZE)
-                .color(theme.text_disabled),
+            text(label).size(detail::TEXT_SIZE).color(theme.label_ink),
             app.controls().readout_box(
                 Control::new(
                     ControlId::action(view, label, ControlOwner::Track(id)),

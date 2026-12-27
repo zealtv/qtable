@@ -50,6 +50,7 @@ fn strip(project: &Project, slot: usize, hit: usize) -> Vec<String> {
         drafts: &drafts,
         errors: &errors,
         controls: Controls::new(crate::control::LIVE_DARK, &focus),
+        automation: &[],
     };
     let clip = project.clip(track, slot).unwrap();
     texts(
@@ -319,6 +320,7 @@ fn strip_hits(project: &Project, slot: usize, hits: &[usize]) -> Vec<String> {
         drafts: &drafts,
         errors: &errors,
         controls: Controls::new(crate::control::LIVE_DARK, &focus),
+        automation: &[],
     };
     let clip = project.clip(track, slot).unwrap();
     texts(
@@ -339,6 +341,7 @@ fn several_selected_hits_show_their_summary_beside_one_path_group() {
         drafts: &drafts,
         errors: &errors,
         controls: Controls::new(crate::control::LIVE_DARK, &focus),
+        automation: &[],
     };
     let clip = project.clip(track, 0).unwrap();
     let words = texts(

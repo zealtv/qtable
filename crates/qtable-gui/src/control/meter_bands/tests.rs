@@ -1,6 +1,6 @@
 use super::*;
 use crate::control::meter::{BOX_HEIGHT, BOX_WIDTH, fault_cell, interior, position};
-use iced::widget::canvas::Frame;
+use crate::control::pixels::Frame;
 
 fn the_box() -> Rectangle {
     Rectangle::with_size(Size::new(BOX_WIDTH, BOX_HEIGHT))
@@ -95,7 +95,7 @@ fn a_box_too_narrow_for_its_bands_draws_nothing_outside_itself() {
     for size in [Size::new(0., 0.), Size::new(1., 1.), Size::new(20., 30.)] {
         let bounds = Rectangle::with_size(size);
         let renderer = crate::grid::test_renderer();
-        let mut frame = Frame::new(&renderer, size);
+        let mut frame = Frame::new(&renderer, crate::control::pixels::Pixels::UNFITTED, size);
         let marks = vec![at(BandKind::Event, 1.0); 17];
         paint(&mut frame, bounds, &marks, Color::WHITE);
         let _ = frame.into_geometry();
@@ -244,7 +244,7 @@ fn the_foot_is_faint_at_rest_lit_after_a_send_and_in_between_on_the_way_down() {
 fn odd_readings_and_every_look_paint() {
     let renderer = crate::grid::test_renderer();
     for size in [Size::new(BOX_WIDTH, BOX_HEIGHT), Size::new(27., 96.)] {
-        let mut frame = Frame::new(&renderer, size);
+        let mut frame = Frame::new(&renderer, crate::control::pixels::Pixels::UNFITTED, size);
         let marks: Vec<_> = [
             (BandKind::Event, 0.4),
             (BandKind::Parameter, 1.0),

@@ -34,7 +34,7 @@ pub(crate) fn view(app: &App) -> Element<'_, Message> {
             container(
                 text("No OSCQuery servers found")
                     .size(detail::TEXT_SIZE)
-                    .color(app.theme.text_disabled)
+                    .color(app.theme.label_ink)
                     .wrapping(text::Wrapping::None),
             )
             .padding([2, 4])
@@ -123,7 +123,7 @@ fn chip<'a>(app: &'a App, node: &NodeRef, found: Option<&Node>) -> Element<'a, M
             background: Some(fill.into()),
             border: iced::Border {
                 color: theme.control_contrast_frame,
-                width: 1.0,
+                width: theme.pixels.line(1.0),
                 radius: 2.0.into(),
             },
             ..Default::default()
@@ -187,7 +187,7 @@ fn row_view(app: &App, node: NodeRef) -> Element<'_, Message> {
         chip(app, &node, found),
         text(aside)
             .size(detail::TEXT_SIZE)
-            .color(if chosen { ink } else { theme.text_disabled })
+            .color(if chosen { ink } else { theme.label_ink })
             .wrapping(text::Wrapping::None),
     ]
     .spacing(2)
@@ -252,7 +252,7 @@ fn form_row_view(app: &App, node: NodeRef, at: usize) -> Element<'_, Message> {
                 } else {
                     theme.text_disabled
                 },
-                width: 1.0,
+                width: theme.pixels.line(1.0),
                 radius: 1.0.into(),
             },
             ..Default::default()
@@ -268,7 +268,7 @@ fn form_row_view(app: &App, node: NodeRef, at: usize) -> Element<'_, Message> {
             .wrapping(text::Wrapping::None),
         text(overload.description.clone())
             .size(detail::TEXT_SIZE)
-            .color(theme.text_disabled)
+            .color(theme.label_ink)
             .wrapping(text::Wrapping::None),
     ]
     .spacing(4)

@@ -391,12 +391,15 @@ pub(crate) fn open_lines(app: &App, open: &Open, now: Instant) -> Vec<Line> {
 // ---- drawing ----
 
 /// The panel's height around `lines`.
-pub(crate) fn height(lines: &[Line]) -> f32 {
+pub(crate) fn height(pixels: crate::control::pixels::Pixels, lines: &[Line]) -> f32 {
     let separators = lines
         .iter()
         .filter(|l| matches!(l, Line::Separator))
         .count();
-    menu::panel_height(menu::content_height(lines.len() - separators, separators))
+    menu::panel_height(
+        pixels,
+        menu::content_height(lines.len() - separators, separators),
+    )
 }
 
 /// The table's columns after the address, with their widths (px): type tag, kind, rate, last.
@@ -513,7 +516,7 @@ fn fit(text: &str, room: f32, face: Face) -> String {
 /// The popup over the window: a click anywhere outside closes it.
 pub(crate) fn view<'a>(app: &App, open: Open) -> Element<'a, Message> {
     let lines = open_lines(app, &open, Instant::now());
-    let size = Size::new(width(&lines), height(&lines));
+    let size = Size::new(width(&lines), height(app.theme.pixels, &lines));
     let theme = app.theme;
     menu::layer(Anchor::point(open.at), Message::CloseOverlay, move || {
         let source_w = source_width(&lines);

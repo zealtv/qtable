@@ -11,16 +11,13 @@ use crate::drafts::{Control, ControlId};
 use crate::info::Id;
 use crate::messages::{Message, OutputMessage};
 use crate::outputs::to_colour;
-use crate::style::{DISABLED, detail};
+use crate::style::detail;
 pub(crate) use dropdown::keyboard;
 #[cfg(test)]
 pub(crate) use dropdown::{RouteKey, key};
 use iced::widget::{Space, column, container, text};
 use iced::{Color, Element, Length};
 use qtable_engine::model::{Project, Route, Track, TrackId};
-
-/// Neutral ink for a face or row with no single owning colour.
-const NEUTRAL: Color = crate::control::LIVE_DARK.neutral;
 
 /// What a row of the route list chooses.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -99,6 +96,15 @@ fn agree(marks: impl Iterator<Item = Mark>) -> Mark {
     }
 }
 
+/// An output's colour on a pip. Main's own is one fixed dark grey, so it is drawn as its header is.
+fn output_colour(theme: &crate::control::Theme, project: &Project, output: &Track) -> Color {
+    if output.id == project.main.id {
+        theme.surface_highlight
+    } else {
+        to_colour(output.colour)
+    }
+}
+
 fn group_colour(project: &Project, tracks: &[&Track]) -> Option<Color> {
     let groups: Vec<_> = tracks
         .iter()
@@ -115,6 +121,7 @@ fn group_colour(project: &Project, tracks: &[&Track]) -> Option<Color> {
 /// The route list: Main, then outputs, then Group (when every target is grouped), divided by
 /// rules. The second vector parallels the rows: the choice an item row makes, `None` for dividers.
 pub(crate) fn route_rows(
+    theme: &crate::control::Theme,
     project: &Project,
     targets: &[TrackId],
 ) -> (Vec<Row>, Vec<Option<RouteChoice>>) {
@@ -124,7 +131,7 @@ pub(crate) fn route_rows(
         let note = route_note(output, matches!(mark, Mark::Via { .. }));
         Row::Item(MultiItem {
             label: output.name.clone(),
-            colour: to_colour(output.colour),
+            colour: output_colour(theme, project, output),
             mark,
             enabled: sends(output),
             radio: false,
@@ -159,7 +166,7 @@ pub(crate) fn route_rows(
         push(
             Row::Item(MultiItem {
                 label: "Group".into(),
-                colour: group_colour(project, &tracks).unwrap_or(NEUTRAL),
+                colour: group_colour(project, &tracks).unwrap_or(theme.neutral),
                 mark,
                 enabled: true,
                 radio: true,
@@ -173,7 +180,11 @@ pub(crate) fn route_rows(
 
 /// The closed face for the targets' routes: pips and a name ("Stage +1"), "No Output", "Group"
 /// in the group's colour, or "—" when the targets disagree.
-pub(crate) fn route_face(project: &Project, targets: &[TrackId]) -> MultiFace {
+pub(crate) fn route_face(
+    theme: &crate::control::Theme,
+    project: &Project,
+    targets: &[TrackId],
+) -> MultiFace {
     let tracks = target_tracks(project, targets);
     let plain = |text: &str| MultiFace {
         led: FaceLed::None,
@@ -195,9 +206,20 @@ pub(crate) fn route_face(project: &Project, targets: &[TrackId]) -> MultiFace {
         return plain("—");
     }
     let Some(ids) = first else {
-        return MultiFace {
-            text_colour: group_colour(project, &tracks),
-            ..plain("Group")
+        let colour = group_colour(project, &tracks);
+        // The word in the group's colour, or a framed pip beside it where many colours are too close to a
+        // light field to be read.
+        return if theme.mark().is_some() {
+            let pip = colour.map(|colour| Pip { colour, dim: false });
+            MultiFace {
+                pips: pip.into_iter().collect(),
+                ..plain("Group")
+            }
+        } else {
+            MultiFace {
+                text_colour: colour,
+                ..plain("Group")
+            }
         };
     };
     let routed: Vec<&Track> = ids
@@ -217,7 +239,7 @@ pub(crate) fn route_face(project: &Project, targets: &[TrackId]) -> MultiFace {
         pips: routed
             .iter()
             .map(|o| Pip {
-                colour: to_colour(o.colour),
+                colour: output_colour(theme, project, o),
                 dim: !o.mixer.active,
             })
             .collect(),
@@ -249,7 +271,7 @@ fn receiver<'a>(app: &'a App, output: &'a Track) -> Element<'a, Message> {
         // An unset destination (Main in an old project) still says so.
         return container(
             column![
-                label("Output"),
+                label(&app.theme, "Output"),
                 value_box(app, output, "(no host)".into(), true)
             ]
             .spacing(detail::LABEL_GAP),
@@ -260,7 +282,7 @@ fn receiver<'a>(app: &'a App, output: &'a Track) -> Element<'a, Message> {
     };
     container(
         column![
-            label("Output"),
+            label(&app.theme, "Output"),
             value_box(
                 app,
                 output,
@@ -296,14 +318,14 @@ fn value_box<'a>(
 
 /// The route face under an "Output" label. Pressing it opens the list in the overlay slot.
 fn route_cell(app: &App, owner: TrackId) -> Element<'_, Message> {
-    let face = route_face(app.project(), &route_targets(app, owner));
+    let face = route_face(&app.theme, app.project(), &route_targets(app, owner));
     let control = Control::new(
         ControlId::action(View::Mixer, "route", ControlOwner::Track(owner)),
         Id::RouteMenu,
         face,
     );
     let body = column![
-        label("Output"),
+        label(&app.theme, "Output"),
         app.controls().multi_face(
             control,
             Message::Outputs(OutputMessage::OpenRouteDropdown(owner))
@@ -318,11 +340,11 @@ fn route_cell(app: &App, owner: TrackId) -> Element<'_, Message> {
 
 /// The strip label, in the 10 pt line box Path and Track Delay take, so the cell stands at
 /// their 40 pt.
-fn label<'a>(name: &'a str) -> Element<'a, Message> {
+fn label<'a>(theme: &crate::control::Theme, name: &'a str) -> Element<'a, Message> {
     text(name)
         .size(detail::COMPACT_TEXT_SIZE)
         .line_height(1.0)
-        .color(DISABLED)
+        .color(theme.label_ink)
         .wrapping(text::Wrapping::None)
         .into()
 }
@@ -333,7 +355,7 @@ pub(crate) fn route_list(
     owner: TrackId,
     highlight: Option<usize>,
 ) -> (Element<'_, Message>, f32) {
-    let (rows, choices) = route_rows(app.project(), &route_targets(app, owner));
+    let (rows, choices) = route_rows(&app.theme, app.project(), &route_targets(app, owner));
     let height = multi_select::list_height(&rows);
     let list = multi_select::list(&app.theme, &rows, highlight, move |index| {
         let choice = choices[index].expect("only item rows send a choice");
@@ -478,7 +500,7 @@ mod tests {
     #[test]
     fn rows_run_main_then_outputs_then_group_with_dividers() {
         let project = project();
-        let (rows, choices) = route_rows(&project, &[TrackId(3)]);
+        let (rows, choices) = route_rows(&crate::control::LIVE_DARK, &project, &[TrackId(3)]);
         assert_eq!(
             choices,
             [
@@ -492,23 +514,46 @@ mod tests {
         );
         assert!(matches!(rows[1], Row::Divider) && matches!(rows[4], Row::Divider));
         // An ungrouped track gets no Group section, and no trailing divider.
-        let (rows, _) = route_rows(&project, &[TrackId(1)]);
+        let (rows, _) = route_rows(&crate::control::LIVE_DARK, &project, &[TrackId(1)]);
         assert_eq!(rows.len(), 4);
     }
 
     #[test]
     fn group_shows_only_when_every_target_is_grouped() {
         let project = project();
-        assert_eq!(route_rows(&project, &[TrackId(2), TrackId(3)]).0.len(), 6);
-        assert_eq!(route_rows(&project, &[TrackId(1), TrackId(3)]).0.len(), 4);
+        assert_eq!(
+            route_rows(
+                &crate::control::LIVE_DARK,
+                &project,
+                &[TrackId(2), TrackId(3)]
+            )
+            .0
+            .len(),
+            6
+        );
+        assert_eq!(
+            route_rows(
+                &crate::control::LIVE_DARK,
+                &project,
+                &[TrackId(1), TrackId(3)]
+            )
+            .0
+            .len(),
+            4
+        );
         // A group track itself cannot inherit a group.
-        assert_eq!(route_rows(&project, &[TrackId(4)]).0.len(), 4);
+        assert_eq!(
+            route_rows(&crate::control::LIVE_DARK, &project, &[TrackId(4)])
+                .0
+                .len(),
+            4
+        );
     }
 
     #[test]
     fn on_group_the_destinations_show_via_the_groups_route() {
         let project = project();
-        let (rows, _) = route_rows(&project, &[TrackId(2)]);
+        let (rows, _) = route_rows(&crate::control::LIVE_DARK, &project, &[TrackId(2)]);
         assert_eq!(
             marks(&rows),
             [
@@ -528,7 +573,11 @@ mod tests {
     fn rows_across_targets_that_differ_are_mixed() {
         let project = project();
         // Track 1 sends to Main; track 3 sends to Lights.
-        let (rows, _) = route_rows(&project, &[TrackId(1), TrackId(3)]);
+        let (rows, _) = route_rows(
+            &crate::control::LIVE_DARK,
+            &project,
+            &[TrackId(1), TrackId(3)],
+        );
         assert_eq!(
             marks(&rows),
             [Some(Mark::Mixed), None, Some(Mark::Mixed), Some(Mark::Off)]
@@ -540,18 +589,26 @@ mod tests {
         let mut project = project();
         let main = project.main.id;
         project.tracks[0].route = Route::empty();
-        assert_eq!(route_face(&project, &[TrackId(1)]).text, "No Output");
+        assert_eq!(
+            route_face(&crate::control::LIVE_DARK, &project, &[TrackId(1)]).text,
+            "No Output"
+        );
 
         project.tracks[0].route = Route::Outputs(vec![LIGHTS, VIDEO]);
         project.outputs[1].mixer.active = false;
-        let face = route_face(&project, &[TrackId(1)]);
+        let face = route_face(&crate::control::LIVE_DARK, &project, &[TrackId(1)]);
         assert_eq!(face.text, "Lights +1");
         assert_eq!(face.pips.len(), 2);
         assert!(!face.pips[0].dim && face.pips[1].dim);
         project.tracks[0].route = Route::single(main);
-        assert_eq!(route_face(&project, &[TrackId(1)]).pips.len(), 1);
+        assert_eq!(
+            route_face(&crate::control::LIVE_DARK, &project, &[TrackId(1)])
+                .pips
+                .len(),
+            1
+        );
 
-        let face = route_face(&project, &[TrackId(2)]);
+        let face = route_face(&crate::control::LIVE_DARK, &project, &[TrackId(2)]);
         assert_eq!(face.text, "Group");
         assert!(face.pips.is_empty());
         assert_eq!(
@@ -559,8 +616,24 @@ mod tests {
             Some(to_colour(project.track(TrackId(4)).unwrap().colour))
         );
 
-        assert_eq!(route_face(&project, &[TrackId(1), TrackId(2)]).text, "—");
-        assert_eq!(route_face(&project, &[TrackId(1), TrackId(3)]).text, "—");
+        assert_eq!(
+            route_face(
+                &crate::control::LIVE_DARK,
+                &project,
+                &[TrackId(1), TrackId(2)]
+            )
+            .text,
+            "—"
+        );
+        assert_eq!(
+            route_face(
+                &crate::control::LIVE_DARK,
+                &project,
+                &[TrackId(1), TrackId(3)]
+            )
+            .text,
+            "—"
+        );
     }
 
     #[test]
@@ -569,19 +642,45 @@ mod tests {
         let main = project.main.id;
         project[TrackId(1)].route = Route::Outputs(vec![main, LIGHTS]);
         project[TrackId(3)].route = Route::Outputs(vec![LIGHTS, main]);
-        let face = route_face(&project, &[TrackId(1), TrackId(3)]);
+        let face = route_face(
+            &crate::control::LIVE_DARK,
+            &project,
+            &[TrackId(1), TrackId(3)],
+        );
         assert_eq!(face.text, "Main +1");
         assert_eq!(face.pips[0].colour, to_colour(project.main.colour));
         assert_eq!(face.pips[1].colour, to_colour(project.outputs[0].colour));
+    }
+
+    /// On a light field a track's own colour can be too pale for a word, so it goes in a framed pip; and Main,
+    /// whose colour in the set is one dark grey, is drawn from the theme.
+    #[test]
+    fn in_light_the_group_is_a_pip_and_main_takes_the_themes_colour() {
+        let light = crate::control::LIVE_LIGHT;
+        let mut project = project();
+        let colour = to_colour(project.track(TrackId(4)).unwrap().colour);
+        let face = route_face(&light, &project, &[TrackId(2)]);
+        assert_eq!((face.text.as_str(), face.text_colour), ("Group", None));
+        assert_eq!(face.pips.len(), 1);
+        assert_eq!(face.pips[0].colour, colour);
+        project[TrackId(1)].route = Route::single(project.main.id);
+        let face = route_face(&light, &project, &[TrackId(1)]);
+        assert_eq!(face.pips[0].colour, light.surface_highlight);
     }
 
     #[test]
     fn face_follows_reordered_outputs() {
         let mut project = project();
         project[TrackId(1)].route = Route::Outputs(vec![LIGHTS, VIDEO]);
-        assert_eq!(route_face(&project, &[TrackId(1)]).text, "Lights +1");
+        assert_eq!(
+            route_face(&crate::control::LIVE_DARK, &project, &[TrackId(1)]).text,
+            "Lights +1"
+        );
         project.outputs.reverse();
-        assert_eq!(route_face(&project, &[TrackId(1)]).text, "Video +1");
+        assert_eq!(
+            route_face(&crate::control::LIVE_DARK, &project, &[TrackId(1)]).text,
+            "Video +1"
+        );
     }
 
     #[test]
@@ -604,10 +703,13 @@ mod tests {
         project.main.output = None;
         let main = project.main.id;
         project.tracks[0].route = Route::single(main);
-        assert_eq!(route_face(&project, &[TrackId(1)]).text, "Main (no host)");
+        assert_eq!(
+            route_face(&crate::control::LIVE_DARK, &project, &[TrackId(1)]).text,
+            "Main (no host)"
+        );
         assert!(!sends(&project.main));
         assert_eq!(route_note(&project.main, false), Some("(no host)"));
-        let (rows, _) = route_rows(&project, &[TrackId(1)]);
+        let (rows, _) = route_rows(&crate::control::LIVE_DARK, &project, &[TrackId(1)]);
         let Row::Item(item) = &rows[0] else { panic!() };
         assert!(!item.enabled);
         assert_eq!(item.note, Some("(no host)"));
@@ -618,7 +720,7 @@ mod tests {
         let mut project = project();
         project.main.output = None;
         project.outputs[1].mixer.active = false;
-        let (rows, _) = route_rows(&project, &[TrackId(2)]);
+        let (rows, _) = route_rows(&crate::control::LIVE_DARK, &project, &[TrackId(2)]);
         for (index, expected) in [
             (0, "(via group, no host)"),
             (2, "(via group)"),

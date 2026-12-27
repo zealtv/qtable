@@ -109,21 +109,18 @@ pub(crate) fn event_message(
         })
 }
 
-/// The outline the active region wears. Provisional: no Live screenshot of
-/// its focus highlight was to hand on 2026-10-11, so this uses `ControlForeground` (#b5b5b5) in place of
-/// the usual `SurfaceHighlight` border.
-pub(crate) const OUTLINE: iced::Color = crate::style::TEXT;
-
-/// Container border for a region, light when the region has focus.
-pub(crate) fn border(active: bool) -> iced::Border {
+/// Container border for a region, light when the region has focus. Provisional: no Live screenshot of
+/// its focus highlight was to hand on 2026-10-11, so the active region wears `region_focus`, in
+/// Dark `ControlForeground`, in place of the usual `SurfaceHighlight`.
+pub(crate) fn border(theme: &crate::control::Theme, active: bool) -> iced::Border {
     iced::Border {
         color: if active {
-            OUTLINE
+            theme.region_focus
         } else {
-            crate::style::HIGHLIGHT
+            theme.surface_highlight
         },
-        width: crate::style::detail::REGION_FRAME,
-        radius: crate::control::LIVE_DARK.corner_view.into(),
+        width: theme.pixels.line(crate::style::detail::REGION_FRAME),
+        radius: crate::style::detail::CORNER_VIEW.into(),
     }
 }
 

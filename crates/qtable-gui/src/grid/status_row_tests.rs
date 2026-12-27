@@ -42,6 +42,7 @@ fn status_controls_are_pinned_while_scene_rows_scroll_above_them() {
                 &project,
                 &snapshot,
                 ViewState {
+                    theme: crate::control::LIVE_DARK,
                     owner: None,
                     cell: None,
                     ghost: None,
@@ -249,11 +250,15 @@ fn pinned_status_cells_follow_the_shared_selection_for_every_column_kind() {
             ..SelectionState::default()
         };
         assert_eq!(
-            status_row::cell_background(&selection.view(models), col),
-            crate::style::HIGHLIGHT
+            status_row::cell_background(&crate::control::LIVE_DARK, &selection.view(models), col),
+            crate::control::LIVE_DARK.surface_highlight
         );
         assert_eq!(
-            status_row::cell_background(&SelectionState::default().view(models), col),
+            status_row::cell_background(
+                &crate::control::LIVE_DARK,
+                &SelectionState::default().view(models),
+                col
+            ),
             Color::from_rgb(0.20, 0.20, 0.20)
         );
     }
@@ -263,7 +268,11 @@ fn pinned_status_cells_follow_the_shared_selection_for_every_column_kind() {
         ..SelectionState::default()
     };
     assert_ne!(
-        status_row::cell_background(&selection.view(&project.tracks), &main),
-        crate::style::HIGHLIGHT
+        status_row::cell_background(
+            &crate::control::LIVE_DARK,
+            &selection.view(&project.tracks),
+            &main
+        ),
+        crate::control::LIVE_DARK.surface_highlight
     );
 }

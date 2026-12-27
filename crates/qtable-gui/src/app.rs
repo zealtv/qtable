@@ -45,6 +45,8 @@ pub(crate) struct App {
     pub(crate) control_focus: crate::drafts::ControlFocus,
     /// Colours every control reads; swapping it reskins them all.
     pub(crate) theme: crate::control::Theme,
+    /// Pixels to a point of the screen the window is on, without the zoom.
+    pub(crate) screen_scale: f32,
     pub(crate) pending_field: Option<crate::drafts::DraftKey>,
     /// Whether the last message other than `FieldEntered` reported an error or left a field's
     /// rejected value pending: what Enter's release asks.
@@ -155,6 +157,7 @@ impl App {
             detail_layout: Default::default(),
             control_focus: Default::default(),
             theme: crate::control::LIVE_DARK,
+            screen_scale: crate::zoom::SCREEN_SCALE,
             pending_field: None,
             last_message_rejected: false,
             selection: selection::SelectionState::default(),

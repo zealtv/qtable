@@ -30,6 +30,8 @@ A GitHub release carries:
 
 The binaries are plain release builds: `cargo build --release`, no features. `tools/package-macos.sh` refuses a build that carries the development hooks (the GUI's capture switches, or the engine's `dev-hooks` feature).
 
+rustc writes the paths of the sources it compiled into a program's panic messages. Both release scripts have it write `/builder` in place of the builder's home folder (`tools/home-paths.sh`), and refuse a program that still holds a path in that folder.
+
 ## Building a tag for production
 
 `tools/release.sh build vX.Y.Z` builds the tag in a temporary worktree, copies the binaries to `dist/vX.Y.Z/` and points `dist/current` at them. `tools/release.sh list` shows the builds. It builds only a tag it can trust:

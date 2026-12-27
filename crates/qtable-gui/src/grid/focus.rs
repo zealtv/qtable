@@ -2,10 +2,10 @@
 //! one rectangle per button, from the same geometry as hit-testing; the outline is drawn in
 //! the overlay layer so a focus change leaves the cached base drawing alone.
 use super::{CELL_H, FOOTER_H, GAP, Grid, Hit, Master, column_at};
-use crate::control::{LIVE_DARK, outline};
+use crate::control::outline;
+use crate::control::pixels::Frame;
 use crate::control_focus::{ControlOwner, View};
 use crate::drafts::ControlId;
-use iced::widget::canvas::Frame;
 use iced::{Point, Rectangle, Size};
 
 fn id(name: &'static str, owner: ControlOwner) -> ControlId {
@@ -93,7 +93,7 @@ impl Grid<'_> {
             return;
         };
         if let Some((_, area)) = self.buttons().find(|(id, _)| *id == focused) {
-            outline(frame, area, &LIVE_DARK);
+            outline(frame, area, &self.theme);
         }
     }
 }
@@ -134,7 +134,7 @@ impl Master<'_> {
                 .map(|s| slot_area(0.0, s, self.header_h))
         };
         if let Some(area) = area {
-            outline(frame, area, &LIVE_DARK);
+            outline(frame, area, &self.theme);
         }
     }
 }

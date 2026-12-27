@@ -113,7 +113,8 @@ A new set starts empty. In the order that gets a first message out:
 3. **Say what the track sends**: open the Browser (⌥⌘B) and drag a Control Surface onto the track.
    Under its controls, press **+ Event** and type the event's path. **+ Arg** adds a value to send with it.
 4. **Make a clip**: double-click an empty slot. In the clip's Events tab, double-click a row to
-   place a hit where the event should fire.
+   place a hit where the event should fire. ⌘R renames the clip; Tab keeps the name and goes on to the next clip in
+   the scene.
 5. **Launch it**: click the clip's ▶. Save with ⌘S.
 
 Off the Mac, the shortcuts use Ctrl in place of ⌘.
@@ -128,7 +129,7 @@ expands it again. Collapsed:
 
 - **A raised pad sends an event.** Click anywhere on it. If the event takes values, set them above the pad:
   they wait there until you hit it.
-- **A slider, dial, number box, dropdown or list sets a parameter**, and so does a dark key, which switches between Off
+- **A slider, dial, number box, dropdown or list sets a parameter**, and so does a key with a lamp, which switches between Off
   and On and shows the value it sends.
 - **The line under the controls is the message**: the address, then a box for each value. It reads out the control
   under the pointer, or else the one you last touched. The line itself never sends.
@@ -179,7 +180,7 @@ of messages, one per row (up to 128), that clips hit and a click, a note or a ke
 Triggers from the Browser (⌥⌘B), where it sits under the Control Surface, onto a clip track.
 
 Collapsed, each row is a pad: click anywhere on it to send its message. The line under the rows reads what the row under the
-pointer sends, or else the one you last clicked. A row flashes white as it fires, whether you, a note, a key or a clip fired
+pointer sends, or else the one you last clicked. A row flashes as it fires, whether you, a note, a key or a clip fired
 it. In a long list the scrollbar has a tick for each row, which lights too. A row that fired and had nothing to send keeps
 a red outline until it next sends or you retype it.
 
@@ -283,6 +284,8 @@ waves: `/pos {cos(clip.phase)} {sin(clip.phase)}` goes once round a circle on ea
 `/delay/time {ms(0.75)}` sends a dotted eighth in milliseconds at the tempo of the moment. Type them in the Message field or straight into an empty slot after
 `/`, as any message, or in a Triggers row. A message lane or row may hold a block of up to 16 messages,
 setters and comments, run top to bottom at each hit: Shift-Return adds a line and Return commits the block.
+While you type, a list offers the functions and what the track's Surface holds, each with its type and its value
+now: Return or Tab types the lit row ([The list of names](docs/expressions.md#the-list-of-names)).
 The lane header shows the message as typed, Info View says what each expression draws from, and the
 Monitor shows what was sent.
 
@@ -299,7 +302,8 @@ A message can send what a parameter on its track's Control Surface holds:
 `/event 0.0 {surface.opacity} 3000` sends the opacity the Surface would send at the hit's beat, as
 its own type. Name the parameter by its key, and add an argument's key for a parameter of several
 arguments: `{surface.pos.y}`. Right-click a parameter's control on the Surface and choose **Copy
-Reference** to get the text, then paste it into the Message field. It works inside a larger
+Reference** to get the text, then paste it into the Message field, or type `{surface.` there and choose from the
+list of its keys. It works inside a larger
 expression too: `/filter {surface.cutoff * 0.5}` sends half of it, `{pick(0, surface.opacity)}` the
 value or 0. `{target.opacity}`, the word
 qtable 4.5 used when the device was called a Target, reads the same. A reference that comes to name
@@ -421,6 +425,15 @@ A hit follows the variable or pins its own value, as it does for an address.
 The argument keeps its own control and values, and has them again when you choose another Control.
 A parameter keeps at least one argument with a control; an event need not. On Surfaces that share a
 definition each has its own value for the variable, and renaming it on one renames it on all.
+
+### Settings
+
+**Settings**, at the top beside Save As, opens with ⌘, too. What you choose there is kept on this computer, not in the set.
+
+- **MIDI** lists the MIDI input ports. Switch **Remote** on for a port to let its controller drive qtable.
+- **Display** has three choices. **Zoom** draws everything at 75, 100, 125 or 150 %; the window keeps its size, so
+  a larger zoom shows less at once. **Theme** is Dark or Light. **Meter** picks what every strip's meter draws:
+  Peak and flow, Address bands, or Raster and scope.
 
 ### The command line
 

@@ -15,7 +15,7 @@
 //! Rows share the height in whole pixels and are never under 3 px.
 use super::meter::{fault_cell, interior};
 use super::meter_bands::CELL_GAP;
-use iced::widget::canvas::Frame;
+use crate::control::pixels::Frame;
 use iced::{Color, Point, Rectangle, Size};
 use std::sync::Arc;
 
@@ -221,10 +221,7 @@ pub(crate) fn paint(frame: &mut Frame, bounds: Rectangle, raster: &Raster, ink: 
         frame.fill_rectangle(
             piece.rect.position(),
             piece.rect.size(),
-            Color {
-                a: ink.a * alpha * keeps,
-                ..ink
-            },
+            super::theme::faded(ink, alpha * keeps),
         );
     }
 }

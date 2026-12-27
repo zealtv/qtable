@@ -21,7 +21,7 @@ use crate::info::Id;
 use crate::messages::Message;
 use crate::source_name::Namer;
 use crate::style::detail;
-use iced::widget::{Space, column, container, responsive, row, scrollable};
+use iced::widget::{Space, column, container, responsive, row, scrollable, text};
 use iced::{Element, Length, Size, Task};
 use qtable_engine::model::{
     DeviceId, DeviceKind, MonitorDevice, MonitorView, Project, TrackId, TrackKind,
@@ -610,7 +610,8 @@ fn body(app: &App, size: Size) -> Element<'_, Message> {
     }
     let list: Element<'_, Message> = if count == 0 {
         let dim = |words: String| {
-            container(device_layout::title_text(app.theme, words, false))
+            let words = text(words).size(detail::TEXT_SIZE);
+            container(words.color(app.theme.label_ink))
                 .height(Length::Fill)
                 .clip(true)
         };
@@ -631,7 +632,8 @@ fn body(app: &App, size: Size) -> Element<'_, Message> {
     } else {
         let above = range.start as f32 * PITCH;
         let below = (count - range.end) as f32 * PITCH;
-        scrollable(
+        crate::control::viewport::scrolled(
+            app.theme.pixels,
             column![Space::new().height(above)]
                 .extend(built)
                 .push(Space::new().height(below))
@@ -639,13 +641,15 @@ fn body(app: &App, size: Size) -> Element<'_, Message> {
                     right: detail::DEVICE_SCROLL_GUTTER,
                     ..Default::default()
                 }),
+            |shown| {
+                scrollable(shown)
+                    .id(rows_id())
+                    .direction(scrollable::Direction::Vertical(detail::scrollbar()))
+                    .on_scroll(|viewport| msg(Action::Scrolled(viewport.absolute_offset().y)))
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+            },
         )
-        .id(rows_id())
-        .direction(scrollable::Direction::Vertical(detail::scrollbar()))
-        .on_scroll(|viewport| msg(Action::Scrolled(viewport.absolute_offset().y)))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
     };
     column![
         scope_line(app, &shown, inner),

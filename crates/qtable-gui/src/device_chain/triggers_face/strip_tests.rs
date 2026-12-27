@@ -347,9 +347,9 @@ fn open_the_selected_rows_tick_takes_the_selection_colour() {
 #[test]
 #[ignore = "prints times"]
 fn strip_cost() {
+    use crate::control::pixels::Frame;
     use iced::advanced::widget::Tree;
     use iced::advanced::{Layout, layout, renderer};
-    use iced::widget::canvas::Frame;
     let median = |mut took: Vec<f64>| {
         took.sort_by(f64::total_cmp);
         took[took.len() / 2]
@@ -392,7 +392,11 @@ fn strip_cost() {
             for _ in 0..200 {
                 let start = Instant::now();
                 let ticks = strip::Ticks::of(app, (id, device.triggers().unwrap(), true), rows);
-                let mut frame = Frame::new(&renderer, iced::Size::new(9.0, 118.0));
+                let mut frame = Frame::new(
+                    &renderer,
+                    crate::control::pixels::Pixels::UNFITTED,
+                    iced::Size::new(9.0, 118.0),
+                );
                 ticks.paint(&mut frame);
                 std::hint::black_box(frame.into_geometry());
                 strip.push(start.elapsed().as_secs_f64() * 1e6);

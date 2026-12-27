@@ -21,10 +21,22 @@ pub(crate) struct Window {
     pub(crate) app: App,
     size: Size,
     tree: Tree,
-    renderer: iced::Renderer,
+    pub(crate) renderer: iced::Renderer,
     clock: crate::gesture_clock::test::Clock,
     pub(crate) cursor: Point,
+    /// Draw with the pointer where it is, not outside the window.
+    pub(crate) pointer_drawn: bool,
+    /// The ink of text given none, in place of the one the running app hands down.
+    pub(crate) default_ink: Option<iced::Color>,
+    /// How long the last picture took before the renderer had it.
+    pub(crate) built: Duration,
+    /// When it was made, and drawn as at: a caret blinks by the machine's clock, and one drawn before the
+    /// last key always shows, so two pictures of a window are the same.
+    made: iced::time::Instant,
 }
+
+/// Where a drop may land is noted as it is drawn, however small.
+pub(crate) const ANY_SCALE: f32 = 0.05;
 
 impl Window {
     pub(crate) fn new(app: App) -> Self {
@@ -35,6 +47,10 @@ impl Window {
             renderer: crate::grid::test_renderer(),
             clock: crate::gesture_clock::test::Clock::new(),
             cursor: Point::ORIGIN,
+            pointer_drawn: false,
+            default_ink: None,
+            built: Duration::ZERO,
+            made: iced::time::Instant::now(),
         }
     }
 
@@ -43,25 +59,40 @@ impl Window {
         self
     }
 
+    /// Lays the window out at another size, as iced does for a new zoom: the app hears nothing of it.
+    pub(crate) fn resize(&mut self, size: Size) {
+        self.size = size;
+    }
+
+    pub(crate) fn size(&self) -> Size {
+        self.size
+    }
+
     /// Long enough that the next click begins afresh, and is no second click of a double one.
     pub(crate) fn rest(&mut self) {
         self.clock.advance(Duration::from_secs(1));
     }
 
     pub(crate) fn event(&mut self, event: Event) {
+        self.events(vec![event]);
+    }
+
+    /// `events` in one frame, as iced takes what came since the last: what lies over the window hears all of
+    /// them first, then the window each that was left, and then the app.
+    pub(crate) fn events(&mut self, events: Vec<Event>) {
+        use iced::event::Status;
         self.clock.advance(Duration::from_millis(20));
         let mut messages = vec![];
-        let captured = {
+        let mut statuses = vec![Status::Ignored; events.len()];
+        {
             let mut widget = crate::view::view(&self.app);
             self.tree.diff(&widget);
             let limits = layout::Limits::new(Size::ZERO, self.size);
             let node = widget
                 .as_widget_mut()
                 .layout(&mut self.tree, &self.renderer, &limits);
-            // An open list hears it first, and the window only what the list leaves.
             let screen = Rectangle::with_size(self.size);
             let mut cursor = mouse::Cursor::Available(self.cursor);
-            let mut shell = Shell::new(&mut messages);
             if let Some(mut overlay) = widget.as_widget_mut().overlay(
                 &mut self.tree,
                 Layout::new(&node),
@@ -71,23 +102,31 @@ impl Window {
             ) {
                 let overlay = overlay.as_overlay_mut();
                 let node = overlay.layout(&self.renderer, self.size);
-                overlay.update(
-                    &event,
-                    Layout::new(&node),
-                    cursor,
-                    &self.renderer,
-                    &mut iced::advanced::clipboard::Null,
-                    &mut shell,
-                );
+                for (event, status) in events.iter().zip(&mut statuses) {
+                    let mut shell = Shell::new(&mut messages);
+                    overlay.update(
+                        event,
+                        Layout::new(&node),
+                        cursor,
+                        &self.renderer,
+                        &mut iced::advanced::clipboard::Null,
+                        &mut shell,
+                    );
+                    *status = shell.event_status();
+                }
                 let pointer = overlay.mouse_interaction(Layout::new(&node), cursor, &self.renderer);
                 if pointer != mouse::Interaction::None {
                     cursor = mouse::Cursor::Unavailable;
                 }
             }
-            if !shell.is_event_captured() {
+            for (event, status) in events.iter().zip(&mut statuses) {
+                if *status == Status::Captured {
+                    continue;
+                }
+                let mut shell = Shell::new(&mut messages);
                 widget.as_widget_mut().update(
                     &mut self.tree,
-                    &event,
+                    event,
                     Layout::new(&node),
                     cursor,
                     &self.renderer,
@@ -95,15 +134,16 @@ impl Window {
                     &mut shell,
                     &screen,
                 );
+                *status = shell.event_status();
             }
-            shell.is_event_captured()
-        };
-        let status = if captured {
-            iced::event::Status::Captured
-        } else {
-            iced::event::Status::Ignored
-        };
-        messages.extend(crate::window_event(event, status));
+        }
+        if self.app.device_drag.is_some() {
+            // The running app has drawn since it last built its view, which is what notes where a
+            // drop may land.
+            self.picture(ANY_SCALE);
+        }
+        let heard = events.into_iter().zip(statuses);
+        messages.extend(heard.filter_map(|(event, status)| crate::window_event(event, status)));
         messages.push(Message::Tick);
         let tasks: Vec<_> = messages
             .into_iter()
@@ -116,6 +156,11 @@ impl Window {
 
     /// Whether anything shows over the window: a dropdown's list, or a tooltip.
     pub(crate) fn covered(&mut self) -> bool {
+        self.cover().is_some()
+    }
+
+    /// Where that lies.
+    pub(crate) fn cover(&mut self) -> Option<Rectangle> {
         let mut widget = crate::view::view(&self.app);
         self.tree.diff(&widget);
         let limits = layout::Limits::new(Size::ZERO, self.size);
@@ -129,7 +174,12 @@ impl Window {
             &Rectangle::with_size(self.size),
             iced::Vector::ZERO,
         );
-        overlay.is_some()
+        let node = overlay?.as_overlay_mut().layout(&self.renderer, self.size);
+        // A group of lists fills the window; the list is inside it.
+        fn list(layout: Layout<'_>) -> Rectangle {
+            layout.children().next().map_or(layout.bounds(), list)
+        }
+        Some(list(Layout::new(&node)))
     }
 
     pub(crate) fn operate(&mut self, operation: &mut dyn Operation) {
@@ -178,6 +228,10 @@ impl Window {
                     iced_runtime::Action::Output(message) => {
                         pending.push(crate::update::update(&mut self.app, message));
                     }
+                    // The window has no iced window behind it, so what is asked of one goes nowhere.
+                    iced_runtime::Action::Window(iced_runtime::window::Action::GetLatest(to)) => {
+                        let _ = to.send(None);
+                    }
                     other => panic!("unexpected action in a widget task: {other:?}"),
                 }
             }
@@ -212,6 +266,21 @@ impl Window {
     }
 
     pub(crate) fn chord(&mut self, key: Key, modifiers: keyboard::Modifiers) {
+        for event in Self::press(key, modifiers) {
+            self.event(event);
+        }
+    }
+
+    /// Every key of `keys` down and up in one frame.
+    pub(crate) fn at_once(&mut self, keys: impl IntoIterator<Item = (Key, keyboard::Modifiers)>) {
+        let keys = keys.into_iter();
+        self.events(
+            keys.flat_map(|(key, held)| Self::press(key, held))
+                .collect(),
+        );
+    }
+
+    fn press(key: Key, modifiers: keyboard::Modifiers) -> [Event; 2] {
         let text = match &key {
             Key::Character(text) => Some(text.clone()),
             Key::Named(Named::Space) => Some(" ".into()),
@@ -219,7 +288,7 @@ impl Window {
         };
         let physical_key =
             keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified);
-        self.event(Event::Keyboard(keyboard::Event::KeyPressed {
+        let down = keyboard::Event::KeyPressed {
             key: key.clone(),
             modified_key: key.clone(),
             physical_key,
@@ -227,14 +296,15 @@ impl Window {
             modifiers,
             text,
             repeat: false,
-        }));
-        self.event(Event::Keyboard(keyboard::Event::KeyReleased {
+        };
+        let up = keyboard::Event::KeyReleased {
             key: key.clone(),
             modified_key: key,
             physical_key,
             location: keyboard::Location::Standard,
             modifiers,
-        }));
+        };
+        [Event::Keyboard(down), Event::Keyboard(up)]
     }
 
     pub(crate) fn type_text(&mut self, text: &str) {
@@ -248,10 +318,28 @@ impl Window {
     }
 }
 
+/// The least sizes `task` asks the window to take.
+pub(crate) fn window_actions(task: iced::Task<Message>) -> Vec<Option<Size>> {
+    use iced::futures::{FutureExt, StreamExt};
+    use iced_runtime::{Action, window};
+    let mut stream = iced_runtime::task::into_stream(task).expect("something is asked");
+    let mut asked = vec![];
+    while let Some(Some(action)) = stream.next().now_or_never() {
+        match action {
+            Action::Window(window::Action::GetLatest(to)) => {
+                to.send(Some(iced::window::Id::unique())).unwrap();
+            }
+            Action::Window(window::Action::SetMinSize(_, size)) => asked.push(size),
+            other => panic!("unexpected action: {other:?}"),
+        }
+    }
+    asked
+}
+
 /// A window with a control to type at, and how to read the value the set holds for it.
 pub(crate) struct Face {
     pub(crate) window: Window,
-    control: ControlId,
+    pub(crate) control: ControlId,
     value: Box<dyn Fn(&App) -> f64>,
 }
 
@@ -449,29 +537,35 @@ impl Window {
     }
 
     /// A picture of the window, two pixels to the point, with the pointer outside it.
-    pub(crate) fn picture(&mut self) -> Vec<u8> {
-        self.draw(2.0, true)
+    pub(crate) fn picture(&mut self, scale: f32) -> Vec<u8> {
+        self.draw(scale, true)
     }
 
     /// The window at `scale` pixels to the point. A button draws disabled until its first redraw, which
     /// lasts no longer than its widget: with `redraw` every button has had one.
     fn draw(&mut self, scale: f32, redraw: bool) -> Vec<u8> {
         use iced::advanced::{Renderer as _, renderer::Headless};
+        let started = std::time::Instant::now();
         let mut widget = crate::view::view(&self.app);
         self.tree.diff(&widget);
         let limits = layout::Limits::new(Size::ZERO, self.size);
         let node = widget
             .as_widget_mut()
             .layout(&mut self.tree, &self.renderer, &limits);
-        let now = iced::window::Event::RedrawRequested(iced::time::Instant::now());
+        let now = iced::window::Event::RedrawRequested(self.made);
         let event = redraw.then_some(Event::Window(now));
+        let cursor = if self.pointer_drawn {
+            mouse::Cursor::Available(self.cursor)
+        } else {
+            mouse::Cursor::Unavailable
+        };
         let mut messages = vec![];
         if let Some(event) = &event {
             widget.as_widget_mut().update(
                 &mut self.tree,
                 event,
                 Layout::new(&node),
-                mouse::Cursor::Unavailable,
+                cursor,
                 &self.renderer,
                 &mut iced::advanced::clipboard::Null,
                 &mut Shell::new(&mut messages),
@@ -479,14 +573,19 @@ impl Window {
             );
         }
         self.renderer.reset(Rectangle::with_size(self.size));
-        let style = iced::advanced::renderer::Style::default();
+        // What the running app hands down: text with no colour of its own takes the theme's.
+        let theme = crate::style::live_theme(&self.app.theme);
+        let base = crate::style::window(&self.app.theme, &theme);
+        let style = iced::advanced::renderer::Style {
+            text_color: self.default_ink.unwrap_or(base.text_color),
+        };
         widget.as_widget().draw(
             &self.tree,
             &mut self.renderer,
-            &iced::Theme::Dark,
+            &theme,
             &style,
             Layout::new(&node),
-            mouse::Cursor::Unavailable,
+            cursor,
             &Rectangle::with_size(self.size),
         );
         let overlay = widget.as_widget_mut().overlay(
@@ -502,7 +601,7 @@ impl Window {
                 overlay.as_overlay_mut().update(
                     event,
                     Layout::new(&node),
-                    mouse::Cursor::Unavailable,
+                    cursor,
                     &self.renderer,
                     &mut iced::advanced::clipboard::Null,
                     &mut Shell::new(&mut messages),
@@ -512,19 +611,20 @@ impl Window {
                 .with_layer(Rectangle::with_size(self.size), |renderer| {
                     overlay.as_overlay_mut().draw(
                         renderer,
-                        &iced::Theme::Dark,
+                        &theme,
                         &style,
                         Layout::new(&node),
-                        mouse::Cursor::Unavailable,
+                        cursor,
                     );
                 });
         }
+        self.built = started.elapsed();
         let size = Size::new(
             (self.size.width * scale) as u32,
             (self.size.height * scale) as u32,
         );
         self.renderer
-            .screenshot(size, scale, self.app.theme.desktop)
+            .screenshot(size, scale, base.background_color)
             .to_vec()
     }
 }

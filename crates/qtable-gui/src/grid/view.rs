@@ -13,6 +13,7 @@ use qtable_engine::model::{Project, SceneId, TrackId};
 use std::rc::Rc;
 
 pub struct ViewState<'a> {
+    pub theme: crate::control::Theme,
     pub selected: Option<Selection>,
     /// Every selected clip, `selected` among them (`SelectionState::selected_clips`).
     pub selected_clips: Vec<Selection>,
@@ -181,6 +182,7 @@ fn build<'a, M: 'a>(
     }: Extras<'a, M>,
 ) -> Element<'a, M> {
     let ViewState {
+        theme,
         selected,
         selected_clips,
         ghost,
@@ -240,6 +242,7 @@ fn build<'a, M: 'a>(
         })
         .collect();
     let grid = Grid {
+        theme,
         drag: Rc::clone(&header_gestures.tracks),
         pointer: header_gestures.pointer.clone(),
         drag_viewport: Default::default(),
@@ -289,6 +292,7 @@ fn build<'a, M: 'a>(
         columns: output_columns,
     });
     let scene_area = super::scene_area::OutputArea {
+        theme,
         drag: Rc::clone(&header_gestures.outputs),
         pointer: header_gestures.pointer.clone(),
         drag_viewport: Default::default(),
@@ -306,6 +310,7 @@ fn build<'a, M: 'a>(
     };
     let main_w = super::width::of(&project.main);
     let master = Master {
+        theme,
         header_h,
         width: main_w,
         pointer: header_gestures.pointer.clone(),
@@ -380,26 +385,29 @@ fn build<'a, M: 'a>(
             &layout.columns,
             &layout.xs,
             device_drag,
+            theme,
         );
         let mut layers = stack![canvas];
         let editors = [rename_layer(project, &layout, rename.as_ref())];
         for editor in editors.into_iter().flatten() {
             layers = layers.push(editor.width(width).height(content_h));
         }
-        let clips = scrollable(layers)
-            .id(iced::widget::Id::new(CLIP_COLUMNS))
-            .direction(scrollable::Direction::Horizontal(
-                scrollable::Scrollbar::hidden(),
-            ))
-            .on_scroll(move |v| {
-                wrap(Action::ScrollColumns {
-                    region: qtable_engine::model::Region::Tracks,
-                    footer: false,
-                    offset: v.absolute_offset().x.round() as u32,
+        let clips = crate::control::viewport::scrolled(theme.pixels, layers, |shown| {
+            scrollable(shown)
+                .id(iced::widget::Id::new(CLIP_COLUMNS))
+                .direction(scrollable::Direction::Horizontal(
+                    scrollable::Scrollbar::hidden(),
+                ))
+                .on_scroll(move |v| {
+                    wrap(Action::ScrollColumns {
+                        region: qtable_engine::model::Region::Tracks,
+                        footer: false,
+                        offset: v.absolute_offset().x.round() as u32,
+                    })
                 })
-            })
-            .width(Length::Fill)
-            .height(Length::Fixed(content_h));
+                .width(Length::Fill)
+                .height(Length::Fixed(content_h))
+        });
         let output_width = if between_width > 0.0 {
             scene_area.layout.end().max(between_width)
         } else {
@@ -413,22 +421,25 @@ fn build<'a, M: 'a>(
             &output_layout.columns,
             &output_layout.xs,
             device_drag,
+            theme,
         );
         let output_layers = stack![canvas];
-        let outputs = scrollable(output_layers)
-            .id(iced::widget::Id::new(OUTPUT_COLUMNS))
-            .on_scroll(move |v| {
-                wrap(Action::ScrollColumns {
-                    region: qtable_engine::model::Region::Outputs,
-                    footer: false,
-                    offset: v.absolute_offset().x.round() as u32,
+        let outputs = crate::control::viewport::scrolled(theme.pixels, output_layers, |shown| {
+            scrollable(shown)
+                .id(iced::widget::Id::new(OUTPUT_COLUMNS))
+                .on_scroll(move |v| {
+                    wrap(Action::ScrollColumns {
+                        region: qtable_engine::model::Region::Outputs,
+                        footer: false,
+                        offset: v.absolute_offset().x.round() as u32,
+                    })
                 })
-            })
-            .direction(scrollable::Direction::Horizontal(
-                scrollable::Scrollbar::hidden(),
-            ))
-            .width(Length::Fixed(between_width))
-            .height(Length::Fixed(content_h));
+                .direction(scrollable::Direction::Horizontal(
+                    scrollable::Scrollbar::hidden(),
+                ))
+                .width(Length::Fixed(between_width))
+                .height(Length::Fixed(content_h))
+        });
         let gutter = || {
             let mut area = scene_area.clone();
             area.visible = false;
@@ -437,20 +448,22 @@ fn build<'a, M: 'a>(
         // The track header row stays pinned above the scrolling slot rows, as in Live: the same
         // canvases, one header row tall, mirrored horizontally with the columns beneath.
         let header_scroll = |canvas: Element<'a, M>, id: &'static str, region, width: Length| {
-            scrollable(canvas)
-                .id(iced::widget::Id::new(id))
-                .direction(scrollable::Direction::Horizontal(
-                    scrollable::Scrollbar::hidden(),
-                ))
-                .on_scroll(move |v| {
-                    wrap(Action::ScrollColumns {
-                        region,
-                        footer: true,
-                        offset: v.absolute_offset().x.round() as u32,
+            crate::control::viewport::scrolled(theme.pixels, canvas, |shown| {
+                scrollable(shown)
+                    .id(iced::widget::Id::new(id))
+                    .direction(scrollable::Direction::Horizontal(
+                        scrollable::Scrollbar::hidden(),
+                    ))
+                    .on_scroll(move |v| {
+                        wrap(Action::ScrollColumns {
+                            region,
+                            footer: true,
+                            offset: v.absolute_offset().x.round() as u32,
+                        })
                     })
-                })
-                .width(width)
-                .height(Length::Fixed(header_h))
+                    .width(width)
+                    .height(Length::Fixed(header_h))
+            })
         };
         let mut track_header_layers = stack![
             Element::from(grid.clone().with_help(width.max(track_viewport), header_h)).map(wrap)
@@ -467,6 +480,7 @@ fn build<'a, M: 'a>(
                 &layout.columns,
                 &layout.xs,
                 device_drag,
+                theme,
             ),
             HEADER_COLUMNS,
             qtable_engine::model::Region::Tracks,
@@ -486,6 +500,7 @@ fn build<'a, M: 'a>(
                 &output_layout.columns,
                 &output_layout.xs,
                 device_drag,
+                theme,
             ),
             OUTPUT_HEADER_COLUMNS,
             qtable_engine::model::Region::Outputs,
@@ -507,7 +522,8 @@ fn build<'a, M: 'a>(
                 device_geometry.clone(),
                 &main_layout.columns,
                 &main_layout.xs,
-                device_drag
+                device_drag,
+                theme,
             ),
         ]
         .width(Length::Fill)
@@ -524,7 +540,8 @@ fn build<'a, M: 'a>(
                     device_geometry.clone(),
                     &main_layout.columns,
                     &main_layout.xs,
-                    device_drag
+                    device_drag,
+                    theme,
                 ),
                 scene_editor_layer(project, name_editor.as_ref(), header_h, main_w),
                 (main_w, content_h),
@@ -538,15 +555,19 @@ fn build<'a, M: 'a>(
             let viewport = crate::control::viewport::Viewport::default();
             scene_layers = scene_layers.push(
                 crate::control::viewport::report(
-                    iced::widget::canvas(super::scene_drag::SceneDrag {
-                        main_w,
-                        viewport: viewport.clone(),
-                        pointer: header_gestures.pointer.clone(),
-                        header_h,
-                        scenes: &project.scenes,
-                        selected: selected_scenes,
-                        revision,
-                    })
+                    crate::control::pixels::Canvas::new(
+                        theme.pixels,
+                        super::scene_drag::SceneDrag {
+                            theme,
+                            main_w,
+                            viewport: viewport.clone(),
+                            pointer: header_gestures.pointer.clone(),
+                            header_h,
+                            scenes: &project.scenes,
+                            selected: selected_scenes,
+                            revision,
+                        },
+                    )
                     .width(Length::Fill)
                     .height(Length::Fixed(content_h)),
                     viewport,
@@ -554,20 +575,22 @@ fn build<'a, M: 'a>(
                 .map(wrap),
             );
         }
-        let rows = scrollable(scene_layers)
-            .id(iced::widget::Id::new(SCENE_ROWS))
-            // The shared rail would cover Main's scene numbers when the Detail View
-            // reduces the viewport. Keep wheel/trackpad scrolling across the rows.
-            .direction(scrollable::Direction::Vertical(
-                scrollable::Scrollbar::hidden(),
-            ))
-            .on_scroll(move |v| {
-                wrap(Action::ScrollScenes {
-                    offset: v.absolute_offset().y.round() as u32,
+        let rows = crate::control::viewport::scrolled(theme.pixels, scene_layers, |shown| {
+            scrollable(shown)
+                .id(iced::widget::Id::new(SCENE_ROWS))
+                // The shared rail would cover Main's scene numbers when the Detail View
+                // reduces the viewport. Keep wheel/trackpad scrolling across the rows.
+                .direction(scrollable::Direction::Vertical(
+                    scrollable::Scrollbar::hidden(),
+                ))
+                .on_scroll(move |v| {
+                    wrap(Action::ScrollScenes {
+                        offset: v.absolute_offset().y.round() as u32,
+                    })
                 })
-            })
-            .width(Length::Fill)
-            .height(Length::Fixed(body_h));
+                .width(Length::Fill)
+                .height(Length::Fixed(body_h))
+        });
         // Opaque, so the header row's copy scrolled beneath never answers the pointer as well.
         let rows = stack![
             crate::control::viewport::clip_top(rows, header_h),
@@ -584,6 +607,7 @@ fn build<'a, M: 'a>(
         if let Some(build) = &band_cell {
             for &row in open_rows {
                 pinned = pinned.push(band::tracks(
+                    &theme,
                     &layout,
                     &grid.selection_view(),
                     &|owner, fit| build(row, owner, fit),
@@ -591,29 +615,39 @@ fn build<'a, M: 'a>(
                 ));
             }
         }
-        let continuation = iced::widget::canvas(super::header::DropContinuation(grid.clone()))
-            .width(Length::Fixed(width))
-            .height(Length::Fixed(footer_h + band_h));
-        let footer_tracks = scrollable(stack![pinned, Element::from(continuation).map(wrap)])
-            .id(iced::widget::Id::new(FOOTER_COLUMNS))
-            // Observed 2026-10-12: Live shows a subtle scrollbar at the bottom when tracks overflow
-            // (this revises his 2026-10-11 "no scrollbars"). The clips above stay railless.
-            .direction(scrollable::Direction::Horizontal(
-                crate::style::detail::overlay_scrollbar(),
-            ))
-            .on_scroll(move |v| {
-                wrap(Action::ScrollColumns {
-                    region: qtable_engine::model::Region::Tracks,
-                    footer: true,
-                    offset: v.absolute_offset().x.round() as u32,
-                })
-            })
-            .width(Length::Fill)
-            .height(Length::Fixed(footer_h + band_h));
+        let continuation = crate::control::pixels::Canvas::new(
+            theme.pixels,
+            super::header::DropContinuation(grid.clone()),
+        )
+        .width(Length::Fixed(width))
+        .height(Length::Fixed(footer_h + band_h));
+        let footer_tracks = crate::control::viewport::scrolled(
+            theme.pixels,
+            stack![pinned, Element::from(continuation).map(wrap)],
+            |shown| {
+                scrollable(shown)
+                    .id(iced::widget::Id::new(FOOTER_COLUMNS))
+                    // Observed 2026-10-12: Live shows a subtle scrollbar at the bottom when tracks overflow
+                    // (this revises his 2026-10-11 "no scrollbars"). The clips above stay railless.
+                    .direction(scrollable::Direction::Horizontal(
+                        crate::style::detail::overlay_scrollbar(),
+                    ))
+                    .on_scroll(move |v| {
+                        wrap(Action::ScrollColumns {
+                            region: qtable_engine::model::Region::Tracks,
+                            footer: true,
+                            offset: v.absolute_offset().x.round() as u32,
+                        })
+                    })
+                    .width(Length::Fill)
+                    .height(Length::Fixed(footer_h + band_h))
+            },
+        );
         let mut status = master.clone();
         status.status_row = true;
         let status_tip = |width: f32, label: &'static str| {
             crate::control::tooltip(
+                &theme,
                 Space::new()
                     .width(Length::Fixed(width))
                     .height(Length::Fixed(FOOTER_H)),
@@ -630,10 +664,14 @@ fn build<'a, M: 'a>(
         .width(Length::Fixed(main_w));
         let status = iced::widget::stack![status.with_help(main_w, FOOTER_H), tips];
         let output_content_width = output_layout.end().max(between_width);
-        let output_status = iced::widget::Canvas::new(super::status_row::Outputs {
-            layout: Rc::clone(&output_layout),
-            selection: scene_area.selection(),
-        })
+        let output_status = crate::control::pixels::Canvas::new(
+            theme.pixels,
+            super::status_row::Outputs {
+                theme,
+                layout: Rc::clone(&output_layout),
+                selection: scene_area.selection(),
+            },
+        )
         .width(Length::Fixed(output_content_width))
         .height(Length::Fixed(FOOTER_H));
         let mut output_pinned = column![output_status]
@@ -647,6 +685,7 @@ fn build<'a, M: 'a>(
         {
             for &row in open_rows {
                 output_pinned = output_pinned.push(band::tracks(
+                    &theme,
                     &output_layout,
                     &scene_area.selection(),
                     &|owner, fit| build(row, owner, fit),
@@ -654,20 +693,23 @@ fn build<'a, M: 'a>(
                 ));
             }
         }
-        let output_footer = scrollable(output_pinned)
-            .id(iced::widget::Id::new(OUTPUT_FOOTER_COLUMNS))
-            .direction(scrollable::Direction::Horizontal(
-                scrollable::Scrollbar::hidden(),
-            ))
-            .on_scroll(move |v| {
-                wrap(Action::ScrollColumns {
-                    region: qtable_engine::model::Region::Outputs,
-                    footer: true,
-                    offset: v.absolute_offset().x.round() as u32,
-                })
-            })
-            .width(Length::Fixed(between_width))
-            .height(Length::Fixed(footer_h + band_h));
+        let output_footer =
+            crate::control::viewport::scrolled(theme.pixels, output_pinned, |shown| {
+                scrollable(shown)
+                    .id(iced::widget::Id::new(OUTPUT_FOOTER_COLUMNS))
+                    .direction(scrollable::Direction::Horizontal(
+                        scrollable::Scrollbar::hidden(),
+                    ))
+                    .on_scroll(move |v| {
+                        wrap(Action::ScrollColumns {
+                            region: qtable_engine::model::Region::Outputs,
+                            footer: true,
+                            offset: v.absolute_offset().x.round() as u32,
+                        })
+                    })
+                    .width(Length::Fixed(between_width))
+                    .height(Length::Fixed(footer_h + band_h))
+            });
         let main_selection = crate::selection::SelectionView {
             models: &project.tracks,
             tracks: selected_tracks,
@@ -680,6 +722,7 @@ fn build<'a, M: 'a>(
         if let Some(build) = &band_cell {
             for &row in open_rows {
                 main_band = main_band.push(band::tracks(
+                    &theme,
                     &main_layout,
                     &main_selection,
                     &|owner, fit| build(row, owner, fit),
@@ -689,7 +732,7 @@ fn build<'a, M: 'a>(
         }
         let mut main_footer = column![Element::from(status).map(wrap)].width(Length::Fixed(main_w));
         if map_mode {
-            main_footer = main_footer.push(super::navigation::view(selected_row).map(wrap));
+            main_footer = main_footer.push(super::navigation::view(theme, selected_row).map(wrap));
         }
         let footer =
             row![footer_tracks, output_footer, main_footer.push(main_band)].spacing(REGION_GAP);
@@ -800,12 +843,12 @@ const ADD_TRACK_GAP_W: f32 = 230.0;
 const REGION_GAP: f32 = 6.0;
 /// Room kept clear on Main's right edge for the scene number.
 const SCENE_NUMBER_W: f32 = 18.0;
-const CLIP_COLUMNS: &str = "session-clip-columns";
-const FOOTER_COLUMNS: &str = "session-footer-columns";
-const OUTPUT_COLUMNS: &str = "session-output-columns";
-const OUTPUT_FOOTER_COLUMNS: &str = "session-output-footer-columns";
-const HEADER_COLUMNS: &str = "session-header-columns";
-const OUTPUT_HEADER_COLUMNS: &str = "session-output-header-columns";
+pub(super) const CLIP_COLUMNS: &str = "session-clip-columns";
+pub(super) const FOOTER_COLUMNS: &str = "session-footer-columns";
+pub(super) const OUTPUT_COLUMNS: &str = "session-output-columns";
+pub(super) const OUTPUT_FOOTER_COLUMNS: &str = "session-output-footer-columns";
+pub(super) const HEADER_COLUMNS: &str = "session-header-columns";
+pub(super) const OUTPUT_HEADER_COLUMNS: &str = "session-output-header-columns";
 pub(super) const SCENE_ROWS: &str = "session-scene-rows";
 
 /// Mirror horizontal scrolling between the clips, the pinned header row and the pinned stop row

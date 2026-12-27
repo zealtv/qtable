@@ -304,7 +304,7 @@ fn painting_draws_every_state_and_odd_boxes_without_trouble() {
         Size::new(6., 40.),
         Size::new(0., 0.),
     ] {
-        let mut frame = Frame::new(&renderer, size);
+        let mut frame = Frame::new(&renderer, crate::control::pixels::Pixels::UNFITTED, size);
         paint(
             &mut frame,
             Rectangle::with_size(size),

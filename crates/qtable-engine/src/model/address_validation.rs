@@ -8,8 +8,7 @@ pub fn validate_address_part(part: &str) -> ModelResult {
         let reason = match character {
             ' ' => Some("space".to_owned()),
             '\0' => Some("NUL".to_owned()),
-            '{' | '}' => Some(format!("'{character}': a variable goes in the Target Path")),
-            '#' | '*' | ',' | '/' | '?' | '[' | ']' => Some(format!("'{character}'")),
+            '{' | '}' | '#' | '*' | ',' | '/' | '?' | '[' | ']' => Some(format!("'{character}'")),
             _ => None,
         };
         if let Some(reason) = reason {
@@ -19,13 +18,25 @@ pub fn validate_address_part(part: &str) -> ModelResult {
     Ok(())
 }
 
-/// Validate a complete literal address; slashes separate its parts.
+/// Validate a complete literal address, a Path or an entry's; slashes separate its parts. A brace in one is
+/// most likely a variable's, so it says where those go. A message's address says its own
+/// (`MessagePath::parse`).
 pub fn validate_address(address: &str) -> ModelResult {
     validate_stored_address(address)?;
     for part in address.split('/') {
-        validate_address_part(part)?;
+        validate_address_part(part).map_err(|error| {
+            advise_brace(error, || ": a variable goes in the Target Path".into())
+        })?;
     }
     Ok(())
+}
+
+/// `error` from [`validate_address_part`] with `advice` after it, where the character refused is a brace.
+pub(super) fn advise_brace(error: ModelError, advice: impl FnOnce() -> String) -> ModelError {
+    match error.0.ends_with("'{'") || error.0.ends_with("'}'") {
+        true => ModelError(error.0 + &advice()),
+        false => error,
+    }
 }
 
 /// Previous file rules. New character restrictions must not prevent repairing old sets, with one

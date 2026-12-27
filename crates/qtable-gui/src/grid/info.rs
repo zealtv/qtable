@@ -3,9 +3,9 @@ use super::{
     Action, CELL_H, GAP, Grid, Hit, Master, column_at, hit_test_layout, master_hit_test, status_row,
 };
 use crate::control::help::Identity;
+use crate::control::pixels::Canvas;
 use crate::control_focus::region as focus_region;
 use crate::info::{Id, region_declaring};
-use iced::widget::canvas;
 use iced::{Element, Length, Point, Rectangle, Size};
 use qtable_engine::model::{ControlRef, TransportControl};
 
@@ -19,7 +19,7 @@ impl<'a> Grid<'a> {
         crate::control::viewport::report(
             focus_region(
                 region_declaring(
-                    canvas(self.clone())
+                    Canvas::new(self.theme.pixels, self.clone())
                         .width(Length::Fixed(width))
                         .height(Length::Fixed(height)),
                     move |p, _| hover.info_at(p),
@@ -48,7 +48,8 @@ impl<'a> Grid<'a> {
                     .identity_at(region.center())
                     .and_then(|identity| identity.drives)
                 {
-                    found.push((region, drives));
+                    let drawn = self.theme.pixels.cell(region, super::draw::COLUMN_GAP);
+                    found.push((drawn, drives));
                 }
             }
         }
@@ -72,7 +73,8 @@ impl<'a> Grid<'a> {
                     .identity_at(region.center())
                     .and_then(|identity| identity.drives)
                 {
-                    found.push((region, drives));
+                    let drawn = self.theme.pixels.cell(region, super::draw::SLOT_GAPS);
+                    found.push((drawn, drives));
                 }
             }
         }
@@ -157,7 +159,7 @@ impl<'a> Master<'a> {
         let hover = self.clone();
         focus_region(
             region_declaring(
-                canvas(self.clone())
+                Canvas::new(self.theme.pixels, self.clone())
                     .width(Length::Fixed(width))
                     .height(Length::Fixed(height)),
                 move |p, _| hover.info_at(p),
@@ -201,7 +203,9 @@ impl<'a> Master<'a> {
             .into_iter()
             .filter_map(|square| {
                 let drives = self.identity_at(square.center())?.drives?;
-                Some((square, drives))
+                let mut drawn = self.theme.pixels.cell(square, super::draw::SLOT_GAPS);
+                drawn.width = drawn.width.min(square.width);
+                Some((drawn, drives))
             })
             .collect()
     }

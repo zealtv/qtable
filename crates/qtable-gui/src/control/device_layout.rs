@@ -47,7 +47,7 @@ pub(crate) fn title_text<'a>(theme: Theme, label: String, enabled: bool) -> text
 /// than the title beside it, or as dim as an inactive owner's.
 pub(crate) fn variable_mark_ink(theme: Theme, enabled: bool, lit: bool) -> iced::Color {
     match (lit, enabled) {
-        (true, _) => theme.selection_background,
+        (true, _) => theme.selection_ink,
         (false, true) => theme.path_parent,
         (false, false) => theme.text_disabled,
     }
@@ -133,7 +133,7 @@ fn cell<'a, M: 'a>(
             })
             .style(move |_| container::Style {
                 background: strip.map(Into::into),
-                border: strip_border(theme.corner_cell),
+                border: strip_border(crate::style::detail::CORNER_CELL),
                 ..Default::default()
             })
     ];
@@ -159,17 +159,17 @@ pub(crate) fn framed<'a, M: 'a>(
     container(content)
         .width(width)
         .height(height)
-        .padding(detail::DEVICE_CELL_EDGE)
+        .padding(theme.pixels.line(detail::DEVICE_CELL_EDGE))
         .style(move |_| container::Style {
             background: Some(theme.detail_view_background.into()),
             border: iced::Border {
                 color: if selected {
-                    theme.selection_background
+                    theme.selection_ink
                 } else {
                     theme.rule_ink(Level::Group)
                 },
-                width: detail::DEVICE_CELL_EDGE,
-                radius: theme.corner_cell.into(),
+                width: theme.pixels.line(detail::DEVICE_CELL_EDGE),
+                radius: crate::style::detail::CORNER_CELL.into(),
             },
             ..Default::default()
         })
@@ -184,9 +184,9 @@ pub(crate) fn foot<'a, M: 'a>(theme: Theme, line: impl Into<Element<'a, M>>) -> 
         .align_y(iced::alignment::Vertical::Center)
         .clip(true)
         .style(move |_| container::Style {
-            background: Some(theme.display_background.into()),
+            background: Some(theme.field_background.into()),
             border: iced::Border {
-                radius: theme.corner_cell.into(),
+                radius: crate::style::detail::CORNER_CELL.into(),
                 ..Default::default()
             },
             ..Default::default()
@@ -217,7 +217,7 @@ pub(crate) fn heading_text<'a>(
 ) -> iced::widget::Text<'a> {
     text(label)
         .size(detail::HEADING_TEXT_SIZE)
-        .color(theme.text_disabled)
+        .color(theme.label_ink)
         .wrapping(text::Wrapping::None)
 }
 
@@ -226,9 +226,11 @@ pub(crate) fn heading_band<'a, M: 'a>(
     theme: Theme,
     words: impl Into<Element<'a, M>>,
 ) -> Element<'a, M> {
+    // The rule may take a little more than its point, and the two stay as high.
+    let rule = theme.pixels.line(detail::DEVICE_CELL_EDGE);
     column![
         container(words)
-            .height(detail::DEVICE_HEADING_ROW)
+            .height(HEADING_HEIGHT - rule)
             .align_y(iced::alignment::Vertical::Center),
         rule_sized(
             &theme,

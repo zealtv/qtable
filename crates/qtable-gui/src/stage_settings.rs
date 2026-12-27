@@ -397,7 +397,7 @@ mod tests {
         let id = TrackId(1);
         app.selection.anchor = Some(id);
         app.selection.clip = None;
-        let mut tab = crate::track_detail::view(&app).view(|_| Message::Tick);
+        let mut tab = crate::track_detail::view(&app).view(app.theme, |_| Message::Tick);
         let controls = crate::control_focus::test_registry::controls::<_, DraftKey>(&mut tab);
         assert!(!controls.iter().any(is_delay));
         for (id, view) in [

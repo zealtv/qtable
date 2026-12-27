@@ -17,8 +17,6 @@ mod detail_open;
 mod drag_capture;
 mod draw;
 mod edge_scroll;
-pub(crate) mod scene_follow;
-pub(crate) use draw::COLUMN_TINT;
 mod feedback;
 mod group_column;
 pub(crate) mod header;
@@ -33,6 +31,7 @@ mod resize;
 mod resize_tests;
 pub(crate) mod scene_area;
 mod scene_drag;
+pub(crate) mod scene_follow;
 mod status_row;
 mod view;
 pub(crate) mod width;
@@ -298,6 +297,7 @@ impl Shown {
 
 #[derive(Clone)]
 struct Master<'a> {
+    theme: crate::control::Theme,
     header_h: f32,
     /// Main's width (`width::of`): its canvas's, its column's and a gap.
     width: f32,
@@ -447,6 +447,7 @@ impl Master<'_> {
 
 #[derive(Clone)]
 struct Grid<'a> {
+    theme: crate::control::Theme,
     drag: header::Gesture,
     pointer: crate::control::pointer::Pointer,
     drag_viewport: crate::control::viewport::Viewport,
@@ -766,10 +767,15 @@ mod stopping_tests;
 mod group_slot_tests;
 
 #[cfg(test)]
+mod group_width_tests;
+
+#[cfg(test)]
 mod tests;
 
 #[cfg(test)]
 mod last_row_tests;
+#[cfg(test)]
+pub(crate) mod map_tints_tests;
 
 #[cfg(test)]
 mod status_row_tests;
@@ -798,6 +804,8 @@ mod block_paste_tests;
 #[cfg(test)]
 mod block_duplicate_tests;
 
+#[cfg(test)]
+mod rename_tab_tests;
 #[cfg(test)]
 mod slot_set_tests;
 

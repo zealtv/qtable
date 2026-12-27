@@ -2,7 +2,8 @@
 use super::{
     CELL_H, FOOTER_H, GAP, Grid, Hit, Master, hit_test_layout, master_hit_test, status_row,
 };
-use iced::widget::canvas::{self, Frame};
+use crate::control::pixels::Frame;
+use iced::widget::canvas;
 use iced::{Point, Rectangle, Size, mouse};
 
 #[derive(Default, Clone, Copy, Debug, PartialEq)]
@@ -95,37 +96,33 @@ pub(super) fn interaction(hit: Option<Hit>) -> mouse::Interaction {
     }
 }
 
-fn highlight(frame: &mut Frame, area: Rectangle, triangle: bool, pressed: bool) {
+fn highlight(
+    theme: &crate::control::Theme,
+    frame: &mut Frame,
+    area: Rectangle,
+    triangle: bool,
+    pressed: bool,
+) {
     // Preserve the underlying clip/playback colour while lifting the button's contrast.
     let wash = if pressed {
-        crate::control::LIVE_DARK.press_wash_pressed
+        theme.press_wash_pressed()
     } else {
-        crate::control::LIVE_DARK.press_wash
+        theme.press_wash()
     };
-    super::draw::rect(
-        frame,
-        Rectangle::new(
-            Point::new(area.x + 1.0, area.y + 1.0),
-            Size::new(area.width - 2.0, area.height - 2.0),
-        ),
-        wash,
-    );
+    super::draw::rect(frame, frame.pixels().inside(area, 1.0), wash);
     let ink = if pressed {
-        crate::control::LIVE_DARK.selection_background
+        theme.selection_background
     } else {
-        crate::control::LIVE_DARK.clip_text_light
+        theme.clip_text_light
     };
     if triangle {
         super::draw::triangle(frame, area, ink);
     } else {
-        super::draw::rect(
-            frame,
-            Rectangle::new(
-                Point::new(area.center_x() - 3.5, area.center_y() - 3.5),
-                Size::new(7.0, 7.0),
-            ),
-            ink,
+        let square = Rectangle::new(
+            Point::new(area.center_x() - 3.5, area.center_y() - 3.5),
+            Size::new(7.0, 7.0),
         );
+        super::draw::rect(frame, frame.pixels().mark(square), ink);
     }
 }
 
@@ -149,6 +146,7 @@ pub(super) fn grid(grid: &Grid<'_>, feedback: Feedback, frame: &mut Frame) {
         FOOTER_H - GAP
     };
     highlight(
+        &grid.theme,
         frame,
         Rectangle::new(Point::new(grid.layout.xs[ci], y), Size::new(CELL_H, height)),
         triangle,
@@ -168,6 +166,7 @@ pub(super) fn master(master: &Master<'_>, feedback: Feedback, frame: &mut Frame)
     // Follow Actions is a latched on/off control with no hover/press overlay.
     // Its striped playhead icon remains visible; focus is handled by the shared UI language.
     highlight(
+        &master.theme,
         frame,
         Rectangle::new(Point::new(0.0, y), Size::new(CELL_H, height)),
         triangle,

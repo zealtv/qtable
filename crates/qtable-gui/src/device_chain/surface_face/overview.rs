@@ -18,7 +18,7 @@ use iced::advanced::graphics::geometry::Renderer as _;
 use iced::advanced::text::Renderer as _;
 use iced::advanced::widget::{Tree, tree};
 use iced::advanced::{Clipboard, Layout, Renderer as _, Shell, Widget, layout, renderer};
-use iced::widget::{canvas, container, row, scrollable, space, text};
+use iced::widget::{container, row, scrollable, space, text};
 use iced::{
     Element, Event, Length, Pixels, Point, Rectangle, Renderer, Size, Vector, alignment, mouse,
 };
@@ -166,10 +166,16 @@ pub(super) fn view<'a>(app: &'a App, id: DeviceId, rows: Vec<Row>) -> Element<'a
     let inset = f32::from(detail::PANEL_INSET);
     let padding = iced::Padding::ZERO.right(inset);
     crate::control::reach::right(
-        scrollable(container(list).padding(padding))
-            .direction(scrollable::Direction::Vertical(detail::column_scrollbar()))
-            .width(Length::Fill)
-            .height(Length::Fill),
+        crate::control::viewport::scrolled(
+            app.theme.pixels,
+            container(list).padding(padding),
+            |shown| {
+                scrollable(shown)
+                    .direction(scrollable::Direction::Vertical(detail::column_scrollbar()))
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+            },
+        ),
         inset,
     )
 }
@@ -192,7 +198,7 @@ pub(super) fn heading<'a>(theme: Theme, messages: usize, width: f32) -> Element<
     let words = |words: String| {
         text(words)
             .size(detail::HEADING_TEXT_SIZE)
-            .color(theme.text_disabled)
+            .color(theme.label_ink)
             .wrapping(text::Wrapping::None)
     };
     let names = container(words(format!("{messages} {noun}"))).width(MESSAGE_LEFT - NAME_LEFT);
@@ -237,7 +243,7 @@ struct Kept {
 #[derive(Default)]
 struct Cache {
     kept: RefCell<Vec<Kept>>,
-    burst: canvas::Cache,
+    burst: crate::control::pixels::Cache,
     ink: std::cell::Cell<Option<iced::Color>>,
     /// How many lines the last `draw` composed.
     #[cfg(test)]
@@ -272,7 +278,9 @@ impl List<'_> {
             cache.burst.clear();
         }
         let square = Rectangle::with_size(Size::new(BURST, BURST));
-        let burst = (cache.burst).draw(renderer, square.size(), |frame| {
+        // Nothing in it is straight, and this widget places it itself.
+        let unfitted = crate::control::pixels::Pixels::UNFITTED;
+        let burst = (cache.burst).draw(renderer, unfitted, square.size(), |frame| {
             pad::burst(frame, square, ink);
         });
         renderer.with_translation(at - Point::ORIGIN, |renderer| renderer.draw_geometry(burst));
@@ -337,7 +345,7 @@ impl Widget<Message, iced::Theme, Renderer> for List<'_> {
         &self,
         tree: &Tree,
         renderer: &mut Renderer,
-        _: &iced::Theme,
+        iced: &iced::Theme,
         style: &renderer::Style,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
@@ -379,7 +387,7 @@ impl Widget<Message, iced::Theme, Renderer> for List<'_> {
             let left = Point::new(bounds.x + NAME_LEFT, top + PITCH / 2.0 - 0.5);
             let key = match row {
                 Row::Heading(heading) => {
-                    let ink = theme.text_disabled;
+                    let ink = theme.label_ink;
                     words(
                         renderer,
                         heading.clone(),
@@ -422,7 +430,7 @@ impl Widget<Message, iced::Theme, Renderer> for List<'_> {
                 &line.drawn,
                 &Tree::empty(),
                 renderer,
-                &iced::Theme::Dark,
+                iced,
                 style,
                 Layout::with_offset(place, &line.node),
                 cursor,

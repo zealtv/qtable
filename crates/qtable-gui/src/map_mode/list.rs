@@ -92,9 +92,9 @@ pub(super) fn scroll_rows(offset: f32) -> iced::Task<Message> {
 
 /// The inspector's height in a column `total` tall: its fixed height, or what is left once the
 /// list keeps its title strips and `MAPPING_LIST_MIN_ROWS` rows (the inspector then scrolls).
-fn inspector_height(total: f32) -> f32 {
+fn inspector_height(total: f32, line: f32) -> f32 {
     let list_min = 2.0 * MAPPING_STRIP_HEIGHT + MAPPING_LIST_MIN_ROWS * ROW_STEP;
-    MAPPING_INSPECTOR_HEIGHT.min((total - list_min - 1.0).max(0.0))
+    MAPPING_INSPECTOR_HEIGHT.min((total - list_min - line).max(0.0))
 }
 
 pub(crate) fn view(app: &App) -> Element<'_, Message> {
@@ -104,8 +104,10 @@ pub(crate) fn view(app: &App) -> Element<'_, Message> {
     // (`REGION_FRAME` padding, so `size` is the default width less the stroke on both sides)
     // and its strips never reach the stroke.
     container(responsive(move |size| {
-        let inspector = inspector_height(size.height);
-        let list_height = (size.height - inspector - 1.0).max(0.0);
+        // The rule between them, as thick as it is drawn.
+        let line = theme.pixels.line(1.0);
+        let inspector = inspector_height(size.height, line);
+        let list_height = (size.height - inspector - line).max(0.0);
         column![
             container(list(app, size.width, list_height))
                 .width(Length::Fill)
@@ -115,13 +117,13 @@ pub(crate) fn view(app: &App) -> Element<'_, Message> {
         ]
         .into()
     }))
-    .padding(REGION_FRAME)
+    .padding(theme.pixels.line(REGION_FRAME))
     .width(app.dividers.browser_width())
     .height(Length::Fill)
     .style(move |_| iced::widget::container::Style {
         background: Some(theme.surface_background.into()),
         text_color: Some(theme.control_foreground),
-        border: crate::focus::border(app.focus == crate::focus::Focus::Browser),
+        border: crate::focus::border(&theme, app.focus == crate::focus::Focus::Browser),
         ..Default::default()
     })
     .into()
@@ -138,28 +140,33 @@ fn list(app: &App, width: f32, height: f32) -> Element<'_, Message> {
         Mode::Midi => "MIDI Mappings",
         Mode::Key => "Key Mappings",
     };
-    scrollable(
+    crate::control::viewport::scrolled(
+        app.theme.pixels,
         column![
             container(text(title).size(HEADER_SIZE))
                 .padding([2, 4])
                 .height(MAPPING_STRIP_HEIGHT),
             header(app, layout),
-            scrollable(rows(app, layout))
-                .id(iced::widget::Id::new(ROWS))
-                .on_scroll(|viewport| {
-                    Message::Map(Action::ListScrolled(viewport.absolute_offset().y))
-                })
-                .height(Length::Fill)
-                .width(Length::Fill),
+            crate::control::viewport::scrolled(app.theme.pixels, rows(app, layout), |shown| {
+                scrollable(shown)
+                    .id(iced::widget::Id::new(ROWS))
+                    .on_scroll(|viewport| {
+                        Message::Map(Action::ListScrolled(viewport.absolute_offset().y))
+                    })
+                    .height(Length::Fill)
+                    .width(Length::Fill)
+            }),
         ]
         .width(layout.row_width()),
+        |shown| {
+            scrollable(shown)
+                .direction(scrollable::Direction::Horizontal(
+                    crate::style::detail::scrollbar(),
+                ))
+                .width(Length::Fill)
+                .height(Length::Fill)
+        },
     )
-    .direction(scrollable::Direction::Horizontal(
-        crate::style::detail::scrollbar(),
-    ))
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .into()
 }
 
 fn rows(app: &App, layout: Layout) -> iced::widget::Column<'_, Message> {

@@ -3,8 +3,8 @@
 use super::canvas::Hosted;
 use super::widgets::{ControlMessage, Controls};
 use super::{Control, ControlKind, Interaction, Look, SizeRole, State, Theme};
+use crate::control::pixels::{Canvas, Frame};
 use crate::control_focus::ControlKey;
-use iced::widget::canvas::{Canvas, Frame};
 use iced::widget::mouse_area;
 use iced::{Element, Point, Rectangle, Size};
 
@@ -49,7 +49,7 @@ impl ControlKind for StepKey {
     }
 
     fn paint(&self, frame: &mut Frame, bounds: Rectangle, look: &Look) {
-        let plate = bounds.shrink(1.0);
+        let plate = frame.pixels().inside(bounds, 1.0);
         frame.fill_rectangle(bounds.position(), bounds.size(), look.frame);
         frame.fill_rectangle(plate.position(), plate.size(), look.fill);
         let light = Size::new(plate.width, 1.0);
@@ -60,7 +60,8 @@ impl ControlKind for StepKey {
                 (center.x - size.width / 2.0).round(),
                 (center.y - size.height / 2.0).round(),
             );
-            frame.fill_rectangle(corner, size, look.ink);
+            let bar = frame.pixels().mark(Rectangle::new(corner, size));
+            frame.fill_rectangle(bar.position(), bar.size(), look.ink);
         };
         bar(Size::new(SIGN, 1.0));
         if self.up {
@@ -81,12 +82,15 @@ impl<Key: ControlKey> Controls<'_, Key> {
         let (width, height) = (control.role.width(), control.role.height());
         let (help, enabled) = (control.identity.clone(), control.state.enabled);
         let at_the_end = on_press.clone().filter(|_| !enabled);
-        let widget = Canvas::new(Hosted {
-            control,
-            theme: self.theme,
-            on_press,
-            on_secondary: None,
-        })
+        let widget = Canvas::new(
+            self.theme.pixels,
+            Hosted {
+                control,
+                theme: self.theme,
+                on_press,
+                on_secondary: None,
+            },
+        )
         .width(width)
         .height(height.unwrap_or(crate::style::detail::CONTROL_HEIGHT));
         let widget = self.help(widget, help);

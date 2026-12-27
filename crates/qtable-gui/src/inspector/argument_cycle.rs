@@ -4,7 +4,9 @@
 //! keys cycle among the hit's boxes and the hit stays selected. A box iced cannot focus (a
 //! Bool toggle, a listed variable's dropdown) is not in the cycle. From anywhere else,
 //! Tab keeps moving through the window's fields as before. Shift+Tab with no field focused is
-//! Live's Toggle Clip/Device View (`detail_switch::switch`), not a step to the last field.
+//! Live's Toggle Clip/Device View (`detail_switch::switch`), not a step to the last field. In a clip's
+//! name field in the grid, Tab names clip after clip along the scene, and never comes here
+//! (`grid_keys::rename_next`).
 use crate::app::App;
 use crate::drafts::{ClipField, DraftKey};
 use crate::messages::Message;

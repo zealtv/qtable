@@ -120,7 +120,7 @@ fn collapsed_section_keeps_its_header_and_only_left_content_scrolls() {
             }],
             content: Some(Space::new().width(Length::Fill).height(Length::Fill).into()),
         };
-        let mut widget = frame.view(Message::Info);
+        let mut widget = frame.view(crate::control::LIVE_DARK, Message::Info);
         let mut tree = Tree::new(widget.as_widget());
         let node = widget.as_widget_mut().layout(
             &mut tree,

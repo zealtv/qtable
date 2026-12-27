@@ -1125,7 +1125,7 @@ fn disclosure_draws_a_centred_triangle_on_the_title_background() {
                     "triangle must point toward the other face"
                 );
                 let ink = if selected {
-                    crate::control::theme::ink(app.theme.selection_background)
+                    crate::control::theme::ink_on(&app.theme, app.theme.selection_background)
                 } else {
                     app.theme.control_foreground
                 };

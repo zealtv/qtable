@@ -1,12 +1,13 @@
 //! Shared Clip/Scene follow-action presentation; adapters supply controls and messages.
 use super::choices::{FollowChoice, follow_action_label};
 use crate::info::{Help, Id};
-use crate::style::{self, detail};
+use crate::style::detail;
 use iced::Element;
 use iced::widget::{Column, column, text};
 use qtable_engine::model::{FollowAction, Project};
 
 pub(super) struct FollowControls<'a, M> {
+    pub theme: crate::control::Theme,
     pub toggle: Element<'a, M>,
     pub actions: Element<'a, M>,
     pub chances: [Element<'a, M>; 2],
@@ -21,6 +22,7 @@ impl<'a, M: Clone + 'a> FollowControls<'a, M> {
             self.toggle,
             self.actions,
             detail::chance::with_readouts(
+                self.theme,
                 self.percentage_b.unwrap_or(50) as f32,
                 Some(self.on_split),
                 a,
@@ -33,7 +35,7 @@ impl<'a, M: Clone + 'a> FollowControls<'a, M> {
             body = body.push(
                 text("0 : 0 · No Action")
                     .size(detail::TEXT_SIZE)
-                    .color(style::DISABLED),
+                    .color(self.theme.label_ink),
             );
         }
         body.push(self.timing)

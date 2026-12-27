@@ -1,13 +1,14 @@
 //! Shared device geometry; faces supply only their body.
 use super::Action;
 use crate::control::measure::{self, Face};
+use crate::control::pixels::{Canvas, Frame, Pixels};
 use crate::control::{Activator, Control, ControlKind, Launch, Look};
 use crate::control_focus::{ControlOwner, View};
 use crate::drafts::ControlId;
 use crate::info::{Help, Id};
 use crate::{app::App, messages::Message, style::detail};
-use iced::widget::canvas::{Frame, Geometry, Program};
-use iced::widget::{Canvas, Space, button, column, container, row, text};
+use iced::widget::canvas::{Geometry, Program};
+use iced::widget::{Space, button, column, container, row, text};
 use iced::{Border, Color, Element, Length, Rectangle, Renderer, mouse};
 use qtable_engine::model::Device;
 
@@ -26,8 +27,8 @@ fn framed<'a>(
             background: Some(theme.detail_view_background.into()),
             border: Border {
                 color: theme.control_contrast_frame,
-                width: 1.0,
-                radius: theme.corner_device.into(),
+                width: theme.pixels.line(1.0),
+                radius: crate::style::detail::CORNER_DEVICE.into(),
             },
             ..Default::default()
         })
@@ -57,7 +58,7 @@ pub(super) fn device<'a>(app: &'a App, device: &'a Device, location: View) -> El
         if app.device_chain.renaming == Some(super::Renaming::Device(id)) {
             // The field has a frame of its own, so it stands off the fold button.
             container(
-                crate::style::input("Device name", &app.device_chain.draft)
+                crate::style::input(&app.theme, "Device name", &app.device_chain.draft)
                     .id(super::rename_id(&super::Renaming::Device(id)))
                     .size(detail::TEXT_SIZE)
                     .padding([0, 4])
@@ -103,7 +104,7 @@ pub(super) fn device<'a>(app: &'a App, device: &'a Device, location: View) -> El
     );
     let selected = app.selection.devices.contains(&id);
     let ink = if selected {
-        crate::control::theme::ink(app.theme.selection_background)
+        crate::control::theme::ink_on(&app.theme, app.theme.selection_background)
     } else {
         theme.control_foreground
     };
@@ -116,10 +117,14 @@ pub(super) fn device<'a>(app: &'a App, device: &'a Device, location: View) -> El
                 ControlId::action(location, "device-fold", ControlOwner::Device(id)),
                 false,
                 button(
-                    Canvas::new(Disclosure {
-                        expanded: device.expanded,
-                        ink,
-                    })
+                    Canvas::new(
+                        app.theme.pixels,
+                        Disclosure {
+                            pixels: app.theme.pixels,
+                            expanded: device.expanded,
+                            ink,
+                        }
+                    )
                     .width(detail::DEVICE_DISCLOSURE_SIZE)
                     .height(detail::DEVICE_DISCLOSURE_SIZE),
                 )
@@ -151,7 +156,7 @@ pub(super) fn device<'a>(app: &'a App, device: &'a Device, location: View) -> El
             .into(),
         ),
         text_color: Some(ink),
-        border: crate::control::device_layout::strip_border(theme.corner_device),
+        border: crate::control::device_layout::strip_border(crate::style::detail::CORNER_DEVICE),
         ..Default::default()
     });
     framed(
@@ -163,6 +168,7 @@ pub(super) fn device<'a>(app: &'a App, device: &'a Device, location: View) -> El
 }
 
 struct Disclosure {
+    pixels: Pixels,
     expanded: bool,
     ink: Color,
 }
@@ -178,7 +184,7 @@ impl<M> Program<M> for Disclosure {
         bounds: Rectangle,
         _: mouse::Cursor,
     ) -> Vec<Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
+        let mut frame = Frame::new(renderer, self.pixels, bounds.size());
         if self.expanded {
             frame.translate(iced::Vector::new(bounds.width, bounds.height));
             frame.rotate(std::f32::consts::PI);
@@ -458,10 +464,14 @@ mod tests {
         // The field's text sits inside its frame, 4 points in from either side.
         assert_eq!(renaming[4], (28.0, 62.0), "the field, from 24 to 94");
         let triangle = pixels(
-            Canvas::new(Disclosure {
-                expanded: false,
-                ink: Color::WHITE,
-            })
+            Canvas::new(
+                app.theme.pixels,
+                Disclosure {
+                    pixels: app.theme.pixels,
+                    expanded: false,
+                    ink: Color::WHITE,
+                },
+            )
             .width(detail::DEVICE_DISCLOSURE_SIZE)
             .height(detail::DEVICE_DISCLOSURE_SIZE)
             .into(),

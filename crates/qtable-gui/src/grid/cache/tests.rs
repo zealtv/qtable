@@ -60,6 +60,7 @@ fn overlay_reuses_idle_geometry_but_changes_for_blinks_progress_and_selection() 
     );
     let cache = LayoutCache::default();
     let mut grid = Grid {
+        theme: crate::control::LIVE_DARK,
         drag: Default::default(),
         pointer: Default::default(),
         drag_viewport: Default::default(),
@@ -219,6 +220,7 @@ fn scene_follow_pulse_changes_icon_and_cache_only_while_queued() {
     let destination = SceneId(2);
     let main_track = qtable_engine::model::Track::new_main(qtable_engine::model::TrackId(0));
     let mut master = Master {
+        theme: crate::control::LIVE_DARK,
         width: crate::grid::MASTER_W,
         pointer: Default::default(),
         header_h: crate::grid::HEADER_H,
@@ -251,14 +253,14 @@ fn scene_follow_pulse_changes_icon_and_cache_only_while_queued() {
     assert_ne!(queued_on, MasterKey::new(&master));
     assert_eq!(
         draw::scene_icon(&master, destination),
-        crate::control::theme::DARK_INK
+        crate::control::LIVE_DARK.clip_text
     );
     assert_eq!(draw::scene_icon(&master, source), source_green);
     // Play Again pulses the same scene, overriding its steady green indicator.
     master.queued_follow_scene = Some(source);
     assert_eq!(
         draw::scene_icon(&master, source),
-        crate::control::theme::DARK_INK
+        crate::control::LIVE_DARK.clip_text
     );
     master.queued_follow_scene = None;
     assert_eq!(draw::scene_icon(&master, destination), idle_ink);
@@ -299,7 +301,7 @@ fn scenes() -> Vec<qtable_engine::model::Scene> {
 
 #[test]
 fn scene_follow_bar_runs_along_the_cell_bottom_in_the_fill_ink() {
-    use crate::control::{LIVE_DARK, theme::DARK_INK};
+    use crate::control::LIVE_DARK;
     use crate::grid::{CELL_H, GAP, HEADER_H, MASTER_W};
     let main = qtable_engine::model::Track::new_main(qtable_engine::model::TrackId(0));
     let scenes = scenes();
@@ -327,7 +329,10 @@ fn scene_follow_bar_runs_along_the_cell_bottom_in_the_fill_ink() {
         draw::scene_fill(&master, 1, scene),
         LIVE_DARK.selection_background
     );
-    assert_eq!(draw::SceneBar::of(&master).unwrap().ink, DARK_INK);
+    assert_eq!(
+        draw::SceneBar::of(&master).unwrap().ink,
+        LIVE_DARK.clip_text
+    );
     master.scene_follow = Some((scene, 1.5));
     assert_eq!(
         draw::SceneBar::of(&master).unwrap().width,
@@ -418,4 +423,30 @@ fn a_resized_grid_region_redraws_the_cached_text_layers() {
         "Main's scene names redraw"
     );
     assert_eq!(invalidate(&master), (false, false));
+}
+
+/// The theme is a value each canvas carries, so a cached layer that forgot it would keep the old
+/// colours until something else moved.
+#[test]
+fn a_swapped_theme_redraws_every_cached_layer_once() {
+    let mut project = Project::default();
+    project.tracks.push(Track::new(TrackId(1), "Track", 2));
+    let mut grid = crate::grid::test_support::grid(&project);
+    let mut master = crate::grid::test_support::master(&project.main, &project.scenes);
+    let state = super::GridState::default();
+    let main_state = super::MasterState::default();
+    // The slots and their names, what playback draws over them, and Main's two layers.
+    let redraws = |grid: &Grid<'_>, master: &crate::grid::Master<'_>| {
+        let overlay = Some(OverlayKey::new(grid));
+        let playback = state.overlay_key.replace(overlay) != Some(OverlayKey::new(grid));
+        let main = main_state.invalidate(master, draw::SceneBar::of(master));
+        [state.invalidate_base(grid), playback, main.0, main.1]
+    };
+    assert_eq!(redraws(&grid, &master), [true; 4], "the first frame draws");
+    assert_eq!(redraws(&grid, &master), [false; 4]);
+    let swapped = crate::control::Theme::sentinel(0);
+    grid.theme = swapped;
+    master.theme = swapped;
+    assert_eq!(redraws(&grid, &master), [true; 4]);
+    assert_eq!(redraws(&grid, &master), [false; 4]);
 }

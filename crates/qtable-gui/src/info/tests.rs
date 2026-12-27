@@ -244,6 +244,7 @@ fn hovering_a_path_field_records_its_subject_and_the_view_builds() {
     assert_eq!(state.subject(), Some(&Subject::Path(track)));
     let project = two_destination_project();
     let _ = view(
+        crate::control::LIVE_DARK,
         &state,
         &project,
         &[],
@@ -341,6 +342,7 @@ fn info_reads_the_descriptions_a_definition_holds_as_plain_text() {
     let mut state = State::default();
     state.show(Id::InfoView, angle);
     let _ = view(
+        crate::control::LIVE_DARK,
         &state,
         &project,
         &[],

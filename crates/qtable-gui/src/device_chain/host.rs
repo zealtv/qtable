@@ -13,6 +13,7 @@ struct Region<'a> {
     definitions: &'a Definitions,
     state: &'a State,
     cursor_position: Point,
+    theme: crate::control::Theme,
 }
 
 pub(super) fn region<'a>(
@@ -21,6 +22,7 @@ pub(super) fn region<'a>(
     definitions: &'a Definitions,
     state: &'a State,
     cursor_position: Point,
+    theme: crate::control::Theme,
 ) -> Element<'a, Message> {
     Element::new(Region {
         content: content.into(),
@@ -28,6 +30,7 @@ pub(super) fn region<'a>(
         definitions,
         state,
         cursor_position,
+        theme,
     })
 }
 
@@ -205,7 +208,7 @@ impl Widget<Message, Theme, Renderer> for Region<'_> {
             let bar = Rectangle {
                 x: bounds.x + gaps::bar_x(self.track, self.definitions, gap, bounds.width),
                 y: bounds.y,
-                width: 2.0,
+                width: self.theme.pixels.line(2.0),
                 height: bounds.height,
             };
             if let Some(bar) = bar.intersection(viewport) {
@@ -215,7 +218,7 @@ impl Widget<Message, Theme, Renderer> for Region<'_> {
                         bounds: bar,
                         ..Default::default()
                     },
-                    crate::control::LIVE_DARK.selection_background,
+                    self.theme.selection_background,
                 );
             }
         }

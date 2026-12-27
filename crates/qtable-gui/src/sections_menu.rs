@@ -109,7 +109,7 @@ pub(crate) fn view<'a>(app: &App) -> Element<'a, Message> {
     let highlight = app.menu_highlight;
     let size = Size::new(
         MENU_W,
-        menu::panel_height(menu::content_height(SECTIONS.len() + 1, 1)),
+        menu::panel_height(theme.pixels, menu::content_height(SECTIONS.len() + 1, 1)),
     );
     // The corner is only known per window size, so the anchor is the window's own corner, inset.
     menu::layer(

@@ -7,7 +7,8 @@
 # Releases are prepared, exported and published by the maintainer's release tool, .release/release.sh,
 # which is not part of the public source. This script only builds a tag locally, for ./qtable.sh stable.
 #
-# build refuses a tag it cannot trust:
+# build refuses programs that hold a path in the builder's home folder (tools/home-paths.sh), and a tag it
+# cannot trust:
 #   - A tag that tool prepared (its message records "Tested public tree:") must pass
 #     .release/release.sh verify <tag>, so the build needs a checkout that has .release/.
 #   - Tags up to v3.11.0 predate that tool. They pass with the record the old tools/release.sh prepare
@@ -17,6 +18,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 root=$(pwd)
+. tools/home-paths.sh
 
 # A hook's environment would point git at another repository or index.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
@@ -136,8 +138,14 @@ cmd_build() {
     need_tag
     verify_tag
     git worktree add -q --detach "$work/src" "$tag"
+    remap_home_paths || die "no home folder in HOME, so its paths can't be kept out of the build"
     (cd "$work/src" && cargo build --quiet --release -p qtable-gui -p qtable-cli)
     (cd "$work/src" && no_dev_hooks target/release/qtable-gui target/release/qtable)
+    for program in qtable-gui qtable; do
+        if holds_home_path "$work/src/target/release/$program"; then
+            die "$program holds a path in the builder's home folder; a release build must not"
+        fi
+    done
     mkdir -p "dist/$tag"
     cp "$work/src/target/release/qtable-gui" "$work/src/target/release/qtable" "dist/$tag/"
     ln -sfn "$tag" dist/current

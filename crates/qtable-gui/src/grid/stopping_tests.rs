@@ -53,10 +53,13 @@ fn only_the_fired_stop_square_blinks_and_the_playing_triangle_stays_green() {
         let off = pixels(grid.clone());
         let x = (GAP + CELL_H / 2.0) as usize;
         let y = (HEADER_H + CELL_H + GAP + CELL_H / 2.0) as usize;
-        assert_eq!(pixel(&on, x, y), draw::GREEN.into_rgba8());
+        assert_eq!(
+            pixel(&on, x, y),
+            crate::control::LIVE_DARK.chosen_play.into_rgba8()
+        );
         assert_eq!(
             pixel(&off, x, y),
-            crate::control::theme::DARK_INK.into_rgba8()
+            crate::control::LIVE_DARK.clip_text.into_rgba8()
         );
         // Every changed pixel lies inside the fired slot's launch square.
         for y in 0..240 {
@@ -72,8 +75,14 @@ fn only_the_fired_stop_square_blinks_and_the_playing_triangle_stays_green() {
         }
         // In particular, the playing icon is still green in both phases.
         let play_y = (HEADER_H + CELL_H / 2.0) as usize;
-        assert_eq!(pixel(&on, x, play_y), draw::GREEN.into_rgba8());
-        assert_eq!(pixel(&off, x, play_y), draw::GREEN.into_rgba8());
+        assert_eq!(
+            pixel(&on, x, play_y),
+            crate::control::LIVE_DARK.chosen_play.into_rgba8()
+        );
+        assert_eq!(
+            pixel(&off, x, play_y),
+            crate::control::LIVE_DARK.chosen_play.into_rgba8()
+        );
     }
     grid.status_row = true;
     grid.blink_on = true;
@@ -267,15 +276,21 @@ fn a_deactivated_clip_draws_grey_with_a_stop_square_that_fires_when_launched() {
     let row = |slot: usize| HEADER_H + slot as f32 * (CELL_H + GAP);
     let centre = |slot| (row(slot) + CELL_H / 2.0) as usize;
     let image = pixels(grid.clone());
-    assert_eq!(pixel(&image, x, centre(0)), draw::DISABLED.into_rgba8());
-    assert_ne!(pixel(&image, x, centre(1)), draw::DISABLED.into_rgba8());
+    assert_eq!(
+        pixel(&image, x, centre(0)),
+        crate::control::LIVE_DARK.text_disabled.into_rgba8()
+    );
+    assert_ne!(
+        pixel(&image, x, centre(1)),
+        crate::control::LIVE_DARK.text_disabled.into_rgba8()
+    );
     // The body: the theme's translucent grey over the slot.
     let grey = crate::control::LIVE_DARK.deactivated_clip;
     let over = |top: f32, bottom: f32| top * grey.a + bottom * (1.0 - grey.a);
     let expected = Color::from_rgb(
-        over(grey.r, draw::SLOT_BODY.r),
-        over(grey.g, draw::SLOT_BODY.g),
-        over(grey.b, draw::SLOT_BODY.b),
+        over(grey.r, crate::control::LIVE_DARK.slot_background.r),
+        over(grey.g, crate::control::LIVE_DARK.slot_background.g),
+        over(grey.b, crate::control::LIVE_DARK.slot_background.b),
     )
     .into_rgba8();
     let body = pixel(
@@ -293,11 +308,11 @@ fn a_deactivated_clip_draws_grey_with_a_stop_square_that_fires_when_launched() {
     grid.blink_on = true;
     assert_eq!(
         pixel(&pixels(grid.clone()), x, centre(0)),
-        draw::GREEN.into_rgba8()
+        crate::control::LIVE_DARK.chosen_play.into_rgba8()
     );
     grid.blink_on = false;
     assert_eq!(
         pixel(&pixels(grid), x, centre(0)),
-        crate::control::theme::DARK_INK.into_rgba8()
+        crate::control::LIVE_DARK.clip_text.into_rgba8()
     );
 }

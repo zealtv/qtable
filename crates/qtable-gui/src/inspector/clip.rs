@@ -6,7 +6,7 @@ use super::lane_view::EditorTab;
 use crate::detail_layout::{self, Layout};
 use crate::drafts::DraftKey;
 use crate::info::{Help, Id};
-use crate::style::{self, detail};
+use crate::style::detail;
 use iced::widget::{Space, column, container, row, scrollable, stack, text};
 use iced::{Element, Length};
 use qtable_engine::model::{Project, TrackId};
@@ -17,21 +17,22 @@ mod footer;
 /// The widget id of the Events and Overview lane list, for capture hooks that scroll it.
 pub(crate) const LANE_SCROLL: &str = "clip-editor-lane-list";
 
-pub fn view(
-    project: &Project,
+pub fn view<'a>(
+    project: &'a Project,
     selected: Option<(TrackId, usize)>,
-    drafts: &HashMap<DraftKey, String>,
-    errors: &HashMap<DraftKey, String>,
-    states: (&super::clip_panels::State, &detail_layout::State),
-    controls: crate::drafts::Controls<'_>,
+    drafts: &'a HashMap<DraftKey, String>,
+    errors: &'a HashMap<DraftKey, String>,
+    states: (&'a super::clip_panels::State, &'a detail_layout::State),
+    controls: crate::drafts::Controls<'a>,
     other_envelopes: bool,
-) -> Layout<'static, Message> {
+) -> Layout<'a, Message> {
+    let theme = controls.theme();
     let (state, layout_state) = states;
     let Some((track, slot)) = selected else {
-        return Layout::empty("Select a clip to inspect it.");
+        return Layout::empty(&theme, "Select a clip to inspect it.");
     };
     let Some(clip) = super::clip_panel_update::clip(project, track, slot) else {
-        return Layout::empty("Selected slot is empty.");
+        return Layout::empty(&theme, "Selected slot is empty.");
     };
     let key = super::event_editor::ClipKey {
         track,
@@ -61,12 +62,18 @@ pub fn view(
         drafts,
         errors,
         controls,
+        automation: &state.editor.automation,
     };
     // Grid keeps Live's far right; Envelopes' choosers and markers live below the lane.
     let tools = row![Space::new().width(Length::Fill)]
-        .push(text("Grid").size(detail::TEXT_SIZE))
+        .push(
+            text("Grid")
+                .size(detail::TEXT_SIZE)
+                .color(theme.control_foreground),
+        )
         .push(
             detail::dropdown(
+                &theme,
                 super::event_timeline_math::Grid::ALL,
                 Some(state.editor.grid),
                 76,
@@ -127,6 +134,7 @@ pub fn view(
                 |r| matches!(&r.kind, RowKind::Envelope(e) if e.target == *target && e.region.is_some()),
             );
             super::lane_view::view(super::lane_view::Input {
+                theme,
                 clip: cached_clip,
                 model: model.clone(),
                 live: &live,
@@ -146,7 +154,7 @@ pub fn view(
         (EditorTab::Envelopes, None) => container(
             text("This device has no argument to automate. Choose another in the Device chooser.")
                 .size(detail::TEXT_SIZE)
-                .color(style::DISABLED),
+                .color(theme.label_ink),
         )
         .padding(detail::PANEL_INSET)
         .width(Length::Fill)
@@ -166,16 +174,17 @@ pub fn view(
             let selection = selection.clone();
             let lanes_of = move |model: std::rc::Rc<super::lane_model::LaneModel>| -> Element<'static, Message> {
             let parts = super::event_timeline::view(
+                theme,
                 (shown_clip.clone(), model, live.clone()),
                 key,
                 selection.clone(),
                 timing.clone(),
                 (context.clone(), hover.clone()),
             );
-            let lanes = scrollable(parts.lanes)
+            let lanes = crate::control::viewport::scrolled(theme.pixels, parts.lanes, |shown| { scrollable(shown)
                 .id(iced::widget::Id::new(LANE_SCROLL))
                 .height(Length::Fill)
-                .direction(scrollable::Direction::Vertical(detail::scrollbar()));
+                .direction(scrollable::Direction::Vertical(detail::scrollbar())) });
             // The ruler header is the top layer, over the scrolled lanes: it stays where it is
             // while they scroll under it, as in Live's clip editor, and it takes the pointer over
             // its band, so the lanes beneath never see a press meant for the ruler.
@@ -187,7 +196,7 @@ pub fn view(
             match empty {
                 Some(hint) => stack![
                     lanes,
-                    container(text(hint).size(detail::TEXT_SIZE).color(style::DISABLED)).padding(
+                    container(text(hint).size(detail::TEXT_SIZE).color(theme.label_ink)).padding(
                         iced::Padding {
                             top: super::event_timeline_math::RULER_HEIGHT
                                 + f32::from(detail::PANEL_INSET),

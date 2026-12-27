@@ -33,6 +33,7 @@
 # clip and device thumbnails after the selection flag has run (e.g. --select-first-clip with devices, or
 # --select-first-scene with devices; try examples/grid-demo.qtable). both stacks Clip View above Device View through the toggles;
 # with QTABLE_CAPTURE_WINDOW=1280x640 Device View waits for room.
+# QTABLE_CAPTURE_THEME=sentinel draws every theme colour as a loud one of its own: what still looks dark is drawn past the theme.
 # QTABLE_CAPTURE_PLAY=1 starts real transport for an Every Frame fixture.
 # QTABLE_CAPTURE_LAUNCH_SCENE=<n> plays and launches scene n (from 1), as its launch button would (the README screenshot:
 # with --select-first-clip, which keeps that clip selected after the launch).
@@ -376,9 +377,15 @@ if [ -z "${QTABLE_LAYOUT_PATH:-}" ]; then
     layout=$(mktemp -d -t qtable-layout)
     export QTABLE_LAYOUT_PATH="$layout/layout.ron"
 fi
+# So do the settings: 100 %, Dark and the default meter, whatever yours say.
+settings=""
+if [ -z "${QTABLE_SETTINGS_PATH:-}" ]; then
+    settings=$(mktemp -d -t qtable-settings)
+    export QTABLE_SETTINGS_PATH="$settings/config.ron"
+fi
 "${CARGO_TARGET_DIR:-target}/debug/qtable-gui" "$@" &
 pid=$!
-trap 'kill $pid 2>/dev/null || true; [ -z "$library" ] || rm -rf "$library"; [ -z "$layout" ] || rm -rf "$layout"' EXIT
+trap 'kill $pid 2>/dev/null || true; [ -z "$settings" ] || rm -rf "$settings"; [ -z "$library" ] || rm -rf "$library"; [ -z "$layout" ] || rm -rf "$layout"' EXIT
 swiftfile=$(mktemp -t qtable-wid).swift
 cat > "$swiftfile" <<'SWIFT'
 import Foundation

@@ -88,6 +88,53 @@ fn closed_every_part_of_a_pad_sends_once_and_open_its_name_selects_instead() {
     }
 }
 
+/// Of three events with a control each, one takes both rows and has a high pad under its control. Its title
+/// row is a whole pad's: it selects from end to end, burst included, and Map Mode leaves it clear.
+#[test]
+fn a_high_pad_under_a_control_has_the_title_row_of_a_whole_one() {
+    let (mut app, id) = app();
+    for _ in 0..3 {
+        act(&mut app, Action::Add(id, false));
+        let entry = selected(&app, id).unwrap();
+        let value_type = FieldType::Float;
+        definition(&mut app, id, DefinitionEdit::AddField { entry, value_type });
+    }
+    let receiver = receiver(&mut app);
+    let of = |app: &App| {
+        let mut pads = (0..3).map(|index| (index, Interaction::bounds(app, id, pad(id, index))));
+        pads.find(|(_, at)| at.height > 45.0).expect("one is high")
+    };
+    let (index, at) = of(&app);
+    let key = surface(&app, id).unwrap().1.events()[index].key.clone();
+    let mut interaction = Interaction::new();
+    for x in [20.0, at.width - 10.0] {
+        app.device_chain.entry.clear();
+        interaction.clock.advance(Duration::from_secs(1));
+        click(
+            &mut interaction,
+            &mut app,
+            id,
+            Point::new(at.x + x, at.y + 10.0),
+        );
+        assert_eq!(app.device_chain.entry.get(&id), Some(&key), "{x}");
+        no_send(&receiver);
+    }
+    let under = Point::new(at.x + at.width - 10.0, at.y + 20.0);
+    click(&mut interaction, &mut app, id, under);
+    one_send(&receiver);
+    app.map_mode.on = true;
+    let (_, at) = of(&app);
+    let covered = covered(&app, id);
+    for (y, colour) in [(17.0, false), (19.0, true)] {
+        let point = Point::new(at.x + at.width - 10.0, at.y + y);
+        assert_eq!(
+            covered.iter().any(|place| place.contains(point)),
+            colour,
+            "{y}"
+        );
+    }
+}
+
 /// How far down a low pad the last of its name is, which stands half way down it.
 const LOW_NAME: f32 = 21.0;
 
@@ -135,6 +182,20 @@ fn return_fires_a_focused_pad_once_however_long_it_is_held() {
     one_send(&receiver);
 }
 
+/// What Map Mode's colour covers on the face.
+fn covered(app: &App, id: DeviceId) -> Vec<Rectangle> {
+    let mut widget = face(app, id);
+    let renderer = crate::grid::test_renderer();
+    let mut tree = Tree::new(&widget);
+    let limits = layout::Limits::new(Size::ZERO, SIZE);
+    let node = widget.as_widget_mut().layout(&mut tree, &renderer, &limits);
+    let places = crate::control::map_layer::collect(|operation| {
+        let layout = Layout::new(&node);
+        (widget.as_widget_mut()).operate(&mut tree, layout, &renderer, operation);
+    });
+    places.into_iter().map(|(place, _)| place).collect()
+}
+
 /// Map Mode's layer takes the presses on what it colours; the rest of the pad sends nothing either.
 #[test]
 fn while_map_mode_picks_no_part_of_a_pad_fires() {
@@ -150,21 +211,8 @@ fn while_map_mode_picks_no_part_of_a_pad_fires() {
             interaction.step(&mut app, id, enter(false), below);
             no_send(&receiver);
             let bounds = Interaction::bounds(&app, id, pad(id, 0));
-            let mut covered = Vec::new();
-            {
-                let mut widget = face(&app, id);
-                let renderer = crate::grid::test_renderer();
-                let mut tree = Tree::new(&widget);
-                let limits = layout::Limits::new(Size::ZERO, SIZE);
-                let node = widget.as_widget_mut().layout(&mut tree, &renderer, &limits);
-                covered.extend(crate::control::map_layer::collect(|operation| {
-                    let layout = Layout::new(&node);
-                    widget
-                        .as_widget_mut()
-                        .operate(&mut tree, layout, &renderer, operation);
-                }));
-            }
-            let covered = |at: Point| covered.iter().any(|(place, _)| place.contains(at));
+            let covered = covered(&app, id);
+            let covered = |at: Point| covered.iter().any(|place| place.contains(at));
             if arguments == 1 {
                 // The colour starts under the name, which stands half way down a low pad.
                 let [name, under] =
@@ -219,7 +267,7 @@ fn a_pad_of_a_deactivated_device_sends_nothing_and_dims_its_name_and_burst() {
     // Drawn after the flash.
     app.event_feedback = Default::default();
     // The scenario switches the device over, so its second run turns it on.
-    let (name, burst) = ((4.0, 2.0), (97.0, 40.0));
+    let (name, burst) = ((4.0, 2.0), (102.0, 3.0));
     for (x, y) in [name, burst] {
         let off = reds(&app, id, x, y).1;
         assert!(off < 140, "{off}");

@@ -13,8 +13,8 @@ use iced::widget::{Space, column, container, stack};
 use iced::{Element, Length};
 use qtable_engine::model::Project;
 
-pub(super) fn view(
-    project: &Project,
+pub(super) fn view<'a>(
+    project: &'a Project,
     key: ClipKey,
     revision: u64,
     (choice, live, message, line): (
@@ -23,10 +23,10 @@ pub(super) fn view(
         Option<&qtable_engine::model::MessageKey>,
         Option<&crate::inspector::message_line::Line>,
     ),
-    fields: &Fields<'_>,
+    fields: &Fields<'a>,
     inspector: Element<'static, Message>,
-) -> Element<'static, Message> {
-    let mut bottom = column![];
+) -> Element<'a, Message> {
+    let mut bottom: iced::widget::Column<'a, Message> = column![];
     if choice.tab != EditorTab::Envelopes {
         // Events and Overview: the message line (the Message field, or the selected lane's
         // message read out) holds the tools row Envelopes gives its choosers and its read-out.
@@ -119,7 +119,7 @@ pub(super) fn view(
 
 /// The message line and the chooser bar take the panel's inset on both sides, so they start
 /// at the x the hit and point rows below take inside `detail::panel` (decided 2026-12-17).
-fn inset(bar: impl Into<Element<'static, Message>>) -> Element<'static, Message> {
+fn inset<'a>(bar: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     container(bar)
         .padding([0, detail::PANEL_INSET])
         .width(Length::Fill)

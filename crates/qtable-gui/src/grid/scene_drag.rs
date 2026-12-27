@@ -1,10 +1,12 @@
 //! One content-space gesture/marker across tracks, gutters, returns and Main.
 use super::{Action, CELL_H, GAP, draw, scene_area};
-use iced::widget::canvas::{self, Frame, Geometry, Program};
+use crate::control::pixels::Frame;
+use iced::widget::canvas::{self, Geometry, Program};
 use iced::{Point, Rectangle, Size, Theme, keyboard, mouse};
 use qtable_engine::model::{Scene, SceneId};
 
 pub(super) struct SceneDrag<'a> {
+    pub theme: crate::control::Theme,
     pub header_h: f32,
     /// Main's width: its launch squares sit that far from the right end.
     pub main_w: f32,
@@ -338,14 +340,14 @@ impl Program<Action> for SceneDrag<'_> {
         bounds: Rectangle,
         _cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
+        let mut frame = Frame::new(renderer, self.theme.pixels, bounds.size());
         if let Some(drag) = &state.drag
             && let Some(plan) = self.plan(drag)
         {
             draw::rect(
                 &mut frame,
                 marker(bounds.width, plan.boundary, self.header_h),
-                crate::control::LIVE_DARK.selection_background,
+                self.theme.selection_background,
             );
         }
         vec![frame.into_geometry()]
@@ -391,6 +393,7 @@ mod tests {
         for selection in [&[][..], &selected[..]] {
             let clock = crate::gesture_clock::test::Clock::new();
             let view = SceneDrag {
+                theme: crate::control::LIVE_DARK,
                 main_w: crate::grid::MASTER_W,
                 header_h: HEADER_H,
                 scenes: &scenes,
@@ -435,6 +438,7 @@ mod tests {
         let scenes = scenes();
         let selected = [SceneId(3), SceneId(4), SceneId(5)];
         let view = SceneDrag {
+            theme: crate::control::LIVE_DARK,
             main_w: crate::grid::MASTER_W,
             header_h: HEADER_H,
             scenes: &scenes,
@@ -474,6 +478,7 @@ mod tests {
     fn scene_drag_single_press_modifiers_launch_area_and_cancel() {
         let scenes = scenes();
         let view = SceneDrag {
+            theme: crate::control::LIVE_DARK,
             main_w: crate::grid::MASTER_W,
             header_h: HEADER_H,
             scenes: &scenes,

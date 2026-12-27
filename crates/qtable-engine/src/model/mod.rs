@@ -92,8 +92,9 @@ pub use event::{
     EventCarry, EventHost, EventInfo, EventMessage, EventValues, HitMessage, HitValues, KindEvents,
 };
 pub use expression::{
-    ClipTime, Draw, Expression, Gives, NO_END, Place, Reach, ReadType, ReadValue, Reference,
-    RenamedRead, SHUFFLE_MAX, SendAt, SendTime, Summary, TimeRead, fire_key, session_seed,
+    ClipTime, Completion, Draw, Expression, Gives, NAMES, NO_END, Name, Offer, OfferKind, Place,
+    Reach, ReadType, ReadValue, Reference, RenamedRead, SHUFFLE_MAX, SendAt, SendTime, Summary,
+    TimeRead, fire_key, session_seed,
 };
 pub(crate) use expression::{lane_hash, quote_older, quote_older_address};
 mod grouping;
@@ -159,7 +160,7 @@ pub use topology::{SiblingRun, Topology};
 pub use track_facts::TrackFacts;
 pub use track_kind::TrackKind;
 mod address_validation;
-use address_validation::{refuse_braces, validate_stored_address};
+use address_validation::{advise_brace, refuse_braces, validate_stored_address};
 pub use address_validation::{validate_address, validate_address_part};
 #[cfg(test)]
 pub(crate) use validate::StoredChecks;

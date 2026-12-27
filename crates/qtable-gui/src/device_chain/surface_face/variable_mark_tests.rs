@@ -478,7 +478,8 @@ fn a_deactivated_device_keeps_its_marks_and_lights_them() {
     assert_eq!(sorted(drawn.lit("scene")), clip_without_stop_track());
 }
 
-/// The mark stands whole after a name that is cut short, or under it on a pad, and moves nothing.
+/// The mark stands whole after a name that is cut short, or under it on a pad, and moves nothing. The
+/// pad's name ends in a `…` clear of the burst.
 #[test]
 fn a_long_name_is_cut_short_before_the_mark_and_no_cell_changes_size() {
     let (mut app, id) = preset("Track", true);
@@ -492,15 +493,22 @@ fn a_long_name_is_cut_short_before_the_mark_and_no_cell_changes_size() {
         run_definition(&mut app, id, name).unwrap();
         let drawn = draw(&app, id);
         assert!(drawn.controls == before, "every control stays where it was");
-        let title = drawn.texts.iter().find(|(text, _)| text == long).unwrap().1;
+        let on_pad = entry == "stop-clips";
+        let shown = |text: &str| match text.strip_suffix('…') {
+            Some(start) if on_pad => long.starts_with(start),
+            _ => !on_pad && text == long,
+        };
+        let title = drawn.texts.iter().find(|(text, _)| shown(text)).unwrap().1;
         assert!(title.width < detail::DEVICE_CELL_WIDTH, "{title:?}");
         let mut marks = drawn.marks().into_iter();
-        let mark = marks.rfind(|mark| mark.title == long).unwrap().place;
+        let mark = marks.rfind(|mark| shown(mark.title)).unwrap().place;
         assert!(mark.width > 5.0, "{mark:?}");
         assert!(mark.x + mark.width < title.x + detail::DEVICE_CELL_WIDTH);
-        if entry == "volume" {
+        if !on_pad {
             assert!(title.x + title.width <= mark.x, "{title:?}, {mark:?}");
         } else {
+            let burst = title.x - 4.0 + detail::DEVICE_CELL_WIDTH - 16.0;
+            assert!(title.x + title.width <= burst - 3.0, "{title:?}");
             assert_eq!(mark.x, title.x);
             assert!(title.y + title.height <= mark.y, "{title:?}, {mark:?}");
         }
@@ -564,6 +572,7 @@ fn the_info_view_says_which_argument_follows_which_variable_and_its_value_now() 
     let mut state = crate::info::State::default();
     state.show(Id::SurfaceEvent, subject(&app, id, "launch"));
     let panel = crate::info::view(
+        app.theme,
         &state,
         app.project(),
         &[],

@@ -156,6 +156,12 @@ pub(crate) fn apply(
     mut app: crate::app::App,
 ) -> (crate::app::App, iced::Task<crate::messages::Message>) {
     let mut capture_task = iced::Task::none();
+    // `QTABLE_CAPTURE_THEME=sentinel` draws every token in a loud colour of its own, so a colour
+    // chosen outside the theme stands out.
+    if var("QTABLE_CAPTURE_THEME").as_deref() == Some("sentinel") {
+        app.theme = crate::control::Theme::sentinel(0);
+        crate::zoom::fit(&mut app);
+    }
     // `QTABLE_CAPTURE_SETTINGS=display` opens the Display tab; any other value, the MIDI tab.
     if let Some(tab) = std::env::var_os("QTABLE_CAPTURE_SETTINGS") {
         if tab == "midi-ports" {

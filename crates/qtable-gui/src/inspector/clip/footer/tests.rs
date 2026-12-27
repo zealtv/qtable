@@ -45,6 +45,7 @@ fn selection_changes_keep_editor_height_in_every_tab() {
         drafts: &drafts,
         errors: &errors,
         controls: Controls::new(crate::control::LIVE_DARK, &focus),
+        automation: &[],
     };
     let renderer = crate::grid::test_renderer();
     for tab in EditorTab::ALL {
@@ -78,6 +79,7 @@ fn selection_changes_keep_editor_height_in_every_tab() {
                             content.hits = vec![0, 1];
                         }
                         detail::panel(
+                            crate::control::LIVE_DARK,
                             text(content.summary(project.time_signature).unwrap())
                                 .size(detail::TEXT_SIZE),
                         )
@@ -188,6 +190,7 @@ fn wrapped_hits_fit_without_scrollbars_and_reserve_their_height_when_unselected(
         drafts: &drafts,
         errors: &errors,
         controls: Controls::new(crate::control::LIVE_DARK, &focus),
+        automation: &[],
     };
     let renderer = crate::grid::test_renderer();
     let scroll: Element<'_, Message> = iced::widget::scrollable(Space::new()).into();
@@ -341,6 +344,7 @@ fn envelope_bar(
         drafts: &drafts,
         errors: &errors,
         controls: Controls::new(crate::control::LIVE_DARK, &focus),
+        automation: &[],
     };
     let mut footer = view(
         project,
@@ -558,6 +562,7 @@ fn footer_rows_share_the_panel_inset_and_point_fields_keep_their_widths() {
         drafts: &drafts,
         errors: &errors,
         controls: Controls::new(crate::control::LIVE_DARK, &focus),
+        automation: &[],
     };
     let renderer = crate::grid::test_renderer();
     let lay_out = |tab, line: Option<Line>, inspector, width| {
@@ -658,6 +663,7 @@ fn a_narrow_point_row_drops_curve_whole_and_keeps_position_and_value() {
         drafts: &drafts,
         errors: &errors,
         controls: Controls::new(crate::control::LIVE_DARK, &focus),
+        automation: &[],
     };
     let renderer = crate::grid::test_renderer();
     let choice = Choice {
@@ -733,6 +739,7 @@ fn an_enum_value_is_wide_enough_for_its_longest_level_and_a_float_value_stays_72
             drafts: &drafts,
             errors: &errors,
             controls: Controls::new(crate::control::LIVE_DARK, &focus),
+            automation: &[],
         };
         let choice = Choice {
             tab: EditorTab::Envelopes,

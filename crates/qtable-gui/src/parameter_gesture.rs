@@ -287,6 +287,7 @@ pub(crate) fn subject_track(
         | Subject::Trigger(track, _)
         | Subject::Hit { track, .. } => Some(*track),
         Subject::Line(source) => Some(source.track),
+        Subject::Offer(told) => Some(told.track),
         Subject::BlockLine(inner, _) => subject_track(inner),
         Subject::SurfaceField(entry, _) | Subject::SurfaceEntry(entry) => Some(entry.track()),
         Subject::Receiver(_)

@@ -1,4 +1,5 @@
 //! One Detail View frame. Producers supply content; this module owns geometry.
+use crate::control::Theme;
 use crate::info::{Help, Id};
 use crate::inspector_panel::Tab;
 use crate::style::detail;
@@ -70,10 +71,10 @@ pub(crate) struct Layout<'a, M> {
     pub content: Option<Element<'a, M>>,
 }
 impl<'a, M: Clone + 'a> Layout<'a, M> {
-    pub(crate) fn empty(message: &'static str) -> Self {
+    pub(crate) fn empty(theme: &Theme, message: &'static str) -> Self {
         Self {
             header: Header {
-                colour: detail::DETAIL_BACKGROUND,
+                colour: theme.detail_view_background,
                 content: detail::heading("Detail View").into(),
             },
             leading: Some(text(message).size(detail::TEXT_SIZE).into()),
@@ -106,12 +107,13 @@ impl<'a, M: Clone + 'a> Layout<'a, M> {
     }
     pub(crate) fn view(
         self,
+        theme: Theme,
         on_info: impl Fn(crate::info::Hover) -> M + Clone + 'a,
     ) -> Element<'a, M> {
         if self.sections.is_empty() && self.leading.is_none() {
             return container(
                 column![
-                    detail::title_bar(self.header.colour, self.header.content),
+                    detail::title_bar(theme, self.header.colour, self.header.content),
                     self.content
                         .unwrap_or_else(|| Space::new().height(Length::Fill).into())
                 ]
@@ -120,19 +122,20 @@ impl<'a, M: Clone + 'a> Layout<'a, M> {
             )
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(|_| container::Style {
-                background: Some(detail::DETAIL_BACKGROUND.into()),
+            .style(move |_| container::Style {
+                background: Some(theme.detail_view_background.into()),
                 ..Default::default()
             })
             .into();
         }
         let mut sections = column![].spacing(0);
         if let Some(leading) = self.leading {
-            sections = sections.push(detail::panel(leading));
+            sections = sections.push(detail::panel(theme, leading));
         }
         for section in self.sections {
             sections = sections.push(
                 detail::section_header(
+                    theme,
                     section.title,
                     section.icon,
                     section.expanded,
@@ -141,14 +144,16 @@ impl<'a, M: Clone + 'a> Layout<'a, M> {
                 .info(section.help, on_info.clone()),
             );
             if section.expanded {
-                sections = sections.push(detail::panel(section.body));
+                sections = sections.push(detail::panel(theme, section.body));
             }
         }
         let left = column![
-            detail::title_bar(self.header.colour, self.header.content),
-            scrollable(sections)
-                .height(Length::Fill)
-                .direction(scrollable::Direction::Vertical(detail::column_scrollbar()))
+            detail::title_bar(theme, self.header.colour, self.header.content),
+            crate::control::viewport::scrolled(theme.pixels, sections, |shown| {
+                scrollable(shown)
+                    .height(Length::Fill)
+                    .direction(scrollable::Direction::Vertical(detail::column_scrollbar()))
+            })
         ]
         .width(Length::Fixed(LEFT_WIDTH))
         .height(Length::Fill);
@@ -163,8 +168,8 @@ impl<'a, M: Clone + 'a> Layout<'a, M> {
         )
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(|_| container::Style {
-            background: Some(detail::DETAIL_BACKGROUND.into()),
+        .style(move |_| container::Style {
+            background: Some(theme.detail_view_background.into()),
             ..Default::default()
         })
         .into()

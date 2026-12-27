@@ -78,6 +78,10 @@ impl MessagePath {
         if at < text.len() {
             parts.push(PathPart::Text(at..text.len()));
         }
+        let stray = |part: &PathPart| matches!(part, PathPart::Text(range) if text[range.clone()].contains('}'));
+        if parts.iter().any(stray) {
+            return Err(stray_close());
+        }
         Ok(Self { address, parts })
     }
 
@@ -176,7 +180,10 @@ impl MessagePath {
         validate_stored_address(text)?;
         for literal in self.literals() {
             for part in literal.split('/') {
-                validate_address_part(part)?;
+                // A brace typed is refused by `parse`; one here is in a path made as literal text.
+                validate_address_part(part).map_err(|error| {
+                    advise_brace(error, || format!("; {}", expression::brace_hint()))
+                })?;
             }
         }
         // A literal whitespace character cannot be part of the address token in
@@ -213,6 +220,14 @@ impl From<MessagePath> for OscAddress {
     }
 }
 
+/// A `}` with no `{` before it, in the address or straight after an argument's expression.
+fn stray_close() -> ModelError {
+    ModelError(format!(
+        "a '}}' closes no expression; {}",
+        expression::brace_hint()
+    ))
+}
+
 fn unclosed(after: &str) -> ModelError {
     let name: String = after
         .trim_start()
@@ -220,7 +235,10 @@ fn unclosed(after: &str) -> ModelError {
         .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
         .collect();
     ModelError(if name.is_empty() {
-        "the brace at the end is never closed".into()
+        format!(
+            "the brace at the end is never closed; {}",
+            expression::brace_hint()
+        )
     } else {
         format!("the brace before {name} is never closed")
     })
@@ -495,6 +513,9 @@ pub fn parse_message(text: &str) -> ModelResult<(MessagePath, Vec<MessageArgumen
             let close = expression_end(group).ok_or_else(|| unclosed(group))?;
             let expression = Expression::parse(&group[..close], Place::Argument)?;
             rest = &group[close + 1..];
+            if rest.starts_with('}') {
+                return Err(stray_close());
+            }
             require(
                 rest.is_empty() || rest.starts_with(char::is_whitespace),
                 "put a space after an expression's closing brace",
@@ -637,7 +658,7 @@ pub(crate) fn explain_refusal(
 /// the `}` outside quotes that matches it, so braces typed inside one
 /// (`{{surface.cutoff} * 0.5}`) reach the expression, which refuses them with the spelling that
 /// works.
-fn expression_end(group: &str) -> Option<usize> {
+pub(super) fn expression_end(group: &str) -> Option<usize> {
     let mut depth = 0usize;
     unquoted(group)
         .find(|&(_, c)| match c {

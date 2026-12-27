@@ -91,9 +91,13 @@
 use super::*;
 use std::fmt::Write as _;
 
+mod completion;
 mod grammar;
+mod names;
 mod summary;
+pub use completion::{Completion, Offer, OfferKind};
 use grammar::{Body, Call, Function, Node, Reader, Reading, Type, Value, scale};
+pub use names::{NAMES, Name};
 pub use summary::Summary;
 
 /// The most values `shuffle` takes; `pick` takes any number.
@@ -469,6 +473,11 @@ fn key_error(key: &str) -> ModelError {
     } else {
         format!("'{key}' isn't a key a parameter can have")
     })
+}
+
+/// What braces hold in a message, for a brace that holds nothing.
+pub(super) fn brace_hint() -> String {
+    grammar::bare("")
 }
 
 /// Whether a bare word is spelled as a read that braces round it would make one: a reference

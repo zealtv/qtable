@@ -62,7 +62,7 @@ pub(super) fn view<'a>(app: &'a App, id: DeviceId, location: View) -> Element<'a
 
 fn words<'a>(app: &App, words: impl text::IntoFragment<'a>) -> Element<'a, Message> {
     let words = text(words).size(detail::TEXT_SIZE);
-    words.color(app.theme.text_disabled).into()
+    words.color(app.theme.label_ink).into()
 }
 
 /// A labelled control of the panel's first row, `width` wide in all.

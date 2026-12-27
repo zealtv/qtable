@@ -217,8 +217,8 @@ impl TimeAxis {
     /// order of calls, and above everything drawn in an earlier frame.
     pub(crate) fn within(
         &self,
-        frame: &mut iced::widget::canvas::Frame,
-        draw: impl FnOnce(&mut iced::widget::canvas::Frame),
+        frame: &mut crate::control::pixels::Frame,
+        draw: impl FnOnce(&mut crate::control::pixels::Frame),
     ) {
         if self.is_windowed() {
             frame.with_clip(

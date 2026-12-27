@@ -2,8 +2,9 @@
 //! parameter. It publishes the position as a fraction of the range; the caller maps it.
 use super::measure::{Face, fit_ellipsis_kept, width_kept};
 use super::{Control, ControlKind, Interaction, Look, SizeRole, State, Theme};
+use crate::control::pixels::Frame;
 use crate::control_focus::{ControlId, ControlKey};
-use iced::widget::canvas::{self, Frame, Path, Program, Text};
+use iced::widget::canvas::{self, Program, Text};
 use iced::{Point, Rectangle, Renderer, Size, keyboard, mouse};
 
 /// `fraction` is the value's place in the range; `label` is the text drawn over the bar.
@@ -48,12 +49,8 @@ impl ControlKind for Slider {
     }
 
     fn paint(&self, frame: &mut Frame, bounds: Rectangle, look: &Look) {
-        let path = Path::rounded_rectangle(
-            bounds.position(),
-            bounds.size(),
-            super::LIVE_DARK.corner_control.into(),
-        );
-        frame.fill(&path, look.fill);
+        let corner = crate::style::detail::CORNER_CONTROL;
+        frame.fill_rounded(bounds, corner, look.fill);
         let width = (bounds.width - 2.0).max(0.0) * self.fraction.clamp(0.0, 1.0) as f32;
         if width > 0.0 {
             frame.fill_rectangle(
@@ -62,12 +59,7 @@ impl ControlKind for Slider {
                 look.accent,
             );
         }
-        frame.stroke(
-            &path,
-            canvas::Stroke::default()
-                .with_color(look.frame)
-                .with_width(1.0),
-        );
+        frame.outline_inner_half(bounds, corner, look.frame, 1.0);
         frame.fill_text(Text {
             content: self.label.clone(),
             position: Point::new(bounds.x + bounds.width - 4.0, bounds.center_y()),
@@ -268,7 +260,7 @@ impl<M, F: Fn(f64) -> M, G: Fn(f64) -> M, Key: ControlKey> Program<M> for Hosted
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
+        let mut frame = Frame::new(renderer, self.theme.pixels, bounds.size());
         let look = self.control.kind.look(
             &self.theme,
             self.control.state,

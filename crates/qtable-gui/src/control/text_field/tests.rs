@@ -402,7 +402,7 @@ fn line_field<'a>(value: &str) -> iced::Element<'a, Line> {
     TextField::new("", value)
         .on_input(Line::Edited)
         .on_submit(Line::Submit)
-        .lines(LineKeys {
+        .lines(|_| LineKeys {
             add: Some(Line::Add),
             up: Some(Line::Up),
             down: Some(Line::Down),
@@ -556,7 +556,7 @@ fn a_line_key_with_no_message_goes_on() {
     let field = TextField::new("", "/a 1")
         .on_input(Line::Edited)
         .on_submit(Line::Submit)
-        .lines(LineKeys {
+        .lines(|_| LineKeys {
             down: Some(Line::Down),
             ..LineKeys::default()
         })

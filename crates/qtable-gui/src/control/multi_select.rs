@@ -2,6 +2,7 @@
 //! name, and a checklist of rows split by dividers that opens through the app's overlay slot,
 //! not inline. Route controls use it now; inputs will, unchanged.
 use super::menu::{self, Check, Lead};
+use super::theme::faded;
 use super::{ControlKind, Interaction, SizeRole, State, Theme};
 use crate::style::detail::DIM_ALPHA;
 use iced::widget::{Space, container};
@@ -20,23 +21,16 @@ pub(crate) struct Pip {
 }
 
 /// The same pip in faces and lists; a light outline keeps dark colours (Main) visible.
-pub(crate) fn pip<'a, M: 'a>(pip: Pip) -> Element<'a, M> {
+pub(crate) fn pip<'a, M: 'a>(theme: &Theme, pip: Pip) -> Element<'a, M> {
+    let outline = theme.pip_outline;
+    let pixels = theme.pixels;
     let alpha = if pip.dim { DIM_ALPHA } else { 1.0 };
     container(Space::new().width(6).height(6))
         .style(move |_| container::Style {
-            background: Some(
-                Color {
-                    a: alpha,
-                    ..pip.colour
-                }
-                .into(),
-            ),
+            background: Some(faded(pip.colour, alpha).into()),
             border: Border {
-                color: Color {
-                    a: alpha,
-                    ..Color::from_rgb(0.65, 0.65, 0.65)
-                },
-                width: 1.0,
+                color: faded(outline, alpha),
+                width: pixels.line(1.0),
                 ..Default::default()
             },
             ..Default::default()
@@ -181,7 +175,7 @@ pub(crate) fn list<'a, M: Clone + 'a>(
             )
         }
     });
-    menu::scrolling(lines, list_height(rows))
+    menu::scrolling(theme.pixels, lines, list_height(rows))
 }
 
 #[cfg(test)]

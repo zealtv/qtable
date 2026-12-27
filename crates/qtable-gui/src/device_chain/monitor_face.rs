@@ -955,7 +955,7 @@ pub(super) fn heading<'a>(
     app: &App,
     columns: Vec<(&'static str, Length, bool)>,
 ) -> Element<'a, Message> {
-    let ink = app.theme.text_disabled;
+    let ink = app.theme.label_ink;
     let heads = row(columns.into_iter().map(|(label, width, right)| {
         let label = text(label)
             .size(detail::HEADING_TEXT_SIZE)
@@ -984,29 +984,38 @@ pub(super) fn heading<'a>(
     .into()
 }
 
-fn rows<'a>(lines: Vec<Element<'a, Message>>, head: Element<'a, Message>) -> Element<'a, Message> {
-    scrolled_rows(lines, head, None)
+fn rows<'a>(
+    app: &App,
+    lines: Vec<Element<'a, Message>>,
+    head: Element<'a, Message>,
+) -> Element<'a, Message> {
+    scrolled_rows(app.theme.pixels, lines, head, None)
 }
 
 /// The heading over the rows, which scroll under it; `id` names the scrollable, so a face can
 /// scroll it to a row.
 pub(super) fn scrolled_rows<'a>(
+    pixels: crate::control::pixels::Pixels,
     lines: Vec<Element<'a, Message>>,
     head: Element<'a, Message>,
     id: Option<iced::widget::Id>,
 ) -> Element<'a, Message> {
-    let mut list = scrollable(column(lines).spacing(detail::DEVICE_ROW_GAP).padding(
-        iced::Padding {
+    let lines = column(lines)
+        .spacing(detail::DEVICE_ROW_GAP)
+        .padding(iced::Padding {
             right: detail::DEVICE_SCROLL_GUTTER,
             ..Default::default()
-        },
-    ))
-    .direction(scrollable::Direction::Vertical(detail::scrollbar()))
-    .width(Length::Fill)
-    .height(Length::Fill);
-    if let Some(id) = id {
-        list = list.id(id);
-    }
+        });
+    let list = crate::control::viewport::scrolled(pixels, lines, |shown| {
+        let list = scrollable(shown)
+            .direction(scrollable::Direction::Vertical(detail::scrollbar()))
+            .width(Length::Fill)
+            .height(Length::Fill);
+        match id {
+            Some(id) => list.id(id),
+            None => list,
+        }
+    });
     column![head, list,]
         .spacing(detail::DEVICE_ROW_GAP)
         .height(Length::Fill)
@@ -1183,7 +1192,7 @@ fn table_body<'a>(
             tagged(app, device.id, arguments, lines.table_line(line))
         })
         .collect();
-    rows(built, lines.head())
+    rows(app, built, lines.head())
 }
 
 fn log_body<'a>(
@@ -1200,7 +1209,7 @@ fn log_body<'a>(
             tagged(app, device.id, arguments, lines.log_line(line))
         })
         .collect();
-    rows(built, lines.head())
+    rows(app, built, lines.head())
 }
 
 #[cfg(test)]

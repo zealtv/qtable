@@ -3,20 +3,26 @@
 //! and flashes white when its hit is taken. Its owner lays a name over it.
 use super::canvas::Hosted;
 use super::help;
+use super::kinds::REFUSED_FRAME;
 use super::widgets::{ControlMessage, Controls};
 use super::{Control, ControlKind, Interaction, Look, SizeRole, State, Theme};
+use crate::control::pixels::{Canvas, Frame};
 use crate::control_focus::ControlKey;
-use iced::widget::canvas::{Canvas, Frame, Path};
+use crate::style::detail;
+use iced::widget::canvas::Path;
 use iced::{Element, Point, Rectangle, Size};
 
-/// The side of the burst.
-const BURST: f32 = 14.0;
-/// Its side in the middle of a tall pad.
-const LARGE_BURST: f32 = 22.0;
-/// From the burst to the pad's edge.
-const BURST_INSET: f32 = 7.0;
-/// The width at a pad's right that its burst takes, from any name beside it.
-pub(crate) const BURST_ROOM: f32 = BURST + 1.5 * BURST_INSET;
+/// What a listed pad's ground keeps on a device that is off.
+const OFF_ALPHA: f32 = 0.4;
+
+/// The side of the burst, the same on every pad with a name laid over it (decided 2026-12-27).
+const BURST: f32 = 12.0;
+/// From the burst to the pad's right edge, as far as the name is from its left.
+const BURST_INSET: f32 = detail::CONTROL_GAP;
+/// The width at a pad's right that its burst takes. A name laid over the pad ends before it.
+pub(crate) const BURST_ROOM: f32 = BURST + BURST_INSET;
+/// How far down a cell the middle of its title row is, where the burst stands.
+const TITLE_MIDDLE: f32 = detail::DEVICE_CELL_EDGE + detail::DEVICE_CELL_STRIP / 2.0;
 
 pub(crate) struct Pad {
     pub size: Size,
@@ -25,28 +31,33 @@ pub(crate) struct Pad {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Shape {
-    /// A cell of its own, with the cell's corners. Its burst stands at the bottom right, or large in
-    /// the middle where it is taller than wide. A name laid over it keeps `name_room` at the top, which
-    /// Map Mode's colour leaves clear.
+    /// A cell of its own, with the cell's corners. Its burst stands at the right of its title row. A name
+    /// laid over it keeps `name_room` at the top, which Map Mode's colour leaves clear.
     Cell { name_room: f32 },
-    /// Inside a cell: square, its burst half way down. A name keeps `name_room` as on a cell.
-    Wide { name_room: f32 },
+    /// Inside a cell: square. A name keeps `name_room` as on a cell, and the burst stands at the right of
+    /// the name's line, whose middle is `name_middle` down.
+    Wide { name_room: f32, name_middle: f32 },
     /// A row of a list (decided 2026-12-23), with its number in the first `number` of its width, the part
-    /// Map Mode's colour covers. Its burst is small, at the right: half way down, or at the foot of a
-    /// row tall enough for two lines.
+    /// Map Mode's colour covers. Its burst is smaller, at the right of its first line.
     Row { number: f32 },
     /// A row's number alone, while its text is there to type in. It has no burst.
     Cap,
 }
 
-/// The burst of a list's row, that of a tall one, and what each keeps clear at the right.
+/// The burst of a list's row, and what it keeps clear at the right.
 const ROW_BURST: f32 = 9.0;
-const TALL_ROW_BURST: f32 = 11.0;
 const ROW_BURST_INSET: f32 = 5.0;
 /// The least height of a row with room for two lines.
 pub(crate) const TALL_ROW: f32 = 28.0;
 /// The width at a row's right that its burst takes, from what is written beside it.
 pub(crate) const ROW_BURST_ROOM: f32 = ROW_BURST + ROW_BURST_INSET + 4.0;
+
+/// How far down a row `height` tall its first line starts: two lines stand half way down a tall row, and
+/// a lone one where the first of two would.
+pub(crate) fn first_line(height: f32) -> f32 {
+    let lines = if height >= TALL_ROW { 2.0 } else { 1.0 };
+    (height - lines * detail::DEVICE_LABEL_ROW) / 2.0
+}
 
 impl Pad {
     /// A pad in a list, which stands close to others: raised by a light and a shadow, with no frame.
@@ -55,33 +66,25 @@ impl Pad {
     }
 
     fn burst(&self, bounds: Rectangle) -> Option<Rectangle> {
-        let at_right = |side: f32, inset: f32, y: f32| {
-            let x = bounds.x + bounds.width - inset - side;
-            Some(Rectangle::new(Point::new(x, y), Size::new(side, side)))
+        let (side, inset, middle) = match self.shape {
+            Shape::Cell { .. } => (BURST, BURST_INSET, TITLE_MIDDLE),
+            Shape::Wide { name_middle, .. } => (BURST, BURST_INSET, name_middle),
+            Shape::Row { .. } => {
+                let middle = first_line(bounds.height) + detail::DEVICE_LABEL_ROW / 2.0;
+                (ROW_BURST, ROW_BURST_INSET, middle)
+            }
+            Shape::Cap => return None,
         };
-        let foot = |side: f32, inset: f32| bounds.y + bounds.height - inset - side;
-        let middle = |side: f32| bounds.center_y() - side / 2.0;
-        match self.shape {
-            Shape::Cell { .. } if bounds.height > bounds.width => {
-                let corner = bounds.center() - iced::Vector::new(LARGE_BURST, LARGE_BURST) * 0.5;
-                Some(Rectangle::new(corner, Size::new(LARGE_BURST, LARGE_BURST)))
-            }
-            Shape::Cell { .. } => at_right(BURST, BURST_INSET, foot(BURST, BURST_INSET)),
-            Shape::Wide { .. } => at_right(BURST, BURST_INSET, middle(BURST)),
-            Shape::Row { .. } if bounds.height >= TALL_ROW => {
-                let inset = ROW_BURST_INSET;
-                at_right(TALL_ROW_BURST, inset, foot(TALL_ROW_BURST, inset))
-            }
-            Shape::Row { .. } => at_right(ROW_BURST, ROW_BURST_INSET, middle(ROW_BURST)),
-            Shape::Cap => None,
-        }
+        let x = bounds.x + bounds.width - inset - side;
+        let at = Point::new(x, bounds.y + middle - side / 2.0);
+        Some(Rectangle::new(at, Size::new(side, side)))
     }
 
     /// What Map Mode's colour covers: the pad but for the words on it.
     fn mapped(&self) -> Rectangle {
         let Size { width, height } = self.size;
         match self.shape {
-            Shape::Cell { name_room } | Shape::Wide { name_room } => Rectangle::new(
+            Shape::Cell { name_room } | Shape::Wide { name_room, .. } => Rectangle::new(
                 Point::new(0.0, name_room),
                 Size::new(width, height - name_room),
             ),
@@ -105,13 +108,13 @@ impl ControlKind for Pad {
                 ..state
             };
             return Look {
-                frame: theme.alert,
-                accent: theme.alert,
+                frame: theme.alert_ink,
+                accent: theme.alert_ink,
                 ..self.look(theme, valid, interaction)
             };
         }
         if self.listed() && !hit {
-            let faint = |colour: iced::Color| iced::Color { a: 0.4, ..colour };
+            let faint = |colour| super::theme::faded(colour, OFF_ALPHA);
             let off = state.inactive;
             let (fill, light) = match interaction {
                 _ if off => (faint(theme.pad_background), faint(theme.pad_background)),
@@ -142,7 +145,7 @@ impl ControlKind for Pad {
                 theme.pad_background
             },
             ink: if hit {
-                theme.control_on_foreground
+                theme.pad_hit_ink
             } else if state.enabled && !state.inactive {
                 theme.pad_name
             } else {
@@ -166,22 +169,26 @@ impl ControlKind for Pad {
 
     fn paint(&self, frame: &mut Frame, bounds: Rectangle, look: &Look) {
         if self.listed() {
+            let pixels = frame.pixels();
+            // The light above and the shadow below in one ink are an outline, which has sides too.
+            let outlined = look.accent == look.frame;
+            let edge = pixels.line(if outlined { REFUSED_FRAME } else { 1.0 });
+            let whole = pixels.area(bounds);
             let line = |y: f32, height: f32, ink| {
-                let at = Point::new(bounds.x, bounds.y + y);
-                (at, Size::new(bounds.width, height), ink)
+                let at = Point::new(whole.x, whole.y + y);
+                (at, Size::new(whole.width, height), ink)
             };
             for (at, size, ink) in [
-                line(0.0, 1.0, look.accent),
-                line(1.0, bounds.height - 2.0, look.fill),
-                line(bounds.height - 1.0, 1.0, look.frame),
+                line(0.0, edge, look.accent),
+                line(edge, whole.height - 2.0 * edge, look.fill),
+                line(whole.height - edge, edge, look.frame),
             ] {
                 frame.fill_rectangle(at, size, ink);
             }
-            // The light above and the shadow below in one ink are an outline, which has sides too.
-            if look.accent == look.frame {
-                for x in [bounds.x, bounds.x + bounds.width - 1.0] {
-                    let side = Size::new(1.0, bounds.height);
-                    frame.fill_rectangle(Point::new(x, bounds.y), side, look.frame);
+            if outlined {
+                for x in [whole.x, whole.x + whole.width - edge] {
+                    let side = Size::new(edge, whole.height);
+                    frame.fill_rectangle(Point::new(x, whole.y), side, look.frame);
                 }
             }
             if let Some(square) = self.burst(bounds) {
@@ -190,20 +197,16 @@ impl ControlKind for Pad {
             return;
         }
         let radius = if matches!(self.shape, Shape::Cell { .. }) {
-            super::LIVE_DARK.corner_cell
+            detail::CORNER_CELL
         } else {
             0.0
         };
-        let plate = |inset: f32| {
-            let bounds = bounds.shrink(inset);
-            let radius = (radius - inset).max(0.0);
-            Path::rounded_rectangle(bounds.position(), bounds.size(), radius.into())
-        };
-        frame.fill(&plate(0.0), look.frame);
-        frame.fill(&plate(1.0), look.fill);
+        frame.fill_rounded(bounds, radius, look.frame);
+        let plate = frame.pixels().inside(bounds, 1.0);
+        frame.fill_rounded(plate, (radius - 1.0).max(0.0), look.fill);
         // The light along its top edge, which raises it.
-        let light = Point::new(bounds.x + 1.0 + radius, bounds.y + 1.0);
-        let along = bounds.width - 2.0 * (1.0 + radius);
+        let light = Point::new(plate.x + radius, plate.y);
+        let along = plate.width - 2.0 * radius;
         frame.fill_rectangle(light, Size::new(along, 1.0), look.accent);
         if let Some(square) = self.burst(bounds) {
             burst(frame, square, look.ink);
@@ -255,12 +258,15 @@ impl<Key: ControlKey> Controls<'_, Key> {
     ) -> Element<'e, M> {
         let (id, identity, state) = (control.id, control.identity.clone(), control.state);
         let (size, mapped) = (control.kind.size, control.kind.mapped());
-        let widget = Canvas::new(Hosted {
-            control,
-            theme: self.theme,
-            on_press: on_press.clone(),
-            on_secondary: None,
-        })
+        let widget = Canvas::new(
+            self.theme.pixels,
+            Hosted {
+                control,
+                theme: self.theme,
+                on_press: on_press.clone(),
+                on_secondary: None,
+            },
+        )
         .width(size.width)
         .height(size.height);
         let subject = self.subject.cloned();
@@ -268,7 +274,9 @@ impl<Key: ControlKey> Controls<'_, Key> {
         let (enabled, invalid) = (state.enabled, state.invalid);
         match on_press {
             Some(hit) => self.wrap_enter(id, state, widget, hit),
-            None => self.focus.wrap(id, enabled, invalid, widget, M::focused),
+            None => self
+                .outlines()
+                .wrap(id, enabled, invalid, widget, M::focused),
         }
     }
 }
@@ -305,25 +313,29 @@ mod tests {
     }
 
     #[test]
-    fn the_burst_stands_in_the_corner_of_a_whole_cell_and_half_way_down_a_wide_pad() {
-        let burst = |shape, height| {
-            let size = Size::new(110.0, height);
-            let burst = Pad { size, shape }.burst(Rectangle::with_size(size));
-            burst.map(|square| square.center())
+    fn the_burst_stands_at_the_right_of_the_names_line_at_one_size() {
+        // Its middle, from the pad's right edge and its top.
+        let burst = |shape, width, height, side| {
+            let size = Size::new(width, height);
+            let square = Pad { size, shape }.burst(Rectangle::new(Point::new(40.0, 20.0), size))?;
+            assert_eq!(square.size(), Size::new(side, side));
+            let middle = square.center();
+            Some((40.0 + width - middle.x, middle.y - 20.0))
         };
         let cell = Shape::Cell { name_room: 18.0 };
-        let wide = Shape::Wide { name_room: 15.0 };
+        for (width, height) in [(118.0, 61.0), (118.0, 126.0), (126.0, 126.0)] {
+            assert_eq!(burst(cell, width, height, 12.0), Some((10.0, 10.0)));
+        }
+        let wide = |name_middle| Shape::Wide {
+            name_room: 18.0,
+            name_middle,
+        };
+        assert_eq!(burst(wide(10.0), 110.0, 95.0, 12.0), Some((10.0, 10.0)));
+        assert_eq!(burst(wide(15.0), 110.0, 30.0, 12.0), Some((10.0, 15.0)));
         let row = Shape::Row { number: 22.0 };
-        assert_eq!(burst(cell, 61.0), Some(Point::new(96.0, 47.0)));
-        assert_eq!(burst(wide, 30.0), Some(Point::new(96.0, 15.0)));
-        assert_eq!(
-            burst(cell, 126.0),
-            Some(Point::new(55.0, 63.0)),
-            "a tall pad"
-        );
-        assert_eq!(burst(row, 15.0), Some(Point::new(100.5, 7.5)));
-        assert_eq!(burst(row, 38.0), Some(Point::new(99.5, 27.5)), "two lines");
-        assert_eq!(burst(Shape::Cap, 16.0), None);
+        assert_eq!(burst(row, 228.0, 15.0, 9.0), Some((9.5, 7.5)));
+        assert_eq!(burst(row, 228.0, 38.0, 9.0), Some((9.5, 12.0)), "two lines");
+        assert_eq!(burst(Shape::Cap, 22.0, 16.0, 9.0), None);
     }
 
     #[test]
@@ -347,6 +359,21 @@ mod tests {
             assert_eq!(look(off, Interaction::Hovered).fill, flat.fill);
             let lit = State { lit: Lit::On, ..on };
             assert_eq!(look(lit, Interaction::Hovered).fill, t.pad_hit);
+        }
+    }
+
+    #[test]
+    fn what_is_written_on_a_pad_turns_with_its_flash_in_both_themes() {
+        let size = Size::new(60.0, 22.0);
+        for theme in [LIVE_DARK, super::super::LIVE_LIGHT] {
+            for shape in [Shape::Row { number: 22.0 }, Shape::Cap] {
+                let lit = State {
+                    lit: Lit::On,
+                    ..State::default()
+                };
+                let look = Pad { size, shape }.look(&theme, lit, Interaction::Idle);
+                assert_eq!((look.fill, look.ink), (theme.pad_hit, theme.pad_hit_ink));
+            }
         }
     }
 }

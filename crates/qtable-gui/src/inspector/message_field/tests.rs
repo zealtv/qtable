@@ -59,7 +59,7 @@ fn key(key: Key, text: Option<&str>) -> Event {
 }
 
 /// The bar as the clip editor builds it.
-fn view(app: &App) -> iced::Element<'static, crate::inspector::Message> {
+fn view(app: &App) -> iced::Element<'_, crate::inspector::Message> {
     let (track, slot) = (TrackId(1), 0);
     let open = open_key(app, track, slot).unwrap();
     let selected = selected(app, track, slot);
@@ -69,6 +69,7 @@ fn view(app: &App) -> iced::Element<'static, crate::inspector::Message> {
         drafts: &app.drafts.values,
         errors: &app.drafts.errors,
         controls: app.controls(),
+        automation: &app.snapshot.automation,
     };
     let line = crate::inspector::message_line::of_selection(
         app.project(),
@@ -297,6 +298,7 @@ fn shown(app: &App) -> String {
         drafts: &app.drafts.values,
         errors: &app.drafts.errors,
         controls: app.controls(),
+        automation: &app.snapshot.automation,
     };
     value(
         app.project(),
@@ -441,6 +443,7 @@ fn the_message_field_stops_at_its_width_in_a_wide_editor() {
         drafts: &app.drafts.values,
         errors: &app.drafts.errors,
         controls: app.controls(),
+        automation: &app.snapshot.automation,
     };
     let renderer = crate::grid::test_renderer();
     for width in [300.0, 1600.0] {
@@ -557,6 +560,7 @@ fn the_row_is_the_field_a_readout_or_nothing_at_one_height() {
             drafts: &app.drafts.values,
             errors: &app.drafts.errors,
             controls: app.controls(),
+            automation: &app.snapshot.automation,
         };
         let selected = selected(app, TrackId(1), 0);
         let mut element = bar(

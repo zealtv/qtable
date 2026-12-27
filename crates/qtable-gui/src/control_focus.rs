@@ -1,5 +1,6 @@
 //! A thin white outline follows the last control clicked in this window, like Live's focus border.
 //! GUI session state only: it never dispatches project edits or OSC.
+use crate::control::pixels::Pixels;
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, overlay, renderer, widget};
 use iced::{
     Border, Color, Element, Event, Length, Rectangle, Renderer, Size, Theme, Vector, mouse,
@@ -156,6 +157,19 @@ impl<Key: ControlKey> ControlFocus<Key> {
         self.current
     }
 
+    /// Wraps controls so the focused one wears its outline in `theme`.
+    pub(crate) fn outlines(&self, theme: crate::control::Theme) -> Outlines<'_, Key> {
+        Outlines { focus: self, theme }
+    }
+}
+
+/// The focus with the theme its outline is drawn in.
+pub(crate) struct Outlines<'f, Key> {
+    focus: &'f ControlFocus<Key>,
+    theme: crate::control::Theme,
+}
+
+impl<Key: ControlKey> Outlines<'_, Key> {
     /// Wrap a finished control. A disabled control never claims focus, and a validation
     /// border (`invalid`) stays the stronger signal, so the outline is not drawn over it.
     pub(crate) fn wrap<'a, M: 'a>(
@@ -211,10 +225,11 @@ impl<Key: ControlKey> ControlFocus<Key> {
             id,
             enabled,
             shape,
-            selected: self.has(id),
-            outlined: self.has(id) && !invalid,
+            selected: self.focus.has(id),
+            outlined: self.focus.has(id) && !invalid,
             on_claim: Box::new(on_claim),
             on_enter: None,
+            theme: self.theme,
         }
     }
 }
@@ -241,24 +256,26 @@ struct Focusable<'a, M, Key> {
     selected: bool,
     on_enter: Option<Box<dyn Fn() -> M + 'a>>,
     on_claim: Box<dyn Fn(ControlId<Key>) -> M + 'a>,
+    theme: crate::control::Theme,
 }
 
 /// The eight 1 px bars of four corner brackets with arms `arm` long, inside `bounds`.
-pub(crate) fn corner_brackets(bounds: Rectangle, arm: f32) -> [Rectangle; 8] {
+pub(crate) fn corner_brackets(pixels: Pixels, bounds: Rectangle, arm: f32) -> [Rectangle; 8] {
     let arm = arm.min(bounds.width / 2.0).min(bounds.height / 2.0);
     let (right, bottom) = (bounds.x + bounds.width, bounds.y + bounds.height);
     let bar = |x, y, width, height| {
         Rectangle::new(iced::Point::new(x, y), iced::Size::new(width, height))
     };
+    let line = pixels.line(1.0);
     [
-        bar(bounds.x, bounds.y, arm, 1.0),
-        bar(bounds.x, bounds.y, 1.0, arm),
-        bar(right - arm, bounds.y, arm, 1.0),
-        bar(right - 1.0, bounds.y, 1.0, arm),
-        bar(bounds.x, bottom - 1.0, arm, 1.0),
-        bar(bounds.x, bottom - arm, 1.0, arm),
-        bar(right - arm, bottom - 1.0, arm, 1.0),
-        bar(right - 1.0, bottom - arm, 1.0, arm),
+        bar(bounds.x, bounds.y, arm, line),
+        bar(bounds.x, bounds.y, line, arm),
+        bar(right - arm, bounds.y, arm, line),
+        bar(right - line, bounds.y, line, arm),
+        bar(bounds.x, bottom - line, arm, line),
+        bar(bounds.x, bottom - arm, line, arm),
+        bar(right - arm, bottom - line, arm, line),
+        bar(right - line, bottom - arm, line, arm),
     ]
 }
 
@@ -286,7 +303,11 @@ impl<M> Widget<M, Theme, Renderer> for Brackets {
         _: &Rectangle,
     ) {
         use iced::advanced::Renderer as _;
-        for bounds in corner_brackets(layout.bounds(), self.0.focus_bracket_arm) {
+        for bounds in corner_brackets(
+            self.0.pixels,
+            layout.bounds(),
+            crate::style::detail::FOCUS_BRACKET_ARM,
+        ) {
             let quad = renderer::Quad {
                 bounds,
                 ..Default::default()
@@ -592,7 +613,7 @@ impl<M, Key: ControlKey> Widget<M, Theme, Renderer> for Focusable<'_, M, Key> {
             viewport,
         );
         if self.outlined && self.enabled {
-            let theme = crate::control::LIVE_DARK;
+            let theme = self.theme;
             let bounds = layout.bounds();
             // Render after the child's canvas geometry. Renderers batch quads before canvas
             // primitives within a layer, even when fill_quad is called after the child draws.
@@ -603,8 +624,8 @@ impl<M, Key: ControlKey> Widget<M, Theme, Renderer> for Focusable<'_, M, Key> {
                         bounds,
                         border: Border {
                             color: theme.focus_stroke,
-                            width: 1.0,
-                            radius: theme.corner_control.into(),
+                            width: theme.pixels.line(1.0),
+                            radius: crate::style::detail::CORNER_CONTROL.into(),
                         },
                         ..Default::default()
                     },
@@ -615,7 +636,7 @@ impl<M, Key: ControlKey> Widget<M, Theme, Renderer> for Focusable<'_, M, Key> {
                         bounds,
                         border: Border {
                             color: theme.focus_stroke,
-                            width: 1.0,
+                            width: theme.pixels.line(1.0),
                             radius: (bounds.width.min(bounds.height) / 2.0).into(),
                         },
                         ..Default::default()
@@ -623,7 +644,11 @@ impl<M, Key: ControlKey> Widget<M, Theme, Renderer> for Focusable<'_, M, Key> {
                     Color::TRANSPARENT,
                 ),
                 Outline::Corners => {
-                    for bracket in corner_brackets(bounds, theme.focus_bracket_arm) {
+                    for bracket in corner_brackets(
+                        theme.pixels,
+                        bounds,
+                        crate::style::detail::FOCUS_BRACKET_ARM,
+                    ) {
                         renderer.fill_quad(
                             renderer::Quad {
                                 bounds: bracket,

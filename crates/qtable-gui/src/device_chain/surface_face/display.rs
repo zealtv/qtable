@@ -420,7 +420,7 @@ pub(super) fn view<'a>(app: &'a App, id: DeviceId, width: f32) -> Element<'a, Me
             .wrapping(text::Wrapping::None)
     };
     let lead = |words: &'static str, height: f32| {
-        container(caption(words.into(), theme.text_disabled))
+        container(caption(words.into(), theme.label_ink))
             .width(LEAD)
             .height(height)
             .align_y(iced::alignment::Vertical::Center)
@@ -456,7 +456,7 @@ pub(super) fn view<'a>(app: &'a App, id: DeviceId, width: f32) -> Element<'a, Me
             parts = parts.push(drawn).push(Space::new().width(gap));
         }
         if let Some(more) = more {
-            let more = container(caption(more.into(), theme.text_disabled));
+            let more = container(caption(more.into(), theme.label_ink));
             let more = more.height(VALUE_HEIGHT);
             parts = parts.push(more.align_y(iced::alignment::Vertical::Center));
         }
@@ -467,9 +467,9 @@ pub(super) fn view<'a>(app: &'a App, id: DeviceId, width: f32) -> Element<'a, Me
         .padding([PADDING, f32::from(detail::PANEL_INSET)])
         .clip(true)
         .style(move |_| container::Style {
-            background: Some(theme.display_background.into()),
+            background: Some(theme.field_background.into()),
             border: Border {
-                radius: theme.corner_cell.into(),
+                radius: crate::style::detail::CORNER_CELL.into(),
                 ..Default::default()
             },
             ..Default::default()
@@ -492,7 +492,7 @@ fn help(piece: &Piece) -> Id {
 fn draw<'a>(theme: Theme, column: Column, lit: bool) -> Element<'a, Message> {
     let Column { piece, width, .. } = column;
     let ink = (piece.ownership).map_or(theme.control_foreground, |o| o.ink(&theme, true));
-    let light = theme.selection_background;
+    let light = theme.selection_ink;
     let boxed = piece.boxed;
     let padding = piece.padding();
     let sent = text(piece.text)
@@ -513,8 +513,8 @@ fn draw<'a>(theme: Theme, column: Column, lit: bool) -> Element<'a, Message> {
             if lit {
                 style.border = Border {
                     color: light,
-                    width: 1.0,
-                    radius: theme.corner_control.into(),
+                    width: theme.pixels.line(1.0),
+                    radius: crate::style::detail::CORNER_CONTROL.into(),
                 };
             }
             style
@@ -522,7 +522,7 @@ fn draw<'a>(theme: Theme, column: Column, lit: bool) -> Element<'a, Message> {
     let ink = if lit { light } else { theme.control_foreground };
     let mut from = row![].spacing(PICTURE_GAP).align_y(iced::Alignment::Center);
     if let Some(control) = piece.control {
-        from = from.push(picture(control, ink));
+        from = from.push(picture(control, theme.pixels, ink));
     }
     let from = from.push(
         text(piece.caption)
@@ -548,10 +548,14 @@ fn draw<'a>(theme: Theme, column: Column, lit: bool) -> Element<'a, Message> {
 
 /// A control in `PICTURE`'s room: a slider part filled, a dial with its hand, a number at the right of
 /// its box, a toggle's lamp, an Enum's arrow and a text's first letters.
-fn picture<'a>(control: FieldControl, ink: Color) -> Element<'a, Message> {
+fn picture<'a>(
+    control: FieldControl,
+    pixels: crate::control::pixels::Pixels,
+    ink: Color,
+) -> Element<'a, Message> {
     let iced::Size { width, height } = PICTURE;
     if control == FieldControl::Enum {
-        return container(crate::control::arrow::alone(ink))
+        return container(crate::control::arrow::alone(pixels, ink))
             .center_x(width)
             .into();
     }
@@ -563,25 +567,26 @@ fn picture<'a>(control: FieldControl, ink: Color) -> Element<'a, Message> {
         width
     };
     // The filled part inside the frame: from its left, how far, and how wide.
-    let inside = width - 2.0;
+    let edge = pixels.line(1.0);
+    let inside = width - 2.0 * edge;
     let (from, wide) = match control {
         FieldControl::Slider => (0.0, inside / 2.0),
-        FieldControl::Dial => ((inside - 1.0) / 2.0, 1.0),
+        FieldControl::Dial => ((inside - edge) / 2.0, edge),
         FieldControl::NumberBox => (inside - 3.0, 2.0),
         FieldControl::Text => (1.0, 2.0),
         FieldControl::Toggle | FieldControl::Enum => (0.0, inside),
     };
-    let tall = (height - 2.0) / if dial { 2.0 } else { 1.0 };
+    let tall = (height - 2.0 * edge) / if dial { 2.0 } else { 1.0 };
     let mark = container(Space::new().width(wide).height(tall))
         .style(move |_| container::Style::default().background(ink));
     container(row![Space::new().width(from), mark])
         .width(width)
         .height(height)
-        .padding(1)
+        .padding(edge)
         .style(move |_| container::Style {
             border: Border {
                 color: ink,
-                width: 1.0,
+                width: pixels.line(1.0),
                 radius: radius.into(),
             },
             ..Default::default()

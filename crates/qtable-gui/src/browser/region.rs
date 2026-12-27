@@ -13,6 +13,7 @@ struct Region<'a, M> {
     zones: Box<dyn Fn(Size) -> Zones + 'a>,
     drag: Option<&'a Drag>,
     scroll: Option<crate::control::drag_scroll::Offset>,
+    theme: crate::control::Theme,
 }
 
 pub(super) fn region<'a, M: 'a>(
@@ -22,6 +23,7 @@ pub(super) fn region<'a, M: 'a>(
     zones: impl Fn(Size) -> Zones + 'a,
     drag: Option<&'a Drag>,
     scroll: Option<crate::control::drag_scroll::Offset>,
+    theme: crate::control::Theme,
 ) -> Element<'a, M> {
     Element::new(Region {
         content: content.into(),
@@ -30,6 +32,7 @@ pub(super) fn region<'a, M: 'a>(
         zones: Box::new(zones),
         drag,
         scroll,
+        theme,
     })
 }
 
@@ -150,13 +153,11 @@ impl<M> Widget<M, Theme, Renderer> for Region<'_, M> {
                 }) && let Some(marker) = translate(marker).intersection(viewport)
                 {
                     use iced::advanced::Renderer as _;
-                    let color = iced::Color {
-                        a: if matches!(target, DropTarget::Column(_)) {
-                            crate::style::detail::INTO_MARKER_ALPHA
-                        } else {
-                            1.0
-                        },
-                        ..crate::control::LIVE_DARK.selection_background
+                    let ink = self.theme.selection_background;
+                    let color = if matches!(target, DropTarget::Column(_)) {
+                        crate::control::theme::faded(ink, crate::style::detail::INTO_MARKER_ALPHA)
+                    } else {
+                        ink
                     };
                     renderer.with_layer(*viewport, |renderer| {
                         renderer.fill_quad(

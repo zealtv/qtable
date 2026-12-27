@@ -9,10 +9,11 @@ use super::{
     lane_model::{EnvelopeRow, LaneModel, RowKind},
     point_gesture::Gesture,
 };
+use crate::control::pixels::Frame;
 use crate::info::Id;
 use crate::parameter_gesture::Effective;
-use crate::style::{self, detail};
-use iced::widget::canvas::{self, Frame, Geometry, Path, Stroke, Text};
+use crate::style::detail;
+use iced::widget::canvas::{self, Geometry, Path, Stroke, Text};
 use iced::{Element, Length, Point, Rectangle, Renderer, Size, Theme, mouse};
 use qtable_engine::model::{ArgumentRef, BeatTime, Clip, HitRef, TimeSignature};
 use std::cell::RefCell;
@@ -70,6 +71,7 @@ pub(super) struct Parts {
 /// into `Clip::lane_refs`) and hit, the selected envelope lane and its selected point.
 /// `hover` is the value to read out beside the pointer (`control::tooltip`).
 pub(super) fn view(
+    theme: crate::control::Theme,
     (clip, model, live): (
         std::rc::Rc<Clip>,
         std::rc::Rc<LaneModel>,
@@ -93,6 +95,7 @@ pub(super) fn view(
     let (lane, selected, envelope, point) = selection;
     let height = (RULER_HEIGHT + model.height()).max(134.0);
     let timeline = Timeline {
+        theme,
         clip,
         key,
         lane,
@@ -114,7 +117,7 @@ pub(super) fn view(
     };
     let probe = timeline.clone();
     let lanes = crate::info::region_about(
-        canvas::Canvas::new(timeline)
+        crate::control::pixels::Canvas::new(theme.pixels, timeline)
             .width(Length::Fill)
             .height(height),
         move |at, size| Some(probe.info_about(at, size)),
@@ -122,7 +125,7 @@ pub(super) fn view(
     );
     let probe = header_timeline.clone();
     let header = crate::info::region(
-        canvas::Canvas::new(header_timeline)
+        crate::control::pixels::Canvas::new(theme.pixels, header_timeline)
             .width(Length::Fill)
             .height(RULER_HEIGHT),
         move |at, size| Some(probe.info_at(at, size)),
@@ -138,6 +141,7 @@ pub(super) fn view(
     Parts {
         header: header.into(),
         lanes: crate::control::tooltip_if(
+            &theme,
             lanes,
             hover,
             iced::widget::tooltip::Position::FollowCursor,
@@ -152,10 +156,9 @@ pub(super) enum Part {
     Header,
     Lanes,
 }
-/// The selected lane's row, lighter than both alternating row shades.
-const SELECTED_ROW: iced::Color = crate::control::LIVE_DARK.lane_selected;
 #[derive(Clone)]
 struct Timeline {
+    theme: crate::control::Theme,
     clip: std::rc::Rc<Clip>,
     key: ClipKey,
     lane: Option<usize>,
@@ -189,11 +192,12 @@ struct Drag {
 #[derive(Default)]
 struct CurveCache {
     key: Option<CurveKey>,
-    cache: canvas::Cache,
+    cache: crate::control::pixels::Cache,
 }
-/// The clip, the project revision, which lanes are overridden, and the lane whose point
+/// The theme, the clip, the project revision, which lanes are overridden, and the lane whose point
 /// preview stands in for its committed curve.
 type CurveKey = (
+    crate::control::Theme,
     ClipKey,
     u64,
     bool,
@@ -330,6 +334,7 @@ impl Timeline {
     }
     fn axis(&self, layout: &Layout, colour: iced::Color) -> ruler::Axis {
         ruler::Axis {
+            theme: self.theme,
             time: layout.axis,
             signature: self.signature,
             grid: self.grid.ticks(),
@@ -343,13 +348,12 @@ impl Timeline {
     fn info_at(&self, at: Point, size: Size) -> Id {
         let layout = self.layout(Rectangle::new(Point::ORIGIN, size));
         if let Some(part) = self
-            .axis(&layout, style::TEXT)
-            .brace(style::TEXT)
+            .axis(&layout, self.theme.control_foreground)
             .part_at(at)
         {
             return ruler::info(part);
         }
-        if ruler::zoom_zone(&self.axis(&layout, style::TEXT), at) {
+        if ruler::zoom_zone(&self.axis(&layout, self.theme.control_foreground), at) {
             return Id::RulerZoom;
         }
         let on_line = layout.lane_at(at, &self.model).is_some_and(|row| {
@@ -458,24 +462,23 @@ impl Timeline {
         bounds: Rectangle,
         colour: iced::Color,
     ) {
-        frame.fill_rectangle(Point::ORIGIN, bounds.size(), detail::DETAIL_BACKGROUND);
-        let line = |frame: &mut Frame, a, b, colour| {
-            frame.stroke(
-                &Path::line(a, b),
-                Stroke::default().with_color(colour).with_width(1.0),
-            )
-        };
+        frame.fill_rectangle(
+            Point::ORIGIN,
+            bounds.size(),
+            self.theme.detail_view_background,
+        );
+        let line = |frame: &mut Frame, a, b, colour| frame.rule(a, b, colour, 1.0);
         for (row, lane) in self.model.rows.iter().enumerate() {
             let y = RULER_HEIGHT + lane.top;
             frame.fill_rectangle(
                 Point::new(layout.label, y),
                 Size::new(layout.span(), lane.height),
                 if self.chosen(row) {
-                    SELECTED_ROW
+                    self.theme.lane_selected
                 } else if row % 2 == 0 {
-                    crate::control::LIVE_DARK.surface_background
+                    self.theme.lane_alternate
                 } else {
-                    detail::DETAIL_BACKGROUND
+                    self.theme.detail_view_background
                 },
             );
         }
@@ -494,7 +497,7 @@ impl Timeline {
                 frame.fill_rectangle(
                     Point::new(0.0, y),
                     Size::new(layout.label, lane.height),
-                    style::HIGHLIGHT,
+                    self.theme.surface_highlight,
                 );
                 frame.fill_rectangle(Point::new(0.0, y), Size::new(3.0, lane.height), colour);
             }
@@ -502,7 +505,7 @@ impl Timeline {
                 frame,
                 Point::new(0.0, y + lane.height),
                 Point::new(bounds.width, y + lane.height),
-                style::CONTROL,
+                self.theme.lane_rule,
             );
             headers::header(frame, self, row, chosen, layout.label);
         }
@@ -575,11 +578,15 @@ impl Timeline {
     fn draw_header(&self, state: &State, renderer: &Renderer, bounds: Rectangle) -> Vec<Geometry> {
         let layout = self.layout(bounds);
         let colour = crate::outputs::to_colour(self.clip.colour);
-        let mut base = Frame::new(renderer, bounds.size());
-        base.fill_rectangle(Point::ORIGIN, bounds.size(), detail::DETAIL_BACKGROUND);
-        let mut ruler = Frame::new(renderer, bounds.size());
+        let mut base = Frame::new(renderer, self.theme.pixels, bounds.size());
+        base.fill_rectangle(
+            Point::ORIGIN,
+            bounds.size(),
+            self.theme.detail_view_background,
+        );
+        let mut ruler = Frame::new(renderer, self.theme.pixels, bounds.size());
         self.paint_ruler(&mut ruler, &layout, bounds, colour);
-        let mut top = Frame::new(renderer, bounds.size());
+        let mut top = Frame::new(renderer, self.theme.pixels, bounds.size());
         layout.axis.within(&mut top, |top| {
             self.paint_header_marks(top, &layout, bounds, colour)
         });
@@ -589,9 +596,13 @@ impl Timeline {
             axis.dragging = true;
             // The cover and the ruler are two frames: a zoomed ruler is clipped, and iced puts
             // a clipped region under what its own frame drew.
-            let mut cover = Frame::new(renderer, bounds.size());
-            cover.fill_rectangle(Point::ORIGIN, bounds.size(), detail::DETAIL_BACKGROUND);
-            let mut preview = Frame::new(renderer, bounds.size());
+            let mut cover = Frame::new(renderer, self.theme.pixels, bounds.size());
+            cover.fill_rectangle(
+                Point::ORIGIN,
+                bounds.size(),
+                self.theme.detail_view_background,
+            );
+            let mut preview = Frame::new(renderer, self.theme.pixels, bounds.size());
             ruler::paint(&mut preview, &axis, bounds.size());
             return vec![
                 base.into_geometry(),
@@ -665,7 +676,7 @@ impl Timeline {
             && envelope.region.is_none()
         {
             let points = lane.points();
-            let hover = crate::control::LIVE_DARK.automation_mouse_over;
+            let hover = self.theme.automation_mouse_over;
             frame.stroke(
                 &envelope.polyline(
                     points,
@@ -684,6 +695,7 @@ impl Timeline {
         if let Some(paint) = &state.paint {
             for position in paint.painting.pending_hits() {
                 markers::hit(
+                    &self.theme,
                     frame,
                     layout,
                     position,
@@ -727,11 +739,12 @@ impl Timeline {
     ) {
         if !self.chip(frame, layout, row, index, position, colour, looks) {
             let colour = if self.model.rows[row].dangling {
-                crate::control::LIVE_DARK.search_indication
+                self.theme.search_indication
             } else {
                 colour
             };
             markers::hit(
+                &self.theme,
                 frame,
                 layout,
                 position,
@@ -763,6 +776,7 @@ impl Timeline {
             && let Some(entry) = group.entry(&self.clip.events[index].definition)
         {
             markers::chip(
+                &self.theme,
                 frame,
                 layout,
                 position,
@@ -803,7 +817,7 @@ impl Timeline {
                     x,
                     RULER_HEIGHT + self.model.rows[hits[index].row].top + 12.0,
                 ),
-                color: style::DISABLED,
+                color: self.theme.label_ink,
                 size: iced::Pixels(detail::TEXT_SIZE as f32),
                 align_y: iced::alignment::Vertical::Center,
                 ..Default::default()
@@ -888,6 +902,7 @@ impl Timeline {
             .map(|live| live.is_some_and(|l| l.overridden()))
             .collect();
         (
+            self.theme,
             self.key,
             self.context.revision,
             self.context.events_only,
@@ -950,7 +965,7 @@ impl canvas::Program<Message> for Timeline {
         &self,
         state: &State,
         renderer: &Renderer,
-        _: &Theme,
+        _iced: &Theme,
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
@@ -977,7 +992,7 @@ impl canvas::Program<Message> for Timeline {
             preview.clip = std::rc::Rc::new(clip);
             preview.model = std::rc::Rc::new(model);
             preview.context.content = Some(next);
-            return preview.draw(&State::default(), renderer, &Theme::Dark, bounds, cursor);
+            return preview.draw(&State::default(), renderer, _iced, bounds, cursor);
         }
 
         // Capture an in-flight drag by driving the real canvas interaction path.
@@ -1015,11 +1030,11 @@ impl canvas::Program<Message> for Timeline {
         let state = scripted.as_ref().unwrap_or(state);
         let layout = self.layout(bounds);
         let colour = crate::outputs::to_colour(self.clip.colour);
-        let mut base = Frame::new(renderer, bounds.size());
+        let mut base = Frame::new(renderer, self.theme.pixels, bounds.size());
         self.paint_base(&mut base, &layout, bounds, colour);
         // The grid lines and the time area's left edge run down from the ruler, so this frame
         // takes the whole ruler too; its band lies under the pinned header, which covers it.
-        let mut ruler = Frame::new(renderer, bounds.size());
+        let mut ruler = Frame::new(renderer, self.theme.pixels, bounds.size());
         ruler::paint(&mut ruler, &self.axis(&layout, colour), bounds.size());
         self.paint_selection_rows(&mut ruler, &layout, colour);
         let previewing = self.previewing(state);
@@ -1029,12 +1044,14 @@ impl canvas::Program<Message> for Timeline {
             curves.cache.clear();
             curves.key = Some(key);
         }
-        let curves = curves.cache.draw(renderer, bounds.size(), |frame| {
-            layout.axis.within(frame, |frame| {
-                headers::curves(frame, self, &layout, previewing)
+        let curves = curves
+            .cache
+            .draw(renderer, self.theme.pixels, bounds.size(), |frame| {
+                layout.axis.within(frame, |frame| {
+                    headers::curves(frame, self, &layout, previewing)
+                });
             });
-        });
-        let mut top = Frame::new(renderer, bounds.size());
+        let mut top = Frame::new(renderer, self.theme.pixels, bounds.size());
         layout.axis.within(&mut top, |top| {
             self.paint_content(state, top, &layout, bounds, colour)
         });
@@ -1052,13 +1069,13 @@ impl canvas::Program<Message> for Timeline {
             top.fill_rectangle(
                 Point::new(0.0, y - 1.0),
                 Size::new(bounds.width, 2.0),
-                crate::control::LIVE_DARK.selection_background,
+                self.theme.selection_ink,
             );
         }
         if self.context.draw
             && let Some(at) = cursor.position_in(bounds).filter(|p| p.y >= RULER_HEIGHT)
         {
-            crate::control::Glyph::Pencil.paint_cursor(&mut top, at);
+            crate::control::Glyph::Pencil.paint_cursor(&mut top, at, self.theme.control_foreground);
         }
         vec![
             base.into_geometry(),
@@ -1076,13 +1093,15 @@ impl canvas::Program<Message> for Timeline {
         let cleared = State::default();
         let state = self.state_for_view(state).unwrap_or(&cleared);
         let part = cursor.position_in(bounds).and_then(|p| {
-            self.axis(&self.layout(bounds), style::TEXT)
-                .brace(style::TEXT)
+            self.axis(&self.layout(bounds), self.theme.control_foreground)
                 .part_at(p)
         });
-        let in_zone = cursor
-            .position_in(bounds)
-            .is_some_and(|p| ruler::zoom_zone(&self.axis(&self.layout(bounds), style::TEXT), p));
+        let in_zone = cursor.position_in(bounds).is_some_and(|p| {
+            ruler::zoom_zone(
+                &self.axis(&self.layout(bounds), self.theme.control_foreground),
+                p,
+            )
+        });
         let on_edge = || {
             cursor
                 .position_in(bounds)

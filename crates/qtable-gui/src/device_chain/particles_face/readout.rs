@@ -92,8 +92,12 @@ pub(in crate::device_chain) fn line<'a>(
             |words: String| (text(words).size(size).color(ink)).wrapping(text::Wrapping::None);
         row![said(word.to_owned()), container(said(figures)).width(place)].spacing(4)
     };
-    let divider = container(iced::widget::Space::new().width(1).height(12))
-        .style(move |_| container::background(theme.foot_divider));
+    let divider = container(
+        iced::widget::Space::new()
+            .width(theme.pixels.line(1.0))
+            .height(12),
+    )
+    .style(move |_| container::background(theme.foot_divider));
     row![
         divider,
         iced::widget::Space::new().width(DIVIDER_GAP),

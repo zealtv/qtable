@@ -10,7 +10,7 @@ use crate::drafts::{Control, ControlId, DraftKey};
 use crate::grid::narrow::{Fit, Part};
 use crate::info::Id;
 use crate::messages::{Message, OutputMessage};
-use crate::style::{self, detail};
+use crate::style::detail;
 use iced::widget::{column, container, row, text};
 use iced::{Element, Length};
 use qtable_engine::model::{OUTPUT_LATENCY, TRACK_DELAY};
@@ -37,7 +37,7 @@ pub(crate) fn strip(app: &App, track: TrackId, fit: Fit) -> Element<'_, Message>
             text("Track Delay")
                 .size(detail::COMPACT_TEXT_SIZE)
                 .line_height(1.0)
-                .color(style::DISABLED)
+                .color(app.theme.label_ink)
                 .wrapping(text::Wrapping::None),
             // The chip fills the row's height, so it matches the field beside it.
             row![input]

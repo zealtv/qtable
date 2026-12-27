@@ -251,7 +251,7 @@ pub(crate) fn view<'a>(
     .height(Length::Fixed(20.0))
     .align_y(Alignment::Center)
     .clip(true);
-    let label = crate::control::tooltip(label, message.to_owned(), tooltip::Position::Top);
+    let label = crate::control::tooltip(&theme, label, message.to_owned(), tooltip::Position::Top);
     // The message and an equal space beside it share what the rest leave, as before. When that
     // runs short of `LEAST_MESSAGE`, the track's name leaves whole (decided 2026-12-16); the
     // toggles, the selectors and the mixer icon never leave.
@@ -261,6 +261,7 @@ pub(crate) fn view<'a>(
             "Info View (?)",
             crate::chrome::Region::Info,
             chrome.info_open,
+            theme,
         ))
         .fill(
             LEAST_MESSAGE,
@@ -270,7 +271,7 @@ pub(crate) fn view<'a>(
         );
     if status.message().is_some() {
         strip = strip.push(crate::info::help(
-            crate::style::flat("×").on_press(Message::DismissStatus),
+            crate::style::flat(&theme, "×").on_press(Message::DismissStatus),
             crate::info::Id::DismissStatus,
         ));
     }
@@ -305,12 +306,12 @@ fn message_style(
     let (background, ink) = match severity {
         Severity::Error => (theme.alert, theme.control_on_foreground),
         Severity::Notice => (theme.search_indication, theme.control_on_foreground),
-        Severity::Plain => (theme.control_background, theme.control_foreground),
+        Severity::Plain => (theme.status_background, theme.control_foreground),
     };
     iced::widget::container::Style {
         text_color: Some(ink),
         background: Some(background.into()),
-        border: iced::Border::default().rounded(theme.corner_device),
+        border: iced::Border::default().rounded(crate::style::detail::CORNER_DEVICE),
         ..Default::default()
     }
 }
@@ -417,7 +418,6 @@ mod tests {
         let custom = crate::control::Theme {
             alert: Color::from_rgb8(200, 50, 30),
             search_indication: Color::from_rgb8(240, 210, 80),
-            corner_device: 5.0,
             ..theme
         };
         for t in [theme, custom] {
@@ -428,20 +428,20 @@ mod tests {
                     t.search_indication,
                     t.control_on_foreground,
                 ),
-                (Severity::Plain, t.control_background, t.control_foreground),
+                (Severity::Plain, t.status_background, t.control_foreground),
             ] {
                 let style = message_style(t, severity);
                 assert_eq!(style.background, Some(Background::Color(background)));
                 assert_eq!(style.text_color, Some(ink));
-                // The message box floats on the bar, so it rounds as a strip: `corner_device`.
+                // The message box floats on the bar, so it rounds as a strip: `CORNER_DEVICE`.
                 assert_eq!(
                     style.border.radius,
-                    iced::border::Radius::from(t.corner_device)
+                    iced::border::Radius::from(crate::style::detail::CORNER_DEVICE)
                 );
                 let strip = crate::style::status_strip(t);
                 assert_eq!(
                     strip.background,
-                    Some(Background::Color(t.control_background))
+                    Some(Background::Color(t.status_background))
                 );
                 assert_eq!(strip.text_color, Some(t.control_foreground));
             }

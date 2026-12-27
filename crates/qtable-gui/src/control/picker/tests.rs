@@ -480,7 +480,7 @@ fn a_map_mode_dropdown_takes_its_keys_before_they_are_learnt() {
     assert!(learnt(&window));
 }
 
-/// Should a kept press never reach the app, the next press nothing took clears its count.
+/// Should a kept press never reach the app, it is forgotten in time.
 #[test]
 fn a_kept_press_the_app_never_hears_of_swallows_no_later_one() {
     let mut window = surface(Shown::NumberBox, true).window;
@@ -499,10 +499,12 @@ fn a_kept_press_the_app_never_hears_of_swallows_no_later_one() {
     };
     let pane = crate::overlay::Overlay::Settings(crate::settings_pane::Tab::Display);
     window.app.open_overlay(pane.clone());
-    // While the count stands, an Escape something took is thought to be the list's.
+    // Until then, an Escape something took is thought to be the list's.
     heard(&mut window, Named::Escape, false);
     assert_eq!(window.app.overlay, Some(pane));
-    heard(&mut window, Named::F20, true);
+    host.open();
+    host.key(Named::Escape);
+    window.rest();
     heard(&mut window, Named::Escape, false);
     assert_eq!(window.app.overlay, None);
 }

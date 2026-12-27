@@ -3,9 +3,10 @@
 use super::{Action, CELL_H, GAP, draw};
 /// The five controls keep the default Main width, at the left of a wider Main.
 const MASTER_W: f32 = super::width::DEFAULT;
-use crate::control::{Button, ControlKind, Face, Glyph, Interaction, LIVE_DARK, State};
+use crate::control::pixels::{Canvas, Frame};
+use crate::control::{Button, ControlKind, Face, Glyph, Interaction, State};
 use crate::info::{Id, region_declaring};
-use iced::widget::canvas::{Frame, Geometry, Program};
+use iced::widget::canvas::{Geometry, Program};
 use iced::{Element, Length, Point, Rectangle, Size, Theme, mouse};
 use qtable_engine::model::{ControlRef, SceneNavigation};
 
@@ -30,11 +31,20 @@ pub(super) fn regions() -> impl Iterator<Item = (Rectangle, SceneNavigation, Id)
         })
 }
 
-pub(super) fn view<'a>(selected_row: Option<usize>) -> Element<'a, Action> {
+pub(super) fn view<'a>(
+    theme: crate::control::Theme,
+    selected_row: Option<usize>,
+) -> Element<'a, Action> {
     region_declaring(
-        iced::widget::canvas(Navigation { selected_row })
-            .width(Length::Fixed(MASTER_W))
-            .height(Length::Fixed(CELL_H)),
+        Canvas::new(
+            theme.pixels,
+            Navigation {
+                theme,
+                selected_row,
+            },
+        )
+        .width(Length::Fixed(MASTER_W))
+        .height(Length::Fixed(CELL_H)),
         |point, _| {
             regions()
                 .find(|(area, _, _)| area.contains(point))
@@ -50,6 +60,7 @@ pub(super) fn view<'a>(selected_row: Option<usize>) -> Element<'a, Action> {
 }
 
 struct Navigation {
+    theme: crate::control::Theme,
     selected_row: Option<usize>,
 }
 
@@ -63,7 +74,7 @@ impl Program<Action> for Navigation {
         bounds: Rectangle,
         _: mouse::Cursor,
     ) -> Vec<Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
+        let mut frame = Frame::new(renderer, self.theme.pixels, bounds.size());
         for (area, control, _) in regions() {
             let face = match control {
                 SceneNavigation::Launch => Face::Glyph(Glyph::Play),
@@ -76,8 +87,9 @@ impl Program<Action> for Navigation {
                 face,
                 latched: false,
             };
-            let look = button.look(&LIVE_DARK, State::default(), Interaction::Idle);
-            button.paint(&mut frame, area, &look);
+            let look = button.look(&self.theme, State::default(), Interaction::Idle);
+            let face = draw::slot(&frame, area.position(), area.width);
+            button.paint(&mut frame, face, &look);
             if control == SceneNavigation::Select {
                 draw::label(
                     &mut frame,

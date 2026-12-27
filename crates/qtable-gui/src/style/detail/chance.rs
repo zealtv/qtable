@@ -1,41 +1,46 @@
 //! Live-style A/B chance rail with an upward triangular thumb (2026-10-11 refs).
 //! The caller supplies percentage B and converts edits to engine weights.
 use super::{CONTROL_GAP, CONTROL_HEIGHT, TEXT_SIZE};
-use crate::control::LIVE_DARK;
-use crate::style::{ACCENT, DISABLED, DISPLAY, HIGHLIGHT, TEXT};
-use iced::widget::canvas::{self, Frame, Geometry, Path, Program, Stroke};
+use crate::control;
+use crate::control::pixels::Frame;
+use iced::widget::canvas::{self, Geometry, Path, Program, Stroke};
 use iced::widget::{container, row, text};
 use iced::{Element, Length, Point, Rectangle, Renderer, Theme, alignment, mouse, touch};
 
-const FRAME: iced::Color = LIVE_DARK.control_contrast_frame;
 const THUMB_HALF: f32 = 5.0;
 const READOUT_WIDTH: f32 = 42.0;
 
 /// Pass None for `on_change` to show disabled chances without accepting input.
 /// At the left end A is 100%; at the right end B is 100%.
 pub fn view<'a, M: 'a>(
+    theme: control::Theme,
     percent_b: f32,
     on_change: Option<Box<dyn Fn(f32) -> M + 'a>>,
 ) -> Element<'a, M> {
     let percent_b = normalise(percent_b);
-    let ink = if on_change.is_some() { TEXT } else { DISABLED };
+    let ink = if on_change.is_some() {
+        theme.control_foreground
+    } else {
+        theme.text_disabled
+    };
     let readout = move |value| {
         container(text(format!("{value:.0} %")).size(TEXT_SIZE).color(ink))
             .width(READOUT_WIDTH)
             .height(CONTROL_HEIGHT)
             .align_x(alignment::Horizontal::Center)
             .align_y(alignment::Vertical::Center)
-            .style(|_| container::Style {
-                background: Some(DISPLAY.into()),
+            .style(move |_| container::Style {
+                background: Some(theme.field_background.into()),
                 border: iced::Border {
-                    color: FRAME,
-                    width: 1.0,
+                    color: theme.control_contrast_frame,
+                    width: theme.pixels.line(1.0),
                     radius: 0.0.into(),
                 },
                 ..Default::default()
             })
     };
     with_readouts(
+        theme,
         percent_b,
         on_change,
         readout(100.0 - percent_b),
@@ -45,6 +50,7 @@ pub fn view<'a, M: 'a>(
 
 /// Caller-owned, focusable percentage fields can replace the static readouts.
 pub fn with_readouts<'a, M: 'a>(
+    theme: control::Theme,
     percent_b: f32,
     on_change: Option<Box<dyn Fn(f32) -> M + 'a>>,
     left: impl Into<Element<'a, M>>,
@@ -52,10 +58,14 @@ pub fn with_readouts<'a, M: 'a>(
 ) -> Element<'a, M> {
     row![
         left.into(),
-        canvas::Canvas::new(Chance {
-            percent_b: normalise(percent_b),
-            on_change
-        })
+        crate::control::pixels::Canvas::new(
+            theme.pixels,
+            Chance {
+                theme,
+                percent_b: normalise(percent_b),
+                on_change
+            }
+        )
         .width(Length::Fill)
         .height(CONTROL_HEIGHT),
         right.into(),
@@ -82,6 +92,7 @@ fn percent_at(x: f32, width: f32) -> f32 {
 }
 
 struct Chance<'a, M> {
+    theme: control::Theme,
     percent_b: f32,
     on_change: Option<Box<dyn Fn(f32) -> M + 'a>>,
 }
@@ -164,15 +175,14 @@ impl<M> Program<M> for Chance<'_, M> {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
+        let mut frame = Frame::new(renderer, self.theme.pixels, bounds.size());
         let centre_y = bounds.height / 2.0;
         let right = (bounds.width - THUMB_HALF).max(THUMB_HALF);
-        frame.stroke(
-            &Path::line(
-                Point::new(THUMB_HALF, centre_y - 3.0),
-                Point::new(right, centre_y - 3.0),
-            ),
-            Stroke::default().with_color(FRAME).with_width(2.0),
+        frame.rule(
+            Point::new(THUMB_HALF, centre_y - 3.0),
+            Point::new(right, centre_y - 3.0),
+            self.theme.control_contrast_frame,
+            2.0,
         );
         let x = THUMB_HALF + (right - THUMB_HALF) * self.percent_b / 100.0;
         let triangle = Path::new(|path| {
@@ -182,18 +192,20 @@ impl<M> Program<M> for Chance<'_, M> {
             path.close();
         });
         let fill = if self.on_change.is_none() {
-            DISABLED
+            self.theme.text_disabled
         } else if *state != Drag::Idle {
-            ACCENT
+            self.theme.chosen_default
         } else if cursor.is_over(bounds) {
-            TEXT
+            self.theme.control_foreground
         } else {
-            HIGHLIGHT
+            self.theme.surface_highlight
         };
         frame.fill(&triangle, fill);
         frame.stroke(
             &triangle,
-            Stroke::default().with_color(FRAME).with_width(1.0),
+            Stroke::default()
+                .with_color(self.theme.control_contrast_frame)
+                .with_width(1.0),
         );
         vec![frame.into_geometry()]
     }
@@ -234,12 +246,14 @@ mod tests {
         let press = canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
         let mut drag = Drag::Idle;
         let disabled = Chance::<f32> {
+            theme: control::LIVE_DARK,
             percent_b: 50.0,
             on_change: None,
         };
         assert!(disabled.update(&mut drag, &press, bounds, cursor).is_none());
         assert_eq!(drag, Drag::Idle);
         let enabled = Chance {
+            theme: control::LIVE_DARK,
             percent_b: 50.0,
             on_change: Some(Box::new(|value| value)),
         };
@@ -263,6 +277,7 @@ mod tests {
     fn touch_drag_keeps_its_finger_and_clamps_outside_the_control() {
         let bounds = Rectangle::new(Point::new(10.0, 20.0), iced::Size::new(110.0, 20.0));
         let enabled = Chance {
+            theme: control::LIVE_DARK,
             percent_b: 50.0,
             on_change: Some(Box::new(|value| value)),
         };

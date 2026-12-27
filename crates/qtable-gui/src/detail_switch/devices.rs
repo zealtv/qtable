@@ -10,12 +10,13 @@
 //! The three tones follow the mockup of 2026-12-02 (well #2b2b2b, body #3e3e3e, title edge #6a6a6a)
 //! through the theme's `chain_background`, `detail_view_background` and `device_title_background`,
 //! the same three the real chain uses for its ground, device body and title.
-use iced::widget::canvas::{Frame, LineDash, Path, Stroke};
-use iced::{Color, Point, Size};
+use crate::control::pixels::Frame;
+use iced::{Color, Point, Rectangle, Size};
 use qtable_engine::model::{Definitions, Device, DeviceId, DeviceKind};
 
 use super::DEVICE_SIZE;
 use crate::control::Theme;
+use crate::control::theme::faded;
 
 /// The blocks sit this far in from the well's edge on every side (the mockup's 2 px).
 const PAD: f32 = 2.0;
@@ -140,17 +141,6 @@ pub(super) fn layout(blocks: &[Block]) -> Vec<(f32, f32)> {
         .collect()
 }
 
-fn faded(colour: Color, on: bool) -> Color {
-    if on {
-        colour
-    } else {
-        Color {
-            a: colour.a * OFF_STRENGTH,
-            ..colour
-        }
-    }
-}
-
 /// One filled rectangle of the drawing, in px from the well's top-left corner.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Fill {
@@ -173,7 +163,11 @@ pub(super) fn fills(blocks: &[Block], theme: &Theme) -> Vec<Fill> {
                 y: PAD + y,
                 width: w,
                 height: h,
-                colour: faded(colour, block.on),
+                colour: if block.on {
+                    colour
+                } else {
+                    faded(colour, OFF_STRENGTH)
+                },
             });
         };
         rect(0.0, 0.0, width, AREA_HEIGHT, theme.detail_view_background);
@@ -232,19 +226,6 @@ fn paint_ground(frame: &mut Frame, theme: &Theme) {
 /// An empty chain: a dashed outline inside the frame.
 pub(super) fn paint_empty(frame: &mut Frame, theme: &Theme) {
     paint_ground(frame, theme);
-    frame.stroke(
-        &Path::rectangle(
-            Point::new(2.5, 2.5),
-            Size::new(DEVICE_SIZE.width - 5.0, DEVICE_SIZE.height - 5.0),
-        ),
-        Stroke {
-            line_dash: LineDash {
-                segments: &DASH,
-                offset: 0,
-            },
-            ..Stroke::default()
-                .with_color(theme.surface_highlight)
-                .with_width(1.0)
-        },
-    );
+    let inside = Rectangle::with_size(DEVICE_SIZE).shrink(2.5);
+    frame.outline_dashed(inside, theme.surface_highlight, 1.0, &DASH);
 }

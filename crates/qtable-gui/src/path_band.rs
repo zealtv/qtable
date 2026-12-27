@@ -10,7 +10,7 @@ use crate::drafts::TrackField;
 use crate::drafts::{Control, ControlId, DraftKey};
 use crate::info::{Id, Subject};
 use crate::messages::{EditMessage, Message};
-use crate::style::{self, detail};
+use crate::style::detail;
 use iced::widget::{column, container, text};
 use iced::{Element, Length};
 use qtable_engine::model::{PathLevel, TrackId};
@@ -47,7 +47,7 @@ pub(crate) fn path(app: &App, track: TrackId) -> Element<'_, Message> {
             text("Path")
                 .size(detail::COMPACT_TEXT_SIZE)
                 .line_height(1.0)
-                .color(style::DISABLED)
+                .color(app.theme.label_ink)
                 .wrapping(text::Wrapping::None),
             field
         ]

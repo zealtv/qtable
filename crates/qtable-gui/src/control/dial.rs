@@ -2,8 +2,9 @@
 //! dragging changes the held value without jumping.
 use super::measure::{Face, fit_ellipsis_kept};
 use super::{Control, ControlKind, Interaction, Look, SizeRole, State, Theme};
+use crate::control::pixels::Frame;
 use crate::control_focus::{ControlId, ControlKey};
-use iced::widget::canvas::{self, Frame, Path, Program, Text};
+use iced::widget::canvas::{self, Path, Program, Text};
 use iced::{Point, Radians, Rectangle, Renderer, Size, keyboard, mouse};
 
 /// The large knob, and the gap to the value under it.
@@ -350,7 +351,7 @@ impl<M, F: Fn(f64) -> M, G: Fn(f64) -> M, Key: ControlKey> Program<M> for Hosted
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
+        let mut frame = Frame::new(renderer, self.theme.pixels, bounds.size());
         let look = self.control.kind.look(
             &self.theme,
             self.control.state,

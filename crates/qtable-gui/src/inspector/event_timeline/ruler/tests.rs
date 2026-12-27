@@ -12,6 +12,7 @@ const LEFT: f32 = 148.0;
 fn axis_in(signature: TimeSignature, extent: u64, span: f32, window: Option<Window>) -> Axis {
     let extent = BeatTime(extent);
     Axis {
+        theme: crate::control::LIVE_DARK,
         time: TimeAxis::zoomed(LEFT, span, extent, window),
         signature,
         grid: SIXTEENTH,
@@ -22,7 +23,7 @@ fn axis_in(signature: TimeSignature, extent: u64, span: f32, window: Option<Wind
             loop_end: extent,
             looping: true,
         },
-        colour: style::TEXT,
+        colour: crate::control::LIVE_DARK.control_foreground,
         dragging: false,
     }
 }

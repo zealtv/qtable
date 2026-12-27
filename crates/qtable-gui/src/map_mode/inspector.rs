@@ -13,8 +13,9 @@ use crate::drafts::{Control, ControlId, DraftKey};
 use crate::info::Id;
 use crate::messages::Message;
 use crate::style::detail::{
-    CONTROL_GAP, DEVICE_ROW_GAP, MAPPING_INSPECTOR_HEIGHT, MAPPING_INSPECTOR_INSET,
-    MAPPING_INSPECTOR_MIN_WIDTH, MAPPING_STRIP_HEIGHT, TEXT_SIZE, heading, pair, scrollbar,
+    CONTROL_GAP, DEFAULT_BROWSER_WIDTH, DEVICE_ROW_GAP, MAPPING_INSPECTOR_HEIGHT,
+    MAPPING_INSPECTOR_INSET, MAPPING_INSPECTOR_MIN_WIDTH, MAPPING_STRIP_HEIGHT, REGION_FRAME,
+    TEXT_SIZE, heading, pair, scrollbar,
 };
 use iced::widget::{Space, column, container, responsive, row, scrollable, text};
 use iced::{Alignment, Element, Length};
@@ -47,21 +48,28 @@ fn state(facet: Facet) -> ControlState {
 /// too short for it or the Browser narrower than the default.
 pub(super) fn view(app: &App, height: f32) -> Element<'_, Message> {
     container(responsive(move |size| {
-        let width = size.width.max(MAPPING_INSPECTOR_MIN_WIDTH);
+        // The frame may take a little more than its one point, to stand on whole pixels.
+        let frame = app.theme.pixels.line(REGION_FRAME);
+        let inside = DEFAULT_BROWSER_WIDTH - 2.0 * frame;
+        let least = MAPPING_INSPECTOR_MIN_WIDTH.min(inside);
+        let width = size.width.max(least);
         let content = container(body(app))
             .width(width)
             .height(MAPPING_INSPECTOR_HEIGHT);
-        if size.width >= MAPPING_INSPECTOR_MIN_WIDTH && size.height >= MAPPING_INSPECTOR_HEIGHT {
+        // Parts of a point don't add up to the last digit.
+        let fits = |room: f32, needed: f32| room > needed - 0.01;
+        if fits(size.width, least) && fits(size.height, MAPPING_INSPECTOR_HEIGHT) {
             return content.into();
         }
-        scrollable(content)
-            .direction(scrollable::Direction::Both {
-                vertical: scrollbar(),
-                horizontal: scrollbar(),
-            })
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
+        crate::control::viewport::scrolled(app.theme.pixels, content, |shown| {
+            scrollable(shown)
+                .direction(scrollable::Direction::Both {
+                    vertical: scrollbar(),
+                    horizontal: scrollbar(),
+                })
+                .width(Length::Fill)
+                .height(Length::Fill)
+        })
     }))
     .width(Length::Fill)
     .height(height)
@@ -79,14 +87,9 @@ fn selected(app: &App) -> Option<(&RemoteMapping, ControlDescriptor)> {
 fn body(app: &App) -> Element<'_, Message> {
     let Some((mapping, descriptor)) = selected(app) else {
         return container(
-            app.controls()
-                .readout(
-                    "Select a mapping to edit it.",
-                    ControlState {
-                        enabled: false,
-                        ..Default::default()
-                    },
-                )
+            text("Select a mapping to edit it.")
+                .size(TEXT_SIZE)
+                .color(app.theme.label_ink)
                 .wrapping(text::Wrapping::WordOrGlyph),
         )
         .padding(MAPPING_INSPECTOR_INSET)

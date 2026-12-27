@@ -1,8 +1,7 @@
 //! Detail View vocabulary derived on 2026-10-11.
 //! These constructors leave edits and collapse state with the caller.
-use super::{HIGHLIGHT, TEXT};
 use crate::control::widgets::{self as control_widgets, Looks};
-use crate::control::{self, LIVE_DARK, State};
+use crate::control::{self, State, Theme};
 use iced::widget::{Button, Container, Row, button, container, row, text};
 use iced::{Border, Color, Element, Font, Length, alignment};
 
@@ -10,6 +9,15 @@ use iced::{Border, Color, Element, Font, Length, alignment};
 #[allow(dead_code)]
 pub(crate) mod chance;
 
+/// Corner radii in logical px, measured on Live 12: a view's frame (Session, Browser, Clip,
+/// Device, Info, Settings), a device frame, a cell or panel inside a device, and a control
+/// (field, button, toggle, readout). Sizes, so the same in every theme.
+pub const CORNER_VIEW: f32 = 4.0;
+pub const CORNER_DEVICE: f32 = 3.0;
+pub const CORNER_CELL: f32 = 2.0;
+pub const CORNER_CONTROL: f32 = 1.0;
+/// Length of one arm of the focus brackets drawn on a Slider or Dial.
+pub const FOCUS_BRACKET_ARM: f32 = 4.0;
 /// Logical pixels chosen for qtable, rather than measurements of Live's font.
 pub const TEXT_SIZE: u32 = 11;
 /// A popup of full message text: maximum width and visible body rows before scrolling.
@@ -80,9 +88,6 @@ pub const CHAIN_INSET: f32 = 4.0;
 /// Space between neighbouring devices (and the Mixer), where the chain background shows through.
 /// A later meter or activity strip can fill it.
 pub const CHAIN_GAP: f32 = 8.0;
-/// Darker than the device bodies, as Live's chain is behind its devices. Live 12 (sampled
-/// 2026-10-15) draws its gaps at rgb 47 behind rgb 67 bodies; the same ratio on our rgb 62.
-pub const CHAIN_BACKGROUND: Color = LIVE_DARK.chain_background;
 pub const DETAIL_INSET: f32 = 6.0;
 /// The status bar's Clip and Device View triangle toggles: squares as tall as their selectors
 /// (Live's are about 19 pt; 18 here to match the 96 x 18 and 72 x 18 selectors), as the accepted
@@ -107,6 +112,8 @@ pub const BLOCK_LINE_GAP: f32 = 2.0;
 /// Live insertion line: two logical pixels (four native pixels on Retina).
 pub const TRACK_DROP_LINE: f32 = 2.0;
 pub const INTO_MARKER_ALPHA: f32 = 0.5;
+/// The ground behind selected text in a field, as a share of the selection colour.
+pub const TEXT_SELECTION_ALPHA: f32 = 0.4;
 /// Dimmed route pips, checklist rows and timeline markers.
 pub const DIM_ALPHA: f32 = 0.45;
 /// Live's `NonEditableAutomationAlpha` (127 of 255): other envelopes behind the one being edited.
@@ -226,6 +233,12 @@ pub const MENU_FRAME: f32 = 1.0;
 /// Room for a mark and its gap before a row's label (a route pip, a chooser's LED), so labels line up
 /// whether or not a row shows one. qtable choice.
 pub const MENU_LEAD_WIDTH: f32 = 14.0;
+/// The colour swatches (`control::swatches`), 14 across. A context menu has room for wide ones; the
+/// clip inspector's column takes whole points of what its insets leave.
+pub const SWATCH_HEIGHT: f32 = 14.0;
+pub const SWATCH_GAP: f32 = 2.0;
+pub const MENU_SWATCH_WIDTH: f32 = 16.0;
+pub const PANEL_SWATCH_WIDTH: f32 = 14.0;
 /// One row of the Surface editor's inline fields (`Controls::inline`).
 pub const INLINE_ROW_HEIGHT: f32 = 22.0;
 /// The stroke around a region (`focus::border`). iced draws a container's border over its own
@@ -271,10 +284,13 @@ pub const SCROLLBAR_WIDTH: f32 = 4.0;
 pub const SCROLLBAR_SPACING: f32 = 3.0;
 /// Room a scrollbar takes from its section, so no control sits under it.
 pub const SCROLLBAR_GUTTER: f32 = SCROLLBAR_WIDTH + SCROLLBAR_SPACING;
-pub const DETAIL_BACKGROUND: Color = LIVE_DARK.detail_view_background;
 
 /// Colour title strip; pass the editable name widget as `content` when renaming.
-pub fn title_bar<'a, M: 'a>(colour: Color, content: impl Into<Element<'a, M>>) -> Container<'a, M> {
+pub fn title_bar<'a, M: 'a>(
+    theme: Theme,
+    colour: Color,
+    content: impl Into<Element<'a, M>>,
+) -> Container<'a, M> {
     container(content)
         .width(Length::Fill)
         .height(HEADER_HEIGHT)
@@ -282,7 +298,7 @@ pub fn title_bar<'a, M: 'a>(colour: Color, content: impl Into<Element<'a, M>>) -
         .align_y(alignment::Vertical::Center)
         .style(move |_| container::Style {
             background: Some(colour.into()),
-            text_color: Some(crate::control::theme::ink(colour)),
+            text_color: Some(crate::control::theme::ink_on(&theme, colour)),
             ..Default::default()
         })
 }
@@ -300,6 +316,7 @@ pub fn heading<'a>(label: impl text::IntoFragment<'a>) -> iced::widget::Text<'a>
 // Collapse messages and state arrive with the clip view that depends on this.
 #[allow(dead_code)]
 pub fn section_header<'a, M: Clone + 'a>(
+    theme: Theme,
     label: impl text::IntoFragment<'a>,
     icon: Option<Element<'a, M>>,
     expanded: bool,
@@ -319,15 +336,17 @@ pub fn section_header<'a, M: Clone + 'a>(
         .height(HEADER_HEIGHT)
         .padding([2, PANEL_INSET])
         .on_press(on_toggle)
-        .style(|_, status| button::Style {
+        .style(move |_, status| button::Style {
             background: Some(
                 match status {
-                    button::Status::Hovered | button::Status::Pressed => DETAIL_BACKGROUND,
-                    _ => HIGHLIGHT,
+                    button::Status::Hovered | button::Status::Pressed => {
+                        theme.detail_view_background
+                    }
+                    _ => theme.surface_highlight,
                 }
                 .into(),
             ),
-            text_color: TEXT,
+            text_color: theme.control_foreground,
             border: Border::default(),
             ..Default::default()
         })
@@ -362,13 +381,13 @@ pub fn compact_scrollbar() -> iced::widget::scrollable::Scrollbar {
 }
 
 /// Section body: shared inset and neutral Detail View surface.
-pub fn panel<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Container<'a, M> {
+pub fn panel<'a, M: 'a>(theme: Theme, content: impl Into<Element<'a, M>>) -> Container<'a, M> {
     container(content)
         .padding(PANEL_INSET)
         .width(Length::Fill)
-        .style(|_| container::Style {
-            background: Some(DETAIL_BACKGROUND.into()),
-            text_color: Some(TEXT),
+        .style(move |_| container::Style {
+            background: Some(theme.detail_view_background.into()),
+            text_color: Some(theme.control_foreground),
             ..Default::default()
         })
 }
@@ -387,7 +406,11 @@ pub fn pair<'a, M: 'a>(
 }
 
 /// Latched rectangular toggle. Disabled stays subdued even if its saved value is on.
-pub fn toggle<'a, M: Clone + 'a>(label: impl text::IntoFragment<'a>, on: bool) -> Button<'a, M> {
+pub fn toggle<'a, M: Clone + 'a>(
+    theme: &Theme,
+    label: impl text::IntoFragment<'a>,
+    on: bool,
+) -> Button<'a, M> {
     let kind = control::Toggle {
         label: String::new(),
     };
@@ -403,7 +426,7 @@ pub fn toggle<'a, M: Clone + 'a>(label: impl text::IntoFragment<'a>, on: bool) -
         .height(CONTROL_HEIGHT)
         .padding([2, 4])
         .style(control_widgets::toggle_style(Looks::of(
-            &kind, &LIVE_DARK, state,
+            &kind, theme, state,
         )))
 }
 
@@ -411,15 +434,17 @@ pub fn toggle<'a, M: Clone + 'a>(label: impl text::IntoFragment<'a>, on: bool) -
 // Bars.beats.sixteenths fields arrive with the clip view; parsing remains outside style.
 #[allow(dead_code)]
 pub fn numeric<'a, M: Clone + 'a>(
+    theme: &Theme,
     placeholder: &str,
     value: &str,
 ) -> crate::control::text_field::TextField<'a, M> {
-    super::input(placeholder, value).align_x(alignment::Horizontal::Right)
+    super::input(theme, placeholder, value).align_x(alignment::Horizontal::Right)
 }
 
 /// Boxed picker and menu, `width` wide, with matching field typography and padding and the one
 /// chooser arrow (`control::arrow`).
 pub fn dropdown<'a, T, L, M>(
+    theme: &Theme,
     options: L,
     selected: Option<T>,
     width: impl Into<iced::Length>,
@@ -431,11 +456,12 @@ where
     M: Clone + 'a,
 {
     let width = width.into();
-    let looks = Looks::of(&control::Dropdown, &LIVE_DARK, State::default());
+    let looks = Looks::of(&control::Dropdown, theme, State::default());
     let ink = looks.arrow_ink(true);
     control::arrow::over(
         control_widgets::picker(looks, options, selected, on_select).width(width),
         width,
+        theme.pixels,
         ink,
     )
 }

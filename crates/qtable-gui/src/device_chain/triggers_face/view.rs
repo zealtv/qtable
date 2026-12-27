@@ -158,12 +158,14 @@ fn scrolled<'a>(
     let lines = column(lines)
         .spacing(rows.gap)
         .padding(iced::Padding::ZERO.right(room_at_right));
-    let lines = scrollable(lines)
-        .id(scroll_id(device.id))
-        .direction(scrollable::Direction::Vertical(strip::scrollbar()))
-        .style(strip::style(app.theme))
-        .width(Length::Fill)
-        .height(detail::TRIGGERS_LIST_HEIGHT);
+    let lines = crate::control::viewport::scrolled(app.theme.pixels, lines, |shown| {
+        scrollable(shown)
+            .id(scroll_id(device.id))
+            .direction(scrollable::Direction::Vertical(strip::scrollbar()))
+            .style(strip::style(app.theme))
+            .width(Length::Fill)
+            .height(detail::TRIGGERS_LIST_HEIGHT)
+    });
     // One tree whether it scrolls or not, so a list keeps its place as rows come and go.
     let ticks =
         (room_at_right > 0.0).then(|| strip::over(Ticks::of(app, (device.id, list, on), rows)));
@@ -184,7 +186,7 @@ fn hint<'a>(app: &App, lines: [&'static str; 2]) -> Element<'a, Message> {
     let line = |line| {
         text(line)
             .size(detail::TEXT_SIZE)
-            .color(app.theme.text_disabled)
+            .color(app.theme.label_ink)
     };
     container(column(lines.map(|l| line(l).into())).align_x(iced::Alignment::Center))
         .center_x(Length::Fill)
@@ -289,7 +291,7 @@ impl<'a> Row<'a> {
     fn inks(&self) -> (Color, Color) {
         let theme = self.app.theme;
         if self.lit() {
-            (theme.control_on_foreground, theme.control_on_foreground)
+            (theme.pad_hit_ink, theme.pad_hit_ink)
         } else if self.on {
             (theme.pad_name, theme.control_foreground)
         } else {
@@ -348,9 +350,8 @@ impl<'a> Row<'a> {
             lines = lines.push(row![before, second]);
         }
         // Both lines of a tall pad, or the one, from the same place at its top.
-        let above = ((size.height - 2.0 * detail::DEVICE_LABEL_ROW) / 2.0).max(0.0);
         container(lines)
-            .padding(iced::Padding::ZERO.top(above))
+            .padding(iced::Padding::ZERO.top(pad::first_line(size.height)))
             .into()
     }
 }
@@ -562,6 +563,7 @@ fn message_stack<'a>(
     let value = stack_text(app, id, row);
     let error = app.drafts.errors.get(&draft).map(String::as_str);
     let controls = crate::control::widgets::Controls::new(app.theme, &app.control_focus);
+    let track = app.project().device(id).map(|(track, _)| track.id);
     let lines = crate::block_lines::lines(&value);
     let stacked = lines.len() > 1;
     let control_id = ControlId::field(location, draft);
@@ -570,6 +572,9 @@ fn message_stack<'a>(
         .enumerate()
         .map(|(at, line)| {
             let whole = value.clone();
+            // The block with this line as it is typed.
+            let block = move |typed: &str| crate::block_lines::replaced(&whole, at, typed);
+            let keyed = block.clone();
             let line_subject = if stacked {
                 Subject::BlockLine(Box::new(subject.clone()), at)
             } else {
@@ -589,16 +594,14 @@ fn message_stack<'a>(
                 .input_id(Some(crate::block_lines::input_id(draft, at)))
                 .invalid(crate::block_lines::refuses(error, at)),
                 line,
-                move |typed| {
-                    msg(Action::Draft(
-                        draft,
-                        crate::block_lines::replaced(&whole, at, &typed),
-                    ))
-                },
+                move |typed| msg(Action::Draft(draft, block(&typed))),
                 msg(Action::Submit(draft)),
-                crate::block_lines::keys(&value, at, move |text, line| {
-                    msg(Action::Lines(draft, text, line))
-                }),
+                move |typed: &str| {
+                    crate::block_lines::keys(&keyed(typed), at, move |text, line| {
+                        msg(Action::Lines(draft, text, line))
+                    })
+                },
+                crate::completion::of_app(app, track),
             )
         })
         .collect();

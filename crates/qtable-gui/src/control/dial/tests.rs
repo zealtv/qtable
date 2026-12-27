@@ -55,22 +55,25 @@ fn the_value_draws_beside_the_knob_or_under_a_large_one() {
         assert!(knob.intersection(&number).is_none(), "{size:?}");
         assert_eq!(number.y > knob.y + knob.height, size.height > 100.0);
         let mut renderer = crate::grid::test_renderer();
-        let mut widget: Element<'_, ()> = iced::widget::Canvas::new(Hosted {
-            control: Control::new(
-                ControlId::<TestKey>::action(
-                    View::Track,
-                    "dial",
-                    crate::control_focus::ControlOwner::Track(qtable_engine::model::TrackId(1)),
+        let mut widget: Element<'_, ()> = crate::control::pixels::Canvas::new(
+            crate::control::pixels::Pixels::UNFITTED,
+            Hosted {
+                control: Control::new(
+                    ControlId::<TestKey>::action(
+                        View::Track,
+                        "dial",
+                        crate::control_focus::ControlOwner::Track(qtable_engine::model::TrackId(1)),
+                    ),
+                    TestHelp::SurfaceValue,
+                    dial(0.25, value),
                 ),
-                TestHelp::SurfaceValue,
-                dial(0.25, value),
-            ),
-            focused: false,
-            shift: false,
-            theme: crate::control::LIVE_DARK,
-            on_change: |_| (),
-            on_release: |_| (),
-        })
+                focused: false,
+                shift: false,
+                theme: crate::control::LIVE_DARK,
+                on_change: |_| (),
+                on_release: |_| (),
+            },
+        )
         .width(size.width)
         .height(size.height)
         .into();

@@ -223,6 +223,7 @@ fn an_outputs_left_edge_resizes_it_and_the_output_area_follows() {
         let project = app.project().clone();
         let cols = layout::columns(&project, Region::Outputs);
         let area = OutputArea {
+            theme: crate::control::LIVE_DARK,
             scenes: &project.scenes,
             selected_row: None,
             outputs: &project.outputs,

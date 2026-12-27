@@ -114,7 +114,7 @@ pub(super) fn is_setter(line: &str) -> bool {
 }
 
 /// Where the first `=` outside quotes and brackets stands, with the operator it ends.
-fn assignment(line: &str) -> Option<(Range<usize>, Assign)> {
+pub(super) fn assignment(line: &str) -> Option<(Range<usize>, Assign)> {
     let mut depth = 0usize;
     for (at, c) in unquoted(line) {
         match c {
@@ -207,7 +207,7 @@ fn parse_value(text: &str) -> ModelResult<MessageArgument> {
 }
 
 /// `value` as a setter's right side writes it ([`Setter::value_text`]).
-fn value_text(value: &MessageArgument) -> String {
+pub(super) fn value_text(value: &MessageArgument) -> String {
     match value {
         MessageArgument::Expr(expression) => expression.text().trim().to_owned(),
         MessageArgument::String(name) => {
@@ -371,6 +371,16 @@ pub struct ResolvedSetter<'a> {
     kind: Kind<'a>,
 }
 
+/// One value of a control that chooses.
+pub(super) struct Choice {
+    /// As a setter's right side writes it.
+    pub(super) text: String,
+    /// As its control shows it.
+    pub(super) label: String,
+    /// The control's number that holds it.
+    pub(super) number: f64,
+}
+
 /// What a control takes.
 enum Kind<'a> {
     Number { min: f64, max: f64 },
@@ -466,6 +476,41 @@ impl ResolvedSetter<'_> {
             Kind::Number { .. } | Kind::Toggle => false,
             Kind::Options(_) => true,
             Kind::Variable(variable) => variable.values.is_listed(),
+        }
+    }
+
+    /// The values `=` chooses from, in the order its control lists them; none where it is no
+    /// choice.
+    pub(super) fn choices(&self) -> Vec<Choice> {
+        match &self.kind {
+            Kind::Number { .. } | Kind::Toggle => Vec::new(),
+            Kind::Options(field) => {
+                let choice = |(index, option): (usize, &EnumOption)| Choice {
+                    text: value_text(&option.value.clone().into()),
+                    label: option.label.clone(),
+                    number: index as f64,
+                };
+                field.options.iter().enumerate().map(choice).collect()
+            }
+            Kind::Variable(PathVariable { values, .. }) if values.is_listed() => values
+                .iter()
+                .filter_map(|value| {
+                    let text = match &value {
+                        PathValue::Int(number) => number.to_string(),
+                        PathValue::String(name) => {
+                            value_text(&OscArgument::String(name.clone()).into())
+                        }
+                    };
+                    let number = values.number(&value)?;
+                    let label = value.text().into_owned();
+                    Some(Choice {
+                        text,
+                        label,
+                        number,
+                    })
+                })
+                .collect(),
+            Kind::Variable(_) => Vec::new(),
         }
     }
 

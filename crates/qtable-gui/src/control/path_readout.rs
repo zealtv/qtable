@@ -38,7 +38,7 @@ impl Ink {
     pub(crate) fn colour(self, theme: &Theme, enabled: bool) -> Color {
         match (self, enabled) {
             (Self::Value | Self::Point, true) => theme.control_foreground,
-            (Self::Automation, true) => theme.automation_color,
+            (Self::Automation, true) => theme.automation_ink,
             (Self::Automation, false) => theme.automation_disabled,
             (Self::Dim, _) | (Self::Value | Self::Point, false) => theme.text_disabled,
         }
@@ -581,7 +581,7 @@ impl<M> Widget<M, iced::Theme, Renderer> for SpanLine {
                     border: box_border(&self.theme),
                     ..Default::default()
                 },
-                self.theme.surface_area,
+                self.theme.value_box,
             );
         }
         for x in &self.dots {
@@ -591,7 +591,7 @@ impl<M> Widget<M, iced::Theme, Renderer> for SpanLine {
                     bounds: Rectangle::new(at, Size::new(DOT, DOT)),
                     ..Default::default()
                 },
-                self.theme.value_arc,
+                self.theme.value_ink,
             );
         }
         for (paragraph, colour, x) in &self.shown {
@@ -609,15 +609,15 @@ impl<M> Widget<M, iced::Theme, Renderer> for SpanLine {
 fn box_border(theme: &Theme) -> iced::Border {
     iced::Border {
         color: theme.control_contrast_frame,
-        width: 1.0,
-        radius: theme.corner_control.into(),
+        width: theme.pixels.line(1.0),
+        radius: crate::style::detail::CORNER_CONTROL.into(),
     }
 }
 
 /// The look of a value's box, for a message drawn part by part (the Surface editor's display).
 pub(crate) fn box_style(theme: &Theme) -> iced::widget::container::Style {
     iced::widget::container::Style {
-        background: Some(theme.surface_area.into()),
+        background: Some(theme.value_box.into()),
         border: box_border(theme),
         ..Default::default()
     }

@@ -50,11 +50,11 @@ fn clipped_text_ends_in_an_ellipsis_only_when_it_does_not_fit() {
 
 #[test]
 fn a_short_window_keeps_three_rows_and_shrinks_the_inspector() {
-    assert_eq!(inspector_height(700.0), MAPPING_INSPECTOR_HEIGHT);
+    assert_eq!(inspector_height(700.0, 1.0), MAPPING_INSPECTOR_HEIGHT);
     let list_min = 2.0 * MAPPING_STRIP_HEIGHT + 3.0 * ROW_STEP;
-    let short = inspector_height(list_min + 1.0 + 100.0);
+    let short = inspector_height(list_min + 1.0 + 100.0, 1.0);
     assert!((short - 100.0).abs() < 0.01, "{short}");
-    assert_eq!(inspector_height(10.0), 0.0);
+    assert_eq!(inspector_height(10.0, 1.0), 0.0);
 }
 
 #[test]

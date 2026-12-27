@@ -231,6 +231,7 @@ pub(crate) fn view<'a>(
     grid: Element<'a, Message>,
     detail: crate::view::Detail<'a>,
 ) -> Element<'a, Message> {
+    let theme = app.theme;
     let control = container(
         row![
             toggle(
@@ -242,6 +243,7 @@ pub(crate) fn view<'a>(
                 "Browser (⌘⌥B)",
                 Region::Browser,
                 app.chrome.browser_open,
+                theme,
             ),
             transport::view(app)
         ]
@@ -249,7 +251,10 @@ pub(crate) fn view<'a>(
     )
     .padding(6)
     .width(Length::Fill)
-    .style(surface);
+    .style(move |_| container::Style {
+        background: Some(theme.bar_background.into()),
+        ..surface(&theme)
+    });
 
     let crate::view::Detail { clip, devices } = detail;
     // Clip View alone takes its dragged or default height; Device View its one height; both
@@ -273,17 +278,18 @@ pub(crate) fn view<'a>(
             } else {
                 Length::FillPortion(3)
             })
-            .style(region_style(surface, app.focus == Focus::Grid)),
+            .style(region_style(theme, surface, app.focus == Focus::Grid)),
         Focus::Grid,
     )]
     .width(Length::Fill)
     .height(Length::Fill);
     if clip.is_some() || devices.is_some() {
         // Only Clip View resizes, by its top edge, as in Live; Device View alone keeps its height.
-        main = main.push(dividers::handle(Divider::Detail, clip.is_some()));
+        main = main.push(dividers::handle(theme, Divider::Detail, clip.is_some()));
         let band_height = detail_height.map_or(Length::FillPortion(2), Length::Fixed);
         let info = app.chrome.info_open.then(|| {
             info::view(
+                theme,
                 &app.info,
                 app.project(),
                 &app.snapshot.automation,
@@ -303,7 +309,7 @@ pub(crate) fn view<'a>(
         let band: Element<'a, Message> = match (clip, devices) {
             (Some(clip), Some(devices)) => column![
                 container(clip).height(Length::Fixed(app.dividers.clip_height())),
-                dividers::handle(Divider::Detail, false),
+                dividers::handle(theme, Divider::Detail, false),
                 lower.push(devices).height(Length::Fill),
             ]
             .height(band_height)
@@ -320,10 +326,18 @@ pub(crate) fn view<'a>(
     // when the mode ends.
     if app.map_mode.on {
         workspace = workspace.push(focus_area(crate::map_mode::list_view(app), Focus::Browser));
-        workspace = workspace.push(dividers::handle(Divider::Column(ColumnView::Browser), true));
+        workspace = workspace.push(dividers::handle(
+            theme,
+            Divider::Column(ColumnView::Browser),
+            true,
+        ));
     } else if app.chrome.browser_open {
         workspace = workspace.push(focus_area(crate::sidebar::view(app), Focus::Browser));
-        workspace = workspace.push(dividers::handle(Divider::Column(app.sidebar.view), true));
+        workspace = workspace.push(dividers::handle(
+            theme,
+            Divider::Column(app.sidebar.view),
+            true,
+        ));
     }
     workspace = workspace.push(main);
 
@@ -333,6 +347,7 @@ pub(crate) fn view<'a>(
         content = content.push(
             row![
                 container(info::view(
+                    theme,
                     &app.info,
                     app.project(),
                     &app.snapshot.automation,
@@ -378,7 +393,7 @@ fn detail_pane<'a>(
             .padding(crate::style::detail::DETAIL_INSET)
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(region_style(detail_surface, active)),
+            .style(region_style(app.theme, detail_surface, active)),
     )
     .on_press(Message::FocusDetailView(which))
     .into()
@@ -396,13 +411,15 @@ pub(crate) fn toggle<'a>(
     hint: &'static str,
     region: Region,
     open: bool,
+    theme: crate::control::Theme,
 ) -> Element<'a, Message> {
     info::help(
         crate::control::tooltip(
-            crate::style::flat(glyph)
+            &theme,
+            crate::style::flat(&theme, glyph)
                 .on_press(Message::ToggleRegion(region))
                 .style(crate::control::widgets::flat_toggle_style(
-                    &crate::control::LIVE_DARK,
+                    &theme,
                     crate::control::State {
                         lit: if open {
                             crate::control::Lit::On
@@ -440,13 +457,13 @@ pub(crate) fn toggle<'a>(
 
 // Live 12.1 Default Dark Neutral Medium.ask, captured 2026-10-10:
 // SurfaceArea #242424, SurfaceHighlight #464646, DetailViewBackground #3e3e3e.
-fn surface(_: &Theme) -> container::Style {
+fn surface(theme: &crate::control::Theme) -> container::Style {
     container::Style {
-        background: Some(crate::control::LIVE_DARK.surface_area.into()),
+        background: Some(theme.surface_area.into()),
         border: Border {
-            color: crate::control::LIVE_DARK.surface_highlight,
-            width: 1.0,
-            radius: crate::control::LIVE_DARK.corner_view.into(),
+            color: theme.surface_highlight,
+            width: theme.pixels.line(1.0),
+            radius: crate::style::detail::CORNER_VIEW.into(),
         },
         ..Default::default()
     }
@@ -454,18 +471,19 @@ fn surface(_: &Theme) -> container::Style {
 
 /// The region's usual surface, with the focus outline when it is the active region.
 fn region_style(
-    base: fn(&Theme) -> container::Style,
+    theme: crate::control::Theme,
+    base: fn(&crate::control::Theme) -> container::Style,
     active: bool,
 ) -> impl Fn(&Theme) -> container::Style {
-    move |theme| container::Style {
-        border: crate::focus::border(active),
-        ..base(theme)
+    move |_| container::Style {
+        border: crate::focus::border(&theme, active),
+        ..base(&theme)
     }
 }
 
-fn detail_surface(theme: &Theme) -> container::Style {
+fn detail_surface(theme: &crate::control::Theme) -> container::Style {
     container::Style {
-        background: Some(crate::control::LIVE_DARK.detail_view_background.into()),
+        background: Some(theme.detail_view_background.into()),
         ..surface(theme)
     }
 }

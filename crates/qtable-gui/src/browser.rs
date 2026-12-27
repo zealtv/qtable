@@ -195,13 +195,18 @@ pub(crate) fn content(app: &App) -> Element<'_, Message> {
             .into(),
         ));
     // The Receivers rows carry words at their right edge: the bar keeps its own gutter.
-    scrollable(container(column(sections)).padding([0, 4]))
-        .id(iced::widget::Id::new(LIST))
-        .direction(iced::widget::scrollable::Direction::Vertical(
-            detail::scrollbar(),
-        ))
-        .height(Length::Fill)
-        .into()
+    crate::control::viewport::scrolled(
+        theme.pixels,
+        container(column(sections)).padding([0, 4]),
+        |shown| {
+            scrollable(shown)
+                .id(iced::widget::Id::new(LIST))
+                .direction(iced::widget::scrollable::Direction::Vertical(
+                    detail::scrollbar(),
+                ))
+                .height(Length::Fill)
+        },
+    )
 }
 
 /// The scrolling list's id.
@@ -553,6 +558,7 @@ pub(crate) fn columns<'a, M: 'a>(
     columns: &[crate::grid::layout::Column],
     xs: &[f32],
     drag: Option<&'a Drag>,
+    theme: crate::control::Theme,
 ) -> Element<'a, M> {
     let Some(geometry) = geometry else {
         return content;
@@ -596,6 +602,7 @@ pub(crate) fn columns<'a, M: 'a>(
         },
         drag,
         None,
+        theme,
     )
 }
 
@@ -633,6 +640,7 @@ pub(crate) fn chain<'a>(
         },
         app.device_drag.as_ref(),
         (!track.devices.is_empty()).then(|| app.device_chain.scroll_offset.clone()),
+        app.theme,
     )
 }
 
@@ -643,6 +651,7 @@ pub(crate) fn ghost<'a>(app: &'a App, content: Element<'a, Message>) -> Element<
     if !drag.moved {
         return content;
     }
+    let theme = app.theme;
     let refused = drag.refused.is_some();
     let words = match (&drag.refused, &drag.item) {
         (Some(why), _) => why.clone(),
@@ -656,7 +665,7 @@ pub(crate) fn ghost<'a>(app: &'a App, content: Element<'a, Message>) -> Element<
         app.theme.control_foreground
     }))
     .padding([2, 6])
-    .style(crate::style::tooltip);
+    .style(move |_| crate::style::tooltip(&theme));
     stack![
         content,
         container(label).padding(Padding {

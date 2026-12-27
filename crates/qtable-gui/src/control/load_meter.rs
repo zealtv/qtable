@@ -1,6 +1,6 @@
 //! Five fixed segments for comparing output load; a readout never claims focus.
 use super::{ControlKind, Interaction, Look, SizeRole, State, Theme};
-use iced::widget::canvas::Frame;
+use crate::control::pixels::Frame;
 use iced::{Rectangle, Size};
 
 pub(crate) struct LoadMeter {
@@ -17,13 +17,13 @@ impl LoadMeter {
 impl ControlKind for LoadMeter {
     fn look(&self, theme: &Theme, state: State, _: Interaction) -> Look {
         Look {
-            fill: theme.display_background,
+            fill: theme.load_well,
             ink: theme.control_foreground,
             frame: theme.control_contrast_frame,
             accent: if !state.enabled {
                 theme.text_disabled
             } else if self.deferring {
-                theme.deferring()
+                theme.notice_ink
             } else {
                 theme.control_foreground
             },
@@ -39,9 +39,12 @@ impl ControlKind for LoadMeter {
 
     fn paint(&self, frame: &mut Frame, bounds: Rectangle, look: &Look) {
         for index in 0..5 {
+            let at = iced::Point::new(bounds.x + index as f32 * 6.0, bounds.y + 3.0);
+            let segment = Rectangle::new(at, Size::new(5.0, 8.0));
+            let segment = frame.pixels().cell(segment, Size::new(1.0, 0.0));
             frame.fill_rectangle(
-                iced::Point::new(bounds.x + index as f32 * 6.0, bounds.y + 3.0),
-                Size::new(5.0, 8.0),
+                segment.position(),
+                segment.size(),
                 if index < self.segments() {
                     look.accent
                 } else {
@@ -88,5 +91,20 @@ mod tests {
             super::super::LIVE_DARK.deferring(),
             super::super::LIVE_DARK.search_indication
         );
+    }
+
+    /// A cell at rest is nearer the strip than a lit one, so an idle Output doesn't look busy.
+    #[test]
+    fn a_cell_at_rest_is_the_quiet_one_in_both_themes() {
+        for theme in [super::super::LIVE_DARK, super::super::LIVE_LIGHT] {
+            let meter = LoadMeter {
+                fraction: 0.0,
+                deferring: false,
+            };
+            let look = meter.look(&theme, State::default(), Interaction::Idle);
+            let level = |colour: iced::Color| colour.into_rgba8()[0];
+            let step = |colour| level(colour).abs_diff(level(theme.strip_background));
+            assert!(step(look.fill) * 3 < step(look.accent), "{look:?}");
+        }
     }
 }

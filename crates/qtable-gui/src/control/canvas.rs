@@ -2,8 +2,9 @@
 //! Canvases that lay out many controls (the grid) keep their own geometry and call `outline`
 //! with the same rectangle they hit-test; a single kind is hosted with `Hosted`.
 use super::{Control, ControlKind, Interaction, Theme};
+use crate::control::pixels::Frame;
 use crate::control_focus::ControlKey;
-use iced::widget::canvas::{self, Frame, Geometry, Path, Program, Stroke};
+use iced::widget::canvas::{self, Geometry, Program};
 use iced::{Rectangle, Renderer, mouse};
 
 /// The 1 px focus stroke, inset half a pixel so it stays inside the control's rectangle.
@@ -12,12 +13,7 @@ pub(crate) fn outline(frame: &mut Frame, bounds: Rectangle, theme: &Theme) {
         iced::Point::new(bounds.x + 0.5, bounds.y + 0.5),
         iced::Size::new(bounds.width - 1.0, bounds.height - 1.0),
     );
-    frame.stroke(
-        &Path::rectangle(inset.position(), inset.size()),
-        Stroke::default()
-            .with_color(theme.focus_stroke)
-            .with_width(1.0),
-    );
+    frame.outline(inset, theme.focus_stroke, 1.0);
 }
 
 /// One kind drawn on its own canvas, publishing `on_press` when a press lands on it;
@@ -87,7 +83,7 @@ impl<K: ControlKind, M: Clone, Key: ControlKey> Program<M> for Hosted<K, M, Key>
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
+        let mut frame = Frame::new(renderer, self.theme.pixels, bounds.size());
         let look = self.control.kind.look(
             &self.theme,
             self.control.state,

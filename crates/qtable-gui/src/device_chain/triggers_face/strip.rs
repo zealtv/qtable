@@ -5,10 +5,11 @@
 use crate::app::App;
 use crate::control::Theme;
 use crate::control::help::Help as _;
+use crate::control::pixels::{Canvas, Frame, Pixels};
 use crate::info::Id;
 use crate::messages::Message;
 use crate::style::detail;
-use iced::widget::canvas::{self, Canvas, Frame, Geometry};
+use iced::widget::canvas::{self, Geometry};
 use iced::widget::{container, scrollable};
 use iced::{Border, Color, Element, Length, Point, Rectangle, Renderer, Size, mouse};
 use qtable_engine::model::{DeviceId, EventRef, TriggersDevice};
@@ -20,6 +21,11 @@ const TICK: f32 = 5.0;
 /// The least height of a tick that says something, which takes the whole width: with a hundred rows one of
 /// a pixel is easy to miss.
 const MARK_LEAST: f32 = 3.0;
+
+/// `points` in whole pixels, `scale` to the point, and at least one.
+fn whole(points: f32, scale: f32) -> f32 {
+    (points * scale).round().max(1.0)
+}
 
 /// How the rows of a list stand in it, all alike but for the selected one, which may hold several lines.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -40,21 +46,24 @@ impl Rows {
 
     /// The top and height of the tick of row `index`: where the row stands in the list, as the thumb shows
     /// what is in view. Each keeps a pixel from the next while there is room.
-    fn tick(&self, index: usize) -> (f32, f32) {
+    ///
+    /// Both are in pixels, `scale` to the point, of a strip `room` pixels tall.
+    fn tick(&self, index: usize, room: f32, scale: f32) -> (f32, f32) {
         let before = (self.chosen).filter(|(chosen, _)| *chosen < index);
         let top = index as f32 * self.pitch + before.map_or(0.0, |(_, taller)| taller);
-        let tall = (HEIGHT / self.count.max(1) as f32).floor() - 1.0;
-        let tall = tall.clamp(1.0, TICK);
-        let top = (top * HEIGHT / self.height()).round();
-        (top.min(HEIGHT - tall), tall)
+        let line = whole(1.0, scale);
+        let tall = (room / self.count.max(1) as f32).floor() - line;
+        let tall = tall.clamp(line, whole(TICK, scale));
+        let top = (top * room / self.height()).round();
+        (top.min(room - tall), tall)
     }
 
     /// The same for a tick that says something.
-    fn mark(&self, index: usize) -> (f32, f32) {
-        let (top, tall) = self.tick(index);
-        let height = tall.max(MARK_LEAST);
+    fn mark(&self, index: usize, room: f32, scale: f32) -> (f32, f32) {
+        let (top, tall) = self.tick(index, room, scale);
+        let height = tall.max(whole(MARK_LEAST, scale));
         let top = top - ((height - tall) / 2.0).floor();
-        (top.clamp(0.0, HEIGHT - height), height)
+        (top.clamp(0.0, room - height), height)
     }
 }
 
@@ -102,6 +111,7 @@ pub(super) fn style(
 /// What the ticks show, by row.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Ticks {
+    pixels: Pixels,
     rows: Rows,
     ink: Color,
     /// The rows whose ticks say something: the selected row, then those whose last fire sent nothing, then
@@ -127,8 +137,11 @@ impl Ticks {
         let lit = feedback
             .fading(std::time::Instant::now())
             .filter(|(event, _)| on && event.device == id)
-            .filter_map(|(event, a)| Some((at(event)?, Color { a, ..Color::WHITE })));
+            .filter_map(|(event, a)| {
+                Some((at(event)?, crate::control::theme::faded(theme.fired_row, a)))
+            });
         Self {
+            pixels: theme.pixels,
             rows,
             ink: if on {
                 theme.control_selection_frame
@@ -140,18 +153,26 @@ impl Ticks {
     }
 
     pub(super) fn paint(&self, frame: &mut Frame) {
-        let left = (WIDTH - TICK) / 2.0;
+        let strip = Rectangle::with_size(Size::new(WIDTH, HEIGHT));
+        frame.in_pixels(strip, |frame, strip, scale| {
+            self.paint_pixels(frame, strip.size(), scale);
+        });
+    }
+
+    fn paint_pixels(&self, frame: &mut Frame, Size { width, height }: Size, scale: f32) {
+        let wide = whole(TICK, scale);
+        let left = ((width - wide) / 2.0).floor();
         let mut last = None;
         for row in 0..self.rows.count {
-            let (top, tall) = self.rows.tick(row);
+            let (top, tall) = self.rows.tick(row, height, scale);
             // Rows that share a pixel share a tick.
             if last.replace(top) != Some(top) {
-                frame.fill_rectangle(Point::new(left, top), Size::new(TICK, tall), self.ink);
+                frame.fill_rectangle(Point::new(left, top), Size::new(wide, tall), self.ink);
             }
         }
         for &(row, ink) in &self.marks {
-            let (top, tall) = self.rows.mark(row);
-            frame.fill_rectangle(Point::new(0.0, top), Size::new(WIDTH, tall), ink);
+            let (top, tall) = self.rows.mark(row, height, scale);
+            frame.fill_rectangle(Point::new(0.0, top), Size::new(width, tall), ink);
         }
     }
 }
@@ -167,7 +188,7 @@ impl canvas::Program<Message> for Ticks {
         bounds: Rectangle,
         _cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
+        let mut frame = Frame::new(renderer, self.pixels, bounds.size());
         self.paint(&mut frame);
         vec![frame.into_geometry()]
     }
@@ -175,7 +196,7 @@ impl canvas::Program<Message> for Ticks {
 
 /// The ticks, to lie over the list at its right.
 pub(super) fn over<'a>(ticks: Ticks) -> Element<'a, Message> {
-    let ticks = Canvas::new(ticks).width(WIDTH).height(HEIGHT);
+    let ticks = Canvas::new(ticks.pixels, ticks).width(WIDTH).height(HEIGHT);
     container(ticks.info(Id::TriggersStrip, Message::Info))
         .align_right(Length::Fill)
         .height(HEIGHT)
@@ -198,7 +219,9 @@ mod tests {
     #[test]
     fn a_tick_a_row_fills_the_strip_with_a_gap_while_there_is_room() {
         for (count, tall) in [(8, 5.0), (19, 5.0), (30, 2.0), (59, 1.0), (118, 1.0)] {
-            let ticks: Vec<_> = (0..count).map(|row| rows(count).tick(row)).collect();
+            let ticks: Vec<_> = (0..count)
+                .map(|row| rows(count).tick(row, HEIGHT, 1.0))
+                .collect();
             assert!(
                 ticks.iter().all(|tick| tick.1 == tall),
                 "{count}: {ticks:?}"
@@ -215,15 +238,37 @@ mod tests {
             assert!(top + tall > HEIGHT - 2.0 * HEIGHT / count as f32, "{count}");
         }
         // Past a pixel a row they share, and the last is still inside.
-        assert_eq!(rows(400).tick(0).0, rows(400).tick(1).0);
-        assert_eq!(rows(400).tick(399), (HEIGHT - 1.0, 1.0));
+        assert_eq!(
+            rows(400).tick(0, HEIGHT, 1.0).0,
+            rows(400).tick(1, HEIGHT, 1.0).0
+        );
+        assert_eq!(rows(400).tick(399, HEIGHT, 1.0), (HEIGHT - 1.0, 1.0));
+    }
+
+    #[test]
+    fn at_a_zoom_fifty_ticks_stay_apart_and_alike_where_a_point_is_a_pixel_or_more() {
+        for scale in [1.0, 1.25, 1.5, 2.0, 2.5, 3.0] {
+            let ticks: Vec<_> = (0..50)
+                .map(|row| rows(50).tick(row, (HEIGHT * scale).round(), scale))
+                .collect();
+            for pair in ticks.windows(2) {
+                assert_eq!(pair[0].1, pair[1].1, "scale {scale}");
+                assert!(
+                    pair[1].0 - (pair[0].0 + pair[0].1) >= 1.0,
+                    "scale {scale}: {pair:?}"
+                );
+            }
+        }
     }
 
     #[test]
     fn a_mark_stands_over_its_tick_and_inside_the_strip() {
         for count in [8, 50, 128, 400] {
             for row in 0..count {
-                let ((top, tall), (from, height)) = (rows(count).tick(row), rows(count).mark(row));
+                let ((top, tall), (from, height)) = (
+                    rows(count).tick(row, HEIGHT, 1.0),
+                    rows(count).mark(row, HEIGHT, 1.0),
+                );
                 assert!(height >= MARK_LEAST && from >= 0.0 && from + height <= HEIGHT);
                 assert!(
                     from <= top && top + tall <= from + height,
@@ -241,7 +286,10 @@ mod tests {
         };
         assert_eq!(tall.height(), 20.0 * 17.0 - 1.0 + 54.0);
         // Row 4 stands at 122 of 393.
-        assert_eq!(tall.tick(4).0, (122.0 * HEIGHT / 393.0).round());
-        assert!(tall.tick(3).0 < rows(20).tick(3).0);
+        assert_eq!(
+            tall.tick(4, HEIGHT, 1.0).0,
+            (122.0 * HEIGHT / 393.0).round()
+        );
+        assert!(tall.tick(3, HEIGHT, 1.0).0 < rows(20).tick(3, HEIGHT, 1.0).0);
     }
 }
