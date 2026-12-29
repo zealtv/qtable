@@ -1,5 +1,7 @@
 use std::cmp::Reverse;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+use crate::generator::StreamId;
 
 pub(crate) struct TokenBucket {
     rate: f64,
@@ -67,6 +69,93 @@ impl TokenBucket {
         }
         self.tokens -= 1.0;
         true
+    }
+}
+
+/// A stream with no tick for this long has none to come, as far as `StreamTicks` can tell.
+const STREAM_RESTS: Duration = Duration::from_secs(1);
+/// How much sooner than the last ones came a tick may: a stream's packets wait for hits and frames.
+const STREAM_EARLY: Duration = Duration::from_millis(5);
+
+/// What the streams to one output will ask of its bucket next. A tick's values go all together or not
+/// at all, so what a processor says of its own must not nibble at what the next one needs (decided
+/// 2026-12-29).
+#[derive(Debug, Default)]
+pub(crate) struct StreamTicks(Vec<StreamTick>);
+
+#[derive(Debug)]
+struct StreamTick {
+    stream: StreamId,
+    /// The tokens its last tick asked for: the next is taken to need as many.
+    needs: u32,
+    /// The hits it has sent since it last asked, which take a token each. A tick's Ends and Starts go
+    /// ahead of its values.
+    hits: u32,
+    at: Instant,
+    /// The time from the tick before it; None where that isn't known.
+    every: Option<Duration>,
+}
+
+impl StreamTick {
+    /// When the next one may come, at the soonest.
+    fn next(&self) -> Instant {
+        let every = self.every.unwrap_or_default();
+        self.at + every.saturating_sub(STREAM_EARLY)
+    }
+
+    fn rests(&self, now: Instant) -> bool {
+        let wait = self.every.map_or(STREAM_RESTS, |every| 2 * every);
+        now.saturating_duration_since(self.at) > wait
+    }
+}
+
+impl StreamTicks {
+    fn of(&mut self, stream: StreamId, now: Instant) -> &mut StreamTick {
+        let held = self.0.iter().position(|tick| tick.stream == stream);
+        let index = held.unwrap_or_else(|| {
+            self.0.push(StreamTick {
+                stream,
+                needs: 0,
+                hits: 0,
+                at: now,
+                every: None,
+            });
+            self.0.len() - 1
+        });
+        &mut self.0[index]
+    }
+
+    /// `stream` asks for a tick's `values` at `now`.
+    pub(crate) fn asked(&mut self, stream: StreamId, values: u32, now: Instant) {
+        let tick = self.of(stream, now);
+        let since = now.saturating_duration_since(tick.at);
+        // Ticks closer than this are one that asked twice, or the first, after its hits.
+        let steady = STREAM_EARLY..=STREAM_RESTS;
+        tick.every = Some(since).filter(|since| steady.contains(since));
+        (tick.needs, tick.hits, tick.at) = (values + tick.hits, 0, now);
+    }
+
+    /// `stream` sent a hit at `now`.
+    pub(crate) fn hit(&mut self, stream: StreamId, now: Instant) {
+        self.of(stream, now).hits += 1;
+    }
+
+    /// How many of `bucket`'s tokens at `now` no stream's next tick will miss, given what the bucket
+    /// takes in until each is due. A tick larger than the bucket never goes, and is left out.
+    pub(crate) fn spare(&mut self, bucket: &mut TokenBucket, now: Instant) -> f64 {
+        bucket.refill(now);
+        self.0.retain(|tick| !tick.rests(now));
+        self.0.sort_by_key(StreamTick::next);
+        let (mut needed, mut spare) = (0.0, bucket.tokens);
+        for tick in &self.0 {
+            let needs = f64::from(tick.needs);
+            if needs <= bucket.capacity {
+                needed += needs;
+                let until = tick.next().saturating_duration_since(now);
+                spare = spare.min(bucket.tokens + until.as_secs_f64() * bucket.rate - needed);
+            }
+        }
+        spare
     }
 }
 
@@ -270,5 +359,48 @@ mod tests {
         assert!(!bucket.take());
         bucket.refill(now + Duration::from_millis(100));
         assert!(bucket.take());
+    }
+
+    fn stream(id: u64) -> StreamId {
+        StreamId {
+            track: crate::model::TrackId(1),
+            device: crate::model::DeviceId(id),
+        }
+    }
+
+    #[test]
+    fn what_a_streams_next_tick_needs_is_not_spare() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        // 100 tokens when full, one a millisecond.
+        let bucket = || TokenBucket::new(1000, 20.0, start);
+        let mut ticks = StreamTicks::default();
+        assert_eq!(ticks.spare(&mut bucket(), start), 100.0);
+        // Not knowing when the next one comes, it may be now.
+        ticks.asked(stream(1), 64, at(0));
+        assert_eq!(ticks.spare(&mut bucket(), at(0)), 36.0);
+        // Every 50 ms: what comes in until 5 ms before counts too.
+        ticks.asked(stream(1), 64, at(50));
+        assert_eq!(ticks.spare(&mut bucket(), at(50)).round(), 81.0);
+        assert_eq!(ticks.spare(&mut bucket(), at(75)).round(), 56.0);
+        assert_eq!(ticks.spare(&mut bucket(), at(95)).round(), 36.0);
+        // A second stream needs its own, and one that the bucket never holds needs nothing.
+        ticks.asked(stream(2), 30, at(95));
+        ticks.asked(stream(3), 101, at(95));
+        assert_eq!(ticks.spare(&mut bucket(), at(95)).round(), 6.0);
+        // Its hits need theirs.
+        let mut hits = StreamTicks::default();
+        for tick in [0, 50] {
+            hits.hit(stream(1), at(tick));
+            hits.asked(stream(1), 64, at(tick));
+            assert_eq!(
+                hits.spare(&mut bucket(), at(tick)).round(),
+                [35.0, 80.0][tick as usize / 50]
+            );
+        }
+        assert_eq!(hits.spare(&mut bucket(), at(95)).round(), 35.0);
+        // One that has stopped is forgotten: the first after twice its time, the others in a second.
+        assert_eq!(ticks.spare(&mut bucket(), at(151)).round(), 70.0);
+        assert_eq!(ticks.spare(&mut bucket(), at(1096)), 100.0);
     }
 }

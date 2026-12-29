@@ -215,6 +215,11 @@ impl Values {
         }
     }
 
+    /// The project in force at the musical instant `musical`.
+    pub(super) fn project_at(&self, musical: Instant) -> Option<&Arc<Project>> {
+        self.envelopes.project_at(musical)
+    }
+
     /// Whether Device On of `device` on `track` stands on for a send at the output time `at`
     /// through an output `delay_ms` late: sampled at the send's beat (`at` less the delay), as a
     /// parameter's value is, so a track delay shifts the switch with what it gates. What sets it
@@ -233,6 +238,28 @@ impl Values {
         self.envelopes
             .device_on(track, device, musical)
             .unwrap_or(true)
+    }
+
+    /// Whether the processor `device` on `track` acts on a message of the beat `musical`: its Device
+    /// On there. One that no project in force then held is off: it wasn't in the chain yet.
+    pub fn processor_on(
+        &self,
+        track: crate::model::TrackId,
+        device: crate::model::DeviceId,
+        musical: Instant,
+    ) -> bool {
+        self.envelopes.device_on(track, device, musical) == Some(true)
+    }
+
+    /// Device On of `device` on `track` at the beat `musical` where only a hand moves it: the switch
+    /// stored then. None where a lane or a write sets it there, and where no project then held it.
+    pub fn switched_by_hand(
+        &self,
+        track: crate::model::TrackId,
+        device: crate::model::DeviceId,
+        musical: Instant,
+    ) -> Option<bool> {
+        self.envelopes.stored_switch(track, device, musical)
     }
 
     /// The next output time at or after `from` that `target` needs a frame for, through an output

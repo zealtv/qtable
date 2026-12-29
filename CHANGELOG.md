@@ -1,6 +1,50 @@
 # Changelog
 
-One entry per release, newest first. "Format" is the project file version the release writes. Releases up to format 16 read all older formats; format 24 read only itself; format 25 read formats 24 and 25; format 26 read formats 24, 25 and 26; format 27 read formats 24 to 27; format 28 read formats 24 to 28; format 29 read formats 24 to 29; format 30 read formats 24 to 30; format 31 reads formats 24 to 31. See docs/releasing.md for how releases are made. Entries before v3.12.0 were written while qtable was developed privately: before each version shipped, the maintainer tried it by hand in "tour" rounds, and older entries mention them.
+One entry per release, newest first. "Format" is the project file version the release writes. Releases up to format 16 read all older formats; format 24 read only itself; format 25 read formats 24 and 25; format 26 read formats 24, 25 and 26; format 27 read formats 24 to 27; format 28 read formats 24 to 28; format 29 read formats 24 to 29; format 30 read formats 24 to 30; format 31 read formats 24 to 31; format 32 reads formats 24 to 32. See docs/releasing.md for how releases are made. Entries before v3.12.0 were written while qtable was developed privately: before each version shipped, the maintainer tried it by hand in "tour" rounds, and older entries mention them.
+
+## v4.12.0 (2026-12-30) — format 32
+
+Two devices that work on what passes: Remap changes messages on their way out, and Delivery decides which of them go.
+
+![qtable playing a small show: a meter on each strip, a clip's lanes, and below them a Control Surface, a Remap and a Delivery](https://raw.githubusercontent.com/zealtv/qtable/v4.12.0/docs/images/session-view.png)
+
+### What's new
+
+- **Remap** scales the numbers of any message and sends them to another address if you like, on a track, a group, an output or Main.
+- **Delivery** holds back values that repeat, says a value more than once for a network that loses messages, and says every last value again with **Send All**.
+- **The Control menu** shows every control with a picture. Choosing XY, Swatch, Picker or Span adds the values it lacks.
+- **Score** shows Particles' points moving inside their own bounds.
+- **Two example sets**, `processors.qtable` and `small-show.qtable`, and a guide, [docs/processors.md](https://github.com/zealtv/qtable/blob/v4.12.0/docs/processors.md).
+
+### Fixed
+
+- At 100 % zoom the meters are sharp at every height of the window.
+
+### Before you upgrade
+
+The file format is now 32. This version opens sets saved by v4.1.0 and later, but **v4.11.0 and earlier can't open a set saved here**. Keep a copy of a set you may want to open in them. What your sets send doesn't change. One thing looks different: a Monitor in a chain now shows each message as it reaches that place, before it is sent.
+
+### Details
+
+### Added
+
+- **Delivery**, a new device under Processors in the Browser, for any chain: a track's, a group's, an output's or Main's. With **Changes Only** a value goes on only when it differs from the last one that did, for each address and each output. Hits pass as they are, unless **Hits** says Filter. **Pass Again** lets a repeat by once a second, or after the time you set. **Key Arguments** is for a source that sends many things to one address, as Particles does: with 1, each point counts by itself. **Resend** says a value three times in all, 40 ms apart unless you set **Sent** and **Gap**, for a network that loses messages, as Wi-Fi does with a broadcast. No hit is sent twice. **Send All** says the last value of every address once more, for a receiver that has restarted; a note or a key may press it. After you change a Path or a Send As it says each value at its new address, and nothing at the old one. Put a Delivery to the right of a Remap, and on the output when several things send to one address. [docs/processors.md](docs/processors.md) has the rest: what a mute, a Budget and a particle's End do to it, and what Resend can't mend.
+- **Remap**, a new device under Processors in the Browser, for any chain. It scales the numbers of the messages you pick, whatever sent them: a clip, a Surface, Particles, or a whole group. Choose an address from those passing, and each of its numbers gets a row with an In and an Out range, a curve, and the type it leaves as. A pad that sends `/pad/xy` from 0 to 1 can leave as whole pixels, 0 to 1920 and 1080 to 0. A new row changes nothing until you set its range: where the source declares none, the row shows a likely range in grey, and numbers pass as they came until you type or drag one of its numbers, or a clip or a mapping moves one. Clips and mappings can move Out Start and Out End, between the two numbers you last typed, and Curve. The meters show such a number in the range it left in: a pad sent as pixels still moves in its whole square.
+- **Send As**, on Remap, sends what you pick to another address: with Messages `/0` and Send As `/3`, `/0/tilt/gain` leaves as `/3/tilt/gain`. Write a name in braces, as in `/{t}`, and the device shows a variable `t`, a whole number or a list of names, that a clip steps and a knob or key moves. So one track can play `/0`, then `/1`, then `/strings`. A change of the variable sends nothing; the next message goes to the new address.
+- **Address**, on each row of a Remap, sends that number to an address of its own. With `/x` and `/y` on its two rows, `/layer/pos 806 313` leaves as `/layer/pos/x 806` and `/layer/pos/y 313`. A number with no Address stays in the message, with whatever else it holds; a message with nothing left in it isn't sent. With Bundle on, the parts of one message leave in one datagram, so X and Y arrive together.
+- **An example set**, `examples/processors.qtable`, that shows Remap and Delivery at work, one idea to a scene: a pad to pixels, one Surface that plays four addresses in turn, X and Y at addresses of their own, a range a clip opens, a group's two tracks at once, repeats held back, one moving point among nine, and Send All on a key.
+- **A small show**, `examples/small-show.qtable`: lights, drums, bass, keys, voices, film, particles and cues, with a clip whose lanes play a path, a colour and a range. The README's picture is of it.
+
+### Changed
+
+- **A Monitor in a chain shows each message as it reaches that place**, just before it is sent, where it used to pick its share out of what had already left. So one before a Delivery and one after it show what the Delivery held back, on a track, a group, an output or Main. What you may notice: after you move a Monitor, or a device across it, it keeps what had reached it and goes on from its new place, where it used to redraw its past as if it had always stood there. And when a message can't be sent (no network, say), a Monitor in a chain shows it all the same. The Monitor in the left column still shows what left the machine.
+- **The Control menu of a number lists every control a number can have**, each with a small picture, in three blocks: those that play one number, those that play several (XY, Swatch, Picker, Span), and Variable.
+- **Choosing XY, Swatch, Picker or Span adds the values it lacks.** On a new parameter, with its one value, choose XY and `/param` sends two. The row says beforehand how many values it adds, the new ones light up in the `sends` line, and one undo takes them away with the control. It takes the numbers that follow first, and a text or a toggle after them moves along. Where nobody named them, the values are called `x` and `y`, `low` and `high`, or `red`, `green` and `blue`. A new colour starts white, unless you have already moved its first number, and a new span open from its value to Max. Where the parameter would send more than 16 values, the row is dimmed and says so.
+- **Score shows points moving.** A point's X and Y stand in the bounds of their Particles device, in cyan, as a Surface's numbers stand in their ranges. They used to stand on the scale made for any number, where a room of 0 to 10 was a nearly flat row. Of the points a device sends at once, Score still shows the last.
+
+### Fixed
+
+- At 100 % zoom the meters, and everything else drawn by hand, are sharp at every height of the window. At some heights they fell between two pixels and blurred. On a screen that isn't Retina, the level bar of Peak and flow had two soft sides.
 
 ## v4.11.0 (2026-12-29) — format 31
 

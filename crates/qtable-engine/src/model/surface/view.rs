@@ -170,7 +170,11 @@ impl DeviceKind {
     pub fn surface(&self) -> Option<&SurfaceDevice> {
         match self {
             Self::Surface(surface) => Some(surface),
-            Self::Monitor(_) | Self::Particles(_) | Self::Triggers(_) => None,
+            Self::Monitor(_)
+            | Self::Particles(_)
+            | Self::Triggers(_)
+            | Self::Delivery(_)
+            | Self::Remap(_) => None,
             #[cfg(feature = "test-kinds")]
             Self::Probe(_) | Self::Pulse(_) => None,
         }
@@ -179,7 +183,11 @@ impl DeviceKind {
     pub fn surface_mut(&mut self) -> Option<&mut SurfaceDevice> {
         match self {
             Self::Surface(surface) => Some(surface),
-            Self::Monitor(_) | Self::Particles(_) | Self::Triggers(_) => None,
+            Self::Monitor(_)
+            | Self::Particles(_)
+            | Self::Triggers(_)
+            | Self::Delivery(_)
+            | Self::Remap(_) => None,
             #[cfg(feature = "test-kinds")]
             Self::Probe(_) | Self::Pulse(_) => None,
         }

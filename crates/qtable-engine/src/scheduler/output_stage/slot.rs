@@ -52,6 +52,9 @@ struct Entry {
     value: SendValues,
     /// Sent even when equal to the last value sent: transport start resends every value.
     force: bool,
+    /// The value Play or a moved receiver has the slot say again, while that is owed: a send of it
+    /// is marked (`stage::Mark::again`), a send of any other isn't.
+    again: Option<SendValues>,
     /// Sent at its eligible instant rather than on the next frame (transport start, an exact
     /// jump, a setter line's write).
     immediate: bool,
@@ -60,6 +63,16 @@ struct Entry {
     written: bool,
     /// Sent, or found equal to the last value sent.
     done: bool,
+}
+
+/// Why a value joins the history.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Push {
+    Edit,
+    /// The receiver or the address changed.
+    Resend,
+    /// Transport start.
+    Start,
 }
 
 /// When a slot next needs the stage.
@@ -82,6 +95,9 @@ pub(crate) struct Pick {
     pub class: Class,
     /// Transport start sends are never deferred; they take Budget tokens like events.
     pub forced: bool,
+    /// Said again on purpose (`stage::Mark::again`): Play's resend, one after the receiver or the
+    /// address changed, or a Refresh.
+    pub again: bool,
 }
 
 /// What one frame found for a slot.
@@ -164,6 +180,7 @@ impl Slot {
                 eligible: now,
                 value,
                 force: false,
+                again: None,
                 immediate: false,
                 written: false,
                 done: true,
@@ -222,7 +239,7 @@ impl Slot {
     pub fn edit(&mut self, value: impl Into<SendValues>, edited: Instant) {
         let value = value.into();
         if !value.same(&self.value()) {
-            self.push(value, edited, false);
+            self.push(value, edited, Push::Edit);
         }
     }
 
@@ -247,6 +264,7 @@ impl Slot {
             eligible: at,
             value,
             force: false,
+            again: None,
             immediate: false,
             written: false,
             done: false,
@@ -268,6 +286,7 @@ impl Slot {
             eligible,
             value,
             force: false,
+            again: None,
             immediate: true,
             written: true,
             done: false,
@@ -295,6 +314,7 @@ impl Slot {
             eligible: at,
             value,
             force: true,
+            again: None,
             immediate: true,
             written: false,
             done: false,
@@ -396,6 +416,12 @@ impl Slot {
         }
     }
 
+    /// The variables the address `route` last resolved has, and their steps; None with a fixed address.
+    pub fn routed(&self) -> Option<(&Arc<VariableAddress>, &Steps)> {
+        let routing = self.routing.as_ref()?;
+        Some((&routing.variables, routing.routed.steps.as_ref()?))
+    }
+
     /// The arguments a send of `value` carries: its own, or those the variables `route` last
     /// resolved fill in their place.
     pub fn arguments_now(&self, value: &SendValues) -> Vec<rosc::OscType> {
@@ -432,7 +458,7 @@ impl Slot {
             routing.last_sent_steps = None;
         }
         if self.settings.send_at_play && self.history.back().is_some_and(|entry| entry.done) {
-            self.push(self.value(), now, false);
+            self.push(self.value(), now, Push::Resend);
         }
     }
 
@@ -444,18 +470,25 @@ impl Slot {
             return;
         }
         let sampled = self.sampled_at;
-        self.push(self.value(), now, true);
+        self.push(self.value(), now, Push::Start);
         // The same value goes again, so it is still the automation value sampled at that instant.
         self.sampled_at = sampled;
     }
 
-    fn push(&mut self, value: SendValues, edited: Instant, start: bool) {
+    fn push(&mut self, value: SendValues, edited: Instant, why: Push) {
         self.sampled_at = None;
+        // A value still unsent says itself for the first time, whatever asks for it.
+        let again = match self.history.back() {
+            _ if why == Push::Edit => None,
+            Some(unsent) if !unsent.done => unsent.again.clone(),
+            _ => Some(value.clone()),
+        };
         self.history.push_back(Entry {
             eligible: delay::shift(edited, self.settings.delay_ms).unwrap_or(edited),
             value,
-            force: start,
-            immediate: start,
+            force: why == Push::Start,
+            again,
+            immediate: why == Push::Start,
             written: false,
             done: false,
         });
@@ -468,14 +501,19 @@ impl Slot {
             return false;
         };
         let (mut force, mut immediate) = (false, false);
+        let mut again = None;
         for entry in self.history.drain(..newest) {
             if !entry.done {
                 self.merged += 1;
                 force |= entry.force;
                 immediate |= entry.immediate;
+                again = entry.again.or(again);
             }
         }
         self.history[0].force |= force;
+        if self.history[0].again.is_none() {
+            self.history[0].again = again;
+        }
         self.history[0].immediate |= immediate;
         true
     }
@@ -564,6 +602,12 @@ impl Slot {
             value: entry.value.clone(),
             class,
             forced: class == Class::Change && entry.force,
+            // A Refresh step marks what it offers even where Every Frame would send it too, but not a
+            // value that hasn't gone yet (a Threshold held it, or the set opened with it).
+            again: match class {
+                Class::Change => entry.again.as_ref().is_some_and(|v| v.same(&entry.value)),
+                Class::Repeat => refresh && repeats,
+            },
         });
         outcome
     }

@@ -337,7 +337,10 @@ impl<'a> Shown<'a> {
                 } else {
                     "all points leave"
                 };
-                let named = NamedKey { name, does };
+                let named = NamedKey {
+                    name,
+                    does: does.into(),
+                };
                 let named = Control::new(control_id, Id::ParticlesToggle, named)
                     .drives_when(drives.clone())
                     .role(fixed(size))

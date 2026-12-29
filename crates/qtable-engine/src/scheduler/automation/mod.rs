@@ -952,18 +952,41 @@ impl Automation {
     /// value), else the stored switch of the project in force then. None where nothing knows the
     /// device. Allocates nothing.
     pub fn device_on(&self, track: TrackId, device: DeviceId, musical: Instant) -> Option<bool> {
-        let state = self.state(musical);
-        if let Some(parameter) = state.and_then(|state| {
-            state
-                .switches
-                .iter()
-                .find(|p| p.track == track && p.device == DeviceRef::Chain(device))
-        }) {
+        if let Some(parameter) = self.switch(track, device, musical) {
             let mut values = [0.0; FieldDef::MAX_ARGUMENTS];
             if self.setters(parameter, musical, &mut values).is_some() {
                 return Some(values[0] >= 0.5);
             }
         }
+        self.switch_in_project(track, device, musical)
+    }
+
+    /// The stored switch `device_on` gives, and None where a state indexes the parameter.
+    pub fn stored_switch(
+        &self,
+        track: TrackId,
+        device: DeviceId,
+        musical: Instant,
+    ) -> Option<bool> {
+        if self.switch(track, device, musical).is_some() {
+            return None;
+        }
+        self.switch_in_project(track, device, musical)
+    }
+
+    /// Device On of `device` where the state in force at `musical` indexes it.
+    fn switch(&self, track: TrackId, device: DeviceId, musical: Instant) -> Option<&ParameterRef> {
+        let mut switches = self.state(musical)?.switches.iter();
+        switches.find(|p| p.track == track && p.device == DeviceRef::Chain(device))
+    }
+
+    fn switch_in_project(
+        &self,
+        track: TrackId,
+        device: DeviceId,
+        musical: Instant,
+    ) -> Option<bool> {
+        let state = self.state(musical);
         let project = state.map(|s| &s.project).or(self.project.as_ref())?;
         Some(project.track(track)?.device(device)?.active)
     }
@@ -999,6 +1022,12 @@ impl Automation {
         if state.is_some_and(|state| state.parameters.contains_key(parameter)) {
             return None;
         }
+        self.project_at(musical)
+    }
+
+    /// The project of the state in force at `musical`, or the latest where no state reaches back that far.
+    pub fn project_at(&self, musical: Instant) -> Option<&Arc<Project>> {
+        let state = self.state(musical);
         state.map(|s| &s.project).or(self.project.as_ref())
     }
 

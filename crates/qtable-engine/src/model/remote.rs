@@ -108,6 +108,11 @@ pub enum ControlRef {
         track: TrackId,
         device: DeviceId,
     },
+    /// A Delivery's Send All. Format 32.
+    SendAll {
+        track: TrackId,
+        device: DeviceId,
+    },
     /// One argument of a Surface event: the value the event's face holds and a Bang sends.
     /// Setting it sends nothing; only the Bang does. Format 12.
     EventArgument {

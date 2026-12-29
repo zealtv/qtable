@@ -15,8 +15,8 @@
 //! - **A copy never changes.** A later change edits neither a copied type's fields nor its serde
 //!   attributes. It edits only [`Project30::upgrade`] and the `upgrade` of each type it reshaped,
 //!   to carry the old shape into the live model.
-//! - **Leaf types stay live until they change.** A type no later format touches (`Device`, `Event`,
-//!   `EventLane`, `MessageLane`...) is read through the live model. Its first change brings its
+//! - **Leaf types stay live until they change.** A type no later format touches (`Event`, `EventLane`,
+//!   `MessageLane`...) is read through the live model. Its first change brings its
 //!   copy here, under the rule above.
 //!
 //! Format 31 lets an argument hold a control that takes its neighbours too, and an envelope's point
@@ -28,6 +28,9 @@
 //! `Breakpoint30`. The third is `Project30` > `RemoteMapping30` > `ControlRef30`. No format from 24 to
 //! 30 changed an envelope or a mapping, so the readers of formats 24 to 28 read both through the
 //! copies here, and format 29's reads a whole slot and its mappings through them.
+//!
+//! Format 32 adds kinds of device, so a track's devices are read through format 31's copy of a device and
+//! its kind, which are format 30's as well.
 //!
 //! Format 31's colours are new values of types that are leaves here (`FieldType`, `Control`,
 //! `OscArgument`, `MessageArgument`), so [`refuse_colours`] looks for them in every set read under an
@@ -305,7 +308,7 @@ struct Track30 {
     #[serde(default)]
     mixer: MixerState,
     #[serde(default)]
-    devices: Vec<Device>,
+    devices: Vec<super::v31::Device31>,
     #[serde(default)]
     group: Option<TrackId>,
     #[serde(default)]
@@ -332,7 +335,8 @@ impl Track30 {
             colour: main.colour,
             delay_ms: main.delay_ms,
             mixer: main.mixer,
-            devices: main.devices.clone(),
+            // Main is made with an empty chain.
+            devices: Vec::new(),
             group: main.group,
             path: main.path.clone(),
             fold_state: main.fold_state,
@@ -351,7 +355,7 @@ impl Track30 {
             colour: self.colour,
             delay_ms: self.delay_ms,
             mixer: self.mixer,
-            devices: self.devices,
+            devices: super::v31::Device31::upgrade_all(self.devices),
             group: self.group,
             path: self.path,
             fold_state: self.fold_state,

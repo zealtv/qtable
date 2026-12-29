@@ -1,6 +1,7 @@
 //! Cluster completion before frames, gate 1: the worker's main path at synthetic instants, with a
 //! real `Planner`, real output stages (frames go whole, as built) and the worker's own `chain`.
-//! Hits are recorded, not sent. Costs are fixed, from the 2026-10-20 harness measurements on
+//! Hits are recorded, not sent, unless a test asks for everything on the wire (`Sim::on_the_wire`).
+//! Costs are fixed, from the 2026-10-20 harness measurements on
 //! the maintainer's Mac (Bundle Off): a datagram ~18 µs, a plan ~50–120 µs.
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -10,6 +11,7 @@ use super::commands::{Hold, Io, apply};
 use super::output_stage::{OutputStages, cluster::CLEARANCE};
 use super::*;
 use crate::model::*;
+use crate::source::Source;
 
 pub(super) const US: fn(u64) -> Duration = Duration::from_micros;
 pub(super) const MS: fn(u64) -> Duration = Duration::from_millis;
@@ -41,6 +43,9 @@ pub(super) fn within(a: Instant, b: Instant, tolerance: Duration) -> bool {
 }
 
 pub(super) const DATAGRAM: Duration = Duration::from_micros(18);
+/// What a pass of `streams::LOOKED_AT_A_PASS` messages, all dropped, takes at the slow speed of a Mac at
+/// rest, as measured on 2026-12-29.
+const LOOK: Duration = Duration::from_micros(180);
 pub(super) const PLAN: Duration = Duration::from_micros(80);
 /// A worker pass with nothing to do.
 pub(super) const PASS: Duration = Duration::from_micros(2);
@@ -306,6 +311,15 @@ pub(super) struct Heard {
     pub(super) message: rosc::OscMessage,
 }
 
+/// One datagram on the wire: when the simulated worker sent it (after the transport's start, or
+/// before it), its output and its bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Datagram {
+    pub(super) at: i128,
+    pub(super) output: TrackId,
+    pub(super) bytes: Vec<u8>,
+}
+
 /// A frame the stages built, from its `FrameSent` report.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Frame {
@@ -334,13 +348,13 @@ pub(super) struct Sim {
     pub(super) planner: Planner,
     pub(super) clock: InternalClock,
     pub(super) stages: OutputStages,
-    sender: OscSender,
+    pub(super) sender: OscSender,
     /// One receiver per output, so each output's frames pair with their own datagrams.
     receivers: Vec<(TrackId, UdpSocket)>,
     /// Messages received and not yet paired with a frame, per output.
     received: HashMap<TrackId, VecDeque<(String, f32)>>,
-    activity: crate::activity::Activity,
-    tx: EventSink,
+    pub(super) activity: crate::activity::Activity,
+    pub(super) tx: EventSink,
     events: Receiver<SchedulerEvent>,
     resolver: Resolver,
     reaper: reaper::Reaper,
@@ -415,6 +429,8 @@ pub(super) struct Sim {
     pub(super) uncarried: Vec<(u64, BeatTime)>,
     /// Every stream packet sent: when it began, its output and how many messages it carried.
     pub(super) stream_sent: Vec<(Instant, TrackId, usize)>,
+    /// With `on_the_wire`, every datagram the sender took, in order.
+    pub(super) datagrams: Vec<Datagram>,
 }
 
 impl Sim {
@@ -424,7 +440,12 @@ impl Sim {
     pub(super) fn new(mut project: Project, lookahead: Duration, lead: Duration) -> Self {
         adopt_built(&mut project);
         let mut receivers = Vec::new();
-        for output in &mut project.outputs {
+        let main = project
+            .main
+            .destination()
+            .is_some()
+            .then_some(&mut project.main);
+        for output in project.outputs.iter_mut().chain(main) {
             let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
             receiver.set_nonblocking(true).unwrap();
             output.destination_mut().unwrap().port = receiver.local_addr().unwrap().port();
@@ -496,7 +517,79 @@ impl Sim {
             drift: Duration::ZERO,
             ran: Vec::new(),
             uncarried: Vec::new(),
+            datagrams: Vec::new(),
         }
+    }
+
+    /// Send the clip hits and manual hits too, through the output stages as the worker does, and
+    /// keep every datagram with its instant in `datagrams`.
+    pub(super) fn on_the_wire(mut self) -> Self {
+        self.sender.wire = Some(Vec::new());
+        self
+    }
+
+    /// Stamp what the sender took since the last call with the instant that now stands.
+    fn stamp_wire(&mut self) {
+        let (now, start) = (self.now, self.start);
+        let at = match now.checked_duration_since(start) {
+            Some(after) => after.as_nanos() as i128,
+            None => -(start.duration_since(now).as_nanos() as i128),
+        };
+        let sent = self.sender.wire.iter_mut().flat_map(std::mem::take);
+        self.datagrams
+            .extend(sent.map(|(output, bytes)| Datagram { at, output, bytes }));
+    }
+
+    /// Send one hit's `packet`, due at `due`, as the worker's `send_hit` does.
+    fn send_hit(&mut self, output: TrackId, packet: &OscPacket, due: Instant, source: Source) {
+        let Some(output) = self.planner.project.destination(output) else {
+            return;
+        };
+        if !output.accepts_sends() {
+            return;
+        }
+        let sent = self.stages.event(
+            &mut self.sender,
+            &mut self.tx,
+            output,
+            packet,
+            due,
+            self.now,
+            &|| Some(source),
+        );
+        sent.unwrap();
+        self.stamp_wire();
+    }
+
+    /// With `on_the_wire`, send each line of a due clip hit whose device is on.
+    fn send_event(&mut self, event: &DueEvent) {
+        let PlannedAction::Send { output, switch, .. } = event.action else {
+            return;
+        };
+        if self.sender.wire.is_none() {
+            return;
+        }
+        let on = switch.is_none_or(|(track, device)| {
+            let delay_ms = self.planner.project.send_delay_ms(track, output);
+            let values = self.stages.values();
+            values.device_on(track, device, event.at, delay_ms)
+        });
+        let voice = self.planner.voices.iter().find(|v| v.id == event.voice);
+        let (true, Some(voice)) = (on, voice) else {
+            return;
+        };
+        let device = switch.map(|(_, device)| device);
+        let source = Source::hit(voice.track, voice.clip, voice.slot, device);
+        for message in self.lines(event) {
+            self.send_hit(output, &OscPacket::Message(message), event.at, source);
+        }
+    }
+
+    /// Bundled hits leave once no hit is due at their instant any more, as the worker flushes them.
+    fn flush(&mut self, keep: Option<Instant>) {
+        self.stages
+            .flush_events(&self.planner.project, &mut self.sender, &mut self.tx, keep);
+        self.stamp_wire();
     }
 
     /// Run until `start`, launch scene 1 there (the transport starts with it), and run on.
@@ -653,6 +746,7 @@ impl Sim {
         if self.live_timing && next_send.is_none_or(|due| due > self.now + MS(1)) {
             self.stages.replan_dirty();
         }
+        self.flush(next_send);
         let now = self.now;
         let (inbox, posted) = (&mut self.inbox, &mut self.held_posted);
         let receive = || {
@@ -698,6 +792,10 @@ impl Sim {
             if self.record_sends {
                 self.note(shot.output, shot.packet.clone());
             }
+            if self.sender.wire.is_some() {
+                let source = Source::control(shot.track, &shot.event);
+                self.send_hit(shot.output, &shot.packet, shot.at, source);
+            }
             self.sent.push(Sent {
                 output: shot.output,
                 due: shot.at,
@@ -716,6 +814,7 @@ impl Sim {
             match &event.action {
                 PlannedAction::Send { packet, output, .. } => {
                     self.backlogs.served(*output);
+                    self.send_event(&event);
                     if packet.is_some() {
                         self.sent.push(Sent {
                             output: output_of(&event.action),
@@ -799,9 +898,15 @@ impl Sim {
                         &packet.sources,
                     )
                     .unwrap();
+                self.stamp_wire();
                 self.stream_sent
                     .push((self.now, packet.output, packet.sources.len()));
                 self.now += DATAGRAM;
+                return;
+            }
+            // A pass that stopped short of a packet is over, and the next goes on.
+            if self.streams.unfinished {
+                self.now += LOOK;
                 return;
             }
         }
@@ -872,6 +977,7 @@ impl Sim {
                 match &event.action {
                     PlannedAction::Send { packet, output, .. } => {
                         self.backlogs.served(*output);
+                        self.send_event(&event);
                         if packet.is_some() {
                             self.sent.push(Sent {
                                 output: output_of(&event.action),
@@ -908,10 +1014,12 @@ impl Sim {
                     &self.activity,
                     &mut self.tx,
                 );
+                self.stamp_wire();
                 self.now += self.frame_packet;
                 self.collect();
             }
         }
+        self.flush(worker::next_send(&self.pending));
         self.now += PASS;
     }
 
@@ -941,6 +1049,22 @@ impl Sim {
 
     /// Record what each line of a due hit sends.
     fn hear(&mut self, event: &DueEvent) {
+        let PlannedAction::Send { output, .. } = event.action else {
+            return;
+        };
+        for message in self.lines(event) {
+            self.note(output, rosc::OscPacket::Message(message.clone()));
+            self.heard.push(Heard {
+                output,
+                due: event.at,
+                message,
+            });
+        }
+    }
+
+    /// What each line of a due hit sends, through the worker's own `Planner::sent_line`.
+    fn lines(&mut self, event: &DueEvent) -> Vec<rosc::OscMessage> {
+        let mut sends = Vec::new();
         let PlannedAction::Send {
             output,
             packet: Some(packet),
@@ -950,7 +1074,7 @@ impl Sim {
             ..
         } = &event.action
         else {
-            return;
+            return sends;
         };
         if *rehearsed {
             let (values, carries) = (self.stages.values(), &mut self.carries);
@@ -983,13 +1107,9 @@ impl Sim {
             let rosc::OscPacket::Message(message) = sent.unwrap_or_else(|| planned.clone()) else {
                 unreachable!("a line sends one message");
             };
-            self.note(*output, rosc::OscPacket::Message(message.clone()));
-            self.heard.push(Heard {
-                output: *output,
-                due: event.at,
-                message,
-            });
+            sends.push(message);
         }
+        sends
     }
 
     /// Put a hit's `packet` on `output`'s wire.
@@ -1025,6 +1145,7 @@ impl Sim {
     /// Frames finished since the last call, with their datagrams. A whole frame's packets cost
     /// their datagrams here; a resumable one's cost one each as they went.
     fn collect(&mut self) {
+        self.stamp_wire();
         let mut buffer = [0; 65536];
         for (output, receiver) in &self.receivers {
             while let Ok(n) = receiver.recv(&mut buffer) {

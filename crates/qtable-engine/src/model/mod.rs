@@ -117,6 +117,7 @@ mod output_checks;
 mod output_stage;
 mod parameter;
 mod path;
+mod pick;
 mod project;
 mod quantisation;
 pub mod region;
@@ -151,6 +152,7 @@ pub use parameter::{
 };
 pub(crate) use parameter::{ParameterRoute, wire_input};
 pub use path::{Path, lead_with_slash};
+pub use pick::{MAX_PICK, Pick};
 pub use project::*;
 pub use quantisation::*;
 pub use remote::{

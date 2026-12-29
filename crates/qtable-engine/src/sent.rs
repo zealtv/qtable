@@ -6,14 +6,17 @@
 //! so a reader can cost a missed line, never a late send. The tap starts off; with no watcher
 //! the send path pays one relaxed load. The engine drains the queue in `Engine::poll_events`
 //! into a `SentLog` (a ring of the latest messages plus a per-address table), and readers ask
-//! the engine for a slice of it by `SentScope`. Nothing here knows where a device sits: a Monitor
-//! on a Track asks for `SentScope::Upstream` (its track, less the devices at and after its place,
-//! decided 2026-12-21), on a Group for `SentScope::Tracks`, on an Output for `SentScope::Output`,
-//! on Main for `All`; a view that follows the device selection asks for `SentScope::Devices`. Each message names its device through its source (`Source::device`).
+//! the engine for a slice of it by `SentScope`: a Track's own messages, a Group's tracks', an
+//! Output's, all of them on Main, or some devices' (`SentScope::Devices`, for a view that follows
+//! the device selection). Each message names its device through its source (`Source::device`).
+//!
+//! A Monitor in a chain doesn't read this tap. It shows what reached it at its own place, which
+//! the scheduler's stage records before the packet is built (`PlaceTap`, decided 2026-12-29); each
+//! Monitor has a log of its own here, beside the socket's.
 use crate::model::{DeviceId, TrackId};
 use crate::source::Source;
 use rosc::OscPacket;
-pub use rosc::{OscColor, OscType};
+pub use rosc::{OscColor, OscMessage, OscType};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -46,7 +49,8 @@ pub enum MessageKind {
 /// One OSC message as it left, with where it went and who played it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SentMessage {
-    /// Just after the datagram carrying it left, so after track delay and output latency.
+    /// Just after the datagram carrying it left, so after track delay and output latency. In a
+    /// Monitor's own log, the start of the pass that sent it, just before it left.
     pub at: Instant,
     pub output: TrackId,
     /// The clip track that played it, when the send site knew (an Output's own sends may not):
@@ -143,6 +147,65 @@ impl SentTap {
     }
 }
 
+/// What a device in a chain did.
+#[derive(Debug)]
+enum Reached {
+    /// A message reached it, and it made this many of it: 1 where it only looked on, 0 where it
+    /// dropped it.
+    Met(DeviceId, SentMessage, usize),
+    /// It said a value again on its own.
+    Said(DeviceId, Instant),
+}
+
+/// The stage's end: records what reached each Monitor and each processor with a pick, never
+/// blocking. A clone feeds the same queue.
+#[derive(Clone, Debug)]
+pub(crate) struct PlaceTap {
+    switch: Arc<Switch>,
+    queue: SyncSender<Reached>,
+}
+
+impl PlaceTap {
+    /// Queue `sent` as seen by `device`, which let `came_out` messages go on for it; dropped and
+    /// counted where it doesn't fit.
+    pub(crate) fn record(&self, device: DeviceId, sent: SentMessage, came_out: usize) {
+        self.queue(Reached::Met(device, sent, came_out));
+    }
+
+    /// Count a message `device` said again on its own at `at`: it went out and never came in.
+    pub(crate) fn said(&self, device: DeviceId, at: Instant) {
+        self.queue(Reached::Said(device, at));
+    }
+
+    fn queue(&self, reached: Reached) {
+        if let Err(TrySendError::Full(_)) = self.queue.try_send(reached) {
+            self.switch.dropped.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Test only: a stage's end and the queue it fills, to read what passed in its order.
+#[cfg(test)]
+pub(crate) fn place_channel(capacity: usize) -> (PlaceTap, Met) {
+    let (queue, receiver) = sync_channel(capacity);
+    let switch = Arc::default();
+    (PlaceTap { switch, queue }, Met(receiver))
+}
+
+/// Test only: what reached each device, in order.
+#[cfg(test)]
+pub(crate) struct Met(Receiver<Reached>);
+
+#[cfg(test)]
+impl Met {
+    pub(crate) fn try_iter(&self) -> impl Iterator<Item = (DeviceId, SentMessage)> {
+        self.0.try_iter().filter_map(|reached| match reached {
+            Reached::Met(device, sent, _) => Some((device, sent)),
+            Reached::Said(..) => None,
+        })
+    }
+}
+
 /// Keeps the tap on while it lives. Take one from `Engine::watch_sent` for as long as something
 /// reads the log; the tap switches off when the last one drops.
 #[derive(Debug)]
@@ -227,6 +290,16 @@ pub struct AddressRow {
     pub source: Source,
 }
 
+/// An address that has reached a device at its place in a chain, and what came to it last.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Passing {
+    pub address: String,
+    pub args: Vec<OscType>,
+    pub at: Instant,
+    /// What sent it.
+    pub source: Source,
+}
+
 #[derive(Debug)]
 struct Row {
     last_args: Vec<OscType>,
@@ -283,19 +356,38 @@ impl Row {
 /// Rows for one output, track and sending device, by address.
 type Rows = HashMap<String, Row>;
 
-/// The engine's end: drains the queue into a ring of the latest messages and a table by
-/// address.
+/// The engine's end: drains what the socket sent, and what reached each Monitor in a chain, each
+/// into a record of its own.
 #[derive(Debug)]
 pub struct SentLog {
     queue: Receiver<SentMessage>,
     switch: Arc<Switch>,
+    record: Record,
+    /// What reached the Monitors in the set's chains, once the scheduler has the other end.
+    places: Option<Receiver<Reached>>,
+    monitors: HashMap<DeviceId, Record>,
+    /// A pair read together, to show an `Instant` as a wall-clock time.
+    clock: (Instant, SystemTime),
+}
+
+/// A ring of the latest messages and a table by address.
+#[derive(Debug, Default)]
+struct Record {
     ring: VecDeque<SentMessage>,
     /// Keyed by output, playing track and sending device (`Source::device`), so a Track Monitor
     /// can ask for its own rows, less those of the devices it doesn't see. Two devices sending
     /// one address keep a row each, and a reader adds up those it admits.
     table: HashMap<(TrackId, Option<TrackId>, Option<DeviceId>), Rows>,
-    /// A pair read together, to show an `Instant` as a wall-clock time.
-    clock: (Instant, SystemTime),
+    /// How many messages came in and went out at each instant of the last `RATE_WINDOW`; a device's
+    /// record only. Messages of one pass share an instant.
+    flow: VecDeque<(Instant, Flow)>,
+}
+
+/// The messages a device in a chain met in the last second (`RATE_WINDOW`), and those it let go on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Flow {
+    pub came_in: usize,
+    pub went_out: usize,
 }
 
 /// A tap for the scheduler and the log that reads it.
@@ -310,26 +402,177 @@ pub(crate) fn channel(capacity: usize) -> (SentTap, SentLog) {
         SentLog {
             queue: receiver,
             switch,
-            ring: VecDeque::new(),
-            table: HashMap::new(),
+            record: Record::default(),
+            places: None,
+            monitors: HashMap::new(),
             clock: (Instant::now(), SystemTime::now()),
         },
     )
 }
 
 impl SentLog {
-    /// Move everything queued into the log. With the tap off the queue is emptied unread and
-    /// the log cleared, so a reader that starts watching later sees only what it watched.
+    /// The stage's end of this log's Monitor records, holding `capacity` messages between drains.
+    /// They share the tap's count of dropped messages.
+    pub(crate) fn places(&mut self, capacity: usize) -> PlaceTap {
+        let (queue, receiver) = sync_channel(capacity);
+        self.places = Some(receiver);
+        PlaceTap {
+            switch: Arc::clone(&self.switch),
+            queue,
+        }
+    }
+
+    /// Move everything queued into the log. With the tap off its queue is emptied unread and
+    /// its record cleared, so a reader that starts watching later sees only what it watched.
+    /// What reached the Monitors is recorded either way: the tap has no part in it.
     pub fn drain(&mut self) {
+        for reached in self.places.iter().flat_map(Receiver::try_iter) {
+            match reached {
+                Reached::Met(device, sent, came_out) => {
+                    let record = self.monitors.entry(device).or_default();
+                    record.count(sent.at, (1, came_out));
+                    record.take(sent);
+                }
+                Reached::Said(device, at) => {
+                    self.monitors.entry(device).or_default().count(at, (0, 1));
+                }
+            }
+        }
         if !self.switch.on.load(Ordering::Relaxed) {
             while self.queue.try_recv().is_ok() {}
-            self.ring.clear();
-            self.table.clear();
+            self.record = Record::default();
             return;
         }
         while let Ok(sent) = self.queue.try_recv() {
-            self.take(sent);
+            self.record.take(sent);
         }
+    }
+
+    /// Forget the record of every Monitor `keep` refuses, told when its newest message passed: one
+    /// switched off starts again empty when it comes back on, and a deleted one's goes with it.
+    pub(crate) fn keep_monitors(&mut self, keep: impl Fn(DeviceId, Option<Instant>) -> bool) {
+        self.monitors
+            .retain(|monitor, record| keep(*monitor, record.ring.back().map(|sent| sent.at)));
+    }
+
+    pub(crate) fn has_monitors(&self) -> bool {
+        !self.monitors.is_empty()
+    }
+
+    /// Forget everything `devices` sent, and what reached them, queued copies included. A deleted
+    /// device's messages stay in the log under its id, and ids are given out again, so the engine
+    /// calls this as an id comes into the set: the device that takes it starts with no rows but
+    /// its own.
+    pub(crate) fn forget(&mut self, devices: &[DeviceId]) {
+        self.drain();
+        self.monitors
+            .retain(|monitor, _| !devices.contains(monitor));
+        for record in self.monitors.values_mut().chain([&mut self.record]) {
+            record.forget(devices);
+        }
+    }
+
+    pub(crate) fn switch(&self) -> Arc<Switch> {
+        Arc::clone(&self.switch)
+    }
+
+    /// Messages dropped because a queue was full, since the scheduler started.
+    pub fn dropped(&self) -> u64 {
+        self.switch.dropped.load(Ordering::Relaxed)
+    }
+
+    /// The latest messages `scope` admits, newest first, at most `limit`.
+    pub fn recent(&self, scope: &SentScope, limit: usize) -> Vec<SentMessage> {
+        self.recent_matching(scope, limit, |_| true)
+    }
+
+    /// `recent`, keeping only messages whose address `wanted` accepts, so `limit` counts what
+    /// is kept.
+    pub fn recent_matching(
+        &self,
+        scope: &SentScope,
+        limit: usize,
+        wanted: impl Fn(&str) -> bool,
+    ) -> Vec<SentMessage> {
+        self.record.recent_matching(scope, limit, wanted)
+    }
+
+    /// One row per `(output, address)` that `scope` admits, sorted by address then output, as of
+    /// `now`. Rows from different tracks or devices to the same address merge: counts and rates
+    /// add, and the arguments and the source are the latest admitted message's.
+    pub fn table(&self, scope: &SentScope, now: Instant) -> Vec<AddressRow> {
+        self.record.table(scope, now)
+    }
+
+    /// The latest messages that reached the Monitor `device` and whose address `wanted` accepts,
+    /// newest first, at most `limit`.
+    pub fn monitor_recent(
+        &self,
+        device: DeviceId,
+        limit: usize,
+        wanted: impl Fn(&str) -> bool,
+    ) -> Vec<SentMessage> {
+        self.monitors.get(&device).map_or_else(Vec::new, |record| {
+            record.recent_matching(&SentScope::All, limit, wanted)
+        })
+    }
+
+    /// One row per `(output, address)` that reached the Monitor `device`, as `table` gives them.
+    pub fn monitor_table(&self, device: DeviceId, now: Instant) -> Vec<AddressRow> {
+        self.monitors
+            .get(&device)
+            .map_or_else(Vec::new, |record| record.table(&SentScope::All, now))
+    }
+
+    /// Every address that has reached `device` at its place, whatever sent it and wherever it went,
+    /// the one that came last first; empty for a device with no record.
+    pub fn passing(&self, device: DeviceId) -> Vec<Passing> {
+        self.monitors
+            .get(&device)
+            .map_or_else(Vec::new, Record::passing)
+    }
+
+    /// What `device` met and let go on in the second before `now`; None while nothing has reached it.
+    pub fn flow(&self, device: DeviceId, now: Instant) -> Option<Flow> {
+        self.monitors.get(&device).map(|record| record.flow(now))
+    }
+
+    /// `at` as a wall-clock time, for a log line.
+    pub fn wall_time(&self, at: Instant) -> SystemTime {
+        let (instant, wall) = self.clock;
+        match at.checked_duration_since(instant) {
+            Some(after) => wall + after,
+            None => wall - instant.duration_since(at),
+        }
+    }
+}
+
+impl Record {
+    fn count(&mut self, at: Instant, (came_in, went_out): (usize, usize)) {
+        match self.flow.back_mut() {
+            Some((last, flow)) if *last == at => {
+                flow.came_in += came_in;
+                flow.went_out += went_out;
+            }
+            _ => {
+                let flow = Flow { came_in, went_out };
+                self.flow.push_back((at, flow));
+            }
+        }
+        while let Some((first, _)) = self.flow.front()
+            && at.saturating_duration_since(*first) >= RATE_WINDOW
+        {
+            self.flow.pop_front();
+        }
+    }
+
+    fn flow(&self, now: Instant) -> Flow {
+        let within = |at: &Instant| now.saturating_duration_since(*at) < RATE_WINDOW;
+        let latest = self.flow.iter().filter(|(at, _)| within(at));
+        latest.fold(Flow::default(), |sum, (_, flow)| Flow {
+            came_in: sum.came_in + flow.came_in,
+            went_out: sum.went_out + flow.went_out,
+        })
     }
 
     fn take(&mut self, sent: SentMessage) {
@@ -367,33 +610,13 @@ impl SentLog {
         self.ring.push_back(sent);
     }
 
-    /// Forget everything `devices` sent, queued copies included. A deleted device's messages stay
-    /// in the log under its id, and ids are given out again, so the engine calls this as an id
-    /// comes into the set: the device that takes it starts with no rows but its own.
-    pub(crate) fn forget(&mut self, devices: &[DeviceId]) {
-        self.drain();
+    fn forget(&mut self, devices: &[DeviceId]) {
         let gone = |device: Option<DeviceId>| device.is_some_and(|id| devices.contains(&id));
         self.ring.retain(|sent| !gone(sent.source.device()));
         self.table.retain(|(_, _, device), _| !gone(*device));
     }
 
-    pub(crate) fn switch(&self) -> Arc<Switch> {
-        Arc::clone(&self.switch)
-    }
-
-    /// Messages dropped because the queue was full, since the scheduler started.
-    pub fn dropped(&self) -> u64 {
-        self.switch.dropped.load(Ordering::Relaxed)
-    }
-
-    /// The latest messages `scope` admits, newest first, at most `limit`.
-    pub fn recent(&self, scope: &SentScope, limit: usize) -> Vec<SentMessage> {
-        self.recent_matching(scope, limit, |_| true)
-    }
-
-    /// `recent`, keeping only messages whose address `wanted` accepts, so `limit` counts what
-    /// is kept.
-    pub fn recent_matching(
+    fn recent_matching(
         &self,
         scope: &SentScope,
         limit: usize,
@@ -410,10 +633,28 @@ impl SentLog {
             .collect()
     }
 
-    /// One row per `(output, address)` that `scope` admits, sorted by address then output, as of
-    /// `now`. Rows from different tracks or devices to the same address merge: counts and rates
-    /// add, and the arguments and the source are the latest admitted message's.
-    pub fn table(&self, scope: &SentScope, now: Instant) -> Vec<AddressRow> {
+    fn passing(&self) -> Vec<Passing> {
+        let mut latest: HashMap<&str, &Row> = HashMap::new();
+        for (address, row) in self.table.values().flatten() {
+            let kept = latest.entry(address.as_str()).or_insert(row);
+            if row.last_seen > kept.last_seen {
+                *kept = row;
+            }
+        }
+        let mut passing: Vec<Passing> = latest
+            .into_iter()
+            .map(|(address, row)| Passing {
+                address: address.to_owned(),
+                args: row.last_args.clone(),
+                at: row.last_seen,
+                source: row.source,
+            })
+            .collect();
+        passing.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.address.cmp(&b.address)));
+        passing
+    }
+
+    fn table(&self, scope: &SentScope, now: Instant) -> Vec<AddressRow> {
         let mut merged: HashMap<(TrackId, &str), (u64, f32, &Row)> = HashMap::new();
         for ((output, track, device), rows) in &self.table {
             if !scope.admits(*output, *track, *device) {
@@ -444,15 +685,6 @@ impl SentLog {
             .collect();
         rows.sort_by(|a, b| (&a.address, a.output.0).cmp(&(&b.address, b.output.0)));
         rows
-    }
-
-    /// `at` as a wall-clock time, for a log line.
-    pub fn wall_time(&self, at: Instant) -> SystemTime {
-        let (instant, wall) = self.clock;
-        match at.checked_duration_since(instant) {
-            Some(after) => wall + after,
-            None => wall - instant.duration_since(at),
-        }
     }
 }
 

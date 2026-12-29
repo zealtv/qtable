@@ -1,0 +1,2406 @@
+// Delivery and Remap at work, one idea to a scene, each on a track of its own.
+// Everything goes to 127.0.0.1, port 9000. Launch a scene, then click its track's title to see its devices. The Monitor called After
+// shows what the device let out. docs/processors.md says more. Scenes:
+//   Pixels     a pad from 0 to 1 leaves as whole pixels, 1920 by 1080, counted from the top
+//   Send As    one Surface plays /0, /1, /2 and /3 in turn: a lane steps the variable t
+//   Addresses  the two numbers of one message leave at addresses of their own, /layer/pos/x and /layer/pos/y
+//   Out End    the same swell every beat, and a lane that moves Out End from 0 to 100 and back
+//   A group    a Remap on the group makes 0 to 127 of what both its tracks send
+//   Repeats    Level says its value 30 times a second (Before); the Delivery lets a change by, and a repeat once a second (After)
+//   Points     eight points stand while a ninth comes and goes; Particles says all nine, the Delivery only the one that changes
+//   Send All   a look of five values, sent once; press A and the Delivery says all five again
+#![enable(implicit_some)]
+(
+    version: 32,
+    project: (
+        tempo: (120.0),
+        time_signature: (
+            numerator: 4,
+            denominator: 4,
+        ),
+        global_quantisation: Value(Bars(1)),
+        follow_actions_enabled: true,
+        random_seed: 0,
+        next_colour_index: 0,
+        outputs: [],
+        tracks: [
+            (
+                id: (1),
+                name: "Pixels",
+                route: Outputs([
+                    (0),
+                ]),
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (11),
+                        name: "Pad",
+                        kind: Surface((
+                            definition: (1),
+                            send_at_play: false,
+                            values: {
+                                ("xy"): {
+                                    ("x"): 0.5,
+                                    ("y"): 0.5,
+                                },
+                            },
+                        )),
+                    ),
+                    (
+                        id: (13),
+                        name: "Remap",
+                        kind: Remap((
+                            messages: "/pad/xy",
+                            rows: [
+                                (
+                                    argument: 1,
+                                    name: "x",
+                                    output: (0.0, 1920.0),
+                                    as_type: Int,
+                                ),
+                                (
+                                    argument: 2,
+                                    name: "y",
+                                    output: (1080.0, 0.0),
+                                    as_type: Int,
+                                ),
+                            ],
+                        )),
+                    ),
+                    (
+                        id: (14),
+                        name: "After",
+                        expanded: true,
+                        kind: Monitor((
+                            view: Log,
+                        )),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: (
+                            id: (1),
+                            name: "Round the pad",
+                            colour: (
+                                red: 235,
+                                green: 197,
+                                blue: 206,
+                            ),
+                            start: 0.0,
+                            end: 8.0,
+                            loop_start: 0.0,
+                            loop_end: 8.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 8.0,
+                            ),
+                            lanes: [
+                                Envelope((
+                                    target: (
+                                        device: Chain((11)),
+                                        parameter: "xy",
+                                        field: ("x"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.875,
+                                            rest: [
+                                                0.5,
+                                            ],
+                                            way: Smooth,
+                                        ),
+                                        (
+                                            time: 1.0,
+                                            value: 0.765,
+                                            rest: [
+                                                0.765,
+                                            ],
+                                            way: Smooth,
+                                        ),
+                                        (
+                                            time: 2.0,
+                                            value: 0.5,
+                                            rest: [
+                                                0.875,
+                                            ],
+                                            way: Smooth,
+                                        ),
+                                        (
+                                            time: 3.0,
+                                            value: 0.235,
+                                            rest: [
+                                                0.765,
+                                            ],
+                                            way: Smooth,
+                                        ),
+                                        (
+                                            time: 4.0,
+                                            value: 0.125,
+                                            rest: [
+                                                0.5,
+                                            ],
+                                            way: Smooth,
+                                        ),
+                                        (
+                                            time: 5.0,
+                                            value: 0.235,
+                                            rest: [
+                                                0.235,
+                                            ],
+                                            way: Smooth,
+                                        ),
+                                        (
+                                            time: 6.0,
+                                            value: 0.5,
+                                            rest: [
+                                                0.125,
+                                            ],
+                                            way: Smooth,
+                                        ),
+                                        (
+                                            time: 7.0,
+                                            value: 0.765,
+                                            rest: [
+                                                0.235,
+                                            ],
+                                            way: Smooth,
+                                        ),
+                                        (
+                                            time: 8.0,
+                                            value: 0.875,
+                                            rest: [
+                                                0.5,
+                                            ],
+                                            way: Smooth,
+                                        ),
+                                    ],
+                                )),
+                            ],
+                            events: [],
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (2),
+                name: "In turn",
+                route: Outputs([
+                    (0),
+                ]),
+                colour: (
+                    red: 240,
+                    green: 200,
+                    blue: 150,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (21),
+                        name: "Unit",
+                        kind: Surface((
+                            definition: (2),
+                            send_at_play: false,
+                            values: {
+                                ("gain"): {
+                                    ("v"): 0.5,
+                                },
+                                ("tilt"): {
+                                    ("v"): 0.5,
+                                },
+                            },
+                        )),
+                    ),
+                    (
+                        id: (22),
+                        name: "Remap",
+                        kind: Remap((
+                            messages: "/unit",
+                            send_as: "/{t}",
+                            variable: (
+                                key: ("t"),
+                                name: "t",
+                                values: [
+                                    Range(0, 3),
+                                ],
+                            ),
+                        )),
+                    ),
+                    (
+                        id: (23),
+                        name: "After",
+                        expanded: true,
+                        kind: Monitor((
+                            view: Log,
+                        )),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (2),
+                            name: "0, 1, 2, 3",
+                            colour: (
+                                red: 240,
+                                green: 200,
+                                blue: 150,
+                            ),
+                            start: 0.0,
+                            end: 8.0,
+                            loop_start: 0.0,
+                            loop_end: 8.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 8.0,
+                            ),
+                            lanes: [
+                                Envelope((
+                                    target: (
+                                        device: Chain((22)),
+                                        parameter: "target_path",
+                                        field: ("t"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            time: 1.0,
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            time: 1.0,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 2.0,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 2.0,
+                                            value: 2.0,
+                                        ),
+                                        (
+                                            time: 3.0,
+                                            value: 2.0,
+                                        ),
+                                        (
+                                            time: 3.0,
+                                            value: 3.0,
+                                        ),
+                                        (
+                                            time: 4.0,
+                                            value: 3.0,
+                                        ),
+                                        (
+                                            time: 4.0,
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            time: 5.0,
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            time: 5.0,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 6.0,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 6.0,
+                                            value: 2.0,
+                                        ),
+                                        (
+                                            time: 7.0,
+                                            value: 2.0,
+                                        ),
+                                        (
+                                            time: 7.0,
+                                            value: 3.0,
+                                        ),
+                                        (
+                                            time: 8.0,
+                                            value: 3.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((21)),
+                                        parameter: "tilt",
+                                        field: ("v"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.1,
+                                        ),
+                                        (
+                                            time: 4.0,
+                                            value: 0.9,
+                                        ),
+                                        (
+                                            time: 8.0,
+                                            value: 0.1,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((21)),
+                                        parameter: "gain",
+                                        field: ("v"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 1.0,
+                                            value: 0.2,
+                                        ),
+                                        (
+                                            time: 1.0,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 2.0,
+                                            value: 0.2,
+                                        ),
+                                        (
+                                            time: 2.0,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 3.0,
+                                            value: 0.2,
+                                        ),
+                                        (
+                                            time: 3.0,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 4.0,
+                                            value: 0.2,
+                                        ),
+                                        (
+                                            time: 4.0,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 5.0,
+                                            value: 0.2,
+                                        ),
+                                        (
+                                            time: 5.0,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 6.0,
+                                            value: 0.2,
+                                        ),
+                                        (
+                                            time: 6.0,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 7.0,
+                                            value: 0.2,
+                                        ),
+                                        (
+                                            time: 7.0,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 8.0,
+                                            value: 0.2,
+                                        ),
+                                    ],
+                                )),
+                            ],
+                            events: [],
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (3),
+                name: "Apart",
+                route: Outputs([
+                    (0),
+                ]),
+                colour: (
+                    red: 230,
+                    green: 225,
+                    blue: 140,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (31),
+                        name: "Layer",
+                        kind: Surface((
+                            definition: (3),
+                            send_at_play: false,
+                            values: {
+                                ("pos"): {
+                                    ("x"): 0.5,
+                                    ("y"): 0.5,
+                                },
+                            },
+                        )),
+                    ),
+                    (
+                        id: (33),
+                        name: "Remap",
+                        kind: Remap((
+                            messages: "/layer/pos",
+                            rows: [
+                                (
+                                    argument: 1,
+                                    name: "x",
+                                    output: (0.0, 1920.0),
+                                    as_type: Int,
+                                    address: "/x",
+                                ),
+                                (
+                                    argument: 2,
+                                    name: "y",
+                                    output: (1080.0, 0.0),
+                                    as_type: Int,
+                                    address: "/y",
+                                ),
+                            ],
+                        )),
+                    ),
+                    (
+                        id: (34),
+                        name: "After",
+                        expanded: true,
+                        kind: Monitor((
+                            view: Log,
+                        )),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (3),
+                            name: "A figure of eight",
+                            colour: (
+                                red: 230,
+                                green: 225,
+                                blue: 140,
+                            ),
+                            start: 0.0,
+                            end: 8.0,
+                            loop_start: 0.0,
+                            loop_end: 8.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 8.0,
+                            ),
+                            lanes: [
+                                Envelope((
+                                    target: (
+                                        device: Chain((31)),
+                                        parameter: "pos",
+                                        field: ("x"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.875,
+                                            rest: [
+                                                0.5,
+                                            ],
+                                            way: Smooth,
+                                        ),
+                                        (
+                                            time: 1.0,
+                                            value: 0.765,
+                                            rest: [
+                                                0.875,
+                                            ],
+                                            way: Smooth,
+                                        ),
+                                        (
+                                            time: 2.0,
+                                            value: 0.5,
+                                            rest: [
+                                                0.5,
+                                            ],
+                                            way: Smooth,
+                                        ),
+                                        (
+                                            time: 3.0,
+                                            value: 0.235,
+                                            rest: [
+                                                0.125,
+                                            ],
+                                            way: Smooth,
+                                        ),
+                                        (
+                                            time: 4.0,
+                                            value: 0.125,
+                                            rest: [
+                                                0.5,
+                                            ],
+                                            way: Smooth,
+                                        ),
+                                        (
+                                            time: 5.0,
+                                            value: 0.235,
+                                            rest: [
+                                                0.875,
+                                            ],
+                                            way: Smooth,
+                                        ),
+                                        (
+                                            time: 6.0,
+                                            value: 0.5,
+                                            rest: [
+                                                0.5,
+                                            ],
+                                            way: Smooth,
+                                        ),
+                                        (
+                                            time: 7.0,
+                                            value: 0.765,
+                                            rest: [
+                                                0.125,
+                                            ],
+                                            way: Smooth,
+                                        ),
+                                        (
+                                            time: 8.0,
+                                            value: 0.875,
+                                            rest: [
+                                                0.5,
+                                            ],
+                                            way: Smooth,
+                                        ),
+                                    ],
+                                )),
+                            ],
+                            events: [],
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (4),
+                name: "Growing",
+                route: Outputs([
+                    (0),
+                ]),
+                colour: (
+                    red: 131,
+                    green: 223,
+                    blue: 185,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (41),
+                        name: "Swell",
+                        kind: Surface((
+                            definition: (4),
+                            send_at_play: false,
+                            values: {
+                                ("size"): {
+                                    ("v"): 0.0,
+                                },
+                            },
+                        )),
+                    ),
+                    (
+                        id: (42),
+                        name: "Remap",
+                        kind: Remap((
+                            messages: "/swell/size",
+                            rows: [
+                                (
+                                    argument: 1,
+                                    name: "value",
+                                    output: (0.0, 100.0),
+                                ),
+                            ],
+                        )),
+                    ),
+                    (
+                        id: (43),
+                        name: "After",
+                        expanded: true,
+                        kind: Monitor((
+                            view: Log,
+                        )),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (4),
+                            name: "Swells",
+                            colour: (
+                                red: 131,
+                                green: 223,
+                                blue: 185,
+                            ),
+                            start: 0.0,
+                            end: 16.0,
+                            loop_start: 0.0,
+                            loop_end: 16.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 16.0,
+                            ),
+                            lanes: [
+                                Envelope((
+                                    target: (
+                                        device: Chain((41)),
+                                        parameter: "size",
+                                        field: ("v"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            time: 0.5,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 1.0,
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            time: 1.5,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 2.0,
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            time: 2.5,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 3.0,
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            time: 3.5,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 4.0,
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            time: 4.5,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 5.0,
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            time: 5.5,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 6.0,
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            time: 6.5,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 7.0,
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            time: 7.5,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 8.0,
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            time: 8.5,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 9.0,
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            time: 9.5,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 10.0,
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            time: 10.5,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 11.0,
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            time: 11.5,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 12.0,
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            time: 12.5,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 13.0,
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            time: 13.5,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 14.0,
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            time: 14.5,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 15.0,
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            time: 15.5,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 16.0,
+                                            value: 0.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((42)),
+                                        parameter: "number-1",
+                                        field: ("out-end"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            time: 8.0,
+                                            value: 100.0,
+                                        ),
+                                        (
+                                            time: 16.0,
+                                            value: 0.0,
+                                        ),
+                                    ],
+                                )),
+                            ],
+                            events: [],
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (50),
+                kind: Group,
+                name: "Hands",
+                route: Outputs([]),
+                colour: (
+                    red: 150,
+                    green: 220,
+                    blue: 230,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (502),
+                        name: "Remap",
+                        kind: Remap((
+                            messages: "/hand",
+                            rows: [
+                                (
+                                    argument: 1,
+                                    name: "value",
+                                    output: (0.0, 127.0),
+                                    as_type: Int,
+                                ),
+                            ],
+                        )),
+                    ),
+                    (
+                        id: (503),
+                        name: "After",
+                        expanded: true,
+                        kind: Monitor((
+                            view: Log,
+                        )),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (51),
+                name: "Left",
+                route: Outputs([
+                    (0),
+                ]),
+                colour: (
+                    red: 150,
+                    green: 220,
+                    blue: 230,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (511),
+                        name: "Left",
+                        kind: Surface((
+                            definition: (5),
+                            send_at_play: false,
+                            values: {
+                                ("level"): {
+                                    ("v"): 0.5,
+                                },
+                            },
+                        )),
+                    ),
+                ],
+                group: (50),
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (5),
+                            name: "Slow",
+                            colour: (
+                                red: 150,
+                                green: 220,
+                                blue: 230,
+                            ),
+                            start: 0.0,
+                            end: 8.0,
+                            loop_start: 0.0,
+                            loop_end: 8.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 8.0,
+                            ),
+                            lanes: [
+                                Envelope((
+                                    target: (
+                                        device: Chain((511)),
+                                        parameter: "level",
+                                        field: ("v"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            time: 4.0,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 8.0,
+                                            value: 0.0,
+                                        ),
+                                    ],
+                                )),
+                            ],
+                            events: [],
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (52),
+                name: "Right",
+                route: Outputs([
+                    (0),
+                ]),
+                colour: (
+                    red: 150,
+                    green: 220,
+                    blue: 230,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (521),
+                        name: "Right",
+                        kind: Surface((
+                            definition: (6),
+                            send_at_play: false,
+                            values: {
+                                ("level"): {
+                                    ("v"): 0.5,
+                                },
+                            },
+                        )),
+                    ),
+                ],
+                group: (50),
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (6),
+                            name: "Quick",
+                            colour: (
+                                red: 150,
+                                green: 220,
+                                blue: 230,
+                            ),
+                            start: 0.0,
+                            end: 8.0,
+                            loop_start: 0.0,
+                            loop_end: 8.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 8.0,
+                            ),
+                            lanes: [
+                                Envelope((
+                                    target: (
+                                        device: Chain((521)),
+                                        parameter: "level",
+                                        field: ("v"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            time: 1.0,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 2.0,
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            time: 3.0,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 4.0,
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            time: 5.0,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 6.0,
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            time: 7.0,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 8.0,
+                                            value: 0.0,
+                                        ),
+                                    ],
+                                )),
+                            ],
+                            events: [],
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (6),
+                name: "Over and over",
+                route: Outputs([
+                    (0),
+                ]),
+                colour: (
+                    red: 150,
+                    green: 180,
+                    blue: 240,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (61),
+                        name: "Level",
+                        kind: Surface((
+                            definition: (7),
+                            send_at_play: false,
+                            values: {
+                                ("level"): {
+                                    ("v"): 0.5,
+                                },
+                            },
+                        )),
+                    ),
+                    (
+                        id: (62),
+                        name: "Before",
+                        expanded: true,
+                        kind: Monitor((
+                            view: Log,
+                        )),
+                    ),
+                    (
+                        id: (63),
+                        name: "Delivery",
+                        kind: Delivery(()),
+                    ),
+                    (
+                        id: (64),
+                        name: "After",
+                        expanded: true,
+                        kind: Monitor((
+                            view: Log,
+                        )),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (7),
+                            name: "A step each bar",
+                            colour: (
+                                red: 150,
+                                green: 180,
+                                blue: 240,
+                            ),
+                            start: 0.0,
+                            end: 16.0,
+                            loop_start: 0.0,
+                            loop_end: 16.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 16.0,
+                            ),
+                            lanes: [
+                                Envelope((
+                                    target: (
+                                        device: Chain((61)),
+                                        parameter: "level",
+                                        field: ("v"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.25,
+                                        ),
+                                        (
+                                            time: 4.0,
+                                            value: 0.25,
+                                        ),
+                                        (
+                                            time: 4.0,
+                                            value: 0.75,
+                                        ),
+                                        (
+                                            time: 8.0,
+                                            value: 0.75,
+                                        ),
+                                        (
+                                            time: 8.0,
+                                            value: 0.5,
+                                        ),
+                                        (
+                                            time: 12.0,
+                                            value: 0.5,
+                                        ),
+                                        (
+                                            time: 12.0,
+                                            value: 1.0,
+                                        ),
+                                        (
+                                            time: 16.0,
+                                            value: 1.0,
+                                        ),
+                                    ],
+                                )),
+                            ],
+                            events: [],
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (7),
+                name: "Points",
+                route: Outputs([
+                    (0),
+                ]),
+                colour: (
+                    red: 200,
+                    green: 170,
+                    blue: 240,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (71),
+                        name: "Particles",
+                        kind: Particles((
+                            settings: (
+                                seed: 71,
+                                id_offset: 0,
+                                bounds: (
+                                    x_min: 0.0,
+                                    x_max: 10.0,
+                                    y_min: 0.0,
+                                    y_max: 8.0,
+                                ),
+                                units: "m",
+                                form: PerPoint,
+                                update: (
+                                    address: Relative("/pt"),
+                                    arguments: [
+                                        Point(
+                                            field: Id,
+                                            value_type: Int,
+                                        ),
+                                        Point(
+                                            field: X,
+                                            value_type: Float,
+                                        ),
+                                        Point(
+                                            field: Y,
+                                            value_type: Float,
+                                        ),
+                                        Point(
+                                            field: Size,
+                                            value_type: Float,
+                                        ),
+                                        Constant(Int(1)),
+                                    ],
+                                ),
+                                start: None,
+                                end: (
+                                    address: Relative("/pt/clear"),
+                                    arguments: [
+                                        Point(
+                                            field: Id,
+                                            value_type: Int,
+                                        ),
+                                    ],
+                                ),
+                            ),
+                            values: (
+                                count: 8.0,
+                                size: 0.6,
+                                size_spread: 0.0,
+                                expand_in: 1.0,
+                                shrink_out: 1.0,
+                                motion: 0.0,
+                                drift_speed: 0.0,
+                                drift_wander: 0.5,
+                                bounce_speed: 1.5,
+                                bounce_heading_spread: 1.0,
+                                orbit_centre_x: 5.0,
+                                orbit_centre_y: 4.0,
+                                orbit_radius: 3.0,
+                                orbit_period: 4.0,
+                                orbit_phase_spread: 1.0,
+                                flock_speed_limit: 1.5,
+                                flock_separation: 1.0,
+                                flock_alignment: 0.5,
+                                flock_cohesion: 0.5,
+                                flock_heading: 0.0,
+                                centre_x: 5.0,
+                                centre_y: 4.0,
+                                spread: 2.5,
+                                edges: 1.0,
+                                rate: 25.0,
+                                keep_alive: 1.0,
+                                clear: 1.0,
+                            ),
+                        )),
+                    ),
+                    (
+                        id: (73),
+                        name: "Delivery",
+                        kind: Delivery((
+                            messages: "/pt",
+                            key_arguments: 1,
+                            resend: true,
+                        )),
+                    ),
+                    (
+                        id: (74),
+                        name: "After",
+                        expanded: true,
+                        kind: Monitor((
+                            view: Log,
+                        )),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (8),
+                            name: "Come and go",
+                            colour: (
+                                red: 200,
+                                green: 170,
+                                blue: 240,
+                            ),
+                            start: 0.0,
+                            end: 8.0,
+                            loop_start: 0.0,
+                            loop_end: 8.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 8.0,
+                            ),
+                            lanes: [
+                                Envelope((
+                                    target: (
+                                        device: Chain((71)),
+                                        parameter: "clear",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((71)),
+                                        parameter: "motion",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((71)),
+                                        parameter: "drift-speed",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((71)),
+                                        parameter: "count",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 8.0,
+                                        ),
+                                        (
+                                            time: 2.0,
+                                            value: 8.0,
+                                        ),
+                                        (
+                                            time: 2.0,
+                                            value: 9.0,
+                                        ),
+                                        (
+                                            time: 4.0,
+                                            value: 9.0,
+                                        ),
+                                        (
+                                            time: 4.0,
+                                            value: 8.0,
+                                        ),
+                                        (
+                                            time: 6.0,
+                                            value: 8.0,
+                                        ),
+                                        (
+                                            time: 6.0,
+                                            value: 9.0,
+                                        ),
+                                        (
+                                            time: 8.0,
+                                            value: 9.0,
+                                        ),
+                                    ],
+                                )),
+                            ],
+                            events: [],
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (8),
+                name: "Look",
+                route: Outputs([
+                    (0),
+                ]),
+                colour: (
+                    red: 240,
+                    green: 170,
+                    blue: 160,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (81),
+                        name: "Look",
+                        kind: Surface((
+                            definition: (8),
+                            send_at_play: false,
+                            values: {
+                                ("back"): {
+                                    ("v"): 0.5,
+                                },
+                                ("fill"): {
+                                    ("v"): 0.5,
+                                },
+                                ("haze"): {
+                                    ("v"): 0.5,
+                                },
+                                ("house"): {
+                                    ("v"): 0.5,
+                                },
+                                ("key"): {
+                                    ("v"): 0.5,
+                                },
+                            },
+                        )),
+                    ),
+                    (
+                        id: (82),
+                        name: "Delivery",
+                        kind: Delivery(()),
+                    ),
+                    (
+                        id: (83),
+                        name: "After",
+                        expanded: true,
+                        kind: Monitor((
+                            view: Log,
+                        )),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (9),
+                            name: "Evening",
+                            colour: (
+                                red: 240,
+                                green: 170,
+                                blue: 160,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            lanes: [
+                                Envelope((
+                                    target: (
+                                        device: Chain((81)),
+                                        parameter: "key",
+                                        field: ("v"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.8,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((81)),
+                                        parameter: "fill",
+                                        field: ("v"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.35,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((81)),
+                                        parameter: "back",
+                                        field: ("v"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.6,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((81)),
+                                        parameter: "haze",
+                                        field: ("v"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.2,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((81)),
+                                        parameter: "house",
+                                        field: ("v"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.0,
+                                        ),
+                                    ],
+                                )),
+                            ],
+                            events: [],
+                        ),
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+        ],
+        scenes: [
+            (
+                id: (1),
+                name: "Pixels",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 16.0,
+                ),
+            ),
+            (
+                id: (2),
+                name: "Send As",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 16.0,
+                ),
+            ),
+            (
+                id: (3),
+                name: "Addresses",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 16.0,
+                ),
+            ),
+            (
+                id: (4),
+                name: "Out End",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 16.0,
+                ),
+            ),
+            (
+                id: (5),
+                name: "A group",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 16.0,
+                ),
+            ),
+            (
+                id: (6),
+                name: "Repeats",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 16.0,
+                ),
+            ),
+            (
+                id: (7),
+                name: "Points",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 16.0,
+                ),
+            ),
+            (
+                id: (8),
+                name: "Send All",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 16.0,
+                ),
+            ),
+        ],
+        main: (
+            id: (0),
+            kind: Main,
+            name: "Main",
+            route: Outputs([]),
+            colour: (
+                red: 70,
+                green: 70,
+                blue: 70,
+            ),
+            delay_ms: 0.0,
+            mixer: (
+                active: true,
+                solo: false,
+            ),
+            slots: [],
+            output: (
+                destination: (
+                    host: "127.0.0.1",
+                    port: 9000,
+                    mode: Unicast,
+                ),
+            ),
+        ),
+        mappings: [
+            (
+                id: (1),
+                source: Key((
+                    key: ("a"),
+                )),
+                control: SendAll(
+                    track: (8),
+                    device: (82),
+                ),
+                min: 0.0,
+                max: 1.0,
+                mode: Absolute,
+                takeover: r#None,
+            ),
+        ],
+        definitions: [
+            (
+                id: (1),
+                name: "Pad",
+                parameters: [
+                    (
+                        key: ("xy"),
+                        name: "Pad",
+                        path: Relative("/pad/xy"),
+                        fields: [
+                            (
+                                key: ("x"),
+                                name: "x",
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.5),
+                                joint: (
+                                    kind: Xy,
+                                    takes: Arguments(2),
+                                ),
+                            ),
+                            (
+                                key: ("y"),
+                                name: "y",
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.5),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
+            ),
+            (
+                id: (2),
+                name: "Unit",
+                parameters: [
+                    (
+                        key: ("tilt"),
+                        name: "Tilt",
+                        path: Relative("/unit/tilt"),
+                        fields: [
+                            (
+                                key: ("v"),
+                                name: "value",
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.5),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("gain"),
+                        name: "Gain",
+                        path: Relative("/unit/gain"),
+                        fields: [
+                            (
+                                key: ("v"),
+                                name: "value",
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.5),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
+            ),
+            (
+                id: (3),
+                name: "Layer",
+                parameters: [
+                    (
+                        key: ("pos"),
+                        name: "Position",
+                        path: Relative("/layer/pos"),
+                        fields: [
+                            (
+                                key: ("x"),
+                                name: "x",
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.5),
+                                joint: (
+                                    kind: Xy,
+                                    takes: Arguments(2),
+                                ),
+                            ),
+                            (
+                                key: ("y"),
+                                name: "y",
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.5),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
+            ),
+            (
+                id: (4),
+                name: "Swell",
+                parameters: [
+                    (
+                        key: ("size"),
+                        name: "Size",
+                        path: Relative("/swell/size"),
+                        fields: [
+                            (
+                                key: ("v"),
+                                name: "value",
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
+            ),
+            (
+                id: (5),
+                name: "Hand",
+                parameters: [
+                    (
+                        key: ("level"),
+                        name: "Level",
+                        path: Relative("/hand/left"),
+                        fields: [
+                            (
+                                key: ("v"),
+                                name: "value",
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.5),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
+            ),
+            (
+                id: (6),
+                name: "Hand",
+                parameters: [
+                    (
+                        key: ("level"),
+                        name: "Level",
+                        path: Relative("/hand/right"),
+                        fields: [
+                            (
+                                key: ("v"),
+                                name: "value",
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.5),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
+            ),
+            (
+                id: (7),
+                name: "Level",
+                parameters: [
+                    (
+                        key: ("level"),
+                        name: "Level",
+                        path: Relative("/over/level"),
+                        fields: [
+                            (
+                                key: ("v"),
+                                name: "value",
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.5),
+                            ),
+                        ],
+                        send_mode: Stream,
+                    ),
+                ],
+            ),
+            (
+                id: (8),
+                name: "Look",
+                parameters: [
+                    (
+                        key: ("key"),
+                        name: "Key",
+                        path: Relative("/look/key"),
+                        fields: [
+                            (
+                                key: ("v"),
+                                name: "value",
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.5),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("fill"),
+                        name: "Fill",
+                        path: Relative("/look/fill"),
+                        fields: [
+                            (
+                                key: ("v"),
+                                name: "value",
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.5),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("back"),
+                        name: "Back",
+                        path: Relative("/look/back"),
+                        fields: [
+                            (
+                                key: ("v"),
+                                name: "value",
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.5),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("haze"),
+                        name: "Haze",
+                        path: Relative("/look/haze"),
+                        fields: [
+                            (
+                                key: ("v"),
+                                name: "value",
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.5),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("house"),
+                        name: "House",
+                        path: Relative("/look/house"),
+                        fields: [
+                            (
+                                key: ("v"),
+                                name: "value",
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.5),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
+            ),
+        ],
+    ),
+)

@@ -525,6 +525,7 @@ fn lines_are_fitted_to_the_zoom_the_screen_and_the_theme_of_the_moment() {
         let expected = Pixels::of(scale, zoom.factor());
         assert_eq!(screen.app().theme.pixels, expected, "{zoom} at {scale}");
     };
+    fit(&mut screen.window.app);
     fitted(&mut screen, SCREEN_SCALE, OFFERED[1]);
     for &zoom in OFFERED {
         screen.choose(zoom);

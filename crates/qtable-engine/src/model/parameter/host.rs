@@ -415,7 +415,7 @@ impl Project {
             let DeviceRef::Chain(device) = target.parameter.device;
             return self
                 .track(target.parameter.track)?
-                .surface_view(&self.definitions, device)?
+                .device(device)?
                 .path_field(&target.field);
         }
         self.parameter(&target.parameter)?

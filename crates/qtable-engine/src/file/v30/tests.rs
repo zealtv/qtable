@@ -417,10 +417,7 @@ fn every_older_format_refuses_a_colour_wherever_a_set_holds_one() {
     // Every older header asks.
     let text = read("v31-colour-type.ron");
     for version in 24..=30 {
-        let mut old = events_only(&text).replace("version: 31", &format!("version: {version}"));
-        if version <= 28 {
-            old = old.replace("kind: Surface(", "kind: Target(");
-        }
+        let old = file::as_format(&events_only(&text), version);
         let error = file::parse(&old).expect_err("an old header").to_string();
         assert!(error.contains("needs format 31"), "{version}: {error}");
     }

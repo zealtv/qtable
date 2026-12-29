@@ -2,7 +2,9 @@
 use std::collections::HashMap;
 
 use crate::control_focus::ControlKey;
-use qtable_engine::model::{DeviceId, ParticleOutput, ParticleParameter, SceneId, TrackId};
+use qtable_engine::model::{
+    DeliveryParameter, DeviceId, ParticleOutput, ParticleParameter, RemapNumber, SceneId, TrackId,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum ClipField {
@@ -106,6 +108,38 @@ pub(crate) enum ParticlesField {
     Constant(ParticleOutput, usize),
 }
 
+/// A control of a Delivery that a value belongs to: its pick, how many arguments its key takes, or one of
+/// its parameters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum DeliveryField {
+    Messages,
+    KeyArguments,
+    Parameter(DeliveryParameter),
+}
+
+/// A text field of an open Remap: its pick, its Send As with its variable's values, or the address or a
+/// number of one of its rows, known by the argument the row takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum RemapField {
+    Messages,
+    SendAs,
+    Values,
+    /// The Address of the row that takes this argument.
+    Address(u8),
+    Number(u8, RemapBox),
+}
+
+/// A number box of a Remap's row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum RemapBox {
+    /// Which argument the row takes.
+    Argument,
+    InStart,
+    InEnd,
+    /// Out Start, Out End or Curve, which a lane or a knob moves too.
+    Moved(RemapNumber),
+}
+
 /// A text field of a Triggers device's expanded face: the device's Path in the title strip, or
 /// the selected row's Name and Message, typed in place. With no row selected, Message is the
 /// last row's field, where a new message is typed.
@@ -181,6 +215,8 @@ pub(crate) enum DraftKey {
     Surface(DeviceId, SurfaceField),
     Particles(DeviceId, ParticlesField),
     Triggers(DeviceId, TriggersField),
+    Delivery(DeviceId, DeliveryField),
+    Remap(DeviceId, RemapField),
     /// A Monitor's address filter while it is typed. The face filters by the draft at once, and
     /// one `SetMonitor` edit lands on Enter, when focus leaves the field or after a short pause.
     Monitor(DeviceId),

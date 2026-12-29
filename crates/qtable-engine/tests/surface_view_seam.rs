@@ -48,6 +48,10 @@ const EXCEPTIONS: &[(&str, &str)] = &[
         "qtable-engine/src/file/v29.rs",
         "the frozen reader's copy of the device kinds format 29 holds, carried into the live kind",
     ),
+    (
+        "qtable-engine/src/file/v31.rs",
+        "the frozen reader's copy of the device kinds format 31 holds, carried into the live kind",
+    ),
 ];
 
 fn rust_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {

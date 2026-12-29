@@ -1,5 +1,6 @@
 //! A Monitor on a track sees what sits to its left (decided 2026-12-21): the clip's own messages
-//! and what the devices before it send, never what a device at or after its place sends. Played
+//! and what the devices before it send, never what a device at or after its place sends, each as it
+//! reached the Monitor at the place it had then (2026-12-29). Played
 //! through the engine over UDP: a clip hitting a Triggers row, a Surface event and its own message,
 //! a bang by hand, and a move across the Monitor.
 use qtable_engine::edit::ProjectEdit;
@@ -171,7 +172,8 @@ fn a_monitor_between_two_sources_shows_the_left_one_and_the_clips_own_messages()
     assert!(fired(&engine), "the bang reached the last Monitor");
     assert_eq!(table(&engine, BETWEEN), ["/own", "/row"]);
 
-    // The Surface moved to the Monitor's left: its rows show at once, earlier messages included.
+    // The Surface moved to the Monitor's left: what it sends from then on reaches the Monitor, and
+    // what it sent before the move, which never did, doesn't show.
     engine
         .execute(Command::Edit(ProjectEdit::MoveDevice {
             device: TARGET,
@@ -179,16 +181,34 @@ fn a_monitor_between_two_sources_shows_the_left_one_and_the_clips_own_messages()
         }))
         .unwrap();
     assert_eq!(chain(&engine), [LIST, TARGET, BETWEEN, LAST]);
+    engine.poll_events();
+    assert_eq!(table(&engine, BETWEEN), ["/own", "/row"]);
+    engine.execute(Command::Play).unwrap();
+    until(&engine, |engine| table(engine, BETWEEN).len() == 3);
     assert_eq!(table(&engine, BETWEEN), ["/own", "/row", "/target"]);
-    // Moved to the far left, the Monitor shows the clip's own messages only.
+    // Moved to the far left, only the clip's own messages reach the Monitor. It keeps its record:
+    // the other rows stand still.
     engine
         .execute(Command::Edit(ProjectEdit::MoveDevice {
             device: BETWEEN,
             before: Some(LIST),
         }))
         .unwrap();
-    assert_eq!(table(&engine, BETWEEN), ["/own"]);
-    assert_eq!(log(&engine, BETWEEN), ["/own"]);
+    // What left before the move was applied has reached it by then.
+    std::thread::sleep(Duration::from_millis(100));
+    engine.poll_events();
+    let counts = |engine: &Engine| -> Vec<(String, u64)> {
+        let rows = engine.monitor_table(BETWEEN, Instant::now()).unwrap();
+        rows.into_iter()
+            .map(|row| (row.address, row.count))
+            .collect()
+    };
+    let moved = counts(&engine);
+    until(&engine, |engine| counts(engine)[0].1 >= moved[0].1 + 3);
+    let later = counts(&engine);
+    assert_eq!(later[0].0, "/own");
+    assert!(later[0].1 >= moved[0].1 + 3, "{later:?}");
+    assert_eq!(later[1..], moved[1..], "nothing else reaches it");
     assert_eq!(table(&engine, LAST), ["/own", "/row", "/target"]);
 }
 

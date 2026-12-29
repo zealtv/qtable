@@ -29,6 +29,7 @@ pub(crate) use collapsed::{FaceField, check_exact, reset_face};
 pub(super) use collapsed::{column_count, width};
 mod span;
 mod view;
+pub(super) use collapsed::remap_variable;
 pub(crate) mod xy;
 #[cfg(test)]
 pub(super) use view::EDITOR_WIDTH;
@@ -411,13 +412,20 @@ pub(super) fn reconcile(app: &mut App) {
     display::reconcile(app);
 }
 
-/// What + Var wrote in a Target Path, and when.
+/// What the editor just wrote for the hand to notice, and when: it flashes there.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Placed {
     pub device: DeviceId,
-    /// The braces with the variable's name in them.
-    pub piece: String,
+    pub what: Wrote,
     pub at: std::time::Instant,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Wrote {
+    /// By + Var in a Target Path: the braces with the variable's name in them.
+    Braces(String),
+    /// The values a control chosen for an entry's argument added to its message.
+    Values(EntryKey, Vec<qtable_engine::model::FieldKey>),
 }
 
 impl Placed {
@@ -426,6 +434,12 @@ impl Placed {
 
     pub(crate) fn lit(&self, now: std::time::Instant) -> bool {
         now < self.at + Self::FLASH
+    }
+
+    /// What flashes now on Surface `device`.
+    fn on(app: &App, device: DeviceId) -> Option<&Wrote> {
+        let placed = app.device_chain.placed.as_ref()?;
+        (placed.device == device && placed.lit(std::time::Instant::now())).then_some(&placed.what)
     }
 }
 
@@ -466,7 +480,44 @@ fn add_variable(app: &mut App, id: DeviceId) {
     );
     app.device_chain.placed = Some(Placed {
         device: id,
-        piece,
+        what: Wrote::Braces(piece),
+        at: std::time::Instant::now(),
+    });
+}
+
+/// Says that choosing a control of `kind` added values to `entry`, whose arguments were `before`: in the
+/// status bar, with what the edit itself had to say, and by a flash on the new values (accepted 2026-12-29).
+fn show_added(
+    app: &mut App,
+    id: DeviceId,
+    key: EntryKey,
+    kind: qtable_engine::model::JointKind,
+    before: &[qtable_engine::model::FieldKey],
+) {
+    let Some(Entry::Parameter(parameter)) = surface(app, id).and_then(|(_, t)| entry(t, &key))
+    else {
+        return;
+    };
+    let fields = parameter.fields.iter().map(|field| &field.key);
+    let added: Vec<_> = fields.filter(|k| !before.contains(k)).cloned().collect();
+    if added.is_empty() {
+        return;
+    }
+    let values = if added.len() == 1 { "value" } else { "values" };
+    let mut said = format!(
+        "{} added {} {values}: {} now sends {}",
+        kind.name(),
+        added.len(),
+        parameter.path.text(),
+        parameter.fields.len()
+    );
+    if let Some(more) = app.status.message() {
+        said = format!("{said}. {more}");
+    }
+    app.status.show(said, crate::status::Severity::Notice);
+    app.device_chain.placed = Some(Placed {
+        device: id,
+        what: Wrote::Values(key, added),
         at: std::time::Instant::now(),
     });
 }
@@ -831,7 +882,22 @@ fn structure(app: &mut App, action: Action) {
             .map(Some),
         _ => None,
     };
+    let made = match &edit {
+        DefinitionEdit::MakeFieldJoint {
+            entry: key, kind, ..
+        } => surface(app, id)
+            .and_then(|(_, t)| self::entry(t, key))
+            .map(|found| {
+                let fields = entry_fields(&found).iter();
+                let before: Vec<_> = fields.map(|field| field.key.clone()).collect();
+                (key.clone(), *kind, before)
+            }),
+        _ => None,
+    };
     if define(app, id, edit).and_then(|e| run(app, e)).is_some() {
+        if let Some((key, kind, before)) = made {
+            show_added(app, id, key, kind, &before);
+        }
         if let (Some(after), Some(key)) = (after, selected(app, id)) {
             let fields = surface(app, id)
                 .and_then(|(_, t)| self::entry(t, &key))

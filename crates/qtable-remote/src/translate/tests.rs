@@ -191,6 +191,27 @@ fn triggers_use_edges_release_does_nothing_and_slots_use_scene_identity() {
 }
 
 #[test]
+fn a_press_of_a_mapped_send_all_sends_and_its_release_does_nothing() {
+    let mut project = project();
+    let delivery = NewDevice::Delivery.build(DeviceId(9), &mut project.definitions);
+    project.tracks[0].devices.push(delivery);
+    let (track, device) = (TrackId(1), DeviceId(9));
+    let mapping = binding(ControlRef::SendAll { track, device }, 0.0, 1.0);
+    let descriptor = describe_value(&project, &mapping.control).unwrap();
+    let effect = |gesture| translate(&project, &mapping, &descriptor, gesture, None, None);
+    assert!(matches!(
+        effect(Gesture::Press),
+        Some(Effect::Command(
+            Command::SendAll {
+                device: DeviceId(9)
+            },
+            None
+        ))
+    ));
+    assert!(effect(Gesture::Release).is_none());
+}
+
+#[test]
 fn switches_are_set_by_direction_and_activator_uses_window() {
     let project = project();
     let mapping = binding(ControlRef::TrackActivator(TrackId(1)), 64.0 / 127.0, 1.0);

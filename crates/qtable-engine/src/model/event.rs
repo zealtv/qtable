@@ -648,7 +648,9 @@ impl DeviceKind {
     pub fn event_host(&self) -> KindEvents<'_> {
         match self {
             Self::Surface(surface) => KindEvents::Surface(surface),
-            Self::Monitor(_) | Self::Particles(_) => KindEvents::None,
+            Self::Monitor(_) | Self::Particles(_) | Self::Delivery(_) | Self::Remap(_) => {
+                KindEvents::None
+            }
             Self::Triggers(triggers) => KindEvents::Own(triggers),
             #[cfg(feature = "test-kinds")]
             Self::Probe(probe) => probe.events_host(),

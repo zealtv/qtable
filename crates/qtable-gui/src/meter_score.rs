@@ -2,8 +2,8 @@
 //! (`meter_kinds`), and the sends of the last 2 s as places on a scale, so the box can draw them
 //! (`control::meter_score`).
 //!
-//! **Scales.** A number stands in the range its Surface declares, which never moves. One nothing
-//! declares stands on one fixed scale (`bent`): 0 to 1 takes the first quarter, and each power of ten
+//! **Scales.** A number stands in the range its Surface declares, and a point's x and y in their
+//! Particles device's bounds, which never move. One nothing declares stands on one fixed scale (`bent`): 0 to 1 takes the first quarter, and each power of ten
 //! after that 15 % more, up to 100,000 at the top. Neither rescales, so one huge value can't flatten
 //! the rest. A number outside its declared range is a stray, and has a mark of its own.
 //!
@@ -24,7 +24,7 @@ use crate::control::meter_score::{
     COLOUR_GAP, Form, Lane, Look, Points, Score, Send, Tone, WINDOW, Word, plan_at_100,
     steps_at_100,
 };
-use crate::meter_kinds::{Kind, Range, Ranges, kind_of};
+use crate::meter_kinds::{Kind, Kinds, Range, Ranges};
 use crate::meter_rows::{Row, colour};
 use qtable_engine::meter::{Arg, Band, Mark, Meters, Numbers, StripMeter};
 use qtable_engine::model::{Project, TrackId};
@@ -67,12 +67,13 @@ impl Scores {
     ) {
         let epoch = *self.epoch.get_or_insert(now);
         let mut previous = std::mem::take(&mut self.strips);
+        let kinds = Kinds::new(project);
         for meter in &meters.strips {
             if meter.bands.is_empty() && meter.other.is_none() {
                 continue;
             }
             let old = previous.remove(&meter.strip).unwrap_or_default();
-            let kind = |band: &Band| kind_of(project, band);
+            let kind = |band: &Band| kinds.of(meter.strip, band);
             let strip = read(meter, &old, revision, &kind, [epoch, now]);
             self.strips.insert(meter.strip, strip);
         }

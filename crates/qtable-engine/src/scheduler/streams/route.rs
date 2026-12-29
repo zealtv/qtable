@@ -16,9 +16,12 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use rosc::OscMessage;
+
 use crate::generator::{Block, Message};
 use crate::model::{StreamClass, TrackId};
 use crate::scheduler::output_stage::StreamBudget;
+use crate::source::Source;
 
 /// Blocks a route keeps waiting before its oldest one's values are skipped: a positive offset of
 /// up to 1000 ms at 60 Hz, plus the lead, needs about 62.
@@ -62,6 +65,23 @@ fn is_end(ends: &[bool], message: &Message) -> bool {
         .unwrap_or(false)
 }
 
+/// A message that has passed the processors on its way and waits for a packet: one that no longer fits
+/// the packet it was built for, or one of several a processor made of one.
+#[derive(Debug)]
+pub(super) struct Passed {
+    pub(super) message: OscMessage,
+    pub(super) class: StreamClass,
+    pub(super) source: Source,
+    /// How many messages, this one and those behind it, a processor made of the one it was; 0 for all but
+    /// the first of them. Under Bundle they share a packet where one can hold them.
+    pub(super) parts: usize,
+    /// The stamp of the block it came in.
+    pub(super) at: Instant,
+    /// Measurements only: that block's tick.
+    #[cfg(feature = "dev-hooks")]
+    pub(super) tick: u64,
+}
+
 /// What a route still sends, narrowing only: everything; events only (its stream is going, so its
 /// values are discarded); or Ends only (its stream went, or goes on, behind a closed valve).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -97,6 +117,9 @@ pub(super) struct Route {
     pub(super) offset: Duration,
     /// Each declared output's resolved address on this route; None where it doesn't resolve.
     pub(super) addresses: Vec<Option<String>>,
+    /// What has passed the processors and hasn't left, ahead of everything in `queue`. It is on its
+    /// way, as a built frame's packets are, so nothing that closes the valve calls it back.
+    pub(super) passed: VecDeque<Passed>,
     queue: VecDeque<Arc<Stamped>>,
     /// The next message of the front block.
     cursor: usize,
@@ -121,6 +144,7 @@ impl Route {
             output,
             offset: offset(delay_ms),
             addresses,
+            passed: VecDeque::new(),
             queue: VecDeque::new(),
             cursor: 0,
             values_from: 0,
@@ -169,16 +193,18 @@ impl Route {
             .is_some_and(|due| due <= now)
     }
 
-    /// When this route next has something to send: its oldest unsent block's stamp plus offset.
+    /// When this route next has something to send: its oldest unsent block's stamp plus offset. For
+    /// what has passed already that instant has gone by.
     pub(super) fn deadline(&self) -> Option<Instant> {
-        self.queue
-            .front()
-            .and_then(|front| front.at.checked_add(self.offset))
+        let passed = self.passed.front().map(|passed| passed.at);
+        passed
+            .or_else(|| self.queue.front().map(|front| front.at))
+            .and_then(|at| at.checked_add(self.offset))
     }
 
     /// Whether anything is waiting, due or not.
     pub(super) fn is_empty(&self) -> bool {
-        self.queue.is_empty()
+        self.passed.is_empty() && self.queue.is_empty()
     }
 
     /// The message the next `peek` returned, while it is still in place.
@@ -312,6 +338,7 @@ impl Route {
 
     /// Throw away every stamped block waiting here, counted: the route went.
     pub(super) fn discard(&mut self) {
+        self.counts.discarded += self.passed.drain(..).count() as u64;
         while !self.queue.is_empty() {
             self.counts.discarded += self.drop_front();
         }

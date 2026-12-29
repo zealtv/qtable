@@ -10,11 +10,11 @@ use super::*;
 use crate::generator::{Block, Faults, Message, RunTime, StreamId};
 use crate::model::*;
 
-const GENERATOR: TrackId = TrackId(900);
-const DEVICE: DeviceId = DeviceId(900);
+pub(super) const GENERATOR: TrackId = TrackId(900);
+pub(super) const DEVICE: DeviceId = DeviceId(900);
 
 /// A track on `output`, delayed `delay_ms`, holding a Pulse generator.
-fn generator_track(output: TrackId, delay_ms: f64) -> Track {
+pub(super) fn generator_track(output: TrackId, delay_ms: f64) -> Track {
     let mut track = Track::new(GENERATOR, "generator", 1);
     track.route = Route::single(output);
     track.delay_ms = delay_ms;
@@ -31,14 +31,14 @@ fn generator_track(output: TrackId, delay_ms: f64) -> Track {
 /// A stream's load: a tick every `period`, each of `messages` messages, every `events_every`th an
 /// event (Pulse's output 1) and the rest values (output 0); `first` is the first tick's run time.
 #[derive(Clone, Copy, Debug)]
-struct Load {
-    period: Duration,
-    messages: usize,
-    events_every: usize,
-    first: Duration,
+pub(super) struct Load {
+    pub(super) period: Duration,
+    pub(super) messages: usize,
+    pub(super) events_every: usize,
+    pub(super) first: Duration,
 }
 
-fn block(load: &Load, tick: u64) -> Block {
+pub(super) fn block(load: &Load, tick: u64) -> Block {
     let at = load.first + load.period * tick as u32;
     Block {
         stream: StreamId {

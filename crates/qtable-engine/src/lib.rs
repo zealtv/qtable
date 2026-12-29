@@ -14,6 +14,8 @@ pub mod model;
 pub mod oscquery;
 pub mod points;
 
+pub mod remap;
+
 pub mod resolver;
 
 pub mod sender;

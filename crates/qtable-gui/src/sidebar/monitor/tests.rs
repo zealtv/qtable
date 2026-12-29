@@ -178,6 +178,20 @@ fn select_device(app: &mut App, device: DeviceId) {
     );
 }
 
+/// A Delivery sends nothing of its own: what left through it is what its track sent before it.
+#[test]
+fn a_selected_delivery_shows_what_left_through_it() {
+    let mut app = app();
+    let device = add_device(&mut app, KITE, NewDevice::Delivery);
+    select_device(&mut app, device);
+    assert_eq!(line(&app), "Kite 1 \u{203a} Delivery");
+    let wanted = SentScope::Upstream {
+        track: KITE,
+        leave_out: vec![device],
+    };
+    assert_eq!(scope(app.project(), &shown(&app)), Some(wanted));
+}
+
 #[test]
 fn it_follows_what_is_selected() {
     let mut app = app();

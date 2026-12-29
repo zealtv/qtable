@@ -1,7 +1,19 @@
 use super::*;
-use qtable_engine::model::{DeviceId, DeviceRef, FieldKey, JointKind};
+use qtable_engine::edit::{self, ProjectEdit};
+use qtable_engine::model::{
+    DeviceId, DeviceKind, DeviceRef, FieldKey, JointKind, NewDevice, ParticleBounds,
+    ParticlesSettings,
+};
 use qtable_engine::sent::{OscColor, OscType};
 use std::time::Instant;
+
+mod way;
+
+/// What `band` carries on the strip of its own track.
+fn kind_of(project: &Project, band: &Band) -> Kind {
+    let strip = band.source.track().unwrap_or(project.main.id);
+    Kinds::new(project).of(strip, band)
+}
 
 fn example(name: &str) -> Project {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -372,4 +384,124 @@ fn where_nothing_declares_the_types_say_and_nothing_is_guessed() {
             }
         }
     }
+}
+
+/// A set with a Particles device, whose settings `with` changes, and the kind of what its `output` sends.
+fn point(
+    output: ParticleOutput,
+    args: &[OscType],
+    with: impl FnOnce(&mut ParticlesSettings),
+) -> Kind {
+    let mut set = Project::default();
+    edit::apply(&mut set, ProjectEdit::AddTrack { name: "P".into() }).unwrap();
+    let track = set.tracks.last().unwrap().id;
+    let add = ProjectEdit::AddDevice {
+        track,
+        kind: NewDevice::Particles,
+        at: None,
+    };
+    edit::apply(&mut set, add).unwrap();
+    let on = set.tracks.iter_mut().find(|t| t.id == track).unwrap();
+    let mut devices = on.devices.iter_mut();
+    let device = devices.find(|d| d.particles().is_some()).unwrap();
+    let DeviceKind::Particles(particles) = &mut device.kind else {
+        unreachable!()
+    };
+    with(&mut particles.settings);
+    let source = Source::generator(track, device.id, output.key());
+    let kind = match output {
+        ParticleOutput::Update => MessageKind::Parameter,
+        _ => MessageKind::Event,
+    };
+    kind_of(&set, &band("/pt", kind, source, args))
+}
+
+#[test]
+fn a_point_s_x_and_y_stand_in_its_device_s_bounds_and_its_other_numbers_in_none() {
+    use ParticleOutput::{End, Start, Update};
+    let room = |settings: &mut ParticlesSettings| {
+        settings.bounds = ParticleBounds {
+            x_min: -5.0,
+            x_max: 5.0,
+            y_min: 0.0,
+            y_max: 3.0,
+        };
+    };
+    let x = Some(Range {
+        low: -5.0,
+        high: 5.0,
+    });
+    let y = Some(Range {
+        low: 0.0,
+        high: 3.0,
+    });
+    let one = [
+        OscType::Int(7),
+        OscType::Float(1.0),
+        OscType::Float(2.0),
+        OscType::Float(0.5),
+        OscType::Int(1),
+    ];
+    let several = |ranges| Kind::Numbers { count: 4, ranges };
+    let moved = several([None, x, y, None]);
+    assert_eq!(point(Update, &one, room), moved);
+
+    // In a frame, the count comes first.
+    let mut frame = vec![OscType::Int(2)];
+    frame.extend(one.iter().chain(&one).cloned());
+    let framed = point(Update, &frame, |settings| {
+        room(settings);
+        settings.form = ParticleForm::Frame;
+    });
+    assert_eq!(framed, several([None, None, x, y]));
+    // And the points follow one another.
+    let places = [4, 1, 2, 3].map(|n| OscType::Float(n as f32));
+    let framed = point(Update, &places, |settings| {
+        room(settings);
+        settings.form = ParticleForm::Frame;
+        settings.update.arguments = vec![TemplateArgument::point(PointField::X)];
+    });
+    assert_eq!(framed, several([None, x, x, x]));
+
+    // A Start says where the point appears. An End has only its id.
+    let started = point(Start, &one, |settings| {
+        room(settings);
+        settings.start = Some(settings.update.clone());
+    });
+    let ranges = [None, x, y, None];
+    assert_eq!(started, Kind::Hit { ranges });
+    let ended = point(End, &one[..1], room);
+    let ranges = Ranges::default();
+    assert_eq!(ended, Kind::Hit { ranges });
+
+    // One number alone is a number, in its bounds.
+    let alone = point(Update, &one[1..2], |settings| {
+        room(settings);
+        settings.update.arguments = vec![TemplateArgument::point(PointField::X)];
+    });
+    assert_eq!(alone, Kind::Number { at: 0, range: x });
+}
+
+#[test]
+fn an_argument_is_described_by_its_field_and_a_nameless_one_by_the_control_that_takes_it() {
+    let mut project = example("xy-colour-span.qtable");
+    let source = |project: &Project, path: &str| {
+        let (track, device, key) = entry(project, path);
+        let device = DeviceRef::Chain(device);
+        Source::Parameter { track, device, key }
+    };
+    let says = |project: &Project, path: &str, argument| {
+        described(project, source(project, path), path, argument)
+    };
+    let of = |name: &str, range| Some((name.to_owned(), Some(range)));
+    assert_eq!(says(&project, "/pad/spring", 1), of("y", [-1.0, 1.0]));
+    assert_eq!(says(&project, "/pad/spring", 2), None, "it sends two");
+    let nameless = |fields: &mut Vec<FieldDef>| {
+        fields.iter_mut().for_each(|field| field.name.clear());
+    };
+    change(&mut project, "/pad/spring", nameless);
+    assert_eq!(says(&project, "/pad/spring", 0), of("X", [-1.0, 1.0]));
+    assert_eq!(says(&project, "/pad/spring", 1), of("Y", [-1.0, 1.0]));
+    let output = Source::Output(project.outputs[0].id);
+    assert_eq!(described(&project, output, "/pad/spring", 0), None);
 }

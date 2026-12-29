@@ -340,20 +340,47 @@ fn a_monitors_info_names_what_sits_before_and_after_it_from_the_chain() {
         lines(&app, monitor),
         ["Shows the clip's own messages and what Particles and Lights send."]
     );
-    // On Main and an Output: the whole scope, wherever it sits.
+    // On Main and an Output: the whole scope.
     let main = app.project().main.id;
     let on_main = add(&mut app, main, NewDevice::Monitor, None);
     assert_eq!(
         lines(&app, on_main),
-        ["Shows every message sent, wherever it sits."]
+        ["Shows every message sent, as it reaches this place."]
     );
     let out = app.project().outputs[0].id;
     let on_output = add(&mut app, out, NewDevice::Monitor, None);
     assert_eq!(
         lines(&app, on_output),
-        ["Shows every message sent to this Output, wherever it sits."]
+        ["Shows every message sent to this Output, as it reaches this place."]
     );
     assert!(lines(&app, particles).is_empty(), "not a Monitor's subject");
+}
+
+#[test]
+fn a_monitors_info_says_what_acts_on_the_messages_before_and_after_it() {
+    let (mut app, track, [particles, _, monitor]) = app();
+    let lines = |app: &App, id| monitor_lines(app.project(), &Subject::Monitor(id));
+    let sends = "Shows the clip's own messages and what Particles and Control Surface send.";
+    // A Delivery sends nothing of its own, so it isn't among the devices that send.
+    let delivery = add(&mut app, track, NewDevice::Delivery, None);
+    assert_eq!(
+        lines(&app, monitor),
+        [sends, "Delivery acts on them after it."]
+    );
+    let edit = ProjectEdit::MoveDevice {
+        device: delivery,
+        before: Some(particles),
+    };
+    assert!(crate::edit_actions::run_edit(&mut app, Command::Edit(edit)));
+    assert_eq!(
+        lines(&app, monitor),
+        [sends, "Delivery acts on them first."]
+    );
+    let main = app.project().main.id;
+    add(&mut app, main, NewDevice::Delivery, None);
+    let on_main = add(&mut app, main, NewDevice::Monitor, None);
+    let all = "Shows every message sent, as it reaches this place.";
+    assert_eq!(lines(&app, on_main), [all, "Delivery acts on them first."]);
 }
 
 #[test]

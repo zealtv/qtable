@@ -122,6 +122,28 @@ pub(crate) fn particles() -> App {
     app
 }
 
+/// An open Remap with a row that nothing names.
+pub(crate) fn remap() -> App {
+    let (mut app, id) = crate::device_chain::typing_tests::device(NewDevice::Remap);
+    let open = ProjectEdit::SetDeviceExpanded {
+        device: id,
+        expanded: true,
+    };
+    let row = ProjectEdit::EditRemap {
+        device: id,
+        edit: qtable_engine::edit::RemapEdit::AddRow(qtable_engine::edit::PickedNumber {
+            argument: 1,
+            name: String::new(),
+            range: Some([0.0, 1.0]),
+            came: None,
+        }),
+    };
+    for edit in [open, row] {
+        app.engine.execute(Command::Edit(edit)).unwrap();
+    }
+    app
+}
+
 /// A looping clip whose Follow Action has its own time, with an envelope's point selected.
 pub(crate) fn point() -> App {
     use crate::inspector::event_editor::{Action, PointTarget};
@@ -501,6 +523,10 @@ mod every_field_after_return {
         super::every_field_goes_on_after_return(super::particles);
     }
     #[test]
+    fn remap() {
+        super::every_field_goes_on_after_return(super::remap);
+    }
+    #[test]
     fn output() {
         super::every_field_goes_on_after_return(super::output);
     }
@@ -742,6 +768,36 @@ fn a_press_on_the_grids_empty_space_lets_go_of_the_box() {
     window.click(bounds.center());
     assert_eq!(enter(&mut window, control, "90"), "90.00");
     lets_go(window, control, (1200.0, 1000.0));
+}
+
+/// Escape puts the old tempo back, so that a click elsewhere has nothing to set; with a pane open over the window
+/// it closes that, and the next one puts the tempo back.
+#[test]
+fn escape_on_a_half_typed_tempo_puts_the_old_one_back() {
+    use crate::overlay::Overlay;
+    for settings in [false, true] {
+        let mut window = Window::new(new()).sized(SIZE);
+        let found = boxes(&mut window).into_iter();
+        let mut tempo = found.filter(|(id, ..)| id.field_key() == Some(DraftKey::Tempo));
+        let (control, bounds, before) = tempo.next().unwrap();
+        let set = window.app.project().clone();
+        window.click(bounds.center());
+        window.type_text("9");
+        assert_eq!(shown(&mut window, control), "9");
+        if settings {
+            let tab = crate::settings_pane::Tab::Display;
+            window.app.open_overlay(Overlay::Settings(tab));
+            window.key(Key::Named(Named::Escape));
+            assert_eq!(window.app.overlay, None, "the pane first");
+        }
+        window.key(Key::Named(Named::Escape));
+        assert_eq!(shown(&mut window, control), before, "settings {settings}");
+        // The pane's own tab was the selected control while it stood open.
+        assert_eq!(window.app.control_focus.has(control), !settings);
+        window.click(iced::Point::new(1200.0, 1000.0));
+        assert_eq!(shown(&mut window, control), before);
+        assert_eq!(*window.app.project(), set, "nothing landed");
+    }
 }
 
 #[test]

@@ -100,11 +100,11 @@ fn worst(renderer: &mut Renderer, drawn: Drawn, size: Size, at: f32, scale: f32)
     let placed = iced::widget::container(canvas).padding(at);
     let all = Size::new(size.width + 2.0 * at + 2.0, size.height + 2.0 * at + 2.0);
     let shot = shot_in_colour(renderer, placed, scale, all, Vector::ZERO);
-    // Where the canvas stands on the screen, as it is fitted.
-    let from = pixels.edge(at);
+    // Where the canvas stands on the screen: on whole pixels, at 100 % too.
+    let from = pixels.place(at);
     let size = Size::new(
-        pixels.edge(at + size.width) - from,
-        pixels.edge(at + size.height) - from,
+        pixels.place(at + size.width) - from,
+        pixels.place(at + size.height) - from,
     );
     let inside = Rectangle::with_size(size).shrink(1.0 / scale);
     let mut worst: f64 = 0.0;

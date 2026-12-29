@@ -43,7 +43,7 @@ pub struct Capabilities {
 impl Capabilities {
     /// Whether a device of `kind` may sit on this kind of track: any track with a chain, and one
     /// that holds clips for a kind that needs them (Surface, Triggers, Particles), so Groups,
-    /// Outputs and Main take only a Monitor. Placement is the kind's fact, not its role's.
+    /// Outputs and Main take only processors. Placement is the kind's fact, not its role's.
     pub fn accepts_device(self, kind: &DeviceKind) -> bool {
         self.device_chain && (self.holds_clips || !kind.capabilities().needs_clips)
     }

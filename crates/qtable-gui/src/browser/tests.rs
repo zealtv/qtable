@@ -685,7 +685,7 @@ fn no_track_double_click_and_project_replacement_cannot_load_a_stale_drag() {
 
 #[test]
 fn list_groups_kinds_by_role_sources_then_processors_one_divider_each() {
-    // The Surface, Triggers and Particles send (Sources) and the Monitor looks (a Processor): two
+    // The Surface, Triggers and Particles send (Sources); Remap, Delivery and the Monitor are Processors: two
     // roles, Sources first, each keeping `NewDevice::ALL`'s order, so the Surface leads. Each
     // arrival took one line in `NewDevice::ALL` and no edit in the view.
     let real = groups(NewDevice::ALL.iter().map(|&item| (role(item), item)));
@@ -700,7 +700,10 @@ fn list_groups_kinds_by_role_sources_then_processors_one_divider_each() {
                     NewDevice::Particles
                 ]
             ),
-            (DeviceRole::Processor, vec![NewDevice::Monitor]),
+            (
+                DeviceRole::Processor,
+                vec![NewDevice::Remap, NewDevice::Delivery, NewDevice::Monitor]
+            ),
         ]
     );
     assert_eq!(
@@ -713,6 +716,8 @@ fn list_groups_kinds_by_role_sources_then_processors_one_divider_each() {
             NewDevice::Surface,
             NewDevice::Triggers,
             NewDevice::Particles,
+            NewDevice::Remap,
+            NewDevice::Delivery,
             NewDevice::Monitor
         ]
     );
@@ -762,18 +767,17 @@ fn arrow_keys_step_through_the_flat_list_and_stop_at_its_ends() {
         Some(Item::Device(NewDevice::Particles))
     );
     send(&mut app, key(Named::ArrowDown));
-    assert_eq!(app.browser.selected, Some(Item::Device(NewDevice::Monitor)));
+    assert_eq!(app.browser.selected, Some(Item::Device(NewDevice::Remap)));
     send(&mut app, key(Named::ArrowDown));
-    assert_eq!(
-        app.browser.selected,
-        Some(Item::Device(NewDevice::Monitor)),
-        "stops at the bottom"
-    );
+    let delivery = Some(Item::Device(NewDevice::Delivery));
+    assert_eq!(app.browser.selected, delivery);
+    send(&mut app, key(Named::ArrowDown));
+    let last = Some(Item::Device(NewDevice::Monitor));
+    assert_eq!(app.browser.selected, last);
+    send(&mut app, key(Named::ArrowDown));
+    assert_eq!(app.browser.selected, last, "stops at the bottom");
     send(&mut app, key(Named::ArrowUp));
-    assert_eq!(
-        app.browser.selected,
-        Some(Item::Device(NewDevice::Particles))
-    );
+    assert_eq!(app.browser.selected, delivery);
 }
 
 /// Every text widget in `element`, laid out by the test renderer, as the widget reports it to

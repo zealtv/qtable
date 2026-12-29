@@ -88,7 +88,7 @@ impl ControlKind for ToggleKey {
 pub(crate) struct NamedKey {
     pub name: &'static str,
     /// What a press does now, in small text.
-    pub does: &'static str,
+    pub does: std::borrow::Cow<'static, str>,
 }
 
 impl ControlKind for NamedKey {

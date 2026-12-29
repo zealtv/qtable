@@ -51,6 +51,7 @@ pub use definition::{
 pub use field::{
     Control, EnumOption, FieldDef, FieldKey, FieldType, SetAside, bound_arrow_limits, slide_range,
 };
+pub(in crate::model) use host::{path_info, set_variables};
 pub use joint::{JointControl, JointKind, JointLane, JointPress, JointReach, JointRelease};
 pub use picked::{ColourControl, ColourModel, ColourSize, PALETTE_COLOURS, Palette, PickedColour};
 pub(in crate::model) use picked::{packed, part_of};

@@ -27,13 +27,15 @@ use rosc::OscPacket;
 
 use super::events::EventSink;
 use super::parameter_controls::{Control, Controls};
+use super::stage::{Leaving, Mark, Memories, Passage};
 use super::{SchedulerEvent, delay, marks};
 use crate::activity::Activity;
+use crate::generator::StreamId;
 #[cfg(test)]
 use crate::model::ParameterRef;
 use crate::model::{Project, Track, TrackId};
 use crate::sender::OscSender;
-use crate::sent::MessageKind;
+use crate::sent::{MessageKind, PlaceTap};
 use crate::source::Source;
 use cluster::Chain;
 use frame::FrameGrid;
@@ -65,6 +67,10 @@ pub(super) struct OutputStages {
     runs: Vec<Run>,
     membership_changed: bool,
     warned_oversize: HashSet<TrackId>,
+    /// Where the Monitors in the chains record what reaches them; None in a rig without a reader.
+    places: Option<PlaceTap>,
+    /// See `take_forgotten`.
+    forgotten: Vec<Memories>,
     /// Emit `FrameSent` for every frame, for measurements.
     pub diagnostics: bool,
     /// The worker samples actual send timing; deterministic test rigs use their supplied clock.
@@ -96,6 +102,8 @@ impl OutputStages {
             runs: Vec::new(),
             membership_changed: true,
             warned_oversize: HashSet::new(),
+            places: None,
+            forgotten: Vec::new(),
             diagnostics: false,
             #[cfg(test)]
             live_timing: false,
@@ -119,6 +127,14 @@ impl OutputStages {
             ..stages
         };
         stages
+    }
+
+    /// Have the Monitors in the chains record what reaches them to `places`.
+    pub fn record_places(&mut self, places: PlaceTap) {
+        for passage in self.stages.iter_mut().filter_map(|s| s.passage.as_mut()) {
+            passage.record_to(places.clone());
+        }
+        self.places = Some(places);
     }
 
     fn live_timing(&self) -> bool {
@@ -228,6 +244,12 @@ impl OutputStages {
         self.update(project, controls, now, false)
     }
 
+    /// What Deliveries remembered that nothing needs any more, for the reaper: it can be thousands
+    /// of messages. None where there is nothing, as nearly always.
+    pub fn take_forgotten(&mut self) -> Option<Vec<Memories>> {
+        (!self.forgotten.is_empty()).then(|| std::mem::take(&mut self.forgotten))
+    }
+
     /// The controls the slots were last merged from.
     pub fn controls(&self) -> &Controls {
         &self.controls
@@ -302,9 +324,28 @@ impl OutputStages {
             };
             let mut stage = stage;
             stage.configure(&settings, now);
+            let old = stage.passage.take();
+            stage.passage = Passage::of(controls.chains(), output.id, self.places.as_ref());
+            if let Some(mut old) = old {
+                // Another receiver has been told nothing: its Deliveries start again.
+                let told = moved.last() != Some(&output.id);
+                let gone = match &mut stage.passage {
+                    Some(passage) if told => passage.keep(old),
+                    _ => old.take_memories(),
+                };
+                if !gone.is_empty() {
+                    self.forgotten.push(gone);
+                }
+            }
             stages.push(stage);
         }
-        self.stages = stages;
+        let gone = std::mem::replace(&mut self.stages, stages);
+        let passages = gone.into_iter().filter_map(|stage| stage.passage);
+        self.forgotten.extend(
+            passages
+                .map(|mut passage| passage.take_memories())
+                .filter(|memories| !memories.is_empty()),
+        );
         self.membership_changed = true;
         let previous = std::mem::replace(&mut self.controls, controls);
         if previous.targets() != self.controls.targets() {
@@ -345,6 +386,33 @@ impl OutputStages {
             stage.plan(&self.runs);
         }
         previous
+    }
+
+    /// Something sent to `output` never left: its Deliveries can't tell now what the receiver holds.
+    /// Cheap enough for a send that fails each time.
+    pub fn doubt(&mut self, output: TrackId) {
+        if let Some(stage) = self.stages.iter_mut().find(|stage| stage.output == output) {
+            stage.doubt();
+        }
+    }
+
+    /// The host of `output` stands for another machine now, which has been told nothing.
+    pub fn another_receiver(&mut self, output: TrackId) {
+        let stage = self.stages.iter_mut().find(|stage| stage.output == output);
+        if let Some(passage) = stage.and_then(|stage| stage.passage.as_mut()) {
+            passage.forget();
+        }
+    }
+
+    /// Say every value the Delivery `device` remembers once more, to each Output it remembers them of,
+    /// in the frames to come.
+    pub fn send_all(&mut self, device: crate::model::DeviceId, now: Instant) {
+        for stage in &mut self.stages {
+            if let Some(passage) = &mut stage.passage {
+                passage.owe_all(device, now, &stage.values);
+                stage.plan_own();
+            }
+        }
     }
 
     /// Transport start: every value goes again, and Every Frame runs until Stop.
@@ -442,6 +510,10 @@ impl OutputStages {
     /// at the flush; an event whose send fails reports only the error. `source` names what
     /// played the event (a clip, or a control pressed by hand); it is asked for every send, for
     /// the tap's copy and the meters.
+    ///
+    /// A processor on the way may have dropped the message, or put several in its place, each then
+    /// sent as an event of its own. None where nothing was left to send, which is no fault: the
+    /// caller then has nothing to show for the send.
     #[allow(clippy::too_many_arguments)]
     pub fn event(
         &mut self,
@@ -452,35 +524,82 @@ impl OutputStages {
         at: Instant,
         now: Instant,
         source: &dyn Fn() -> Option<Source>,
-    ) -> io::Result<usize> {
+    ) -> io::Result<Option<usize>> {
         let diagnostics = self.diagnostics;
         let Some(stage) = self.stages.iter_mut().find(|s| s.output == output.id) else {
-            return send_now(sender, tx, output, packet, at, diagnostics, source);
+            return send_now(sender, tx, output, packet, at, diagnostics, source).map(Some);
         };
         if let Some((_, bucket)) = &mut stage.budget {
             bucket.event(now);
         }
-        if let (true, OscPacket::Message(message)) = (stage.bundle, packet) {
-            if !sender.is_resolved(output) {
-                return send_now(sender, tx, output, packet, at, diagnostics, source);
+        let resolved = sender.is_resolved(output);
+        if let (Some(passage), OscPacket::Message(message)) = (&mut stage.passage, packet)
+            && output.mixer.active
+            && resolved
+        {
+            let from = source().unwrap_or(Source::Output(output.id));
+            let mark = Mark {
+                source: from,
+                kind: MessageKind::Event,
+                again: false,
+                ends: false,
+            };
+            let beat = passage.beat(from, at);
+            let mut passed = std::mem::take(&mut stage.passed);
+            passage.pass(
+                message.clone(),
+                mark,
+                None,
+                beat,
+                now,
+                &stage.values,
+                &mut passed,
+            );
+            if let Some((_, bucket)) = &mut stage.budget {
+                for _ in 1..passed.len() {
+                    bucket.event(now);
+                }
             }
-            if stage.held_at.is_some_and(|held| held != at) {
-                stage.flush(sender, output, tx, diagnostics);
+            let mut sent = None;
+            for (part, message) in passed.drain(..).enumerate() {
+                if stage.bundle {
+                    stage.hold(
+                        (message, part > 0),
+                        source(),
+                        at,
+                        sender,
+                        output,
+                        tx,
+                        diagnostics,
+                    );
+                    sent = Some(sent.unwrap_or(0));
+                    continue;
+                }
+                let packet = OscPacket::Message(message);
+                let bytes = send_now(sender, tx, output, &packet, at, diagnostics, source)
+                    .inspect_err(|_| stage.doubt())?;
+                stage.count_datagram(bytes);
+                sent = Some(sent.unwrap_or(0) + bytes);
             }
-            stage.held_at = Some(at);
-            // The meter wants the source of every send, so every held message gets an entry,
-            // kept in step with `held`.
-            stage.held_sources.push(source());
-            stage.held.push(message.clone());
-            return Ok(0);
+            stage.passed = passed;
+            return Ok(sent);
+        }
+        if let (true, true, OscPacket::Message(message)) = (stage.bundle, resolved, packet) {
+            let message = message.clone();
+            stage.hold(
+                (message, false),
+                source(),
+                at,
+                sender,
+                output,
+                tx,
+                diagnostics,
+            );
+            return Ok(Some(0));
         }
         let bytes = send_now(sender, tx, output, packet, at, diagnostics, source)?;
-        if bytes > 0 {
-            stage.counts.messages += 1;
-            stage.counts.packets += 1;
-            stage.counts.bytes += bytes as u64;
-        }
-        Ok(bytes)
+        stage.count_datagram(bytes);
+        Ok(Some(bytes))
     }
 
     /// Send one packet of a generator's stream, counting it in the output's
@@ -508,12 +627,104 @@ impl OutputStages {
         Ok(bytes)
     }
 
-    /// The output's Budget as a generator's stream meets it; None while its Budget is Off.
-    pub fn stream_budget(&mut self, output: TrackId) -> Option<StreamBudget<'_>> {
+    /// The way out as it stands, for the streams an edit about to apply at `at` sends off.
+    pub fn leaving(&self, at: Instant) -> Leaving {
+        Leaving {
+            chains: self.controls.chains().cloned(),
+            values: Arc::clone(&self.values),
+            at,
+        }
+    }
+
+    /// Whether a generator's stream meets a processor on its way to `output`: on the way it had when
+    /// it went, for one that is `leaving`. Where none does, its messages go as they are.
+    pub fn stream_passes(&self, output: TrackId, leaving: Option<&Leaving>) -> bool {
+        match leaving {
+            Some(left) => left.chains.is_some(),
+            None => self
+                .stages
+                .iter()
+                .any(|stage| stage.output == output && stage.passage.is_some()),
+        }
+    }
+
+    /// Take one message of a generator's stream, of the beat `beat`, past the processors on its way
+    /// to `output`: those it had when its stream went, for one that is `leaving`. What comes out is
+    /// added to `out`; what a processor added takes Budget tokens as a hit does.
+    #[allow(clippy::too_many_arguments)]
+    pub fn pass_stream(
+        &mut self,
+        output: TrackId,
+        message: rosc::OscMessage,
+        mark: Mark,
+        beat: Instant,
+        now: Instant,
+        leaving: Option<&Leaving>,
+        out: &mut Vec<rosc::OscMessage>,
+    ) {
+        let before = out.len();
+        if let Some(left) = leaving {
+            let chains = left.chains.as_ref();
+            match Passage::of(chains, output, self.places.as_ref()) {
+                Some(mut passage) => {
+                    // It goes the old way to the same receiver, so what the Deliveries there now
+                    // remember of it counts, and must hear of this message.
+                    let stage = self.stages.iter_mut().find(|s| s.output == output);
+                    let mut standing = stage.and_then(|stage| stage.passage.as_mut());
+                    if let Some(standing) = &mut standing {
+                        passage.set_memories(standing.take_memories());
+                    }
+                    passage.pass(
+                        message,
+                        mark,
+                        None,
+                        beat.min(left.at),
+                        now,
+                        &left.values,
+                        out,
+                    );
+                    if let Some(standing) = standing {
+                        standing.set_memories(passage.take_memories());
+                    }
+                    self.plan_own(output);
+                }
+                None => out.push(message),
+            }
+        } else {
+            let stage = self.stages.iter_mut().find(|s| s.output == output);
+            match stage.and_then(|stage| Some((stage.passage.as_mut()?, &stage.values))) {
+                Some((passage, values)) => {
+                    passage.pass(message, mark, None, beat, now, values, out);
+                    self.plan_own(output);
+                }
+                None => out.push(message),
+            }
+        }
+        let stage = self.stages.iter_mut().find(|s| s.output == output);
+        if let Some((_, bucket)) = stage.and_then(|stage| stage.budget.as_mut()) {
+            for _ in before + 1..out.len() {
+                bucket.event(now);
+            }
+        }
+    }
+
+    /// See `Stage::plan_own`.
+    fn plan_own(&mut self, output: TrackId) {
+        if let Some(stage) = self.stages.iter_mut().find(|stage| stage.output == output) {
+            stage.plan_own();
+        }
+    }
+
+    /// The output's Budget as the generator's stream `stream` meets it; None while its Budget is Off.
+    pub fn stream_budget(&mut self, output: TrackId, stream: StreamId) -> Option<StreamBudget<'_>> {
         let stage = self.stages.iter_mut().find(|s| s.output == output)?;
         let deferring = stage.deferring;
         let (_, bucket) = stage.budget.as_mut()?;
-        Some(StreamBudget { bucket, deferring })
+        Some(StreamBudget {
+            bucket,
+            deferring,
+            ticks: Some((&mut stage.stream_ticks, stream)),
+        })
     }
 
     /// Whether the output packs messages into bundles.
@@ -877,7 +1088,7 @@ impl OutputStages {
     }
 
     #[cfg(test)]
-    fn counts(&self, output: TrackId) -> Option<Counts> {
+    pub(super) fn counts(&self, output: TrackId) -> Option<Counts> {
         self.stages
             .iter()
             .find(|stage| stage.output == output)
@@ -894,21 +1105,33 @@ pub(crate) struct StreamBudget<'a> {
     bucket: &'a mut budget::TokenBucket,
     /// The output has parameter changes waiting for room in the Budget.
     deferring: bool,
+    /// Where the stream's ticks are noted, and its id.
+    ticks: Option<(&'a mut budget::StreamTicks, StreamId)>,
 }
 
 impl<'a> StreamBudget<'a> {
     #[cfg(test)]
     pub(crate) fn new(bucket: &'a mut budget::TokenBucket, deferring: bool) -> Self {
-        Self { bucket, deferring }
+        Self {
+            bucket,
+            deferring,
+            ticks: None,
+        }
     }
 
     /// Whether a tick's `count` values may go at `now`: all or none.
     pub(crate) fn take(&mut self, count: u32, now: Instant) -> bool {
+        if let Some((ticks, stream)) = &mut self.ticks {
+            ticks.asked(*stream, count, now);
+        }
         !self.deferring && self.bucket.try_take(count, now)
     }
 
     /// An event sent at `now` takes a token, as a clip event does.
     pub(crate) fn event(&mut self, now: Instant) {
+        if let Some((ticks, stream)) = &mut self.ticks {
+            ticks.hit(*stream, now);
+        }
         self.bucket.event(now);
     }
 }

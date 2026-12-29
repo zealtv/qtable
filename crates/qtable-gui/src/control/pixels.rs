@@ -17,8 +17,9 @@
 //! A `Frame` here also keeps the order of its calls on the screen, with clips among them. In iced 0.14's own
 //! one, drawn by a graphics card, what is clipped lies under everything else the frame drew.
 //!
-//! At 100 % on a screen of one or two pixels to the point nothing is fitted: points are whole pixels there,
-//! and everything is drawn as iced draws it.
+//! At 100 % on a screen of one or two pixels to the point no line is fitted: points are whole pixels there.
+//! Only where a canvas stands is, since the panes share the window's height in parts, and a part is seldom a
+//! whole number of points.
 use iced::advanced::graphics::cache::{self, Cached};
 use iced::advanced::graphics::geometry::{self, frame::Backend as _};
 use iced::advanced::layout::{self, Layout};
@@ -37,33 +38,60 @@ const BIAS: f32 = 0.001;
 /// falls. A thicker one has each edge put on a pixel by itself, so it meets what it meets at 100 %.
 const THIN: f32 = 4.0;
 
-/// Pixels to the point where lines need fitting to them, and nothing where they don't.
+/// How many pixels go to the point, for what needs it.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
-pub(crate) struct Pixels(Option<f32>);
+pub(crate) struct Pixels {
+    /// Where lines need fitting to them, and nothing where they don't.
+    lines: Option<f32>,
+    /// Wherever it is known: a canvas stands on whole pixels at every scale.
+    places: Option<f32>,
+}
 
 impl Pixels {
     /// Draws as iced does.
-    pub(crate) const UNFITTED: Self = Self(None);
+    pub(crate) const UNFITTED: Self = Self {
+        lines: None,
+        places: None,
+    };
 
     /// For a screen of `screen` pixels to its own point, with everything drawn at `zoom`.
     pub(crate) fn of(screen: f32, zoom: f32) -> Self {
         let whole = zoom == 1.0 && screen.fract() == 0.0;
-        Self((!whole && screen > 0.0).then_some(screen * zoom))
+        let places = (screen > 0.0).then_some(screen * zoom);
+        Self {
+            lines: places.filter(|_| !whole),
+            places,
+        }
+    }
+
+    /// Everything fitted, at `scale` pixels to the point.
+    #[cfg(test)]
+    fn fitted(scale: f32) -> Self {
+        Self {
+            lines: Some(scale),
+            places: Some(scale),
+        }
+    }
+
+    /// The nearest pixel's edge to `at`, also where no line is fitted.
+    pub(crate) fn place(self, at: f32) -> f32 {
+        self.places.map_or(at, |s| (at * s + BIAS).round() / s)
     }
 
     /// The thickness of a line `points` thick.
     pub(crate) fn line(self, points: f32) -> f32 {
-        self.0.map_or(points, |s| (points * s).round().max(1.0) / s)
+        self.lines
+            .map_or(points, |s| (points * s).round().max(1.0) / s)
     }
 
     /// The nearest place an edge at `at` can stand.
     pub(crate) fn edge(self, at: f32) -> f32 {
-        self.0.map_or(at, |s| (at * s + BIAS).round() / s)
+        self.lines.map_or(at, |s| (at * s + BIAS).round() / s)
     }
 
     /// `length` from `start`, on whole pixels: as (start, length).
     fn span(self, start: f32, length: f32) -> (f32, f32) {
-        let Some(s) = self.0.filter(|_| length > 0.0) else {
+        let Some(s) = self.lines.filter(|_| length > 0.0) else {
             return (start, length);
         };
         if length <= THIN {
@@ -91,7 +119,7 @@ impl Pixels {
     /// A cell of a grid whose cells stand `gap` apart, across and down; 0 where they join. The gap after it
     /// keeps its thickness, and the cell takes what is left.
     pub(crate) fn cell(self, area: Rectangle, gap: Size) -> Rectangle {
-        if self.0.is_none() {
+        if self.lines.is_none() {
             return area;
         }
         let fit = |start: f32, length: f32, gap: f32| {
@@ -108,7 +136,7 @@ impl Pixels {
     /// `area` on whole pixels and one size wherever it falls, about its own middle: a small shape that
     /// meets nothing.
     pub(crate) fn mark(self, area: Rectangle) -> Rectangle {
-        if self.0.is_none() {
+        if self.lines.is_none() {
             return area;
         }
         let size = Size::new(self.line(area.width), self.line(area.height));
@@ -120,7 +148,7 @@ impl Pixels {
     /// is the line's thickness across and down, as `line` gives it.
     fn through(self, at: Point, drawn: Size) -> Point {
         let fit = |at: f32, drawn: f32| self.edge(at - drawn / 2.0) + drawn / 2.0;
-        self.0.map_or(at, |_| {
+        self.lines.map_or(at, |_| {
             Point::new(fit(at.x, drawn.width), fit(at.y, drawn.height))
         })
     }
@@ -134,7 +162,7 @@ impl Pixels {
     /// The left edge of a one-point mark on a time line, at `x`: over the grid line there, which runs with
     /// its middle on `x`.
     pub(crate) fn tick(self, x: f32) -> f32 {
-        self.0.map_or(x.round(), |_| self.span(x - 0.5, 1.0).0)
+        self.lines.map_or(x.round(), |_| self.span(x - 0.5, 1.0).0)
     }
 
     /// `area` as a picture of cells: how many cells it holds, and the size of one. A cell takes a whole
@@ -142,7 +170,7 @@ impl Pixels {
     /// keeps the remainder at its right and foot.
     pub(crate) fn cells(self, area: Size) -> (Size, f32) {
         let cell = self.line(1.0);
-        match self.0 {
+        match self.lines {
             None => (area, 1.0),
             Some(_) => {
                 let count = |length: f32| (length / cell + BIAS).floor();
@@ -153,7 +181,7 @@ impl Pixels {
 
     /// The size of a drawing that covers `size`, in the units iced is given it in.
     fn drawing(self, size: Size) -> Size {
-        self.0.map_or(size, |s| {
+        self.lines.map_or(size, |s| {
             let whole = |length: f32| (length * s + BIAS).round();
             Size::new(whole(size.width), whole(size.height))
         })
@@ -230,9 +258,9 @@ impl Frame {
             drawn: false,
             pixels,
             size,
-            stroked: pixels.0.unwrap_or(1.0),
+            stroked: pixels.lines.unwrap_or(1.0),
         };
-        if let Some(s) = pixels.0 {
+        if let Some(s) = pixels.lines {
             frame.moved(Move::Scaled(s));
         }
         frame
@@ -378,7 +406,7 @@ impl Frame {
         width: f32,
         dashes: &[f32],
     ) {
-        let (area, width) = if self.pixels.0.is_some() {
+        let (area, width) = if self.pixels.lines.is_some() {
             let line = self.pixels.line(width);
             let outer = self.pixels.area(area.expand(width / 2.0));
             (outer.shrink(line / 2.0), line)
@@ -401,7 +429,7 @@ impl Frame {
         ink: Color,
         width: f32,
     ) {
-        let (area, width) = match self.pixels.0 {
+        let (area, width) = match self.pixels.lines {
             None => (area, width),
             Some(_) => (area.shrink(width / 4.0), width / 2.0),
         };
@@ -411,7 +439,7 @@ impl Frame {
     /// Draws `area` as a picture of cells (`Pixels::cells`): `draw` is given its room in cells, and a cell
     /// is its unit.
     pub(crate) fn in_cells(&mut self, area: Rectangle, draw: impl FnOnce(&mut Frame, Rectangle)) {
-        if self.pixels.0.is_none() {
+        if self.pixels.lines.is_none() {
             return draw(self, area);
         }
         let (size, cell) = self.pixels.cells(area.size());
@@ -425,7 +453,7 @@ impl Frame {
         area: Rectangle,
         draw: impl FnOnce(&mut Frame, Rectangle, f32),
     ) {
-        let Some(s) = self.pixels.0 else {
+        let Some(s) = self.pixels.lines else {
             return draw(self, area, 1.0);
         };
         let area = self.pixels.area(area);
@@ -561,6 +589,23 @@ impl Cache {
     }
 }
 
+/// A drawing in `area`, from the nearest pixel, for a widget that draws itself and isn't a canvas.
+pub(crate) fn draw_in(
+    renderer: &mut Renderer,
+    pixels: Pixels,
+    area: Rectangle,
+    draw: impl FnOnce(&mut Frame),
+) {
+    let mut frame = Frame::new(renderer, pixels, area.size());
+    draw(&mut frame);
+    let drawing = frame.into_geometry();
+    let place = Transformation::translate(pixels.place(area.x), pixels.place(area.y))
+        * Transformation::scale(1.0 / pixels.lines.unwrap_or(1.0));
+    renderer.with_transformation(place, |renderer| {
+        geometry::Renderer::draw_geometry(renderer, drawing);
+    });
+}
+
 /// iced's canvas, whose program draws with a `Frame` or `Cache` here, given the same `pixels`.
 ///
 /// iced 0.14 draws a canvas exactly where the layout has it, which between whole scales is seldom on a
@@ -663,27 +708,22 @@ impl<P: canvas::Program<M>, M> Widget<M, iced::Theme, Renderer> for Canvas<P, M>
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        let Some(s) = self.pixels.0 else {
-            return (self.drawn).draw(tree, renderer, theme, style, layout, cursor, viewport);
-        };
         // Its corners stand on pixels where iced's boxes have theirs, so it lines up with one beside it.
-        let Rectangle {
-            x,
-            y,
-            width,
-            height,
-        } = layout.bounds();
-        let (left, top) = (self.pixels.edge(x), self.pixels.edge(y));
+        let bounds = layout.bounds();
+        let (left, top) = (self.pixels.place(bounds.x), self.pixels.place(bounds.y));
         let size = Size::new(
-            self.pixels.edge(x + width) - left,
-            self.pixels.edge(y + height) - top,
+            self.pixels.place(bounds.x + bounds.width) - left,
+            self.pixels.place(bounds.y + bounds.height) - top,
         );
-        let fitted = layout::Node::new(size).move_to(Point::new(x, y));
+        if self.pixels.lines.is_none() && Rectangle::new(Point::new(left, top), size) == bounds {
+            return (self.drawn).draw(tree, renderer, theme, style, layout, cursor, viewport);
+        }
+        let fitted = layout::Node::new(size).move_to(bounds.position());
         let layout = Layout::new(&fitted);
         // The drawing shrinks about its own corner, where iced puts it next.
         let shrink = Transformation::translate(left, top)
-            * Transformation::scale(1.0 / s)
-            * Transformation::translate(-x, -y);
+            * Transformation::scale(1.0 / self.pixels.lines.unwrap_or(1.0))
+            * Transformation::translate(-bounds.x, -bounds.y);
         renderer.with_transformation(shrink, |renderer| {
             (self.drawn).draw(tree, renderer, theme, style, layout, cursor, viewport);
         });

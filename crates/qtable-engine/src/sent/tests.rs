@@ -476,6 +476,87 @@ fn a_devices_scope_admits_only_what_the_named_devices_of_its_track_sent() {
 }
 
 #[test]
+fn what_passes_a_device_is_a_line_per_address_the_newest_first() {
+    let (_tap, mut log) = channel(16);
+    let places = log.places(16);
+    let from = Instant::now();
+    let other_out = TrackId(202);
+    let device = DeviceId(7);
+    for (output, track, address, value, ms) in [
+        (OUT, 1, "/a", 1, 0),
+        (OUT, 1, "/b", 2, 10),
+        // The same address from another track, to another Output.
+        (other_out, 2, "/a", 3, 20),
+        (OUT, 1, "/c", 4, 5),
+        (OUT, 1, "/d", 5, 5),
+    ] {
+        let source = Source::clip(TrackId(track), crate::model::ClipId(1), 0);
+        places.record(
+            device,
+            SentMessage {
+                at: from + Duration::from_millis(ms),
+                output,
+                track: source.track(),
+                source,
+                kind: MessageKind::Event,
+                address: address.into(),
+                args: vec![OscType::Int(value)],
+            },
+            1,
+        );
+    }
+    log.drain();
+    let passing: Vec<_> = log
+        .passing(device)
+        .into_iter()
+        .map(|passing| (passing.address, passing.args))
+        .collect();
+    let line = |address: &str, value| (address.to_owned(), vec![OscType::Int(value)]);
+    assert_eq!(
+        passing,
+        [line("/a", 3), line("/b", 2), line("/c", 4), line("/d", 5)]
+    );
+    assert_eq!(log.passing(DeviceId(8)), []);
+}
+
+#[test]
+fn a_devices_flow_is_what_it_met_and_let_go_on_in_the_last_second() {
+    let (_tap, mut log) = channel(64);
+    let places = log.places(64);
+    let device = DeviceId(7);
+    let from = Instant::now();
+    let at = |ms| from + Duration::from_millis(ms);
+    assert_eq!(log.flow(device, from), None, "nothing has reached it");
+    // Two of one pass, one of them dropped; one made into three; one dropped.
+    for (ms, came_out) in [(0, 1), (0, 0), (600, 3), (900, 0)] {
+        let sent = SentMessage {
+            at: at(ms),
+            output: OUT,
+            track: None,
+            source: Source::Output(OUT),
+            kind: MessageKind::Parameter,
+            address: "/a".into(),
+            args: vec![],
+        };
+        places.record(device, sent, came_out);
+    }
+    // Said again on its own: it went out and never came in.
+    places.said(device, at(900));
+    log.drain();
+    let flow = |ms| {
+        let flow = log.flow(device, at(ms)).unwrap();
+        (flow.came_in, flow.went_out)
+    };
+    assert_eq!(flow(900), (4, 5));
+    assert_eq!(flow(1500), (2, 4), "the first pass is over a second ago");
+    assert_eq!(
+        flow(3000),
+        (0, 0),
+        "it has met something, though not lately"
+    );
+}
+
+#[test]
 fn a_watch_counts_while_it_lives() {
     let watchers = Arc::new(AtomicUsize::new(0));
     let first = SentWatch::new(&watchers);

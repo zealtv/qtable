@@ -33,6 +33,10 @@ pub fn control_address(control: &ControlRef) -> String {
             "{ROOT}/tracks/by-id/{}/devices/by-id/{}/events/{}/fire",
             track.0, event.device.0, event.key.0
         ),
+        ControlRef::SendAll { track, device } => format!(
+            "{ROOT}/tracks/by-id/{}/devices/by-id/{}/send-all",
+            track.0, device.0
+        ),
         ControlRef::EventList { track, device } => format!(
             "{ROOT}/tracks/by-id/{}/devices/by-id/{}/events/by-note",
             track.0, device.0
@@ -156,6 +160,10 @@ pub fn parse_control_address(text: &str) -> Option<ControlRef> {
                         device: DeviceId(id(device)?),
                         key: EntryKey(key(event)?),
                     },
+                },
+                ["devices", "by-id", device, "send-all"] => ControlRef::SendAll {
+                    track,
+                    device: DeviceId(id(device)?),
                 },
                 ["devices", "by-id", device, "events", "by-note"] => ControlRef::EventList {
                     track,

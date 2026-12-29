@@ -7,8 +7,8 @@
 use qtable_engine::{
     edit::{
         CaptureDestination, Carried, DefinitionEdit, EnvelopeEdit, ImportOutput, ImportReceiver,
-        ImportSurface, LaneEdit, MappingEdit, NewSurface, NewTriggerRow, PastedClip,
-        PlacedDefinition, Preset, ProjectEdit, SurfaceEdit, TriggersEdit,
+        ImportSurface, LaneEdit, MappingEdit, NewSurface, NewTriggerRow, PastedClip, PickedNumber,
+        PlacedDefinition, Preset, ProjectEdit, RemapEdit, SurfaceEdit, TriggersEdit,
     },
     engine::{Command, Engine, EngineError},
     model::*,
@@ -60,9 +60,11 @@ kinds!(
     SetDeviceExpanded,
     SetDevicesActive,
     SetMonitor,
+    SetDelivery,
     SetParticles,
     EditSurface,
     EditTriggers,
+    EditRemap,
     EditDefinition,
     ReplaceDefinition,
     PlaceSurfaces,
@@ -151,9 +153,11 @@ fn kind_of(edit: &ProjectEdit) -> Kind {
         ProjectEdit::SetDeviceExpanded { .. } => Kind::SetDeviceExpanded,
         ProjectEdit::SetDevicesActive { .. } => Kind::SetDevicesActive,
         ProjectEdit::SetMonitor { .. } => Kind::SetMonitor,
+        ProjectEdit::SetDelivery { .. } => Kind::SetDelivery,
         ProjectEdit::SetParticles { .. } => Kind::SetParticles,
         ProjectEdit::EditSurface { .. } => Kind::EditSurface,
         ProjectEdit::EditTriggers { .. } => Kind::EditTriggers,
+        ProjectEdit::EditRemap { .. } => Kind::EditRemap,
         ProjectEdit::EditDefinition { .. } => Kind::EditDefinition,
         ProjectEdit::ReplaceDefinition { .. } => Kind::ReplaceDefinition,
         ProjectEdit::PlaceSurfaces { .. } => Kind::PlaceSurfaces,
@@ -629,6 +633,89 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                 _ => TriggersEdit::SetPath(format!("/{}", rng.word())),
             };
             ProjectEdit::EditTriggers { device, edit }
+        }
+        Kind::EditRemap => {
+            let remaps: Vec<_> = v
+                .devices()
+                .into_iter()
+                .filter(|(_, device)| {
+                    p.device(*device)
+                        .is_some_and(|(_, d)| matches!(d.kind, DeviceKind::Remap(_)))
+                })
+                .collect();
+            let device = rng.pick(&remaps)?.1;
+            let DeviceKind::Remap(remap) = &p.device(device)?.1.kind else {
+                return None;
+            };
+            let argument = 1 + rng.below(4) as u8;
+            let edit = match rng.below(8) {
+                0 => RemapEdit::SetMessages(format!("/{}", rng.word())),
+                1 => RemapEdit::Pick {
+                    messages: format!("/{}", rng.word()),
+                    numbers: (1..=argument)
+                        .map(|argument| PickedNumber {
+                            argument,
+                            name: rng.word(),
+                            range: rng.flip().then_some([0.0, 127.0]),
+                            came: rng.flip().then_some(440.0),
+                        })
+                        .collect(),
+                },
+                2 => RemapEdit::SetOutside(*rng.pick(&RemapOutside::ALL)?),
+                3 => RemapEdit::AddRow(PickedNumber {
+                    argument: remap.next_argument()?,
+                    name: String::new(),
+                    range: None,
+                    came: Some(-2.0),
+                }),
+                4 => {
+                    let mut row = rng.pick(&remap.rows)?.clone();
+                    let held = row.argument;
+                    row.argument = argument;
+                    row.type_output([rng.below(2000) as f64, rng.unit()]);
+                    row.address = (*rng.pick(&["", "/x"])?).into();
+                    RemapEdit::SetRow {
+                        argument: held,
+                        row,
+                    }
+                }
+                5 => {
+                    let texts = ["", "/", "/3", "/{t}", "/{u}/x"];
+                    RemapEdit::SetSendAs((*rng.pick(&texts)?).into())
+                }
+                6 => {
+                    remap.variable.as_ref()?;
+                    let last = rng.below(4) as u32;
+                    RemapEdit::SetVariableValues(VariableValues::range(0, last))
+                }
+                _ => RemapEdit::RemoveRow {
+                    argument: rng.pick(&remap.rows)?.argument,
+                },
+            };
+            ProjectEdit::EditRemap { device, edit }
+        }
+        Kind::SetDelivery => {
+            let deliveries: Vec<_> = v
+                .devices()
+                .into_iter()
+                .filter(|(_, device)| {
+                    p.device(*device)
+                        .is_some_and(|(_, d)| matches!(d.kind, DeviceKind::Delivery(_)))
+                })
+                .collect();
+            ProjectEdit::SetDelivery {
+                device: rng.pick(&deliveries)?.1,
+                settings: DeliverySettings {
+                    // Now and then no path, or too many arguments, which the edit refuses.
+                    messages: if rng.below(4) > 0 {
+                        format!("/{}", rng.word())
+                    } else {
+                        rng.word()
+                    },
+                    hits: *rng.pick(&DeliveryHits::ALL)?,
+                    key_arguments: rng.below(6) as u8,
+                },
+            }
         }
         Kind::SetParticles => {
             let particles: Vec<_> = v
@@ -1461,6 +1548,19 @@ fn seed_set() -> Project {
             chance: Default::default(),
         });
     }
+    // A Remap with a row to change and remove.
+    let remap = p.next_device_id();
+    let mut settings = RemapDevice::default();
+    settings.rows.push(RemapRow::new(1));
+    let track = p.track_mut(first).unwrap();
+    let at = track.default_index(DeviceRole::Processor);
+    track
+        .devices
+        .insert(at, Device::new(remap, DeviceKind::Remap(settings)));
+    let device = p.next_device_id();
+    let delivery = DeviceKind::Delivery(DeliveryDevice::default());
+    let track = p.track_mut(first).unwrap();
+    track.devices.push(Device::new(device, delivery));
     p.validate().unwrap();
     // Every Surface places a path variable, and the first hit of each clip pins it, so the
     // variable edits find something to remove, rename, retype and unpin.

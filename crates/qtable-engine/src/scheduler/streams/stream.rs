@@ -48,6 +48,7 @@ use crate::generator::{Block, RunClock, RunTime, StreamId};
 use crate::model::{
     DEVICE_ON, DeviceRef, ParameterKey, ParameterRef, StreamClass, StreamDecl, TrackId,
 };
+use crate::scheduler::stage::Leaving;
 use crate::source::Source;
 
 /// A stream silent this long past its expected tick, while its gate is open, is reported stalled
@@ -163,6 +164,8 @@ pub(super) struct Stream {
     late_at: Option<RunTime>,
     stalled: bool,
     departing: Option<Departure>,
+    /// The way out its messages take once an edit has sent it off; None while they take the set's.
+    pub(super) leaving: Option<Leaving>,
     pub(super) counts: StreamCounts,
 }
 
@@ -201,6 +204,7 @@ impl Stream {
             late_at: None,
             stalled: false,
             departing: None,
+            leaving: None,
             counts: StreamCounts::default(),
         };
         stream.adopt(decl);

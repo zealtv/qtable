@@ -66,12 +66,11 @@ fn is_variable(key: &FaceField) -> bool {
     key.parameter && key.entry.0 == TARGET_PATH
 }
 
-/// The variable behind a face field of the VARIABLES section.
+/// The variable behind a face field of the VARIABLES section, or of a Remap's Send As.
 fn variable<'a>(app: &'a App, key: &FaceField) -> Option<&'a PathVariable> {
-    let (_, t) = surface(app, key.device)?;
-    is_variable(key)
-        .then(|| t.variables().iter().find(|v| v.key.0 == key.field.0))
-        .flatten()
+    let (_, device) = app.project().device(key.device)?;
+    let mut variables = device.path_variables().iter();
+    variables.find(|v| is_variable(key) && v.key.0 == key.field.0)
 }
 
 /// The definition behind a face control; None once it has gone, as when its argument takes a
@@ -161,6 +160,10 @@ pub(crate) fn reset_face(app: &mut App) {
 /// selection.
 pub(super) fn choose_argument(app: &mut App, key: &FaceField) {
     choose(app, key.device);
+    // A Remap holds a variable too, and has neither a line of the kind nor an editor to follow it.
+    if surface(app, key.device).is_none() {
+        return;
+    }
     let touched = Touched::of(&key.entry, &key.field);
     super::message::touch(app, key.device, touched);
     if !is_variable(key) {
@@ -719,6 +722,19 @@ fn half_way<'a>(content: Element<'a, Message>, area: Size) -> Element<'a, Messag
         .into()
 }
 
+/// The module of the variable in the Send As of the Remap `device`, as a Surface shows its own.
+pub(in crate::device_chain) fn remap_variable<'a>(
+    app: &'a App,
+    device: &'a Device,
+    track: TrackId,
+    location: View,
+    size: Size,
+) -> Option<Element<'a, Message>> {
+    let variable = device.path_variables().first()?;
+    let cell = variable_cell(app, device, track, variable, 0, false, location, size);
+    Some(cell)
+}
+
 /// A variable's module: its name, and under it its value. A lone range has a number and the keys that
 /// step it, `−` left of `+`: in one row, or under the number where the module takes both rows. Named
 /// values have a dropdown, or a list that stands open.
@@ -738,7 +754,8 @@ fn variable_cell<'a>(
     let on = crate::device_chain::shown_on(app, device);
     let title = marks::title(app.theme, on, &variable.name, lit, strip(size.width));
     // Expanded, the title selects the variable, as an entry's title selects the entry.
-    let title: Element<'a, Message> = if device.expanded {
+    let of_surface = device.surface_view(&app.project().definitions).is_some();
+    let title: Element<'a, Message> = if device.expanded && of_surface {
         mouse_area(title)
             .on_press(super::view::msg(Action::SelectVariable(
                 device.id,
@@ -748,7 +765,12 @@ fn variable_cell<'a>(
     } else {
         title
     };
-    let title = title.info_about(Id::SurfaceVariable, subject.clone(), Message::Info);
+    let help = if of_surface {
+        Id::SurfaceVariable
+    } else {
+        Id::RemapVariable
+    };
+    let title = title.info_about(help, subject.clone(), Message::Info);
     let field = variable.field_def();
     let key = FaceField {
         device: device.id,

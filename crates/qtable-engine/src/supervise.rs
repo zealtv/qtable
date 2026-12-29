@@ -62,6 +62,7 @@ mod tests {
             clip_positions: Vec::new(),
             lane_positions: Vec::new(),
             automation: Vec::new(),
+            automation_at: None,
             generators: Vec::new(),
             failure: None,
         }))

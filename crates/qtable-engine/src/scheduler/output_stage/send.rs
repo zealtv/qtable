@@ -60,23 +60,25 @@ pub(super) struct InFlight {
     phases: Option<Phases>,
     timing: SendTiming,
     messages: usize,
+    /// A packet's send failed since the last look.
+    pub(super) failed: bool,
 }
 
 impl InFlight {
     /// Pack a frame's messages, one per datagram or into bundles under the MTU rule. `sources`
-    /// names the control behind each message. None if packing failed (reported).
+    /// names the control behind each message, and `joined` is `bundle::pack`'s. None if packing failed (reported).
     pub(super) fn new(
         out: &mut Out,
         counts: &mut Counts,
         messages: Vec<OscMessage>,
         bundle: bool,
-        sources: &[Source],
+        (sources, joined): (&[Source], &[bool]),
         phases: Option<Phases>,
     ) -> Option<Self> {
         let packed = if messages.is_empty() {
             Vec::new()
         } else {
-            pack(out.tx, counts, messages, bundle)?
+            pack(out.tx, counts, messages, joined, bundle)?
         };
         let mut index = 0;
         let packets = packed
@@ -98,6 +100,7 @@ impl InFlight {
             phases,
             timing: SendTiming::default(),
             messages: 0,
+            failed: false,
         })
     }
 
@@ -132,7 +135,10 @@ impl InFlight {
                     }
                 }
                 Ok(_) => {}
-                Err(error) => tx.send(SchedulerEvent::Error(error)),
+                Err(error) => {
+                    self.failed = true;
+                    tx.send(SchedulerEvent::Error(error));
+                }
             }
             if !self.packets.is_empty() {
                 return false;
@@ -184,12 +190,13 @@ fn pack(
     tx: &mut EventSink,
     counts: &mut Counts,
     messages: Vec<OscMessage>,
+    joined: &[bool],
     bundle: bool,
 ) -> Option<Vec<OscPacket>> {
     if !bundle {
         return Some(messages.into_iter().map(OscPacket::Message).collect());
     }
-    match bundle::pack(messages, bundle::MTU) {
+    match bundle::pack(messages, joined, bundle::MTU) {
         Ok(packed) => {
             counts.oversize += packed.oversize as u64;
             Some(packed.packets)
@@ -205,10 +212,11 @@ fn pack(
 }
 
 /// Send messages as plain datagrams, or packed into bundles under the MTU rule, counting what
-/// left. `sources` names what sent each message, where known (the tap's copies carry it).
+/// left. `sources` names what sent each message, where known (the tap's copies carry it), and `joined` is
+/// `bundle::pack`'s.
 /// `sent` gets the index of each message whose datagram the sender accepted (an inactive
 /// output's zero-byte send included) and the instant just before that datagram's send call;
-/// a failed send reports its error instead.
+/// a failed send reports its error instead, and makes the whole false.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn transmit(
     sender: &mut OscSender,
@@ -216,17 +224,18 @@ pub(super) fn transmit(
     tx: &mut EventSink,
     counts: &mut Counts,
     messages: Vec<OscMessage>,
-    sources: &[Option<Source>],
+    (sources, joined): (&[Option<Source>], &[bool]),
     bundle: bool,
     mut timing: Option<&mut SendTiming>,
     mut sent: impl FnMut(usize, Instant),
-) {
+) -> bool {
     if messages.is_empty() {
-        return;
+        return true;
     }
-    let Some(packets) = pack(tx, counts, messages, bundle) else {
-        return;
+    let Some(packets) = pack(tx, counts, messages, joined, bundle) else {
+        return false;
     };
+    let mut all_left = true;
     let mut index = 0;
     for packet in packets {
         let carried = match &packet {
@@ -251,8 +260,12 @@ pub(super) fn transmit(
                 }
                 (index..index + carried).for_each(|message| sent(message, before));
             }
-            Err(error) => tx.send(SchedulerEvent::Error(error)),
+            Err(error) => {
+                all_left = false;
+                tx.send(SchedulerEvent::Error(error));
+            }
         }
         index += carried;
     }
+    all_left
 }

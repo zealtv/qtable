@@ -46,6 +46,11 @@ pub enum Command {
         track: TrackId,
         event: EventRef,
     },
+    /// A Delivery's Send All: the last value of everything it remembers, once more, to each Output.
+    /// Works while stopped; does nothing while the device is off.
+    SendAll {
+        device: crate::model::DeviceId,
+    },
     LaunchClip {
         track: TrackId,
         slot: usize,
@@ -527,8 +532,10 @@ impl Engine {
         }
         drop(log);
         // The tap follows the watchers within one poll, a new scheduler included.
-        self.scheduler.tap_sent(self.sent_wanted());
+        self.scheduler
+            .tap_sent(self.sent_watchers.load(Ordering::Relaxed) > 0);
         self.scheduler.drain_sent();
+        self.forget_silent_monitors();
         self.scheduler.watch_points(self.points_wanted());
     }
 
@@ -568,20 +575,35 @@ impl Engine {
         self.scheduler.points_view(stream)
     }
 
-    /// Whether anything reads the sent-message log: a `watch_sent` still alive, or a Monitor
-    /// that is on anywhere in the set, as playback has its Device On (`device_on`). An off
-    /// Monitor stops reading, so the tap can stop.
-    fn sent_wanted(&self) -> bool {
-        if self.sent_watchers.load(Ordering::Relaxed) > 0 {
-            return true;
-        }
-        if !self.project.has_monitor() {
-            return false;
+    /// What `device`, a processor, met and let go on in the last second; None while nothing has
+    /// reached it. Its foot line.
+    pub fn flow(&self, device: crate::model::DeviceId) -> Option<crate::sent::Flow> {
+        self.scheduler
+            .with_sent(|log| log.flow(device, Instant::now()))
+    }
+
+    /// Forget the records of the Monitors, Deliveries and Remaps that are off, as playback has their Device On
+    /// (`device_on`), or gone from the set. The stage read Device On at each message's own beat, and
+    /// what playback publishes trails it: a record newer than that is kept until it has caught up,
+    /// so a Monitor its clip's lane turns on keeps the messages of that launch.
+    fn forget_silent_monitors(&self) {
+        if !self.scheduler.with_sent(|log| log.has_monitors()) {
+            return;
         }
         let published = lock_published(&self.published);
-        self.project.has_active_monitor(|track, device| {
-            crate::scheduler::device_on_in(&published.automation, track, device)
-        })
+        self.scheduler.keep_monitors(|device, newest| {
+            self.project.device(device).is_some_and(|(track, device)| {
+                let on = || crate::scheduler::device_on_in(&published.automation, track.id, device);
+                let trails = || newest.is_some() && newest >= published.automation_at;
+                let records = matches!(
+                    device.kind,
+                    crate::model::DeviceKind::Monitor(_)
+                        | crate::model::DeviceKind::Delivery(_)
+                        | crate::model::DeviceKind::Remap(_)
+                );
+                records && (on() || trails())
+            })
+        });
     }
 
     /// Whether `device` stands on now, as playback has it: the value an envelope or a hand gives
@@ -681,30 +703,43 @@ impl Engine {
             .with_sent(|log| log.recent_matching(scope, limit, wanted))
     }
 
-    /// What the Monitor `device` shows in its table: its scope's rows from where it sits
-    /// (`Project::monitor_scope_of`) whose address passes its filter. None when `device` is not a Monitor. This and
-    /// `monitor_recent` are the only reads a Monitor's face makes, so where its messages come
-    /// from can change behind them.
+    /// What the Monitor `device` shows in its table: a row for each output and address that reached
+    /// it at its place in the chain and passes its filter, as the scheduler's stage recorded them
+    /// (decided 2026-12-29). None when `device` is not a Monitor. This and `monitor_recent` are the
+    /// only reads a Monitor's face makes.
     pub fn monitor_table(
         &self,
         device: crate::model::DeviceId,
         now: Instant,
     ) -> Option<Vec<crate::sent::AddressRow>> {
-        let (scope, settings) = self.project.monitor(device)?;
-        let mut rows = self.sent_table(&scope, now);
+        let (_, settings) = self.project.monitor(device)?;
+        let mut rows = self
+            .scheduler
+            .with_sent(|log| log.monitor_table(device, now));
         rows.retain(|row| settings.admits(&row.address));
         Some(rows)
     }
 
-    /// The latest messages the Monitor `device` admits, newest first, at most `limit`. None
+    /// The latest messages that reached the Monitor `device` and pass its filter, newest first, at most `limit`. None
     /// when `device` is not a Monitor.
     pub fn monitor_recent(
         &self,
         device: crate::model::DeviceId,
         limit: usize,
     ) -> Option<Vec<crate::sent::SentMessage>> {
-        let (scope, settings) = self.project.monitor(device)?;
-        Some(self.sent_recent_matching(&scope, limit, |address| settings.admits(address)))
+        let (_, settings) = self.project.monitor(device)?;
+        let wanted = |address: &str| settings.admits(address);
+        Some(
+            self.scheduler
+                .with_sent(|log| log.monitor_recent(device, limit, wanted)),
+        )
+    }
+
+    /// Every address that has reached `device` at its place in the chain, with its latest arguments, the
+    /// one that came last first: what the menu of a Messages field offers. Only a device whose messages
+    /// the scheduler's stage records has any, from when it was last switched on.
+    pub fn passing(&self, device: crate::model::DeviceId) -> Vec<crate::sent::Passing> {
+        self.scheduler.with_sent(|log| log.passing(device))
     }
 
     /// Messages the tap had to drop because the log was not drained fast enough.
@@ -921,6 +956,17 @@ impl Engine {
                 }
                 self.scheduler
                     .send(scheduler::SchedulerCommand::FireEvent(track, event))
+                    .map_err(EngineError::Scheduler)?;
+            }
+            Command::SendAll { device } => {
+                let kind = self.project.device(device).map(|(_, device)| &device.kind);
+                if !matches!(kind, Some(crate::model::DeviceKind::Delivery(_))) {
+                    return Err(EngineError::Project(crate::model::ModelError(
+                        "not a Delivery".into(),
+                    )));
+                }
+                self.scheduler
+                    .send(scheduler::SchedulerCommand::SendAll(device))
                     .map_err(EngineError::Scheduler)?;
             }
             Command::LaunchClip { track, slot } => {

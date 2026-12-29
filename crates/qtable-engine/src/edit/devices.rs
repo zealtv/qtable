@@ -1,8 +1,8 @@
 //! Atomic device-chain edits; selection and clipboards belong to clients.
 use super::{EditReport, lanes};
 use crate::model::{
-    ChainGap, Definitions, Device, DeviceId, DeviceKind, DeviceRef, Lane, ModelError, NewDevice,
-    ParticleParameter, ParticlesSettings, Project, Track, TrackId,
+    Breakpoint, ChainGap, Definitions, Device, DeviceId, DeviceKind, DeviceRef, Lane, ModelError,
+    NewDevice, ParameterSpec, ParticlesSettings, Project, Track, TrackId,
 };
 
 fn err(message: &str) -> ModelError {
@@ -224,42 +224,57 @@ pub(super) fn set_particles(
     particles.values = particles.values.conformed(&bounds);
     particles.settings = settings;
     let mut report = EditReport::default();
-    // Read before writing: only a track with an envelope on this device changes.
-    let automates = |track: &crate::model::Track| {
-        track
-            .slots
-            .iter()
+    conform_points(project, device, &mut report);
+    Ok(report)
+}
+
+/// Bring the points of every envelope on `device`, a kind that keeps its own parameters, inside the
+/// ranges its parameters have now, and count those that moved.
+pub(super) fn conform_points(project: &mut Project, device: DeviceId, report: &mut EditReport) {
+    let device = DeviceRef::Chain(device);
+    let Project {
+        tracks,
+        definitions,
+        ..
+    } = project;
+    let outside =
+        |spec: &ParameterSpec, point: &Breakpoint| spec.check(point.value) != Ok(point.value);
+    for track in tracks {
+        // Read before writing: only a track with a point to move changes.
+        let specs: Vec<_> = (track.slots.iter())
             .filter_map(|slot| slot.clip.as_ref())
-            .flat_map(|clip| &clip.lanes)
-            .any(|lane| {
-                matches!(lane, Lane::Envelope(e) if e.target.device == DeviceRef::Chain(device))
+            .flat_map(|clip| clip.lanes.iter().filter_map(Lane::envelope))
+            .filter(|envelope| envelope.target.device == device)
+            .filter_map(|envelope| {
+                let spec = track.argument_spec(definitions, &envelope.target)?;
+                let moves = envelope.points.iter().any(|point| outside(&spec, point));
+                moves.then(|| (envelope.target.clone(), spec))
             })
-    };
-    for track in project.tracks.iter_mut().filter(|track| automates(track)) {
-        let lanes = track
-            .slots
-            .iter_mut()
-            .filter_map(|slot| slot.clip.as_mut())
-            .flat_map(|clip| clip.lanes.iter_mut());
-        for lane in lanes {
-            let Lane::Envelope(envelope) = lane else {
-                continue;
-            };
-            if envelope.target.device != DeviceRef::Chain(device) {
-                continue;
-            }
-            let Some(parameter) = ParticleParameter::from_key(&envelope.target.parameter.0) else {
-                continue;
-            };
-            let spec = parameter.spec(&bounds);
-            for point in &mut envelope.points {
-                let before = point.value;
-                point.value = spec
-                    .check(point.value.clamp(spec.min, spec.max))
-                    .unwrap_or(spec.default);
-                report.converted_points += usize::from(point.value != before);
+            .collect();
+        if specs.is_empty() {
+            continue;
+        }
+        for clip in track.slots.iter_mut().filter_map(|slot| slot.clip.as_mut()) {
+            for lane in &mut clip.lanes {
+                let Lane::Envelope(envelope) = lane else {
+                    continue;
+                };
+                let Some((_, spec)) = specs.iter().find(|(target, _)| *target == envelope.target)
+                else {
+                    continue;
+                };
+                for point in envelope
+                    .points
+                    .iter_mut()
+                    .filter(|point| outside(spec, point))
+                {
+                    let before = point.value;
+                    point.value = spec
+                        .check(point.value.clamp(spec.min, spec.max))
+                        .unwrap_or(spec.default);
+                    report.converted_points += usize::from(point.value != before);
+                }
             }
         }
     }
-    Ok(report)
 }

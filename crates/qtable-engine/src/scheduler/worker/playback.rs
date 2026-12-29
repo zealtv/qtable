@@ -342,6 +342,7 @@ impl Worker {
                     marks::span("automation.begin", "automation.end", HOUSEKEEPING, || {
                         self.stages.automation_values(now)
                     });
+                state.automation_at = Some(now);
                 if self.streams.any_live() || !state.generators.is_empty() {
                     state.generators = self.streams.status();
                 }

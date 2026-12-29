@@ -74,6 +74,7 @@ pub(super) fn policy(command: &SchedulerCommand) -> Policy {
     match command {
         SchedulerCommand::UpdateParameters(..) => Policy::Values,
         SchedulerCommand::FireEvent(..)
+        | SchedulerCommand::SendAll(_)
         | SchedulerCommand::Resolved(..)
         | SchedulerCommand::Shutdown => Policy::NonTemporal,
         SchedulerCommand::SetGlobalQuantisation(_) => Policy::EpochTiming,
@@ -250,6 +251,7 @@ pub(super) fn apply(
             }
         }
         SchedulerCommand::ReEnableAutomation(fields) => reenable = Some(fields),
+        SchedulerCommand::SendAll(device) => stages.send_all(device, effective),
         SchedulerCommand::FireEvent(track, event) => {
             let time = planner.fired_time(clock, track, effective);
             let set = (&*planner.project, planner.session);
@@ -345,7 +347,9 @@ pub(super) fn apply(
             }
         }
         SchedulerCommand::Resolved(output, address) => {
-            sender.insert_resolved(&output, address);
+            if sender.insert_resolved(&output, address) {
+                stages.another_receiver(output.id);
+            }
         }
         SchedulerCommand::UpdateProject(_) => unreachable!("raw projects checked above"),
         SchedulerCommand::UpdateValidatedProject(prepared) => {
@@ -358,12 +362,19 @@ pub(super) fn apply(
             marks::mark("update.planner");
             if updated.is_ok() {
                 oneshots.prune(&planner.project);
-                streams.update(&planner.project, effective);
+                // Let go of at once: held past the stages' update, it could be the last to hold the
+                // old chains and values, and free them on this thread.
+                let leaving = Some(stages.leaving(effective));
+                streams.update_leaving(&planner.project, effective, leaving.as_ref());
+                drop(leaving);
                 marks::mark("update.streams");
                 // Built before the command came: on the engine's thread for an engine edit, or
                 // above, after validation, for a raw project.
                 marks::mark("update.controls");
                 reaper.retire(stages.update(&planner.project, controls, effective, quiet));
+                if let Some(forgotten) = stages.take_forgotten() {
+                    reaper.retire(forgotten);
+                }
                 marks::mark("update.stages");
             }
             reaper.retire(previous);

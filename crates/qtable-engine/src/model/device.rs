@@ -15,6 +15,9 @@ mod pulse;
 #[cfg(feature = "test-kinds")]
 pub use pulse::{PULSE_BEAT_OUTPUT, PULSE_LEVEL, PULSE_LEVEL_OUTPUT, PulseDevice};
 
+mod delivery;
+pub use delivery::{DeliveryDevice, DeliveryHits, DeliveryParameter, DeliverySettings};
+
 mod monitor;
 pub use monitor::{MonitorDevice, MonitorView};
 
@@ -25,6 +28,9 @@ pub use particles::{
     ParticleForm, ParticleMotion, ParticleOutput, ParticleParameter, ParticleValues,
     ParticlesDevice, ParticlesSettings, PointField, TemplateArgument,
 };
+
+mod remap;
+pub use remap::{RemapDevice, RemapNumber, RemapOutside, RemapRow, RemapType};
 
 mod stream;
 pub use stream::{StreamClass, StreamDecl, StreamOutput};
@@ -96,6 +102,11 @@ pub enum DeviceKind {
     /// The track's own list of whole OSC messages, each fired by a hit, a hand or a mapping
     /// (`model/device/triggers.rs`).
     Triggers(TriggersDevice),
+    /// A Processor that drops repeats (`model/device/delivery.rs`; format 32).
+    Delivery(DeliveryDevice),
+    /// A Processor that moves numbers from one range to another (`model/device/remap.rs`;
+    /// format 32).
+    Remap(RemapDevice),
     /// A test-only kind that proves the parameter seam (`model/device/probe.rs`).
     #[cfg(feature = "test-kinds")]
     Probe(ProbeDevice),
@@ -173,6 +184,15 @@ impl Device {
         }
     }
 
+    /// The path variables it holds: a Surface's, or the one in a Remap's Send As.
+    pub fn path_variables(&self) -> &[PathVariable] {
+        match &self.kind {
+            DeviceKind::Surface(surface) => &surface.variables,
+            DeviceKind::Remap(remap) => remap.variable.as_slice(),
+            _ => &[],
+        }
+    }
+
     /// Device On as a parameter (`DEVICE_ON`), which every kind answers, generators included
     /// (decided 2026-12-11): one Bool toggle, 0 off and 1 on, with no address, so it sends nothing
     /// itself and gates what the device sends. A generator's stream reads it as playback has it.
@@ -229,6 +249,8 @@ impl DeviceKind {
             Self::Monitor(monitor) => KindParameters::Own(monitor),
             Self::Particles(particles) => KindParameters::Own(particles.as_ref()),
             Self::Triggers(triggers) => KindParameters::Own(triggers),
+            Self::Delivery(delivery) => KindParameters::Own(delivery),
+            Self::Remap(remap) => KindParameters::Own(remap),
             #[cfg(feature = "test-kinds")]
             Self::Probe(probe) => KindParameters::Own(probe),
             #[cfg(feature = "test-kinds")]
@@ -242,6 +264,8 @@ impl DeviceKind {
             Self::Monitor(monitor) => KindParametersMut::Own(monitor),
             Self::Particles(particles) => KindParametersMut::Own(particles.as_mut()),
             Self::Triggers(triggers) => KindParametersMut::Own(triggers),
+            Self::Delivery(delivery) => KindParametersMut::Own(delivery),
+            Self::Remap(remap) => KindParametersMut::Own(remap),
             #[cfg(feature = "test-kinds")]
             Self::Probe(probe) => KindParametersMut::Own(probe),
             #[cfg(feature = "test-kinds")]
@@ -267,7 +291,11 @@ impl DeviceKind {
     /// alone, so routes, faces and lanes never wait on a generator having run.
     pub fn stream(&self) -> Option<StreamDecl> {
         match self {
-            Self::Surface(_) | Self::Monitor(_) | Self::Triggers(_) => None,
+            Self::Surface(_)
+            | Self::Monitor(_)
+            | Self::Triggers(_)
+            | Self::Delivery(_)
+            | Self::Remap(_) => None,
             Self::Particles(particles) => Some(particles.stream()),
             #[cfg(feature = "test-kinds")]
             Self::Probe(_) => None,
@@ -285,6 +313,8 @@ impl DeviceKind {
             Self::Particles(_) => (DeviceRole::Source, true, true, false),
             // Sends OSC that clips play, as a Surface does; Device On is its one parameter.
             Self::Triggers(_) => (DeviceRole::Source, true, false, true),
+            // They act on what reaches them, whatever sent it, so any chain takes them.
+            Self::Delivery(_) | Self::Remap(_) => (DeviceRole::Processor, false, true, false),
             #[cfg(feature = "test-kinds")]
             Self::Probe(_) => (DeviceRole::Processor, false, true, false),
             #[cfg(feature = "test-kinds")]
@@ -303,8 +333,8 @@ impl DeviceKind {
     /// holds only a view and a filter, nothing worth a name of its own.
     pub fn has_presets(&self) -> bool {
         match self {
-            Self::Surface(_) | Self::Particles(_) | Self::Triggers(_) => true,
-            Self::Monitor(_) => false,
+            Self::Surface(_) | Self::Particles(_) | Self::Triggers(_) | Self::Remap(_) => true,
+            Self::Monitor(_) | Self::Delivery(_) => false,
             #[cfg(feature = "test-kinds")]
             Self::Probe(_) | Self::Pulse(_) => false,
         }
@@ -316,6 +346,8 @@ impl DeviceKind {
             Self::Monitor(_) => "Monitor",
             Self::Particles(_) => "Particles",
             Self::Triggers(_) => "Triggers",
+            Self::Delivery(_) => "Delivery",
+            Self::Remap(_) => "Remap",
             #[cfg(feature = "test-kinds")]
             Self::Probe(_) => "Probe",
             #[cfg(feature = "test-kinds")]
@@ -370,6 +402,8 @@ pub enum NewDevice {
     Triggers,
     Monitor,
     Particles,
+    Delivery,
+    Remap,
 }
 impl NewDevice {
     /// Every kind a Browser can add, in the order the Browser lists them within a role. A new
@@ -379,6 +413,8 @@ impl NewDevice {
         Self::Surface,
         Self::Triggers,
         Self::Particles,
+        Self::Remap,
+        Self::Delivery,
         Self::Monitor,
     ];
 
@@ -396,8 +432,10 @@ impl NewDevice {
         match self {
             Self::Surface => DeviceKind::Surface(SurfaceDevice::new(DefinitionId(0))),
             Self::Triggers => DeviceKind::Triggers(TriggersDevice::default()),
+            Self::Delivery => DeviceKind::Delivery(DeliveryDevice::default()),
             Self::Monitor => DeviceKind::Monitor(MonitorDevice::default()),
             Self::Particles => DeviceKind::Particles(Box::default()),
+            Self::Remap => DeviceKind::Remap(RemapDevice::default()),
         }
     }
 
@@ -584,8 +622,13 @@ impl Track {
                 }
                 particles.validate_with(address)?;
             }
-            if let DeviceKind::Triggers(triggers) = &device.kind {
-                triggers.validate_with(address, &device.name)?;
+            match &device.kind {
+                DeviceKind::Triggers(triggers) => {
+                    triggers.validate_with(address, &device.name)?;
+                }
+                DeviceKind::Delivery(delivery) => delivery.validate()?,
+                DeviceKind::Remap(remap) => remap.validate()?,
+                _ => {}
             }
         }
         Ok(())

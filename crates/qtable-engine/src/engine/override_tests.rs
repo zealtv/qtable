@@ -155,3 +155,50 @@ fn a_restore_that_differs_only_in_tempo_sends_the_tempo_and_no_full_update() {
     let commands = labels.iter().filter(|l| **l == "command.begin").count();
     assert_eq!(commands, 1, "only SetTempo: {labels:?}");
 }
+
+/// A value can set an open row of a Remap and can't open it again, so an undo has to send the row whole.
+#[test]
+fn an_undo_opens_the_row_a_hand_set_and_a_redo_sets_it_again() {
+    let receiver = TestReceiver::bind().unwrap();
+    let mut project = project(&receiver);
+    let mut row = RemapRow::new(1);
+    row.begin(None, Some(5.0));
+    let remap = RemapDevice {
+        rows: vec![row],
+        ..RemapDevice::default()
+    };
+    let held = Device::new(DeviceId(80), DeviceKind::Remap(remap));
+    project.tracks[0].devices.push(held);
+    let mut engine = Engine::new(project).unwrap();
+    let set = |engine: &mut Engine, parameter: ParameterRef, field: &str, value: f64| {
+        let edit = ProjectEdit::SetParameter {
+            target: parameter,
+            values: vec![(FieldKey(field.into()), value)],
+        };
+        engine.execute(Command::Edit(edit)).unwrap();
+    };
+    let level = level_field();
+    let row = ParameterRef {
+        track: TrackId(1),
+        device: DeviceRef::Chain(DeviceId(80)),
+        key: RemapRow::new(1).parameter_key(),
+    };
+    // What the level sends for `value`: 10 and ten times it, as the row leaves it.
+    let sends = |engine: &mut Engine, value: f64| {
+        set(engine, level.parameter.clone(), &level.field.0, value);
+        let sent = levels(&receiver, Duration::from_millis(150));
+        engine.execute(Command::Undo).unwrap();
+        levels(&receiver, Duration::from_millis(150));
+        *sent.last().expect("a level")
+    };
+    assert_eq!(sends(&mut engine, 0.5), 15.0);
+    set(&mut engine, row.clone(), "out-end", 4.0);
+    assert_eq!(sends(&mut engine, 0.25), 4.0);
+    engine.execute(Command::Undo).unwrap();
+    assert!(engine.project.is_open_row(&row));
+    engine.execute(Command::Redo).unwrap();
+    assert!(!engine.project.is_open_row(&row));
+    assert_eq!(sends(&mut engine, 0.25), 4.0);
+    engine.execute(Command::Undo).unwrap();
+    assert_eq!(sends(&mut engine, 0.75), 17.5);
+}

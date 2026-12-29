@@ -25,6 +25,8 @@ cargo test -p qtable-engine --lib -- \
     scheduler::jumps \
     scheduler::late \
     scheduler::output_stage \
+    scheduler::stage \
+    scheduler::same_sends \
     scheduler::turns \
     scheduler::backlog_turn \
     scheduler::oneshots \
@@ -48,6 +50,7 @@ cargo test -p qtable-engine \
     --test meter_feed \
     --test source_ref \
     --test monitor_device \
+    --test monitor_upstream \
     --test cross_output_turns \
     --test bundle_flush \
     --test launch_quantisation \

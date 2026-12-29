@@ -949,32 +949,28 @@ fn variable_span(variable: &PathVariable) -> String {
     format!("{}: {text}, {count} {}", variable.name, values(count))
 }
 
-/// The variable a VARIABLES cell (or the editor's Name and Values) stands for: a field of the
+/// The variable a module (or the editor's Name and Values) stands for, on a Surface or a Remap: a field of the
 /// reserved `TARGET_PATH` entry, keyed by the variable.
-fn subject_variable<'a>(
-    project: &'a Project,
-    subject: &Subject,
-) -> Option<(SurfaceView<'a>, &'a PathVariable)> {
+fn held_variable<'a>(project: &'a Project, subject: &Subject) -> Option<&'a PathVariable> {
     let Subject::SurfaceField(entry, key) = subject else {
         return None;
     };
     if !entry.is_parameter() || entry.key() != TARGET_PATH {
         return None;
     }
-    let (_, surface) = surface_of(project, entry.track(), entry.device()?)?;
-    let variable = surface.variable(&VariableKey(key.0.clone()))?;
-    Some((surface, variable))
+    let (_, device) = project.device(entry.device()?)?;
+    device.path_variable(&VariableKey(key.0.clone()))
 }
 
 /// What the Info View says first about a variable (design of 2026-12-09, Seeing it): on
 /// a variable, its name, span and value; on a hit's Variables field, its value or that it follows.
 /// The addresses follow these lines.
 pub(crate) fn variable_lines(project: &Project, subject: &Subject) -> Vec<String> {
-    if let Some((surface, variable)) = subject_variable(project, subject) {
+    if let Some(variable) = held_variable(project, subject) {
         return vec![
             format!("Variable {}", variable.name),
             variable_span(variable),
-            format!("Value: {}", surface.surface_value(variable).text()),
+            format!("Value: {}", variable.current().text()),
         ];
     }
     let Subject::Hit {
@@ -1270,9 +1266,10 @@ fn field_label(project: &Project, subject: &Subject) -> Option<String> {
 /// What a Monitor shows from where it sits, in words built from its chain (decided 2026-12-21):
 /// on a track, the clip's own messages and the devices to its left, then the devices after it,
 /// which it doesn't show. Other Monitors add nothing, so they go unnamed. On a Group, an Output or
-/// Main, its whole scope, wherever it sits.
+/// Main, its whole scope. A device that acts on what passes sends nothing of its own: it is named for
+/// what it has done to the messages by then, or does after (decided 2026-12-29).
 pub(crate) fn monitor_lines(project: &Project, subject: &Subject) -> Vec<String> {
-    use qtable_engine::model::{DeviceKind, TrackKind};
+    use qtable_engine::model::{Device, DeviceKind, DeviceRole, TrackKind};
     let Subject::Monitor(device) = subject else {
         return Vec::new();
     };
@@ -1284,24 +1281,38 @@ pub(crate) fn monitor_lines(project: &Project, subject: &Subject) -> Vec<String>
     }
     let whole = match track.kind {
         TrackKind::Track => None,
-        TrackKind::Group => Some("Shows every message its tracks send, wherever it sits."),
-        TrackKind::Output => Some("Shows every message sent to this Output, wherever it sits."),
-        TrackKind::Main => Some("Shows every message sent, wherever it sits."),
+        TrackKind::Group => Some("Shows every message its tracks send, as it reaches this place."),
+        TrackKind::Output => {
+            Some("Shows every message sent to this Output, as it reaches this place.")
+        }
+        TrackKind::Main => Some("Shows every message sent, as it reaches this place."),
     };
-    if let Some(whole) = whole {
-        return vec![whole.to_owned()];
-    }
     let at = track.device_index(*device).unwrap_or(0);
-    fn names(devices: &[qtable_engine::model::Device]) -> Vec<&str> {
+    fn names(devices: &[Device], role: DeviceRole) -> Vec<&str> {
         let mut names: Vec<&str> = Vec::new();
         for d in devices {
-            if !matches!(d.kind, DeviceKind::Monitor(_)) && !names.contains(&d.name.as_str()) {
+            let named = d.kind.capabilities().role == role
+                && !matches!(d.kind, DeviceKind::Monitor(_))
+                && !names.contains(&d.name.as_str());
+            if named {
                 names.push(&d.name);
             }
         }
         names
     }
-    let (before, after) = (names(&track.devices[..at]), names(&track.devices[at + 1..]));
+    let (left, right) = (&track.devices[..at], &track.devices[at + 1..]);
+    let acted = |devices, when| {
+        let names = names(devices, DeviceRole::Processor);
+        let acts = if names.len() == 1 { "acts" } else { "act" };
+        (!names.is_empty()).then(|| format!("{} {acts} on them {when}.", listed(&names)))
+    };
+    let acted = [acted(left, "first"), acted(right, "after it")];
+    if let Some(whole) = whole {
+        let whole = Some(whole.to_owned());
+        return [whole].into_iter().chain(acted).flatten().collect();
+    }
+    let sends = |devices| names(devices, DeviceRole::Source);
+    let (before, after) = (sends(left), sends(right));
     let mut lines = vec![if before.is_empty() {
         "Shows the clip's own messages only.".to_owned()
     } else {
@@ -1319,6 +1330,7 @@ pub(crate) fn monitor_lines(project: &Project, subject: &Subject) -> Vec<String>
             if after.len() == 1 { "isn't" } else { "aren't" }
         ));
     }
+    lines.extend(acted.into_iter().flatten());
     lines
 }
 
@@ -1453,6 +1465,11 @@ pub(crate) fn view(
             body = body.push(text(line).size(TEXT_SIZE));
         }
         for line in variable_lines(project, subject) {
+            body = body.push(text(line).size(TEXT_SIZE));
+        }
+        let span = (subject.parameter_field())
+            .and_then(|field| crate::device_chain::remap_face::span_line(project, &field));
+        if let Some(line) = span {
             body = body.push(text(line).size(TEXT_SIZE));
         }
         for line in monitor_lines(project, subject) {

@@ -1,5 +1,5 @@
 //! What an address carries, for a meter that draws each kind in its own way: a slider's number, a
-//! pad's two, a colour, a word, a hit. One pure function, `kind_of`, reads it from the project and
+//! pad's two, a colour, a word, a hit. `Kinds` reads it from the project and
 //! what the meter feed keeps of the address's latest message (`Band`: its source and its type tag).
 //!
 //! - **A Surface says.** The source leads to the parameter or event of the Surface that sent the
@@ -7,6 +7,9 @@
 //! - **Where nothing says** (a clip's own message, a Triggers row, a generator's stream, an Output's
 //!   own send, a source that has gone), the OSC types of the message do: numbers are numbers, a lone
 //!   `T` or `F` is a switch, text is a word and an OSC colour a colour.
+//! - **A Particles device knows its bounds**, so a point's x and y have those for a range (decided
+//!   2026-12-29); its other numbers have none.
+//! - **Behind a Remap** a number has the range it left that in (`way`), not the one its source declares.
 //! - **Never guessed** (decided 2026-12-29). Two numbers nothing declares are two numbers, not a pad;
 //!   three are three numbers, not a colour; text that reads `#FF8800` is a word. Such text is a
 //!   colour only where a Surface sends its colour as text.
@@ -16,11 +19,14 @@
 use qtable_engine::meter::{Arg, Band, LastArgs, NUMBERS};
 use qtable_engine::model::{
     ColourModel, Control, EntryKey, EnumOption, EventDef, FieldDef, FieldType, HitRef,
-    JointControl, JointKind, OscAddress, OscArgument, ParameterDef, PathValues, Project,
-    SurfaceView, TrackId,
+    JointControl, JointKind, OscAddress, OscArgument, ParameterDef, ParticleBounds, ParticleForm,
+    ParticleOutput, ParticlesSettings, PathValues, PointField, Project, SurfaceView,
+    TemplateArgument, TrackId,
 };
 use qtable_engine::sent::MessageKind;
 use qtable_engine::source::{KeyId, Source};
+
+mod way;
 
 /// The lowest and highest a number is declared to go.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -79,34 +85,69 @@ pub(crate) enum Kind {
     Hit { ranges: Ranges },
 }
 
-/// What `band`'s address carries, by its latest message.
-pub(crate) fn kind_of(project: &Project, band: &Band) -> Kind {
-    declared(project, band).unwrap_or_else(|| by_types(band.kind, &band.last_args))
+/// What addresses carry while the project stands as it does. Made for one read of the meters, whose rows
+/// share what it finds out about the ways out. A row asks again only when the project, its source or its
+/// types change (`meter_rows`).
+pub(crate) struct Kinds<'a> {
+    project: &'a Project,
+    ways: way::Ways<'a>,
+}
+
+impl<'a> Kinds<'a> {
+    pub(crate) fn new(project: &'a Project) -> Self {
+        let ways = way::Ways::default();
+        Self { project, ways }
+    }
+
+    /// What `band`'s address carries, by its latest message, where the meter of `strip` reads it.
+    pub(crate) fn of(&self, strip: TrackId, band: &Band) -> Kind {
+        way::behind_remaps(self.project, &self.ways, strip, band)
+            .unwrap_or_else(|| as_sent(self.project, band))
+    }
+}
+
+/// What the address carries as its source sends it.
+fn as_sent(project: &Project, band: &Band) -> Kind {
+    let declared = match says(project, band.source, &band.address) {
+        Says::Parameter(parameter) => of_fields(&parameter.fields),
+        Says::Event(event) => Some(of_event_fields(&event.fields)),
+        Says::Nothing => None,
+    };
+    declared.unwrap_or_else(|| {
+        let bounds = |argument| point_bounds(project, band.source, argument);
+        by_types(band.kind, &band.last_args, &bounds)
+    })
 }
 
 // ---- what a Surface says ----
 
-fn declared(project: &Project, band: &Band) -> Option<Kind> {
-    match band.source {
+/// What a Surface sent, or that none says.
+#[derive(Clone, Copy, Debug)]
+enum Says<'a> {
+    Parameter(&'a ParameterDef),
+    Event(&'a EventDef),
+    Nothing,
+}
+
+/// The entry of a Surface that `source` sent to `address`.
+fn says<'a>(project: &'a Project, source: Source, address: &str) -> Says<'a> {
+    let Some(view) = surface(project, source) else {
+        return Says::Nothing;
+    };
+    let event = match source {
         Source::Parameter { key, .. } => {
-            let view = surface(project, band.source)?;
-            let parameter = view
-                .parameters()
-                .iter()
-                .find(|p| KeyId::of(&p.key.0) == key)?;
-            of_parameter(parameter)
+            let mut parameters = view.parameters().iter();
+            let parameter = parameters.find(|p| KeyId::of(&p.key.0) == key);
+            return parameter.map_or(Says::Nothing, Says::Parameter);
         }
         Source::Control { key, .. } => {
-            let view = surface(project, band.source)?;
-            let event = view.events().iter().find(|e| KeyId::of(&e.key.0) == key)?;
-            Some(of_event(event))
+            let mut events = view.events().iter();
+            events.find(|e| KeyId::of(&e.key.0) == key)
         }
-        Source::Clip { track, .. } => {
-            let view = surface(project, band.source)?;
-            hit_event(project, track, &view, band).map(of_event)
-        }
+        Source::Clip { track, .. } => hit_event(project, track, &view, (source, address)),
         Source::Generator { .. } | Source::Output(_) => None,
-    }
+    };
+    event.map_or(Says::Nothing, Says::Event)
 }
 
 /// The Surface on the source's track that sent it.
@@ -124,7 +165,7 @@ fn hit_event<'a>(
     project: &Project,
     track: TrackId,
     view: &SurfaceView<'a>,
-    band: &Band,
+    (source, sent): (Source, &str),
 ) -> Option<&'a EventDef> {
     if let [only] = view.events() {
         return Some(only);
@@ -134,10 +175,10 @@ fn hit_event<'a>(
         destinations.iter().any(|destination| {
             project
                 .resolve_event_address(track, destination.id, &piece)
-                .is_some_and(|address| *address == *band.address)
+                .is_some_and(|address| *address == *sent)
         })
     };
-    let pinned = pins(project, track, view, band.source);
+    let pinned = pins(project, track, view, source);
     let exact = view.events().iter().find(|event| {
         sends_to(view.piece(&event.path))
             || pinned.iter().any(|(key, pins)| {
@@ -146,9 +187,8 @@ fn hit_event<'a>(
     });
     exact.or_else(|| {
         let mut ends = view.events().iter().filter(|event| match &event.path {
-            OscAddress::Absolute(path) => **path == *band.address,
-            OscAddress::Relative(path) => band
-                .address
+            OscAddress::Absolute(path) => path == sent,
+            OscAddress::Relative(path) => sent
                 .strip_suffix(path.trim_start_matches('/'))
                 .is_some_and(|rest| rest.ends_with('/')),
         });
@@ -247,12 +287,11 @@ fn whole_colour(at: usize) -> Kind {
     }
 }
 
-/// What a parameter carries: what the one control over all its arguments plays, else its numbers.
+/// What a parameter of these arguments carries: what the one control over all its arguments plays, else its numbers.
 /// An argument that sends a path variable's value has no control, so it doesn't count
 /// (`FieldDef::has_control`). None where the control's numbers lie past those a mark carries and
 /// nothing else is left to say.
-fn of_parameter(parameter: &ParameterDef) -> Option<Kind> {
-    let fields = &parameter.fields;
+fn of_fields(fields: &[FieldDef]) -> Option<Kind> {
     let own: Vec<usize> = (0..fields.len())
         .filter(|n| fields[*n].has_control())
         .collect();
@@ -320,14 +359,14 @@ fn of_field(field: &FieldDef, at: usize) -> Option<Kind> {
     })
 }
 
-/// What an event carries: a colour, a switch or a word where that is all it says, as a message
+/// What an event of these arguments carries: a colour, a switch or a word where that is all it says, as a message
 /// with no Surface reads (`by_types`), and else a hit with its numbers.
-fn of_event(event: &EventDef) -> Kind {
-    match &event.fields[..] {
+fn of_event_fields(fields: &[FieldDef]) -> Kind {
+    match fields {
         [field] if field.is_colour() || field.value_type != FieldType::Float => {
             match of_field(field, 0) {
                 Some(kind @ (Kind::Colour { .. } | Kind::Switch { .. } | Kind::Word)) => kind,
-                _ => hit(&event.fields),
+                _ => hit(fields),
             }
         }
         fields if !fields.is_empty() && fields.iter().all(|f| numbers_in(f) == 0) => Kind::Word,
@@ -341,9 +380,130 @@ fn hit(fields: &[FieldDef]) -> Kind {
     }
 }
 
+// ---- what a Particles device says ----
+
+/// The bounds a Particles device moves its points in, where `argument`, counted from 0, of a message from
+/// `source` is a point's x or y.
+fn point_bounds(project: &Project, source: Source, argument: usize) -> Option<Range> {
+    point_range(project, source, argument).and_then(Range::of)
+}
+
+fn point_range(project: &Project, source: Source, argument: usize) -> Option<[f64; 2]> {
+    let (field, bounds) = point_field(project, source, argument)?;
+    match field {
+        PointField::X => Some([bounds.x_min, bounds.x_max]),
+        PointField::Y => Some([bounds.y_min, bounds.y_max]),
+        _ => None,
+    }
+}
+
+/// The settings of the Particles device behind `source`, and which of its messages that is.
+fn point_output(project: &Project, source: Source) -> Option<(&ParticlesSettings, ParticleOutput)> {
+    let Source::Generator { track, device, key } = source else {
+        return None;
+    };
+    let mut devices = project.track(track)?.devices.iter();
+    let settings = &devices.find(|d| d.id == device)?.particles()?.settings;
+    let mut outputs = ParticleOutput::ALL.into_iter();
+    let output = outputs.find(|output| KeyId::of(output.key()) == key)?;
+    Some((settings, output))
+}
+
+/// What of a point `argument`, counted from 0, of a message from `source` carries, with the bounds of the
+/// Particles device that sent it.
+fn point_field(
+    project: &Project,
+    source: Source,
+    argument: usize,
+) -> Option<(PointField, &ParticleBounds)> {
+    let (settings, output) = point_output(project, source)?;
+    let arguments = &settings.template(output)?.arguments;
+    let argument = match (output, settings.form) {
+        // A count, then every point's arguments in turn.
+        (ParticleOutput::Update, ParticleForm::Frame) => {
+            argument.checked_sub(1)? % arguments.len().max(1)
+        }
+        _ => argument,
+    };
+    let TemplateArgument::Point { field, .. } = arguments.get(argument)? else {
+        return None;
+    };
+    Some((*field, &settings.bounds))
+}
+
+// ---- one argument, for a device that acts on it ----
+
+/// What the source of a message to `address` calls its `argument`, counted from 0, and the range it
+/// declares for it. An empty name is none. None where the source says nothing about its arguments.
+pub(crate) fn described(
+    project: &Project,
+    source: Source,
+    address: &str,
+    argument: usize,
+) -> Option<(String, Option<[f64; 2]>)> {
+    let fields = match source {
+        Source::Generator { .. } => return described_point(project, source, argument),
+        Source::Output(_) => return None,
+        Source::Parameter { key, .. } => {
+            let view = surface(project, source)?;
+            let mut parameters = view.parameters().iter();
+            &parameters.find(|p| KeyId::of(&p.key.0) == key)?.fields
+        }
+        Source::Control { key, .. } => {
+            let view = surface(project, source)?;
+            let mut events = view.events().iter();
+            &events.find(|e| KeyId::of(&e.key.0) == key)?.fields
+        }
+        Source::Clip { track, .. } => {
+            let view = surface(project, source)?;
+            &hit_event(project, track, &view, (source, address))?.fields
+        }
+    };
+    let field = fields.get(argument)?;
+    let name = match (&field.name, &field.variable) {
+        (name, None) if name.is_empty() => letter(fields, argument).unwrap_or_default().to_owned(),
+        (name, Some(variable)) if name.is_empty() => variable.clone(),
+        (name, _) => name.clone(),
+    };
+    let range = match field.control {
+        _ if !field.has_control() => None,
+        Control::Slider | Control::Dial | Control::NumberBox => field.range,
+        Control::Toggle => Some([0.0, 1.0]),
+        Control::Enum => {
+            options_range(&field.options).map(|range| [range.low, range.high].map(f64::from))
+        }
+        Control::Text | Control::Colour => None,
+    };
+    Some((name, range))
+}
+
+/// What a control over several arguments calls one of them that has no name of its own.
+fn letter(fields: &[FieldDef], argument: usize) -> Option<&'static str> {
+    let (first, joint) = JointControl::taking(fields, argument)?;
+    let letters: &[&str] = match joint.kind {
+        JointKind::Xy => &["X", "Y"],
+        JointKind::Colour(colour) => &colour.model.letters(),
+        JointKind::Span => &["Low", "High"],
+    };
+    letters.get(argument - first).copied()
+}
+
+fn described_point(
+    project: &Project,
+    source: Source,
+    argument: usize,
+) -> Option<(String, Option<[f64; 2]>)> {
+    let (field, _) = point_field(project, source, argument)?;
+    Some((
+        field.name().to_owned(),
+        point_range(project, source, argument),
+    ))
+}
+
 // ---- what the types say ----
 
-fn by_types(kind: MessageKind, args: &LastArgs) -> Kind {
+/// `bounds` gives the range of the number in an argument, if anything says one.
+fn by_types(kind: MessageKind, args: &LastArgs, bounds: &dyn Fn(usize) -> Option<Range>) -> Kind {
     let tag = args.types();
     match tag {
         [b'r'] => return whole_colour(0),
@@ -352,9 +512,9 @@ fn by_types(kind: MessageKind, args: &LastArgs) -> Kind {
     }
     let mut count = 0;
     let mut ranges = Ranges::default();
-    for letter in tag {
+    for (argument, letter) in tag.iter().enumerate() {
         let (numbers, range) = match letter {
-            b'i' | b'f' | b'h' | b'd' => (1, None),
+            b'i' | b'f' | b'h' | b'd' => (1, bounds(argument)),
             b'T' | b'F' => (1, Some(Range::UNIT)),
             b'r' => (4, Some(Range::BYTE)),
             _ => (0, None),

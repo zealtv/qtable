@@ -33,13 +33,15 @@ use super::SchedulerEvent;
 use super::events::EventSink;
 use super::output_stage::{OutputStages, bundle};
 use super::reaper::Reaper;
+use super::stage::Leaving;
+use super::stage::Mark;
 use super::values::Values;
 use crate::generator::{Block, Fault, Faults, RunClock, StreamId};
 use crate::model::{DeviceId, Project, StreamClass, StreamDecl, Track, TrackId};
 use crate::sender::{OscSender, osc_type};
 use crate::sent::MessageKind;
 use crate::source::Source;
-use route::Stamped;
+use route::{Passed, Stamped};
 use stream::{GONE_BY, RouteSpec, Stream};
 
 /// Blocks the queue from the generator thread holds; its sender `try_send`s and never waits.
@@ -57,6 +59,12 @@ const HOUSEKEEP_EVERY: Duration = Duration::from_millis(10);
 /// a tick's first packet went at most 0.63 ms late (p99 0.56 ms), behind a cluster of clip events
 /// or a jump.
 pub(super) const STREAM_CLEARANCE: Duration = Duration::from_micros(250);
+
+/// The most messages one pass takes past the processors on their way (decided 2026-12-29). A Delivery may
+/// drop every one, so a pass that only stopped at a packet would go through all that is due on every
+/// route, while a hit may fall due `STREAM_CLEARANCE` after it began. As measured on 2026-12-29, at the slow
+/// speed of a Mac at rest, a message that a Delivery drops took 2.8 µs: 64 of them take 0.18 ms.
+pub(super) const LOOKED_AT_A_PASS: usize = 64;
 
 /// The block queue: the sender is the generator thread's, the receiver the scheduler's.
 pub(crate) fn channel() -> (SyncSender<Block>, Receiver<Block>) {
@@ -104,6 +112,11 @@ pub(super) struct Streams {
     going: Vec<Stream>,
     /// The next route to offer a packet, counting across live then going streams' routes.
     turn: usize,
+    /// Room for what comes out of the stage, kept between messages.
+    passed: Vec<OscMessage>,
+    /// The last `next_packet` stopped at `LOOKED_AT_A_PASS` with nothing to send, and goes on with the
+    /// next pass.
+    pub(super) unfinished: bool,
     /// When `housekeep` last ran.
     housekept: Option<Instant>,
     /// Stamped blocks no route holds any more, for the reaper.
@@ -197,6 +210,28 @@ fn device_on(values: &Values, id: StreamId, at: Instant) -> bool {
     values.device_on(id.track, id.device, at, 0.0)
 }
 
+/// Where a message of a stream goes under Bundle.
+enum Fit {
+    /// Into this packet, taking so many bytes.
+    Bundled(usize),
+    /// Too large for any bundle: it goes plain, counted, as a frame's would.
+    Alone,
+    /// This packet has no room left for it.
+    Next,
+}
+
+/// Where `message` goes from a packet that holds `size` bytes, or none yet (`empty`).
+fn fit(message: &OscMessage, size: usize, empty: bool) -> Fit {
+    let element = bundle::element_size(message).unwrap_or(usize::MAX);
+    if empty && bundle::HEADER_SIZE.saturating_add(element) > bundle::MTU {
+        Fit::Alone
+    } else if size.saturating_add(element) > bundle::MTU {
+        Fit::Next
+    } else {
+        Fit::Bundled(element)
+    }
+}
+
 fn kind_of(class: StreamClass) -> MessageKind {
     match class {
         // A held value, superseded by the next tick's: a receiver holds a value until the next.
@@ -212,6 +247,8 @@ impl Streams {
             live: Vec::new(),
             going: Vec::new(),
             turn: 0,
+            passed: Vec::new(),
+            unfinished: false,
             housekept: None,
             spent: Vec::new(),
             refused: Vec::new(),
@@ -316,7 +353,14 @@ impl Streams {
     /// each generator device on a clip track, routes and addresses rebuilt. A stream whose device
     /// or track went starts going; one whose declaration changed goes too, its successor at a new
     /// epoch taking its place.
-    pub(super) fn update(&mut self, project: &Project, now: Instant) {
+    ///
+    /// `leaving` is the way out as it stood before the edit: what goes keeps it.
+    pub(super) fn update_leaving(
+        &mut self,
+        project: &Project,
+        now: Instant,
+        leaving: Option<&Leaving>,
+    ) {
         let mut live = Vec::new();
         for track in project.clip_tracks() {
             for device in &track.devices {
@@ -337,6 +381,7 @@ impl Streams {
                     Some(index) => {
                         let mut stream = self.live.swap_remove(index);
                         if let Some(successor) = stream.declare(decl, epoch, now) {
+                            stream.leaving = leaving.cloned();
                             self.going.push(std::mem::replace(&mut stream, successor));
                         }
                         stream
@@ -349,8 +394,14 @@ impl Streams {
         }
         for mut gone in std::mem::replace(&mut self.live, live) {
             gone.depart(now);
+            gone.leaving = leaving.cloned();
             self.going.push(gone);
         }
+    }
+
+    /// `update_leaving` where nothing goes yet, or a test doesn't ask which way.
+    pub(super) fn update(&mut self, project: &Project, now: Instant) {
+        self.update_leaving(project, now, None);
     }
 
     /// Every stream's gate at `at`, after a command applied (and its automation sync): open while
@@ -548,6 +599,11 @@ impl Streams {
     /// A live stream's route waits while a going stream of the same id has work due to the same
     /// output (`held_behind`): the old instance's or shape's End for a slot goes before the new
     /// one's Start reusing it, whatever the turn.
+    /// Where a processor stands on the way, a message passes it first and the packet is filled from
+    /// what came out, whatever its size and number; what doesn't fit waits at the front of its route.
+    /// A route whose messages are all dropped sends nothing, and the next one has the turn. Past
+    /// `LOOKED_AT_A_PASS` messages it sends what it has, or gives None and sets `unfinished`, so that the
+    /// worker looks at its hits before it goes on.
     pub(super) fn next_packet(
         &mut self,
         now: Instant,
@@ -556,6 +612,8 @@ impl Streams {
         resolved: &dyn Fn(&Track) -> bool,
     ) -> Option<StreamPacket> {
         let total: usize = self.all().map(|stream| stream.routes.len()).sum();
+        let mut looked = 0;
+        self.unfinished = false;
         for step in 0..total {
             let index = (self.turn + step) % total;
             let (stream, route) = self.locate(index);
@@ -569,13 +627,13 @@ impl Streams {
                 Locator::Going(s) => &mut self.going[s],
             };
             let track = stream.id.track;
-            #[cfg(feature = "dev-hooks")]
             let id = stream.id;
             let Stream {
                 routes,
                 classes,
                 ends,
                 sources,
+                leaving,
                 ..
             } = stream;
             let route = &mut routes[route];
@@ -583,12 +641,17 @@ impl Streams {
                 if project.destination(route.output).is_some() {
                     self.unresolved = Some(route.output);
                 }
+                if !route.passed.is_empty() {
+                    route.counts.unresolved += route.passed.drain(..).count() as u64;
+                    stages.doubt(route.output);
+                }
                 while route.peek(now, classes, ends, None).is_some() {
                     route.unresolved();
                 }
                 continue;
             };
             let bundles = stages.bundles(output.id);
+            let passes = stages.stream_passes(output.id, leaving.as_ref());
             let mut messages = Vec::new();
             let mut packet_sources = Vec::new();
             let mut size = bundle::HEADER_SIZE;
@@ -596,13 +659,103 @@ impl Streams {
             let mut oversize = false;
             #[cfg(feature = "dev-hooks")]
             let mut tick = None;
-            while let Some(class) =
-                route.peek(now, classes, ends, stages.stream_budget(output.id).as_mut())
-            {
+            loop {
+                if let Some(next) = route.passed.front() {
+                    if packet_class.is_some_and(|first| first != next.class) {
+                        break;
+                    }
+                    if bundles {
+                        let parts = route.passed.iter().take(next.parts);
+                        let parts = parts.map(|passed| &passed.message);
+                        if next.parts > 1
+                            && !messages.is_empty()
+                            && bundle::wants_another(parts, size, bundle::MTU)
+                        {
+                            break;
+                        }
+                        match fit(&next.message, size, messages.is_empty()) {
+                            Fit::Bundled(element) => size += element,
+                            Fit::Alone => oversize = true,
+                            Fit::Next => break,
+                        }
+                    }
+                    let next = route.passed.pop_front().expect("a passed message");
+                    #[cfg(feature = "dev-hooks")]
+                    if tick.is_none() {
+                        tick = Some(timing::PacketTick {
+                            stream: id,
+                            tick: next.tick,
+                            due: next.at + route.offset,
+                            ends: false,
+                        });
+                    }
+                    packet_class = Some(next.class);
+                    packet_sources.push(next.source);
+                    messages.push(next.message);
+                    if !bundles || oversize {
+                        break;
+                    }
+                    continue;
+                }
+                if looked == LOOKED_AT_A_PASS {
+                    break;
+                }
+                let Some(class) = route.peek(
+                    now,
+                    classes,
+                    ends,
+                    stages.stream_budget(output.id, id).as_mut(),
+                ) else {
+                    break;
+                };
                 if packet_class.is_some_and(|first| first != class) {
                     break;
                 }
                 let (stamped, message) = route.message().expect("a peeked message");
+                if passes {
+                    looked += 1;
+                    let beat = stamped.at;
+                    #[cfg(feature = "dev-hooks")]
+                    let block = stamped.block.tick;
+                    let output_index = usize::from(message.output);
+                    let Some(address) = route.addresses.get(output_index).cloned().flatten() else {
+                        route.unresolved();
+                        continue;
+                    };
+                    let built = OscMessage {
+                        addr: address,
+                        args: message.args.iter().map(osc_type).collect(),
+                    };
+                    route.advance(class, now, stages.stream_budget(output.id, id).as_mut());
+                    let source = sources[output_index];
+                    let mark = Mark {
+                        source,
+                        kind: kind_of(class),
+                        again: false,
+                        ends: ends.get(output_index) == Some(&true),
+                    };
+                    stages.pass_stream(
+                        output.id,
+                        built,
+                        mark,
+                        beat,
+                        now,
+                        leaving.as_ref(),
+                        &mut self.passed,
+                    );
+                    let parts = self.passed.len();
+                    let passed = self.passed.drain(..).enumerate();
+                    route.passed.extend(passed.map(|(part, message)| Passed {
+                        message,
+                        parts: if part == 0 { parts } else { 0 },
+                        class,
+                        source,
+                        at: beat,
+                        #[cfg(feature = "dev-hooks")]
+                        tick: block,
+                    }));
+                    continue;
+                }
                 #[cfg(feature = "dev-hooks")]
                 if tick.is_none() {
                     tick = Some(timing::PacketTick {
@@ -612,8 +765,6 @@ impl Streams {
                         ends: false,
                     });
                 }
-                #[cfg(not(feature = "dev-hooks"))]
-                let _ = stamped;
                 let output_index = usize::from(message.output);
                 let Some(address) = route.addresses.get(output_index).cloned().flatten() else {
                     route.unresolved();
@@ -624,19 +775,13 @@ impl Streams {
                     args: message.args.iter().map(osc_type).collect(),
                 };
                 if bundles {
-                    let element = bundle::element_size(&built).unwrap_or(usize::MAX);
-                    if messages.is_empty()
-                        && bundle::HEADER_SIZE.saturating_add(element) > bundle::MTU
-                    {
-                        // Too large for any bundle: it goes plain, counted, as a frame's would.
-                        oversize = true;
-                    } else if size.saturating_add(element) > bundle::MTU {
-                        break;
-                    } else {
-                        size += element;
+                    match fit(&built, size, messages.is_empty()) {
+                        Fit::Bundled(element) => size += element,
+                        Fit::Alone => oversize = true,
+                        Fit::Next => break,
                     }
                 }
-                route.advance(class, now, stages.stream_budget(output.id).as_mut());
+                route.advance(class, now, stages.stream_budget(output.id, id).as_mut());
                 packet_class = Some(class);
                 packet_sources.push(sources[output_index]);
                 messages.push(built);
@@ -646,13 +791,23 @@ impl Streams {
             }
             stages.count_stream(output.id, route.take_budget(), u64::from(oversize));
             let Some(class) = packet_class else {
+                if looked == LOOKED_AT_A_PASS {
+                    // The others have their turn first, and this one goes on where it stopped.
+                    self.turn = index + 1;
+                    self.unfinished = true;
+                    return None;
+                }
                 continue;
             };
             self.turn = index + 1;
             #[cfg(feature = "dev-hooks")]
-            let tick = tick.map(|tick| timing::PacketTick {
-                ends: route.message().map(|(next, _)| next.block.tick) != Some(tick.tick),
-                ..tick
+            let tick = tick.map(|tick| {
+                let waiting = route.passed.front().map(|next| next.tick);
+                let next = waiting.or_else(|| route.message().map(|(next, _)| next.block.tick));
+                timing::PacketTick {
+                    ends: next != Some(tick.tick),
+                    ..tick
+                }
             });
             let packet = if bundles && !oversize {
                 OscPacket::Bundle(OscBundle {
@@ -693,7 +848,9 @@ impl Streams {
                 routes
                     .iter_mut()
                     .filter(|route| route.output == output)
-                    .any(|route| route.peek(now, classes, ends, None).is_some())
+                    .any(|route| {
+                        !route.passed.is_empty() || route.peek(now, classes, ends, None).is_some()
+                    })
             })
     }
 
@@ -714,7 +871,8 @@ impl Streams {
     }
 
     /// Send the next packet of stream work due at `now`. Returns whether a packet went (or
-    /// failed); the worker then starts its next pass.
+    /// failed), or the look for one stopped short (`LOOKED_AT_A_PASS`); the worker then starts its next
+    /// pass.
     pub(super) fn dispatch(
         &mut self,
         now: Instant,
@@ -726,7 +884,7 @@ impl Streams {
     ) -> bool {
         let resolved = |output: &Track| sender.is_resolved(output);
         let Some(packet) = self.next_packet(now, project, stages, &resolved) else {
-            return false;
+            return self.unfinished;
         };
         let Some(output) = project.destination(packet.output) else {
             return false;
@@ -736,7 +894,10 @@ impl Streams {
         match stages.stream(sender, output, &packet.packet, packet.kind, &packet.sources) {
             Ok(bytes) if bytes > 0 => activity.record(output.id, Some(packet.track), now),
             Ok(_) => {}
-            Err(error) => tx.send(SchedulerEvent::Error(error)),
+            Err(error) => {
+                stages.doubt(output.id);
+                tx.send(SchedulerEvent::Error(error));
+            }
         }
         #[cfg(feature = "dev-hooks")]
         if stages.diagnostics

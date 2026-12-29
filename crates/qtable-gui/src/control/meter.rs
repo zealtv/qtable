@@ -13,7 +13,7 @@ use super::meter_score::{self, Inks, Score};
 use super::theme::{faded, shade, tint};
 use super::{ControlKind, Interaction, Look, SizeRole, State, Theme};
 use crate::control::pixels::{Frame, Pixels};
-use iced::{Color, Point, Rectangle, Size};
+use iced::{Color, Point, Rectangle, Size, Vector};
 
 /// What colour the meter's marks take, and whether the well is lit at all.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -133,6 +133,9 @@ impl Meter {
 
     /// Peak and flow's marks: the dim column, the bright bar, the peak line, and the budget tick.
     fn paint_level(&self, frame: &mut Frame, bounds: Rectangle, look: &Look) {
+        // Centred, the column begins between two points, which on a plain screen are pixels.
+        let left = column(bounds).x;
+        let bounds = bounds + Vector::new(frame.pixels().place(left) - left, 0.0);
         let finite = |value: f32| if value.is_finite() { value } else { 0.0 };
         let marks = Marks {
             flow: finite(self.marks.flow),

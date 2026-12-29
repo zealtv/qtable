@@ -10,6 +10,15 @@ pub(super) fn power(curve: f32) -> f64 {
     2.0_f64.powf(4.0 * f64::from(curve))
 }
 
+/// How far along its way from 0 to 1 a line bent by `curve` stands, `way` of the way along.
+pub(super) fn bend(way: f64, curve: f32) -> f64 {
+    if curve == 0.0 {
+        way
+    } else {
+        way.powf(power(curve))
+    }
+}
+
 /// A part of a line: how far it rises in all, and how far it has at each of `Fit::places`.
 pub(super) struct Part<const N: usize> {
     pub rise: f64,

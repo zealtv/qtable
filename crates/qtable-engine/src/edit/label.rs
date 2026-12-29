@@ -1,5 +1,5 @@
 //! Names for the undo history: what the status bar says an undo or redo took back.
-use super::{DefinitionEdit, LaneEdit, ProjectEdit, SurfaceEdit, TriggersEdit};
+use super::{DefinitionEdit, LaneEdit, ProjectEdit, RemapEdit, SurfaceEdit, TriggersEdit};
 
 /// The steps that bring in Surfaces with values of their own and send none of them: an import
 /// (decided 2026-12-08) and a preset's load (decided 2026-12-22). The edit, its undo and its redo
@@ -40,7 +40,17 @@ impl ProjectEdit {
                 "Set Device Activator"
             }
             ProjectEdit::SetMonitor { .. } => "Set Monitor",
+            ProjectEdit::SetDelivery { .. } => "Set Delivery",
             ProjectEdit::SetParticles { .. } => "Set Particles",
+            ProjectEdit::EditRemap { edit, .. } => match edit {
+                RemapEdit::SetMessages(_) | RemapEdit::Pick { .. } => "Set Messages",
+                RemapEdit::SetOutside(_) => "Set Outside",
+                RemapEdit::SetSendAs(_) => "Set Send As",
+                RemapEdit::SetVariableValues(_) => "Set Variable Values",
+                RemapEdit::AddRow(_) => "Add Number",
+                RemapEdit::SetRow { .. } => "Set Number",
+                RemapEdit::RemoveRow { .. } => "Delete Number",
+            },
             ProjectEdit::EditSurface { edit, .. } => match edit {
                 SurfaceEdit::AddVariable { .. } => "Add Variable",
                 SurfaceEdit::RemoveVariable(_) => "Delete Variable",

@@ -448,6 +448,24 @@ fn an_event_argument_follows_the_stored_value_and_validates_as_a_mapping_target(
 }
 
 #[test]
+fn send_all_is_a_press_a_delivery_alone_has() {
+    let mut project = project();
+    let track = TrackId(2);
+    let device = Device::new(DeviceId(7), DeviceKind::Delivery(DeliveryDevice::default()));
+    let name = project.track(track).unwrap().name.clone();
+    project.track_mut(track).unwrap().devices.push(device);
+    let control = |track, device| ControlRef::SendAll { track, device };
+    let described = describe_control(&project, &control(track, DeviceId(7))).unwrap();
+    assert_eq!(described.path, format!("{name} / Delivery"));
+    assert_eq!(described.label, "Send All");
+    let value = describe_value(&project, &control(track, DeviceId(7))).unwrap();
+    assert_eq!(value.kind, ControlKind::Bang);
+    // Not a Surface's, and not one on another track.
+    assert!(describe_value(&project, &control(TrackId(1), DeviceId(5))).is_none());
+    assert!(describe_value(&project, &control(TrackId(1), DeviceId(7))).is_none());
+}
+
+#[test]
 fn deleted_ids_no_longer_describe() {
     let project = project();
     for control in [
@@ -510,6 +528,10 @@ fn every_kind_of_control_round_trips_through_its_canonical_address() {
         ControlRef::Argument(FieldRef::probe_level(TrackId(2))),
         event(),
         event_argument("flag"),
+        ControlRef::SendAll {
+            track: TrackId(2),
+            device: DeviceId(7),
+        },
         ControlRef::ClipSlot {
             track: TrackId(2),
             scene: SceneId(11),

@@ -72,7 +72,10 @@ fn device(library: &Library, kind: NewDevice) -> &PresetFolder {
 #[test]
 fn every_device_with_presets_has_a_folder_and_a_missing_library_is_an_empty_one() {
     let library = scan_over(Some(Path::new("/nowhere/at/all")), &[]);
-    assert_eq!(drawn(&library), "Control Surface/\nTriggers/\nParticles/\n");
+    assert_eq!(
+        drawn(&library),
+        "Control Surface/\nTriggers/\nParticles/\nRemap/\n"
+    );
     assert!(library.devices.iter().all(|(_, folder)| folder.is_empty()));
     assert_eq!(library.unreadable, []);
     assert_eq!(scan_over(None, &[]), library);
@@ -105,6 +108,7 @@ Particles/
  Old/
   Drift
  Drift (shipped)
+Remap/
 "
     );
     let surfaces = device(&library, NewDevice::Surface);
@@ -141,7 +145,7 @@ fn only_preset_files_are_listed_and_an_empty_folder_is_kept() {
     let library = scan_over(Some(&scratch.0), &[]);
     assert_eq!(
         drawn(&library),
-        "Control Surface/\nTriggers/\n Later/\n Cues\n Loud\nParticles/\n"
+        "Control Surface/\nTriggers/\n Later/\n Cues\n Loud\nParticles/\nRemap/\n"
     );
     assert!(!device(&library, NewDevice::Triggers).is_empty());
 }
@@ -165,6 +169,7 @@ Triggers/
   Up/
   Cue
 Particles/
+Remap/
 ";
     assert_eq!(drawn(&library), expected);
 }

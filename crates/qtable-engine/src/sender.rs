@@ -154,6 +154,13 @@ pub struct OscSender {
     tap: Option<SentTap>,
     /// The meters' summary of each message sent; always on.
     meter: Option<MeterTap>,
+    /// Test only: every datagram handed to the socket, by output, for a test that compares what
+    /// two runs send byte for byte.
+    #[cfg(test)]
+    pub(crate) wire: Option<Vec<(TrackId, Vec<u8>)>>,
+    /// Test only: every send fails, as on a network that has gone.
+    #[cfg(test)]
+    pub(crate) fails: bool,
 }
 
 impl OscSender {
@@ -175,6 +182,10 @@ impl OscSender {
             outputs: HashMap::new(),
             tap: None,
             meter: None,
+            #[cfg(test)]
+            wire: None,
+            #[cfg(test)]
+            fails: false,
         })
     }
 
@@ -269,12 +280,12 @@ impl OscSender {
         true
     }
 
-    /// Cache an endpoint resolved elsewhere (the resolver thread).
-    pub fn insert_resolved(&mut self, output: &Track, address: SocketAddr) {
+    /// Cache an endpoint resolved elsewhere (the resolver thread). True where the output had another.
+    pub fn insert_resolved(&mut self, output: &Track, address: SocketAddr) -> bool {
         let Some(destination) = output.destination() else {
-            return;
+            return false;
         };
-        self.outputs.insert(
+        let before = self.outputs.insert(
             output.id,
             ResolvedEndpoint {
                 host: destination.host.clone(),
@@ -282,6 +293,7 @@ impl OscSender {
                 address,
             },
         );
+        before.is_some_and(|before| before.address != address)
     }
 
     /// Encode and send a packet, returning the datagram's byte count.
@@ -325,6 +337,14 @@ impl OscSender {
             io::Error::new(io::ErrorKind::AddrNotAvailable, "output is unresolved")
         })?;
         let encoded = began.map(|_| Instant::now());
+        #[cfg(test)]
+        if self.fails {
+            return Err(io::Error::from(io::ErrorKind::NetworkUnreachable));
+        }
+        #[cfg(test)]
+        if let Some(wire) = &mut self.wire {
+            wire.push((output.id, bytes.clone()));
+        }
         let sent = self.socket.send_to(&bytes, address);
         if let (Some(timing), Some(began), Some(encoded)) = (timing, began, encoded) {
             timing.encode += encoded - began;

@@ -99,7 +99,11 @@ pub fn clamp_period(asked: Duration) -> Duration {
 #[cfg_attr(not(feature = "test-kinds"), allow(unused_variables))]
 pub fn build(kind: &DeviceKind, carry: Option<Box<dyn Generator>>) -> Option<Box<dyn Generator>> {
     match kind {
-        DeviceKind::Surface(_) | DeviceKind::Monitor(_) | DeviceKind::Triggers(_) => None,
+        DeviceKind::Surface(_)
+        | DeviceKind::Monitor(_)
+        | DeviceKind::Triggers(_)
+        | DeviceKind::Delivery(_)
+        | DeviceKind::Remap(_) => None,
         DeviceKind::Particles(device) => Some(Box::new(Particles::build(device, carry))),
         #[cfg(feature = "test-kinds")]
         DeviceKind::Probe(_) => None,

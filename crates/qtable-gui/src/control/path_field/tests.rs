@@ -487,3 +487,63 @@ fn shortening_preserves_ownership_across_and_within_pieces() {
         vec![("...".into(), Ownership::Inherited)]
     );
 }
+
+/// A press on the arrow at the end of a path field opens its list and leaves the text alone; a press
+/// before it still puts the caret in the field.
+#[test]
+fn the_arrow_of_a_path_field_takes_its_own_presses() {
+    use crate::control::widgets::PathMenu;
+    for (from_right, sent) in [(5.0, 0), (30.0, 0), (107.0, 1)] {
+        let focus = ControlFocus::<TestKey>::default();
+        let controls = Controls::new(LIVE_DARK, &focus);
+        let kind = PathField {
+            placeholder: "Everything",
+            prefix: Prefix::default(),
+            absolute: None,
+            subject: TrackId(1),
+            end_when_idle: true,
+            flash: None,
+        };
+        let id = ControlId::field(View::Mixer, TestKey(3));
+        let mut element = controls.path_with_menu(
+            Control::new(id, TestHelp::Path, kind),
+            "/pad",
+            |_| TestMessage::Tick,
+            (TestMessage::Tick, TestMessage::Commit),
+            PathMenu {
+                rows: vec![("/pad/xy".into(), Default::default())],
+                width: 110.0,
+                on_choose: Box::new(|_| TestMessage::Cancel),
+            },
+        );
+        let renderer = renderer();
+        let mut tree = Tree::new(&element);
+        let size = Size::new(110.0, 20.0);
+        let limits = layout::Limits::new(Size::ZERO, size);
+        let node = element
+            .as_widget_mut()
+            .layout(&mut tree, &renderer, &limits);
+        let mut messages = vec![];
+        element.as_widget_mut().update(
+            &mut tree,
+            &Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            Layout::new(&node),
+            mouse::Cursor::Available(iced::Point::new(size.width - from_right, 10.0)),
+            &renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut Shell::new(&mut messages),
+            &Rectangle::with_size(size),
+        );
+        let commits = messages.iter().filter(|m| matches!(m, TestMessage::Commit));
+        assert_eq!(commits.count(), sent, "{from_right} px from the right");
+        let bounds = Rectangle::with_size(size);
+        let list = element.as_widget_mut().overlay(
+            &mut tree,
+            Layout::new(&node),
+            &renderer,
+            &bounds,
+            iced::Vector::ZERO,
+        );
+        assert_eq!(list.is_some(), from_right == 5.0, "{from_right}");
+    }
+}

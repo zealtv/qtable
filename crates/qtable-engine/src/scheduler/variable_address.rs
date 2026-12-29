@@ -202,6 +202,39 @@ impl VariableAddress {
         steps
     }
 
+    /// The steps here of a send that `was`, perhaps another edition of this address, made at `steps`:
+    /// each variable at the value it had then, found by its key, and one that `was` didn't place as it
+    /// stands `now`. None where a variable no longer holds the value it had: nothing sends there any more.
+    pub fn carried(
+        &self,
+        was: Option<(&Self, &Steps)>,
+        now: impl FnOnce() -> Steps,
+    ) -> Option<Steps> {
+        let Some((was, steps)) = was else {
+            return Some(now());
+        };
+        if std::ptr::eq(self, was) {
+            return Some(*steps);
+        }
+        let mut carried = [0; FieldDef::MAX_ARGUMENTS];
+        let mut standing = None;
+        let mut now = Some(now);
+        for &i in &self.placed {
+            let variable = &self.variables[i];
+            let mut placed = was.placed.iter();
+            let held = placed.find(|&&held| was.variables[held].key == variable.key);
+            carried[i] = match held {
+                Some(&held) => {
+                    let values = &was.variables[held].values;
+                    values.step_in(steps[held], &variable.values)?
+                }
+                None => standing
+                    .get_or_insert_with(|| now.take().map(|now| now()).unwrap_or_default())[i],
+            };
+        }
+        Some(carried)
+    }
+
     /// The steps a send takes where no instant can be named (one before the clock's start).
     pub fn stored(&self) -> Steps {
         self.stored

@@ -1,6 +1,7 @@
 //! What each enabled parameter wants sent to each recipient: address, mapped value, send mode,
 //! Threshold and delay. The output stages do the sending, on frames.
 use super::output_stage::slot::Settings;
+use super::stage::Chains;
 use super::variable_address::VariableAddress;
 use super::*;
 use crate::model::{Definition, DefinitionId, DeviceRef, FieldRef, ParameterKey, Track};
@@ -38,6 +39,9 @@ pub(super) struct Controls {
     templates: Templates,
     /// Every control a setter line of the set may write (`Project::setter_targets`).
     targets: Arc<[FieldRef]>,
+    /// The ways out past the set's processors; None where it has none. Not a control, but built,
+    /// carried and freed as they are.
+    chains: Option<Arc<Chains>>,
 }
 
 /// What a send needs from one definition entry, whichever Surface uses it. It depends on the
@@ -232,12 +236,19 @@ impl Controls {
                 }
             })
             .collect();
+        let sources: Vec<_> = sources;
+        let chains = Chains::of(project, &sources, self.chains.as_ref());
         Self {
             sources,
             solo,
             templates,
             targets: self.rebuilt_targets(project),
+            chains,
         }
+    }
+
+    pub fn chains(&self) -> Option<&Arc<Chains>> {
+        self.chains.as_ref()
     }
 
     /// The controls `project`'s setter lines write; the same list where they are the same ones.

@@ -178,6 +178,9 @@ fn still_valid(app: &App, overlay: &Overlay) -> bool {
             MenuTarget::TriggerRow(id, key) => {
                 !crate::device_chain::triggers_face::menu_rows(app, *id, key).is_empty()
             }
+            MenuTarget::RemapRow(id, argument) => {
+                !crate::device_chain::remap_face::menu_rows(app, *id, *argument).is_empty()
+            }
             MenuTarget::Device(id) => project.device(*id).is_some(),
             MenuTarget::UseDefinition(id) => {
                 project.device(*id).is_some_and(|(_, d)| d.is_surface())

@@ -968,3 +968,61 @@ fn a_refresh_whose_send_at_play_is_off_repeats_only_the_last_send() {
     slot.drop_value();
     assert!(!refreshes(&mut slot, ms(start, 120)), "a value dropped");
 }
+
+/// What a frame at `at` ms picks, sent: the value and whether it is marked as said again.
+fn picked(slot: &mut Slot, start: Instant, at: u64, refresh: bool) -> Option<(f32, bool)> {
+    let at = ms(start, at);
+    let pick = slot
+        .prepare(at, FRAME, &[], refresh, &Values::default())
+        .pick?;
+    let SendValue::Float(value) = pick.value.0[0] else {
+        panic!("expected float");
+    };
+    slot.sent_at(pick.value, at);
+    Some((value, pick.again))
+}
+
+#[test]
+fn a_refresh_that_sends_a_held_change_says_something_new() {
+    let start = Instant::now();
+    let mut slot = slot(start, settings(SendMode::Continuous, 0.1, 0.0));
+    slot.edit(5.0, ms(start, 1));
+    assert_eq!(picked(&mut slot, start, 20, false), Some((5.0, false)));
+    // Too small a change to go at once: the Refresh takes it before it settles.
+    slot.edit(5.05, ms(start, 39));
+    assert_eq!(picked(&mut slot, start, 40, true), Some((5.05, false)));
+    assert_eq!(picked(&mut slot, start, 60, true), Some((5.05, true)));
+}
+
+#[test]
+fn a_mark_stays_with_the_value_it_was_made_for() {
+    let start = Instant::now();
+    let fresh = || {
+        let mut slot = slot(start, continuous());
+        slot.edit(5.0, ms(start, 1));
+        assert_eq!(picked(&mut slot, start, 20, false), Some((5.0, false)));
+        slot
+    };
+    // Play says the value again.
+    let mut slot = fresh();
+    slot.start(ms(start, 30));
+    assert_eq!(picked(&mut slot, start, 40, false), Some((5.0, true)));
+    // The control moves before Play's or a moved receiver's resend has gone: a new value goes.
+    for resend in [Slot::start, Slot::resend] {
+        let mut slot = fresh();
+        resend(&mut slot, ms(start, 30));
+        slot.edit(6.0, ms(start, 35));
+        assert_eq!(picked(&mut slot, start, 40, false), Some((6.0, false)));
+        // And back again: the resend's own value.
+        let mut slot = fresh();
+        resend(&mut slot, ms(start, 30));
+        slot.edit(6.0, ms(start, 33));
+        slot.edit(5.0, ms(start, 35));
+        assert_eq!(picked(&mut slot, start, 40, false), Some((5.0, true)));
+    }
+    // Play before a change has gone doesn't make it an old one.
+    let mut slot = fresh();
+    slot.edit(6.0, ms(start, 30));
+    slot.start(ms(start, 35));
+    assert_eq!(picked(&mut slot, start, 40, false), Some((6.0, false)));
+}

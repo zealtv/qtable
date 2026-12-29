@@ -1,5 +1,6 @@
 use super::*;
-use crate::control::{LIVE_DARK, LIVE_LIGHT};
+use crate::control::pixels::Pixels;
+use crate::control::{LIVE_DARK, LIVE_LIGHT, Theme};
 use crate::control_focus::{ControlOwner, View};
 use crate::device_chain::typing_tests::Window;
 use crate::drafts::ControlId;
@@ -40,11 +41,17 @@ impl Drop for File {
     }
 }
 
+/// `theme` as the app draws it at 100 %, on the screen it starts on.
+fn shown(theme: Theme) -> Theme {
+    let pixels = Pixels::of(crate::zoom::SCREEN_SCALE, 1.0);
+    Theme { pixels, ..theme }
+}
+
 #[test]
 fn a_theme_chosen_in_the_pane_shows_at_once_and_survives_a_restart() {
     let file = File::new("chosen");
     let mut app = file.started();
-    assert_eq!(app.theme, LIVE_DARK, "no file yet");
+    assert_eq!(app.theme, shown(LIVE_DARK), "no file yet");
     app.open_overlay(Overlay::Settings(Tab::Display));
     let mut window = Window::new(app);
     let dropdown = ControlId::action(View::Settings, "settings-theme", ControlOwner::Song);
@@ -61,14 +68,14 @@ fn a_theme_chosen_in_the_pane_shows_at_once_and_survives_a_restart() {
         let at = OFFERED.iter().position(|offered| *offered == choice);
         let below = face.y + face.height + row * (at.unwrap() as f32 + 0.5);
         window.click(iced::Point::new(face.center_x(), below));
-        assert_eq!(window.app.theme, colours, "{choice}");
+        assert_eq!(window.app.theme, shown(colours), "{choice}");
         assert!(window.app.overlay.is_some(), "the pane stays open");
     }
     assert!(!window.app.is_dirty(), "it is no part of the set");
     let app = file.started();
     assert_eq!(
         (app.theme, app.remote.theme()),
-        (LIVE_LIGHT, ThemeChoice::Light)
+        (shown(LIVE_LIGHT), ThemeChoice::Light)
     );
     assert_eq!(app.status.message(), None);
 }
@@ -80,7 +87,7 @@ fn a_theme_not_offered_opens_dark_says_so_and_stays_in_the_file() {
     let mut app = file.started();
     assert_eq!(
         (app.theme, app.remote.theme()),
-        (LIVE_DARK, ThemeChoice::Dark)
+        (shown(LIVE_DARK), ThemeChoice::Dark)
     );
     let said = "Theme Solar in the settings file isn't offered; using Dark.";
     assert_eq!(app.status.message(), Some(said));

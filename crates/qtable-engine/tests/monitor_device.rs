@@ -1,7 +1,7 @@
-//! The Monitor device through the engine: what each track kind's Monitor sees, that the send
-//! tap runs while the set holds a Monitor that is on and stops when the last one goes or is
-//! turned off (also across a load and across undo and redo), its stored settings and filter,
-//! and its place in the chain and the file.
+//! The Monitor device through the engine: what each track kind's Monitor sees at its own place, that
+//! it records while it is on and leaves the socket's tap to its watchers, when its record goes and
+//! when it stays (an edit, a stop, off, undo and redo, a load), its stored settings and filter, and
+//! its place in the chain and the file.
 use qtable_engine::edit::ProjectEdit;
 use qtable_engine::engine::{Command, Engine};
 use qtable_engine::file;
@@ -155,9 +155,15 @@ fn each_track_kind_sees_its_own_slice_of_what_was_sent() {
     let on_output_b = add_monitor(&mut engine, OUT_B);
     let main = engine.project().main.id;
     let on_main = add_monitor(&mut engine, main);
-    // A second Monitor in the same chain is allowed and sees the same.
+    // A second Monitor in the same chain is allowed. After the first, which changes nothing, it
+    // sees the same, on every kind of track.
     let second_on_track = add_monitor(&mut engine, TrackId(1));
     assert_ne!(on_track, second_on_track);
+    let seconds: Vec<_> = [(on_group, GROUP), (on_output_a, OUT_A), (on_main, main)]
+        .into_iter()
+        .map(|(first, track)| (first, add_monitor(&mut engine, track)))
+        .chain([(on_track, second_on_track)])
+        .collect();
     engine.poll_events();
     play(&mut engine);
     until(&engine, |engine| {
@@ -189,6 +195,15 @@ fn each_track_kind_sees_its_own_slice_of_what_was_sent() {
         "Main: everything"
     );
 
+    for (first, second) in seconds {
+        assert_eq!(addresses(&engine, first), addresses(&engine, second));
+        assert_eq!(
+            engine.monitor_recent(first, 1000),
+            engine.monitor_recent(second, 1000),
+            "message for message"
+        );
+    }
+
     let log: Vec<_> = engine
         .monitor_recent(on_group, 1000)
         .unwrap()
@@ -208,26 +223,20 @@ fn each_track_kind_sees_its_own_slice_of_what_was_sent() {
 }
 
 #[test]
-fn the_tap_runs_while_the_set_holds_a_monitor_and_stops_after_the_last_one() {
+fn a_monitor_reads_its_place_and_leaves_the_sockets_tap_to_its_watchers() {
     let receiver = TestReceiver::bind().unwrap();
     let mut engine = Engine::new(project(receiver.addr().port())).unwrap();
-    engine.poll_events();
-    play(&mut engine);
-    receiver
-        .wait_for_messages(4, Duration::from_secs(3))
-        .unwrap();
-    engine.poll_events();
-    assert_eq!(logged(&engine), 0, "no Monitor, no tap");
-
     let monitor = add_monitor(&mut engine, TrackId(1));
     let other = add_monitor(&mut engine, TrackId(2));
-    until(&engine, |engine| count(engine, monitor) >= 2);
-    assert!(
-        count(&engine, monitor) >= 2,
-        "a Monitor switches the tap on"
-    );
+    engine.poll_events();
+    play(&mut engine);
+    until(&engine, |engine| {
+        count(engine, monitor) >= 2 && count(engine, other) >= 2
+    });
+    assert!(count(&engine, monitor) >= 2 && count(&engine, other) >= 2);
+    assert_eq!(logged(&engine), 0, "a Monitor in a chain needs no tap");
 
-    // Removing one of two leaves the tap on.
+    // Removing one leaves the other reading.
     engine
         .execute(Command::Edit(ProjectEdit::RemoveDevices {
             devices: vec![monitor],
@@ -235,9 +244,9 @@ fn the_tap_runs_while_the_set_holds_a_monitor_and_stops_after_the_last_one() {
         .unwrap();
     let before = count(&engine, other);
     until(&engine, |engine| count(engine, other) > before);
-    assert!(count(&engine, other) > before, "still on for the other");
+    assert!(count(&engine, other) > before, "the other still reads");
 
-    // A watcher holds the tap on after the last Monitor goes, and releasing it ends it.
+    // A watcher runs the tap, Monitor or none, and releasing it ends it.
     let watch = engine.watch_sent();
     engine
         .execute(Command::Edit(ProjectEdit::RemoveDevices {
@@ -247,10 +256,10 @@ fn the_tap_runs_while_the_set_holds_a_monitor_and_stops_after_the_last_one() {
     assert!(!engine.project().has_monitor());
     let held = logged(&engine);
     until(&engine, |engine| logged(engine) > held);
-    assert!(logged(&engine) > held, "a watcher keeps it on");
+    assert!(logged(&engine) > held, "a watcher runs it");
     drop(watch);
     engine.poll_events();
-    assert_eq!(logged(&engine), 0, "no Monitor, no watcher: off");
+    assert_eq!(logged(&engine), 0, "no watcher: off");
     engine.execute(Command::Stop).unwrap();
 }
 
@@ -273,7 +282,7 @@ fn hear(engine: &Engine, receiver: &TestReceiver, heard: &mut usize, more: usize
 }
 
 #[test]
-fn an_off_monitor_does_not_run_the_tap_and_turning_it_on_does() {
+fn an_off_monitor_records_nothing_and_turning_it_on_starts_it_empty() {
     let receiver = TestReceiver::bind().unwrap();
     let mut engine = Engine::new(project(receiver.addr().port())).unwrap();
     let monitor = add_monitor(&mut engine, TrackId(1));
@@ -286,20 +295,100 @@ fn an_off_monitor_does_not_run_the_tap_and_turning_it_on_does() {
     hear(&engine, &receiver, &mut heard, 8);
     std::thread::sleep(Duration::from_millis(50));
     engine.poll_events();
-    assert_eq!(logged(&engine), 0, "Device Off: the tap stays off");
+    assert_eq!(count(&engine, monitor), 0, "Device Off: nothing");
 
     set_active(&mut engine, monitor, true);
     until(&engine, |engine| count(engine, monitor) >= 2);
-    assert!(count(&engine, monitor) >= 2, "Device On switches it on");
+    assert!(count(&engine, monitor) >= 2, "Device On: it reads");
 
     set_active(&mut engine, monitor, false);
-    engine.poll_events();
-    assert_eq!(logged(&engine), 0, "Device Off again: off, log emptied");
+    until(&engine, |engine| count(engine, monitor) == 0);
+    assert_eq!(count(&engine, monitor), 0, "Device Off again: forgotten");
     engine.execute(Command::Stop).unwrap();
 }
 
 #[test]
-fn loading_a_set_with_a_monitor_and_undoing_or_redoing_its_add_switch_the_tap() {
+fn a_monitor_its_clips_lane_turns_on_keeps_the_launch() {
+    // Polled as fast as can be, while the published Device On still says off.
+    for _ in 0..3 {
+        let receiver = TestReceiver::bind().unwrap();
+        let mut set = project(receiver.addr().port());
+        let mut monitor = NewDevice::Monitor.build(DeviceId(50), &mut set.definitions);
+        monitor.active = false;
+        let track = set.track_mut(TrackId(1)).unwrap();
+        track.devices.push(monitor);
+        let clip = track.slots[0].clip.as_mut().unwrap();
+        clip.events.truncate(1);
+        clip.lanes.push(Lane::Envelope(AutomationEnvelope {
+            region: None,
+            target: ArgumentRef {
+                device: DeviceRef::Chain(DeviceId(50)),
+                parameter: ParameterKey(DEVICE_ON.into()),
+                field: FieldKey(DEVICE_ON_FIELD.into()),
+            },
+            points: vec![Breakpoint::new(BeatTime(0), 1.0)],
+        }));
+        let mut engine = Engine::new(set).unwrap();
+        engine
+            .execute(Command::LaunchClip {
+                track: TrackId(1),
+                slot: 0,
+            })
+            .unwrap();
+        engine.execute(Command::Play).unwrap();
+        let launched = Instant::now();
+        while launched.elapsed() < Duration::from_millis(200) {
+            engine.poll_events();
+            std::thread::sleep(Duration::from_micros(500));
+        }
+        assert_eq!(count(&engine, DeviceId(50)), 1, "the launch's one hit");
+        engine.execute(Command::Stop).unwrap();
+    }
+}
+
+#[test]
+fn a_monitors_record_outlives_edits_and_stops() {
+    let receiver = TestReceiver::bind().unwrap();
+    let mut engine = Engine::new(project(receiver.addr().port())).unwrap();
+    let monitor = add_monitor(&mut engine, TrackId(1));
+    engine.poll_events();
+    play(&mut engine);
+    until(&engine, |engine| count(engine, monitor) >= 2);
+    engine.execute(Command::Stop).unwrap();
+    // What was on its way when the stop was asked for has gone by then.
+    std::thread::sleep(Duration::from_millis(100));
+    engine.poll_events();
+    let held = count(&engine, monitor);
+    assert!(held >= 2, "a stop keeps it");
+
+    // An edit elsewhere, one of its own, and a move along the chain of a device beside it.
+    let other = add_monitor(&mut engine, TrackId(1));
+    engine
+        .execute(Command::Edit(ProjectEdit::SetMonitor {
+            device: monitor,
+            settings: MonitorDevice {
+                view: MonitorView::Log,
+                ..MonitorDevice::default()
+            },
+        }))
+        .unwrap();
+    engine
+        .execute(Command::Edit(ProjectEdit::RemoveDevices {
+            devices: vec![other],
+        }))
+        .unwrap();
+    engine.poll_events();
+    assert_eq!(count(&engine, monitor), held, "edits keep it");
+
+    // Another set, or this one opened again, starts it empty.
+    let same = engine.project().clone();
+    engine.execute(Command::LoadProject(same)).unwrap();
+    engine.poll_events();
+    assert_eq!(count(&engine, monitor), 0, "a load forgets it");
+}
+
+#[test]
+fn a_loaded_monitor_reads_and_one_undone_and_redone_starts_empty() {
     let receiver = TestReceiver::bind().unwrap();
     let port = receiver.addr().port();
     let mut engine = Engine::new(project(port)).unwrap();
@@ -319,7 +408,7 @@ fn loading_a_set_with_a_monitor_and_undoing_or_redoing_its_add_switch_the_tap() 
     assert!(count(&engine, DeviceId(900)) >= 2, "a loaded Monitor reads");
     engine.execute(Command::Stop).unwrap();
 
-    // Adding one, undoing the add (off) and redoing it (on).
+    // Adding one, undoing the add and redoing it.
     let mut engine = Engine::new(project(port)).unwrap();
     let monitor = add_monitor(&mut engine, TrackId(1));
     engine.poll_events();
@@ -329,11 +418,12 @@ fn loading_a_set_with_a_monitor_and_undoing_or_redoing_its_add_switch_the_tap() 
     engine.execute(Command::Undo).unwrap();
     assert!(!engine.project().has_monitor());
     engine.poll_events();
-    assert_eq!(logged(&engine), 0, "undo of the add: off, log empty");
+    assert!(engine.monitor_table(monitor, Instant::now()).is_none());
     engine.execute(Command::Redo).unwrap();
     assert!(engine.project().has_monitor());
-    until(&engine, |engine| logged(engine) >= 2);
-    assert!(logged(&engine) >= 2, "redo: on again");
+    assert_eq!(count(&engine, monitor), 0, "redo: empty");
+    until(&engine, |engine| count(engine, monitor) >= 2);
+    assert!(count(&engine, monitor) >= 2, "and it reads again");
     engine.execute(Command::Stop).unwrap();
 }
 

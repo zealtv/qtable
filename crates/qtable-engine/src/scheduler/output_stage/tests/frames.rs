@@ -277,7 +277,8 @@ fn clip_events_go_at_once_and_count_against_their_output() {
             now,
             &|| None,
         )
-        .unwrap();
+        .unwrap()
+        .expect("no processor drops it");
     assert_eq!(rig.values(&p, 0), vec![0.25]);
     assert_eq!(
         rig.stages.counts(TrackId(2)),

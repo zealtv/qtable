@@ -32,6 +32,7 @@ const STORED_TYPES: &[&str] = &[
     "ColourControl",
     "Definition",
     "DefinitionSource",
+    "DeliveryDevice",
     "Destination",
     "Device",
     "EntrySource",
@@ -69,6 +70,8 @@ const STORED_TYPES: &[&str] = &[
     "Project",
     "ProjectFile",
     "Region",
+    "RemapDevice",
+    "RemapRow",
     "RemoteMapping",
     "Scene",
     "SceneFollowActions",
@@ -102,7 +105,8 @@ fn sources() -> Vec<PathBuf> {
             }
         }
     }
-    paths.sort();
+    // The smallest first: a shape is planted in the first set that holds it, which is loaded whole for it.
+    paths.sort_by_cached_key(|path| (fs::metadata(path).unwrap().len(), path.clone()));
     assert!(paths.len() >= 15, "fixtures went missing: {paths:?}");
     assert!(
         paths

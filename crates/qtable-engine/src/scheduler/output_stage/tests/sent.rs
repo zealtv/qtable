@@ -18,7 +18,7 @@ fn hit(
     value: f32,
     due: Instant,
 ) -> io::Result<usize> {
-    rig.stages.event(
+    let sent = rig.stages.event(
         &mut rig.sender,
         tx,
         &p.outputs[0],
@@ -26,7 +26,8 @@ fn hit(
         due,
         Instant::now(),
         &|| None,
-    )
+    )?;
+    Ok(sent.expect("no processor drops it"))
 }
 
 /// The `Sent` reports waiting, as (due, lateness), and whether any error was reported.

@@ -24,6 +24,9 @@ struct Host {
     chosen: Vec<u32>,
     owner: u64,
     width: f32,
+    extras: Vec<Extra>,
+    live: bool,
+    left: f32,
 }
 
 const WIDTH: f32 = 80.0;
@@ -41,6 +44,9 @@ impl Host {
             chosen: vec![],
             owner: 0,
             width: WIDTH,
+            extras: vec![],
+            live: false,
+            left: 0.0,
         }
     }
 
@@ -59,7 +65,11 @@ impl Host {
         );
         let picker = widgets::picker(looks, self.options.clone(), self.selected, |n| n)
             .width(self.width)
+            .extras(self.extras.clone())
+            .left(self.left)
             .owner(self.owner);
+        let picker = if self.live { picker.live() } else { picker };
+        let picker = iced::widget::row![iced::widget::Space::new().width(self.left), picker];
         let root = iced::widget::column![iced::widget::Space::new().height(self.above), picker];
         let cache = std::mem::take(&mut self.cache);
         let mut ui = UserInterface::build(root, self.size, cache, &mut self.renderer);
@@ -265,9 +275,182 @@ fn a_narrow_boxs_list_is_as_wide_as_its_longest_word() {
     assert_eq!(host.chosen, [1]);
 }
 
+/// Five rows in two blocks: the third dimmed with a note, a rule above the fourth.
+fn blocks(selected: u32) -> Host {
+    let mut host = Host::new(5, Some(selected), ROOMY, 0.0);
+    host.extras = vec![Extra::default(); 5];
+    host.extras[2].disabled = true;
+    host.extras[2].note = Some("no room".into());
+    host.extras[3].rule = true;
+    host.open();
+    host
+}
+
+#[test]
+fn the_arrows_pass_a_dimmed_row_and_the_pointer_chooses_neither_it_nor_a_rule() {
+    use Named::{ArrowDown, ArrowUp, Enter};
+    for (from, key, lands) in [(1, ArrowDown, 3), (3, ArrowUp, 1)] {
+        let mut host = blocks(from);
+        host.key(key);
+        host.key(Enter);
+        assert_eq!(host.chosen, [lands], "{from} {key:?}");
+    }
+    // The face is 20 px high, a row 20 and the rule's own room 9.
+    let (dimmed, rule, after) = (70.0, 84.0, 99.0);
+    let mut host = blocks(1);
+    for y in [dimmed, rule] {
+        assert_eq!(host.click(Point::new(10.0, y)), Status::Captured);
+        assert!(host.is_open(), "{y}");
+        assert_eq!(host.chosen, []);
+    }
+    // Nothing is lit under a pointer on the dimmed row, so Return chooses nothing.
+    let position = Point::new(10.0, dimmed);
+    host.cursor = position;
+    host.events(&[Event::Mouse(mouse::Event::CursorMoved { position })]);
+    host.key(Enter);
+    assert_eq!(host.chosen, []);
+    host.click(Point::new(10.0, after));
+    assert_eq!(host.chosen, [3]);
+}
+
+#[test]
+fn a_list_is_wide_enough_for_its_notes() {
+    let at = Point::new(100.0, 30.0);
+    for (note, chosen) in [(None, &[][..]), (Some("no room: 16 values at most"), &[0])] {
+        let mut host = Host::new(2, None, ROOMY, 0.0);
+        host.extras = vec![
+            Extra {
+                note: note.map(Into::into),
+                ..Extra::default()
+            };
+            2
+        ];
+        host.open();
+        host.click(at);
+        assert_eq!(host.chosen, chosen, "{note:?}");
+    }
+}
+
+/// An open list whose options come and go by themselves, of these to begin with.
+fn live(options: &[u32]) -> Host {
+    let mut host = Host::new(0, None, ROOMY, 0.0);
+    host.live = true;
+    host.options = options.to_vec();
+    host.open();
+    host
+}
+
+impl Host {
+    /// Moves the pointer to a row of a list whose rows have notes, or off the list.
+    fn point(&mut self, row: Option<usize>) {
+        let y = row.map_or(390.0, |row| 25.0 + 20.0 * row as f32);
+        let position = Point::new(10.0, y);
+        self.cursor = position;
+        self.events(&[Event::Mouse(mouse::Event::CursorMoved { position })]);
+    }
+
+    /// With a note on every row, which makes each 20 px high.
+    fn noted(mut self, note: &str) -> Self {
+        self.note(note);
+        self
+    }
+
+    fn note(&mut self, note: &str) {
+        let extra = Extra {
+            note: Some(note.to_owned().into()),
+            ..Extra::default()
+        };
+        self.extras = vec![extra; self.options.len()];
+    }
+}
+
+#[test]
+fn a_live_list_keeps_its_rows_in_place_while_its_options_change_order_and_notes() {
+    let mut host = live(&[10, 20, 30]).noted("1");
+    host.point(Some(1));
+    // What came last is first now, one is new, and the notes read otherwise.
+    host.options = vec![40, 30, 20, 10];
+    host.note("2.5 a longer note");
+    assert!(host.is_open());
+    host.click(Point::new(10.0, 45.0));
+    assert_eq!(host.chosen, [20], "the row under the pointer");
+}
+
+#[test]
+fn a_live_list_takes_new_options_at_its_end_only_while_no_row_is_lit() {
+    let mut host = live(&[10, 20]).noted("1");
+    host.point(Some(0));
+    host.options = vec![30, 10, 20];
+    host.note("1");
+    assert!(host.is_open());
+    assert_eq!(host.click(Point::new(10.0, 65.0)), Status::Captured);
+    assert_eq!(
+        host.chosen,
+        [],
+        "a press where the third would stand only closes"
+    );
+
+    let mut host = live(&[10, 20]).noted("1");
+    host.options = vec![30, 10, 20];
+    host.note("1");
+    host.point(None);
+    host.click(Point::new(10.0, 65.0));
+    assert_eq!(host.chosen, [30]);
+}
+
+#[test]
+fn an_option_that_goes_from_a_live_list_is_dimmed_under_the_pointer_and_leaves_otherwise() {
+    let mut host = live(&[10, 20]).noted("1");
+    host.point(Some(0));
+    host.options = vec![20];
+    host.note("1");
+    host.click(Point::new(10.0, 25.0));
+    assert_eq!(host.chosen, []);
+    assert!(host.is_open());
+    host.click(Point::new(10.0, 45.0));
+    assert_eq!(host.chosen, [20], "the other kept its place");
+
+    let mut host = live(&[10, 20]).noted("1");
+    host.options = vec![20];
+    host.note("1");
+    host.point(None);
+    host.click(Point::new(10.0, 25.0));
+    assert_eq!(host.chosen, [20]);
+}
+
+#[test]
+fn a_live_list_closes_when_another_control_stands_in_its_place() {
+    let mut host = live(&[10, 20]);
+    host.owner = 1;
+    assert!(!host.is_open());
+}
+
+#[test]
+fn a_list_can_begin_left_of_its_face() {
+    let mut host = Host::new(3, None, ROOMY, 0.0);
+    host.left = 60.0;
+    host.width = 14.0;
+    host.cursor = Point::new(65.0, 5.0);
+    host.click(Point::new(65.0, 5.0));
+    assert!(host.is_open());
+    // The second row, under what stands to the left of the face.
+    host.click(Point::new(3.0, 45.0));
+    assert_eq!(host.chosen, [1]);
+}
+
 #[test]
 fn a_list_closes_when_its_control_changes_under_it() {
-    let changes: [fn(&mut Host); 4] = [
+    let changes: [fn(&mut Host); 5] = [
+        // A row that can't be chosen any more.
+        |host| {
+            host.extras = vec![
+                Extra {
+                    disabled: true,
+                    ..Extra::default()
+                };
+                5
+            ]
+        },
         // Another control in its place, with the same options and the same one chosen.
         |host| host.owner = 1,
         |host| host.options.truncate(3),

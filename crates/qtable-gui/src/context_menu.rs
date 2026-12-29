@@ -48,6 +48,8 @@ pub(crate) enum MenuTarget {
         qtable_engine::model::DeviceId,
         qtable_engine::model::EntryKey,
     ),
+    /// A row of a Remap, by the argument it takes.
+    RemapRow(qtable_engine::model::DeviceId, u8),
     Device(qtable_engine::model::DeviceId),
     /// A Surface's Use Definition… list.
     UseDefinition(qtable_engine::model::DeviceId),
@@ -514,6 +516,9 @@ pub(crate) fn current_entries(app: &App, target: MenuTarget) -> Vec<Entry> {
         MenuTarget::SurfaceEntry(id, key) => entry_menu::rows(app, id, &key),
         MenuTarget::TriggerRow(id, key) => {
             crate::device_chain::triggers_face::menu_rows(app, id, &key)
+        }
+        MenuTarget::RemapRow(id, argument) => {
+            crate::device_chain::remap_face::menu_rows(app, id, argument)
         }
         MenuTarget::Device(id) => crate::device_chain::menu_entries(app, id),
         MenuTarget::UseDefinition(id) => {

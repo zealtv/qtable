@@ -120,6 +120,8 @@ pub(super) const ALL: &[Scene] = &[
         shown(surface_of_two_arguments().0).sized(WIDE)
     }),
     ("surface-variable-added", surface_variable_added),
+    ("surface-control-menu", surface_control_menu),
+    ("surface-values-added", surface_values_added),
     ("surface-number", || shown(boxes::surface_number())),
     ("particles", || shown(boxes::particles())),
     ("particles-argument", particles_argument),
@@ -138,6 +140,24 @@ pub(super) const ALL: &[Scene] = &[
     ("pads-map", pads_map),
     ("pads-hit", pads_hit),
     ("pads-off", pads_off),
+    ("delivery", || delivery(true)),
+    ("delivery-closed", || delivery(false)),
+    ("delivery-off", delivery_off),
+    ("delivery-map", delivery_map),
+    ("remap", || remap(true)),
+    ("remap-closed", || remap(false)),
+    ("remap-many", remap_many),
+    ("remap-open", || remap_freq(true, None)),
+    ("remap-open-closed", || remap_freq(false, None)),
+    ("remap-just-set", || remap_freq(true, Some(2000.0))),
+    ("remap-new", || remap_new(true)),
+    ("remap-new-closed", || remap_new(false)),
+    ("remap-split", || remap_split(true)),
+    ("remap-split-closed", || remap_split(false)),
+    ("remap-variable", || remap_send_as(true, "0..48")),
+    ("remap-variable-closed", || {
+        remap_send_as(false, "strings, brass, choir")
+    }),
     ("devices", devices),
     ("device-off", device_off),
     ("dial-focused", dial_focused),
@@ -1200,6 +1220,54 @@ fn surface_variable_added() -> Window {
     shown(app).sized(WIDE)
 }
 
+/// Just after Swatch was chosen for a new parameter's one value: the two it added flash.
+fn surface_values_added() -> Window {
+    use crate::device_chain::surface_face::{Action, update};
+    use qtable_engine::edit::DefinitionEdit;
+    use qtable_engine::model::{ColourControl, ColourSize, JointKind};
+    let (mut app, device) = surface_of_two_arguments();
+    for action in [Action::Fold(device), Action::Add(device, true)] {
+        let _ = update(&mut app, action);
+    }
+    let surface = app.project().device(device).unwrap().1;
+    let surface = surface.surface_view(&app.project().definitions).unwrap();
+    let new = surface.parameters().last().unwrap();
+    let edit = DefinitionEdit::MakeFieldJoint {
+        entry: new.key.clone(),
+        field: new.fields[0].key.clone(),
+        kind: JointKind::Colour(ColourControl::new(ColourSize::Swatch)),
+    };
+    let _ = update(&mut app, Action::Definition(device, edit));
+    // Lit however long the picture takes.
+    let placed = app.device_chain.placed.as_mut().unwrap();
+    placed.at += std::time::Duration::from_secs(3600);
+    shown(app).sized(WIDE)
+}
+
+/// The Control menu of a new parameter's value, open.
+fn surface_control_menu() -> Window {
+    use crate::device_chain::surface_face::{Action, display::Part, update};
+    use crate::drafts::{ControlId, DefinitionField, DraftKey, SurfaceField};
+    let (mut app, device) = surface_of_two_arguments();
+    for action in [Action::Fold(device), Action::Add(device, true)] {
+        let _ = update(&mut app, action);
+    }
+    let surface = app.project().device(device).unwrap().1;
+    let surface = surface.surface_view(&app.project().definitions).unwrap();
+    let value = surface.parameters().last().unwrap().fields[0].key.clone();
+    let _ = update(&mut app, Action::SelectPart(device, Part::Argument(value)));
+    let mut window = shown(app).sized(WIDE);
+    let name = SurfaceField::Definition(0, DefinitionField::Name);
+    let name = DraftKey::Surface(device, name);
+    let control = ControlId::field_action(crate::control_focus::View::Track, name, "control");
+    let face = window.bounds(control).center();
+    hold(&mut window, face, face);
+    let release = mouse::Event::ButtonReleased(mouse::Button::Left);
+    window.event(Event::Mouse(release));
+    window.pointer_drawn = true;
+    window
+}
+
 fn triggers() -> Window {
     shown(chain_of("../../examples/triggers.qtable"))
 }
@@ -1380,7 +1448,266 @@ fn pads_off() -> Window {
     shown(app).sized(WIDE)
 }
 
+/// A Delivery between two Monitors, on a track with a Surface, some way into its work.
+fn delivery_app(expanded: bool) -> (App, qtable_engine::model::DeviceId) {
+    let mut app = chain_of("../../examples/xy-colour-span.qtable");
+    let track = clip_tracks(&app)[0];
+    let devices = &app.project().track(track).unwrap().devices;
+    let (surface, rest) = devices.split_first().unwrap();
+    let (surface, devices) = (surface.id, rest.iter().map(|d| d.id).collect::<Vec<_>>());
+    if !devices.is_empty() {
+        edit(&mut app, ProjectEdit::RemoveDevices { devices });
+    }
+    for kind in [NewDevice::Monitor, NewDevice::Delivery, NewDevice::Monitor] {
+        let at = None;
+        edit(&mut app, ProjectEdit::AddDevice { track, kind, at });
+    }
+    let devices = &app.project().track(track).unwrap().devices;
+    let ids: Vec<_> = devices.iter().map(|device| device.id).collect();
+    let device = ids[2];
+    for id in ids {
+        let fold = ProjectEdit::SetDeviceExpanded {
+            device: id,
+            expanded: expanded && id == device,
+        };
+        edit(&mut app, fold);
+    }
+    let resend = ProjectEdit::SetParameter {
+        target: crate::device_chain::delivery_face::reference(
+            track,
+            device,
+            qtable_engine::model::DeliveryParameter::Resend,
+        )
+        .parameter,
+        values: vec![(qtable_engine::model::FieldKey("value".into()), 1.0)],
+    };
+    edit(&mut app, resend);
+    let fill = crate::device_chain::surface_face::message::Touched::Entry;
+    let surface_view = app.project().device(surface).unwrap().1;
+    let pad = surface_view
+        .surface_view(&app.project().definitions)
+        .unwrap()
+        .parameters()[0]
+        .key
+        .clone();
+    app.device_chain.touched.insert(surface, fill(pad));
+    let passed = qtable_engine::sent::Passing {
+        address: "/pad/xy".into(),
+        args: [0.42, 0.71].map(qtable_engine::sent::OscType::Float).into(),
+        at: std::time::Instant::now(),
+        source: qtable_engine::source::Source::Output(track),
+    };
+    let flow = qtable_engine::sent::Flow {
+        came_in: 62,
+        went_out: 9,
+    };
+    crate::device_chain::delivery_face::take(&mut app, device, Some(flow), &[passed]);
+    (app, device)
+}
+
+fn delivery(expanded: bool) -> Window {
+    shown(delivery_app(expanded).0).sized(WIDE)
+}
+
+/// Switched off, with Changes Only off.
+fn delivery_off() -> Window {
+    use crate::device_chain::delivery_face::reference;
+    let (mut app, device) = delivery_app(true);
+    let track = clip_tracks(&app)[0];
+    let changes = reference(
+        track,
+        device,
+        qtable_engine::model::DeliveryParameter::ChangesOnly,
+    );
+    let set = ProjectEdit::SetParameter {
+        target: changes.parameter,
+        values: vec![(changes.field, 0.0)],
+    };
+    edit(&mut app, set);
+    let (devices, active) = (vec![device], false);
+    edit(&mut app, ProjectEdit::SetDevicesActive { devices, active });
+    shown(app).sized(WIDE)
+}
+
+/// In Map Mode, where what may be mapped is covered.
+fn delivery_map() -> Window {
+    let (mut app, _) = delivery_app(true);
+    app.map_mode.on = true;
+    shown(app).sized(WIDE)
+}
+
 /// A selected Particles and a Monitor before the set's own devices.
+/// A Remap right of the Surface with the XY pad, with nothing chosen yet.
+fn remap_after_a_pad(expanded: bool) -> (App, qtable_engine::model::DeviceId) {
+    let mut app = chain_of("../../examples/xy-colour-span.qtable");
+    let track = clip_tracks(&app)[0];
+    let (kind, at) = (NewDevice::Remap, None);
+    edit(&mut app, ProjectEdit::AddDevice { track, kind, at });
+    let devices = &app.project().track(track).unwrap().devices;
+    let (surface, device) = (devices[0].id, devices.last().unwrap().id);
+    // The Monitor and the rest would push the Remap out of the picture.
+    let between = devices.iter().map(|device| device.id);
+    let devices: Vec<_> = between
+        .filter(|id| ![surface, device].contains(id))
+        .collect();
+    if !devices.is_empty() {
+        edit(&mut app, ProjectEdit::RemoveDevices { devices });
+    }
+    let shut = ProjectEdit::SetDeviceExpanded {
+        device: surface,
+        expanded: false,
+    };
+    edit(&mut app, shut);
+    edit(
+        &mut app,
+        ProjectEdit::SetDeviceExpanded { device, expanded },
+    );
+    (app, device)
+}
+
+fn remap_new(expanded: bool) -> Window {
+    shown(remap_after_a_pad(expanded).0).sized(WIDE)
+}
+
+/// The pad's place on its way to a screen of 1920 by 1080, whose top is 0.
+fn remap(expanded: bool) -> Window {
+    use qtable_engine::edit::{PickedNumber, RemapEdit};
+    use qtable_engine::model::RemapType;
+    let (mut app, device) = remap_after_a_pad(expanded);
+    let number = |argument, name: &str| PickedNumber {
+        argument,
+        name: name.into(),
+        range: Some([0.0, 1.0]),
+        came: None,
+    };
+    let numbers = vec![number(1, "X"), number(2, "Y")];
+    let messages = "/pad/xy".into();
+    let pick = RemapEdit::Pick { messages, numbers };
+    edit(&mut app, ProjectEdit::EditRemap { device, edit: pick });
+    for (argument, typed) in [(1, [0.0, 1920.0]), (2, [1080.0, 0.0])] {
+        let (_, remap) = crate::device_chain::remap_face::remap_of(app.project(), device).unwrap();
+        let mut row = remap.row(argument).unwrap().clone();
+        row.type_output(typed);
+        row.as_type = RemapType::Int;
+        let set = RemapEdit::SetRow { argument, row };
+        edit(&mut app, ProjectEdit::EditRemap { device, edit: set });
+    }
+    remap_passed(&mut app, device, "/pad/xy", &[0.42, 0.71]);
+    shown(app).sized(WIDE)
+}
+
+/// A Remap on `/freq`, of which nothing says the range; its Out End typed as `end`, where that is given.
+fn remap_freq(expanded: bool, end: Option<f64>) -> Window {
+    use qtable_engine::edit::{PickedNumber, RemapEdit};
+    use qtable_engine::model::RangeEnd;
+    let (mut app, device) = remap_after_a_pad(expanded);
+    let number = PickedNumber {
+        argument: 1,
+        name: String::new(),
+        range: None,
+        came: Some(440.0),
+    };
+    let (messages, numbers) = ("/freq".into(), vec![number]);
+    let pick = RemapEdit::Pick { messages, numbers };
+    edit(&mut app, ProjectEdit::EditRemap { device, edit: pick });
+    if let Some(end) = end {
+        let (_, remap) = crate::device_chain::remap_face::remap_of(app.project(), device).unwrap();
+        let mut row = remap.row(1).unwrap().clone();
+        row.type_bound(RangeEnd::Max, end);
+        let set = RemapEdit::SetRow { argument: 1, row };
+        edit(&mut app, ProjectEdit::EditRemap { device, edit: set });
+    }
+    remap_passed(&mut app, device, "/freq", &[440.0]);
+    shown(app).sized(WIDE)
+}
+
+/// `remap`, each number at an address of its own.
+fn remap_split(expanded: bool) -> Window {
+    use qtable_engine::edit::RemapEdit;
+    let mut window = remap(expanded);
+    let app = &mut window.app;
+    let track = clip_tracks(app)[0];
+    let devices = &app.project().track(track).unwrap().devices;
+    let device = devices.last().unwrap().id;
+    for (argument, address) in [(1, "/x"), (2, "/y")] {
+        let (_, remap) = crate::device_chain::remap_face::remap_of(app.project(), device).unwrap();
+        let mut row = remap.row(argument).unwrap().clone();
+        row.address = address.into();
+        let set = RemapEdit::SetRow { argument, row };
+        edit(app, ProjectEdit::EditRemap { device, edit: set });
+    }
+    remap_passed(app, device, "/pad/xy", &[0.42, 0.71]);
+    window
+}
+
+/// `remap`, sent to an address with a variable that may be `values`.
+fn remap_send_as(expanded: bool, values: &str) -> Window {
+    use qtable_engine::edit::RemapEdit;
+    let mut window = remap(expanded);
+    let app = &mut window.app;
+    let track = clip_tracks(app)[0];
+    let device = app
+        .project()
+        .track(track)
+        .unwrap()
+        .devices
+        .last()
+        .unwrap()
+        .id;
+    let values = qtable_engine::model::VariableValues::parse(values).unwrap();
+    for change in [
+        RemapEdit::SetSendAs("/{t}/layer/pos".into()),
+        RemapEdit::SetVariableValues(values),
+    ] {
+        edit(
+            app,
+            ProjectEdit::EditRemap {
+                device,
+                edit: change,
+            },
+        );
+    }
+    remap_passed(app, device, "/pad/xy", &[0.42, 0.71]);
+    window
+}
+
+/// Eight rows, more than show at once.
+fn remap_many() -> Window {
+    let (mut app, device) = remap_after_a_pad(true);
+    for argument in 1..=8 {
+        let edit_ = qtable_engine::edit::RemapEdit::AddRow(qtable_engine::edit::PickedNumber {
+            argument,
+            name: String::new(),
+            range: None,
+            came: Some(1.0),
+        });
+        edit(
+            &mut app,
+            ProjectEdit::EditRemap {
+                device,
+                edit: edit_,
+            },
+        );
+    }
+    let values: Vec<f32> = (0..8).map(|i| i as f32 / 7.0).collect();
+    remap_passed(&mut app, device, "/bank/levels", &values);
+    shown(app).sized(WIDE)
+}
+
+fn remap_passed(app: &mut App, device: qtable_engine::model::DeviceId, to: &str, sent: &[f32]) {
+    let (track, _) = app.project().device(device).unwrap();
+    let passed = qtable_engine::sent::Passing {
+        address: to.into(),
+        args: sent
+            .iter()
+            .map(|value| qtable_engine::sent::OscType::Float(*value))
+            .collect(),
+        at: std::time::Instant::now(),
+        source: qtable_engine::source::Source::Output(track.id),
+    };
+    crate::device_chain::remap_face::pass(app, device, vec![passed]);
+}
+
 fn devices() -> Window {
     let mut app = chain_of(SURFACES);
     let track = clip_tracks(&app)[0];
@@ -1494,7 +1821,7 @@ fn said(severity: crate::status::Severity) -> Window {
 }
 
 /// Strips that send, one soloed, and an Output that is deferring, whose host doesn't resolve.
-fn mixer_busy() -> Window {
+pub(super) fn mixer_busy() -> Window {
     use crate::meter_flow::{Flow, Pattern};
     use qtable_engine::scheduler::Throughput;
     let mut app = demo();
@@ -1523,7 +1850,7 @@ fn mixer_busy() -> Window {
 }
 
 /// Eight tracks and more, with Score on every strip: `meter_score::capture`'s scenes.
-fn mixer_score(scene: &str) -> Window {
+pub(super) fn mixer_score(scene: &str) -> Window {
     let mut app = demo();
     while clip_tracks(&app).len() < 8 {
         let name = "Strip".into();

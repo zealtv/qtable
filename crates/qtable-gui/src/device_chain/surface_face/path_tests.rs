@@ -364,13 +364,102 @@ fn plus_var_flashes_its_braces_in_the_path_and_says_where_they_are() {
     );
     assert!(shown[0] as f32 > field.center_x(), "at the path's end");
     let placed = window.app.device_chain.placed.as_mut().unwrap();
-    assert_eq!(placed.piece, "{var}");
+    assert_eq!(placed.what, Wrote::Braces("{var}".into()));
     placed.at -= Duration::from_secs(1);
     assert_eq!(lit(&mut window), [0; 0], "and over");
     assert_eq!(
         crate::performance::tick_interval(&window.app),
         Duration::from_millis(250)
     );
+}
+
+/// Chooses a control of several numbers for the selected parameter's first, as the Control menu does.
+fn choose_joint(app: &mut App, id: DeviceId, kind: qtable_engine::model::JointKind) {
+    let entry = selected(app, id).unwrap();
+    let field = {
+        let (_, view) = surface(app, id).unwrap();
+        entry_fields(&super::entry(view, &entry).unwrap())[0]
+            .key
+            .clone()
+    };
+    let edit = DefinitionEdit::MakeFieldJoint { entry, field, kind };
+    act(app, Action::Definition(id, edit));
+}
+
+#[test]
+fn a_control_that_adds_values_says_so_flashes_them_and_one_undo_takes_them() {
+    use qtable_engine::model::{ColourControl, ColourSize, JointKind};
+    let (mut app, id) = app();
+    if !app.project().device(id).unwrap().1.expanded {
+        act(&mut app, Action::Fold(id));
+    }
+    act(&mut app, Action::Add(id, true));
+    let before = app.project().clone();
+    let swatch = JointKind::Colour(ColourControl::new(ColourSize::Swatch));
+    let path = {
+        let key = selected(&app, id).unwrap();
+        let (_, view) = surface(&app, id).unwrap();
+        let Some(Entry::Parameter(new)) = entry(view, &key) else {
+            panic!("a new parameter is selected")
+        };
+        new.path.text().to_owned()
+    };
+    for (kind, said, added) in [
+        (JointKind::Xy, "XY added 1 value", 1),
+        (swatch, "Swatch added 2 values", 2),
+    ] {
+        crate::gesture_steps::boundary(&mut app);
+        choose_joint(&mut app, id, kind);
+        let now = added + 1;
+        let said = format!("{said}: {path} now sends {now}");
+        assert_eq!(app.status.message(), Some(said.as_str()));
+        let placed = app.device_chain.placed.clone().unwrap();
+        let Wrote::Values(_, values) = &placed.what else {
+            panic!("the new values flash, not {placed:?}")
+        };
+        assert_eq!(values.len(), added);
+        assert!(placed.lit(placed.at) && Placed::on(&app, id).is_some());
+        history(&mut app, false);
+        assert_eq!(*app.project(), before, "one undo takes all of it");
+    }
+    // Over enough numbers nothing is added, and nothing is said.
+    choose_joint(&mut app, id, swatch);
+    app.device_chain.placed = None;
+    choose_joint(&mut app, id, JointKind::Xy);
+    assert_eq!(app.device_chain.placed, None);
+    let said = app.status.message().unwrap_or("");
+    assert!(!said.contains("added"), "{said}");
+}
+
+#[test]
+fn the_boxes_of_new_values_flash_and_no_other() {
+    use crate::device_chain::typing_tests::Window;
+    use std::time::Duration;
+    let (mut app, id) = app();
+    if !app.project().device(id).unwrap().1.expanded {
+        act(&mut app, Action::Fold(id));
+    }
+    act(&mut app, Action::Add(id, true));
+    let flash = iced::Color::from_rgb8(255, 0, 255);
+    app.theme.pad_hit = flash;
+    let mut window = Window::new(app);
+    // How wide the flash is on the row where it shows most.
+    let lit = |window: &mut Window| {
+        let width = window.size().width as usize;
+        let pixels = window.picture(1.0);
+        let rows = pixels.chunks_exact(width * 4).map(|row| {
+            let is = |pixel: &&[u8; 4]| **pixel == flash.into_rgba8();
+            row.as_chunks::<4>().0.iter().filter(is).count()
+        });
+        rows.max().unwrap_or(0)
+    };
+    assert_eq!(lit(&mut window), 0);
+    choose_joint(&mut window.app, id, qtable_engine::model::JointKind::Xy);
+    let one = lit(&mut window);
+    assert!((10..80).contains(&one), "one box: {one}");
+    let placed = window.app.device_chain.placed.as_mut().unwrap();
+    placed.at -= Duration::from_secs(1);
+    assert_eq!(lit(&mut window), 0, "and over");
 }
 
 #[test]

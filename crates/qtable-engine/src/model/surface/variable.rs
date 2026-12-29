@@ -418,7 +418,7 @@ impl VariableValues {
     /// The value `quantise` reads a control number to, as its step: the whole number itself in
     /// a lone range, else the index. It allocates nothing, so the scheduler can resolve an
     /// address at every send.
-    pub(crate) fn quantised_step(&self, number: f64) -> u32 {
+    pub fn quantised_step(&self, number: f64) -> u32 {
         let (low, high) = self.bounds();
         let step = if number.is_finite() {
             number.clamp(low, high).round()
@@ -431,6 +431,27 @@ impl VariableValues {
     /// `value`'s step (`quantised_step`); None for a value outside the set.
     pub(crate) fn step(&self, value: &PathValue) -> Option<u32> {
         self.step_of(value.borrowed())
+    }
+
+    /// The step in `other`, perhaps another edition of this set, of the value at `step`; None where
+    /// `other` holds none that reads the same in an address: the 1 of `0..3` is the name of `all, 1`.
+    /// Allocates nothing.
+    pub(crate) fn step_in(&self, step: u32, other: &Self) -> Option<u32> {
+        let value = self.at_step(step)?;
+        // The number whose digits a name is.
+        let number = |name: &str| {
+            let plain = name == "0" || !name.starts_with(['0', '+']);
+            name.parse::<u32>().ok().filter(|_| plain)
+        };
+        other.step_of(value).or_else(|| match value {
+            ValueRef::Name(name) => other.step_of(ValueRef::Int(number(name)?)),
+            ValueRef::Int(n) => other.0.iter().find_map(|part| match part {
+                ValuePart::Name(name) if number(name) == Some(n) => {
+                    other.step_of(ValueRef::Name(name))
+                }
+                _ => None,
+            }),
+        })
     }
 
     /// Append the text of the value at `step` to `out`: its digits, or its name. A step past

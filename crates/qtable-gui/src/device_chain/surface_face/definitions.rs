@@ -6,6 +6,8 @@ use super::{Action, view::msg};
 use crate::app::App;
 use crate::control::device_layout::labelled;
 use crate::control::measure;
+use crate::control::picker::Extra;
+use crate::control::picture::Picture;
 use crate::control::{
     Button, Dropdown, Face, Number, SizeRole, State, Text, Toggle, ValueFormat, argument_text,
 };
@@ -148,11 +150,20 @@ fn default_input(field: &FieldDef) -> DefaultInput {
     }
 }
 
-/// The Control dropdown's items for the argument at `index`: what the engine allows for its type and
-/// range, then on a parameter what it allows over this argument and the next, then Variable, which every
-/// type but Bool and Colour can take.
-fn control_choices(fields: &[FieldDef], index: usize, parameter: bool) -> Vec<Pick<ControlChoice>> {
+/// The Control menu's rows for the argument at `index`, in three blocks (accepted 2026-12-29): the controls
+/// the engine allows for its type and range; on a parameter those that take the next arguments too; and
+/// Variable, which every type but Bool and Colour can take. A number lists every control a number can have.
+/// One that lacks arguments says how many it adds, and is dimmed where they would be more than 16.
+fn control_rows(
+    fields: &[FieldDef],
+    index: usize,
+    parameter: bool,
+) -> Vec<(Pick<ControlChoice>, Extra)> {
     let field = &fields[index];
+    let pictured = |picture| Extra {
+        picture: Some(picture),
+        ..Extra::default()
+    };
     let own = field
         .value_type
         .controls(parameter, field.range.is_some())
@@ -160,14 +171,52 @@ fn control_choices(fields: &[FieldDef], index: usize, parameter: bool) -> Vec<Pi
         .copied()
         // A parameter's colour is offered as the two controls that play it.
         .filter(|&control| !(parameter && control == FieldControl::Colour))
-        .map(control_choice)
-        .map(|Pick(control, label)| Pick(ControlChoice::Own(control), label));
-    let variable = (!matches!(field.value_type, FieldType::Bool | FieldType::Colour))
-        .then(|| Pick(ControlChoice::Variable, "Variable".into()));
-    let joint = parameter.then(|| joint_choices(fields, index));
-    let joint = joint.into_iter().flatten();
-    let joint = joint.map(|joint| Pick(ControlChoice::Joint(joint.kind), joint.kind.name().into()));
-    own.chain(joint).chain(variable).collect()
+        .map(|control| {
+            let Pick(control, label) = control_choice(control);
+            let extra = pictured(Picture::One(control));
+            (Pick(ControlChoice::Own(control), label), extra)
+        });
+    let number = matches!(field.value_type, FieldType::Float | FieldType::Int);
+    let offered = if parameter {
+        joint_choices(fields, index)
+    } else {
+        Vec::new()
+    };
+    let joint = JointKind::ALL.iter().filter_map(|&kind| {
+        let fits = offered
+            .iter()
+            .find(|joint| joint.kind.name() == kind.name());
+        if fits.is_none() && !(parameter && number) {
+            return None;
+        }
+        let kind = fits.map_or(kind, |joint| joint.kind);
+        let lacks = kind.lacks(fields, index).filter(|_| number).unwrap_or(0);
+        let full = fields.len() + lacks > FieldDef::MAX_ARGUMENTS;
+        let extra = Extra {
+            note: match lacks {
+                _ if full => Some("no room: 16 values at most".into()),
+                0 => None,
+                1 => Some("adds 1 value".into()),
+                _ => Some("adds 2 values".into()),
+            },
+            disabled: full,
+            ..pictured(Picture::Joint(kind))
+        };
+        Some((Pick(ControlChoice::Joint(kind), kind.name().into()), extra))
+    });
+    let variable = (!matches!(field.value_type, FieldType::Bool | FieldType::Colour)).then(|| {
+        let extra = pictured(Picture::Variable);
+        (Pick(ControlChoice::Variable, "Variable".into()), extra)
+    });
+    let mut rows: Vec<_> = own.collect();
+    for block in [joint.collect(), Vec::from_iter(variable)] {
+        let mut block: Vec<_> = block;
+        if let (Some((_, extra)), false) = (block.first_mut(), rows.is_empty()) {
+            extra.rule = true;
+        }
+        rows.append(&mut block);
+    }
+    rows
 }
 
 /// The controls over several arguments the Control menu offers at `index`, one of each name. The one the
@@ -236,9 +285,11 @@ pub(super) fn joint_names(fields: &[FieldDef], index: usize) -> Vec<&'static str
 }
 
 #[cfg(test)]
+/// The names in the Control menu that can be chosen.
 pub(super) fn control_names(fields: &[FieldDef], index: usize, parameter: bool) -> Vec<String> {
-    let choices = control_choices(fields, index, parameter).into_iter();
-    choices.map(|Pick(_, name)| name).collect()
+    let rows = control_rows(fields, index, parameter).into_iter();
+    let free = rows.filter(|(_, extra)| !extra.disabled);
+    free.map(|(Pick(_, name), _)| name).collect()
 }
 
 #[cfg(test)]
@@ -443,9 +494,19 @@ impl<'a> Editor<'a> {
         current: T,
         edit: impl Fn(T) -> DefinitionEdit + 'a,
     ) -> Element<'a, Message> {
-        self.picker_if(true, width, label, name, help, choices, current, edit)
+        let extras = Vec::new();
+        self.picker_if(
+            true,
+            width,
+            label,
+            name,
+            help,
+            (choices, extras),
+            current,
+            edit,
+        )
     }
-    /// `picker`, dimmed and closed unless it is `enabled`.
+    /// `picker`, dimmed and closed unless it is `enabled`, with what its rows have beside their names.
     #[allow(clippy::too_many_arguments)]
     fn picker_if<T: Clone + PartialEq + 'a>(
         &self,
@@ -454,14 +515,14 @@ impl<'a> Editor<'a> {
         label: &'static str,
         name: &'static str,
         help: Id,
-        choices: Vec<Pick<T>>,
+        (choices, extras): (Vec<Pick<T>>, Vec<Extra>),
         current: T,
         edit: impl Fn(T) -> DefinitionEdit + 'a,
     ) -> Element<'a, Message> {
         let controls = self.app.controls();
         let device = self.device;
         let selected = choices.iter().find(|p| p.0 == current).cloned();
-        let dropdown = controls.dropdown(
+        let dropdown = controls.dropdown_with_extras(
             Control::new(
                 ControlId::field_action(self.location, self.key(DefinitionField::Name), name),
                 help,
@@ -471,6 +532,7 @@ impl<'a> Editor<'a> {
             .enabled(enabled)
             .role(SizeRole::Fill),
             choices,
+            extras,
             selected,
             move |p: Pick<T>| msg(Action::Definition(device, edit(p.0))),
         );
@@ -908,12 +970,14 @@ impl<'a> Editor<'a> {
         let variable = variable_for(self.app, self.device, field);
         // The control of an argument that one before it has taken is chosen there.
         let own = joint.is_none_or(|(first, _)| first == self.index);
-        let mut choices = control_choices(fields, self.index, parameter);
+        let mut rows = control_rows(fields, self.index, parameter);
         let current = ControlChoice::of(fields, self.index);
         if let (false, ControlChoice::Joint(kind)) = (own, current) {
-            choices = vec![Pick(current, kind.name().into())];
+            rows = vec![(Pick(current, kind.name().into()), Extra::default())];
         }
         let offered = joint_choices(fields, self.index);
+        let number = matches!(field.value_type, FieldType::Float | FieldType::Int);
+        let stored = field.joint.as_ref().map(|joint| joint.kind);
         let control = self.picker_if(
             own,
             control_width,
@@ -924,9 +988,19 @@ impl<'a> Editor<'a> {
             } else {
                 Id::SurfaceFieldTaken
             },
-            choices,
+            rows.into_iter().unzip(),
             current,
             move |choice| match choice {
+                // A new one over numbers brings what it lacks; the one it has changes in place.
+                ControlChoice::Joint(kind)
+                    if number && !stored.is_some_and(|stored| stored.holds_as(kind)) =>
+                {
+                    DefinitionEdit::MakeFieldJoint {
+                        entry: entry.clone(),
+                        field: key.clone(),
+                        kind,
+                    }
+                }
                 ControlChoice::Joint(kind) => DefinitionEdit::SetFieldJoint {
                     entry: entry.clone(),
                     field: key.clone(),
@@ -1228,7 +1302,7 @@ mod tests {
     }
 
     #[test]
-    fn xy_is_offered_where_the_next_argument_can_join_and_both_then_read_it() {
+    fn xy_is_offered_on_a_parameter_s_number_and_both_its_arguments_then_read_it() {
         let named = |key: &str| {
             let key = qtable_engine::model::FieldKey(key.into());
             FieldDef::new(key, FieldType::Float, true)
@@ -1236,20 +1310,94 @@ mod tests {
         let mut fields = vec![named("x"), named("y"), named("r")];
         let xy = ControlChoice::Joint(JointKind::Xy);
         let offered = |fields: &[FieldDef], index, parameter| {
-            let choices = control_choices(fields, index, parameter);
-            choices.iter().any(|choice| choice.0 == xy)
+            let rows = control_rows(fields, index, parameter);
+            let mut free = rows.iter().filter(|(_, extra)| !extra.disabled);
+            free.any(|(choice, _)| choice.0 == xy)
         };
-        assert_eq!(
-            [0, 1, 2].map(|at| offered(&fields, at, true)),
-            [true, true, false]
-        );
+        // The last lacks one, which choosing it adds.
+        assert_eq!([0, 1, 2].map(|at| offered(&fields, at, true)), [true; 3]);
         assert!(!offered(&fields, 0, false), "an event has none");
         fields[2].control = FieldControl::Toggle;
-        assert!(!offered(&fields, 1, true));
         let mut offered = JointControl::offered(&fields, 0).into_iter();
         fields[0].joint = offered.find(|joint| joint.kind == JointKind::Xy);
         let read = [0, 1, 2].map(|at| ControlChoice::of(&fields, at));
         assert!(read == [xy, xy, ControlChoice::Own(FieldControl::Toggle)]);
+    }
+
+    #[test]
+    fn a_number_lists_every_control_in_three_blocks_and_other_types_only_what_they_can_have() {
+        let blocks = |fields: &[FieldDef], parameter| {
+            let mut blocks = vec![Vec::new()];
+            for (Pick(_, name), extra) in control_rows(fields, 0, parameter) {
+                assert!(extra.picture.is_some(), "{name}");
+                if extra.rule {
+                    blocks.push(Vec::new());
+                }
+                let dimmed = if extra.disabled { "-" } else { "" };
+                blocks.last_mut().unwrap().push(format!("{dimmed}{name}"));
+            }
+            blocks
+                .iter()
+                .map(|block| block.join(" "))
+                .collect::<Vec<_>>()
+        };
+        let new = |value_type| {
+            let key = qtable_engine::model::FieldKey("f1".into());
+            FieldDef::new(key, value_type, true)
+        };
+        let one = "Slider Dial Number Toggle Enum";
+        for number in [FieldType::Float, FieldType::Int] {
+            let few = [one, "XY Swatch Picker Span", "Variable"];
+            assert_eq!(blocks(&[new(number)], true), few);
+            assert_eq!(blocks(&[new(number)], false), [one, "Variable"]);
+        }
+        let float = || new(FieldType::Float);
+        let mut fields = vec![float(), float(), float()];
+        fields[1].key.0 = "f2".into();
+        fields[2].key.0 = "f3".into();
+        let every = [one, "XY Swatch Picker Span", "Variable"];
+        assert_eq!(blocks(&fields, true), every);
+        assert_eq!(blocks(&[new(FieldType::Bool)], true), ["Toggle"]);
+        let text = blocks(&[new(FieldType::String)], true);
+        assert_eq!(text, ["Enum", "Swatch Picker", "Variable"]);
+        let colour = blocks(&[new(FieldType::Colour)], true);
+        assert_eq!(colour, ["Swatch Picker"]);
+    }
+
+    #[test]
+    fn a_control_that_lacks_values_says_how_many_it_adds_and_is_dimmed_past_sixteen() {
+        let notes = |count: usize, text: usize| {
+            let field = |at: usize| {
+                let key = qtable_engine::model::FieldKey(format!("f{at}"));
+                let value_type = match at {
+                    at if at < count => FieldType::Float,
+                    _ => FieldType::String,
+                };
+                FieldDef::new(key, value_type, true)
+            };
+            let fields: Vec<_> = (0..count + text).map(field).collect();
+            let rows = control_rows(&fields, 0, true).into_iter();
+            let several = rows.filter(|(Pick(choice, _), extra)| {
+                let several = matches!(choice, ControlChoice::Joint(_));
+                assert!(several || (extra.note.is_none() && !extra.disabled));
+                several
+            });
+            several
+                .map(|(_, extra)| match extra.note {
+                    Some(std::borrow::Cow::Borrowed(note)) => (note, extra.disabled),
+                    _ => ("", extra.disabled),
+                })
+                .collect::<Vec<_>>()
+        };
+        // XY, Swatch, Picker, Span.
+        let [one, two] = [("adds 1 value", false), ("adds 2 values", false)];
+        let [none, full] = [("", false), ("no room: 16 values at most", true)];
+        assert_eq!(notes(1, 0), [one, two, two, one]);
+        assert_eq!(notes(1, 3), [one, two, two, one], "text isn't taken");
+        assert_eq!(notes(2, 0), [none, one, one, none]);
+        assert_eq!(notes(3, 13), [none; 4]);
+        assert_eq!(notes(1, 14), [one, full, full, one]);
+        assert_eq!(notes(1, 15), [full; 4]);
     }
 
     #[test]
@@ -1302,10 +1450,7 @@ mod tests {
         for value_type in [FieldType::Float, FieldType::Int] {
             let unranged = field(value_type, FieldControl::NumberBox);
             assert_eq!(unranged.range, None);
-            let labels: Vec<_> = control_choices(std::slice::from_ref(&unranged), 0, false)
-                .into_iter()
-                .map(|Pick(_, label)| label)
-                .collect();
+            let labels = control_names(std::slice::from_ref(&unranged), 0, false);
             assert_eq!(
                 labels,
                 ["Slider", "Dial", "Number", "Toggle", "Enum", "Variable"]
@@ -1316,9 +1461,9 @@ mod tests {
     #[test]
     fn a_bool_is_offered_no_variable_and_a_string_is() {
         let offers = |field: &FieldDef| {
-            control_choices(std::slice::from_ref(field), 0, true)
+            control_rows(std::slice::from_ref(field), 0, true)
                 .iter()
-                .any(|p| p.0 == ControlChoice::Variable)
+                .any(|(p, _)| p.0 == ControlChoice::Variable)
         };
         assert!(!offers(&field(FieldType::Bool, FieldControl::Toggle)));
         assert!(offers(&field(FieldType::String, FieldControl::Enum)));

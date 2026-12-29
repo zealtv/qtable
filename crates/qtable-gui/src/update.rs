@@ -346,7 +346,9 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
         Message::CommitNumber => {
             // One step of a number box's drag, nudge or reset. It joins the span it belongs to:
             // `isolated` here would make every drag step an undo step of its own.
-            crate::field_focus::commit(app);
+            if !crate::device_chain::remap_face::nudged(app) {
+                crate::field_focus::commit(app);
+            }
             crate::device_chain::surface_face::commit_exact(app);
         }
         Message::CheckFieldFocus => {
@@ -430,6 +432,12 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             }
             if let Some(crate::drafts::DraftKey::Particles(device, field)) = id.field_key() {
                 crate::device_chain::particles_face::focused(app, device, field);
+            }
+            if let Some(crate::drafts::DraftKey::Delivery(device, _)) = id.field_key() {
+                crate::device_chain::delivery_face::choose(app, device);
+            }
+            if let Some(crate::drafts::DraftKey::Remap(device, _)) = id.field_key() {
+                crate::device_chain::remap_face::choose(app, device);
             }
             app.control_focus.claim(id)
         }
@@ -742,6 +750,8 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
                 .poll(&app.snapshot.status, std::time::Instant::now());
             crate::device_chain::triggers_face::poll(app);
             crate::device_chain::monitor_face::poll(app);
+            crate::device_chain::delivery_face::poll(app);
+            crate::device_chain::remap_face::poll(app);
             let monitor = crate::sidebar::monitor::poll(app);
             crate::device_chain::particles_face::points::poll(app);
             crate::capture::on_tick(app);

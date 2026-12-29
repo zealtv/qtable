@@ -10,7 +10,7 @@ use crate::model::*;
 /// Give the argument at `index` the joint control `control`, ending any other that takes an argument
 /// it takes, or with None end the one that takes the argument. What the arguments don't allow,
 /// validation refuses.
-pub(super) fn set(
+fn set(
     fields: &mut [FieldDef],
     index: usize,
     control: Option<JointControl>,
@@ -32,6 +32,28 @@ pub(super) fn set(
         }
     }
     fields[index].joint = Some(control);
+}
+
+/// `set`, and what the arguments it takes must then share: the two of a span one range and their order.
+pub(super) fn give(
+    fields: &mut [FieldDef],
+    index: usize,
+    control: Option<JointControl>,
+    report: &mut EditReport,
+) {
+    set(fields, index, control, report);
+    // The two arguments of a new span take the one range that covers both, which moves nothing.
+    for ends in JointControl::spans(fields).collect::<Vec<_>>() {
+        if let [Some(low), Some(high)] = ends.map(|end| fields[end].range)
+            && low != high
+        {
+            let both = [low[0].min(high[0]), low[1].max(high[1])];
+            for end in ends {
+                fields[end].range = Some(both);
+            }
+        }
+    }
+    order_defaults(fields, None, report);
 }
 
 /// End the joint control that takes the argument at `position`, if one does, answering where it

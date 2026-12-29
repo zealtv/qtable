@@ -241,7 +241,7 @@ fn keep_current_values(current: &Project, restored: &Project) -> (Project, Vec<F
         if now.value == then.value {
             continue;
         }
-        if !same_definition(&now, &then) {
+        if !same_definition(&now, &then) || opens(current, restored, &field) {
             // `kept` already holds the restored value. The full update alone would let `sync`
             // carry the old override (clamped into the restored definition) across it, so the
             // value still goes down the value path.
@@ -274,6 +274,13 @@ fn unchanged_strip(current: &Project, restored: &Project, strip: &crate::model::
                     (Some(now), Some(then)) if now.ptr_eq(then)
                 )
             })
+}
+
+/// Whether the row of a Remap that `field` is a number of is open on one side alone. A value can only set a row,
+/// so such a row goes as an argument whose definition changed does.
+fn opens(current: &Project, restored: &Project, field: &FieldRef) -> bool {
+    let open = |project: &Project| project.is_open_row(&field.parameter);
+    open(current) != open(restored)
 }
 
 /// Everything about an argument except its stored value.

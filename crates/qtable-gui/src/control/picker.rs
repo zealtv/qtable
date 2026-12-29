@@ -4,19 +4,22 @@
 //! any other plain key does nothing at all. Cmd, Ctrl and Alt chords pass.
 //!
 //! iced's own list hears no keys, and `pick_list` keeps its open list to itself. So the face here is
-//! never opened: this widget holds what is open and draws iced's list over the window itself. iced
+//! never opened: this widget holds what is open and draws the list over the window itself (`rows`). iced
 //! gives an open list each event before the window, so a key taken here never reaches the key gate,
 //! a mapped key or a selected number box.
 use super::double_click::Press;
-use super::menu::step;
-use iced::advanced::widget::{Tree, tree};
+use super::menu::{panel_style, step};
+use iced::advanced::Renderer as _;
+use iced::advanced::widget::{Operation, Tree, operation, tree};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, overlay, renderer};
 use iced::keyboard::{self, Key, key::Named};
-use iced::widget::overlay::menu;
-use iced::widget::{PickList, pick_list};
+use iced::widget::{PickList, Scrollable, pick_list, scrollable};
+pub(crate) use rows::Extra;
+use rows::{Look, Pointed, Row, Rows};
+
 use iced::{
-    Element, Event, Font, Length, Padding, Pixels, Rectangle, Renderer, Size, Theme, Vector, mouse,
-    touch,
+    Color, Element, Event, Font, Length, Padding, Pixels, Rectangle, Renderer, Size, Theme, Vector,
+    mouse, touch,
 };
 use std::borrow::Borrow;
 use std::cell::{Cell, RefCell};
@@ -83,14 +86,17 @@ where
     options: Rc<[T]>,
     selected: Option<T>,
     on_select: OnSelect<'a, T, M>,
-    padding: Padding,
-    text_size: Pixels,
-    font: Font,
-    menu_class: menu::StyleFn<'a, Theme>,
+    /// What each option's row has beside its name; empty where none has more.
+    extras: Vec<Extra>,
+    look: Look,
     /// What the face's style reads: whether the list is open.
     opened: Rc<Cell<bool>>,
     /// Which control this is, however alike another one's options are.
     owner: u64,
+    /// Its options come and go by themselves, and an open list follows them (`follow`).
+    live: bool,
+    /// How far left of the face its list begins, for an arrow at the end of a field.
+    left: f32,
 }
 
 impl<'a, T, M> Picker<'a, T, M>
@@ -104,7 +110,7 @@ where
         on_select: impl Fn(T) -> M + 'a,
         (font, text_size, padding): (Font, Pixels, Padding),
         style: impl Fn(pick_list::Status) -> pick_list::Style + 'a,
-        menu_style: impl Fn(&Theme) -> menu::Style + 'a,
+        (theme, lit): (super::Theme, Color),
     ) -> Self {
         let options: Rc<[T]> = options.borrow().into();
         let on_select: OnSelect<'a, T, M> = Rc::new(on_select);
@@ -128,13 +134,32 @@ where
             options,
             selected,
             on_select,
-            padding,
-            text_size,
-            font,
-            menu_class: Box::new(menu_style),
+            extras: Vec::new(),
+            look: Look {
+                theme,
+                font,
+                size: text_size,
+                padding,
+                lit,
+            },
             opened,
             owner: 0,
+            live: false,
+            left: 0.0,
         }
+    }
+
+    /// For options that change by themselves, such as the addresses that pass a device: the list stays
+    /// open as they do.
+    pub(crate) fn live(mut self) -> Self {
+        self.live = true;
+        self
+    }
+
+    /// Begins the list `left` px to the left of the face, and makes it that much wider at least.
+    pub(crate) fn left(mut self, left: f32) -> Self {
+        self.left = left;
+        self
     }
 
     pub(crate) fn owner(mut self, owner: u64) -> Self {
@@ -153,7 +178,7 @@ where
     }
 
     pub(crate) fn padding(mut self, padding: Padding) -> Self {
-        self.padding = padding;
+        self.look.padding = padding;
         self.face = self.face.padding(padding);
         self
     }
@@ -165,6 +190,21 @@ where
         self
     }
 
+    /// What each option's row has beside its name, in the options' order.
+    pub(crate) fn extras(mut self, extras: Vec<Extra>) -> Self {
+        self.extras = extras;
+        self
+    }
+
+    fn rows(&self) -> impl Iterator<Item = Row> {
+        let extras = self.extras.iter().cloned();
+        let extras = extras.chain(std::iter::repeat(Extra::default()));
+        let labels = self.options.iter().map(ToString::to_string);
+        labels
+            .zip(extras)
+            .map(|(label, extra)| Row { label, extra })
+    }
+
     fn chosen(&self) -> Option<usize> {
         let selected = self.selected.as_ref()?;
         self.options.iter().position(|option| option == selected)
@@ -173,25 +213,28 @@ where
     fn face(&self) -> &(dyn Widget<M, Theme, Renderer> + 'a) {
         &self.face
     }
-}
 
-/// One option in the open list.
-#[derive(Clone)]
-struct Row {
-    index: usize,
-    label: String,
-}
-
-impl std::fmt::Display for Row {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.label)
+    /// Brings an open list up to date with options that changed by themselves. Rows keep their places, so
+    /// that none slips from under the pointer, and their notes read as they do now. While a row is lit
+    /// nothing comes or goes, and an option that went is dimmed; while none is, new ones join at the end.
+    fn follow(&self, state: &mut State) {
+        let lit = state.at.is_some();
+        let mut now: Vec<Option<Row>> = self.rows().map(Some).collect();
+        state.rows.retain_mut(|row| {
+            let same = |now: &Option<Row>| now.as_ref().is_some_and(|now| now.label == row.label);
+            match now.iter().position(same).and_then(|at| now[at].take()) {
+                Some(now) => *row = now,
+                None if lit => row.extra.disabled = true,
+                None => return false,
+            }
+            true
+        });
+        if !lit {
+            state.rows.extend(now.into_iter().flatten());
+        }
+        let chosen = self.selected.as_ref().map(ToString::to_string);
+        state.chosen = chosen.and_then(|chosen| state.rows.iter().position(|r| r.label == chosen));
     }
-}
-
-/// What iced's list says of the pointer.
-enum Pointed {
-    At(usize),
-    Chose(usize),
 }
 
 #[derive(Default)]
@@ -201,14 +244,15 @@ struct State {
     owner: u64,
     /// What `CLOSED` was as it opened.
     closed: u32,
-    /// The options as they were when the list opened, and the chosen one.
+    /// The rows as they were when the list opened, and the chosen one.
     rows: Vec<Row>,
     chosen: Option<usize>,
     /// The highlighted row, which the pointer and the keyboard both move.
     at: Option<usize>,
-    /// The same, lent to iced's list for as long as one is built.
-    lent: Option<usize>,
-    list: menu::State,
+    /// The widest it has been since it opened: it never narrows under the pointer.
+    width: f32,
+    /// How far the list is scrolled.
+    list: Option<Tree>,
 }
 
 impl<'a, T, M> Widget<M, Theme, Renderer> for Picker<'a, T, M>
@@ -230,12 +274,13 @@ where
         // An undo, or a new selection, can put another control where this one was.
         let state = tree.state.downcast_mut::<State>();
         if state.open {
-            let labels = state.rows.iter().map(|row| row.label.as_str());
-            let same = labels.eq(self.options.iter().map(ToString::to_string));
-            state.open = same
-                && self.chosen() == state.chosen
-                && self.owner == state.owner
-                && CLOSED.get() == state.closed;
+            state.open = self.owner == state.owner
+                && CLOSED.get() == state.closed
+                && (self.live
+                    || state.rows.iter().cloned().eq(self.rows()) && self.chosen() == state.chosen);
+        }
+        if state.open && self.live {
+            self.follow(state);
         }
     }
     fn size(&self) -> Size<Length> {
@@ -267,8 +312,9 @@ where
         ) {
             if cursor.is_over(layout.bounds()) {
                 let state = tree.state.downcast_mut::<State>();
-                let labels = self.options.iter().map(ToString::to_string).enumerate();
-                state.rows = labels.map(|(index, label)| Row { index, label }).collect();
+                state.rows = self.rows().collect();
+                state.list = None;
+                state.width = 0.0;
                 state.chosen = self.chosen();
                 state.owner = self.owner;
                 state.closed = CLOSED.get();
@@ -334,39 +380,31 @@ where
         if !state.open {
             return None;
         }
-        state.lent = state.at;
+        let mut face = Rectangle::new(layout.position() + translation, layout.bounds().size());
+        face.x -= self.left;
+        face.width += self.left;
         // A box may be narrower than what its list offers, which would then break over two lines.
-        let face = super::measure::Face {
-            size: self.text_size,
-            font: self.font,
-            shaping: iced::advanced::text::Shaping::default(),
-        };
-        let words = self.options.iter().map(ToString::to_string);
-        let widest = words
-            .map(|word| super::measure::width_kept(&word, face))
-            .fold(0.0, f32::max);
-        let widest = (widest + self.padding.left + self.padding.right).ceil();
-        let list = menu::Menu::new(
-            &mut state.list,
-            &state.rows,
-            &mut state.lent,
-            |row| Pointed::Chose(row.index),
-            Some(&|row| Pointed::At(row.index)),
-            &self.menu_class,
-        )
-        .width(layout.bounds().width.max(widest))
-        .padding(self.padding)
-        .font(self.font)
-        .text_size(self.text_size)
-        .overlay(
-            layout.position() + translation,
-            *viewport,
-            layout.bounds().height,
-            Length::Shrink,
-        );
+        state.width = state.width.max(self.look.width(&state.rows));
+        let width = face.width.max(state.width);
+        let list = Scrollable::new(Rows {
+            rows: &state.rows,
+            look: self.look,
+            chosen: state.chosen,
+            at: state.at,
+        });
+        let element: &dyn Widget<Pointed, Theme, Renderer> = &list;
+        let tree = state.list.get_or_insert_with(|| Tree::new(element));
+        tree.diff(element);
         Some(overlay::Element::new(Box::new(Open {
             list,
+            tree,
+            face,
+            width,
+            viewport: *viewport,
+            rows: &state.rows,
+            look: self.look,
             options: &self.options,
+            live: self.live,
             on_select: &*self.on_select,
             open: &mut state.open,
             at: &mut state.at,
@@ -376,58 +414,91 @@ where
 
 /// The open list over the window.
 struct Open<'b, T, M> {
-    list: overlay::Element<'b, Pointed, Theme, Renderer>,
+    list: Scrollable<'b, Pointed, Theme, Renderer>,
+    tree: &'b mut Tree,
+    /// The closed face, which the list stands under, or over where there is more room.
+    face: Rectangle,
+    width: f32,
+    viewport: Rectangle,
+    rows: &'b [Row],
+    look: Look,
     options: &'b [T],
+    live: bool,
     on_select: &'b dyn Fn(T) -> M,
     open: &'b mut bool,
     at: &'b mut Option<usize>,
 }
 
-impl<T: Clone, M> Open<'_, T, M> {
+impl<T: ToString + Clone, M> Open<'_, T, M> {
     fn choose(&mut self, index: usize, shell: &mut Shell<'_, M>) {
-        if let Some(option) = self.options.get(index) {
+        // The rows of a live list keep the places they opened in, whatever order the options have now.
+        let option = if self.live {
+            let row = self.rows.get(index).filter(|row| !row.extra.disabled);
+            row.and_then(|row| self.options.iter().find(|o| o.to_string() == row.label))
+        } else {
+            self.options.get(index)
+        };
+        if let Some(option) = option {
             shell.publish((self.on_select)(option.clone()));
             *self.open = false;
         }
     }
 
-    /// Bring a stepped-to row into sight, in the middle where it can be. iced's list takes no scroll
-    /// operation and doesn't say where it is, so this wheels it to the top and then down.
-    fn reveal(
-        &mut self,
-        index: usize,
-        layout: Layout<'_>,
-        renderer: &Renderer,
-        clipboard: &mut dyn Clipboard,
-    ) {
-        let view = layout.bounds();
-        let Some(rows) = layout.children().next().map(|rows| rows.bounds().height) else {
-            return;
-        };
-        if rows <= view.height {
-            return;
-        }
-        let row = rows / self.options.len() as f32;
-        let down = (row * (index as f32 + 0.5) - view.height / 2.0).clamp(0.0, rows - view.height);
-        for y in [rows, -down] {
-            let wheel = Event::Mouse(mouse::Event::WheelScrolled {
-                delta: mouse::ScrollDelta::Pixels { x: 0.0, y },
-            });
-            self.list.as_overlay_mut().update(
-                &wheel,
-                layout,
-                mouse::Cursor::Available(view.center()),
-                renderer,
-                clipboard,
-                &mut Shell::new(&mut Vec::new()),
-            );
-        }
+    /// The row a step up or down lands on, past those that can't be chosen.
+    fn stepped(&self, down: bool) -> Option<usize> {
+        let free: Vec<usize> = (0..self.rows.len())
+            .filter(|&row| !self.rows[row].extra.disabled)
+            .collect();
+        let from = self
+            .at
+            .and_then(|at| free.iter().position(|&row| row == at));
+        step(free.len(), from, down).map(|at| free[at])
+    }
+
+    /// Brings a stepped-to row into sight, in the middle where it can be.
+    fn reveal(&mut self, row: usize, layout: Layout<'_>, renderer: &Renderer) {
+        let (from, to) = self.look.places(self.rows)[row];
+        let mut scroll = To((from + to - layout.bounds().height) / 2.0);
+        (self.list).operate(self.tree, layout, renderer, &mut scroll);
     }
 }
 
-impl<T: Clone, M> overlay::Overlay<M, Theme, Renderer> for Open<'_, T, M> {
+/// Scrolls a list so that this stands at its top, or as near as its ends let it.
+struct To(f32);
+
+impl Operation for To {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+    fn scrollable(
+        &mut self,
+        _: Option<&iced::advanced::widget::Id>,
+        view: Rectangle,
+        all: Rectangle,
+        _: Vector,
+        state: &mut dyn operation::Scrollable,
+    ) {
+        let y = self.0.clamp(0.0, (all.height - view.height).max(0.0));
+        state.scroll_to(scrollable::AbsoluteOffset {
+            x: None,
+            y: Some(y),
+        });
+    }
+}
+
+impl<T: ToString + Clone, M> overlay::Overlay<M, Theme, Renderer> for Open<'_, T, M> {
     fn layout(&mut self, renderer: &Renderer, bounds: Size) -> layout::Node {
-        self.list.as_overlay_mut().layout(renderer, bounds)
+        let below = bounds.height - (self.face.y + self.face.height);
+        let above = self.face.y;
+        let room = Size::new(bounds.width - self.face.x, below.max(above));
+        let limits = layout::Limits::new(Size::ZERO, room).width(self.width);
+        let list = self.list.layout(self.tree, renderer, &limits);
+        let down = if below > above {
+            self.face.height
+        } else {
+            -list.size().height
+        };
+        list.move_to(self.face.position() + Vector::new(0.0, down))
     }
     fn update(
         &mut self,
@@ -456,9 +527,9 @@ impl<T: Clone, M> overlay::Overlay<M, Theme, Renderer> for Open<'_, T, M> {
                         }
                     }
                     Key::Named(named @ (Named::ArrowUp | Named::ArrowDown)) => {
-                        *self.at = step(self.options.len(), *self.at, named == Named::ArrowDown);
+                        *self.at = self.stepped(named == Named::ArrowDown);
                         if let Some(index) = *self.at {
-                            self.reveal(index, layout, renderer, clipboard);
+                            self.reveal(index, layout, renderer);
                         }
                     }
                     _ => {}
@@ -481,16 +552,10 @@ impl<T: Clone, M> overlay::Overlay<M, Theme, Renderer> for Open<'_, T, M> {
         }
         let mut pointed = Vec::new();
         let mut inner = Shell::new(&mut pointed);
-        let mut update = |event: &Event| {
-            self.list
-                .as_overlay_mut()
-                .update(event, layout, cursor, renderer, clipboard, &mut inner);
-        };
-        // A press chooses the row under a pointer that has not moved since the keyboard did.
-        if pressed && let Some(position) = cursor.position() {
-            update(&Event::Mouse(mouse::Event::CursorMoved { position }));
-        }
-        update(event);
+        let bounds = layout.bounds();
+        (self.list).update(
+            self.tree, event, layout, cursor, renderer, clipboard, &mut inner, &bounds,
+        );
         if inner.is_event_captured() {
             shell.capture_event();
         }
@@ -500,7 +565,7 @@ impl<T: Clone, M> overlay::Overlay<M, Theme, Renderer> for Open<'_, T, M> {
         shell.request_redraw_at(inner.redraw_request());
         for pointed in pointed {
             match pointed {
-                Pointed::At(index) => *self.at = Some(index),
+                Pointed::At(row) => *self.at = row,
                 Pointed::Chose(index) => {
                     self.choose(index, shell);
                     PRESSED_SHUT.set(cursor.position().map(Press::now));
@@ -514,9 +579,7 @@ impl<T: Clone, M> overlay::Overlay<M, Theme, Renderer> for Open<'_, T, M> {
         cursor: mouse::Cursor,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        self.list
-            .as_overlay()
-            .mouse_interaction(layout, cursor, renderer)
+        (self.list).mouse_interaction(self.tree, layout, cursor, &self.viewport, renderer)
     }
     fn draw(
         &self,
@@ -526,9 +589,16 @@ impl<T: Clone, M> overlay::Overlay<M, Theme, Renderer> for Open<'_, T, M> {
         layout: Layout<'_>,
         cursor: mouse::Cursor,
     ) {
-        self.list
-            .as_overlay()
-            .draw(renderer, theme, style, layout, cursor);
+        let bounds = layout.bounds();
+        let panel = panel_style(&self.look.theme);
+        let quad = renderer::Quad {
+            bounds,
+            border: panel.border,
+            ..renderer::Quad::default()
+        };
+        let ground = panel.background.unwrap_or(Color::TRANSPARENT.into());
+        renderer.fill_quad(quad, ground);
+        (self.list).draw(self.tree, renderer, theme, style, layout, cursor, &bounds);
     }
 }
 
@@ -542,5 +612,6 @@ where
     }
 }
 
+mod rows;
 #[cfg(test)]
 mod tests;

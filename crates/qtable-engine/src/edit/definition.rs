@@ -108,6 +108,15 @@ pub enum DefinitionEdit {
         field: FieldKey,
         joint: Option<JointControl>,
     },
+    /// Give a parameter's number a new control that takes several, adding right after those it can take
+    /// the values it lacks (`JointKind::lacks`; accepted 2026-12-29). An added value has the type, control,
+    /// range and default of the first, but a Span's High and a colour's three start at Max. Those without a
+    /// name get one. Refused where the parameter would have more than 16 arguments.
+    MakeFieldJoint {
+        entry: EntryKey,
+        field: FieldKey,
+        kind: JointKind,
+    },
     SetParameterSendMode {
         key: EntryKey,
         mode: SendMode,
@@ -282,7 +291,8 @@ pub(super) fn edit(
             | DefinitionEdit::SetFieldOptions { .. }
             | DefinitionEdit::SetFieldDefault { .. }
             | DefinitionEdit::SetFieldThreshold { .. }
-            | DefinitionEdit::SetFieldJoint { .. },
+            | DefinitionEdit::SetFieldJoint { .. }
+            | DefinitionEdit::MakeFieldJoint { .. },
         ) => unreachable!("into_field_edit takes field edits"),
     }
     if touched.is_empty() {
@@ -396,6 +406,7 @@ impl DefinitionEdit {
                 field,
                 joint,
             } => (entry, FieldEdit::Join(field, joint)),
+            Self::MakeFieldJoint { entry, field, kind } => (entry, FieldEdit::Make(field, kind)),
             other => return Err(other),
         })
     }
@@ -412,6 +423,7 @@ enum FieldEdit {
     Move(FieldKey, usize),
     Set(FieldKey, FieldSet),
     Join(FieldKey, Option<JointControl>),
+    Make(FieldKey, JointKind),
 }
 
 /// A change to one argument's definition.
@@ -522,19 +534,23 @@ fn apply_field(
                 };
                 change.set(fields, index, &FieldSet::Control(Control::Colour))?;
             }
-            joint::set(fields, index, control, report);
-            // The two arguments of a new span take the one range that covers both, which moves nothing.
-            for ends in JointControl::spans(fields).collect::<Vec<_>>() {
-                if let [Some(low), Some(high)] = ends.map(|end| fields[end].range)
-                    && low != high
-                {
-                    let both = [low[0].min(high[0]), low[1].max(high[1])];
-                    for end in ends {
-                        fields[end].range = Some(both);
-                    }
-                }
-            }
-            joint::order_defaults(fields, None, report);
+            joint::give(fields, index, control, report);
+        }
+        FieldEdit::Make(field, kind) => {
+            let index = field_index(fields, &field)?;
+            let mut change = Change {
+                entry: &entry,
+                is_parameter,
+                held: &mut *held,
+                report: &mut *report,
+            };
+            make_joint(fields, index, kind, &mut change)?;
+            joint::give(
+                fields,
+                index,
+                Some(JointControl::new(kind, kind.new_count())),
+                report,
+            );
         }
     }
     if is_parameter {
@@ -547,6 +563,80 @@ fn apply_field(
     FieldDef::validate_fields(fields, is_parameter)?;
     // An event's hits conform only when its argument keys or types changed.
     Ok((!is_parameter && reshaped(&was, fields)).then(|| (entry, was, fields.clone())))
+}
+
+/// Make the arguments a new control of `kind` takes from the one at `index`: `MakeFieldJoint`.
+fn make_joint(
+    fields: &mut Vec<FieldDef>,
+    index: usize,
+    kind: JointKind,
+    change: &mut Change<'_>,
+) -> Result<(), ModelError> {
+    let name = kind.name();
+    if !change.is_parameter {
+        return Err(err(&format!(
+            "{name} belongs to a parameter; an event's arguments can't take it"
+        )));
+    }
+    let lacks = kind
+        .lacks(fields, index)
+        .ok_or_else(|| err(&format!("{name} starts on a number")))?;
+    if fields.len() + lacks > FieldDef::MAX_ARGUMENTS {
+        return Err(err(&format!(
+            "{name} adds {lacks}, and a parameter has at most {} arguments",
+            FieldDef::MAX_ARGUMENTS
+        )));
+    }
+    let taken = index..index + kind.new_count();
+    let added = taken.end - lacks..taken.end;
+    let first = &fields[index];
+    if !first.has_control() || !first.takes_range() {
+        // A Toggle, an Enum or a variable's gets a control that plays a number.
+        let control = if first.takes_range() {
+            first.control
+        } else {
+            Control::Slider
+        };
+        change.set(fields, index, &FieldSet::Control(control))?;
+    }
+    for at in added.clone() {
+        let first = &fields[index];
+        let new = FieldDef {
+            control: first.control,
+            range: first.range,
+            default: first.default.clone(),
+            ..FieldDef::new(FieldKey::fresh(fields, ""), first.value_type, true)
+        };
+        fields.insert(at, new);
+    }
+    // At its least a new span is a sliver, and a new colour black.
+    let at_max = match kind {
+        _ if lacks == 0 => 0..0,
+        JointKind::Xy => 0..0,
+        JointKind::Span => added,
+        JointKind::Colour(_) => taken.clone(),
+    };
+    for field in &mut fields[at_max] {
+        // A parameter's number always has one.
+        let Some([_, max]) = field.range else {
+            continue;
+        };
+        let was = argument_number(&field.default);
+        field.default = numeric_default(field.value_type, max);
+        // A Surface where nobody moved it goes along; one where somebody did keeps its value.
+        for values in change.held.iter_mut() {
+            let held = values.get(change.entry, &field.key);
+            if held.and_then(CurrentValue::number) == Some(was) {
+                values.set_number(change.entry, &field.key, max);
+            }
+        }
+    }
+    for (field, name) in fields[taken].iter_mut().zip(kind.argument_names()) {
+        if field.name.is_empty() {
+            field.name = (*name).into();
+        }
+    }
+    Ok(())
 }
 
 /// A change to an argument of one entry, on its definition and on the value each user holds.

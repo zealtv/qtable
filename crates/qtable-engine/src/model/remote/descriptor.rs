@@ -102,6 +102,16 @@ pub fn describe_value(project: &Project, control: &ControlRef) -> Option<Control
                 ..ControlValue::trigger()
             }
         }
+        ControlRef::SendAll { track, device } => {
+            let device = project.track(*track)?.device(*device)?;
+            if !matches!(device.kind, DeviceKind::Delivery(_)) {
+                return None;
+            }
+            ControlValue {
+                kind: ControlKind::Bang,
+                ..ControlValue::trigger()
+            }
+        }
         ControlRef::EventList { track, device } => {
             project.track(*track)?.device(*device)?.triggers()?;
             ControlValue {
@@ -205,6 +215,14 @@ pub fn describe_control(project: &Project, control: &ControlRef) -> Option<Contr
                 None => info.display_name().into_owned(),
             };
             (format!("{} / {}", owner.name, device.name), label)
+        }
+        ControlRef::SendAll { track, device } => {
+            let owner = project.track(*track)?;
+            let device = owner.device(*device)?;
+            (
+                format!("{} / {}", owner.name, device.name),
+                "Send All".into(),
+            )
         }
         ControlRef::EventList { track, device } => {
             let owner = project.track(*track)?;

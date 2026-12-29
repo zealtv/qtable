@@ -10,10 +10,12 @@ mod capture;
 pub(crate) use capture::{capture, hold_drag, monitor_phase, particles_phase, reveal_phase};
 mod face;
 pub(crate) use face::width;
+pub(crate) mod delivery_face;
 mod entry_menu;
 mod frame;
 pub(crate) mod monitor_face;
 pub(crate) mod particles_face;
+pub(crate) mod remap_face;
 pub(crate) mod surface_face;
 pub(crate) mod triggers_face;
 pub(crate) mod typed_value;
@@ -194,7 +196,11 @@ pub(crate) struct State {
     pub entry_drag: Option<surface_face::reorder::Drag>,
     /// The braces + Var last wrote in a Target Path, which flash there.
     pub placed: Option<surface_face::Placed>,
+    /// What each Delivery on the track last met.
+    pub delivery: delivery_face::State,
     pub particles: particles_face::State,
+    /// What each Remap on the track last met.
+    pub remap: remap_face::State,
     /// Each Triggers device's selected row, and the Enter after an added row.
     pub triggers: triggers_face::State,
 }
@@ -229,9 +235,11 @@ pub(crate) enum Action {
     CommitRename,
     RenameFocusChecked(Renaming, String, u64, bool),
     Surface(surface_face::Action),
+    Delivery(delivery_face::Action),
     Monitor(monitor_face::Action),
     Particles(particles_face::Action),
     Triggers(triggers_face::Action),
+    Remap(remap_face::Action),
     /// The title bar menu's Capture to New Clip, acting on the device selection.
     CaptureToNewClip(DeviceId),
     /// A click on a source in the meter popup or the Monitor: reveal what sent.
@@ -335,6 +343,8 @@ pub(crate) fn reconcile(app: &mut App) {
     surface_face::reconcile(app);
     triggers_face::reconcile(app);
     particles_face::reconcile(app);
+    delivery_face::reconcile(app);
+    remap_face::reconcile(app);
     if !crate::detail_switch::shows(app, crate::detail_switch::View::Devices) {
         app.device_chain.drag = None;
         app.device_chain.entry_drag = None;
@@ -417,9 +427,11 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
     match action {
         Action::Select(id) => select(app, id),
         Action::Surface(action) => return surface_face::update(app, action),
+        Action::Delivery(action) => delivery_face::update(app, action),
         Action::Monitor(action) => return monitor_face::update(app, action),
         Action::Particles(action) => return particles_face::update(app, action),
         Action::Triggers(action) => return triggers_face::update(app, action),
+        Action::Remap(action) => remap_face::update(app, action),
         Action::RevealSource(source) => {
             reveal_source(app, source);
         }

@@ -15,33 +15,7 @@ impl<'a> SurfaceView<'a> {
     /// control's value, lanes, Map Mode and the remote reach them through the seam. It sends
     /// nothing itself (no address); hits read it when they send. None with no variable.
     fn path_info(self) -> Option<ParameterInfo<'a>> {
-        let variables = &self.instance.variables;
-        let first = variables.first()?;
-        let fields = variables.iter().map(variable_info).collect();
-        Some(ParameterInfo {
-            key: ParameterKey(TARGET_PATH.into()),
-            // One variable names its lane itself ("box"); several read "Path box", "Path n".
-            name: Cow::Borrowed(if variables.len() == 1 {
-                first.name.as_str()
-            } else {
-                "Path"
-            }),
-            fields,
-            output: Cow::Owned(ParameterOutput::default()),
-            mapping: None,
-            enabled: true,
-            spans: Vec::new(),
-        })
-    }
-
-    /// One variable's argument under `TARGET_PATH`, without building the others' (a value
-    /// update on the scheduler reads its arguments one at a time).
-    pub(in crate::model) fn path_field(self, key: &FieldKey) -> Option<FieldInfo<'a>> {
-        self.instance
-            .variables
-            .iter()
-            .find(|v| v.key.0 == key.0)
-            .map(variable_info)
+        path_info(&self.instance.variables)
     }
 
     fn info(self, definition: &'a ParameterDef) -> ParameterInfo<'a> {
@@ -120,6 +94,49 @@ impl<'a> SurfaceView<'a> {
     }
 }
 
+/// The parameter under `TARGET_PATH` of a device that holds `variables`, a Surface or a Remap; None where
+/// it holds none.
+pub(in crate::model) fn path_info(variables: &[PathVariable]) -> Option<ParameterInfo<'_>> {
+    let first = variables.first()?;
+    let fields = variables.iter().map(variable_info).collect();
+    Some(ParameterInfo {
+        key: ParameterKey(TARGET_PATH.into()),
+        // One variable names its lane itself ("box"); several read "Path box", "Path n".
+        name: Cow::Borrowed(if variables.len() == 1 {
+            first.name.as_str()
+        } else {
+            "Path"
+        }),
+        fields,
+        output: Cow::Owned(ParameterOutput::default()),
+        mapping: None,
+        enabled: true,
+        spans: Vec::new(),
+    })
+}
+
+/// Set `variables` as `TARGET_PATH`'s arguments, each to its nearest value.
+pub(in crate::model) fn set_variables(variables: &mut [PathVariable], checked: &[(FieldKey, f64)]) {
+    for (field, value) in checked {
+        if let Some(variable) = variables.iter_mut().find(|v| v.key.0 == field.0) {
+            variable.set_current(variable.values.quantise(*value));
+        }
+    }
+}
+
+impl Device {
+    pub fn path_variable(&self, key: &VariableKey) -> Option<&PathVariable> {
+        self.path_variables().iter().find(|v| v.key == *key)
+    }
+
+    /// One variable's argument under `TARGET_PATH`, without building the others' (a value
+    /// update on the scheduler reads its arguments one at a time).
+    pub(in crate::model) fn path_field(&self, key: &FieldKey) -> Option<FieldInfo<'_>> {
+        let mut variables = self.path_variables().iter();
+        variables.find(|v| v.key.0 == key.0).map(variable_info)
+    }
+}
+
 /// A path variable as an argument of `TARGET_PATH`.
 fn variable_info(variable: &PathVariable) -> FieldInfo<'_> {
     FieldInfo {
@@ -141,12 +158,7 @@ impl SurfaceDevice {
     /// Store values the caller has already checked against the definition's argument specs.
     pub(in crate::model) fn set_values(&mut self, key: &ParameterKey, checked: &[(FieldKey, f64)]) {
         if key.0 == TARGET_PATH {
-            for (field, value) in checked {
-                if let Some(variable) = self.variables.iter_mut().find(|v| v.key.0 == field.0) {
-                    variable.set_current(variable.values.quantise(*value));
-                }
-            }
-            return;
+            return set_variables(&mut self.variables, checked);
         }
         let entry = EntryKey(key.0.clone());
         for (field, value) in checked {

@@ -33,6 +33,8 @@ mod host;
 pub mod renders;
 
 #[cfg(test)]
+mod ends_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod view_tests;

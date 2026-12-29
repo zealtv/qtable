@@ -152,6 +152,43 @@ impl JointKind {
         }
     }
 
+    /// How many arguments a new one takes where it plays numbers. A colour's fourth is chosen as its Model.
+    pub(crate) fn new_count(self) -> usize {
+        match self {
+            Self::Xy | Self::Span => 2,
+            Self::Colour(_) => 3,
+        }
+    }
+
+    /// What each of its numbers is called where it has no name.
+    pub(crate) fn argument_names(self) -> &'static [&'static str] {
+        match self {
+            Self::Xy => &["x", "y"],
+            Self::Span => &["low", "high"],
+            Self::Colour(colour) => match colour.model {
+                ColourModel::Rgb => &["red", "green", "blue"],
+                ColourModel::Hsv => &["hue", "sat", "bri"],
+            },
+        }
+    }
+
+    /// How many arguments a new one lacks on the number at `first`, which choosing it there adds
+    /// (accepted 2026-12-29). It takes that number, whatever its control, and the numbers right after it that
+    /// have a Slider, Dial or Number box, for a Span those of its type. None where `first` is no number.
+    pub fn lacks(self, fields: &[FieldDef], first: usize) -> Option<usize> {
+        let number = fields.get(first)?;
+        if !matches!(number.value_type, FieldType::Float | FieldType::Int) {
+            return None;
+        }
+        let joins = |field: &&FieldDef| {
+            let typed = self != Self::Span || field.value_type == number.value_type;
+            field.has_control() && field.takes_range() && typed
+        };
+        let more = self.new_count() - 1;
+        let there = fields[first + 1..].iter().take(more).take_while(joins);
+        Some(more - there.count())
+    }
+
     /// How many arguments one takes.
     fn counts(self) -> RangeInclusive<usize> {
         match self {

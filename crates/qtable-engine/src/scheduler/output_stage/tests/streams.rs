@@ -2,6 +2,12 @@
 //! values take tokens all or none and yield to the output's waiting parameter changes, so a stream
 //! above the Budget never starves them.
 use super::*;
+use crate::generator::StreamId;
+
+const STREAM: StreamId = StreamId {
+    track: TrackId(1),
+    device: crate::model::DeviceId(1),
+};
 
 /// A Budget below the stream's rate skips the stream's values; every parameter change
 /// still goes on the frame after it was made or the one after that.
@@ -19,7 +25,7 @@ fn a_budget_below_a_streams_rate_skips_its_values_and_parameter_changes_still_go
     let mut sends = Vec::new();
     for at in 1..=1000u64 {
         if at % 16 == 0 {
-            let mut budget = rig.stages.stream_budget(TrackId(100)).unwrap();
+            let mut budget = rig.stages.stream_budget(TrackId(100), STREAM).unwrap();
             if budget.take(4, ms(rig.anchor, at)) {
                 taken += 1;
             } else {

@@ -152,6 +152,9 @@ mod rebase_send_path_tests;
 #[cfg(test)]
 mod rebase_tests;
 #[cfg(test)]
+mod same_sends_tests;
+mod stage;
+#[cfg(test)]
 mod stream_sim_tests;
 
 mod scene_follow;

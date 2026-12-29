@@ -4,7 +4,7 @@ use super::*;
 const SCALES: [f32; 9] = [0.75, 1.1, 1.25, 1.5, 1.75, 1.875, 2.5, 3.0, 2.25];
 
 fn at(scale: f32) -> Pixels {
-    Pixels(Some(scale))
+    Pixels::fitted(scale)
 }
 
 /// `points` in pixels, which have to be a whole number.
@@ -39,20 +39,36 @@ fn a_line_of_a_point_takes_the_pixels_decided_for_each_zoom() {
 
 #[test]
 fn nothing_is_fitted_at_100_on_a_whole_screen() {
-    for screen in [1.0, 2.0, 3.0] {
-        assert_eq!(Pixels::of(screen, 1.0), Pixels::UNFITTED);
-    }
-    assert_ne!(Pixels::of(1.5, 1.0), Pixels::UNFITTED);
-    assert_ne!(Pixels::of(2.0, 1.5), Pixels::UNFITTED);
-    let none = Pixels::UNFITTED;
+    assert_ne!(Pixels::of(1.5, 1.0).edge(3.3), 3.3);
+    assert_ne!(Pixels::of(2.0, 1.5).edge(3.3), 3.3);
     let area = rectangle(3.3, 4.7, 10.1, 0.4);
-    assert_eq!(none.line(0.4), 0.4);
-    assert_eq!(none.edge(3.3), 3.3);
-    assert_eq!(none.area(area), area);
-    assert_eq!(none.mark(area), area);
-    assert_eq!(none.cell(area, Size::new(1.0, 1.0)), area);
-    assert_eq!(none.cells(area.size()), (area.size(), 1.0));
-    assert_eq!(none.corner(area.position(), 1.0), area.position());
+    let whole = [1.0, 2.0, 3.0].map(|screen| Pixels::of(screen, 1.0));
+    for none in whole.into_iter().chain([Pixels::UNFITTED]) {
+        assert_eq!(none.line(0.4), 0.4);
+        assert_eq!(none.edge(3.3), 3.3);
+        assert_eq!(none.area(area), area);
+        assert_eq!(none.mark(area), area);
+        assert_eq!(none.cell(area, Size::new(1.0, 1.0)), area);
+        assert_eq!(none.cells(area.size()), (area.size(), 1.0));
+        assert_eq!(none.corner(area.position(), 1.0), area.position());
+    }
+}
+
+#[test]
+fn a_canvas_has_a_pixel_to_stand_on_at_every_scale() {
+    for (screen, zoom, expected) in [
+        (1.0, 1.0, 7.0),
+        (2.0, 1.0, 7.5),
+        (2.0, 1.5, 22.0 / 3.0),
+        (1.5, 1.0, 22.0 / 3.0),
+    ] {
+        let place = Pixels::of(screen, zoom).place(7.3);
+        assert!(
+            (place - expected).abs() < 1e-4,
+            "{place} at {screen}, {zoom}"
+        );
+    }
+    assert_eq!(Pixels::UNFITTED.place(7.3), 7.3);
 }
 
 #[test]

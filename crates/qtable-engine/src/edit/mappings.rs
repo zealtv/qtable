@@ -85,13 +85,19 @@ fn get(project: &mut Project, id: MappingId) -> Result<&mut RemoteMapping, Model
         .ok_or_else(|| ModelError("mapping not found".into()))
 }
 
-/// The rows of `old` whose control existed there and no longer exists in `new`.
+/// The rows of `old` whose control existed there and no longer exists in `new`. A row that the edit
+/// moved to another control (a Remap's row that takes another argument) stays.
 pub(crate) fn deleted_mappings(old: &Project, new: &Project) -> Vec<RemoteMapping> {
     old.mappings
         .iter()
         .filter(|row| {
             describe_control(old, &row.control).is_some()
                 && describe_control(new, &row.control).is_none()
+                && !new.mappings.iter().any(|now| {
+                    now.id == row.id
+                        && now.control != row.control
+                        && describe_control(new, &now.control).is_some()
+                })
         })
         .cloned()
         .collect()

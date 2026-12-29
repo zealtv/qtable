@@ -1,12 +1,12 @@
 # Device presets
 
-A preset is one device saved to a file: a Control Surface, Particles or Triggers, set up the way you left it. Load it onto any track, in any set.
+A preset is one device saved to a file: a Control Surface, Particles, Triggers or a Remap, set up the way you left it. Load it onto any track, in any set.
 
 ## Saving one
 
 Right-click the device's title bar and choose **Save Preset**. There is no dialog: the preset takes the device's name, so rename the device first (⌘R) to choose another. If the name is taken, the new one gets a number (`Seat 2`), so a save never replaces a preset. The Browser opens and selects it.
 
-A Monitor has nothing to save, so its menu has no Save Preset.
+A Monitor and a Delivery have no presets, so their menus have no Save Preset.
 
 ## What a preset holds
 
@@ -14,6 +14,7 @@ A Monitor has nothing to save, so its menu has no Save Preset.
 |---|---|
 | Control Surface | Its events and parameters, with their descriptions and controls; its Target Path and variables; its current values |
 | Particles | Its settings: how points move, the bounds and units, the addresses it sends to, the seed and the id offset |
+| Remap | The messages it picks, its rows with their ranges, curves, types and addresses, Outside, and Send As with its variable |
 | Triggers | Its rows and its Path |
 
 Every preset also holds the device's name, its on/off switch, and each Output its track sends to: the name, host and port, Path and latency. A track that sends to Main names no Output.
@@ -52,6 +53,7 @@ Documents/qtable/User Library/Presets/
             Seat.qpreset
         Lighting desk.qpreset
     Particles/
+    Remap/
     Triggers/
 ```
 

@@ -7,12 +7,13 @@
 //! apart, each a box), the entry's own path, then a box per argument. Too long, the message gives up the
 //! front of its address first; the arguments stay. A value keeps the room it can need, so that none after it
 //! moves while it changes (`steady::Room`).
-use super::{Action, entry, entry_fields, selected, surface, view::msg};
+use super::{Action, Placed, Wrote, entry, entry_fields, selected, surface, view::msg};
 use crate::app::App;
 use crate::control::Theme;
 use crate::control::measure::{self, Face};
 use crate::control::path_field::Ownership;
 use crate::control::path_readout::box_style;
+use crate::control::picture::{self, Picture};
 use crate::control::steady::{Laid, Room, Steady};
 use crate::drafts::{DefinitionField, DraftKey, SurfaceField};
 use crate::info::{EntryRef, Help, Id, Subject};
@@ -227,7 +228,8 @@ fn join(pieces: &mut [Piece], fields: &[FieldDef]) {
         let names: Vec<_> = taken.iter().map(|piece| piece.caption.as_str()).collect();
         let caption = names.join(" ");
         let count = taken.len() as f32;
-        let words = measure::width_kept(&caption, caption_face()) + PICTURE.width + PICTURE_GAP;
+        let words =
+            measure::width_kept(&caption, caption_face()) + picture::SIZE.width + PICTURE_GAP;
         let share = ((words - (count - 1.0) * BOX_GAP) / count).max(0.0);
         let last = taken.len() - 1;
         for (at, piece) in taken.iter_mut().enumerate() {
@@ -342,7 +344,6 @@ const BOX_GAP: f32 = 5.0;
 const BOX_PADDING: f32 = 5.0;
 const PIECE_PADDING: f32 = 2.0;
 /// The small picture of a control, and the space after it.
-const PICTURE: iced::Size = iced::Size::new(10.0, 7.0);
 const PICTURE_GAP: f32 = 3.0;
 const DOTS: &str = "…";
 
@@ -365,6 +366,8 @@ pub(super) struct Column {
     pub(super) dots: bool,
     /// It is narrower than what it holds can need.
     pub(super) cut: bool,
+    /// It was just added, and flashes.
+    pub(super) new: bool,
 }
 
 impl Column {
@@ -390,7 +393,8 @@ impl Piece {
     }
 
     fn picture(&self) -> f32 {
-        self.control.map_or(0.0, |_| PICTURE.width + PICTURE_GAP)
+        self.control
+            .map_or(0.0, |_| picture::SIZE.width + PICTURE_GAP)
     }
 
     fn width(&self) -> f32 {
@@ -444,6 +448,7 @@ pub(super) fn fit(pieces: Vec<Piece>, budget: f32) -> Vec<Column> {
             piece,
             dots: false,
             cut: false,
+            new: false,
         })
         .collect();
     let total = |columns: &[Column]| -> f32 {
@@ -461,6 +466,7 @@ pub(super) fn fit(pieces: Vec<Piece>, budget: f32) -> Vec<Column> {
             piece,
             dots: true,
             cut: false,
+            new: false,
         }
     };
     let own = |columns: &[Column]| columns.iter().position(|c| c.piece.part == Part::Own);
@@ -537,7 +543,16 @@ pub(super) fn view<'a>(app: &'a App, id: DeviceId, width: f32) -> Element<'a, Me
         });
         let all: Vec<Part> = shown.pieces.iter().map(|p| p.part.clone()).collect();
         let more = (shown.more > 0).then(|| format!("+{}", shown.more));
-        let mut columns = columns(shown, width).into_iter();
+        let mut columns = columns(shown, width);
+        if let Some(Wrote::Values(entry, added)) = Placed::on(app, id)
+            && *entry == key
+        {
+            for column in &mut columns {
+                let part = &column.piece.part;
+                column.new = matches!(part, Part::Argument(field) if added.contains(field));
+            }
+        }
+        let mut columns = columns.into_iter();
         while let Some(column) = columns.next() {
             // The `…` stands for every piece up to its own, so it lights for any of them.
             let place = |part: &Part| all.iter().position(|p| p == part);
@@ -618,11 +633,11 @@ fn joint<'a>(
         let sent = container(sent(theme, &column, *lit)).width(column.width);
         boxes = boxes.push(mouse_area(sent.clip(true)).on_press(press));
     }
-    let picture_room = PICTURE.width + PICTURE_GAP;
+    let picture_room = picture::SIZE.width + PICTURE_GAP;
     let caption = measure::fit_ellipsis(&caption, width - picture_room, caption_face());
     let any = lit.contains(&true);
-    let picture = |ink| joint_picture(kind, theme.pixels, ink);
-    let from = mouse_area(from(theme, caption, Some(&picture), any)).on_press(press);
+    let picture = Some(Picture::Joint(kind));
+    let from = mouse_area(from(theme, caption, picture, any)).on_press(press);
     let drawn = column![boxes, Space::new().height(RULE_GAP), from].width(width);
     match subject {
         Some(subject) => drawn.info_about(help, subject.clone(), Message::Info),
@@ -634,12 +649,7 @@ fn joint<'a>(
 fn draw<'a>(theme: Theme, column: Column, lit: bool) -> Element<'a, Message> {
     let sent = sent(theme, &column, lit);
     let Column { piece, width, .. } = column;
-    let drawn = piece.control;
-    let picture = drawn.map(|control| move |ink| picture(control, theme.pixels, ink));
-    let picture = picture
-        .as_ref()
-        .map(|p| p as &dyn Fn(Color) -> Element<'a, Message>);
-    let from = from(theme, piece.caption, picture, lit);
+    let from = from(theme, piece.caption, piece.control.map(Picture::One), lit);
     column![sent, Space::new().height(RULE_GAP), from]
         .width(width)
         .clip(true)
@@ -650,6 +660,8 @@ fn draw<'a>(theme: Theme, column: Column, lit: bool) -> Element<'a, Message> {
 fn sent<'a>(theme: Theme, column: &Column, lit: bool) -> Element<'a, Message> {
     let piece = &column.piece;
     let ink = (piece.ownership).map_or(theme.control_foreground, |o| o.ink(&theme, true));
+    let new = column.new;
+    let ink = if new { theme.pad_hit_ink } else { ink };
     let boxed = piece.boxed;
     let padding = piece.padding();
     container(Element::from(Steady::new(column.laid(), value_face(), ink)))
@@ -662,7 +674,9 @@ fn sent<'a>(theme: Theme, column: &Column, lit: bool) -> Element<'a, Message> {
             } else {
                 container::Style::default()
             };
-            if lit {
+            if new {
+                style.background(theme.pad_hit)
+            } else if lit {
                 theme.selected_value(style)
             } else {
                 style
@@ -675,7 +689,7 @@ fn sent<'a>(theme: Theme, column: &Column, lit: bool) -> Element<'a, Message> {
 fn from<'a>(
     theme: Theme,
     caption: String,
-    picture: Option<&dyn Fn(Color) -> Element<'a, Message>>,
+    picture: Option<Picture>,
     lit: bool,
 ) -> Element<'a, Message> {
     let ink = if lit {
@@ -684,7 +698,7 @@ fn from<'a>(
         theme.control_foreground
     };
     let mut from = row![].spacing(PICTURE_GAP).align_y(iced::Alignment::Center);
-    from = from.push(picture.map(|picture| picture(ink)));
+    from = from.push(picture.map(|picture| picture::alone(picture, theme.pixels, ink)));
     let from = from.push(
         text(caption)
             .size(CAPTION_SIZE)
@@ -701,96 +715,6 @@ fn from<'a>(
             .align_y(iced::alignment::Vertical::Center),
     ]
     .into()
-}
-
-/// A joint control in `PICTURE`'s room: a pad with its handle, a colour's bar over its chips, or a span's
-/// bar on the line of its range.
-fn joint_picture<'a>(
-    kind: JointKind,
-    pixels: crate::control::pixels::Pixels,
-    ink: Color,
-) -> Element<'a, Message> {
-    let block = move |width: f32, height: f32| {
-        container(Space::new().width(width).height(height))
-            .style(move |_| container::Style::default().background(ink))
-    };
-    if let JointKind::Colour(_) = kind {
-        let chips = row![block(2.0, 2.0), block(2.0, 2.0), block(2.0, 2.0)].spacing(2.0);
-        return column![block(PICTURE.width, 4.0), chips]
-            .spacing(1.0)
-            .into();
-    }
-    if kind == JointKind::Span {
-        let (end, line) = (3.0, pixels.line(1.0));
-        let bar = block(PICTURE.width - 2.0 * end, 4.0);
-        return row![block(end, line), bar, block(end, line)]
-            .align_y(iced::Alignment::Center)
-            .into();
-    }
-    let handle = container(Space::new().width(2.0).height(2.0))
-        .style(move |_| container::Style::default().background(ink));
-    let handle = container(handle).padding(iced::Padding::ZERO.left(4.0).top(1.0));
-    container(handle)
-        .width(PICTURE.width)
-        .height(PICTURE.height)
-        .padding(pixels.line(1.0))
-        .style(move |_| container::Style {
-            border: Border {
-                color: ink,
-                width: pixels.line(1.0),
-                ..Default::default()
-            },
-            ..Default::default()
-        })
-        .into()
-}
-
-/// A control in `PICTURE`'s room: a slider part filled, a dial with its hand, a number at the right of
-/// its box, a toggle's lamp, an Enum's arrow and a text's first letters.
-fn picture<'a>(
-    control: FieldControl,
-    pixels: crate::control::pixels::Pixels,
-    ink: Color,
-) -> Element<'a, Message> {
-    let iced::Size { width, height } = PICTURE;
-    if control == FieldControl::Enum {
-        return container(crate::control::arrow::alone(pixels, ink))
-            .center_x(width)
-            .into();
-    }
-    let dial = control == FieldControl::Dial;
-    let radius = if dial { height / 2.0 } else { 0.0 };
-    let width = if dial || control == FieldControl::Toggle {
-        height
-    } else {
-        width
-    };
-    // The filled part inside the frame: from its left, how far, and how wide.
-    let edge = pixels.line(1.0);
-    let inside = width - 2.0 * edge;
-    let (from, wide) = match control {
-        FieldControl::Slider => (0.0, inside / 2.0),
-        FieldControl::Dial => ((inside - edge) / 2.0, edge),
-        FieldControl::NumberBox => (inside - 3.0, 2.0),
-        FieldControl::Text => (1.0, 2.0),
-        FieldControl::Toggle | FieldControl::Enum | FieldControl::Colour => (0.0, inside),
-    };
-    let tall = (height - 2.0 * edge) / if dial { 2.0 } else { 1.0 };
-    let mark = container(Space::new().width(wide).height(tall))
-        .style(move |_| container::Style::default().background(ink));
-    container(row![Space::new().width(from), mark])
-        .width(width)
-        .height(height)
-        .padding(edge)
-        .style(move |_| container::Style {
-            border: Border {
-                color: ink,
-                width: pixels.line(1.0),
-                radius: radius.into(),
-            },
-            ..Default::default()
-        })
-        .into()
 }
 
 /// What a part of the address that isn't the entry's own says about itself, in a sentence: where it

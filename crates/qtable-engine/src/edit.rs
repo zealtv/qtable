@@ -41,6 +41,8 @@ mod preset;
 pub use preset::{Preset, PresetOutput};
 mod rehome;
 mod relative;
+mod remap;
+pub use remap::{PickedNumber, RemapEdit};
 mod replace_range;
 mod report;
 mod routes;
@@ -125,11 +127,23 @@ pub enum ProjectEdit {
         device: crate::model::DeviceId,
         settings: crate::model::MonitorDevice,
     },
+    /// Replace a Delivery's settings (its pick, Hits and Key Arguments). Its parameter values stay;
+    /// `SetParameter` sets those.
+    SetDelivery {
+        device: crate::model::DeviceId,
+        settings: crate::model::DeliverySettings,
+    },
     /// Replace a Particles device's stored settings (seed, id offset, bounds, units, form and its
     /// message templates). Its parameter values stay; `SetParameter` sets those.
     SetParticles {
         device: crate::model::DeviceId,
         settings: crate::model::ParticlesSettings,
+    },
+    /// Change what a Remap picks, or its rows (`RemapEdit`). Its rows' Out Start, Out End and Curve are
+    /// parameters too: `SetParameter` moves them within their range.
+    EditRemap {
+        device: crate::model::DeviceId,
+        edit: RemapEdit,
     },
     EditSurface {
         device: crate::model::DeviceId,
@@ -576,6 +590,7 @@ pub fn apply(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, Mod
         edit,
         ProjectEdit::EditSurface { .. }
             | ProjectEdit::EditTriggers { .. }
+            | ProjectEdit::EditRemap { .. }
             | ProjectEdit::EditDefinition { .. }
             | ProjectEdit::ReplaceDefinition { .. }
             | ProjectEdit::RemoveDevices { .. }
@@ -740,11 +755,23 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
             };
             *monitor = settings;
         }
+        ProjectEdit::SetDelivery { device, settings } => {
+            let device = project
+                .device_mut(device)
+                .ok_or_else(|| err("unknown device"))?;
+            let crate::model::DeviceKind::Delivery(delivery) = &mut device.kind else {
+                return Err(err("not a Delivery"));
+            };
+            delivery.set(settings);
+        }
         ProjectEdit::SetParticles { device, settings } => {
             report = devices::set_particles(project, device, settings)?;
         }
         ProjectEdit::SetDevicesActive { devices, active } => {
             devices::set_active(project, devices, active)?;
+        }
+        ProjectEdit::EditRemap { device, edit } => {
+            report = remap::apply(project, device, edit)?;
         }
         ProjectEdit::EditSurface { device, edit } => {
             report = surface::apply(project, device, edit)?

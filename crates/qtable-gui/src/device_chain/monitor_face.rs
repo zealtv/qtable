@@ -1,7 +1,7 @@
-//! The Monitor's face (the accepted design of 2026-11-30, "Its face"): what its track sends, as a
-//! table with one row per address or as a log, newest first. Its title strip holds the
-//! Table/Log switch, the address filter, Pause and Clear, and a dropped-count readout once the
-//! tap has dropped messages; collapsed, it shows only the message rate.
+//! The Monitor's face (the accepted design of 2026-11-30, "Its face"): what reaches it at its place
+//! in the chain, as a table with one row per address or as a log, newest first. Its title strip holds the
+//! Table/Log switch, the address filter, Pause and Clear, and a dropped-count readout once
+//! copies were dropped; collapsed, it shows only the message rate.
 //!
 //! The face reads the engine only through `Engine::monitor_table`, `monitor_recent` and
 //! `sent_dropped`, on the GUI's tick, so where a Monitor's messages come from can change
@@ -221,8 +221,8 @@ fn shown_monitors(app: &App) -> Vec<(DeviceId, MonitorDevice, bool)> {
 }
 
 /// On the GUI's tick: read what each Monitor on the shown track shows, unless it is paused or
-/// off (Device On): an off Monitor keeps its last view, dimmed, and the engine's tap does not
-/// run for it. Forgets the runtime state of Monitors that no longer exist.
+/// off (Device On): an off Monitor keeps its last view, dimmed, and the engine records nothing
+/// for it. Forgets the runtime state of Monitors that no longer exist.
 pub(crate) fn poll(app: &mut App) {
     let monitors = shown_monitors(app);
     if app.monitors.0.len() > monitors.len() {

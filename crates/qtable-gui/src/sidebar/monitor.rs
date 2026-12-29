@@ -24,7 +24,7 @@ use crate::style::detail;
 use iced::widget::{Space, column, container, responsive, row, scrollable, text};
 use iced::{Element, Length, Size, Task};
 use qtable_engine::model::{
-    DeviceId, DeviceKind, MonitorDevice, MonitorView, Project, TrackId, TrackKind,
+    DeviceId, DeviceRole, MonitorDevice, MonitorView, Project, TrackId, TrackKind,
 };
 use qtable_engine::sent::{RING, SentMessage, SentScope, SentWatch};
 use std::time::{Instant, SystemTime};
@@ -56,8 +56,9 @@ pub(crate) enum Followed {
         track: TrackId,
         devices: Vec<DeviceId>,
     },
-    /// One Monitor device: what it sees from its place in the chain.
-    Monitor(DeviceId),
+    /// One processor, a Monitor or a device that acts on what passes: what left that reached it at its
+    /// place in the chain.
+    Through(DeviceId),
 }
 
 #[derive(Default)]
@@ -116,8 +117,8 @@ fn following(app: &App, by_device: bool) -> Followed {
             .collect();
         match devices[..] {
             [] => {}
-            [one] if matches!(one.kind, DeviceKind::Monitor(_)) => {
-                return Followed::Monitor(one.id);
+            [one] if one.kind.capabilities().role == DeviceRole::Processor => {
+                return Followed::Through(one.id);
             }
             _ => {
                 return Followed::Devices {
@@ -174,7 +175,7 @@ fn scope(project: &Project, followed: &Followed) -> Option<SentScope> {
                 devices,
             })
         }
-        Followed::Monitor(id) => project.monitor(*id).map(|(scope, _)| scope),
+        Followed::Through(id) => project.monitor_scope_of(*id),
     }
 }
 
@@ -225,7 +226,7 @@ fn name(project: &Project, followed: &Followed) -> String {
                 .unwrap_or_default(),
             more(devices.len())
         ),
-        Followed::Monitor(id) => {
+        Followed::Through(id) => {
             let track = project.device(*id).map(|(track, _)| track.id);
             match track {
                 Some(track) => format!("{} \u{203a} {}", track_name(track), device_name(*id)),
@@ -246,7 +247,7 @@ fn strip_of(project: &Project, followed: &Followed) -> Option<TrackId> {
         },
         Followed::Strip(id) => Some(*id),
         Followed::Devices { track, .. } => Some(*track),
-        Followed::Monitor(id) => project.device(*id).map(|(track, _)| track.id),
+        Followed::Through(id) => project.device(*id).map(|(track, _)| track.id),
     }
 }
 

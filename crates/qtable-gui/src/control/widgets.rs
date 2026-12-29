@@ -27,6 +27,25 @@ use std::borrow::Borrow;
 /// The keys of a line of a stack, of the text it holds.
 type LineKeysOf<'e, M> = Box<OfText<'e, LineKeys<M>>>;
 
+/// The room an arrow takes at the end of a path field: its centre as far from the frame as a chooser's.
+const PATH_ARROW: f32 = 2.0 * super::arrow::CENTRE_INSET;
+
+/// What a path field may end in.
+enum PathEnd<'e, M> {
+    /// The Absolute switch, and what it sends.
+    Absolute(M),
+    Menu(PathMenu<'e, M>),
+}
+
+/// The list a path field's arrow opens. Its rows may change by themselves while it is open.
+pub(crate) struct PathMenu<'e, M> {
+    /// Each path that may be chosen, and what its row has beside it.
+    pub rows: Vec<(String, super::picker::Extra)>,
+    /// The field's width: the list stands under all of it.
+    pub width: f32,
+    pub on_choose: Box<dyn Fn(String) -> M + 'e>,
+}
+
 /// At each side of a figure drawn on a picture.
 pub(crate) const FIGURE_PADDING: f32 = 3.0;
 
@@ -304,19 +323,8 @@ where
                 border: frame(look.frame),
             }
         },
-        // iced draws the rows: they take the shared popup panel and ink (`control::menu`), and keep
-        // their own padding and selected-row colours.
-        move |_| {
-            let panel = super::menu::panel_style(&looks.theme);
-            iced::widget::overlay::menu::Style {
-                background: panel.background.unwrap_or(looks.idle.fill.into()),
-                border: panel.border,
-                text_color: super::menu::ink(&looks.theme, false),
-                selected_text_color: looks.theme.control_on_foreground,
-                selected_background: looks.idle.accent.into(),
-                shadow: iced::Shadow::default(),
-            }
-        },
+        // The list takes the shared popup panel and ink (`control::menu`).
+        (looks.theme, looks.idle.accent),
     )
     .line(CONTROL_HEIGHT - 4.0)
 }
@@ -1054,15 +1062,41 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         on_focus: M,
         on_absolute: Option<M>,
     ) -> Element<'e, M> {
+        let end = on_absolute.map(PathEnd::Absolute);
+        self.path_ending(control, value, on_input, (on_submit, on_focus), end)
+    }
+
+    /// `path`, with an arrow at its right that opens `menu` under the whole field.
+    pub(crate) fn path_with_menu<
+        'e,
+        M: ControlMessage<Key> + 'e,
+        S: Clone + Into<Option<<Key::Help as HelpId>::Subject>>,
+    >(
+        &self,
+        control: Control<PathField<S>, Key>,
+        value: &str,
+        on_input: impl Fn(String) -> M + 'e,
+        on: (M, M),
+        menu: PathMenu<'e, M>,
+    ) -> Element<'e, M> {
+        self.path_ending(control, value, on_input, on, Some(PathEnd::Menu(menu)))
+    }
+
+    fn path_ending<
+        'e,
+        M: ControlMessage<Key> + 'e,
+        S: Clone + Into<Option<<Key::Help as HelpId>::Subject>>,
+    >(
+        &self,
+        control: Control<PathField<S>, Key>,
+        value: &str,
+        on_input: impl Fn(String) -> M + 'e,
+        (on_submit, on_focus): (M, M),
+        end: Option<PathEnd<'e, M>>,
+    ) -> Element<'e, M> {
         let (id, enabled, invalid) = (control.id, control.state.enabled, control.state.invalid);
-        let element = self.path_face(
-            control,
-            value,
-            on_input,
-            (Box::new(move |_: &str| on_submit.clone()), on_focus),
-            on_absolute,
-            None,
-        );
+        let on_submit = Box::new(move |_: &str| on_submit.clone());
+        let element = self.path_face(control, value, on_input, (on_submit, on_focus), end, None);
         self.outlines()
             .wrap(id, enabled, invalid, element, M::focused)
     }
@@ -1119,7 +1153,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         value: &str,
         on_input: impl Fn(String) -> M + 'e,
         (on_submit, on_focus): (Box<OfText<'e, M>>, M),
-        on_absolute: Option<M>,
+        end: Option<PathEnd<'e, M>>,
         line: Option<(LineKeysOf<'e, M>, Option<Completing<'e, M>>)>,
     ) -> Element<'e, M> {
         let height = control.role.height().unwrap_or(CONTROL_HEIGHT);
@@ -1174,6 +1208,8 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
                     .map_or(0.0, |s| measure(s, iced::Pixels(size as f32)).ceil() + 6.0)
                 + if control.kind.absolute.is_some() {
                     55.0
+                } else if matches!(end, Some(PathEnd::Menu(_))) {
+                    PATH_ARROW
                 } else {
                     0.0
                 };
@@ -1197,6 +1233,13 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
                     .align_y(iced::alignment::Vertical::Center),
             );
         }
+        let (on_absolute, menu) = match end {
+            Some(PathEnd::Absolute(message)) => (Some(message), None),
+            Some(PathEnd::Menu(menu)) => (None, Some(menu)),
+            None => (None, None),
+        };
+        // The part at the end that takes its own presses.
+        let ends = control.kind.absolute.is_some() || menu.is_some();
         if let Some(on) = control.kind.absolute {
             let toggle = Toggle {
                 label: "Absolute".into(),
@@ -1220,13 +1263,16 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
                     .height(height - 2.0);
             row = row.push(divider).push(button);
         }
+        if let Some(menu) = menu {
+            row = row.push(self.path_arrow(&control, value, menu, looks, height - 2.0));
+        }
         let frame = PathFrame::new(
             row,
             looks,
             control.role.width(),
             height,
             control.state.enabled.then_some(on_focus),
-            control.kind.absolute.is_some(),
+            ends,
             (control.kind.end_when_idle).then(|| (value.to_owned(), iced::Pixels(size as f32))),
         )
         .flash(
@@ -1242,6 +1288,53 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
             control.kind.subject.clone().into(),
             M::info,
         )
+    }
+
+    /// The arrow at the end of a path field, and the list it opens.
+    fn path_arrow<'e, M: ControlMessage<Key> + 'e, S>(
+        &self,
+        control: &Control<PathField<S>, Key>,
+        value: &str,
+        menu: PathMenu<'e, M>,
+        looks: Looks,
+        height: f32,
+    ) -> Element<'e, M> {
+        let ink = looks.arrow_ink(control.state.enabled);
+        if !control.state.enabled {
+            let face = Space::new().width(PATH_ARROW).height(height);
+            return super::arrow::over(face, PATH_ARROW, self.theme.pixels, ink);
+        }
+        let PathMenu {
+            rows,
+            width,
+            on_choose,
+        } = menu;
+        let (options, extras): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
+        let selected = options.iter().find(|option| *option == value).cloned();
+        let owner = super::hash((control.id, &control.identity.drives, control.owner));
+        // The field shows what is chosen, and its frame is the field's.
+        let clear = move |_| pick_list::Style {
+            text_color: Color::TRANSPARENT,
+            placeholder_color: Color::TRANSPARENT,
+            handle_color: Color::TRANSPARENT,
+            background: Color::TRANSPARENT.into(),
+            border: Border::default(),
+        };
+        let face = Picker::new(
+            options,
+            selected,
+            on_choose,
+            (VALUE_FONT, TEXT_SIZE.into(), face_padding(1.0)),
+            clear,
+            (looks.theme, looks.idle.accent),
+        )
+        .line(height - 2.0)
+        .width(PATH_ARROW)
+        .extras(extras)
+        .owner(owner)
+        .live()
+        .left(width - PATH_ARROW - 1.0);
+        super::arrow::over(face, PATH_ARROW, self.theme.pixels, ink)
     }
 
     /// A path read-out: a composed message as flat text in the path inks, inset as a path
@@ -1412,7 +1505,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         T: ToString + PartialEq + Clone + 'e,
         L: Borrow<[T]> + 'e,
     {
-        self.dropdown_inner(control, options, selected, None, on_select)
+        self.dropdown_inner(control, options, selected, None, Vec::new(), on_select)
     }
 
     /// `dropdown`, showing `placeholder` in disabled ink while nothing is chosen.
@@ -1428,7 +1521,30 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         T: ToString + PartialEq + Clone + 'e,
         L: Borrow<[T]> + 'e,
     {
-        self.dropdown_inner(control, options, selected, Some(placeholder), on_select)
+        self.dropdown_inner(
+            control,
+            options,
+            selected,
+            Some(placeholder),
+            Vec::new(),
+            on_select,
+        )
+    }
+
+    /// `dropdown`, whose list has more on its rows than their names: `extras`, in the options' order.
+    pub(crate) fn dropdown_with_extras<'e, T, L, M: ControlMessage<Key> + 'e>(
+        &self,
+        control: Control<Dropdown, Key>,
+        options: L,
+        extras: Vec<super::picker::Extra>,
+        selected: Option<T>,
+        on_select: impl Fn(T) -> M + 'e,
+    ) -> Element<'e, M>
+    where
+        T: ToString + PartialEq + Clone + 'e,
+        L: Borrow<[T]> + 'e,
+    {
+        self.dropdown_inner(control, options, selected, None, extras, on_select)
     }
 
     fn dropdown_inner<'e, T, L, M: ControlMessage<Key> + 'e>(
@@ -1437,6 +1553,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         options: L,
         selected: Option<T>,
         placeholder: Option<String>,
+        extras: Vec<super::picker::Extra>,
         on_select: impl Fn(T) -> M + 'e,
     ) -> Element<'e, M>
     where
@@ -1472,6 +1589,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         let owner = super::hash((control.id, &control.identity.drives, control.owner));
         let mut widget = picker(looks, options, selected, on_select)
             .width(width)
+            .extras(extras)
             .owner(owner);
         if let Some(placeholder) = placeholder {
             widget = widget.placeholder(placeholder);

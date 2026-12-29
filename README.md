@@ -1,6 +1,6 @@
 # qtable 🛰️🌈
 
-![qtable's Session View: eight colour-coded tracks of clips, two outputs and a column of scenes, with the Intro scene's clips playing, each strip's meter showing the messages it sends, and the selected clip's settings, events and Message field in the Detail View below](docs/images/session-view.png)
+![qtable's Session View: eight colour-coded tracks of clips with the scene Rise playing, and on each strip a meter that draws what it sends. Below, the selected clip's lanes: a path, a colour, a range and an envelope. At the bottom the track's devices: a Control Surface whose pad, colour picker and sliders follow those lanes, a Remap and a Delivery.](docs/images/session-view.png)
 
 qtable is a sequencer for [OSC](https://opensoundcontrol.stanford.edu/) (Open Sound Control), laid
 out like the Session View of Ableton Live. Tracks run in columns, scenes in rows, and each slot can
@@ -24,7 +24,9 @@ control qtable itself.
   events and parameters, each with a path and typed arguments (Float, Int, Bool, String, Colour), driven
   by hand, by a mapping or by a clip. A Triggers device holds a list
   of whole messages to hit from clips or fire with a note or a key, Particles sends a stream of its
-  own, and a Monitor shows what was sent. A track's chain takes them in any order, read left to right.
+  own. A Remap changes the numbers and addresses of what passes it, a Delivery holds back repeats and says a
+  value again on a network that loses messages, and a Monitor shows what reaches it. A chain takes them in any
+  order, read left to right.
 - **Timing.** A dedicated scheduler thread sends the messages, and each track has a delay in
   milliseconds for lining up a slow receiver.
 - **Control.** MIDI Map Mode and Key Map Mode assign controller knobs, pads and computer keys to
@@ -146,16 +148,21 @@ your clips play on it; undo brings it all back.
 ### Pads, colours and spans
 
 Some controls set several neighbouring values of one parameter, and send them in one message. Expand the Surface, click
-a value in the parameter's message, and choose one under **Control**:
+a value in the parameter's message, and choose one under **Control**. It takes the numbers it needs from this value on, and
+adds those that aren't there: on a new parameter, click its one value, choose **XY**, and `/param` sends two. The menu says beforehand how
+many values a control adds.
 
-- **XY** takes this value and the next. Drag on the pad to move both.
+- **XY** takes two numbers. Drag on the pad to move both.
 - **Swatch** and **Picker** take three numbers, or four with alpha, and play them as one colour. Picker stands open on the face, and Swatch is a bar that opens one.
   Under either stands a palette of up to eight colours. **Model** says whether the numbers are red, green and blue or hue, saturation
   and brightness, and each value's range says how large they are: 0 to 1, or 0 to 255.
 - **Span** takes a low and a high. Drag an end, or the bar between them to slide both. Low never goes above high.
 
-They're offered where the values are numbers with a range, on a slider, a dial or a number box. For a receiver that takes a colour as one value, set the value's **Type** to Colour
-(OSC's `r`), or give a String the Swatch or Picker control to send it as text, such as `#FF8800`.
+A text, a toggle or any other value that can't join stays as it is, after the added ones. One undo takes back the control and
+what it added; choosing Slider again gives each value its own control and keeps them all. A parameter sends 16 values at most.
+
+For a receiver that takes a colour as one value, set the value's **Type** to Colour (OSC's `r`), or give a String the Swatch or
+Picker control to send it as text, such as `#FF8800`.
 
 A clip automates such a control with one lane, in its Envelopes tab. Each point holds the whole value: a place on the pad, a colour,
 or both ends of the span. A pad stands at the left of its lane with the path drawn on it, and a point can be dragged there.
@@ -237,7 +244,7 @@ such as its id, x or y, or a constant. The room's bounds, which are also the num
 
 ### Device presets
 
-Control Surface, Particles and Triggers can each be kept as a preset: a `.qpreset` file holding the one
+Control Surface, Particles, Triggers and Remap can each be kept as a preset: a `.qpreset` file holding the one
 device and the Output it sends to. To make one, right-click the device's title bar and choose **Save Preset**.
 It takes the device's name, with a number if that name is taken, and the Browser opens on it.
 
@@ -257,12 +264,25 @@ the Browser or along the chain, and it lands where the insertion bar shows. The 
 by what they do. **Sources** add messages: the Control Surface, Triggers and Particles, a generator
 that sends by itself. A source needs a track with clips; on a group, an output or Main the drop is
 refused and the status bar says why ("Particles needs a track with clips"). **Processors** work on
-what passes; today that is the Monitor, which goes on any chain.
+what passes, and go on any chain:
+
+- **Remap** scales the numbers of the messages you pick, and can send them to another address. A pad that sends 0 to 1
+  leaves as pixels.
+- **Delivery** lets a value go on only when it has changed, and can say it again for a network that loses messages, or
+  say everything once more for a receiver that has restarted.
+- **Monitor** shows what reaches it.
+
+A message passes its own track's processors, then those of its groups, the inner group first, then Main's, then those
+of the output it leaves by. [docs/processors.md](docs/processors.md) says which one to use for what, and where to put it.
+[examples/processors.qtable](examples/processors.qtable) shows Remap and Delivery at work, one idea to a scene, with a Monitor after each.
 
 A device sees what sits to its left. On a track, a Monitor shows the clip's own messages and what
 the devices to its left send: put it straight after Particles and it shows Particles alone, put it
-last and it shows the whole track. Its Info View says what it shows and names the devices after it.
-On a group, an output or Main a Monitor shows everything that reaches it, wherever it sits. A device
+last and it shows the whole track. It shows each message as it reaches that place, just before it is
+sent, and keeps what it has when you move it. Its Info View says what it shows and names the devices
+after it.
+On a group, an output or Main every message comes in at the left, so a Monitor there shows them all, as the Remaps and
+Deliveries to its left have left them: put one before a Delivery and one after it to see what was held back. A device
 added without a gap (a double-click in the Browser, a drop on a track's header, an import) lands
 after the last source if it is a source itself, else at the end, so a Monitor added that way sees
 the whole track.
@@ -469,12 +489,14 @@ addresses a place of its own. One line crosses the box:
 - **On the line, and just under it:** a tick for each hit. The orange dots over it are the numbers the hit carried. A white
   flag is a word, which is also written at the top left.
 - **Above the line:** a ribbon for each slider, dial or number, as thick as its value; a window for a span; a dot
-  each for several numbers in one message. Cyan has a range its Surface declares, grey has none.
+  each for several numbers in one message. Cyan has a range: the one its Surface declares, or the bounds of a Particles
+  device for a point's X and Y. Grey has none.
 - **Along the top:** each colour, as a stripe of itself.
 - **Below the line:** an XY pad, X thick and Y thin, with the pad itself at the right; and along the floor a switch,
   as a box for as long as it is on.
 
-An address that sends more than 64 messages a second is faint grain. **Address bands** has a band for each address, as tall as
+An address that sends more than 64 messages a second is faint grain. Of the points a Particles device sends at once, the
+meter shows the last. **Address bands** has a band for each address, as tall as
 it is busy, in the same order from left to right; a colour's band stands on the colour it sent last. Right-click a meter to
 see its numbers.
 
@@ -499,8 +521,10 @@ described above). Every command, and how to script it, is in [docs/cli.md](docs/
 
 ## More
 
-- [examples/](examples/): sets to open and take apart.
+- [examples/](examples/): sets to open and take apart. The picture at the top is
+  [examples/small-show.qtable](examples/small-show.qtable) with its first scene playing.
 - [docs/triggers.md](docs/triggers.md): the Triggers device.
+- [docs/processors.md](docs/processors.md): Delivery and Remap, the devices that work on what passes.
 - [docs/presets.md](docs/presets.md): device presets and your library.
 - [docs/cli.md](docs/cli.md): the command line.
 - [docs/oscquery.md](docs/oscquery.md): writing a receiver whose OSCQuery namespace imports well.

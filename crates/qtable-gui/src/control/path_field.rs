@@ -355,7 +355,8 @@ pub(crate) struct PathFrame<'a, M> {
     width: Length,
     height: f32,
     on_focus: Option<M>,
-    absolute: bool,
+    /// Its last part, a switch or an arrow, takes its own presses.
+    ends: bool,
     /// The path and its text size, for a field that shows a long one's end while idle.
     idle_end: Option<(String, Pixels)>,
     flash: Option<Flash>,
@@ -368,7 +369,7 @@ impl<'a, M> PathFrame<'a, M> {
         width: Length,
         height: f32,
         on_focus: Option<M>,
-        absolute: bool,
+        ends: bool,
         idle_end: Option<(String, Pixels)>,
     ) -> Self {
         Self {
@@ -377,7 +378,7 @@ impl<'a, M> PathFrame<'a, M> {
             width,
             height,
             on_focus,
-            absolute,
+            ends,
             idle_end,
             flash: None,
         }
@@ -479,7 +480,7 @@ fn write(
 }
 
 // Controls::path builds the row as [leading padding, prefix, text_input, +N?,
-// divider?, Absolute?]. Keep this index aligned with that order: draw downcasts
+// divider?, Absolute?, arrow?]. Keep this index aligned with that order: draw downcasts
 // this child's state to text_input::State, and update uses its bounds for presses.
 const INPUT_PART: usize = 2;
 
@@ -554,7 +555,7 @@ impl<M: Clone> Widget<M, iced::Theme, Renderer> for PathFrame<'_, M> {
                 .position_over(layout.bounds())
                 .filter(|p| viewport.contains(*p))
             && !parts[INPUT_PART].bounds().contains(p)
-            && !(self.absolute && parts.last().expect("toggle").bounds().contains(p))
+            && !(self.ends && parts.last().expect("a last part").bounds().contains(p))
         {
             shell.publish(on_focus.clone());
             shell.capture_event();

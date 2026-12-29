@@ -24,6 +24,12 @@ pub(crate) fn changed_field(message: &Message) -> Option<DraftKey> {
         Message::Device(crate::device_chain::Action::Particles(
             crate::device_chain::particles_face::Action::Draft(key, _),
         )) => Some(*key),
+        Message::Device(crate::device_chain::Action::Delivery(
+            crate::device_chain::delivery_face::Action::Draft(key, _),
+        )) => Some(*key),
+        Message::Device(crate::device_chain::Action::Remap(
+            crate::device_chain::remap_face::Action::Draft(key, _),
+        )) => Some(*key),
         // The clipboard read after Cmd+V belongs to the field the field's own paste changed:
         // it must not commit that field as a click away would, before the rows are made.
         Message::Device(crate::device_chain::Action::Triggers(
@@ -60,6 +66,8 @@ pub(crate) fn number_box_name(app: &App, key: DraftKey) -> Option<String> {
             crate::device_chain::surface_face::number_box_name(app, key).map(str::to_owned)
         }
         DraftKey::Particles(..) => crate::device_chain::particles_face::number_box_name(app, key),
+        DraftKey::Delivery(_, field) => crate::device_chain::delivery_face::number_box_name(field),
+        DraftKey::Remap(_, field) => crate::device_chain::remap_face::number_box_name(field),
         _ => None,
     }
 }
@@ -162,6 +170,8 @@ pub(crate) fn commit(app: &mut App) {
         }
         DraftKey::Surface(..) => crate::device_chain::surface_face::submit(app, key),
         DraftKey::Particles(..) => crate::device_chain::particles_face::submit(app, key),
+        DraftKey::Delivery(..) => crate::device_chain::delivery_face::submit(app, key),
+        DraftKey::Remap(..) => crate::device_chain::remap_face::submit(app, key),
         DraftKey::Triggers(..) => {
             // A click away settles the typing; only Return keeps the keyboard in the field.
             let _ = crate::device_chain::triggers_face::submit(app, key);
@@ -189,6 +199,12 @@ pub(crate) fn submitted_field(message: &Message) -> Option<DraftKey> {
         )) => Some(*key),
         Message::Device(crate::device_chain::Action::Particles(
             crate::device_chain::particles_face::Action::Submit(key),
+        )) => Some(*key),
+        Message::Device(crate::device_chain::Action::Delivery(
+            crate::device_chain::delivery_face::Action::Submit(key),
+        )) => Some(*key),
+        Message::Device(crate::device_chain::Action::Remap(
+            crate::device_chain::remap_face::Action::Submit(key),
         )) => Some(*key),
         Message::Device(crate::device_chain::Action::Triggers(
             crate::device_chain::triggers_face::Action::Submit(key),

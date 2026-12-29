@@ -615,8 +615,7 @@ pub(crate) fn rehome_clip(
         let key = VariableKey(envelope.target.field.0.clone());
         let Some(variable) = track
             .device(device)
-            .and_then(Device::surface)
-            .and_then(|t| t.variable(&key))
+            .and_then(|device| device.path_variable(&key))
         else {
             return false;
         };

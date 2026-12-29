@@ -26,6 +26,8 @@ pub enum SchedulerCommand {
     /// routing, definition and output-setting edits must use UpdateProject instead.
     UpdateParameters(crate::ingress::ValueEdit),
     ReEnableAutomation(Option<Vec<crate::model::FieldRef>>),
+    /// Send All of a Delivery: every value it remembers, once more.
+    SendAll(crate::model::DeviceId),
     /// From the resolver thread: an output's endpoint is now known.
     Resolved(crate::model::Track, SocketAddr),
     Shutdown,
@@ -290,6 +292,17 @@ impl SchedulerHandle {
             .forget(devices);
     }
 
+    /// Forget the records of the Monitors `keep` refuses (`SentLog::keep_monitors`).
+    pub(crate) fn keep_monitors(
+        &self,
+        keep: impl Fn(crate::model::DeviceId, Option<Instant>) -> bool,
+    ) {
+        self.sent
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keep_monitors(keep);
+    }
+
     /// Read the log of what was sent.
     pub fn with_sent<R>(&self, read: impl FnOnce(&crate::sent::SentLog) -> R) -> R {
         read(&self.sent.lock().unwrap_or_else(|e| e.into_inner()))
@@ -449,6 +462,7 @@ struct WorkerIo {
     snapshot: Arc<Mutex<PublishedState>>,
     activity: Arc<crate::activity::Activity>,
     throughput: Arc<output_stage::throughput::Published>,
+    places: crate::sent::PlaceTap,
 }
 
 impl Worker {
@@ -470,6 +484,7 @@ impl Worker {
         diagnostics.start();
         let mut stages =
             output_stage::OutputStages::for_playback(&planner.project, controls, Instant::now());
+        stages.record_places(io.places.clone());
         diagnostics.configure(&mut stages);
         io.reaper
             .retire(stages.sync_automation(&planner, &clock, Instant::now()));
@@ -545,7 +560,8 @@ fn spawn_running(
     let controls = parameter_controls::controls(&planner.project);
     let worker_controls = controls.clone();
     let mut sender = OscSender::new()?;
-    let (tap, sent) = crate::sent::channel(crate::sent::QUEUE);
+    let (tap, mut sent) = crate::sent::channel(crate::sent::QUEUE);
+    let places = sent.places(crate::sent::QUEUE);
     sender.set_tap(tap);
     let (meter_tap, meter) = crate::meter::channel();
     sender.set_meter(meter_tap);
@@ -579,6 +595,7 @@ fn spawn_running(
         clip_positions: Vec::new(),
         lane_positions: Vec::new(),
         automation: Vec::new(),
+        automation_at: None,
         generators: Vec::new(),
         failure: None,
     }));
@@ -617,6 +634,7 @@ fn spawn_running(
                         snapshot: worker_snapshot,
                         activity: worker_activity,
                         throughput: worker_throughput,
+                        places,
                     },
                     Hosting {
                         blocks: block_queue,

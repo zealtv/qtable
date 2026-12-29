@@ -10,10 +10,10 @@
 //   Span            a range that slides, narrows, holds and opens; drag its ends, or the bar between them
 //   One value       colours sent as one OSC r value: Glow by a lane, Flash by two hits, and a message that says #FF8800
 //   All together    a path of straight lines with a jump, a circle, a turn round the colour wheel and a range that closes
-//   Your own        an empty Control Surface and an empty clip: click + Param, + Arg, the value, then XY under Control
+//   Your own        an empty Control Surface and an empty clip: click + Param, then the 0.00 in its message, and choose XY under Control
 #![enable(implicit_some)]
 (
-    version: 31,
+    version: 32,
     project: (
         tempo: (120.0),
         time_signature: (

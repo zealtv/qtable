@@ -1,5 +1,5 @@
 //! Track-local clip automation, in argument control units.
-use super::curve_fit::{Fit, Part, power};
+use super::curve_fit::{Fit, Part, bend, power};
 use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -135,7 +135,7 @@ impl Breakpoint {
         let f = ((ticks - self.time.ticks() as f64)
             / (next.time.ticks() - self.time.ticks()) as f64)
             .clamp(0.0, 1.0);
-        f.powf(power(self.curve))
+        bend(f, self.curve)
     }
 }
 

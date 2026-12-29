@@ -37,6 +37,10 @@ pub(crate) fn execute(app: &mut App, command: Command) {
     };
     let fired = match &command {
         Command::FireEvent { track, event } => Some((*track, event.clone())),
+        Command::SendAll { device } => (app.project().device(*device)).map(|(track, _)| {
+            let event = crate::device_chain::delivery_face::send_all_event(*device);
+            (track.id, event)
+        }),
         _ => None,
     };
     if let Err(error) = submit(app, command) {

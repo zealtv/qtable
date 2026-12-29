@@ -72,14 +72,19 @@ impl<M> Program<M> for Alone {
         _: mouse::Cursor,
     ) -> Vec<Geometry> {
         let mut frame = Frame::new(renderer, self.pixels, bounds.size());
-        let [a, b, c] = [
-            Point::new(0.0, 0.0),
-            Point::new(WIDTH, 0.0),
-            Point::new(WIDTH / 2.0, HEIGHT),
-        ];
-        frame.fill(&triangle(a, b, c), self.ink);
+        down(&mut frame, self.ink);
         vec![frame.into_geometry()]
     }
+}
+
+/// The triangle in a frame of its own size.
+pub(crate) fn down(frame: &mut Frame, ink: Color) {
+    let [a, b, c] = [
+        Point::new(0.0, 0.0),
+        Point::new(WIDTH, 0.0),
+        Point::new(WIDTH / 2.0, HEIGHT),
+    ];
+    frame.fill(&triangle(a, b, c), ink);
 }
 
 fn triangle(a: Point, b: Point, c: Point) -> Path {

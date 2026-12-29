@@ -290,6 +290,8 @@ impl Window {
         let text = match &key {
             Key::Character(text) => Some(text.clone()),
             Key::Named(Named::Space) => Some(" ".into()),
+            // As macOS sends it.
+            Key::Named(Named::Escape) => Some("\u{1b}".into()),
             _ => None,
         };
         let physical_key =

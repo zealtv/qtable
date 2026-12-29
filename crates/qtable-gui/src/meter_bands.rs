@@ -15,7 +15,7 @@
 //! GUI session state; nothing here is saved.
 use crate::control::meter_bands::{BandKind, BandMark};
 use crate::meter_flow::{Flow, drawn_since};
-use crate::meter_kinds::kind_of;
+use crate::meter_kinds::Kinds;
 use crate::meter_rows::Row;
 use qtable_engine::meter::{Band, Meters};
 use qtable_engine::model::{Project, TrackId};
@@ -104,14 +104,15 @@ impl Bands {
         meters: &Meters,
         now: Instant,
     ) {
-        let kind = |band: &Band| kind_of(project, band);
         let dt = self.at.map_or(0.0, |at| age(at, now));
         self.at = Some(now);
         let mut previous = std::mem::take(&mut self.strips);
+        let kinds = Kinds::new(project);
         for meter in &meters.strips {
             if meter.bands.is_empty() && meter.other.is_none() {
                 continue;
             }
+            let kind = |band: &Band| kinds.of(meter.strip, band);
             let mut old = previous.remove(&meter.strip).unwrap_or_default();
             let listed = meter
                 .bands

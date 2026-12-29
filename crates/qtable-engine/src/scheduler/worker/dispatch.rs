@@ -140,16 +140,21 @@ fn send_hit(
         &source,
     );
     marks::mark("hit.end");
-    if let Err(e) = sent {
+    match sent {
         // Unresolved outputs report at most once per interval.
-        if hit.sender.is_resolved(output) {
-            hit.tx.send(SchedulerEvent::Error(e));
-        } else if hit.report_gate.allow(output.id, Instant::now()) {
-            hit.tx.send(SchedulerEvent::Error(unresolved_error(output)));
+        Err(e) => {
+            if hit.sender.is_resolved(output) {
+                hit.tx.send(SchedulerEvent::Error(e));
+            } else if hit.report_gate.allow(output.id, Instant::now()) {
+                hit.tx.send(SchedulerEvent::Error(unresolved_error(output)));
+            }
         }
-    } else {
-        hit.activity
-            .record(output.id, source().and_then(|s| s.track()), Instant::now());
+        Ok(Some(_)) => {
+            hit.activity
+                .record(output.id, source().and_then(|s| s.track()), Instant::now());
+        }
+        // A processor dropped it: nothing went to the output.
+        Ok(None) => {}
     }
 }
 

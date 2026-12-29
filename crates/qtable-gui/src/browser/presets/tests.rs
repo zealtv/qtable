@@ -340,7 +340,7 @@ fn a_misplaced_or_unreadable_file_reads_dim_says_why_and_loads_nothing() {
     shelf.put(NewDevice::Surface, "Seat");
     fs::write(
         shelf.path(NewDevice::Surface, "Torn.qpreset"),
-        "(version: 31",
+        "(version: 32",
     )
     .unwrap();
     let mut app = open(&shelf, &["A"]);
@@ -465,7 +465,7 @@ fn no_preset_file_is_read_until_a_task_reads_it() {
     let shelf = Shelf::new("slow");
     let torn = shelf.path(NewDevice::Surface, "Torn.qpreset");
     fs::create_dir_all(torn.parent().unwrap()).unwrap();
-    fs::write(&torn, "(version: 31").unwrap();
+    fs::write(&torn, "(version: 32").unwrap();
     let mut app = open(&shelf, &["A"]);
     toggle(&mut app, DEVICE);
     let a = track(&app, "A");
@@ -821,7 +821,7 @@ fn save_preset_writes_the_device_and_shows_it_in_the_browser() {
             saved += 1;
         }
     }
-    assert_eq!(saved, 6, "three kinds, twice each");
+    assert_eq!(saved, 8, "four kinds, twice each");
     assert_eq!(app.project_revision(), revision, "the set is as it was");
 }
 

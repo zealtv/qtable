@@ -124,7 +124,7 @@ impl canvas::Program<()> for Rules {
 fn a_canvas_s_rules_are_whole_wherever_it_stands() {
     let Some(mut card) = card() else { return };
     for scale in SCALES {
-        let pixels = Pixels(Some(scale));
+        let pixels = Pixels::fitted(scale);
         let thickness = (pixels.line(1.0) * scale).round() as usize;
         for step in 0..12 {
             let at = 3.0 + step as f32 * 0.37;
@@ -163,7 +163,7 @@ fn a_canvas_s_rules_are_whole_wherever_it_stands() {
 fn what_scrolls_moves_by_whole_pixels() {
     let Some(mut card) = card() else { return };
     for scale in SCALES {
-        let pixels = Pixels(Some(scale));
+        let pixels = Pixels::fitted(scale);
         for scrolled in [0.0, 1.0, 10.0, 25.0, 33.0] {
             let canvas = Canvas::new(pixels, Rules(pixels)).width(SIDE).height(SIDE);
             let list = crate::control::viewport::scrolled(pixels, canvas, |shown| {
@@ -318,7 +318,7 @@ impl canvas::Program<()> for Cells {
 fn the_gaps_of_a_grid_are_all_as_wide() {
     let Some(mut card) = card() else { return };
     for scale in SCALES {
-        let pixels = Pixels(Some(scale));
+        let pixels = Pixels::fitted(scale);
         let gap = (pixels.line(1.0) * scale).round() as usize;
         let canvas = Canvas::new(pixels, Cells(pixels)).width(SIDE).height(SIDE);
         let shot = shot(
@@ -344,7 +344,7 @@ fn the_gaps_of_a_grid_are_all_as_wide() {
 /// The app's theme at `scale`, with its rules in `INK`.
 fn theme_at(scale: f32) -> crate::control::Theme {
     let mut theme = crate::control::LIVE_DARK;
-    theme.pixels = Pixels(Some(scale));
+    theme.pixels = Pixels::fitted(scale);
     theme.row_rule = INK;
     theme
 }
@@ -524,11 +524,12 @@ impl canvas::Program<()> for Full {
 #[test]
 fn a_canvas_and_a_box_beside_it_begin_and_end_on_the_same_pixels() {
     let Some(mut card) = card() else { return };
-    for scale in SCALES {
-        let pixels = Pixels(Some(scale));
+    let whole = [1.0, 2.0].map(|screen| (screen, Pixels::of(screen, 1.0)));
+    let fitted = SCALES.map(|scale| (scale, Pixels::fitted(scale)));
+    for (scale, pixels) in whole.into_iter().chain(fitted) {
         for step in 0..12 {
             let at = 3.0 + step as f32 * 0.37;
-            let (width, height) = (12.0, 19.0);
+            let (width, height) = (12.0, 19.3);
             let drawn = Canvas::new(pixels, Full(pixels))
                 .width(width)
                 .height(height);

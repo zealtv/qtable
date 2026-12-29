@@ -1000,6 +1000,17 @@ fn about(preset: &Preset) -> Vec<(String, bool)> {
                 settings.seed, settings.id_offset
             ));
         }
+        DeviceKind::Remap(remap) => {
+            let messages = match remap.messages.as_str() {
+                "" => "everything",
+                path => path,
+            };
+            let numbers = plural(remap.rows.len(), "number", "numbers");
+            say(format!("Messages: {messages}, {numbers}"));
+            if !remap.send_as.is_empty() {
+                say(format!("Send As: {}", remap.send_as));
+            }
+        }
         DeviceKind::Triggers(triggers) => {
             say(plural(triggers.entries.len(), "row", "rows"));
             if !triggers.path.is_empty() {

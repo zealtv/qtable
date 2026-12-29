@@ -532,3 +532,47 @@ fn a_pending_value_on_an_untouched_track_survives_an_edit_elsewhere() {
         }
     }
 }
+
+/// An edit's ways out past the processors come built with its controls, and the ones they replace go
+/// back with the old controls, for the reaper to free: the scheduler does neither.
+#[test]
+fn an_engine_edit_brings_its_chains_built_and_the_old_ones_leave_with_the_old_controls() {
+    let mut with = project();
+    let monitor = crate::model::NewDevice::Monitor.build(DeviceId(9000), &mut with.definitions);
+    with.main.devices.push(monitor);
+    let mut rig = Rig::new(with);
+    let mut edited = (*rig.planner.project).clone();
+    edited.tracks[1].name = "renamed".into();
+    let prepared = rig.engine.prepare(ValidatedProject::from_edit(edited));
+    let built = stage::built::chains();
+    let old = Arc::downgrade(rig.stages.controls().chains().unwrap());
+    rig.apply(SchedulerCommand::UpdateValidatedProject(prepared));
+    assert_eq!(
+        stage::built::chains(),
+        built,
+        "none worked out while it applied"
+    );
+    let new = Arc::as_ptr(rig.stages.controls().chains().unwrap());
+    assert_ne!(old.as_ptr(), new, "the edit's own");
+
+    // Nor does it free any, whether or not the reaper has let go of the old controls by then.
+    for n in 0..200 {
+        let mut edited = (*rig.planner.project).clone();
+        edited.tracks[1].name = format!("renamed {n}");
+        let prepared = rig.engine.prepare(ValidatedProject::from_edit(edited));
+        let freed = stage::built::freed();
+        rig.apply(SchedulerCommand::UpdateValidatedProject(prepared));
+        assert_eq!(stage::built::freed(), freed, "edit {n}");
+    }
+
+    // Nothing the stages keep holds the ones an update replaces: only what it hands back does.
+    let project = Arc::clone(&rig.planner.project);
+    let old = Arc::downgrade(rig.stages.controls().chains().unwrap());
+    rig.engine = parameter_controls::controls(&project);
+    let back = rig
+        .stages
+        .update(&project, rig.engine.clone(), rig.anchor, false);
+    assert_eq!(old.strong_count(), 1);
+    drop(back);
+    assert_eq!(old.strong_count(), 0);
+}

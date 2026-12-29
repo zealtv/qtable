@@ -210,13 +210,9 @@ fn conform_variable_lanes(before: &Project, project: &mut Project, report: &mut 
         if target.parameter.0 != TARGET_PATH {
             return None;
         }
-        project
-            .track(track)?
-            .surface_view(&project.definitions, device)?
-            .variables()
-            .iter()
-            .find(|v| v.key.0 == target.field.0)
-            .cloned()
+        let device = project.track(track)?.device(device)?;
+        let mut variables = device.path_variables().iter();
+        variables.find(|v| v.key.0 == target.field.0).cloned()
     };
     let mut changes = Vec::new();
     for track in &project.tracks {

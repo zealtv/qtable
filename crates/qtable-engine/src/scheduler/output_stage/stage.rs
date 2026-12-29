@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use rosc::OscMessage;
 
-use super::budget::{self, Candidate, TokenBucket};
+use super::budget::{self, Candidate, StreamTicks, TokenBucket};
 use super::cluster::{self, Chain, Release};
 use super::frame::FrameGrid;
 use super::send::{InFlight, Out, Phases, transmit};
@@ -15,7 +15,9 @@ use crate::scheduler::SchedulerEvent;
 use crate::scheduler::delay;
 use crate::scheduler::events::EventSink;
 use crate::scheduler::marks;
+use crate::scheduler::stage::{Mark, OWED_EVERY, Passage, SAID_A_FRAME};
 use crate::sender::OscSender;
+use crate::sent::MessageKind;
 use crate::source::Source;
 
 /// Round-robin keep-alive: over each interval every slot is offered once, a few per frame.
@@ -49,6 +51,8 @@ pub(super) struct Stage {
     pub(super) published: Option<(Counts, bool)>,
     /// Messages per second, with its bucket; None while the Budget is Off.
     pub(super) budget: Option<(u32, TokenBucket)>,
+    /// What the streams ask of that bucket.
+    pub(super) stream_ticks: StreamTicks,
     pub(super) bundle: bool,
     refresh: Option<Refresh>,
     /// Hits due from the first instant on follow the start sends due up to the second: a setter
@@ -58,10 +62,17 @@ pub(super) struct Stage {
     /// How many frames, from the oldest still sending, a due hit waits for: they go before other
     /// outputs' frames, and any built after them take their turn.
     awaited: usize,
+    /// The processors this output's messages pass on their way out; None while no chain has one.
+    pub(super) passage: Option<Passage>,
+    /// Room for what comes out of the passage, kept between hits so that one allocates nothing.
+    pub(super) passed: Vec<OscMessage>,
     /// Clip events due at `held_at`, waiting to leave as one bundle.
     pub(super) held: Vec<OscMessage>,
     /// The source behind each held message, in step with `held`.
     pub(super) held_sources: Vec<Option<Source>>,
+    /// Which held messages a processor made of the same hit as the one before them (`bundle::pack`);
+    /// false past its end, so it stays empty while none is.
+    held_joined: Vec<bool>,
     pub(super) held_at: Option<Instant>,
     /// Diagnostics: the latest exact jump's slot lookup, until its send reports it.
     pub(super) jump_timing: Option<(Instant, Instant)>,
@@ -99,12 +110,16 @@ impl Stage {
             deferred_slots: HashSet::new(),
             published: None,
             budget: None,
+            stream_ticks: StreamTicks::default(),
             bundle: false,
             refresh: None,
             behind: None,
             awaited: 0,
+            passage: None,
+            passed: Vec::new(),
             held: Vec::new(),
             held_sources: Vec::new(),
+            held_joined: Vec::new(),
             held_at: None,
             jump_timing: None,
             in_flight: VecDeque::new(),
@@ -131,6 +146,7 @@ impl Stage {
 
     /// Drop frames that can no longer be sent (their output went away).
     pub(super) fn abandon(&mut self) {
+        self.doubt();
         self.in_flight.clear();
         self.awaited = 0;
     }
@@ -145,20 +161,33 @@ impl Stage {
         diagnostics: bool,
         live_timing: bool,
     ) {
-        if let Some(frame) = self.in_flight.front_mut()
-            && frame.send_next(
-                sender,
-                output,
-                activity,
-                tx,
-                &mut self.counts,
-                diagnostics,
-                live_timing,
-            )
-        {
+        let Some(frame) = self.in_flight.front_mut() else {
+            return;
+        };
+        let whole = frame.send_next(
+            sender,
+            output,
+            activity,
+            tx,
+            &mut self.counts,
+            diagnostics,
+            live_timing,
+        );
+        let failed = std::mem::take(&mut frame.failed);
+        if whole {
             self.in_flight.pop_front();
             self.completed = true;
             self.awaited = self.awaited.saturating_sub(1);
+        }
+        if failed {
+            self.doubt();
+        }
+    }
+
+    /// Something that passed the processors here never left (`Passage::doubt`).
+    pub(super) fn doubt(&mut self) {
+        if let Some(passage) = &mut self.passage {
+            passage.doubt();
         }
     }
 
@@ -256,8 +285,22 @@ impl Stage {
             }
         }
         self.frame_due = frame_due;
+        self.plan_own();
         self.start_due = start_due;
         self.needs_plan = false;
+    }
+
+    /// Have a frame for what a processor says of its own, no later than that is due. A message that
+    /// passes calls this for the copies to come of it, so it looks at no slot.
+    pub(super) fn plan_own(&mut self) {
+        let Some(due) = self.passage.as_ref().and_then(Passage::says_from) else {
+            return;
+        };
+        let after = self.last_frame.map(|frame| frame + Duration::from_nanos(1));
+        let from = after.map_or(due, |after| due.max(after));
+        if let Some(tick) = self.grid.tick_at_or_after(from) {
+            self.frame_due = Some(self.frame_due.map_or(tick, |due| due.min(tick)));
+        }
     }
 
     /// Take the budget and refresh settings from the output's stage; unchanged ones keep their
@@ -308,6 +351,41 @@ impl Stage {
         Some((start, count))
     }
 
+    /// Count a hit's own datagram of `bytes`; an inactive output's took none.
+    pub(super) fn count_datagram(&mut self, bytes: usize) {
+        if bytes > 0 {
+            self.counts.messages += 1;
+            self.counts.packets += 1;
+            self.counts.bytes += bytes as u64;
+        }
+    }
+
+    /// Hold one of a hit's messages, due at `at`, for its bundle, sending first what is held for
+    /// another instant. The meter wants the source of every send, so every held message gets an
+    /// entry, kept in step with `held`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn hold(
+        &mut self,
+        (message, joined): (OscMessage, bool),
+        source: Option<Source>,
+        at: Instant,
+        sender: &mut OscSender,
+        output: &Track,
+        tx: &mut EventSink,
+        diagnostics: bool,
+    ) {
+        if self.held_at.is_some_and(|held| held != at) {
+            self.flush(sender, output, tx, diagnostics);
+        }
+        self.held_at = Some(at);
+        if joined {
+            self.held_joined.resize(self.held.len(), false);
+            self.held_joined.push(true);
+        }
+        self.held_sources.push(source);
+        self.held.push(message);
+    }
+
     /// Send the held events as bundles under the MTU rule. With `diagnostics`, each event reports
     /// `Sent` once, its lateness taken just before its own datagram's send call.
     pub(super) fn flush(
@@ -319,16 +397,17 @@ impl Stage {
     ) {
         let messages = std::mem::take(&mut self.held);
         let mut sources = std::mem::take(&mut self.held_sources);
+        let mut joined = std::mem::take(&mut self.held_joined);
         let held_at = self.held_at.take();
         let mut departures = Vec::new();
         marks::mark("flush.begin");
-        transmit(
+        let all_left = transmit(
             sender,
             output,
             tx,
             &mut self.counts,
             messages,
-            &sources,
+            (&sources, &joined),
             true,
             None,
             |_, before| {
@@ -338,9 +417,14 @@ impl Stage {
             },
         );
         marks::mark("flush.end");
+        if !all_left {
+            self.doubt();
+        }
         // Keep the list's room, so holding events allocates nothing once it has grown.
         sources.clear();
         self.held_sources = sources;
+        joined.clear();
+        self.held_joined = joined;
         if let Some(due) = held_at {
             for before in departures {
                 tx.send(SchedulerEvent::Sent {
@@ -410,7 +494,9 @@ impl Stage {
             // the receiver. Other slots still receive the frame.
             let after = tick + Duration::from_nanos(1);
             let served = immediate.map_or(after, |at| at.min(after));
-            self.frame(tick, runs, out, refresh, |slot| !slot.sent_since(served));
+            self.frame(tick, runs, out, (refresh, true), |slot| {
+                !slot.sent_since(served)
+            });
         }
         self.dispatched(runs, out.live_timing);
         true
@@ -443,7 +529,7 @@ impl Stage {
         }
         out.due = at;
         out.jump = jump;
-        self.frame(at, runs, out, None, |slot| slot.starts_by(at));
+        self.frame(at, runs, out, (None, false), |slot| slot.starts_by(at));
         self.last_jump = Some(at);
         true
     }
@@ -466,13 +552,14 @@ impl Stage {
     }
 
     /// One frame: transport start values go first and take tokens like events; changes then
-    /// repeats follow in priority order while the Budget lasts.
+    /// repeats follow in priority order while the Budget lasts. With `says_owed`, what processors
+    /// owe comes last, for the tokens that are left.
     fn frame(
         &mut self,
         at: Instant,
         runs: &[Run],
         out: &mut Out,
-        refresh: Option<(usize, usize)>,
+        (refresh, says_owed): (Option<(usize, usize)>, bool),
         only: impl Fn(&Slot) -> bool,
     ) {
         let began = out.diagnostics.then(Instant::now);
@@ -512,14 +599,14 @@ impl Stage {
             self.counts.merged += outcome.merged;
             merged += outcome.merged;
             match outcome.pick {
-                Some(pick) if pick.forced => forced.push((index, pick.value)),
+                Some(pick) if pick.forced => forced.push((index, pick.value, pick.again)),
                 Some(pick) => {
                     candidates.push(Candidate {
                         key: index,
                         class: pick.class,
                         accumulator: slot.accumulator,
                     });
-                    values.push((index, pick.value));
+                    values.push((index, pick.value, pick.again));
                 }
                 None => {
                     self.deferred_slots.remove(target);
@@ -534,7 +621,7 @@ impl Stage {
             }
         }
         let selection = budget::select(&mut candidates, self.budget.as_mut().map(|(_, b)| b));
-        for (candidate, (index, _)) in candidates.iter().zip(&values) {
+        for (candidate, (index, ..)) in candidates.iter().zip(&values) {
             self.slots[*index].1.accumulator = candidate.accumulator;
         }
         for &index in &selection.deferred {
@@ -552,18 +639,105 @@ impl Stage {
             .collect();
         let mut sources = Vec::with_capacity(sending.len());
         let mut messages = Vec::with_capacity(sending.len());
-        for (index, value) in sending {
+        // For `bundle::pack`; empty until a processor makes several messages of one.
+        let mut joined = Vec::new();
+        let mut join = |before: usize, after: usize| {
+            if after > before + 1 {
+                joined.resize(before + 1, false);
+                joined.resize(after, true);
+            }
+        };
+        for (index, value, again) in sending {
             let (target, slot) = &mut self.slots[index];
             // Under a variable path, the address at this send's beat (resolved already unless
             // only a repeat sends).
             slot.route(at, &self.values);
             slot.sent_at(value.clone(), at);
             self.deferred_slots.remove(target);
-            sources.push(slot.source.unwrap_or(Source::Output(out.output.id)));
-            messages.push(OscMessage {
+            let source = slot.source.unwrap_or(Source::Output(out.output.id));
+            let message = OscMessage {
                 addr: slot.address_now().to_owned(),
                 args: slot.arguments_now(&value),
-            });
+            };
+            match &mut self.passage {
+                Some(passage) => {
+                    let mark = Mark {
+                        source,
+                        kind: MessageKind::Parameter,
+                        again,
+                        ends: false,
+                    };
+                    let beat = delay::shift(at, -slot.settings.delay_ms).unwrap_or(at);
+                    let before = messages.len();
+                    let route = slot.routed();
+                    passage.pass(
+                        message,
+                        mark,
+                        route,
+                        beat,
+                        out.now,
+                        &self.values,
+                        &mut messages,
+                    );
+                    if let Some((_, bucket)) = &mut self.budget {
+                        for _ in before + 1..messages.len() {
+                            bucket.event(at);
+                        }
+                    }
+                    join(before, messages.len());
+                }
+                None => messages.push(message),
+            }
+            // Everything a message became is its source's.
+            sources.resize(messages.len(), source);
+        }
+        if says_owed && let Some(passage) = &mut self.passage {
+            passage.begin_frame();
+            // Under a Budget, the tokens that no stream's next tick will miss.
+            let mut spare = match &mut self.budget {
+                Some((_, bucket)) => self.stream_ticks.spare(bucket, at),
+                None => f64::INFINITY,
+            };
+            // What is owed waits for the next frame's tokens once it finds none.
+            let mut waits = false;
+            for said in 1..=SAID_A_FRAME {
+                let owes = !waits && passage.owes();
+                let copy = if owes && said % OWED_EVERY == 0 {
+                    None
+                } else {
+                    passage.take_copy(at, out.now, &self.values)
+                };
+                if copy.is_none() && !owes {
+                    break;
+                }
+                if let Some((_, bucket)) = &mut self.budget
+                    && (spare < 1.0 || !bucket.try_take(1, at))
+                {
+                    // A copy is a repeat, and a refused repeat is skipped.
+                    match copy {
+                        Some(_) => self.counts.skipped += 1,
+                        None => waits = true,
+                    }
+                    continue;
+                }
+                spare -= 1.0;
+                let before = messages.len();
+                let said = match copy {
+                    Some(copy) => passage.say(copy, at, out.now, &self.values, &mut messages),
+                    None => passage.say_owed(at, out.now, &self.values, &mut messages),
+                };
+                let Some(source) = said else {
+                    continue;
+                };
+                if let Some((_, bucket)) = &mut self.budget {
+                    for _ in before + 1..messages.len() {
+                        bucket.event(at);
+                        spare -= 1.0;
+                    }
+                }
+                join(before, messages.len());
+                sources.resize(messages.len(), source);
+            }
         }
         self.deferring = !self.deferred_slots.is_empty();
         let withheld = out.withheld.take();
@@ -583,10 +757,12 @@ impl Stage {
             &mut self.counts,
             messages,
             self.bundle,
-            &sources,
+            (&sources, &joined),
             phases,
         ) {
             self.in_flight.push_back(frame);
+        } else {
+            self.doubt();
         }
         if !out.resumable {
             while self.sending() {

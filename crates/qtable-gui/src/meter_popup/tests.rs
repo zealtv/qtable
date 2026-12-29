@@ -641,6 +641,29 @@ fn the_popup_holds_the_keyboard_and_closes_on_escape_and_on_a_click_outside() {
     assert!(popup(&app).is_none());
 }
 
+/// By the window's own events: a right-click on a strip's meter, then the key.
+#[test]
+fn escape_closes_the_popup_that_a_right_click_opened() {
+    use crate::device_chain::typing_tests::Window;
+    use iced::keyboard::{Key, key::Named};
+    let mut window = Window::new(app());
+    let size = window.size();
+    // Down the middle of the first strip, until a press lands on its meter.
+    let x = 60.0;
+    let mut y = size.height;
+    while popup(&window.app).is_none() {
+        y -= 10.0;
+        assert!(y > 0.0, "no meter under {x}");
+        window.click_with(iced::Point::new(x, y), iced::mouse::Button::Right);
+        if popup(&window.app).is_none() {
+            window.app.close_overlay();
+        }
+    }
+    assert_eq!(popup(&window.app).unwrap().strip, STRIP);
+    window.key(Key::Named(Named::Escape));
+    assert_eq!(popup(&window.app), None);
+}
+
 #[test]
 fn the_popup_takes_the_one_overlay_slot() {
     let mut app = app();

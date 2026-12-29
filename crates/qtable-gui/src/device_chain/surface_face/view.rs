@@ -132,9 +132,10 @@ fn target_path<'a>(
                 absolute: None,
                 subject: track.map(|track| Subject::TargetPath(track, id)),
                 end_when_idle: true,
-                flash: (app.device_chain.placed.as_ref())
-                    .filter(|placed| placed.device == id && placed.lit(std::time::Instant::now()))
-                    .map(|placed| placed.piece.clone()),
+                flash: match super::Placed::on(app, id) {
+                    Some(super::Wrote::Braces(piece)) => Some(piece.clone()),
+                    Some(super::Wrote::Values(..)) | None => None,
+                },
             },
         )
         .invalid(app.drafts.errors.contains_key(&key)),

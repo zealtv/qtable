@@ -4,9 +4,11 @@
 //! paused (so Pause is an edit on the undo stack, and a paused Monitor reopens paused). Clear is
 //! runtime only.
 //!
-//! What it shows comes from one engine query (`Project::monitor_scope_of`, then `Engine::monitor_*`),
-//! and nothing here knows where the messages come from. Today the answer reads the scheduler's
-//! send tap; once v4 Processors transform OSC in a chain, only that query changes.
+//! What it shows comes from two engine queries (`Engine::monitor_table` and `monitor_recent`), and
+//! nothing here knows where the messages come from: the scheduler's stage records what reaches the
+//! Monitor at its place in the chain (decided 2026-12-29). The scopes below are for a reader of what
+//! left the machine, such as the Monitor in the left column, that asks for the part of it a track
+//! or a device stands for.
 use super::*;
 use crate::sent::SentScope;
 use std::borrow::Cow;
@@ -73,13 +75,6 @@ impl Track {
             .iter()
             .any(|device| matches!(device.kind, DeviceKind::Monitor(_)))
     }
-
-    /// Whether the chain holds a Monitor that is on, by `on` (Device On as the caller has it).
-    pub fn has_active_monitor(&self, on: impl Fn(TrackId, &Device) -> bool) -> bool {
-        self.devices
-            .iter()
-            .any(|device| matches!(device.kind, DeviceKind::Monitor(_)) && on(self.id, device))
-    }
 }
 
 impl Project {
@@ -92,20 +87,7 @@ impl Project {
             .any(Track::has_monitor)
     }
 
-    /// Whether any track, group, output or Main holds a Monitor whose Device On is on, by `on`
-    /// (the engine passes Device On as playback has it, which an envelope or a hand may drive):
-    /// the engine keeps the send tap on while this is true (or a `watch_sent` lives). An off
-    /// Monitor reads nothing, so it costs nothing.
-    pub fn has_active_monitor(&self, on: impl Fn(TrackId, &Device) -> bool + Copy) -> bool {
-        self.tracks
-            .iter()
-            .chain(&self.outputs)
-            .chain([&self.main])
-            .any(|track| track.has_active_monitor(on))
-    }
-
-    /// Which sent messages a Monitor on `track` sees, wherever it sits (design "What each Monitor
-    /// sees"): a Track its own, a Group those of every track below it, an Output everything sent
+    /// Which sent messages stand for `track`, whatever sits in its chain: a Track its own, a Group those of every track below it, an Output everything sent
     /// to it, Main everything. Messages with no known track reach Outputs and Main only. None
     /// when `track` is unknown.
     pub fn monitor_scope(&self, track: TrackId) -> Option<SentScope> {
@@ -118,7 +100,7 @@ impl Project {
         })
     }
 
-    /// What the Monitor `device` sees from where it sits: a device sees what sits to its left
+    /// Which sent messages passed through the Monitor `device`: a device sees what sits to its left
     /// (decided 2026-12-21). On a Track that is its track's messages less those of the devices at
     /// its place and to its right; on a Group, an Output or Main everything in scope enters at the
     /// left, so its place changes nothing. None when `device` is not on a track.

@@ -15,7 +15,8 @@ or play it headless with `./qtable play examples/triggers.qtable`.
 
 Open the Browser (⌥⌘B). **Triggers** sits under **Sources**, after the Control Surface. Drag it onto a clip
 track, into any gap of its chain; a group, an output or Main takes none ("Triggers needs a track with clips").
-A Monitor to its right shows what its rows send; one to its left doesn't.
+A Monitor to its right shows what its rows send; one to its left doesn't. A Remap or a Delivery works on them from
+the right too ([processors.md](processors.md)).
 
 A row's message is what a clip's message lane takes (see "Messages" in the README): an address, then
 its values, separated by spaces, `/preset/load intro`, and `abs` at the start to skip every Path.
