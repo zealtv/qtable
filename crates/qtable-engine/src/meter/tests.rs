@@ -217,6 +217,20 @@ fn a_band_keeps_the_latest_arguments_of_its_address_and_other_those_of_its_lates
 }
 
 #[test]
+fn a_colour_is_kept_as_its_four_parts_and_makes_no_argument_larger() {
+    let colour = OscType::Color(rosc::OscColor {
+        red: 1,
+        green: 2,
+        blue: 3,
+        alpha: 4,
+    });
+    let kept = LastArgs::of(&[colour, OscType::Nil]);
+    let parts = crate::model::Rgba([1, 2, 3, 4]);
+    assert_eq!(kept.shown(), [Arg::Colour(parts), Arg::Other]);
+    assert!(size_of::<Arg>() <= size_of::<ArgText>() + 1);
+}
+
+#[test]
 fn a_sum_over_lanes_takes_the_arguments_of_the_latest_send_to_an_address() {
     let (mut gather, start) = fed();
     let bands = MeterKind::AddressBands;
@@ -370,7 +384,7 @@ fn summing_lanes_past_sixteen_addresses_folds_the_quietest_into_other() {
 }
 
 #[test]
-fn raster_keeps_two_seconds_of_marks_with_their_row_kind_and_first_number() {
+fn raster_keeps_two_seconds_of_marks_with_their_row_kind_and_number() {
     let (mut gather, start) = fed();
     let raster = MeterKind::RasterScope;
     send(
@@ -407,15 +421,50 @@ fn raster_keeps_two_seconds_of_marks_with_their_row_kind_and_first_number() {
     let marks: Vec<_> = meter
         .marks
         .iter()
-        .map(|m| (m.row, m.kind, m.value))
+        .map(|m| (m.row, m.kind, m.numbers.as_slice().to_vec()))
         .collect();
     assert_eq!(
         marks,
         [
-            (1, MessageKind::Parameter, Some(0.25)),
-            (0, MessageKind::Event, Some(1.0)),
+            (1, MessageKind::Parameter, vec![0.25]),
+            (0, MessageKind::Event, vec![1.0]),
         ]
     );
+}
+
+#[test]
+fn a_raster_mark_carries_up_to_four_numbers_through_a_publish_and_a_sum() {
+    let (mut tap, reader) = channel();
+    reader.set_kind(MeterKind::RasterScope);
+    let chord = |track: TrackId, args: Vec<OscType>| {
+        (
+            by(track),
+            OscPacket::Message(rosc::OscMessage {
+                addr: "/chord".into(),
+                args,
+            }),
+        )
+    };
+    let five: Vec<OscType> = (1..=5).map(|n| OscType::Float(n as f32)).collect();
+    let colour = OscType::Color(rosc::OscColor {
+        red: 200,
+        green: 100,
+        blue: 50,
+        alpha: 255,
+    });
+    for (source, packet) in [chord(T1, five), chord(T2, vec![colour])] {
+        tap.record(OUT, MessageKind::Parameter, &packet, &mut |_| Some(source));
+    }
+    tap.publish(Instant::now() + PUBLISH_EVERY, false);
+    let gather = reader.shared.latest();
+    // The Output's sum: two lanes, one address, each mark with what its own message carried.
+    let marks = of_all(&gather, Instant::now()).marks;
+    assert_eq!(marks.len(), 2);
+    let mut numbers: Vec<_> = marks.iter().map(|m| m.numbers).collect();
+    numbers.sort_by_key(Numbers::is_colour);
+    assert_eq!(numbers[0].as_slice(), [1.0, 2.0, 3.0, 4.0]);
+    assert_eq!(numbers[1].as_slice(), [200.0, 100.0, 50.0, 255.0]);
+    assert!(numbers[1].is_colour() && !numbers[0].is_colour());
 }
 
 #[test]
@@ -446,32 +495,102 @@ fn raster_marks_of_folded_addresses_land_on_the_other_row() {
     assert_eq!(meter.other.map(|o| o.count), Some(2));
 }
 
-#[test]
-fn raster_holds_at_most_its_cap_per_lane_dropping_the_oldest() {
-    let (mut gather, start) = fed();
-    // Twenty addresses, each sent every 50 ms for two seconds: a mark each (a slice is 15 ms),
-    // 640 on the sixteen rows and 40 on the other row, over what a lane keeps.
-    for round in 0..40u64 {
-        for address in 0..20 {
+/// `rows` addresses of one track, each sent `hz` times a second from `from` to `to` ms.
+fn controls(
+    gather: &mut Gather,
+    track: TrackId,
+    rows: u64,
+    hz: u64,
+    start: Instant,
+    span: [u64; 2],
+) {
+    for frame in span[0] * hz / 1000..span[1] * hz / 1000 {
+        for row in 0..rows {
             send(
-                &mut gather,
+                gather,
                 MeterKind::RasterScope,
-                T1,
+                track,
                 MessageKind::Parameter,
-                &format!("/level/{address:02}"),
-                (round * 20 + address) as f32,
-                ms(start, round * 50),
+                &format!("/{}/{row:02}", track.0),
+                frame as f32,
+                start + Duration::from_micros(frame * 1_000_000 / hz),
             );
         }
     }
-    let meter = of_track(&gather, T1, ms(start, 1_999));
-    assert_eq!(meter.marks.len(), RASTER_CAP);
-    assert!(
-        meter.marks[0].value.unwrap() >= 100.0,
-        "the oldest went first: {:?}",
-        meter.marks[0]
-    );
-    assert_eq!(meter.parameters, 800, "the count keeps them all");
+}
+
+/// How long ago the oldest mark of each row of `meter` was made, and the longest stretch of a row
+/// without one.
+fn reach(meter: &StripMeter, now: Instant) -> Vec<(Duration, Duration)> {
+    let rows = meter.bands.len() + usize::from(meter.other.is_some());
+    let of = |row| meter.marks.iter().filter(move |m| m.row == row);
+    let gap = |row| {
+        let times: Vec<Instant> = of(row).map(|m| m.at).chain([now]).collect();
+        times
+            .windows(2)
+            .map(|pair| pair[1] - pair[0])
+            .max()
+            .unwrap()
+    };
+    (0..rows)
+        .map(|row| (now - of(row).next().expect("a row has marks").at, gap(row)))
+        .collect()
+}
+
+#[test]
+fn a_track_of_many_busy_controls_keeps_every_mark_of_the_window_and_so_does_its_output() {
+    // Twelve controls at 30 a second beside a track of one, as Main sums them.
+    let (mut gather, start) = fed();
+    controls(&mut gather, T1, 12, 30, start, [0, 5_000]);
+    controls(&mut gather, T2, 1, 30, start, [0, 5_000]);
+    let now = ms(start, 5_000);
+    for (name, meter) in [
+        ("track", of_track(&gather, T1, now)),
+        ("output", of_all(&gather, now)),
+    ] {
+        for (row, (oldest, gap)) in reach(&meter, now).into_iter().enumerate() {
+            assert!(
+                oldest > RASTER_WINDOW - Duration::from_millis(40),
+                "{name}, row {row}: the oldest mark is {oldest:?} old"
+            );
+            assert!(gap < ms(start, 40) - start, "{name}, row {row}: {gap:?}");
+        }
+    }
+}
+
+#[test]
+fn a_lane_too_full_for_its_ring_keeps_coarser_marks_of_the_whole_window() {
+    let (mut gather, start) = fed();
+    // Over twice as many as the ring holds, while it fills and long after.
+    for second in 0..6 {
+        let span = [second * 1_000, (second + 1) * 1_000];
+        controls(&mut gather, T1, 17, 60, start, span);
+        let now = ms(start, span[1]);
+        assert!(gather.lanes[0].ring.len() <= RING_CAP);
+        let meter = of_track(&gather, T1, now);
+        let whole = RASTER_WINDOW.min(now - start);
+        for (row, (oldest, gap)) in reach(&meter, now).into_iter().enumerate() {
+            let short = whole - oldest;
+            assert!(
+                short < Duration::from_millis(80) && gap < Duration::from_millis(130),
+                "second {second}, row {row}: {short:?} short, a gap of {gap:?}"
+            );
+        }
+        assert_eq!(
+            meter.parameters,
+            17 * 60 * (second + 1),
+            "the count keeps all"
+        );
+    }
+    assert!(gather.lanes[0].step > 1);
+    // Fewer controls, and the marks are as fine as ever a few seconds later.
+    controls(&mut gather, T1, 2, 60, start, [6_000, 16_000]);
+    assert_eq!(gather.lanes[0].step, 1);
+    let now = ms(start, 16_000);
+    let marks = of_track(&gather, T1, now).marks;
+    let first: Vec<&Mark> = marks.iter().filter(|m| m.row == 0).collect();
+    let coarsest = first.windows(2).map(|pair| pair[1].at - pair[0].at).max();
+    assert!(coarsest < Some(Duration::from_millis(33)), "{coarsest:?}");
 }
 
 /// The raster of one dense stream: `points` messages to one address at each tick, `hz` ticks a
@@ -580,7 +699,7 @@ fn a_coalesced_ring_reads_as_the_newest_of_each_row_kind_and_slice_of_every_send
                 .unwrap();
             (
                 (address, m.kind == MessageKind::Event, slice_of(m.at, start)),
-                (m.at, m.value.unwrap()),
+                (m.at, m.numbers.as_slice()[0]),
             )
         })
         .collect();
@@ -606,7 +725,7 @@ fn a_lane_holds_no_mark_older_than_the_window() {
         gather.lanes[0]
             .ring
             .iter()
-            .all(|mark| mark.at > newest - RASTER_WINDOW)
+            .all(|mark| mark.micros() + WINDOW_MICROS > micros(newest, start))
     );
 }
 
@@ -645,7 +764,7 @@ fn a_dense_strip_is_thinned_not_cut_so_it_still_spans_the_whole_window() {
     let (gather, start) = busy_output(5);
     let now = ms(start, 2_000);
     // 5 lanes of about 128 marks, under the per-lane cap, over the strip's cap together.
-    assert!(gather.lanes.iter().all(|l| l.ring.len() <= RASTER_CAP));
+    assert!(gather.lanes.iter().all(|l| l.ring.len() < RING_CAP));
     let raw: usize = gather.lanes.iter().map(|l| l.ring.len()).sum();
     assert!(raw > RASTER_CAP, "{raw} marks to thin");
     let meter = of_all(&gather, now);
@@ -672,8 +791,8 @@ fn a_dense_strip_is_thinned_not_cut_so_it_still_spans_the_whole_window() {
     let newest = meter.marks.last().unwrap();
     assert_eq!(newest.at, ms(start, 1_995));
     assert_eq!(
-        newest.value,
-        Some(1999.0),
+        newest.numbers.as_slice(),
+        [1999.0],
         "the last of the five lanes' sends"
     );
     assert_eq!(meter.parameters, 2000, "the count keeps them all");
@@ -1091,6 +1210,49 @@ fn the_focus_of_a_strip_is_the_lanes_that_strip_sums() {
 }
 
 #[test]
+fn a_popup_under_a_kind_that_keeps_tables_leaves_every_strip_as_it_was() {
+    for kind in [MeterKind::AddressBands, MeterKind::RasterScope] {
+        let (mut gather, start) = fed();
+        let hit = |gather: &mut Gather, track, address: &str, at| {
+            let at = ms(start, at);
+            send(gather, kind, track, MessageKind::Event, address, 0.5, at);
+        };
+        for n in 0..20 {
+            // More than sixteen on T1, so that "other" is there to lose too.
+            hit(&mut gather, T1, &format!("/one/{n:02}"), n);
+            hit(&mut gather, T2, "/two", n * 20);
+        }
+        let strips = |gather: &Gather| [T1, T2].map(|t| of_track(gather, t, ms(start, 500)));
+        let before = strips(&gather);
+        assert!(before[0].other.is_some() && before[1].bands.len() == 1);
+        assert_eq!(before[1].marks.is_empty(), kind == MeterKind::AddressBands);
+        // Opened on T1, named again as an edit to the project does, moved to T2, and closed.
+        for focus in [&[T1][..], &[T1], &[T2], &[]] {
+            gather.set_focus(&focus_on(focus));
+            assert_eq!(strips(&gather), before, "{kind:?}, {focus:?}");
+        }
+        // What comes next adds to it.
+        gather.set_focus(&focus_on(&[T1]));
+        hit(&mut gather, T2, "/two", 499);
+        let after = strips(&gather);
+        assert_eq!(after[0], before[0]);
+        assert_eq!(after[1].bands[0].count, before[1].bands[0].count + 1);
+        // Another kind starts afresh, popup or no popup.
+        let at = ms(start, 499);
+        let flow = MeterKind::PeakFlow;
+        send(&mut gather, flow, T1, MessageKind::Event, "/new", 0.5, at);
+        let [one, two] = strips(&gather);
+        assert_eq!((one.bands.len(), one.bands[0].count), (1, 1), "the popup's");
+        assert!(one.other.is_none() && one.marks.is_empty());
+        assert!(two.bands.is_empty() && two.marks.is_empty());
+        // And so does the way back.
+        hit(&mut gather, T1, "/back", 499);
+        let [one, _] = strips(&gather);
+        assert_eq!((one.bands.len(), &*one.bands[0].address), (1, "/back"));
+    }
+}
+
+#[test]
 fn the_reader_names_a_focus_and_the_scheduler_takes_it_on_its_next_message() {
     let (mut tap, reader) = channel();
     let mut track_of = |_: usize| Some(by(T1));
@@ -1489,13 +1651,7 @@ fn the_incremental_copy_always_equals_the_working_copy() {
             assert_eq!(a.last_send, b.last_send);
             assert_eq!(a.addresses.len(), b.addresses.len());
             assert_eq!(a.other.is_some(), b.other.is_some());
-            assert!(
-                a.ring
-                    .iter()
-                    .zip(&b.ring)
-                    .all(|(x, y)| x.at == y.at && x.row == y.row)
-            );
-            assert_eq!(a.ring.len(), b.ring.len());
+            assert_eq!(a.ring, b.ring);
         }
     }
 }
@@ -1574,8 +1730,8 @@ fn probe_publish_cost_under_raster() {
         let addresses: Vec<String> = (0..16).map(|n| format!("/lane/{n:02}")).collect();
         let packets: Vec<OscPacket> = addresses.iter().map(|a| message(a, 0.5)).collect();
         let lane_of = |lane: usize| Some(TrackId(1000 + lane as u64));
-        // Fill every ring: more than RASTER_CAP sends per lane, inside the window.
-        for round in 0..RASTER_CAP + 16 {
+        // Fill every ring: more than RING_CAP sends per lane, inside the window.
+        for round in 0..RING_CAP + 16 {
             at = start + Duration::from_micros(round as u64 * 3);
             for lane in 0..lanes {
                 let packet = &packets[round % packets.len()];
@@ -1828,7 +1984,7 @@ fn the_tap_files_a_message_with_no_source_under_the_outputs_own() {
 #[ignore = "a measurement, run by hand in release"]
 fn probe_raster_record_cost() {
     fn old_mark(ring: &mut VecDeque<RawMark>, mark: RawMark) {
-        if ring.len() >= RASTER_CAP {
+        if ring.len() >= RING_CAP {
             ring.pop_front();
         }
         ring.push_back(mark);
@@ -1839,12 +1995,9 @@ fn probe_raster_record_cost() {
         ("64 points at 60 Hz", 64, 60),
     ] {
         let start = Instant::now();
-        let template = |at: Instant| RawMark {
-            at,
-            slice: slice_of(at, start),
-            row: 0,
-            kind: MessageKind::Parameter,
-            value: Some(0.5),
+        let template = |at: Instant| {
+            let numbers = Numbers::from_values(&[0.5]);
+            RawMark::new(micros(at, start), 0, MessageKind::Parameter, numbers)
         };
         let sends: Vec<Instant> = (0..4 * hz)
             .flat_map(|tick| {
@@ -1881,5 +2034,119 @@ fn probe_raster_record_cost() {
             old_ns / n,
             ring.len()
         );
+    }
+}
+
+/// A probe, not a check: what a whole `record` costs the scheduler thread under Raster and scope,
+/// for messages of one number, of four, and of text, at a rate the ring keeps every one of and at
+/// one it thins. Run by hand in release, alone:
+/// `cargo test -p qtable-engine --release --lib probe_whole_record_cost -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, run by hand in release"]
+fn probe_whole_record_cost_under_raster() {
+    let addresses: Vec<String> = (0..16).map(|n| format!("/lane/{n:02}")).collect();
+    let four: Vec<OscType> = (0..4).map(|n| OscType::Float(n as f32 * 0.25)).collect();
+    for (shape, args) in [
+        ("one number", vec![OscType::Float(0.5)]),
+        ("four numbers", four),
+        ("text", vec![OscType::String("go".into())]),
+    ] {
+        for (rate, gap) in [("kept", 4_000u64), ("thinned", 100)] {
+            let start = Instant::now();
+            let mut gather = Gather::new(start);
+            let rounds = 400_000u64;
+            let before = Instant::now();
+            for round in 0..rounds {
+                gather.record(
+                    MeterKind::RasterScope,
+                    OUT,
+                    Some(T1),
+                    MessageKind::Parameter,
+                    by(T1),
+                    &addresses[round as usize % 16],
+                    &args,
+                    start + Duration::from_micros(round * gap),
+                );
+            }
+            let ns = before.elapsed().as_nanos() as f64 / rounds as f64;
+            println!("{shape}, {rate}: {ns:.1} ns a message");
+        }
+    }
+    println!(
+        "a ring's mark {} bytes; a strip's mark {} bytes",
+        std::mem::size_of::<RawMark>(),
+        std::mem::size_of::<Mark>()
+    );
+}
+
+/// A probe, not a check: what crowded lanes cost under Raster and scope, ten of them to one Output,
+/// each address sending at a control's rate. Per message recorded, per publish (the scheduler's
+/// thread), and per read of all eleven strips (the reader's). Run by hand in release, alone:
+/// `cargo test -p qtable-engine --release --lib probe_crowded_lanes_cost -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, run by hand in release"]
+fn probe_crowded_lanes_cost() {
+    const LANES: u64 = 10;
+    for (addresses, hz) in [(4u64, 30u64), (8, 30), (12, 30), (17, 30), (17, 60)] {
+        let names: Vec<String> = (0..addresses).map(|n| format!("/lane/{n:02}")).collect();
+        let packets: Vec<OscPacket> = names.iter().map(|a| message(a, 0.5)).collect();
+        let (mut tap, reader) = channel();
+        reader.set_kind(MeterKind::RasterScope);
+        let start = tap.published;
+        let (mut records, mut publishes, mut reads) = (Vec::new(), Vec::new(), Vec::new());
+        for frame in 0..10 * hz {
+            let at = start + Duration::from_micros(frame * 1_000_000 / hz);
+            let before = Instant::now();
+            for track in 1..=LANES {
+                for packet in &packets {
+                    let OscPacket::Message(m) = packet else {
+                        unreachable!()
+                    };
+                    let (track, kind) = (TrackId(track), MessageKind::Parameter);
+                    let (meter, source) = (MeterKind::RasterScope, by(track));
+                    let tap = &mut tap.local;
+                    tap.record(meter, OUT, Some(track), kind, source, &m.addr, &m.args, at);
+                }
+            }
+            let record = before.elapsed() / (LANES * addresses) as u32;
+            tap.dirty = true;
+            let before = Instant::now();
+            tap.publish(at + PUBLISH_EVERY, false);
+            let publish = before.elapsed();
+            let latest = reader.shared.latest();
+            let before = Instant::now();
+            for track in 1..=LANES {
+                std::hint::black_box(of_track(&latest, TrackId(track), at));
+            }
+            std::hint::black_box(of_all(&latest, at));
+            let read = before.elapsed();
+            // Once every lane holds the whole window.
+            if frame > 3 * hz {
+                records.push(record);
+                publishes.push(publish);
+                reads.push(read);
+            }
+        }
+        let median = |costs: &mut Vec<Duration>| {
+            costs.sort();
+            (costs[costs.len() / 2], costs[costs.len() * 99 / 100])
+        };
+        println!(
+            "{addresses:2} addresses at {hz}: ring {:4}; record {:?}; publish {:?}; read {:?}",
+            tap.local.lanes[0].ring.len(),
+            median(&mut records),
+            median(&mut publishes),
+            median(&mut reads),
+        );
+        // What the one send pays that finds its ring full.
+        let mut coarsens: Vec<Duration> = (0..200)
+            .map(|_| {
+                let mut lane = tap.local.lanes[0].clone();
+                let before = Instant::now();
+                lane.coarsen(0);
+                before.elapsed()
+            })
+            .collect();
+        println!("   coarsening that ring once: {:?}", median(&mut coarsens));
     }
 }

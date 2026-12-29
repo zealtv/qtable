@@ -78,8 +78,8 @@
 # QTABLE_CAPTURE_MONITOR_SECOND=off|clear adds a second Monitor, and QTABLE_CAPTURE_MONITOR_AT ticks (33 ms, default 100) in turns the first one's Device On
 # off (its rows freeze, dimmed) or presses its Clear (its counts start again), so one capture shows both.
 # QTABLE_CAPTURE_CHAIN=particles-stream adds a Particles device at 64 points and QTABLE_CAPTURE_STREAM_HZ (default 25) with a
-# Monitor after it, plays and launches the first scene: a real stream. QTABLE_CAPTURE_METER_KIND=bands|raster draws that meter
-# kind over real traffic (QTABLE_CAPTURE_METER_BANDS and _RASTER hold simulated traffic instead).
+# Monitor after it, plays and launches the first scene: a real stream. QTABLE_CAPTURE_METER_KIND=bands|score draws that meter
+# kind over real traffic (QTABLE_CAPTURE_METER_BANDS and _SCORE hold simulated traffic instead).
 # QTABLE_CAPTURE_CHAIN=shared[-edit|-quiet|-menu|-choice] (with --select-first-track and examples/grid-demo.qtable) adds a "Video sampler" Target, a
 # second one on the same track and one on the second track that use its definition (Use Definition…), so three Targets share it: the
 # editor's Definition row ("used by 3 Targets"; the row shows only while a definition is shared); -edit adds an event to it; -quiet turns the first's Send at Play off; -menu opens
@@ -118,9 +118,11 @@
 # QTABLE_CAPTURE_METER_BANDS=few|kinds|many|dense makes every meter draw Address bands (without saving the choice) and holds simulated
 # addresses on every strip: a few addresses, events beside parameters, 24 addresses (sixteen bands and "other"), or a dense load. With
 # QTABLE_CAPTURE_METER_STATES set too (any value for BANDS), the states scenes hold bands for each strip's traffic. Not measured traffic.
-# QTABLE_CAPTURE_METER_POPUP=band|other|overview-flow|overview-raster|overview-bands opens the meter popup on the first
+# QTABLE_CAPTURE_METER_SCORE=set|light|drums|heavy|sixteen|all does the same with Score: eight strips with a job each, or one mix of
+# traffic on every strip, up to twenty addresses. With QTABLE_CAPTURE_METER_STATES set too, any value does. Not measured traffic.
+# QTABLE_CAPTURE_METER_POPUP=band|other|overview-flow|overview-score|overview-bands opens the meter popup on the first
 # track's meter, with simulated traffic held behind it (not measured): one address band's popup, the folded "other", or the strip's
-# overview under Peak and flow, Raster and scope, or a click beside the bands. QTABLE_CAPTURE_METER_POPUP_AT=<x>,<y> moves the click.
+# overview under Peak and flow, Score, or a click beside the bands. QTABLE_CAPTURE_METER_POPUP_AT=<x>,<y> moves the click.
 # QTABLE_CAPTURE_REVEAL=1 clicks the first row that can reveal its source (the open meter popup's, else the Monitor's on the shown
 # track) at tick QTABLE_CAPTURE_REVEAL_AT (default 100); the same capture without it is the "before".
 # QTABLE_CAPTURE_METER_STATES=tracks|groups|outputs|new-group|new-group-hosted builds a set with one strip per meter

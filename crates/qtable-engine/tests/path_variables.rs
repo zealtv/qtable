@@ -388,6 +388,28 @@ fn removing_a_variable_takes_its_braces_and_unpins_its_hits() {
 }
 
 #[test]
+fn a_variable_taken_out_of_the_path_stays_with_its_values_and_its_pinned_hits() {
+    let (mut p, device) = four_box_chase(9000);
+    let edit = |edit| edit_surface(device, edit);
+    apply(&mut p, edit(SurfaceEdit::SetPath("/kites/{box}/in".into())));
+    let before = p.clone();
+    let report = apply(&mut p, edit(SurfaceEdit::TakeVariableOutOfPath(key("box"))));
+    assert_eq!(report.unpinned_hits, 0);
+    let (now, was) = (
+        p.surface_view(device).unwrap(),
+        before.surface_view(device).unwrap(),
+    );
+    assert_eq!(now.path().as_str(), "/kites/in");
+    assert_eq!(now.variables(), was.variables());
+    assert!(now.placed_variables().is_empty());
+    let hits = |p: &Project| p[CHASE].slots[0].clip.as_ref().unwrap().events.clone();
+    assert_eq!(hits(&p), hits(&before));
+    // Its braces typed again put everything back.
+    apply(&mut p, edit(SurfaceEdit::SetPath("/kites/{box}/in".into())));
+    assert_eq!(p, before);
+}
+
+#[test]
 fn new_values_unpin_the_hits_outside_them_and_reset_the_control_value() {
     let (mut p, device) = four_box_chase(9000);
     // The control's value, as a later build sets it: here by hand, as a set file may hold it.

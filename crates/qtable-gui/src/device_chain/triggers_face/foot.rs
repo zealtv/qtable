@@ -92,6 +92,7 @@ pub(super) fn typing<'a>(
                 absolute: None,
                 subject: Subject::DevicePath(track, device.id),
                 end_when_idle: false,
+                flash: None,
             },
         )
         .role(SizeRole::Fixed {

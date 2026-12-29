@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 #[cfg(test)]
-pub(crate) use ports_panel::switch_looks;
+pub(crate) use ports_panel::switch;
 pub(crate) use ports_panel::{indicator, tab};
 pub(crate) use wake::subscription;
 

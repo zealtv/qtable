@@ -407,7 +407,7 @@ its own.
 
 One Control Surface can reach many receivers that differ in one part of their address, such as boxes
 `/0` to `/48`. In an expanded Surface, press **+ Var**, under the controls: it adds a variable `var` with values
-`0..3` and puts `/{var}` at the end of the Target Path. Click its name, at the left of the controls, to select it. Then you can
+`0..3` and puts `/{var}` at the end of the Target Path, where it flashes. Click its name, at the left of the controls, to select it. Then you can
 rename it, which rewrites its braces in the Target Path, or to change its Values: ranges and
 names separated by commas, in order. `0..48` is a whole-number range, `strings, brass, all` three
 names, and `0..48, all, g1` the 49 numbers then two names. The first value is the default, and no
@@ -415,7 +415,8 @@ value may appear twice (a range holding 5 and a name `5` collide). A range may r
 `48..0` lists 48 down to 0. Alone, it turns its control over: the control's low end sends 48 and
 its high end 0, so a rising envelope walks the receivers downwards; among other parts
 (`3..0, all`) the dropdown lists 3, 2, 1, 0, all in that order. Braces may sit anywhere in the
-Target Path (`/kites/{box}/in`, `/box{n}`), and nowhere else.
+Target Path (`/kites/{box}/in`, `/box{n}`), and nowhere else. To use a variable only in an argument or a message,
+select it and press **Remove from Path**: its braces go, and it stays.
 
 On the face, a variable that is one range has a number with **−** and **+** beside or under it: each press takes the value before or after
 this one. Named values have a dropdown or a list. Changing a variable sends nothing.
@@ -454,12 +455,28 @@ definition each has its own value for the variable, and renaming it on one renam
 
 ### Settings
 
-**Settings**, at the top beside Save As, opens with ⌘, too. What you choose there is kept on this computer, not in the set.
+**Settings**, at the top beside Save As, opens with ⌘, too. What you choose there is kept on this computer, not in the set. Its tabs
+stand at the left; a click chooses one, and so do the Up and Down arrows.
 
 - **MIDI** lists the MIDI input ports. Switch **Remote** on for a port to let its controller drive qtable.
 - **Display** has three choices. **Zoom** draws everything at 75, 100, 125 or 150 %; the window keeps its size, so
   a larger zoom shows less at once. **Theme** is Dark or Light. **Meter** picks what every strip's meter draws:
-  Peak and flow, Address bands, or Raster and scope.
+  Peak and flow, Address bands, or Score.
+
+**Score** shows the last two seconds of what a strip sent, newest at the right, and gives each of its first sixteen
+addresses a place of its own. One line crosses the box:
+
+- **On the line, and just under it:** a tick for each hit. The orange dots over it are the numbers the hit carried. A white
+  flag is a word, which is also written at the top left.
+- **Above the line:** a ribbon for each slider, dial or number, as thick as its value; a window for a span; a dot
+  each for several numbers in one message. Cyan has a range its Surface declares, grey has none.
+- **Along the top:** each colour, as a stripe of itself.
+- **Below the line:** an XY pad, X thick and Y thin, with the pad itself at the right; and along the floor a switch,
+  as a box for as long as it is on.
+
+An address that sends more than 64 messages a second is faint grain. **Address bands** has a band for each address, as tall as
+it is busy, in the same order from left to right; a colour's band stands on the colour it sent last. Right-click a meter to
+see its numbers.
 
 ### The command line
 

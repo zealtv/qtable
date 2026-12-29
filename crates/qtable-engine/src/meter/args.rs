@@ -6,6 +6,7 @@
 //! fixed-size instead: the first `SHOWN` arguments, each a number, a flag or a short stretch of
 //! text kept inline, and how many arguments there were in all. Reading a message into one takes
 //! a few stores and no allocation.
+use crate::model::Rgba;
 use rosc::OscType;
 
 /// Arguments kept per address; a message with more says how many were left out.
@@ -58,7 +59,9 @@ pub enum Arg {
     Double(f64),
     Bool(bool),
     Text(Text),
-    /// An argument of a type the meter does not show (a blob, a time tag, a colour).
+    /// An OSC colour: red, green, blue and alpha.
+    Colour(Rgba),
+    /// An argument of a type the meter does not show (a blob, a time tag).
     Other,
 }
 
@@ -71,8 +74,85 @@ impl Arg {
             OscType::Double(v) => Self::Double(*v),
             OscType::Bool(v) => Self::Bool(*v),
             OscType::String(v) => Self::Text(Text::of(v)),
+            OscType::Color(c) => Self::Colour(Rgba([c.red, c.green, c.blue, c.alpha])),
             _ => Self::Other,
         }
+    }
+}
+
+/// Numbers kept with each mark of the raster ring.
+pub const NUMBERS: usize = 4;
+
+/// The first `NUMBERS` numbers of one message, for a mark on the raster: `Copy` and fixed-size,
+/// as `LastArgs` is, so a mark allocates nothing. A flag counts as 0 or 1, and a colour in one
+/// argument as its four parts (red, green, blue, alpha, each 0 to 255), whether it was sent as an
+/// OSC colour or as hex text (`#FF8800`, `#FF880080`): a Surface may send its colour either way.
+/// Whether such text was meant as a colour is for whoever draws it to say. Other text and the other
+/// types are passed over.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Numbers {
+    kept: [f32; NUMBERS],
+    len: u8,
+    /// Whether the first number kept is a colour's red.
+    colour: bool,
+}
+
+impl Numbers {
+    /// Read `args`: numbers past `NUMBERS` are left out.
+    pub fn of(args: &[OscType]) -> Self {
+        let mut numbers = Self::default();
+        for arg in args {
+            if usize::from(numbers.len) == NUMBERS {
+                break;
+            }
+            match arg {
+                OscType::Float(v) => numbers.push(*v),
+                OscType::Double(v) => numbers.push(*v as f32),
+                OscType::Int(v) => numbers.push(*v as f32),
+                OscType::Long(v) => numbers.push(*v as f32),
+                OscType::Bool(v) => numbers.push(f32::from(u8::from(*v))),
+                OscType::Color(c) => numbers.push_colour([c.red, c.green, c.blue, c.alpha]),
+                // Text that opens with anything but a `#` costs one comparison.
+                OscType::String(text) => {
+                    if let Some(colour) = Rgba::parse(text) {
+                        numbers.push_colour(colour.0);
+                    }
+                }
+                _ => {}
+            }
+        }
+        numbers
+    }
+
+    /// Numbers given outright, for a picture or a test with no message behind it.
+    pub fn from_values(values: &[f32]) -> Self {
+        let mut numbers = Self::default();
+        values.iter().for_each(|value| numbers.push(*value));
+        numbers
+    }
+
+    fn push(&mut self, value: f32) {
+        if let Some(slot) = self.kept.get_mut(usize::from(self.len)) {
+            *slot = value;
+            self.len += 1;
+        }
+    }
+
+    fn push_colour(&mut self, parts: [u8; 4]) {
+        self.colour |= self.len == 0;
+        for part in parts {
+            self.push(f32::from(part));
+        }
+    }
+
+    /// The numbers kept, in the message's order.
+    pub fn as_slice(&self) -> &[f32] {
+        &self.kept[..usize::from(self.len)]
+    }
+
+    /// Whether these begin with the parts of a colour sent in one argument.
+    pub fn is_colour(&self) -> bool {
+        self.colour
     }
 }
 
@@ -149,6 +229,11 @@ impl LastArgs {
         tag
     }
 
+    /// The type tag characters kept, without the comma: at most `TAG_CHARS`.
+    pub fn types(&self) -> &[u8] {
+        &self.tag[..self.total().min(TAG_CHARS)]
+    }
+
     /// The arguments kept, in order.
     pub fn shown(&self) -> &[Arg] {
         &self.shown[..usize::from(self.total).min(SHOWN)]
@@ -198,6 +283,56 @@ mod tests {
         let more = LastArgs::of(&vec![OscType::Nil; 9]);
         assert_eq!(more.tag(), ",NNNNNNNN…");
         assert_eq!(LastArgs::of(&[]).tag(), ",", "no arguments, an empty tag");
+    }
+
+    #[test]
+    fn a_mark_keeps_the_first_four_numbers_and_passes_over_the_rest() {
+        let kept = Numbers::of(&[
+            OscType::String("go".into()),
+            OscType::Float(0.5),
+            OscType::Int(3),
+            OscType::Bool(true),
+            OscType::Nil,
+            OscType::Double(-2.0),
+            OscType::Long(9),
+        ]);
+        assert_eq!(kept.as_slice(), [0.5, 3.0, 1.0, -2.0]);
+        assert!(!kept.is_colour());
+        assert!(
+            Numbers::of(&[OscType::String("go".into())])
+                .as_slice()
+                .is_empty()
+        );
+        assert!(Numbers::of(&[]).as_slice().is_empty());
+    }
+
+    #[test]
+    fn an_osc_colour_is_kept_as_its_four_parts() {
+        let colour = OscType::Color(rosc::OscColor {
+            red: 255,
+            green: 128,
+            blue: 0,
+            alpha: 64,
+        });
+        let kept = Numbers::of(std::slice::from_ref(&colour));
+        assert_eq!(kept.as_slice(), [255.0, 128.0, 0.0, 64.0]);
+        assert!(kept.is_colour());
+        // Behind a number it keeps what fits, and the marks begin with that number.
+        let kept = Numbers::of(&[OscType::Float(0.5), colour]);
+        assert_eq!(kept.as_slice(), [0.5, 255.0, 128.0, 0.0]);
+        assert!(!kept.is_colour());
+    }
+
+    #[test]
+    fn a_colour_sent_as_hex_text_is_kept_as_its_parts_and_other_text_is_passed_over() {
+        let text = |text: &str| Numbers::of(&[OscType::String(text.into())]);
+        assert_eq!(text("#FF8000").as_slice(), [255.0, 128.0, 0.0, 255.0]);
+        assert_eq!(text("#ff800040").as_slice(), [255.0, 128.0, 0.0, 64.0]);
+        assert!(text("#FF8000").is_colour());
+        for other in ["", "#", "#FF80", "#GG8000", "FF8000", "#FF80001", "go"] {
+            assert!(text(other).as_slice().is_empty(), "{other:?}");
+            assert!(!text(other).is_colour(), "{other:?}");
+        }
     }
 
     #[test]

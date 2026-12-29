@@ -640,8 +640,9 @@ impl Engine {
         self.scheduler.meter_kind()
     }
 
-    /// Keep an address table for `strip`'s meter whatever the kind, for its popup, starting
-    /// afresh; `None` stops keeping it. A group's lanes are its tracks now, so call again after
+    /// Keep an address table for `strip`'s meter whatever the kind, for its popup; `None` stops
+    /// keeping it. Under Peak and flow each call starts the tables afresh; the other kinds keep
+    /// theirs as they are. A group's lanes are its tracks now, so call again after
     /// the project changes; a project load starts with none.
     pub fn set_meter_focus(&self, strip: Option<crate::model::TrackId>) {
         let focus = strip.map_or_else(crate::meter::Focus::default, |strip| {

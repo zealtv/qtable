@@ -53,7 +53,7 @@ pub(crate) fn chord(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
 /// A bare Space nothing else took: a field that has the keyboard captures it before this
 /// runs (`ignored` is false), and so does an open route list, which handles it earlier in the
 /// chain. A draft still waiting for its commit keeps the key too, as Space typed into it would,
-/// and an open menu or chooser list holds the whole keyboard (`menu_keys.rs`).
+/// and an open menu or chooser list holds the whole keyboard (`menu_keys.rs`). Settings lets it by.
 pub(crate) fn transport_key(
     app: &App,
     key: &Key,
@@ -66,7 +66,10 @@ pub(crate) fn transport_key(
         && modifiers == Modifiers::NONE
         && matches!(key.as_ref(), Key::Named(Named::Space) | Key::Character(" "))
         && !crate::typing::unsaved(app)
-        && !crate::menu_keys::is_open(app)
+        && matches!(
+            app.overlay,
+            None | Some(crate::overlay::Overlay::Settings(_))
+        )
 }
 
 /// Starts the transport when it stops, stops it when it runs: the Play and Stop buttons' messages.

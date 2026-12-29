@@ -156,11 +156,12 @@ fn rail_and_panel_share_four_rows_and_nothing_in_them_overlaps() {
         all.extend(last);
         apart(&all);
         assert!(all.iter().all(|place| place.is_within(&body)));
-        // The last fields lie on the face's foot line.
+        // The last fields end where the face's foot line does.
         let foot = layout::FOOT;
         assert!(
             last.iter()
-                .all(|p| (p.y, p.height) == (foot.y, foot.height))
+                .all(|p| p.height == detail::CONTROL_HEIGHT
+                    && p.y + p.height == foot.y + foot.height)
         );
     }
     let row = |place: Place| place.field().y;

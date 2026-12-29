@@ -505,10 +505,7 @@ fn push_line<'a>(
         .width(Length::Fill)
         .height(Length::Fill)
         .align_y(Vertical::Center)
-        .style(move |_| container::Style {
-            border: frame(&theme, lit).unwrap_or_default(),
-            ..Default::default()
-        });
+        .style(move |_| chosen_look(&theme, container::Style::default(), lit));
     // Closed up, the frame of the address and the first box's touch.
     let wide = line.address_width + 2.0 * ADDRESS_PADDING;
     let place = at(ADDRESS - ADDRESS_PADDING, y + 2.0, wide, LINE - 4.0);
@@ -561,13 +558,13 @@ fn plain<'a>(
         .into()
 }
 
-/// The frame of a chosen part.
-fn frame(theme: &Theme, lit: bool) -> Option<Border> {
-    lit.then(|| Border {
-        color: theme.selection_ink,
-        width: theme.pixels.line(1.0),
-        radius: crate::style::detail::CORNER_CONTROL.into(),
-    })
+/// A part's look, `rest` while it isn't the chosen one.
+fn chosen_look(theme: &Theme, rest: container::Style, lit: bool) -> container::Style {
+    if lit {
+        theme.selected_value(rest)
+    } else {
+        rest
+    }
 }
 
 /// An argument's box.
@@ -608,12 +605,6 @@ fn boxed<'a>(
         .height(Length::Fill)
         .align_y(Vertical::Center)
         .clip(true)
-        .style(move |_| {
-            let mut style = box_style(&theme);
-            if let Some(frame) = frame(&theme, lit) {
-                style.border = frame;
-            }
-            style
-        })
+        .style(move |_| chosen_look(&theme, box_style(&theme), lit))
         .into()
 }

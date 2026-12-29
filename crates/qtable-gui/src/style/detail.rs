@@ -143,7 +143,7 @@ pub const TRIGGERS_WIDTH: f32 = 240.0;
 pub const TRIGGERS_EXPANDED_WIDTH: f32 = 412.0;
 /// The list: seven rows, closed or open.
 pub const TRIGGERS_LIST_HEIGHT: f32 = 118.0;
-/// The foot, as high as the Surface's, and what stands between it and the list.
+/// The foot, as high as the fields it has open, and what stands between it and the list.
 pub const TRIGGERS_FOOT_HEIGHT: f32 = CONTROL_HEIGHT;
 pub const TRIGGERS_FOOT_GAP: f32 = 2.0 * CONTROL_GAP;
 /// Where the text of the new-row field starts, so its prompt without a frame stands at the same place.

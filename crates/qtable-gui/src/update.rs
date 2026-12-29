@@ -445,6 +445,8 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             if let Some(figure) = crate::device_chain::surface_face::xy::next_figure(app) {
                 return figure;
             }
+            // Where Return let go of a field, its control is still the selected one.
+            let left = app.control_focus.current();
             // A field typed over a slider closes as it commits, and Tab would then start from
             // nowhere: it commits at the window's next focus check, once Tab has left it.
             let over = app
@@ -459,8 +461,11 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             if names && app.clip_actions.renaming.is_some() {
                 return grid_keys::rename_next(app, backwards);
             }
+            if crate::menu_keys::is_open(app) {
+                return crate::overlay::round::tab(left, backwards);
+            }
             // The field Tab reaches is the selected control, as after a click.
-            return crate::inspector::argument_cycle::tab(app, backwards)
+            return crate::inspector::argument_cycle::tab(app, left, backwards)
                 .chain(crate::control_focus::with_keyboard().map(Message::ControlFocused));
         }
         Message::FocusDetailView(view) => crate::detail_switch::focus(app, view),
@@ -494,8 +499,8 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
                     crate::shortcuts::update(app, shortcut)
                 };
             }
-            // An open menu or chooser list holds the keyboard (`menu_keys.rs`).
-            if let Some(task) = crate::menu_keys::keyboard(app, &key, modifiers, ignored) {
+            // What is open over the window holds the keyboard (`menu_keys.rs`).
+            if let Some(task) = crate::menu_keys::keyboard(app, &key, modifiers, repeat, ignored) {
                 return task;
             }
             // The Triggers new-row field fills from the lines of a paste (`triggers_face.rs`).
@@ -713,17 +718,20 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             app.snapshot = app.engine.snapshot();
             let now = std::time::Instant::now();
             app.meter_flows.update(&app.snapshot.meters, now);
+            let (project, revision) = (app.engine.project(), app.engine.project_revision());
             if app.meters_draw_bands() {
-                app.meter_bands.update(&app.snapshot.meters, now);
+                app.meter_bands
+                    .update(project, revision, &app.snapshot.meters, now);
             } else {
                 // Nobody draws the bands, so they cost nothing and hold nothing.
                 app.meter_bands.reset();
             }
-            if app.meters_draw_raster() {
-                app.meter_rasters.update(&app.snapshot.meters, now);
+            if app.meters_draw_score() {
+                app.meter_scores
+                    .update(project, revision, &app.snapshot.meters, now);
             } else {
-                // Nobody draws the raster, so it costs nothing and holds nothing.
-                app.meter_rasters.reset();
+                // Nobody draws Score, so it costs nothing and holds nothing.
+                app.meter_scores.reset();
             }
             app.scene_stop_feedback.prune(
                 app.engine.project(),

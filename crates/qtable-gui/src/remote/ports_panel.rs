@@ -2,55 +2,29 @@
 //! per-machine Remote only and no MIDI Track or Sync columns, and the top-right MIDI In indicator.
 use super::{Action, State};
 use crate::control::{self, State as ControlState};
+use crate::control_focus::{ControlOwner, View};
+use crate::drafts::{Control, ControlId};
 use crate::info::Id;
 use crate::{App, Message};
 use iced::widget::tooltip::Position;
-use iced::widget::{button, column, container, row, scrollable, text};
+use iced::widget::{column, container, row, scrollable, text};
 use iced::{Alignment, Element, Length};
 
-/// A port's Remote switch: a boxed toggle that keeps its plate on the pane's ground. A saved
-/// port that is not connected shows a lit switch in the inactive grey (on, but not live), and
+/// A port's Remote switch: a boxed toggle that keeps its plate on the pane's ground, lit when Remote is on.
+/// A saved port that is not connected shows a lit switch in the inactive grey (on, but not live), and
 /// still takes a press, so its setting can be changed offline.
-fn switch<'a>(
-    app: &App,
-    label: &'static str,
-    lit: bool,
-    connected: bool,
-    action: Message,
-) -> Element<'a, Message> {
-    let looks = switch_looks(&app.theme, label, lit, connected);
-    button(control::widgets::toggle_label(label, false))
-        .width(Length::Fill)
-        .height(crate::style::detail::CONTROL_HEIGHT)
-        .padding([2, 4])
-        .style(control::widgets::toggle_style(looks))
-        .on_press(action)
-        .into()
-}
-
-/// The look of a port's Remote switch: lit when Remote is on, grey when the port is not connected.
-pub(crate) fn switch_looks(
-    theme: &control::Theme,
-    label: &str,
-    lit: bool,
-    connected: bool,
-) -> control::widgets::Looks {
-    let kind = control::Toggle {
-        label: label.to_owned(),
-    };
-    control::widgets::Looks::of(
-        &kind,
-        theme,
-        ControlState {
-            lit: if lit {
-                control::Lit::On
-            } else {
-                control::Lit::Off
-            },
-            inactive: !connected,
-            ..Default::default()
+pub(crate) fn switch(port: &str, lit: bool, connected: bool) -> Control<control::Toggle> {
+    let owner = ControlOwner::Port(control::hash(port));
+    Control::new(
+        ControlId::action(View::Settings, "settings-remote", owner),
+        Id::SettingsMidi,
+        control::Toggle {
+            label: if lit { "On" } else { "Off" }.into(),
         },
     )
+    .role(control::SizeRole::Fill)
+    .lit(lit)
+    .inactive(!connected)
 }
 
 /// The MIDI In indicator: a bare flashing square, as in Live's top right. The Info View names it.
@@ -99,7 +73,7 @@ fn rows(state: &State) -> Vec<(String, bool, bool)> {
 
 /// The MIDI tab: every input port with its Remote switch, saved for this computer.
 pub(crate) fn tab(app: &App) -> Element<'_, Message> {
-    let controls = app.controls();
+    let controls = crate::settings_pane::controls(app);
     let remote_width = crate::style::detail::SETTINGS_REMOTE_WIDTH;
     let entries = rows(&app.remote);
     let mut ports = column![row![
@@ -135,12 +109,9 @@ pub(crate) fn tab(app: &App) -> Element<'_, Message> {
                 .clip(true),
                 container(control::tooltip(
                     &app.theme,
-                    switch(
-                        app,
-                        if enabled { "On" } else { "Off" },
-                        enabled,
-                        available,
-                        Message::Remote(Action::SetRemote(name, !enabled))
+                    controls.toggle(
+                        switch(&name, enabled, available),
+                        Message::Remote(Action::SetRemote(name, !enabled)),
                     ),
                     "Enable this input for remote control; saved on this computer",
                     Position::Bottom
@@ -152,6 +123,7 @@ pub(crate) fn tab(app: &App) -> Element<'_, Message> {
     }
     crate::control::viewport::scrolled(app.theme.pixels, ports, |shown| {
         scrollable(shown)
+            .id("settings-ports")
             .height(Length::Fill)
             .direction(scrollable::Direction::Vertical(
                 crate::style::detail::column_scrollbar(),

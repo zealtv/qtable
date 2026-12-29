@@ -8,6 +8,7 @@ pub(crate) fn tick_interval(app: &App) -> Duration {
         || snapshot.playing
         || app.meter_animating()
         || app.event_feedback.fading(Instant::now()).next().is_some()
+        || (app.device_chain.placed.as_ref()).is_some_and(|placed| placed.lit(Instant::now()))
         || !snapshot.pending_stops.is_empty()
         || snapshot
             .tracks
@@ -67,6 +68,7 @@ mod tests {
                 kind: MessageKind::Event,
                 pattern: None,
                 age,
+                sent: None,
             }]
         };
         // Peak and flow in use: a lit foot is not drawn, so it doesn't speed the tick up.
@@ -90,25 +92,27 @@ mod tests {
     }
 
     #[test]
-    fn the_tick_follows_the_raster_while_a_mark_is_in_its_window_and_a_still_set_costs_nothing() {
-        use crate::control::meter_raster::{MarkLook, Raster, RasterMark};
+    fn the_tick_follows_score_while_a_mark_is_in_its_window_and_a_still_set_costs_nothing() {
+        use crate::control::meter_score::{Form, Lane, Look, Score, Send};
         use crate::meter_flow::{Flow, Pattern};
         use crate::meter_setting::MeterChoice;
         let mut app = app();
         let strip = app.project().main.id;
-        let one_tick = |age: f32| {
-            Raster::new(
-                1,
-                false,
-                vec![RasterMark {
-                    age,
-                    row: 0,
-                    look: MarkLook::Tick,
-                }],
-            )
+        let sent = Lane {
+            form: Form::Word,
+            sends: vec![Send {
+                at: 0.5,
+                look: Look::Said,
+            }],
+            before: None,
         };
-        // Peak and flow in use: a raster is not drawn, so it doesn't speed the tick up.
-        app.meter_rasters.hold(strip, one_tick(0.5));
+        // Peak and flow in use: Score is not drawn, so it doesn't speed the tick up.
+        let score = Score {
+            now: 1.0,
+            lanes: vec![sent].into(),
+            word: None,
+        };
+        app.meter_scores.hold(strip, score);
         assert_eq!(tick_interval(&app), Duration::from_millis(250));
         let _ = app.remote.set_meter(MeterChoice::RasterScope);
         assert_eq!(
@@ -116,8 +120,8 @@ mod tests {
             Duration::from_millis(33),
             "a mark is crossing the box"
         );
-        // A level or a band that moves doesn't matter while the raster is drawn.
-        app.meter_rasters.reset();
+        // A level or a band that moves doesn't matter while Score is drawn.
+        app.meter_scores.reset();
         app.meter_flows
             .hold(strip, Flow::simulated(Pattern::Stream(100.0)));
         assert_eq!(

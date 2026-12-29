@@ -25,6 +25,9 @@ pub(crate) struct PathField<S> {
     /// A path too long for the field shows its end while nobody types in it, instead of its start: for a
     /// field too narrow for most paths.
     pub end_when_idle: bool,
+    /// A piece of the path to flash, as a pad does, while nobody types in the field: one the app has just
+    /// written there. Its last place counts.
+    pub flash: Option<String>,
 }
 
 impl<S> PathField<S> {
@@ -336,6 +339,13 @@ impl<'a, M: 'a> From<PrefixText> for Element<'a, M> {
     }
 }
 
+/// A piece of the path to flash, the path it is in and their text size.
+pub(crate) struct Flash {
+    pub value: String,
+    pub piece: String,
+    pub size: Pixels,
+}
+
 /// The frame around the row of parts: the field's fill and 1 px border, orange while the
 /// input inside has focus and red while its draft is rejected. A press on the dim parts or
 /// the padding asks for focus (`on_focus`) instead of dropping it.
@@ -348,6 +358,7 @@ pub(crate) struct PathFrame<'a, M> {
     absolute: bool,
     /// The path and its text size, for a field that shows a long one's end while idle.
     idle_end: Option<(String, Pixels)>,
+    flash: Option<Flash>,
 }
 
 impl<'a, M> PathFrame<'a, M> {
@@ -368,6 +379,7 @@ impl<'a, M> PathFrame<'a, M> {
             on_focus,
             absolute,
             idle_end,
+            flash: None,
         }
     }
 
@@ -375,7 +387,6 @@ impl<'a, M> PathFrame<'a, M> {
     /// the start. The caret brings the whole path back.
     fn draw_idle_end(&self, renderer: &mut Renderer, input: Rectangle, viewport: &Rectangle) {
         use iced::advanced::Renderer as _;
-        use iced::advanced::text::Renderer as _;
         let Some((value, size)) = &self.idle_end else {
             return;
         };
@@ -395,21 +406,76 @@ impl<'a, M> PathFrame<'a, M> {
                 },
                 self.looks.idle.fill,
             );
-            let text = text::Text {
-                content: shown,
-                bounds: Size::new(f32::INFINITY, input.height),
-                size: *size,
-                line_height: text::LineHeight::default(),
-                font: VALUE_FONT,
-                align_x: text::Alignment::Default,
-                align_y: iced::alignment::Vertical::Center,
-                shaping: text::Shaping::Basic,
-                wrapping: text::Wrapping::None,
-            };
-            let at = iced::Point::new(input.x, input.center_y());
-            renderer.fill_text(text, at, self.looks.idle.ink, seen);
+            write(renderer, shown, *size, input, self.looks.idle.ink, seen);
         });
     }
+
+    pub(crate) fn flash(mut self, flash: Option<Flash>) -> Self {
+        self.flash = flash;
+        self
+    }
+
+    /// The piece that flashes, on the ground of a pad that was just hit, over the same words at rest.
+    fn draw_flash(&self, renderer: &mut Renderer, input: Rectangle, viewport: &Rectangle) {
+        use iced::advanced::Renderer as _;
+        let Some(Flash { value, piece, size }) = &self.flash else {
+            return;
+        };
+        let width = |words: &str| measure(words, *size);
+        let shown = match &self.idle_end {
+            Some(_) => idle_end(value, input.width - INPUT_RIGHT, width),
+            None => value.clone(),
+        };
+        // A piece longer than the field is all that shows of the path.
+        let (before, piece) = match shown.rfind(piece.as_str()) {
+            Some(at) => (width(&shown[..at]), piece.clone()),
+            None => (0.0, shown),
+        };
+        let place = Rectangle {
+            x: input.x + before,
+            width: width(&piece),
+            ..input
+        };
+        let Some(seen) = input.intersection(viewport) else {
+            return;
+        };
+        let theme = &self.looks.theme;
+        renderer.with_layer(seen, |renderer| {
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds: place,
+                    ..Default::default()
+                },
+                theme.pad_hit,
+            );
+            write(renderer, piece, *size, place, theme.pad_hit_ink, seen);
+        });
+    }
+}
+
+/// `words` where the input would write them in `place`.
+fn write(
+    renderer: &mut Renderer,
+    words: String,
+    size: Pixels,
+    place: Rectangle,
+    ink: Color,
+    seen: Rectangle,
+) {
+    use iced::advanced::text::Renderer as _;
+    let text = text::Text {
+        content: words,
+        bounds: Size::new(f32::INFINITY, place.height),
+        size,
+        line_height: text::LineHeight::default(),
+        font: VALUE_FONT,
+        align_x: text::Alignment::Default,
+        align_y: iced::alignment::Vertical::Center,
+        shaping: text::Shaping::Basic,
+        wrapping: text::Wrapping::None,
+    };
+    let at = iced::Point::new(place.x, place.center_y());
+    renderer.fill_text(text, at, ink, seen);
 }
 
 // Controls::path builds the row as [leading padding, prefix, text_input, +N?,
@@ -563,6 +629,7 @@ impl<M: Clone> Widget<M, iced::Theme, Renderer> for PathFrame<'_, M> {
             let content = layout.children().next().expect("frame content");
             let input = content.children().nth(INPUT_PART).expect("input");
             self.draw_idle_end(renderer, input.bounds(), viewport);
+            self.draw_flash(renderer, input.bounds(), viewport);
         }
     }
 

@@ -9,6 +9,7 @@ use crate::drafts::{
 };
 use crate::map_mode::Cell;
 use crate::messages::Message;
+use iced::advanced::widget::{Id, Operation, operation::Focusable};
 use iced::keyboard::{Key, Modifiers, key::Named};
 use iced::{Rectangle, Size};
 use qtable_engine::edit::ProjectEdit;
@@ -419,6 +420,153 @@ fn takes_the_next_number_after_tab(
     wrong.map(|wrong| format!("to {}: {wrong}", name(reached)))
 }
 
+/// Tab after a number and Return reaches the field that Tab alone does, not the window's first one. Shift-Tab
+/// reaches the one before, and doesn't switch the Detail View.
+fn goes_on_from_the_box_after_return(
+    window: &mut Window,
+    control: ControlId,
+    _: String,
+) -> Option<String> {
+    let at = window.cursor;
+    let mut wrong = None;
+    for held in [Modifiers::NONE, Modifiers::SHIFT] {
+        window.rest();
+        window.click(at);
+        window.type_text(pair(control)[0]);
+        window.chord(Key::Named(Named::Tab), held);
+        let plain = keyboard_in(window);
+        window.rest();
+        window.click(at);
+        enter(window, control, pair(control)[1]);
+        window.chord(Key::Named(Named::Tab), held);
+        let after = keyboard_in(window);
+        if plain != after {
+            wrong = Some(format!(
+                "Tab with {held:?} reaches {plain:?}, after Return {after:?}"
+            ));
+        }
+    }
+    wrong
+}
+
+/// Text fields too: Return in any field of `scene` and then Tab reaches what Tab alone does.
+fn every_field_goes_on_after_return(scene: fn() -> App) {
+    struct Fields(Vec<(String, Rectangle)>);
+    impl Operation for Fields {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+        fn focusable(&mut self, id: Option<&Id>, bounds: Rectangle, _: &mut dyn Focusable) {
+            self.0.push((format!("{id:?}"), bounds));
+        }
+    }
+    let mut fields = Fields(vec![]);
+    Window::new(scene()).sized(SIZE).operate(&mut fields);
+    assert!(fields.0.len() > 3, "{:?}", fields.0);
+    let mut wrong = vec![];
+    for (id, bounds) in fields.0 {
+        let reached = |keys: &[Named], held| {
+            let mut window = Window::new(scene()).sized(SIZE);
+            window.click(bounds.center());
+            assert_eq!(keyboard_in(&mut window).as_ref(), Some(&id));
+            for key in keys {
+                let held = match key {
+                    Named::Tab => held,
+                    _ => Modifiers::NONE,
+                };
+                window.chord(Key::Named(*key), held);
+            }
+            keyboard_in(&mut window)
+        };
+        for held in [Modifiers::NONE, Modifiers::SHIFT] {
+            let plain = reached(&[Named::Tab], held);
+            let after = reached(&[Named::Enter, Named::Tab], held);
+            if plain != after {
+                wrong.push(format!(
+                    "{id}: Tab with {held:?} {plain:?}, after Return {after:?}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+mod every_field_after_return {
+    #[test]
+    fn hit() {
+        super::every_field_goes_on_after_return(super::hit);
+    }
+    #[test]
+    fn particles() {
+        super::every_field_goes_on_after_return(super::particles);
+    }
+    #[test]
+    fn output() {
+        super::every_field_goes_on_after_return(super::output);
+    }
+    #[test]
+    fn scene() {
+        super::every_field_goes_on_after_return(super::scene);
+    }
+}
+
+/// A slider or dial has a field only while a number is typed at it: Tab goes on from the control.
+#[test]
+fn tab_after_a_number_typed_over_a_slider_does_not_reach_the_tempo() {
+    for control in [Control::Slider, Control::Dial] {
+        let mut face = crate::device_chain::typing_tests::surface(control, true);
+        let at = face.window.bounds(face.control()).center();
+        face.window.click(at);
+        for then in [&[Named::Tab][..], &[Named::Enter, Named::Tab]] {
+            face.window.type_text("3");
+            for key in then {
+                face.window.key(Key::Named(*key));
+            }
+            let reached = keyboard_in(&mut face.window);
+            assert!(
+                reached.as_ref().is_none_or(|id| !id.contains("Tempo")),
+                "{control:?} {then:?}: {reached:?}"
+            );
+            face.window.rest();
+            face.window.click(at);
+        }
+    }
+}
+
+/// With a slider or dial selected no field was let go of, so Shift-Tab is still Live's own: it switches views.
+#[test]
+fn shift_tab_with_a_slider_selected_switches_the_view() {
+    for control in [Control::Slider, Control::Dial] {
+        let mut face = crate::device_chain::typing_tests::surface(control, true);
+        let at = face.window.bounds(face.control()).center();
+        face.window.click(at);
+        let before = crate::detail_switch::focused(&face.window.app);
+        face.window.chord(Key::Named(Named::Tab), Modifiers::SHIFT);
+        assert_eq!(
+            crate::detail_switch::focused(&face.window.app),
+            before.other()
+        );
+    }
+}
+
+/// The id of the field that has the keyboard.
+pub(crate) fn keyboard_in(window: &mut Window) -> Option<String> {
+    struct Keyboard(Option<String>);
+    impl Operation for Keyboard {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+        fn focusable(&mut self, id: Option<&Id>, _: Rectangle, state: &mut dyn Focusable) {
+            if state.is_focused() {
+                self.0 = Some(format!("{id:?}"));
+            }
+        }
+    }
+    let mut keyboard = Keyboard(None);
+    window.operate(&mut keyboard);
+    keyboard.0
+}
+
 macro_rules! scenes {
     ($($scene:ident: $view:ident),*) => {
         mod next_number {
@@ -429,6 +577,9 @@ macro_rules! scenes {
         }
         mod after_tab {
             $(#[test] fn $scene() { super::each(super::$scene, super::View::$view, super::takes_the_next_number_after_tab) })*
+        }
+        mod tab_after_return {
+            $(#[test] fn $scene() { super::each(super::$scene, super::View::$view, super::goes_on_from_the_box_after_return) })*
         }
         mod past_the_range {
             $(#[test] fn $scene() { super::each(super::$scene, super::View::$view, super::takes_the_nearest_end) })*

@@ -11,6 +11,7 @@ use crate::overlay::Overlay;
 use crate::theme_setting::{self, ThemeChoice};
 use crate::zoom::{self, Zoom};
 use crate::{App, Message};
+use iced::keyboard::{Key, Modifiers, key::Named};
 use iced::widget::{Space, column, container, mouse_area, opaque, row, stack};
 use iced::{Alignment, Element, Length, Task};
 
@@ -37,6 +38,10 @@ impl Tab {
             Tab::Midi => "settings-tab-midi",
             Tab::Display => "settings-tab-display",
         }
+    }
+
+    pub(crate) fn id(self) -> ControlId {
+        ControlId::action(View::Settings, self.name(), ControlOwner::Song)
     }
 
     fn help(self) -> Id {
@@ -101,7 +106,7 @@ fn option<'a, T>(
 where
     T: Copy + PartialEq + std::fmt::Display + 'static,
 {
-    let controls = app.controls();
+    let controls = controls(app);
     let label = controls.readout(label, crate::control::State::default());
     let dropdown = controls.dropdown(
         Control::new(
@@ -167,13 +172,48 @@ pub(crate) fn button(app: &App) -> Element<'_, Message> {
     )
 }
 
-/// The pane over a click-away layer: tabs across the top, the shown tab's body below.
+/// The control constructors for the open pane, which has the keyboard: Return presses its selected control.
+pub(crate) fn controls(app: &App) -> crate::drafts::Controls<'_> {
+    app.controls().keyboard_elsewhere(false)
+}
+
+/// The keys the open pane uses: Tab goes round its controls, and Up and Down choose the tab before and after
+/// the shown one, stopping at the ends, unless another control of the pane is the selected one. Space still
+/// plays (decided 2026-11-15). `menu_keys` calls this and drops every other plain key.
+pub(crate) fn keyboard(
+    app: &mut App,
+    shown: Tab,
+    key: &Key,
+    modifiers: Modifiers,
+) -> Task<Message> {
+    let by = match key {
+        Key::Named(Named::Tab) => {
+            return crate::update::update(app, Message::TabField(modifiers.shift()));
+        }
+        Key::Named(Named::ArrowUp) => -1,
+        Key::Named(Named::ArrowDown) => 1,
+        _ => return Task::none(),
+    };
+    let tab = |id: ControlId| Tab::ALL.iter().any(|tab| tab.id() == id);
+    let elsewhere =
+        (app.control_focus.current()).is_some_and(|id| id.view() == View::Settings && !tab(id));
+    if !modifiers.is_empty() || elsewhere {
+        return Task::none();
+    }
+    let at = Tab::ALL.iter().position(|tab| *tab == shown).unwrap_or(0);
+    let next = Tab::ALL[at.saturating_add_signed(by).min(Tab::ALL.len() - 1)];
+    app.open_overlay(Overlay::Settings(next));
+    Task::none()
+}
+
+/// The pane over a click-away layer: tabs down the left side (decided 2026-12-27, as Live's Settings
+/// window has them), the shown tab's body beside them.
 pub(crate) fn view(app: &App, shown: Tab) -> Element<'_, Message> {
-    let controls = app.controls();
-    let tabs = controls.view_tabs(Tab::ALL.map(|tab| {
+    let controls = controls(app);
+    let tabs = controls.view_tab_column(Tab::ALL.map(|tab| {
         (
             Control::new(
-                ControlId::action(View::Settings, tab.name(), ControlOwner::Song),
+                tab.id(),
                 tab.help(),
                 ViewTab {
                     label: tab.label().into(),
@@ -213,12 +253,12 @@ pub(crate) fn view(app: &App, shown: Tab) -> Element<'_, Message> {
     .padding([1.0, f32::from(crate::style::detail::PANEL_INSET)])
     .align_y(iced::alignment::Vertical::Center)
     .style(move |_| title_strip_style(&theme));
-    // Tabs under the strip, then the shown tab's body, all inside the 8 pt inset.
+    // Under the strip the tabs, and beside them the shown tab's body, all inside the 8 pt inset.
     let content = column![
         strip,
         container(
-            column![tabs, body]
-                .spacing(crate::style::detail::CONTROL_GAP)
+            row![tabs, container(body).width(Length::Fill)]
+                .spacing(f32::from(crate::style::detail::PANEL_INSET))
                 .height(Length::Fill)
         )
         .padding(crate::style::detail::PANEL_INSET)
@@ -366,8 +406,10 @@ mod tests {
     #[test]
     fn an_off_remote_switch_shows_its_plate_on_the_pane_and_a_disconnected_lit_one_goes_grey() {
         let theme = crate::control::LIVE_DARK;
-        let look =
-            |lit, connected| crate::remote::switch_looks(&theme, "On", lit, connected).idle_look();
+        let look = |lit, connected| {
+            let switch = crate::remote::switch("Keys", lit, connected);
+            crate::control::widgets::Looks::of(&switch.kind, &theme, switch.state).idle_look()
+        };
         let ground = pane_style(&theme).background;
         assert_ne!(
             Some(look(false, true).fill.into()),
@@ -395,6 +437,223 @@ mod tests {
         let mut app = app();
         let _ = crate::update::update(&mut app, Message::Settings(Action::ChooseTab(Tab::Midi)));
         assert_eq!(app.overlay, Some(Overlay::Settings(Tab::Midi)));
+    }
+
+    #[test]
+    fn a_click_and_the_arrows_choose_a_tab_and_the_chosen_one_is_lit() {
+        use crate::device_chain::typing_tests::Window;
+        let mut app = app();
+        app.open_overlay(Overlay::Settings(Tab::Midi));
+        let lit = app.theme.surface_highlight.into_rgba8();
+        let mut window = Window::new(app);
+        let shown = |window: &mut Window| -> Tab {
+            let width = window.size().width as usize;
+            let pixels = window.picture(1.0);
+            let of = |tab: &Tab| {
+                let at = window.bounds(tab.id());
+                let corner = (at.y as usize + 2) * width + at.x as usize + 2;
+                pixels[corner * 4..][..4] == lit
+            };
+            let lit: Vec<_> = Tab::ALL.into_iter().filter(of).collect();
+            assert_eq!(window.app.overlay, Some(Overlay::Settings(lit[0])));
+            assert_eq!(lit.len(), 1);
+            lit[0]
+        };
+        assert_eq!(shown(&mut window), Tab::Midi);
+        let grid = window.app.selection.cell;
+        for (key, expected) in [
+            (Named::ArrowDown, Tab::Display),
+            (Named::ArrowDown, Tab::Display),
+            (Named::ArrowUp, Tab::Midi),
+            (Named::ArrowUp, Tab::Midi),
+        ] {
+            window.key(Key::Named(key));
+            assert_eq!(shown(&mut window), expected, "{key:?}");
+            assert_eq!(window.app.control_focus.current(), Some(expected.id()));
+        }
+        window.click(window.bounds(Tab::Display.id()).center());
+        assert_eq!(shown(&mut window), Tab::Display);
+        assert_eq!(
+            window.app.selection.cell, grid,
+            "nothing behind the pane moved"
+        );
+        // With one of the tab's own controls selected the arrows are that control's.
+        let zoom = ControlId::action(View::Settings, "settings-zoom", ControlOwner::Song);
+        window.app.control_focus.claim(zoom);
+        window.key(Key::Named(Named::ArrowUp));
+        assert_eq!(shown(&mut window), Tab::Display);
+    }
+
+    fn option_id(name: &'static str) -> ControlId {
+        ControlId::action(View::Settings, name, ControlOwner::Song)
+    }
+
+    /// How many pixels show that the selected control is selected.
+    fn outline(window: &mut crate::device_chain::typing_tests::Window) -> usize {
+        let selected = window.app.control_focus.current().unwrap();
+        let with = window.picture(1.0);
+        window.app.control_focus.clear();
+        let without = window.picture(1.0);
+        window.app.control_focus.claim(selected);
+        let pixels = with.chunks(4).zip(without.chunks(4));
+        pixels.filter(|(with, without)| with != without).count()
+    }
+
+    #[test]
+    fn tab_goes_round_the_panes_own_controls_and_a_number_typed_there_changes_no_tempo() {
+        use crate::device_chain::typing_tests::Window;
+        let mut app = app();
+        let _ = app.remote.set_remote("Keys".into(), true);
+        let port = crate::remote::switch("Keys", true, false).id;
+        let close = option_id("settings-close");
+        let tabs = [Tab::Midi.id(), Tab::Display.id()];
+        let options = ["settings-zoom", "settings-theme", "settings-meter"].map(option_id);
+        let mut window = Window::new(app);
+        window.chord(Key::Character(",".into()), Modifiers::COMMAND);
+        let set = window.app.project().clone();
+        for (tab, own) in [(Tab::Display, &options[..]), (Tab::Midi, &[port][..])] {
+            window.rest();
+            window.click(window.bounds(tab.id()).center());
+            let round: Vec<_> = tabs.iter().chain(own).chain([&close]).copied().collect();
+            let start = round.iter().position(|id| *id == tab.id()).unwrap();
+            for (held, by) in [(Modifiers::NONE, 1), (Modifiers::SHIFT, round.len() - 1)] {
+                for step in 1..=round.len() {
+                    window.chord(Key::Named(Named::Tab), held);
+                    let expected = round[(start + step * by) % round.len()];
+                    let reached = window.app.control_focus.current();
+                    assert_eq!(reached, Some(expected), "{tab:?} {held:?} {step}");
+                    if held.is_empty() {
+                        assert!(outline(&mut window) > 60, "{expected:?} shows it");
+                    }
+                    assert_eq!(crate::number_box_tests::keyboard_in(&mut window), None);
+                    window.type_text("9");
+                }
+            }
+        }
+        window.key(Key::Named(Named::Escape));
+        assert_eq!(window.app.overlay, None);
+        assert_eq!(window.app.project(), &set, "nothing typed there landed");
+    }
+
+    #[test]
+    fn return_presses_the_tab_or_switch_that_tab_reached() {
+        use crate::device_chain::typing_tests::Window;
+        let mut app = app();
+        let file = File::new("return");
+        app.remote.use_settings_file(file.0.clone()).unwrap();
+        app.remote.set_remote("Keys".into(), true).unwrap();
+        app.open_overlay(Overlay::Settings(Tab::Midi));
+        let mut window = Window::new(app);
+        let press = |window: &mut Window, tabs: usize| {
+            for _ in 0..tabs {
+                window.key(Key::Named(Named::Tab));
+            }
+            window.key(Key::Named(Named::Enter));
+        };
+        // Display's own controls and Close stand between its tab and MIDI's.
+        press(&mut window, 1);
+        assert_eq!(window.app.overlay, Some(Overlay::Settings(Tab::Display)));
+        press(&mut window, 5);
+        assert_eq!(window.app.overlay, Some(Overlay::Settings(Tab::Midi)));
+        press(&mut window, 2);
+        let switch = crate::remote::switch("Keys", true, false).id;
+        assert_eq!(window.app.control_focus.current(), Some(switch));
+        let saved = std::fs::read_to_string(&file.0).unwrap();
+        assert!(saved.contains("\"Keys\": false"), "{saved}");
+    }
+
+    /// Whether the transport runs, once the engine has had time to say so.
+    fn plays(app: &mut App) -> bool {
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(150);
+        while std::time::Instant::now() < until && !app.snapshot.playing {
+            app.engine.poll_events();
+            app.snapshot = app.engine.snapshot();
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
+        app.snapshot.playing
+    }
+
+    /// Return launched the selected clip behind the pane and the arrows left it, Delete removed the device
+    /// behind it, and a selected slider or number box took digits.
+    #[test]
+    fn no_key_in_the_pane_reaches_what_was_selected_behind_it() {
+        use crate::device_chain::typing_tests::{Window, surface};
+        use qtable_engine::model::Control as Drawn;
+        let on_a_control = |drawn| {
+            let mut face = surface(drawn, true);
+            let at = face.window.bounds(face.control()).center();
+            face.window.click(at);
+            face.window
+        };
+        let on_a_clip = || {
+            let mut app = app();
+            let track = app.project().tracks[0].id;
+            let select = crate::grid::Action::Select(track, 0);
+            let _ = crate::update::update(&mut app, Message::Grid(select));
+            let create = crate::messages::EditMessage::CreateSelectedClip;
+            let _ = crate::update::update(&mut app, Message::Edit(create));
+            assert!(app.project().clip(track, 0).is_some());
+            app.focus = crate::focus::Focus::Grid;
+            Window::new(app)
+        };
+        let settings = |window: &mut Window| {
+            window.chord(Key::Character(",".into()), Modifiers::COMMAND);
+        };
+        let keys = [
+            Key::Character("9".into()),
+            Key::Character("b".into()),
+            Key::Named(Named::Enter),
+            Key::Named(Named::Delete),
+            Key::Named(Named::Backspace),
+            Key::Named(Named::ArrowLeft),
+            Key::Named(Named::ArrowRight),
+            Key::Named(Named::ArrowUp),
+            Key::Named(Named::ArrowDown),
+        ];
+        let mut wrong = vec![];
+        for behind in [None, Some(Drawn::Slider), Some(Drawn::NumberBox)] {
+            for key in &keys {
+                let mut window = behind.map_or_else(on_a_clip, on_a_control);
+                settings(&mut window);
+                let seen = |window: &mut Window| {
+                    let typing = crate::number_box_tests::keyboard_in(window);
+                    let app = &window.app;
+                    let draw = app.clip_view.editor.draw.on;
+                    (app.project().clone(), app.selection.cell, draw, typing)
+                };
+                let before = seen(&mut window);
+                window.key(key.clone());
+                let launched = *key == Key::Named(Named::Enter) && plays(&mut window.app);
+                let open = matches!(window.app.overlay, Some(Overlay::Settings(_)));
+                if seen(&mut window) != before || launched || !open {
+                    wrong.push(format!("{behind:?}: {key:?}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        let mut window = on_a_clip();
+        settings(&mut window);
+        window.key(Key::Named(Named::Space));
+        assert!(plays(&mut window.app), "Space still plays");
+    }
+
+    #[test]
+    fn tab_scrolls_to_a_port_below_the_shown_ones() {
+        use crate::device_chain::typing_tests::Window;
+        let mut app = app();
+        for port in 10..40 {
+            let _ = app.remote.set_remote(format!("Port {port}"), true);
+        }
+        app.open_overlay(Overlay::Settings(Tab::Midi));
+        let mut window = Window::new(app);
+        // Back from the first tab: Close, then the last port.
+        for _ in 0..2 {
+            window.chord(Key::Named(Named::Tab), Modifiers::SHIFT);
+        }
+        let last = crate::remote::switch("Port 39", true, false).id;
+        assert_eq!(window.app.control_focus.current(), Some(last));
+        let lit = outline(&mut window);
+        assert!(lit > 60, "the last port shows its outline: {lit}");
     }
 
     /// A settings file of its own for one test, removed on drop.
@@ -439,7 +698,7 @@ mod tests {
                 .iter()
                 .map(|entry| entry.label)
                 .collect::<Vec<_>>(),
-            ["Peak and flow", "Address bands", "Raster and scope"]
+            ["Peak and flow", "Address bands", "Score"]
         );
     }
 

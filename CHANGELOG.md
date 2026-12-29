@@ -2,6 +2,48 @@
 
 One entry per release, newest first. "Format" is the project file version the release writes. Releases up to format 16 read all older formats; format 24 read only itself; format 25 read formats 24 and 25; format 26 read formats 24, 25 and 26; format 27 read formats 24 to 27; format 28 read formats 24 to 28; format 29 read formats 24 to 29; format 30 read formats 24 to 30; format 31 reads formats 24 to 31. See docs/releasing.md for how releases are made. Entries before v3.12.0 were written while qtable was developed privately: before each version shipped, the maintainer tried it by hand in "tour" rounds, and older entries mention them.
 
+## v4.11.0 (2026-12-29) — format 31
+
+See what each strip sends, not only how much: a new meter called Score.
+
+### What's new
+
+- **Score**, a new kind of meter. It shows the last two seconds of a strip and draws each address by what it carries: hits, sliders, pads, colours, switches and words. Choose it in Settings, Display. It takes the place of Raster and scope.
+- **Address bands** shows the colour an address sent last, and its bands stand in a new order, the same as Score's.
+- **+ Var** shows where it writes: the new variable flashes in the Target Path. **Remove from Path** takes it out again and keeps the variable.
+- **Settings** has its tabs down the left, and the arrow keys choose one.
+
+### Fixed
+
+- Tab and Shift-Tab after Return go to the next field and the one before. Tab used to land in the Tempo.
+- Settings keeps the keyboard while it is open. Tab, Return and Delete used to reach what was behind it.
+- With Address bands or Score, a right-click on a meter no longer blanks every meter.
+- In Light, the selected argument stands out from the others.
+- There is room between a Surface's controls and the line or buttons under them.
+
+### Details
+
+### Added
+
+- **Remove from Path.** With a variable selected, this button takes its braces out of the Target Path and keeps the variable, for when you want it in an argument alone. Clicking the variable's value in a message's address and pressing Delete does the same.
+
+### Changed
+
+- **Score replaces Raster and scope.** The third kind of meter still shows the last two seconds of what a strip sent, newest at the right, but now draws each address by what it carries. One line runs across the box at the same height on every strip. Hits tick on it, and the numbers a hit carried stand over it as orange dots. Above it each slider, dial or number has a ribbon as thick as its value: cyan in the range its Surface declares, grey where nothing declares one. A colour is a stripe of itself along the top, and a switch is a box along the floor for as long as it is on. A scale never moves, so one huge value no longer flattens the rest: outside its range it shows as a white stem with a pip for each digit. If you had chosen Raster and scope, you get Score. A span is a window between two edges, and a message of several numbers is a dot for each. An XY pad has two lines under the line, X thick and Y thin, and beside them the pad itself with its handle where it was left. A word puts a flag on the line and is written in the top row for eight seconds. An address that sends more than 64 messages a second is faint grain, and so are the addresses past the sixteen with a place of their own.
+- **Address bands shows a colour that was sent.** The foot of an address that carries a colour is the colour it sent last, under a thin grey line. The bands now stand left to right in the order Score reads top to bottom: colours first, then floods, groups of numbers, spans, single numbers, hits, words, pads and switches, by address within each, and "other" last.
+- The meter's right-click popup writes a colour sent as one argument as `#FF8800`, or `#FF880080` where it isn't opaque: beside Latest, where it had a question mark, and under LAST, which was empty.
+- + Var shows where it writes: the new `{var}` flashes at the end of the Target Path, and the status bar says so.
+- Settings has its tabs in a column at the left. The Up and Down arrows choose one, as a click does.
+
+### Fixed
+
+- With Address bands or Score, a right-click on a meter no longer blanks every strip's meter, and nor does closing the popup. The popup now lists what the strip has already sent, as the meter beside it shows. With Peak and flow it still lists what is sent after it opens.
+- On a busy Main, Output or group, every row of Score goes back the whole two seconds. The rows of a track playing many controls at once used to start 15 to 25 % in from the left.
+- Tab after Return goes on to the next field, as Tab alone does. It used to land in the Tempo, so the next number you typed changed the tempo. Shift-Tab after Return goes back to the field before, where it switched between Clip View and Device View.
+- While Settings is open, Tab and Shift-Tab go round its own tabs, options, Remote switches and Close, and each shows when it is reached. Tab used to reach the Tempo behind the window. Return, Delete, the arrows and typed numbers no longer reach the clip or control behind Settings either; Space still plays. The list of a track's routes keeps its keys in the same way.
+- In Light, the selected argument stands out from the others: its edge is twice as thick, and its value in the message has a pale blue ground. So do the selected cell on a Surface's face, the chosen part of a Particles message, and the line down from the chosen point in a lane of an XY pad or a span.
+- There is room between a Surface's cells and what stands under them: the `sends` line, or + Event, + Param and + Var. The line and the buttons are a little lower; the cells keep their size. The line on Particles and Triggers matches.
+
 ## v4.10.0 (2026-12-29) — format 31
 
 Play a position, a colour or a range with one control, and automate it with one lane.

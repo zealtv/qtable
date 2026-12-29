@@ -79,6 +79,8 @@ pub(crate) enum Action {
     SelectVariable(DeviceId, VariableKey),
     /// + Var: declare a variable and place it at the end of the Target Path.
     AddVariable(DeviceId),
+    /// Remove from Path: the variable's braces go, and the variable stays.
+    TakeOutOfPath(DeviceId, VariableKey),
     /// Where the dragged entry would land now (`reorder`).
     ReorderOver(Option<reorder::Landing>),
     /// The release: the move, as one edit, if the drag lands anywhere.
@@ -409,9 +411,28 @@ pub(super) fn reconcile(app: &mut App) {
     display::reconcile(app);
 }
 
+/// What + Var wrote in a Target Path, and when.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Placed {
+    pub device: DeviceId,
+    /// The braces with the variable's name in them.
+    pub piece: String,
+    pub at: std::time::Instant,
+}
+
+impl Placed {
+    /// How long it flashes: longer than a pad, since the eye is on the button at the other end of the editor.
+    const FLASH: std::time::Duration = std::time::Duration::from_millis(600);
+
+    pub(crate) fn lit(&self, now: std::time::Instant) -> bool {
+        now < self.at + Self::FLASH
+    }
+}
+
 /// The + Var button: a variable named `var` (or `var2`, `var3`… while that name is taken) with values
 /// `0..3`, appended to the Target Path as `/{var}`, and selected; one edit, one undo step
-/// (decided 2026-12-09), so the path shows the syntax and the variable works at once.
+/// (decided 2026-12-09), so the path shows the syntax and the variable works at once. The new
+/// braces flash in the path, and the status bar says where they are (decided 2026-12-28).
 fn add_variable(app: &mut App, id: DeviceId) {
     let Some((_, view)) = surface(app, id) else {
         return;
@@ -422,6 +443,7 @@ fn add_variable(app: &mut App, id: DeviceId) {
         .chain((2..).map(|n| format!("var{n}")))
         .find(|name| !taken(name))
         .expect("a free name");
+    let piece = format!("{{{name}}}");
     let added = SurfaceEdit::AddVariable {
         name,
         values: VariableValues::range(0, 3),
@@ -438,6 +460,39 @@ fn add_variable(app: &mut App, id: DeviceId) {
     if let Some(key) = key {
         select_variable(app, id, key);
     }
+    app.status.show(
+        format!("Added {piece} to the end of the Target Path"),
+        crate::status::Severity::Notice,
+    );
+    app.device_chain.placed = Some(Placed {
+        device: id,
+        piece,
+        at: std::time::Instant::now(),
+    });
+}
+
+/// Whether the Target Path holds the variable's braces.
+fn is_placed(surface: SurfaceView<'_>, key: &VariableKey) -> bool {
+    surface.placed_variables().iter().any(|v| v.key == *key)
+}
+
+/// Takes the variable's braces out of the Target Path and keeps the variable. False where the path
+/// doesn't hold them.
+fn take_out_of_path(app: &mut App, id: DeviceId, key: VariableKey) -> bool {
+    let Some(name) = surface(app, id)
+        .filter(|(_, surface)| is_placed(*surface, &key))
+        .and_then(|(_, surface)| surface.variable(&key).map(|v| v.name.clone()))
+    else {
+        return false;
+    };
+    if run(app, edit(id, SurfaceEdit::TakeVariableOutOfPath(key))).is_some() {
+        app.status.show(
+            format!("Removed {{{name}}} from the Target Path; the variable stays"),
+            crate::status::Severity::Notice,
+        );
+        super::reconcile(app);
+    }
+    true
 }
 
 /// Delete on a selected variable: the variable and its braces go, and hits that pinned it
@@ -540,6 +595,10 @@ pub(super) fn remove_selected(app: &mut App) -> bool {
     let Some((id, key)) = selected_of_device(app) else {
         return false;
     };
+    // A chosen variable of the address goes from the path; the entry stays.
+    if let Some(variable) = display::chosen_variable(app, id) {
+        return take_out_of_path(app, id, variable);
+    }
     remove_entry(app, id, key)
 }
 
@@ -723,6 +782,9 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<crate::messages::Mes
         }
         Action::Add(id, parameter) => return add(app, id, parameter),
         Action::AddVariable(id) => add_variable(app, id),
+        Action::TakeOutOfPath(id, key) => {
+            take_out_of_path(app, id, key);
+        }
         Action::SelectVariable(id, key) => select_variable(app, id, key),
         Action::Draft(key, value) => {
             app.drafts.values.insert(key, value);

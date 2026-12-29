@@ -212,7 +212,6 @@ fn a_chosen_zoom_is_heard_everywhere_though_no_resize_comes() {
 fn the_display_options_stand_one_to_a_row_and_whole_in_the_least_window_at_every_zoom() {
     use crate::style::detail;
     let inset = f32::from(detail::PANEL_INSET);
-    let column = (detail::SETTINGS_PANE_WIDTH - 2.0 * inset - detail::CONTROL_GAP) / 2.0;
     for &zoom in OFFERED {
         let least = zoom.least_on_screen();
         let mut screen = Screen::new("one-column", least);
@@ -220,6 +219,18 @@ fn the_display_options_stand_one_to_a_row_and_whole_in_the_least_window_at_every
         // In qtable's points, the window's middle being the pane's.
         let points = |bounds: Rectangle| bounds * (1.0 / zoom.factor());
         let middle = least.width / zoom.factor() / 2.0;
+        // The tabs stand one under another in their own column at the left, whole.
+        let tabs = ["settings-tab-midi", "settings-tab-display"]
+            .map(|name| points(screen.control(action(View::Settings, name))));
+        let pane = middle - detail::SETTINGS_PANE_WIDTH / 2.0;
+        assert_eq!((tabs[0].x, tabs[0].width), (tabs[1].x, tabs[1].width));
+        assert!(tabs[1].y >= tabs[0].y + tabs[0].height, "{tabs:?}");
+        assert!(tabs[0].x >= pane + inset, "{tabs:?}");
+        let end = tabs[0].x + tabs[0].width + (tabs[0].x - pane - inset);
+        // Beside them, the labels and the controls share what is left.
+        let left = end + inset;
+        let column =
+            (pane + detail::SETTINGS_PANE_WIDTH - inset - left - detail::CONTROL_GAP) / 2.0;
         let mut above = 0.0;
         for (words, name) in [
             ("Zoom", "settings-zoom"),
@@ -229,9 +240,8 @@ fn the_display_options_stand_one_to_a_row_and_whole_in_the_least_window_at_every
             let label = points(screen.text(words).expect("the label"));
             let control = points(screen.control(action(View::Settings, name)));
             let about = format!("{words} at {zoom}: {label:?}, {control:?}");
-            let left = middle - detail::SETTINGS_PANE_WIDTH / 2.0 + inset;
             assert!(near(label.x, left), "one column of labels: {about}");
-            let first = middle + detail::CONTROL_GAP / 2.0;
+            let first = left + column + detail::CONTROL_GAP;
             assert!(near(control.x, first), "one of controls: {about}");
             assert!(near(control.width, column), "of one width: {about}");
             assert!(near(control.height, detail::CONTROL_HEIGHT), "{about}");

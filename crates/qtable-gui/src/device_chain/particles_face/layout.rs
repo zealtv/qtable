@@ -64,7 +64,7 @@ pub(super) const STEPS: [Rectangle; 2] =
 
 pub(super) const FOOT: Rectangle = at(
     INSET,
-    145.0,
+    detail::DEVICE_BODY_HEIGHT - INSET - crate::control::device_layout::FOOT_HEIGHT,
     WIDTH - 2.0 * INSET,
     crate::control::device_layout::FOOT_HEIGHT,
 );

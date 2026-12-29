@@ -27,19 +27,22 @@
 //!   `Copy` handle every send site fills in: an address fed by two sources shows the one that
 //!   sent last), the rest folded into one "other" entry;
 //! - `RasterScope`: the same table, and a ring of the last `RASTER_WINDOW` of sends (time, row,
-//!   kind, first number), at most `RASTER_CAP` of them per `(output, track)`, holding the newest
+//!   kind, up to four numbers), at most `RING_CAP` of them per `(output, track)`, holding the newest
 //!   of each row, kind and `RASTER_WINDOW / RASTER_SLOTS` of time (`Lane::mark`), so a lane
-//!   sending thousands a second still spans the window. A strip that sums
-//!   several of them and holds more than `RASTER_CAP` marks is thinned to the newest mark of each
-//!   row, kind and `RASTER_WINDOW / RASTER_SLOTS` of time, so a dense Output still spans the whole
-//!   window (`thin`).
+//!   sending thousands a second still spans the window. A lane with so many busy rows that its
+//!   ring fills keeps coarser slices, not a shorter window (`Lane::coarsen`): where a strip sums
+//!   lanes, one cut short would leave its rows blank at the left. A strip that sums several of them
+//!   and holds more than `RASTER_CAP` marks is thinned to the newest mark of each row, kind and
+//!   `RASTER_WINDOW / RASTER_SLOTS` of time, so a dense Output still spans the whole window (`thin`).
 //!
 //! **Focus.** The popup on a strip's meter (decided 2026-12-02) lists that strip's addresses
 //! whatever the kind. Peak and flow gathers no tables, so the GUI names the one strip whose popup
 //! is open (`Engine::set_meter_focus`) and the feed keeps the address table, and only that,
-//! for the lanes that strip sums. Nothing extra is gathered while no popup is open. Setting or
-//! clearing the focus starts every table afresh, so a popup shows what was sent since it
-//! opened. The scheduler thread notices a new focus with one atomic load per packet and takes
+//! for the lanes that strip sums. Nothing extra is gathered while no popup is open. Under Peak and
+//! flow, setting or clearing the focus starts every table afresh, so a popup shows what was sent
+//! since it opened. The other kinds keep every lane's table (and Raster's its ring) with or without
+//! a popup, so there a focus changes nothing: the popup shows what the meter beside it does. The
+//! scheduler thread notices a new focus with one atomic load per packet and takes
 //! the new set under a lock held for a pointer swap (`MeterSwitch`).
 //!
 //! Groups, Outputs and Main are sums over the lanes that reach them (`Gather::read`'s
@@ -47,13 +50,13 @@
 //! it. A track that routes to two outputs counts each send once per output.
 mod args;
 
-pub use args::{Arg, LastArgs, SHOWN as ARGS_SHOWN, Text as ArgText};
+pub use args::{Arg, LastArgs, NUMBERS, Numbers, SHOWN as ARGS_SHOWN, Text as ArgText};
 
 use crate::model::{Project, TrackId};
 use crate::sent::MessageKind;
 use crate::source::Source;
 use rosc::{OscPacket, OscType};
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -62,13 +65,17 @@ use std::time::{Duration, Instant};
 pub const MAX_ADDRESSES: usize = 16;
 /// How far back `RasterScope` looks.
 pub const RASTER_WINDOW: Duration = Duration::from_secs(2);
-/// Marks kept per `(output, track)` for `RasterScope`; the oldest go first when a lane sends
-/// faster than this over `RASTER_WINDOW`. A strip's marks (a sum over lanes, for a group, an
-/// Output or Main) are thinned past this many (`thin`), not cut.
+/// Marks kept per `(output, track)` for `RasterScope`: enough for twelve controls at 30 messages a
+/// second. A lane that would hold more keeps coarser slices (`Lane::coarsen`).
+const RING_CAP: usize = 768;
+/// A strip's marks (a sum over lanes, for a group, an Output or Main) are thinned past this many
+/// (`thin`).
 pub const RASTER_CAP: usize = 512;
 /// A thinned strip keeps one mark per row and kind in each of this many slices of the window,
 /// finer than the box can show (94 px a window), so thinning changes nothing a pixel could tell.
 pub const RASTER_SLOTS: u32 = 128;
+const WINDOW_MICROS: u64 = RASTER_WINDOW.as_micros() as u64;
+const SLICE_MICROS: u64 = WINDOW_MICROS / RASTER_SLOTS as u64;
 /// An address that has sent nothing for this long gives its place to a new one.
 const IDLE_EVICT: Duration = Duration::from_secs(10);
 /// `(output, track)` pairs kept; the one quiet longest makes room.
@@ -170,8 +177,8 @@ impl MeterSwitch {
         MeterKind::from_u8(self.kind.load(Ordering::Relaxed))
     }
 
-    /// Name the strip lanes to keep an address table for. Every call, even with the same
-    /// lanes, makes the tables start afresh.
+    /// Name the strip lanes to keep an address table for. Under Peak and flow every call, even with
+    /// the same lanes, makes the tables start afresh.
     pub(crate) fn set_focus(&self, focus: Focus) {
         *self.focus.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(focus);
         self.epoch.fetch_add(1, Ordering::Release);
@@ -273,15 +280,48 @@ impl Slot {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+/// A mark as a ring holds it. Its time is a slice and the microseconds into it, smaller than an
+/// `Instant`, as every publish copies the rings of the lanes that sent.
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct RawMark {
-    at: Instant,
-    /// The slice of the window it falls in (`slice_of`).
+    numbers: Numbers,
+    /// The slice of time it falls in (`slice_at`).
     slice: u32,
+    into: u16,
     /// Index into the lane's addresses, or `OTHER`.
     row: u8,
     kind: MessageKind,
-    value: Option<f32>,
+}
+
+impl RawMark {
+    /// `at` is in microseconds since the epoch.
+    fn new(at: u64, row: u8, kind: MessageKind, numbers: Numbers) -> Self {
+        Self {
+            numbers,
+            slice: slice_at(at),
+            into: (at % SLICE_MICROS) as u16,
+            row,
+            kind,
+        }
+    }
+
+    /// Microseconds since the epoch.
+    fn micros(&self) -> u64 {
+        u64::from(self.slice) * SLICE_MICROS + u64::from(self.into)
+    }
+}
+
+/// The newest slice kept of each row and kind, while marks are walked newest first: what `thin` and
+/// `Lane::coarsen` keep one mark by.
+#[derive(Default)]
+struct Newest([[Option<u32>; 2]; MAX_ADDRESSES + 1]);
+
+impl Newest {
+    /// Whether this is the first mark met of its row and kind in `slice`.
+    fn first(&mut self, row: u8, kind: MessageKind, slice: u32) -> bool {
+        let kind = usize::from(kind == MessageKind::Event);
+        self.0[usize::from(row).min(MAX_ADDRESSES)][kind].replace(slice) != Some(slice)
+    }
 }
 
 /// What one `(output, track)` pair sent. The track is `None` for a send the scheduler couldn't
@@ -305,6 +345,11 @@ struct Lane {
     addresses: Vec<Slot>,
     other: Option<Slot>,
     ring: VecDeque<RawMark>,
+    /// How many slices of time share a mark in the ring: 1, or a power of two while more would
+    /// overfill it.
+    step: u32,
+    /// The slice in which `step` last changed.
+    stepped: u32,
     /// Which change of the `Gather` last touched this lane (`Gather::touch`): equal stamps mean
     /// equal lanes, so `Gather::copy_from` leaves a lane that hasn't changed alone.
     stamp: u64,
@@ -325,6 +370,8 @@ impl Lane {
             addresses: Vec::new(),
             other: None,
             ring: VecDeque::new(),
+            step: 1,
+            stepped: 0,
             stamp: 0,
         }
     }
@@ -343,7 +390,13 @@ impl Lane {
         self.event_rate = source.event_rate.clone();
         self.addresses.clone_from(&source.addresses);
         self.other.clone_from(&source.other);
-        self.ring.clone_from(&source.ring);
+        // In blocks: a `clone_from` goes mark by mark.
+        self.ring.clear();
+        let (front, back) = source.ring.as_slices();
+        self.ring.extend(front);
+        self.ring.extend(back);
+        self.step = source.step;
+        self.stepped = source.stepped;
         self.stamp = source.stamp;
     }
 
@@ -352,34 +405,55 @@ impl Lane {
     /// shares a slice, row and kind with one already held replaces it, so a lane sending
     /// thousands of messages a second still holds the whole `RASTER_WINDOW` in about
     /// `RASTER_SLOTS` marks a row, not the last few milliseconds. Marks older than the window go
-    /// from the front; `RASTER_CAP` still bounds a lane with very many rows.
+    /// from the front. A ring that is full all the same takes coarser slices, never a shorter window.
     fn mark(&mut self, mark: RawMark) {
-        if let Some(from) = mark.at.checked_sub(RASTER_WINDOW) {
-            while self.ring.front().is_some_and(|front| front.at <= from) {
-                self.ring.pop_front();
-            }
+        let now = mark.micros();
+        while (self.ring.front()).is_some_and(|front| front.micros() + WINDOW_MICROS <= now) {
+            self.ring.pop_front();
         }
-        // Marks made in this slice are the ring's last: slices only advance.
+        if self.step > 1
+            && self.ring.len() * 2 < RING_CAP
+            && mark.slice.saturating_sub(self.stepped) >= RASTER_SLOTS
+        {
+            // A whole window at this step fills under half the ring, so twice as fine fits.
+            self.step /= 2;
+            self.stepped = mark.slice;
+        }
+        // Marks made in this step are the ring's last: slices only advance.
+        let from = mark.slice - mark.slice % self.step;
         if let Some(held) = self
             .ring
             .iter_mut()
             .rev()
-            .take_while(|held| held.slice >= mark.slice)
-            .find(|held| held.slice == mark.slice && held.row == mark.row && held.kind == mark.kind)
+            .take_while(|held| held.slice >= from)
+            .find(|held| held.row == mark.row && held.kind == mark.kind)
         {
             *held = mark;
             return;
         }
-        if self.ring.len() >= RASTER_CAP {
-            self.ring.pop_front();
+        while self.ring.len() >= RING_CAP {
+            self.coarsen(mark.slice);
         }
         self.ring.push_back(mark);
+    }
+
+    /// Let twice as many slices share a mark, and keep the newest of each row and kind in them. Every
+    /// row still reaches as far back. It ends with room: at the coarsest, a row has two marks of each kind.
+    fn coarsen(&mut self, now: u32) {
+        self.step *= 2;
+        self.stepped = now;
+        let mut newest = Newest::default();
+        self.ring.make_contiguous().reverse();
+        self.ring
+            .retain(|mark| newest.first(mark.row, mark.kind, mark.slice / self.step));
+        self.ring.make_contiguous().reverse();
     }
 
     fn forget_tables(&mut self) {
         self.addresses.clear();
         self.other = None;
         self.ring.clear();
+        self.step = 1;
     }
 
     /// The slot for `address`, claiming one if it has none: a free place, an idle one's, or
@@ -420,7 +494,7 @@ pub(crate) struct Gather {
     focus: Focus,
 }
 
-/// The first number of a message, for the raster's traces.
+/// The first number of a message, for its address's band (`Band::last_value`).
 fn first_number(args: &[OscType]) -> Option<f32> {
     args.iter().find_map(|arg| match arg {
         OscType::Float(v) => Some(*v),
@@ -443,10 +517,14 @@ impl Gather {
         }
     }
 
-    /// Keep tables for `focus`'s lanes from now on, and start every table afresh: what a popup
-    /// shows is what was sent since it opened.
+    /// Keep tables for `focus`'s lanes from now on. Under Peak and flow, which keeps none otherwise,
+    /// every table starts afresh: what a popup shows is what was sent since it opened. A kind that
+    /// keeps them all is drawing from them, so they stay.
     fn set_focus(&mut self, focus: &Focus) {
         self.focus = focus.clone();
+        if self.kind.tables() {
+            return;
+        }
         self.lanes.iter_mut().for_each(Lane::forget_tables);
         for index in 0..self.lanes.len() {
             self.touch(index);
@@ -470,7 +548,11 @@ impl Gather {
             match self.lanes.get_mut(index) {
                 Some(mine) if mine.stamp == lane.stamp => {}
                 Some(mine) => mine.copy_from(lane),
-                None => self.lanes.push(lane.clone()),
+                None => {
+                    let mut mine = Lane::new(lane.output, lane.track, lane.last_send);
+                    mine.copy_from(lane);
+                    self.lanes.push(mine);
+                }
             }
         }
     }
@@ -564,13 +646,8 @@ impl Gather {
             lane.addresses[row as usize].record(kind, value, latest, source, at, id);
         }
         if meter == MeterKind::RasterScope {
-            lane.mark(RawMark {
-                at,
-                slice: slice_of(at, self.epoch),
-                row,
-                kind,
-                value,
-            });
+            let at = micros(at, self.epoch);
+            lane.mark(RawMark::new(at, row, kind, Numbers::of(args)));
         }
     }
 
@@ -616,38 +693,41 @@ impl Gather {
         }
         merged.sort_by(|a, b| a.address.cmp(&b.address));
         if self.kind == MeterKind::RasterScope {
-            let from = now.checked_sub(RASTER_WINDOW);
+            let now = micros(now, self.epoch);
+            // Gathered as the rings hold them; only what is left after thinning becomes a `Mark`.
+            let mut marks: Vec<RawMark> = Vec::new();
+            let folded = merged.len() as u8;
             for lane in self.lanes.iter().filter(|l| select(l)) {
                 // This lane's addresses as this strip's rows, found once, not once per mark.
-                let rows: Vec<usize> = lane
+                let rows: Vec<u8> = lane
                     .addresses
                     .iter()
                     .map(|slot| {
-                        merged
-                            .iter()
-                            .position(|m| m.address == slot.address)
-                            .unwrap_or(merged.len())
+                        let row = merged.iter().position(|m| m.address == slot.address);
+                        row.map_or(folded, |row| row as u8)
                     })
                     .collect();
-                meter.marks.extend(
-                    lane.ring
-                        .iter()
-                        .filter(|m| from.is_none_or(|from| m.at > from) && m.at <= now)
-                        .map(|mark| Mark {
-                            at: mark.at,
-                            row: match mark.row {
-                                OTHER => merged.len(),
-                                index => rows.get(index as usize).copied().unwrap_or(merged.len()),
-                            },
-                            kind: mark.kind,
-                            value: mark.value,
-                        }),
-                );
+                let held = lane.ring.iter().filter(|mark| {
+                    let at = mark.micros();
+                    at + WINDOW_MICROS > now && at <= now
+                });
+                marks.extend(held.map(|mark| RawMark {
+                    // `OTHER` is past the end too.
+                    row: rows.get(usize::from(mark.row)).copied().unwrap_or(folded),
+                    ..*mark
+                }));
             }
-            meter.marks.sort_by_key(|m| m.at);
-            if meter.marks.len() > RASTER_CAP {
-                thin(&mut meter.marks, self.epoch);
+            marks.sort_by_key(RawMark::micros);
+            if marks.len() > RASTER_CAP {
+                thin(&mut marks);
             }
+            let marks = marks.iter().map(|mark| Mark {
+                at: self.epoch + Duration::from_micros(mark.micros()),
+                row: mark.row.into(),
+                kind: mark.kind,
+                numbers: mark.numbers,
+            });
+            meter.marks = marks.collect();
         }
         meter.bands = merged.iter().map(Merged::band).collect();
         meter.other = other.as_ref().map(Merged::band);
@@ -655,27 +735,31 @@ impl Gather {
     }
 }
 
-/// The slice of time `at` falls in: `RASTER_WINDOW / RASTER_SLOTS` long, counted from `epoch`.
+/// Microseconds from `epoch` to `at`.
+fn micros(at: Instant, epoch: Instant) -> u64 {
+    let since = at.saturating_duration_since(epoch);
+    since.as_secs() * 1_000_000 + u64::from(since.subsec_micros())
+}
+
+/// The slice of time `at` microseconds from the epoch falls in: `RASTER_WINDOW / RASTER_SLOTS` long.
+fn slice_at(at: u64) -> u32 {
+    u32::try_from(at / SLICE_MICROS).unwrap_or(u32::MAX)
+}
+
+/// The slice of time `at` falls in, counted from `epoch`.
+#[cfg(test)]
 fn slice_of(at: Instant, epoch: Instant) -> u32 {
-    const SLICE_MICROS: u128 = RASTER_WINDOW.as_micros() / RASTER_SLOTS as u128;
-    let slice = at.saturating_duration_since(epoch).as_micros() / SLICE_MICROS;
-    u32::try_from(slice).unwrap_or(u32::MAX)
+    slice_at(micros(at, epoch))
 }
 
 /// Thin `marks` (oldest first) to the newest of each row, kind and slice of time. Slices are
 /// counted from `epoch`, not from the newest mark, so a mark that survives one read survives the
 /// next and the picture scrolls without shimmering. At most `rows * 2 * (RASTER_SLOTS + 1)` stay.
-fn thin(marks: &mut Vec<Mark>, epoch: Instant) {
-    let mut seen: HashSet<(usize, bool, u32)> = HashSet::with_capacity(marks.len().min(4096));
-    let mut kept: Vec<Mark> = Vec::with_capacity(marks.len().min(4096));
-    for mark in marks.iter().rev() {
-        let at = slice_of(mark.at, epoch);
-        if seen.insert((mark.row, mark.kind == MessageKind::Event, at)) {
-            kept.push(*mark);
-        }
-    }
-    kept.reverse();
-    *marks = kept;
+fn thin(marks: &mut Vec<RawMark>) {
+    let mut newest = Newest::default();
+    marks.reverse();
+    marks.retain(|mark| newest.first(mark.row, mark.kind, mark.slice));
+    marks.reverse();
 }
 
 /// An address's slots across lanes, added up while a strip is read.
@@ -771,7 +855,8 @@ pub struct Mark {
     /// Index into `StripMeter::bands`; `bands.len()` is the "other" row.
     pub row: usize,
     pub kind: MessageKind,
-    pub value: Option<f32>,
+    /// The message's first numbers, at most `NUMBERS`.
+    pub numbers: Numbers,
 }
 
 /// What one strip's meter draws, for the kind in use (`Meters::kind`).
@@ -970,7 +1055,11 @@ impl MeterTap {
             // Readers take their reference under this lock, so with ours none can appear.
             match Arc::get_mut(&mut *latest) {
                 Some(copy) => copy.copy_from(&self.local),
-                None => *latest = Arc::new(self.local.clone()),
+                None => {
+                    let mut copy = Gather::new(self.local.epoch);
+                    copy.copy_from(&self.local);
+                    *latest = Arc::new(copy);
+                }
             }
             self.dirty = false;
             self.published = now;

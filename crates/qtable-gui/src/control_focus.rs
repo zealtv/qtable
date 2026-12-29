@@ -44,6 +44,8 @@ pub(crate) enum ControlOwner {
     Scene(SceneId),
     /// A slot by its track (or group) and row; a clip's fields belong to its slot.
     ClipSlot(TrackId, usize),
+    /// A MIDI input port, by a hash of its name.
+    Port(u64),
 }
 
 /// The model field a text control edits, as the app names it. The control layer only stores,
@@ -334,11 +336,18 @@ impl<M> Widget<M, Theme, Renderer> for Brackets {
 }
 
 /// Lets an outer wrapper find inner ones, so the deepest control keeps the click.
-/// A focusable control's id, and whether it is enabled (tests read it to tell dimmed from live).
-struct Marker<Key>(
-    ControlId<Key>,
-    #[cfg_attr(not(test), allow(dead_code))] bool,
-);
+/// A focusable control's id, and whether it is enabled: Tab passes over a dimmed one.
+struct Marker<Key>(ControlId<Key>, bool);
+
+/// The control that begins where an operation passes `state`, and whether it is enabled.
+pub(crate) fn marked<Key: ControlKey>(state: &dyn Any) -> Option<(ControlId<Key>, bool)> {
+    (state.downcast_ref::<Marker<Key>>()).map(|marker| (marker.0, marker.1))
+}
+
+/// Whether `state`, as an operation passes it, says that the control `id` begins here.
+pub(crate) fn marks<Key: ControlKey>(state: &dyn Any, id: ControlId<Key>) -> bool {
+    marked(state).is_some_and(|(marked, _)| marked == id)
+}
 
 /// Whether a text field has the keyboard, told to every control Return presses before a Return goes to
 /// the window (`control::key_gate`): the key is the field's then, though the control still has its outline.

@@ -269,7 +269,7 @@ const BOX_GAP: f32 = 5.0;
 /// Inside a box: at each end, and between what fills the value and the value.
 const BOX_PADDING: f32 = 5.0;
 const FROM_GAP: f32 = 4.0;
-const BOX_HEIGHT: f32 = 16.0;
+const BOX_HEIGHT: f32 = 14.0;
 /// The dot of a value that a moving point fills.
 const DOT: f32 = 4.0;
 

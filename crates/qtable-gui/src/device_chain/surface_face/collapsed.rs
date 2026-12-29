@@ -27,11 +27,15 @@ use qtable_engine::model::{
 };
 use std::borrow::Cow;
 
-/// Room for cells below the headings and above the line at the foot: two rows of 61 px, the
+/// Between the cells and what stands under them: as between two rows of cells.
+const FOOT_GAP: f32 = detail::CONTROL_GAP;
+
+/// Room for cells below the headings and above the foot and its gap: two rows of 61 px, the
 /// height of a cell with one labelled control, and the gap between them.
 const HEIGHT: f32 = detail::DEVICE_BODY_HEIGHT
     - 2.0 * detail::DEVICE_BODY_INSET
     - detail::DEVICE_HEADING
+    - FOOT_GAP
     - super::message::HEIGHT;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -695,7 +699,7 @@ fn over_the_foot<'a>(
     } else {
         super::message::view(app, device, location)
     };
-    container(column![face, foot])
+    container(column![face, foot].spacing(FOOT_GAP))
         .padding(detail::DEVICE_BODY_INSET)
         .height(Length::Fill)
         .into()
@@ -1051,14 +1055,10 @@ impl<'a> Over<'a, '_> {
             .width(width)
             .height(height)
             .style(move |_| container::Style {
-                border: iced::Border {
-                    color: theme.selection_ink,
-                    width: if chosen {
-                        theme.pixels.line(detail::DEVICE_CELL_EDGE)
-                    } else {
-                        0.0
-                    },
-                    radius: crate::style::detail::CORNER_CELL.into(),
+                border: if chosen {
+                    theme.selected_edge(detail::CORNER_CELL)
+                } else {
+                    iced::Border::default()
                 },
                 ..Default::default()
             });
@@ -1712,7 +1712,6 @@ fn control<'a>(
     // Control focus already identifies this argument. Leave the editor-selection edge to
     // arguments selected from the editor, so it cannot paint a box over focused brackets.
     let selection_edge = edited && !app.control_focus.has(id);
-    let colour = app.theme.selection_ink;
     let control: Element<'a, Message> = iced::widget::stack![
         container(widget).width(area.width).height(area.height),
         container(iced::widget::Space::new())
@@ -1724,14 +1723,10 @@ fn control<'a>(
             })
             .height(area.height)
             .style(move |_| container::Style {
-                border: iced::Border {
-                    color: colour,
-                    width: if selection_edge {
-                        app.theme.pixels.line(detail::DEVICE_CELL_EDGE)
-                    } else {
-                        0.0
-                    },
-                    ..Default::default()
+                border: if selection_edge {
+                    app.theme.selected_edge(0.0)
+                } else {
+                    iced::Border::default()
                 },
                 ..Default::default()
             }),

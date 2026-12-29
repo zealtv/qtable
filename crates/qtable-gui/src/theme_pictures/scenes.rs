@@ -9,7 +9,7 @@ use crate::overlay::Overlay;
 use qtable_engine::model::{ArgumentRef, FieldType, Figure, Project};
 use qtable_engine::scheduler::{AutomationState, AutomationValue, ClipPosition};
 
-type Scene = (&'static str, fn() -> Window);
+pub(super) type Scene = (&'static str, fn() -> Window);
 
 pub(super) const ALL: &[Scene] = &[
     ("session", session),
@@ -115,9 +115,25 @@ pub(super) const ALL: &[Scene] = &[
     ("clip-triggers", clip_triggers),
     ("clip-path-variable", || shown(boxes::path_variable())),
     ("surface", surface),
+    ("surface-argument", surface_argument),
+    ("surface-closed", || {
+        shown(surface_of_two_arguments().0).sized(WIDE)
+    }),
+    ("surface-variable-added", surface_variable_added),
     ("surface-number", || shown(boxes::surface_number())),
     ("particles", || shown(boxes::particles())),
+    ("particles-argument", particles_argument),
     ("triggers", triggers),
+    ("triggers-closed", || {
+        let mut app = chain_of("../../examples/triggers.qtable");
+        let device = app.project().tracks[0].devices[0].id;
+        let expanded = false;
+        edit(
+            &mut app,
+            ProjectEdit::SetDeviceExpanded { device, expanded },
+        );
+        shown(app)
+    }),
     ("pads", || shown(pads()).sized(WIDE)),
     ("pads-map", pads_map),
     ("pads-hit", pads_hit),
@@ -142,6 +158,9 @@ pub(super) const ALL: &[Scene] = &[
     ("status-notice", || said(crate::status::Severity::Notice)),
     ("status-plain", || said(crate::status::Severity::Plain)),
     ("mixer-busy", mixer_busy),
+    ("mixer-score", || mixer_score("set")),
+    ("mixer-score-full", || mixer_score("all")),
+    ("mixer-bands-colours", mixer_bands),
     ("menu-colour", menu_colour),
     ("dropdown-open", dropdown_open),
     ("dropdown-hover", dropdown_hover),
@@ -991,7 +1010,7 @@ fn spanned(points: Vec<qtable_engine::model::Breakpoint>) -> App {
 }
 
 /// Its Envelopes tab, with a point chosen or with the playhead in the second stretch.
-fn clip_span(point: Option<usize>) -> Window {
+pub(super) fn clip_span(point: Option<usize>) -> Window {
     use crate::inspector::lane_kind::tests::{opening, place};
     let mut window = shown(on_lane(spanned(opening()), place("x"), point));
     if point.is_none() {
@@ -1120,6 +1139,65 @@ const SURFACES: &str = "../../examples/surfaces.qtable";
 
 fn surface() -> Window {
     shown(chain_of(SURFACES))
+}
+
+/// The open editor with the second argument of its message selected, and its cell with it.
+pub(super) fn surface_argument() -> Window {
+    use crate::device_chain::surface_face::{Action, display::Part};
+    let (mut app, device) = surface_of_two_arguments();
+    let expanded = true;
+    edit(
+        &mut app,
+        ProjectEdit::SetDeviceExpanded { device, expanded },
+    );
+    let surface = app.project().device(device).unwrap().1;
+    let surface = surface.surface_view(&app.project().definitions).unwrap();
+    let entry = surface.parameters()[0].clone();
+    for action in [
+        Action::Select(device, entry.key),
+        Action::SelectPart(device, Part::Argument(entry.fields[1].key.clone())),
+    ] {
+        let action = crate::device_chain::Action::Surface(action);
+        boxes::send(&mut app, Message::Device(action));
+    }
+    shown(app).sized(WIDE)
+}
+
+/// A closed Surface whose first parameter is an XY pad, as high as the face has room for, with the pad's message
+/// on its line.
+pub(super) fn surface_of_two_arguments() -> (App, qtable_engine::model::DeviceId) {
+    let mut app = chain_of("../../examples/xy-colour-span.qtable");
+    let device = &app.project().tracks[0].devices[0];
+    let (device, surface) = (device.id, device.surface_view(&app.project().definitions));
+    let pad = surface.unwrap().parameters()[0].key.clone();
+    let touched = crate::device_chain::surface_face::message::Touched::Entry(pad);
+    app.device_chain.touched.insert(device, touched);
+    (app, device)
+}
+
+/// The open Particles editor with an argument of its Update message chosen.
+pub(super) fn particles_argument() -> Window {
+    use crate::device_chain::particles_face::{Action, messages::Part};
+    let mut app = boxes::particles();
+    let device = app.project().tracks[0].devices[0].id;
+    let output = qtable_engine::model::ParticleOutput::Update;
+    let action = Action::Choose(device, output, Part::Argument(1));
+    let action = crate::device_chain::Action::Particles(action);
+    boxes::send(&mut app, Message::Device(action));
+    shown(app).sized(WIDE)
+}
+
+/// Just after + Var: its braces flash in the Target Path, and its settings are open.
+fn surface_variable_added() -> Window {
+    use crate::device_chain::surface_face::{Action, update};
+    let (mut app, device) = surface_of_two_arguments();
+    for action in [Action::Fold(device), Action::AddVariable(device)] {
+        let _ = update(&mut app, action);
+    }
+    // Lit however long the picture takes.
+    let placed = app.device_chain.placed.as_mut().unwrap();
+    placed.at += std::time::Duration::from_secs(3600);
+    shown(app).sized(WIDE)
 }
 
 fn triggers() -> Window {
@@ -1442,6 +1520,33 @@ fn mixer_busy() -> Window {
     let owner = crate::selection::ColumnOwner::Track(outputs[0]);
     act(&mut app, Grid::SelectColumn(owner, None));
     shown(app)
+}
+
+/// Eight tracks and more, with Score on every strip: `meter_score::capture`'s scenes.
+fn mixer_score(scene: &str) -> Window {
+    let mut app = demo();
+    while clip_tracks(&app).len() < 8 {
+        let name = "Strip".into();
+        edit(&mut app, ProjectEdit::AddTrack { name });
+    }
+    let score = crate::meter_setting::MeterChoice::RasterScope;
+    let _ = app.remote.set_meter(score);
+    crate::meter_score::capture::hold(&mut app, scene);
+    shown(app).sized(WIDE)
+}
+
+/// Eight strips of Address bands, two of whose addresses carry a colour.
+fn mixer_bands() -> Window {
+    let mut app = demo();
+    while clip_tracks(&app).len() < 8 {
+        let name = "Strip".into();
+        edit(&mut app, ProjectEdit::AddTrack { name });
+    }
+    let _ = app
+        .remote
+        .set_meter(crate::meter_setting::MeterChoice::AddressBands);
+    crate::meter_bands::capture::hold(&mut app, "colours");
+    shown(app).sized(WIDE)
 }
 
 /// A track's menu, with the ring on its own colour.

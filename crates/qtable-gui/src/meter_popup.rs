@@ -8,7 +8,7 @@
 //!   information: whether it sends events or parameters, its rate over the last second, the age
 //!   of its last send, how many it has sent, and the arguments of the latest message. "Other"
 //!   says what it folds in: every address past the sixteen that have a band.
-//! - **Anything else** (Peak and flow, the Raster, or a click beside the bands): an overview of
+//! - **Anything else** (Peak and flow, Score, or a click beside the bands): an overview of
 //!   the strip, from what the meter feed already carries: its state, rate, last send, counts by
 //!   kind, drops, and, when the feed holds a table of addresses, how many there are and the
 //!   busiest.
@@ -26,9 +26,9 @@ use crate::messages::Message;
 use crate::style::detail::TEXT_SIZE;
 use iced::widget::column;
 use iced::{Element, Length, Point, Size};
-use qtable_engine::meter::{Arg, Band, LastArgs, StripMeter};
-use qtable_engine::model::TrackId;
-use qtable_engine::sent::{MessageKind, OscType};
+use qtable_engine::meter::{Arg, Band, LastArgs, MeterKind, StripMeter};
+use qtable_engine::model::{OscArgument, Rgba, TrackId};
+use qtable_engine::sent::{MessageKind, OscColor, OscType};
 use qtable_engine::source::Source;
 use std::sync::Arc;
 use std::time::Instant;
@@ -76,7 +76,7 @@ pub(crate) enum Line {
 
 /// One row of the overview's table (the mockups' "closer look", 2026-12-01): an address, the
 /// type tag of its latest message, whether it sends events or parameters, its rate over the last
-/// second, and the first number of its latest message.
+/// second, and the first number or colour of its latest message.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct AddressRow {
     pub address: String,
@@ -109,7 +109,8 @@ pub(crate) fn open(app: &mut App, strip: TrackId, band: Option<usize>) {
 
 /// Tell the engine which strip's address table to keep: the strip of the open popup, so Peak and
 /// flow can list addresses too, and none otherwise, so a closed popup costs the feed nothing.
-/// Opening starts the table afresh; a new project revision names the lanes again (a group's
+/// Opening starts that table afresh under Peak and flow, and leaves the other kinds' tables alone, as
+/// the meters draw from them; a new project revision names the lanes again (a group's
 /// tracks may have moved, a new engine starts with none). Runs after every update.
 pub(crate) fn sync_focus(app: &mut App) {
     let wanted = match &app.overlay {
@@ -184,6 +185,12 @@ fn arguments_text(args: &LastArgs) -> String {
             Arg::Bool(v) => OscType::Bool(*v),
             Arg::Text(text) if text.is_cut() => OscType::String(format!("{}…", text.as_str())),
             Arg::Text(text) => OscType::String(text.as_str().to_owned()),
+            Arg::Colour(Rgba([red, green, blue, alpha])) => OscType::Color(OscColor {
+                red: *red,
+                green: *green,
+                blue: *blue,
+                alpha: *alpha,
+            }),
             Arg::Other => OscType::String("?".to_owned()),
         })
         .collect();
@@ -225,12 +232,13 @@ fn band_lines(band: &Band, now: Instant, source: Option<&dyn Fn(Source) -> Strin
 
 /// The popup's lines for `strip`, named `name`, in `state`, as of `now`. `meter` is what the
 /// engine says it has sent (`None` before its first send). `source` names a send's source for
-/// this strip (`source_name::Namer`).
+/// this strip (`source_name::Namer`). `since_opened` where its table began as the popup opened.
 pub(crate) fn lines(
     name: &str,
     state: MeterState,
     meter: Option<&StripMeter>,
     target: &Target,
+    since_opened: bool,
     now: Instant,
     source: &dyn Fn(Source) -> String,
 ) -> Vec<Line> {
@@ -258,14 +266,21 @@ pub(crate) fn lines(
             }
             lines
         }
-        Target::Overview => overview(name, state, meter, source),
+        Target::Overview => overview(name, state, meter, since_opened, source),
     }
 }
 
-/// The first number of a message in its shortest decimals (`0.35`, `60`): the feed keeps it as
-/// a float whatever the wire type was, so no decimals are added to a whole number.
-fn last_text(value: Option<f32>) -> String {
-    value
+/// The first number of a band's latest message in its shortest decimals (`0.35`, `60`): the feed
+/// keeps it as a float whatever the wire type was, so no decimals are added to a whole number. A
+/// colour sent in one argument, where that comes first, as a message writes it (`#C9A625`, and
+/// `#C9A62580` where it is not opaque).
+fn last_text(band: &Band) -> String {
+    let mut shown = band.last_args.shown().iter();
+    let first = shown.find(|arg| !matches!(arg, Arg::Text(_) | Arg::Other));
+    if let Some(Arg::Colour(colour)) = first {
+        return crate::control::argument_text(&OscArgument::Colour(*colour));
+    }
+    band.last_value
         .filter(|v| v.is_finite())
         .map_or_else(String::new, |v| v.to_string())
 }
@@ -283,7 +298,7 @@ fn address_row(band: &Band, other: bool, source: &dyn Fn(Source) -> String) -> A
             MessageKind::Parameter => "param",
         },
         rate: rate_number(band.rate),
-        last: last_text(band.last_value),
+        last: last_text(band),
         source: if other {
             String::new()
         } else {
@@ -297,13 +312,14 @@ fn address_row(band: &Band, other: bool, source: &dyn Fn(Source) -> String) -> A
 /// The strip's overview, after the mockups' closer look: its name, one muted line (its state,
 /// and how many events and parameter sends it makes a second), and a table with one row for each
 /// address, in address order, then "other". The addresses come from the feed's table: kept
-/// for every strip under Address bands and Raster and scope, and for this strip while its popup is
-/// open under Peak and flow (`Engine::set_meter_focus`), so what it lists was sent since the popup
-/// opened.
+/// for every strip under Address bands and Score, and for this strip while its popup is
+/// open under Peak and flow (`Engine::set_meter_focus`), so what it lists there was sent since the
+/// popup opened: `since_opened`, which only an empty table says.
 fn overview(
     name: &str,
     state: MeterState,
     meter: Option<&StripMeter>,
+    since_opened: bool,
     source: &dyn Fn(Source) -> String,
 ) -> Vec<Line> {
     let recent = meter.map_or(0, |m| m.recent);
@@ -344,7 +360,12 @@ fn overview(
             .collect()
     });
     if rows.is_empty() {
-        lines.push(Line::Note("Nothing sent since this opened.".to_owned()));
+        let empty = if since_opened {
+            "Nothing sent since this opened."
+        } else {
+            "Nothing heard yet."
+        };
+        lines.push(Line::Note(empty.to_owned()));
     } else {
         lines.push(Line::TableHeader);
         lines.extend(rows.into_iter().map(Line::Address));
@@ -381,6 +402,7 @@ pub(crate) fn open_lines(app: &App, open: &Open, now: Instant) -> Vec<Line> {
         state,
         app.snapshot.meters.strip(open.strip),
         &open.target,
+        app.engine.meter_kind() == MeterKind::PeakFlow,
         now,
         &|source| namer.name(source),
     );
@@ -402,7 +424,8 @@ pub(crate) fn height(pixels: crate::control::pixels::Pixels, lines: &[Line]) -> 
     )
 }
 
-/// The table's columns after the address, with their widths (px): type tag, kind, rate, last.
+/// The table's columns after the address, with their widths (px): type tag, kind, rate, last (at
+/// least: `last_width`).
 const TAG_W: f32 = 62.0;
 const KIND_W: f32 = 38.0;
 const RATE_W: f32 = 34.0;
@@ -416,28 +439,44 @@ pub(crate) const TABLE_WIDTH: f32 = 400.0;
 const SOURCE_MIN: f32 = 56.0;
 const SOURCE_MAX: f32 = 170.0;
 
-/// The SOURCE column's width for `lines`: as wide as the longest name there, within its bounds.
-pub(crate) fn source_width(lines: &[Line]) -> f32 {
+/// The widest of what `text` picks from the rows of `lines`, and `least` at least.
+fn widest(lines: &[Line], least: f32, text: impl Fn(&AddressRow) -> &str) -> f32 {
     let face = Face::canvas(TEXT_SIZE as f32);
     lines
         .iter()
         .filter_map(|line| match line {
-            Line::Address(row) => Some(measure::width(&row.source, face)),
+            Line::Address(row) => Some(measure::width(text(row), face)),
             _ => None,
         })
-        .fold(SOURCE_MIN, f32::max)
+        .fold(least, f32::max)
         .ceil()
-        .min(SOURCE_MAX)
 }
 
-/// The panel's width: the table's, widened by the SOURCE column's need, or the single
+/// The SOURCE column's width for `lines`: as wide as the longest name there, within its bounds.
+pub(crate) fn source_width(lines: &[Line]) -> f32 {
+    widest(lines, SOURCE_MIN, |row| &row.source).min(SOURCE_MAX)
+}
+
+/// The LAST column's width for `lines`: wider only where a colour there needs it, as a colour with
+/// its end cut off is another colour. A number is cut as before.
+fn last_width(lines: &[Line]) -> f32 {
+    widest(lines, LAST_W, |row| {
+        if row.last.starts_with('#') {
+            &row.last
+        } else {
+            ""
+        }
+    })
+}
+
+/// The panel's width: the table's, widened by what its SOURCE and LAST columns need, or the single
 /// address's.
 pub(crate) fn width(lines: &[Line]) -> f32 {
     if lines
         .iter()
         .any(|l| matches!(l, Line::TableHeader | Line::Address(_)))
     {
-        TABLE_WIDTH + source_width(lines) + menu::COLUMN_GAP
+        TABLE_WIDTH + source_width(lines) + menu::COLUMN_GAP + last_width(lines) - LAST_W
     } else {
         WIDTH
     }
@@ -455,7 +494,7 @@ fn line_view<'a>(
     theme: &crate::control::Theme,
     line: &Line,
     panel: f32,
-    source_w: f32,
+    [source_w, last_w]: [f32; 2],
 ) -> Element<'a, Message> {
     let face = Face::canvas(TEXT_SIZE as f32);
     let room = menu::row_room(panel);
@@ -475,13 +514,13 @@ fn line_view<'a>(
                 cell("TAG", Some(TAG_W), false),
                 cell("KIND", Some(KIND_W), false),
                 cell("/S", Some(RATE_W), true),
-                cell("LAST", Some(LAST_W), true),
+                cell("LAST", Some(last_w), true),
             ],
             true,
             false,
         ),
         Line::Address(row) => {
-            let fixed = source_w + TAG_W + KIND_W + RATE_W + LAST_W + 5.0 * menu::COLUMN_GAP;
+            let fixed = source_w + TAG_W + KIND_W + RATE_W + last_w + 5.0 * menu::COLUMN_GAP;
             let address = fit(&row.address, (room - fixed).max(0.0), face);
             menu::table_row(
                 theme,
@@ -491,7 +530,7 @@ fn line_view<'a>(
                     cell(fit(&row.tag, TAG_W, face), Some(TAG_W), false),
                     cell(row.kind, Some(KIND_W), false),
                     cell(fit(&row.rate, RATE_W, face), Some(RATE_W), true),
-                    cell(fit(&row.last, LAST_W, face), Some(LAST_W), true),
+                    cell(fit(&row.last, last_w, face), Some(last_w), true),
                 ],
                 row.other,
                 row.reveal.map(|source| {
@@ -519,10 +558,10 @@ pub(crate) fn view<'a>(app: &App, open: Open) -> Element<'a, Message> {
     let size = Size::new(width(&lines), height(app.theme.pixels, &lines));
     let theme = app.theme;
     menu::layer(Anchor::point(open.at), Message::CloseOverlay, move || {
-        let source_w = source_width(&lines);
+        let columns = [source_width(&lines), last_width(&lines)];
         let views = lines
             .iter()
-            .map(|line| line_view(&theme, line, size.width, source_w));
+            .map(|line| line_view(&theme, line, size.width, columns));
         let panel =
             menu::panel(column(views), size.width, &theme).height(Length::Fixed(size.height));
         (panel.into(), size)

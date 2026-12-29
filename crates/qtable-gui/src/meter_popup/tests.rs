@@ -52,7 +52,7 @@ fn lines(
     target: &Target,
     now: Instant,
 ) -> Vec<Line> {
-    super::lines(name, state, meter, target, now, &named)
+    super::lines(name, state, meter, target, true, now, &named)
 }
 
 fn meter(bands: Vec<Band>, other: Option<Band>) -> StripMeter {
@@ -167,6 +167,59 @@ fn arguments_past_the_four_kept_are_counted_and_long_text_is_cut() {
     assert!(text.starts_with("1 2 3 a rather long"), "{text}");
     assert!(text.contains('…') && !text.contains("piece"), "{text}");
     assert!(text.ends_with(" +2"), "{text}");
+}
+
+#[test]
+fn a_colour_reads_as_the_monitor_writes_it() {
+    let colour = OscType::Color(OscColor {
+        red: 255,
+        green: 136,
+        blue: 0,
+        alpha: 128,
+    });
+    let args = [colour, OscType::Nil];
+    let text = arguments_text(&LastArgs::of(&args));
+    assert_eq!(text, "#FF880080 ?");
+}
+
+#[test]
+fn a_strips_table_writes_a_colour_sent_in_one_argument_whole() {
+    let colour = |alpha| {
+        OscType::Color(OscColor {
+            red: 201,
+            green: 166,
+            blue: 37,
+            alpha,
+        })
+    };
+    let sent = |address: &str, args: &[OscType]| {
+        band(address, MessageKind::Parameter, 30.0, 90, 990, args)
+    };
+    let table = |bands| {
+        let strip = meter(bands, None);
+        overview_lines(MeterState::default(), Some(&strip))
+    };
+    let lines = table(vec![
+        sent("/light/back", &[colour(255)]),
+        sent("/light/clear", &[colour(128)]),
+        sent("/light/fade", &[OscType::Int(3), colour(255)]),
+        sent("/light/named", &[OscType::String("a".into()), colour(255)]),
+    ]);
+    let last: Vec<String> = rows(&lines).iter().map(|r| r.last.clone()).collect();
+    assert_eq!(last, ["#C9A625", "#C9A62580", "3", "#C9A625"]);
+    // The column holds every digit, and the address keeps its room.
+    let face = Face::canvas(TEXT_SIZE as f32);
+    let column = last_width(&lines);
+    for text in &last {
+        assert_eq!(fit(text, column, face), *text);
+    }
+    let plain = table(vec![sent("/light/back", &[OscType::Float(0.123_456_79)])]);
+    assert_eq!(
+        last_width(&plain),
+        LAST_W,
+        "a number leaves the column as it was"
+    );
+    assert_eq!(width(&lines) - width(&plain), column - LAST_W);
 }
 
 #[test]
@@ -337,6 +390,27 @@ fn a_strip_with_no_table_yet_says_nothing_has_come_since_the_popup_opened() {
 }
 
 #[test]
+fn an_empty_table_the_meter_kept_all_along_does_not_speak_of_the_popup() {
+    use crate::meter_setting::MeterChoice;
+    for (choice, says) in [
+        (MeterChoice::PeakFlow, "Nothing sent since this opened."),
+        (MeterChoice::AddressBands, "Nothing heard yet."),
+        (MeterChoice::RasterScope, "Nothing heard yet."),
+    ] {
+        let mut app = app();
+        let _ = app.remote.set_meter(choice);
+        crate::settings_pane::apply_meter(&app);
+        let open = Open {
+            at: Point::ORIGIN,
+            strip: STRIP,
+            target: Target::Overview,
+        };
+        let lines = open_lines(&app, &open, Instant::now());
+        assert_eq!(lines.last(), Some(&Line::Note(says.into())), "{choice:?}");
+    }
+}
+
+#[test]
 fn the_summary_names_the_state_the_meter_shows_by_colour() {
     let quiet = {
         let mut strip = meter(Vec::new(), None);
@@ -483,6 +557,7 @@ fn with_bands(app: &mut App, addresses: &[(&str, bool)]) {
             kind: MessageKind::Parameter,
             pattern: None,
             age: 1.0,
+            sent: None,
         })
         .collect();
     app.meter_bands.hold(STRIP, held);
@@ -525,7 +600,7 @@ fn a_right_click_beside_the_bands_or_on_another_kind_of_meter_opens_the_overview
         Target::Overview,
         "past the last band"
     );
-    // Raster and scope is an overview too, for now.
+    // Score is an overview too.
     let _ = app
         .remote
         .set_meter(crate::meter_setting::MeterChoice::RasterScope);
@@ -544,11 +619,21 @@ fn the_popup_holds_the_keyboard_and_closes_on_escape_and_on_a_click_outside() {
         "Space must not start the transport"
     );
     // A key that is not Escape is swallowed and the popup stays.
-    let task =
-        crate::menu_keys::keyboard(&mut app, &Key::Character("a".into()), Modifiers::NONE, true);
+    let task = crate::menu_keys::keyboard(
+        &mut app,
+        &Key::Character("a".into()),
+        Modifiers::NONE,
+        false,
+        true,
+    );
     assert!(task.is_some() && popup(&app).is_some());
-    let task =
-        crate::menu_keys::keyboard(&mut app, &Key::Named(Named::Escape), Modifiers::NONE, true);
+    let task = crate::menu_keys::keyboard(
+        &mut app,
+        &Key::Named(Named::Escape),
+        Modifiers::NONE,
+        false,
+        true,
+    );
     assert!(task.is_some() && popup(&app).is_none());
     // The click-away layer sends CloseOverlay.
     right_click(&mut app, None);
@@ -682,6 +767,7 @@ fn each_row_of_the_table_names_what_sent_its_latest_message_and_the_folded_row_n
         MeterState::default(),
         Some(&strip),
         &Target::Overview,
+        true,
         at(1000),
         &named_by_kind,
     );
@@ -707,6 +793,7 @@ fn a_single_band_popup_gains_a_source_row_after_its_tag_and_the_folded_band_has_
             MeterState::default(),
             Some(&strip),
             target,
+            true,
             at(10),
             &named_by_kind,
         )
@@ -762,6 +849,7 @@ fn lines_with(strip: &StripMeter, name: impl Fn(Source) -> String) -> Vec<Line> 
         MeterState::default(),
         Some(strip),
         &Target::Overview,
+        true,
         at(1000),
         &name,
     )
@@ -794,7 +882,12 @@ fn click_row(row: &AddressRow) -> Vec<Message> {
         None,
     );
     let line = Line::Address(row.clone());
-    let mut element = line_view(&app.theme, &line, TABLE_WIDTH + SOURCE_MIN, SOURCE_MIN);
+    let mut element = line_view(
+        &app.theme,
+        &line,
+        TABLE_WIDTH + SOURCE_MIN,
+        [SOURCE_MIN, LAST_W],
+    );
     let renderer = crate::grid::test_renderer();
     let mut tree = Tree::new(&element);
     let size = Size::new(TABLE_WIDTH + SOURCE_MIN, 60.0);

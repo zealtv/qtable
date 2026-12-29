@@ -44,6 +44,7 @@ impl ProjectEdit {
             ProjectEdit::EditSurface { edit, .. } => match edit {
                 SurfaceEdit::AddVariable { .. } => "Add Variable",
                 SurfaceEdit::RemoveVariable(_) => "Delete Variable",
+                SurfaceEdit::TakeVariableOutOfPath(_) => "Remove Variable from Path",
                 SurfaceEdit::RenameVariable { .. } => "Rename Variable",
                 SurfaceEdit::SetVariableValues { .. } => "Set Variable Values",
                 SurfaceEdit::SetSendAtPlay(_) => "Set Send at Play",

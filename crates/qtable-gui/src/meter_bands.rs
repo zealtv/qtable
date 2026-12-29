@@ -3,9 +3,11 @@
 //! a foot that stays lit for a while after a send (mockup V4, accepted 2026-12-01).
 //!
 //! The engine lists a strip's addresses sorted, at most `MAX_ADDRESSES`, with the rest folded
-//! into one "other" band (`StripMeter::bands`, `other`). This module follows each band by its
-//! address, not by its place in the list, so a new address that sorts in front of it shifts it
-//! sideways without disturbing its marks. A band is read like a strip: its message count,
+//! into one "other" band (`StripMeter::bands`, `other`). The bands stand left to right in the order
+//! Score reads top to bottom (`Form::order`: colours first, switches last; decided 2026-12-29), by
+//! address within a kind, and "other" at the end. This module follows each band by its address, not by
+//! its place in the list, so a new address that sorts in front of it shifts it sideways without
+//! disturbing its marks. A colour's band also has the colour it sent last, for its foot. A band is read like a strip: its message count,
 //! differenced once per tick, steps its `Flow` in seconds, so a slow tick draws what a fast
 //! one would. The foot depends only on the age of the band's last send, and falls from lit to
 //! faint over `FOOT_LIT` seconds, so a rare address (a cue once every four bars) stays visible.
@@ -13,8 +15,10 @@
 //! GUI session state; nothing here is saved.
 use crate::control::meter_bands::{BandKind, BandMark};
 use crate::meter_flow::{Flow, drawn_since};
+use crate::meter_kinds::kind_of;
+use crate::meter_rows::Row;
 use qtable_engine::meter::{Band, Meters};
-use qtable_engine::model::TrackId;
+use qtable_engine::model::{Project, TrackId};
 use qtable_engine::sent::MessageKind;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -34,6 +38,10 @@ struct Entry {
     seen: u64,
     /// 1 at a send, falling to 0 over `FOOT_LIT` seconds.
     foot: f32,
+    /// What it carries; None for a band a capture holds.
+    row: Option<Row>,
+    /// The colour it sent last, if it carries one.
+    sent: Option<[f32; 3]>,
 }
 
 impl Entry {
@@ -51,7 +59,14 @@ impl Entry {
             flow: self.flow.marks().flow,
             column: self.flow.marks().column,
             foot: self.foot,
+            sent: self.sent,
         }
+    }
+
+    /// Where it stands among the strip's bands.
+    fn order(&self) -> (bool, u8) {
+        let row = self.row.as_ref();
+        (self.other, row.map_or(0, |row| row.form(false).order()))
     }
 
     fn still(&self) -> bool {
@@ -80,8 +95,16 @@ pub(crate) struct Bands {
 
 impl Bands {
     /// Read the snapshot's bands at `now`: each band steps by the messages sent since the last
-    /// read, a band the engine no longer lists is forgotten, and a new one starts.
-    pub(crate) fn update(&mut self, meters: &Meters, now: Instant) {
+    /// read, a band the engine no longer lists is forgotten, and a new one starts. `revision` is
+    /// `project`'s.
+    pub(crate) fn update(
+        &mut self,
+        project: &Project,
+        revision: u64,
+        meters: &Meters,
+        now: Instant,
+    ) {
+        let kind = |band: &Band| kind_of(project, band);
         let dt = self.at.map_or(0.0, |at| age(at, now));
         self.at = Some(now);
         let mut previous = std::mem::take(&mut self.strips);
@@ -95,7 +118,7 @@ impl Bands {
                 .iter()
                 .map(|band| (band, false))
                 .chain(meter.other.iter().map(|band| (band, true)));
-            let entries = listed
+            let mut entries: Vec<Entry> = listed
                 .map(|(band, other)| {
                     let mut entry = match old.iter().position(|e| e.matches(band, other)) {
                         Some(index) => old.swap_remove(index),
@@ -108,9 +131,14 @@ impl Bands {
                             // burst only as far as its rate says it was sent just now.
                             seen: 0,
                             foot: 0.0,
+                            row: None,
+                            sent: None,
                         },
                     };
                     entry.kind = band.kind;
+                    let row = Row::read(band, other, entry.row.as_ref(), revision, &kind, now);
+                    entry.sent = row.colour();
+                    entry.row = Some(row);
                     entry.foot = foot_level(age(band.last_send, now));
                     // Counts going backwards (members folded out of "other") are no burst, and
                     // neither is a rise past what the band sent in the last second (a band
@@ -127,6 +155,8 @@ impl Bands {
                     entry
                 })
                 .collect();
+            // The sort is stable: within a kind the engine's order holds.
+            entries.sort_by_key(Entry::order);
             self.strips.insert(meter.strip, entries);
         }
     }
@@ -143,7 +173,7 @@ impl Bands {
         self.at = None;
     }
 
-    /// What to draw for a strip, left to right: its addresses sorted, then "other".
+    /// What to draw for a strip, left to right: its addresses in Score's order, then "other".
     pub(crate) fn marks(&self, strip: TrackId) -> Vec<BandMark> {
         self.strips.get(&strip).map_or_else(Vec::new, |entries| {
             entries.iter().map(Entry::mark).collect()
@@ -183,6 +213,8 @@ impl Bands {
                 flow: held.pattern.map_or_else(Flow::default, Flow::simulated),
                 seen: 0,
                 foot: foot_level(held.age),
+                row: None,
+                sent: held.sent,
             })
             .collect();
         self.strips.insert(strip, entries);
@@ -198,6 +230,8 @@ pub(crate) struct Held {
     pub kind: MessageKind,
     pub pattern: Option<crate::meter_flow::Pattern>,
     pub age: f32,
+    /// The colour it sent last, for one that carries a colour.
+    pub sent: Option<[f32; 3]>,
 }
 
 #[cfg(any(test, feature = "dev-hooks"))]

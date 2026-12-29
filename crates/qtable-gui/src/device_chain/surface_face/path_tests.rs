@@ -316,6 +316,139 @@ fn plus_var_declares_var_0_to_3_places_it_and_selects_it_in_one_undo_step() {
     );
 }
 
+/// + Var says where it wrote, and the new braces flash in the field, then rest.
+#[test]
+fn plus_var_flashes_its_braces_in_the_path_and_says_where_they_are() {
+    use crate::device_chain::typing_tests::Window;
+    use std::time::Duration;
+    let (mut app, id) = app();
+    if !app.project().device(id).unwrap().1.expanded {
+        act(&mut app, Action::Fold(id));
+    }
+    run_edit(
+        &mut app,
+        ProjectEdit::EditSurface {
+            device: id,
+            edit: SurfaceEdit::SetPath("/a/long/way/to/the/kites".into()),
+        },
+    );
+    let flash = iced::Color::from_rgb8(255, 0, 255);
+    app.theme.pad_hit = flash;
+    let mut window = Window::new(app);
+    let path = DraftKey::Surface(id, SurfaceField::Path);
+    let field = window.bounds(ControlId::field(View::Track, path));
+    // The columns of the field that have the flash's ground, along the row over its words.
+    let lit = |window: &mut Window| -> Vec<usize> {
+        let width = window.size().width as usize;
+        let pixels = window.picture(1.0);
+        let row = (field.y as usize + 2) * width;
+        let own = field.x as usize..(field.x + field.width) as usize;
+        let is = |x: &usize| pixels[(row + x) * 4..][..4] == flash.into_rgba8();
+        own.filter(is).collect()
+    };
+    assert_eq!(lit(&mut window), [0; 0], "at rest");
+    act(&mut window.app, Action::AddVariable(id));
+    assert_eq!(
+        window.app.status.message(),
+        Some("Added {var} to the end of the Target Path")
+    );
+    assert_eq!(
+        crate::performance::tick_interval(&window.app),
+        Duration::from_millis(33),
+        "drawn again in time to end it"
+    );
+    let shown = lit(&mut window);
+    assert!(
+        (15..45).contains(&shown.len()),
+        "the braces alone: {shown:?}"
+    );
+    assert!(shown[0] as f32 > field.center_x(), "at the path's end");
+    let placed = window.app.device_chain.placed.as_mut().unwrap();
+    assert_eq!(placed.piece, "{var}");
+    placed.at -= Duration::from_secs(1);
+    assert_eq!(lit(&mut window), [0; 0], "and over");
+    assert_eq!(
+        crate::performance::tick_interval(&window.app),
+        Duration::from_millis(250)
+    );
+}
+
+#[test]
+fn remove_from_path_takes_the_braces_and_keeps_the_variable_in_one_undo_step() {
+    use crate::device_chain::typing_tests::Window;
+    let (mut app, id) = app();
+    if !app.project().device(id).unwrap().1.expanded {
+        act(&mut app, Action::Fold(id));
+    }
+    let before = target_path(&app, id);
+    act(&mut app, Action::AddVariable(id));
+    let placed = target_path(&app, id);
+    crate::gesture_steps::boundary(&mut app);
+    let owner = crate::control_focus::ControlOwner::Device(id);
+    let button = ControlId::action(View::Track, "target-take-out", owner);
+    let mut window = Window::new(app);
+    let at = window.bounds(button).center();
+    window.click(at);
+    let var = VariableKey("var".into());
+    assert_eq!(target_path(&window.app, id), before);
+    assert_eq!(variables(&window.app, id).len(), 1, "the variable stays");
+    assert_eq!(selected_variable(&window.app, id), Some(var.clone()));
+    assert_eq!(
+        window.app.status.message(),
+        Some("Removed {var} from the Target Path; the variable stays")
+    );
+    assert_eq!(
+        window.app.engine.undo_label(),
+        Some("Remove Variable from Path")
+    );
+    // There is nothing left for the button to do, and Delete still takes the variable itself.
+    assert!(!super::take_out_of_path(&mut window.app, id, var));
+    let _ = crate::undo::update(&mut window.app, crate::undo::Step::Undo);
+    assert_eq!(target_path(&window.app, id), placed);
+}
+
+#[test]
+fn delete_on_a_chosen_variable_of_the_address_takes_it_out_of_the_path_alone() {
+    use crate::clip_shortcuts::Shortcut;
+    let (mut app, id) = super::display_tests::voice();
+    let event = selected(&app, id).unwrap();
+    act(&mut app, Action::SelectPart(id, display::Part::Target(1)));
+    let _ = crate::device_chain::shortcut(&mut app, Shortcut::Delete);
+    assert_eq!(target_path(&app, id), "/voice");
+    assert_eq!(variables(&app, id)[0].0, "box", "the variable stays");
+    assert_eq!(selected(&app, id), Some(event), "and so does the event");
+    // On a piece that isn't a variable Delete is the event's, as it was.
+    act(&mut app, Action::SelectPart(id, display::Part::Target(0)));
+    let _ = crate::device_chain::shortcut(&mut app, Shortcut::Delete);
+    assert_eq!(selected(&app, id), None);
+    assert_eq!(target_path(&app, id), "/voice");
+}
+
+/// Giving the variable to an argument leaves the path as it is; without its braces there the
+/// variable still fills the argument.
+#[test]
+fn an_argument_keeps_its_variable_when_the_path_gives_it_up() {
+    let (mut app, id) = super::display_tests::voice();
+    let entry = selected(&app, id).unwrap();
+    let display::Part::Argument(field) = display::part(&app, id).unwrap() else {
+        panic!("an argument")
+    };
+    let edit = DefinitionEdit::SetFieldVariable {
+        entry,
+        field,
+        variable: qtable_engine::edit::FieldVariable::Named("box".into()),
+    };
+    run_definition(&mut app, id, edit).unwrap();
+    assert_eq!(target_path(&app, id), "/voice/{box}");
+    let variable = surface(&app, id).unwrap().1.variables()[0].clone();
+    act(&mut app, Action::TakeOutOfPath(id, variable.key.clone()));
+    assert_eq!(target_path(&app, id), "/voice");
+    let surface = surface(&app, id).unwrap().1;
+    assert_eq!(surface.variables(), [variable]);
+    let mut fields = surface.events()[0].fields.iter();
+    assert!(fields.any(|field| field.variable.as_deref() == Some("box")));
+}
+
 #[test]
 fn a_selected_variable_shows_name_and_values_and_an_empty_inspector() {
     let (mut app, id) = app();

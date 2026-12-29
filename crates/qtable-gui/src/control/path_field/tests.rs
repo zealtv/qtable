@@ -118,6 +118,7 @@ fn frame_look_follows_invalid_then_focused_then_idle() {
         absolute: None,
         subject: TrackId(1),
         end_when_idle: false,
+        flash: None,
     };
     let looks = |invalid| {
         Looks::of(
@@ -155,6 +156,7 @@ fn field<'a>(
                 absolute,
                 subject: TrackId(1),
                 end_when_idle: false,
+                flash: None,
             },
         )
         .role(role),
@@ -280,6 +282,7 @@ fn placeholder_is_hidden_only_when_a_prefix_exists() {
         absolute: None,
         subject: TrackId(1),
         end_when_idle: false,
+        flash: None,
     };
     assert_eq!(kind.input_placeholder(), "no path");
     kind.prefix.segments = vec![Segment::new("Output", "/bop", Ownership::Inherited)];
@@ -308,6 +311,7 @@ fn interactive_field<'a>(
                 absolute: Some(false),
                 subject: TrackId(1),
                 end_when_idle: false,
+                flash: None,
             },
         )
         .enabled(enabled),
@@ -408,6 +412,7 @@ fn disabled_path_field_publishes_no_actions_and_uses_disabled_ink() {
         absolute: None,
         subject: TrackId(1),
         end_when_idle: false,
+        flash: None,
     };
     let looks = Looks::of(
         &kind,

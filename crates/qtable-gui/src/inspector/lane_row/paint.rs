@@ -32,9 +32,9 @@ pub(crate) fn stems(
     (top, foot): (f32, f32),
     caps: bool,
 ) {
-    let stem = |frame: &mut Frame, point: &Breakpoint, line: Color, cap: Color| {
+    let stem = |frame: &mut Frame, point: &Breakpoint, line: Color, cap: Color, width: f32| {
         let x = lane.x(point.time);
-        frame.rule(Point::new(x, top), Point::new(x, foot), line, 1.0);
+        frame.rule(Point::new(x, top), Point::new(x, foot), line, width);
         if caps {
             let at = Point::new(x - CAP.width / 2.0, top - CAP.height);
             frame.fill_rectangle(at, CAP, cap);
@@ -42,12 +42,13 @@ pub(crate) fn stems(
     };
     for (index, point) in points.iter().enumerate() {
         if !chosen.contains(&index) {
-            stem(frame, point, faded(ink, STEM), ink);
+            stem(frame, point, faded(ink, STEM), ink, 1.0);
         }
     }
     // The chosen ones last, so that one of two at the same time shows.
     for point in chosen.iter().filter_map(|index| points.get(*index)) {
-        stem(frame, point, theme.selection_ink, theme.selection_ink);
+        let lit = theme.selection_ink;
+        stem(frame, point, lit, lit, theme.selected_line());
     }
 }
 

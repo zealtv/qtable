@@ -263,6 +263,20 @@ pub(super) fn part(app: &App, id: DeviceId) -> Option<Part> {
     })
 }
 
+/// The variable whose value in the address is the part chosen in the editor.
+pub(super) fn chosen_variable(
+    app: &App,
+    id: DeviceId,
+) -> Option<qtable_engine::model::VariableKey> {
+    let Part::Target(at) = part(app, id)? else {
+        return None;
+    };
+    let surface = surface(app, id)?.1;
+    let name = split(surface.path().as_str()).into_iter().nth(at)?.ok()?;
+    let mut variables = surface.variables().iter();
+    variables.find(|v| v.name == name).map(|v| v.key.clone())
+}
+
 /// Forgets a chosen piece of the address that the address no longer has.
 pub(super) fn reconcile(app: &mut App) {
     let chosen = app.device_chain.part.iter();
@@ -636,7 +650,6 @@ fn draw<'a>(theme: Theme, column: Column, lit: bool) -> Element<'a, Message> {
 fn sent<'a>(theme: Theme, column: &Column, lit: bool) -> Element<'a, Message> {
     let piece = &column.piece;
     let ink = (piece.ownership).map_or(theme.control_foreground, |o| o.ink(&theme, true));
-    let light = theme.selection_ink;
     let boxed = piece.boxed;
     let padding = piece.padding();
     container(Element::from(Steady::new(column.laid(), value_face(), ink)))
@@ -644,19 +657,16 @@ fn sent<'a>(theme: Theme, column: &Column, lit: bool) -> Element<'a, Message> {
         .padding(iced::Padding::ZERO.horizontal(padding))
         .align_y(iced::alignment::Vertical::Center)
         .style(move |_| {
-            let mut style = if boxed {
+            let style = if boxed {
                 box_style(&theme)
             } else {
                 container::Style::default()
             };
             if lit {
-                style.border = Border {
-                    color: light,
-                    width: theme.pixels.line(1.0),
-                    radius: crate::style::detail::CORNER_CONTROL.into(),
-                };
+                theme.selected_value(style)
+            } else {
+                style
             }
-            style
         })
         .into()
 }
@@ -809,7 +819,8 @@ pub(super) fn about(surface: SurfaceView<'_>, shown: &Shown, part: &Part) -> Opt
             let kind = surface.variables().iter().find(|v| v.name == name)?;
             format!(
                 "{text} is what the variable {caption} holds now, of {}. Its braces stand in the \
-                 Target Path, at the left; its number is on the face.",
+                 Target Path, at the left; its number is on the face. Delete takes them out of the path \
+                 and keeps the variable.",
                 kind.values.text()
             )
         }

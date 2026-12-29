@@ -8,7 +8,7 @@
 use crate::app::App;
 use crate::control::meter::{BOX_HEIGHT, BOX_WIDTH, Marks, MeterState};
 use crate::control::meter_bands::BandMark;
-use crate::control::meter_raster::Raster;
+use crate::control::meter_score::Score;
 use crate::control::{Lit, Meter, SizeRole, Solo, Toggle};
 use crate::control_focus::{ControlOwner, View};
 use crate::drafts::{Control, ControlId};
@@ -176,7 +176,7 @@ fn strip_marks(app: &App, strip: TrackId) -> Marks {
     }
 }
 
-/// The face the Settings choice gives the strip's meter: the bands of its addresses, the raster
+/// The face the Settings choice gives the strip's meter: the bands of its addresses, Score
 /// of its last 2 s, or Peak and flow's marks. Every meter takes the choice at once.
 fn face(app: &App, strip: TrackId) -> Face {
     Face {
@@ -184,18 +184,18 @@ fn face(app: &App, strip: TrackId) -> Face {
         bands: app
             .meters_draw_bands()
             .then(|| app.meter_bands.marks(strip)),
-        raster: app
-            .meters_draw_raster()
-            .then(|| app.meter_rasters.raster(strip)),
+        score: app
+            .meters_draw_score()
+            .then(|| app.meter_scores.score(strip)),
     }
 }
 
 /// What a strip's meter draws: Peak and flow's marks, or, when the meters draw address bands or
-/// the raster (the Settings choice), the strip's bands or its raster.
+/// Score (the Settings choice), the strip's bands or its Score.
 struct Face {
     marks: Marks,
     bands: Option<Vec<BandMark>>,
-    raster: Option<Raster>,
+    score: Option<Score>,
 }
 
 /// The meter's box on top, the same on every strip, and the row of switches under it. A strip
@@ -235,8 +235,8 @@ fn meter(
         Control::new(
             ControlId::action(View::Mixer, "meter", ControlOwner::Track(strip)),
             Id::StripMeter,
-            match (face.raster, face.bands) {
-                (Some(raster), _) => Meter::raster(&app.theme, raster, state),
+            match (face.score, face.bands) {
+                (Some(score), _) => Meter::score(&app.theme, score, state),
                 (None, Some(bands)) => Meter::bands(&app.theme, bands, state),
                 (None, None) => Meter::new(&app.theme, face.marks, state),
             },
@@ -264,8 +264,8 @@ pub(crate) fn capture(app: &mut App) {
         crate::meter_bands::capture::hold(app, &scene);
         return;
     }
-    if let Some(scene) = crate::meter_raster::capture::scene() {
-        crate::meter_raster::capture::hold(app, &scene);
+    if let Some(scene) = crate::meter_score::capture::scene() {
+        crate::meter_score::capture::hold(app, &scene);
         return;
     }
     if std::env::var_os("QTABLE_CAPTURE_METER").is_none() {
@@ -589,7 +589,7 @@ fn hold_states(app: &mut App, scene: &str, main_state: Option<&str>) {
         })
         .collect();
     let bands = crate::meter_bands::capture::scene().is_some();
-    let raster = crate::meter_raster::capture::scene().is_some();
+    let score = crate::meter_score::capture::scene().is_some();
     for (strip, pattern) in held {
         app.meter_flows
             .hold(strip, pattern.map_or_else(Flow::default, Flow::simulated));
@@ -597,10 +597,10 @@ fn hold_states(app: &mut App, scene: &str, main_state: Option<&str>) {
             app.meter_bands
                 .hold(strip, crate::meter_bands::capture::from_pattern(pattern));
         }
-        if raster {
-            app.meter_rasters.hold(
+        if score {
+            app.meter_scores.hold(
                 strip,
-                crate::meter_raster::capture::from_pattern(strip, pattern),
+                crate::meter_score::capture::from_pattern(strip, pattern),
             );
         }
     }
@@ -800,6 +800,7 @@ mod tests {
                     kind: MessageKind::Event,
                     pattern: Some(Pattern::Hits(2.0)),
                     age: 1.0,
+                    sent: None,
                 })
                 .collect();
             app.meter_bands.hold(strip, held);
@@ -818,47 +819,48 @@ mod tests {
     }
 
     #[test]
-    fn the_settings_choice_can_give_every_strip_the_raster_of_its_own_marks() {
-        use crate::control::meter_raster::{MarkLook, Raster, RasterMark};
+    fn the_settings_choice_can_give_every_strip_a_score_of_its_own_addresses() {
+        use crate::control::meter_score::{Form, Lane};
         use crate::meter_setting::MeterChoice;
         let (mut app, strips) = four_kinds();
         for (index, strip) in strips.into_iter().enumerate() {
-            let marks = (0..=index)
-                .map(|row| RasterMark {
-                    age: 0.1,
-                    row,
-                    look: MarkLook::Tick,
-                })
-                .collect();
-            app.meter_rasters
-                .hold(strip, Raster::new(index + 1, false, marks));
+            let lane = Lane {
+                form: Form::Number,
+                sends: Vec::new(),
+                before: None,
+            };
+            let score = Score {
+                now: 0.0,
+                lanes: vec![lane; index + 1].into(),
+                word: None,
+            };
+            app.meter_scores.hold(strip, score);
             assert!(
-                face(&app, strip).raster.is_none(),
+                face(&app, strip).score.is_none(),
                 "Peak and flow by default"
             );
         }
         let _ = app.remote.set_meter(MeterChoice::RasterScope);
         for (index, strip) in strips.into_iter().enumerate() {
             let face = face(&app, strip);
-            let raster = face.raster.expect("a raster");
-            assert_eq!(raster.rows, index + 1, "each strip draws its own rows");
-            assert_eq!(raster.marks.len(), index + 1);
+            let score = face.score.expect("a Score");
+            assert_eq!(score.lanes.len(), index + 1, "each strip draws its own");
             assert!(face.bands.is_none(), "one kind at a time");
         }
         let _ = app.remote.set_meter(MeterChoice::AddressBands);
         for strip in strips {
-            assert!(face(&app, strip).raster.is_none());
+            assert!(face(&app, strip).score.is_none());
         }
     }
 
     #[test]
-    fn a_strip_with_nothing_in_the_window_draws_an_empty_raster_in_the_same_box() {
+    fn a_strip_that_has_sent_nothing_draws_an_empty_score_in_the_same_box() {
         use crate::meter_setting::MeterChoice;
         let (mut app, strips) = four_kinds();
         let _ = app.remote.set_meter(MeterChoice::RasterScope);
         for strip in strips {
-            let raster = face(&app, strip).raster.expect("a raster");
-            assert!(raster.marks.is_empty());
+            let score = face(&app, strip).score.expect("a Score");
+            assert!(score.lanes.is_empty());
             assert_eq!(
                 rectangles(&app, strip)
                     .iter()
@@ -893,6 +895,7 @@ mod tests {
                     kind: MessageKind::Parameter,
                     pattern: None,
                     age: 0.0,
+                    sent: None,
                 })
                 .collect();
             app.meter_bands.hold(strip, held);
@@ -1389,6 +1392,7 @@ mod tests {
                 kind: MessageKind::Event,
                 pattern: Some(Pattern::Hits(2.0)),
                 age: 1.0,
+                sent: None,
             })
             .collect();
         app.meter_bands.hold(strip, held);

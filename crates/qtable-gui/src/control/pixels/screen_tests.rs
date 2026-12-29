@@ -437,6 +437,7 @@ impl Bands {
             flow: 0.5,
             column: 0.5,
             foot: 1.0,
+            sent: None,
         };
         crate::control::Meter::bands(&self.0, vec![band; self.1], Default::default())
     }

@@ -20,7 +20,7 @@ pub(crate) struct App {
     /// state, not part of the set.
     pub(crate) meter_flows: crate::meter_flow::Flows,
     pub(crate) meter_bands: crate::meter_bands::Bands,
-    pub(crate) meter_rasters: crate::meter_raster::Rasters,
+    pub(crate) meter_scores: crate::meter_score::Scores,
     pub(crate) tempo_input: String,
     /// The set's tempo as the last Tick left the Tempo field. A launched scene's tempo can reach
     /// the set through any command (each calls `Engine::follow_transport` first), so the Tick
@@ -112,16 +112,16 @@ impl App {
         self.remote.meter() == crate::meter_setting::MeterChoice::AddressBands
     }
 
-    /// Whether the meters draw the raster of the last 2 s (the Settings choice).
-    pub(crate) fn meters_draw_raster(&self) -> bool {
+    /// Whether the meters draw Score, the last 2 s (the Settings choice).
+    pub(crate) fn meters_draw_score(&self) -> bool {
         self.remote.meter() == crate::meter_setting::MeterChoice::RasterScope
     }
 
     /// Whether the kind of meter in use has anything moving: the tick runs fast until nothing
     /// does. The other kinds' marks keep stepping in `update`, but nothing shows them.
     pub(crate) fn meter_animating(&self) -> bool {
-        if self.meters_draw_raster() {
-            self.meter_rasters.animating()
+        if self.meters_draw_score() {
+            self.meter_scores.animating()
         } else if self.meters_draw_bands() {
             self.meter_bands.animating()
         } else {
@@ -142,7 +142,7 @@ impl App {
             meter_focus: None,
             meter_flows: Default::default(),
             meter_bands: Default::default(),
-            meter_rasters: Default::default(),
+            meter_scores: Default::default(),
             engine,
             remote: Default::default(),
             snapshot,
@@ -273,7 +273,7 @@ impl App {
         self.meter_cleared.clear_all(std::time::Instant::now());
         self.meter_flows.reset(&self.snapshot.meters);
         self.meter_bands.reset();
-        self.meter_rasters.reset();
+        self.meter_scores.reset();
         self.tempo_input = format_tempo(self.project().tempo.bpm());
         self.status = status::StatusLine::for_project(self.project());
         self.mark_saved();

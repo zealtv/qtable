@@ -351,6 +351,7 @@ fn banded(count: usize, enabled: bool) -> Hosted<Meter, u8, TestKey> {
         flow: 0.5,
         column: 0.5,
         foot: 0.0,
+        sent: None,
     };
     let mut program = hosted(
         Meter::bands(&LIVE_DARK, vec![mark; count], MeterState::default()),
@@ -1237,6 +1238,7 @@ fn boxed_controls_share_the_row_height_in_every_state_and_typography() {
                                 absolute: None,
                                 subject: None,
                                 end_when_idle: false,
+                                flash: None,
                             },
                         )
                         .role(role)

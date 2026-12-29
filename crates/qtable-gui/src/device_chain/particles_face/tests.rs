@@ -152,7 +152,7 @@ fn the_columns_stand_a_gutter_apart_and_nothing_in_them_overlaps() {
             assert_eq!(foot, layout::COLUMN_FOOT, "{mode:?} {heading}");
         }
     }
-    const { assert!(layout::FOOT.y > layout::COLUMN_FOOT) };
+    const { assert!(layout::FOOT.y >= layout::COLUMN_FOOT + detail::CONTROL_GAP) };
 }
 
 #[test]
@@ -995,7 +995,7 @@ fn health_counts_show_without_expanding_the_device() {
     // before the stream runs.
     let foot = |boxes: &[Rectangle]| {
         let wide = layout::WIDTH - 2.0 * detail::DEVICE_BODY_INSET;
-        let line = |r: &&Rectangle| r.width == wide && r.height == detail::CONTROL_HEIGHT;
+        let line = |r: &&Rectangle| r.width == wide && r.height == layout::FOOT.height;
         *boxes.iter().find(line).expect("the foot line")
     };
     let at = foot(&face_boxes(&app, device));
@@ -1016,7 +1016,7 @@ fn the_counts_keep_their_places_from_none_to_99_and_only_a_count_above_0_stands_
         let (pixels, width, _) = rendered_face(app, device);
         let top = layout::FOOT.y as usize;
         let brightest = |x| {
-            (top + 2..top + 18)
+            (top + 2..top + layout::FOOT.height as usize - 2)
                 .map(|y| pixels[(y * width + x) * 4])
                 .max()
         };

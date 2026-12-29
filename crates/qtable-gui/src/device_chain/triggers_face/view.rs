@@ -53,7 +53,11 @@ pub(in crate::device_chain) fn view<'a>(
     let foot = if device.expanded {
         foot::typing(app, device, list, track, on, location)
     } else {
-        foot::line(app, device.id, location)
+        // Lower than the open foot's fields: it stands on their lower edge.
+        container(foot::line(app, device.id, location))
+            .height(detail::TRIGGERS_FOOT_HEIGHT)
+            .align_y(iced::alignment::Vertical::Bottom)
+            .into()
     };
     let face = column![
         band(app, device, list, track),

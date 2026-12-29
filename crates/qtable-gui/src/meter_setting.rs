@@ -6,7 +6,7 @@ use qtable_engine::meter::MeterKind;
 use serde::{Deserialize, Serialize};
 
 /// A meter kind as the settings file stores it. The variant names are the file's words, so
-/// renaming one breaks files already written.
+/// renaming one breaks files already written: Score kept the word of the raster it replaced.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum MeterChoice {
     #[default]
@@ -47,7 +47,7 @@ pub(crate) const fn offered(choice: MeterChoice) -> Offered {
         label: match choice {
             MeterChoice::PeakFlow => "Peak and flow",
             MeterChoice::AddressBands => "Address bands",
-            MeterChoice::RasterScope => "Raster and scope",
+            MeterChoice::RasterScope => "Score",
         },
     }
 }
@@ -76,7 +76,7 @@ mod tests {
             ]
         );
         assert_eq!(offered(MeterChoice::AddressBands).label, "Address bands");
-        assert_eq!(offered(MeterChoice::RasterScope).label, "Raster and scope");
+        assert_eq!(offered(MeterChoice::RasterScope).label, "Score");
     }
 
     #[test]

@@ -500,7 +500,7 @@ fn the_line_takes_the_foot_of_the_closed_face_and_opening_the_editor_moves_no_ce
     let bottom = (detail::DEVICE_TITLE_HEIGHT + detail::DEVICE_BODY_HEIGHT) as usize - 4;
     assert_eq!(
         display_rows(&app, id),
-        (bottom - 20..bottom).collect::<Vec<_>>()
+        (bottom - message::HEIGHT as usize..bottom).collect::<Vec<_>>()
     );
     let on_face = |places: Vec<(ControlId, Rectangle)>| -> Vec<Rectangle> {
         let face = places.into_iter().filter(|(control, _)| {
@@ -517,7 +517,10 @@ fn the_line_takes_the_foot_of_the_closed_face_and_opening_the_editor_moves_no_ce
     let cells = on_face(places(&app, id));
     assert!(cells.len() >= 8, "{cells:?}");
     for cell in &cells {
-        assert!(cell.y + cell.height <= (bottom - 20) as f32, "{cell:?}");
+        assert!(
+            cell.y + cell.height <= bottom as f32 - message::HEIGHT - detail::CONTROL_GAP,
+            "{cell:?}"
+        );
     }
     expand(&mut app, id, true);
     assert_eq!(display_rows(&app, id), [0; 0], "the line gives way");

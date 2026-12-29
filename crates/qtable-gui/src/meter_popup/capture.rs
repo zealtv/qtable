@@ -11,7 +11,7 @@
 //! - `overview-flow`: Peak and flow, the strip's overview: the addresses it has sent to since
 //!   the popup opened (the engine keeps the table for the open popup's strip).
 //! - `overview-many`: the same with sixteen addresses and "other".
-//! - `overview-raster`: Raster and scope, the strip's overview (its feed holds the addresses).
+//! - `overview-score`: Score, the strip's overview (its feed holds the addresses).
 //! - `overview-bands`: Address bands, a click beside the bands: the same overview.
 use super::{Open, Target};
 use crate::app::App;
@@ -238,7 +238,7 @@ fn contents(scene: &str) -> (MeterChoice, Vec<Spec>, Option<Spec>, Target) {
             Some(folded()),
             Target::Other,
         ),
-        "overview-raster" => (MeterChoice::RasterScope, pad(), None, Target::Overview),
+        "overview-score" => (MeterChoice::RasterScope, pad(), None, Target::Overview),
         "overview-bands" => (MeterChoice::AddressBands, pad(), None, Target::Overview),
         "overview-many" => (
             MeterChoice::PeakFlow,
@@ -348,14 +348,15 @@ pub(crate) fn hold(app: &mut App) {
             kind: s.kind,
             pattern: pattern(s),
             age: s.age,
+            sent: None,
         })
         .collect();
     app.meter_bands.hold(strip, held);
     app.meter_flows
         .hold(strip, Flow::simulated(Pattern::Stream(40.0)));
-    app.meter_rasters.hold(
+    app.meter_scores.hold(
         strip,
-        crate::meter_raster::capture::from_pattern(strip, Some(Pattern::Stream(40.0))),
+        crate::meter_score::capture::from_pattern(strip, Some(Pattern::Stream(40.0))),
     );
 }
 

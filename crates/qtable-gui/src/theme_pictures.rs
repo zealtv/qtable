@@ -37,9 +37,11 @@ use qtable_engine::edit::ProjectEdit;
 use qtable_engine::engine::{Command, Engine, TriggeredSlot};
 use qtable_engine::model::{BeatTime, NewDevice, TrackId};
 
+mod foot_tests;
 mod frame_cost;
 mod ink_tests;
 mod scenes;
+mod selected_tests;
 mod swap_tests;
 
 /// Two pixels to the point, as on the Macs the app is mostly used on.

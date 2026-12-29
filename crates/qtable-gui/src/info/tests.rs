@@ -207,6 +207,7 @@ fn hovering_a_path_field_records_its_subject_and_the_view_builds() {
                 absolute: None,
                 subject: Subject::Path(track),
                 end_when_idle: false,
+                flash: None,
             },
         )
         .role(SizeRole::Fill),

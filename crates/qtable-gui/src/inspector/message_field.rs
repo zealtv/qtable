@@ -168,6 +168,7 @@ fn field<'a>(
                         absolute: None,
                         subject,
                         end_when_idle: false,
+                        flash: None,
                     },
                 )
                 .role(SizeRole::Fill)

@@ -1228,6 +1228,13 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
             control.state.enabled.then_some(on_focus),
             control.kind.absolute.is_some(),
             (control.kind.end_when_idle).then(|| (value.to_owned(), iced::Pixels(size as f32))),
+        )
+        .flash(
+            (control.kind.flash.clone()).map(|piece| super::path_field::Flash {
+                value: value.to_owned(),
+                piece,
+                size: iced::Pixels(size as f32),
+            }),
         );
         help::widget_with(
             Element::from(frame),
@@ -1269,7 +1276,23 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         &self,
         tabs: impl IntoIterator<Item = (Control<ViewTab, Key>, M)>,
     ) -> Element<'e, M> {
-        let mut bar = iced::widget::row![].spacing(self.theme.pixels.line(1.0));
+        self.tabs_along(super::rule::Axis::Horizontal, tabs)
+    }
+
+    /// `view_tabs` one under another, as Live's Settings window has them at its left.
+    pub(crate) fn view_tab_column<'e, M: ControlMessage<Key> + 'e>(
+        &self,
+        tabs: impl IntoIterator<Item = (Control<ViewTab, Key>, M)>,
+    ) -> Element<'e, M> {
+        self.tabs_along(super::rule::Axis::Vertical, tabs)
+    }
+
+    fn tabs_along<'e, M: ControlMessage<Key> + 'e>(
+        &self,
+        axis: super::rule::Axis,
+        tabs: impl IntoIterator<Item = (Control<ViewTab, Key>, M)>,
+    ) -> Element<'e, M> {
+        let mut bar: Vec<Element<'e, M>> = vec![];
         let mut rule = None;
         for (control, on_press) in tabs {
             let looks = Looks::of(&control.kind, &self.theme, control.state);
@@ -1295,9 +1318,14 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
                 widget = widget.on_press(on_press.clone());
             }
             let widget = self.help(widget, control.identity.clone());
-            bar = bar.push(self.wrap_enter(control.id, control.state, widget, on_press));
+            bar.push(self.wrap_enter(control.id, control.state, widget, on_press));
         }
         let rule = rule.unwrap_or(self.theme.control_contrast_frame);
+        let line = self.theme.pixels.line(1.0);
+        let bar: Element<'e, M> = match axis {
+            super::rule::Axis::Horizontal => iced::widget::row(bar).spacing(line).into(),
+            super::rule::Axis::Vertical => iced::widget::column(bar).spacing(line).into(),
+        };
         container(bar)
             .padding(self.theme.pixels.line(1.0))
             .style(move |_| container::Style {

@@ -129,9 +129,11 @@ const PAIRS: &[(&str, &[&str])] = &[
             "detail_view_background",
             "lane_alternate",
             "pad_background",
+            // A selected value's own ground.
+            "selection_background",
         ],
     ),
-    ("value_ink", &["value_box"]),
+    ("value_ink", &["value_box", "selection_background"]),
     // Marks and frames that say how something stands.
     (
         "mark_frame",

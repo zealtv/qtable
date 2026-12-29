@@ -268,11 +268,26 @@ fn of_variable<'a>(
         None => Default::default(),
     };
     let end = if rows.is_empty() { "." } else { ":" };
-    column![
-        head,
+    let placed = surface(app, id).is_some_and(|(_, s)| super::is_placed(s, &variable.key));
+    let take_out = app.controls().about(subject).button(
+        Control::new(
+            ControlId::action(location, "target-take-out", ControlOwner::Device(id)),
+            Id::SurfaceTakeOutOfPath,
+            Button {
+                face: Face::Text("Remove from Path".into()),
+                latched: false,
+            },
+        )
+        .enabled(placed),
+        msg(Action::TakeOutOfPath(id, variable.key.clone())),
+    );
+    let says = row![
         words(app, format!("One value, shared. It {fills}{end}")),
-        overview::view(app, id, rows),
+        Space::new().width(Length::Fill),
+        take_out,
     ]
-    .spacing(detail::CONTROL_GAP)
-    .into()
+    .align_y(iced::Alignment::Center);
+    column![head, says, overview::view(app, id, rows),]
+        .spacing(detail::CONTROL_GAP)
+        .into()
 }

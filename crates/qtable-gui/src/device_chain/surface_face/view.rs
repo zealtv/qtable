@@ -132,6 +132,9 @@ fn target_path<'a>(
                 absolute: None,
                 subject: track.map(|track| Subject::TargetPath(track, id)),
                 end_when_idle: true,
+                flash: (app.device_chain.placed.as_ref())
+                    .filter(|placed| placed.device == id && placed.lit(std::time::Instant::now()))
+                    .map(|placed| placed.piece.clone()),
             },
         )
         .invalid(app.drafts.errors.contains_key(&key)),
@@ -172,7 +175,7 @@ fn definition<'a>(app: &'a App, id: DeviceId, location: View) -> Option<Element<
     Some(labelled(controls, header.label(), State::default(), field))
 }
 
-/// + Event, + Param and + Var, under the open face.
+/// + Event, + Param and + Var, under the open face and as high as the closed one's line.
 pub(super) fn adds<'a>(app: &'a App, id: DeviceId, location: View) -> Element<'a, Message> {
     let button = |label: &'static str, name: &'static str, help: Id, action: Action| {
         app.controls().button(
@@ -184,7 +187,9 @@ pub(super) fn adds<'a>(app: &'a App, id: DeviceId, location: View) -> Element<'a
                     latched: false,
                 },
             )
-            .role(SizeRole::Fill),
+            .role(SizeRole::Row {
+                height: super::message::HEIGHT,
+            }),
             msg(action),
         )
     };
@@ -239,6 +244,7 @@ pub(super) fn own_path<'a>(
                 absolute: Some(absolute),
                 subject: Subject::SurfaceEntry(EntryRef::surface(parameter, track.id, id, key)),
                 end_when_idle: false,
+                flash: None,
             },
         )
         .invalid(app.drafts.errors.contains_key(&path_key)),

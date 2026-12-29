@@ -31,7 +31,8 @@ pub(crate) mod measure;
 pub(crate) mod menu;
 pub(crate) mod meter;
 pub(crate) mod meter_bands;
-pub(crate) mod meter_raster;
+mod meter_letters;
+pub(crate) mod meter_score;
 pub(crate) mod multi_select;
 mod number_input;
 pub(crate) mod option_list;
@@ -45,6 +46,7 @@ pub(crate) mod pointer;
 pub(crate) mod points_display;
 pub(crate) mod reach;
 pub(crate) mod rule;
+mod selected;
 pub(crate) mod slider;
 pub(crate) mod span;
 pub(crate) mod steady;
@@ -192,7 +194,7 @@ impl<K: ControlKind, Key: ControlKey> Control<K, Key> {
     }
 }
 
-fn hash(of: impl std::hash::Hash) -> u64 {
+pub(crate) fn hash(of: impl std::hash::Hash) -> u64 {
     use std::hash::{DefaultHasher, Hasher};
     let mut hasher = DefaultHasher::new();
     of.hash(&mut hasher);

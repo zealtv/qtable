@@ -2,6 +2,10 @@ use super::*;
 use crate::control::meter::{BOX_HEIGHT, BOX_WIDTH, fault_cell, interior, position};
 use crate::control::pixels::Frame;
 
+fn inks() -> Inks {
+    Inks::of(&crate::control::LIVE_DARK)
+}
+
 fn the_box() -> Rectangle {
     Rectangle::with_size(Size::new(BOX_WIDTH, BOX_HEIGHT))
 }
@@ -12,6 +16,7 @@ fn at(kind: BandKind, position: f32) -> BandMark {
         flow: position,
         column: position,
         foot: 0.0,
+        sent: None,
     }
 }
 
@@ -97,7 +102,7 @@ fn a_box_too_narrow_for_its_bands_draws_nothing_outside_itself() {
         let renderer = crate::grid::test_renderer();
         let mut frame = Frame::new(&renderer, crate::control::pixels::Pixels::UNFITTED, size);
         let marks = vec![at(BandKind::Event, 1.0); 17];
-        paint(&mut frame, bounds, &marks, Color::WHITE);
+        paint(&mut frame, bounds, &marks, &inks(), Color::WHITE, false);
         let _ = frame.into_geometry();
     }
 }
@@ -220,6 +225,7 @@ fn the_dim_column_stands_over_a_shorter_bar_for_a_parameter_that_hit_once() {
         flow: position(2.0),
         column: position(30.0),
         foot: 0.0,
+        sent: None,
     };
     let band = rects(the_box(), 0, 3, mark);
     assert!(band.column.unwrap().height > band.bar.unwrap().height);
@@ -227,12 +233,12 @@ fn the_dim_column_stands_over_a_shorter_bar_for_a_parameter_that_hit_once() {
 
 #[test]
 fn the_foot_is_faint_at_rest_lit_after_a_send_and_in_between_on_the_way_down() {
-    assert_eq!(foot_alpha(0.0), FOOT_FAINT);
-    assert_eq!(foot_alpha(1.0), FOOT_LIT);
-    assert!(foot_alpha(0.5) > FOOT_FAINT && foot_alpha(0.5) < FOOT_LIT);
-    assert!(foot_alpha(0.25) < foot_alpha(0.75));
+    assert_eq!(foot_alpha(0.0, false), FOOT_FAINT);
+    assert_eq!(foot_alpha(1.0, false), FOOT_LIT);
+    assert!(foot_alpha(0.5, false) > FOOT_FAINT && foot_alpha(0.5, false) < FOOT_LIT);
+    assert!(foot_alpha(0.25, false) < foot_alpha(0.75, false));
     for odd in [f32::NAN, f32::INFINITY, -3.0, 9.0] {
-        let alpha = foot_alpha(odd);
+        let alpha = foot_alpha(odd, false);
         assert!((FOOT_FAINT..=FOOT_LIT).contains(&alpha), "{odd}: {alpha}");
     }
     // A band that has never been lit still has its foot: a quiet address stays visible.
@@ -255,8 +261,22 @@ fn odd_readings_and_every_look_paint() {
         .into_iter()
         .map(|(kind, position)| at(kind, position))
         .collect();
-        paint(&mut frame, Rectangle::with_size(size), &marks, Color::WHITE);
-        paint(&mut frame, Rectangle::with_size(size), &[], Color::WHITE);
+        paint(
+            &mut frame,
+            Rectangle::with_size(size),
+            &marks,
+            &inks(),
+            Color::WHITE,
+            false,
+        );
+        paint(
+            &mut frame,
+            Rectangle::with_size(size),
+            &[],
+            &inks(),
+            Color::WHITE,
+            true,
+        );
         let _ = frame.into_geometry();
     }
 }
@@ -308,4 +328,43 @@ fn a_press_beside_the_bands_or_outside_the_drawing_area_finds_none() {
     assert_eq!(band_at(the_box(), 4, Point::new(layout.left, -3.0)), None);
     // No bands, no band.
     assert_eq!(band_at(the_box(), 0, Point::new(40.0, mid)), None);
+}
+
+#[test]
+fn a_colour_s_foot_has_a_rule_over_it_and_every_height_but_the_top_is_its_neighbour_s() {
+    let bounds = the_box();
+    let height = |rects: &BandRects| rects.column.map_or(0.0, |column| column.height);
+    for step in 0..=100 {
+        let plain = at(BandKind::Parameter, step as f32 / 100.0);
+        let coloured = BandMark {
+            sent: Some([1.0, 0.0, 0.0]),
+            ..plain
+        };
+        let (plain, coloured) = (rects(bounds, 0, 2, plain), rects(bounds, 1, 2, coloured));
+        assert_eq!(plain.rule, None);
+        let rule = coloured.rule.expect("a rule");
+        assert_eq!(coloured.foot.y, plain.foot.y);
+        assert_eq!((rule.y + rule.height, rule.height), (coloured.foot.y, 1.0));
+        let tops = [&plain, &coloured].map(|rects| rects.column.map_or(bounds.height, |c| c.y));
+        assert!(tops[1] >= ceiling(bounds), "clear of the fault cell");
+        if let Some(column) = coloured.column {
+            assert_eq!(
+                rule.y - column.y - column.height,
+                1.0,
+                "a gap over the rule"
+            );
+        }
+        let most = plain.foot.y - 1.0 - ceiling(bounds) - 1.0;
+        assert_eq!(height(&coloured), height(&plain).min(most));
+    }
+}
+
+#[test]
+fn a_colour_s_foot_fades_less_far_and_is_veiled_where_the_strip_sends_nowhere() {
+    assert_eq!((foot_alpha(1.0, true), foot_alpha(0.0, true)), (1.0, 0.45));
+    assert!(foot_alpha(0.0, true) > foot_alpha(0.0, false));
+    let red = [1.0, 0.0, 0.0];
+    let (sent, veiled) = (inks().sent(red, false), inks().sent(red, true));
+    assert_eq!([sent.r, sent.g, sent.b], red);
+    assert!(veiled.r < 0.5 && veiled.r > veiled.g, "{veiled:?}");
 }

@@ -22,6 +22,9 @@ pub enum SurfaceEdit {
     /// the Surface again; the report counts them (`unpinned_hits`). Refused while an argument
     /// takes it.
     RemoveVariable(VariableKey),
+    /// Take a path variable's braces out of the Target Path and keep the variable, for the arguments and
+    /// messages that take it. Hits keep the values they pin. Typing `{name}` in the path puts it back.
+    TakeVariableOutOfPath(VariableKey),
     /// Rename a path variable, rewriting its braces in the Target Path and each message on the
     /// track that reads it by name (`{var.box}`; decided 2026-12-22), which the report counts
     /// (`renamed_messages`). Hits refer to its key, so they keep their values. A message whose
@@ -106,6 +109,14 @@ pub(super) fn apply(
                 Path::checked_by_caller(remove_braces(instance.path.as_str(), &gone.name));
             instance.validate_path(validate_address)?;
             return Ok(unpin(track, device));
+        }
+        SurfaceEdit::TakeVariableOutOfPath(key) => {
+            let instance = instance_mut(track, device);
+            let index = variable_index(instance, &key)?;
+            let name = &instance.variables[index].name;
+            let path = remove_braces(instance.path.as_str(), name);
+            instance.path = Path::checked_by_caller(path);
+            instance.validate_path(validate_address)?;
         }
         SurfaceEdit::RenameVariable { variable, name } => {
             return rename_variable(project, id, device, &variable, &name);

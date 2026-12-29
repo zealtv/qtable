@@ -38,7 +38,7 @@ mod display;
 mod editor;
 mod foot;
 pub(super) mod layout;
-pub(super) mod messages;
+pub(crate) mod messages;
 pub(crate) mod points;
 pub(super) mod readout;
 mod view;

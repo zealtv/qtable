@@ -50,6 +50,7 @@ fn control(theme: Theme, kind: &str, refused: bool) -> Element<'static, TestMess
                 absolute: switch.then_some(false),
                 subject: qtable_engine::model::TrackId(1),
                 end_when_idle: false,
+                flash: None,
             };
             let control = Control::new(id, help, path).invalid(refused);
             let (submit, focus) = (TestMessage::Commit, TestMessage::Tick);
@@ -67,7 +68,11 @@ fn control(theme: Theme, kind: &str, refused: bool) -> Element<'static, TestMess
 
 /// The size a control takes, and its pixels by row, `scale` of them to the point.
 fn drawn(theme: Theme, kind: &str, refused: bool, scale: usize) -> (Size, Vec<Vec<[u8; 4]>>) {
-    let mut element = control(theme, kind, refused);
+    pixels(control(theme, kind, refused), scale)
+}
+
+/// The size `element` takes in `ROOM`, and its pixels by row, `scale` of them to the point.
+pub(super) fn pixels<M>(mut element: Element<'_, M>, scale: usize) -> (Size, Vec<Vec<[u8; 4]>>) {
     let mut renderer = crate::grid::test_renderer();
     let mut tree = Tree::new(&element);
     let limits = layout::Limits::new(Size::ZERO, ROOM);
@@ -95,7 +100,7 @@ fn drawn(theme: Theme, kind: &str, refused: bool, scale: usize) -> (Size, Vec<Ve
 }
 
 /// How many pixels from the start of `line` hold its first one's colour.
-fn run(line: impl Iterator<Item = [u8; 4]>) -> usize {
+pub(super) fn run(line: impl Iterator<Item = [u8; 4]>) -> usize {
     let mut line = line.peekable();
     let first = *line.peek().expect("a pixel");
     line.take_while(|pixel| *pixel == first).count()

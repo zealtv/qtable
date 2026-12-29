@@ -162,14 +162,14 @@ pub(crate) fn framed<'a, M: 'a>(
         .padding(theme.pixels.line(detail::DEVICE_CELL_EDGE))
         .style(move |_| container::Style {
             background: Some(theme.detail_view_background.into()),
-            border: iced::Border {
-                color: if selected {
-                    theme.selection_ink
-                } else {
-                    theme.rule_ink(Level::Group)
-                },
-                width: theme.pixels.line(detail::DEVICE_CELL_EDGE),
-                radius: crate::style::detail::CORNER_CELL.into(),
+            border: if selected {
+                theme.selected_edge(detail::CORNER_CELL)
+            } else {
+                iced::Border {
+                    color: theme.rule_ink(Level::Group),
+                    width: theme.pixels.line(detail::DEVICE_CELL_EDGE),
+                    radius: detail::CORNER_CELL.into(),
+                }
             },
             ..Default::default()
         })
@@ -194,7 +194,8 @@ pub(crate) fn foot<'a, M: 'a>(theme: Theme, line: impl Into<Element<'a, M>>) -> 
         .into()
 }
 
-pub(crate) const FOOT_HEIGHT: f32 = detail::CONTROL_HEIGHT;
+/// Lower than a control, so that it stands clear of what is over it (decided 2026-12-28).
+pub(crate) const FOOT_HEIGHT: f32 = 16.0;
 
 /// The height of a heading and its rule.
 pub(crate) const HEADING_HEIGHT: f32 = detail::DEVICE_HEADING_ROW + detail::DEVICE_CELL_EDGE;

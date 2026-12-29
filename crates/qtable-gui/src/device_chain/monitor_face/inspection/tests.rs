@@ -141,6 +141,7 @@ fn right_click_in_both_views_grabs_the_drawn_message_and_survives_refresh_and_cl
             &mut app,
             &keyboard::Key::Named(keyboard::key::Named::Escape),
             keyboard::Modifiers::default(),
+            false,
             true,
         );
         assert!(taken.is_some());

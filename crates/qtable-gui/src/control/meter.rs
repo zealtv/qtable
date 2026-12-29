@@ -9,7 +9,7 @@
 //! kind reuses them: `Ink` colours the marks (or darkens the whole well), and the fault cell sits
 //! in the box's top right corner. A press takes no focus; it clears a latched dropped mark.
 use super::meter_bands::{self, BandMark};
-use super::meter_raster::{self, Raster};
+use super::meter_score::{self, Inks, Score};
 use super::theme::{faded, shade, tint};
 use super::{ControlKind, Interaction, Look, SizeRole, State, Theme};
 use crate::control::pixels::{Frame, Pixels};
@@ -92,10 +92,10 @@ pub(crate) struct Meter {
     pub marks: Marks,
     /// The strip's address bands, when the meter draws that kind (`control::meter_bands`);
     /// then `marks` goes undrawn.
-    pub bands: Option<Vec<BandMark>>,
-    /// The strip's last 2 s of sends, when the meter draws that kind (`control::meter_raster`);
-    /// then neither `marks` nor `bands` is drawn.
-    pub raster: Option<Raster>,
+    pub bands: Option<(Vec<BandMark>, Inks)>,
+    /// The strip's last 2 s of sends, when the meter draws that kind (`control::meter_score`), with
+    /// the theme's inks for them; then neither `marks` nor `bands` is drawn.
+    pub score: Option<(Score, Inks)>,
     pub state: MeterState,
     /// The fault cell's colours, resolved when the strip builds the meter: dropped on the
     /// left half, deferring on the right (the mockups' order).
@@ -108,7 +108,7 @@ impl Meter {
         Self {
             marks,
             bands: None,
-            raster: None,
+            score: None,
             state,
             cell: [theme.dropped(), theme.deferring()],
             pixels: theme.pixels,
@@ -118,15 +118,15 @@ impl Meter {
     /// A meter that draws address bands, left to right, in the box.
     pub(crate) fn bands(theme: &Theme, bands: Vec<BandMark>, state: MeterState) -> Self {
         Self {
-            bands: Some(bands),
+            bands: Some((bands, Inks::of(theme))),
             ..Self::new(theme, Marks::default(), state)
         }
     }
 
-    /// A meter that draws the raster of the last 2 s, in the box.
-    pub(crate) fn raster(theme: &Theme, raster: Raster, state: MeterState) -> Self {
+    /// A meter that draws Score, the last 2 s, in the box.
+    pub(crate) fn score(theme: &Theme, score: Score, state: MeterState) -> Self {
         Self {
-            raster: Some(raster),
+            score: Some((score, Inks::of(theme))),
             ..Self::new(theme, Marks::default(), state)
         }
     }
@@ -323,7 +323,7 @@ impl ControlKind for Meter {
     }
     /// The address band under the pointer, when the meter draws bands.
     fn part_at(&self, bounds: Rectangle, point: Point) -> Option<usize> {
-        let bands = self.bands.as_ref().filter(|_| self.raster.is_none())?;
+        let (bands, _) = self.bands.as_ref().filter(|_| self.score.is_none())?;
         // The bands stand in cells, and so must the point.
         let (size, cell) = self.pixels.cells(bounds.size());
         let point = Point::ORIGIN + (point - bounds.position()) * (1.0 / cell);
@@ -352,23 +352,21 @@ impl ControlKind for Meter {
 }
 
 impl Meter {
-    /// Whether the marks are a picture of cells (`Pixels::cells`): the bands' and the raster's are.
+    /// Whether the marks are a picture of cells (`Pixels::cells`): the bands' and Score's are.
     fn in_cells(&self) -> bool {
-        self.raster.is_some() || self.bands.is_some()
+        self.score.is_some() || self.bands.is_some()
     }
 
     /// Everything inside the well.
     fn paint_marks(&self, frame: &mut Frame, bounds: Rectangle, look: &Look) {
-        if let Some(raster) = &self.raster {
-            if raster.marks.is_empty() && self.state.ink == Ink::Nowhere {
+        let nowhere = self.state.ink == Ink::Nowhere;
+        if let Some((score, inks)) = &self.score {
+            meter_score::paint(frame, bounds, score, inks, look.accent, nowhere);
+        } else if let Some((bands, inks)) = &self.bands {
+            if bands.is_empty() && nowhere {
                 self.floor(frame, bounds, look);
             }
-            meter_raster::paint(frame, bounds, raster, look.accent);
-        } else if let Some(bands) = &self.bands {
-            if bands.is_empty() && self.state.ink == Ink::Nowhere {
-                self.floor(frame, bounds, look);
-            }
-            meter_bands::paint(frame, bounds, bands, look.accent);
+            meter_bands::paint(frame, bounds, bands, inks, look.accent, nowhere);
         } else {
             self.paint_level(frame, bounds, look);
         }
@@ -610,6 +608,7 @@ mod tests {
                 flow: n as f32 / 17.0,
                 column: 1.0,
                 foot: 0.5,
+                sent: None,
             })
             .collect();
         for ink in [Ink::Sending, Ink::Nowhere, Ink::Off] {
@@ -639,33 +638,38 @@ mod tests {
     }
 
     #[test]
-    fn every_state_paints_the_raster_inside_the_box_and_a_raster_meter_has_no_level_marks_or_bands()
-    {
-        use super::super::meter_raster::{MarkLook, Raster, RasterMark};
+    fn every_state_paints_score_inside_the_box_and_a_score_has_no_level_marks_or_bands() {
+        use super::super::meter_score::{Form, Lane, Look as Sent, Send};
         let renderer = crate::grid::test_renderer();
-        let marks: Vec<_> = (0..40)
-            .map(|n| RasterMark {
-                age: n as f32 / 20.0,
-                row: n % 17,
-                look: if n % 2 == 0 {
-                    MarkLook::Tick
-                } else {
-                    MarkLook::Trace(n as f32 / 40.0)
-                },
-            })
-            .collect();
+        let lane = |form, look| Lane {
+            form,
+            sends: (0..40)
+                .map(|n| Send {
+                    at: f64::from(n) / 20.0,
+                    look,
+                })
+                .collect(),
+            before: None,
+        };
+        let busy = Score {
+            now: 2.0,
+            lanes: vec![
+                lane(Form::Colour, Sent::Colour([1.0, 0.5, 0.0])),
+                lane(Form::Number, Sent::Stray { digits: 3 }),
+                lane(Form::Switch, Sent::Switch(true)),
+            ]
+            .into(),
+            word: None,
+        };
         for ink in [Ink::Sending, Ink::Nowhere, Ink::Off] {
             for (deferring, dropped) in [(false, false), (true, true)] {
-                for raster in [
-                    Raster::new(17, true, marks.clone()),
-                    Raster::new(0, false, Vec::new()),
-                ] {
+                for score in [busy.clone(), Score::default()] {
                     let state = MeterState {
                         ink,
                         faults: Faults { deferring, dropped },
                     };
-                    let meter = Meter::raster(&super::super::LIVE_DARK, raster, state);
-                    assert!(meter.raster.is_some() && meter.bands.is_none());
+                    let meter = Meter::score(&super::super::LIVE_DARK, score, state);
+                    assert!(meter.score.is_some() && meter.bands.is_none());
                     assert_eq!(meter.marks, Marks::default(), "no level marks come with it");
                     let size = Size::new(BOX_WIDTH, BOX_HEIGHT);
                     let mut frame =
@@ -678,13 +682,9 @@ mod tests {
         // The same box, the same states and colours as the other kinds.
         let state = MeterState::default();
         let level = Meter::new(&super::super::LIVE_DARK, Marks::default(), state);
-        let raster = Meter::raster(
-            &super::super::LIVE_DARK,
-            Raster::new(0, false, Vec::new()),
-            state,
-        );
-        assert_eq!(level.role(), raster.role());
-        assert_eq!(level.cell, raster.cell);
+        let score = Meter::score(&super::super::LIVE_DARK, Score::default(), state);
+        assert_eq!(level.role(), score.role());
+        assert_eq!(level.cell, score.cell);
     }
 
     #[test]

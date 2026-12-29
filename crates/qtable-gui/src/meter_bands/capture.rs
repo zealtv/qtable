@@ -8,6 +8,7 @@
 //! - `few`: four addresses, a cue, two parameters and a rare one that last sent a while ago.
 //! - `kinds`: three events and three parameters side by side, so segmented and solid read against
 //!   each other at several rates.
+//! - `colours`: two colours, in front of a word, a level and a cue.
 //! - `many`: 24 addresses, so sixteen bands and "other" (the engine's bound).
 //! - `dense`: 16 addresses all sending, and "other" too, on Outputs, Main and Groups; tracks keep
 //!   a few.
@@ -17,7 +18,7 @@
 use super::Held;
 use crate::app::App;
 use crate::meter_flow::Pattern::{self, Hits, Stream};
-use qtable_engine::model::TrackId;
+use qtable_engine::model::{PickedColour, TrackId};
 use qtable_engine::sent::MessageKind::{self, Event, Parameter};
 
 /// The scene `QTABLE_CAPTURE_METER_BANDS` names, if the variable is set.
@@ -32,6 +33,7 @@ fn held(address: &str, kind: MessageKind, pattern: Option<Pattern>, age: f32, ot
         kind,
         pattern,
         age,
+        sent: None,
     }
 }
 
@@ -151,6 +153,19 @@ fn scene_bands(scene: &str, index: usize, heavy: bool) -> Vec<Held> {
             held("/e/level", Parameter, Some(Stream(8.0)), 0.0, false),
             held("/f/level", Parameter, Some(Stream(100.0)), 0.0, false),
         ],
+        "colours" => {
+            let mut bands = vec![
+                held("/wash/rgb", Parameter, Some(Stream(30.0)), 0.0, false),
+                held("/key/rgb", Parameter, None, 6.0, false),
+                held("/fader/1", Parameter, Some(Stream(100.0)), 0.0, false),
+                held("/cue/go", Event, Some(Hits(1.0)), 0.3, false),
+                held("/title", Event, None, 2.0, false),
+            ];
+            let hue = PickedColour::new((index * 47 % 360) as f64, 0.8, 1.0);
+            bands[0].sent = Some(hue.rgb().map(|part| part as f32));
+            bands[1].sent = Some([1.0, 0.42, 0.1]);
+            bands
+        }
         "many" => bounded(index, 16, false),
         "dense" if heavy => bounded(index, 16, true),
         _ => scene_bands("few", index, false),

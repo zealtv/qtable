@@ -32,6 +32,7 @@ pub(crate) fn path(app: &App, track: TrackId) -> Element<'_, Message> {
                 absolute: None,
                 subject: Subject::Path(track),
                 end_when_idle: false,
+                flash: None,
             },
         )
         .role(SizeRole::Strip)

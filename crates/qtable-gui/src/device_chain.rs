@@ -192,6 +192,8 @@ pub(crate) struct State {
     pub hovered: Option<(DeviceId, surface_face::message::Touched)>,
     /// An entry dragged by its name on an expanded Surface's face.
     pub entry_drag: Option<surface_face::reorder::Drag>,
+    /// The braces + Var last wrote in a Target Path, which flash there.
+    pub placed: Option<surface_face::Placed>,
     pub particles: particles_face::State,
     /// Each Triggers device's selected row, and the Enter after an added row.
     pub triggers: triggers_face::State,

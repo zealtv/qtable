@@ -78,6 +78,31 @@ fn keyboard_anchor_uses_the_face_bottom_and_ignores_stale_replies() {
     );
 }
 
+/// Tab left the open list for the Tempo behind it, and Left and Delete acted on the grid.
+#[test]
+fn an_open_route_list_keeps_the_keys_it_has_no_use_for() {
+    use iced::keyboard::{Key, key::Named};
+    let mut app = app_with(3);
+    let owner = app.project().tracks[1].id;
+    send(&mut app, Message::Grid(grid::Action::Select(owner, 0)));
+    send(&mut app, Message::Edit(EditMessage::CreateSelectedClip));
+    app.open_route_dropdown(owner);
+    let mut window = crate::device_chain::typing_tests::Window::new(app);
+    let before = (
+        window.app.project().clone(),
+        window.app.selection.cell,
+        window.app.selection.clip,
+    );
+    for key in [Named::Tab, Named::ArrowLeft, Named::Delete] {
+        window.key(Key::Named(key));
+        assert_eq!(crate::number_box_tests::keyboard_in(&mut window), None);
+        assert_eq!(window.app.project(), &before.0, "{key:?}");
+        assert_eq!(window.app.selection.cell, before.1, "{key:?}");
+        assert_eq!(window.app.selection.clip, before.2, "{key:?}");
+        assert!(window.app.route_dropdown().is_some(), "{key:?}");
+    }
+}
+
 #[test]
 fn keyboard_moves_over_both_dividers_toggles_and_keeps_the_grid_selection() {
     use iced::keyboard::key::Named;

@@ -380,6 +380,7 @@ fn path<'a>(
         absolute: None,
         subject: Subject::Path(shown.track),
         end_when_idle: false,
+        flash: None,
     };
     let field = Control::new(
         ControlId::field(shown.location, key),

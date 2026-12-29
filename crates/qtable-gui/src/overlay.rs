@@ -6,9 +6,11 @@ use crate::context_menu::{MenuTarget, OpenMenu};
 use crate::control::double_click::Press;
 use crate::control::menu::{self, Anchor};
 use crate::messages::Message;
-use iced::widget::stack;
+use iced::widget::{container, stack};
 use iced::{Element, Size};
 use qtable_engine::model::TrackId;
+
+pub(crate) mod round;
 
 /// Width of a dropdown list, frame included.
 const DROPDOWN_W: f32 = 192.0;
@@ -74,6 +76,11 @@ impl App {
         if matches!(overlay, Overlay::Context(_)) {
             // The menu has the keyboard now, and what was clicked before it no longer does.
             self.control_focus.clear();
+        }
+        if let Overlay::Settings(tab) = &overlay {
+            // The pane has controls of its own: its shown tab is the selected one now, not what was
+            // clicked behind it, and Tab goes on from there.
+            self.control_focus.claim(tab.id());
         }
         self.overlay = Some(overlay);
     }
@@ -218,7 +225,7 @@ pub(crate) fn view<'a>(app: &'a App, window: Element<'a, Message>) -> Element<'a
         Some(Overlay::Dropdown(_) | Overlay::Chooser(_)) | None => None,
     };
     match layer {
-        Some(layer) => stack![window, layer].into(),
+        Some(layer) => stack![window, container(layer).id(round::LAYER)].into(),
         None => stack![window].into(),
     }
 }

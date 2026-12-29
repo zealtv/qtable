@@ -81,7 +81,8 @@ entries! {
     SurfaceParameter: "Parameter", "With the Surface expanded, click the name to select this parameter, double-click to rename it, drag to move it. Delete removes it. Up and Down move the selection.";
     SurfaceVariable: "Variable", "Its value fills its braces in the Target Path, and the arguments that take it. Pads, and hits that pin no value, use it; envelopes and mappings move it. A change sends nothing.";
     SurfaceStep: "Step Variable", "The value before or after this one in the variable's list. Every message that takes it follows. A change sends nothing.";
-    SurfaceAddVariable: "Add Variable", "Add a variable named var with values 0..3, and place it at the end of the Target Path as /{var}. Hits then pin a value or follow it.";
+    SurfaceAddVariable: "Add Variable", "Add a variable named var with values 0..3, and place it at the end of the Target Path as /{var}. Hits then pin a value or follow it. For an argument alone, take it out with Remove from Path.";
+    SurfaceTakeOutOfPath: "Remove from Path", "Take the variable's braces out of the Target Path and keep the variable, for an argument or a message. Hits keep their values. Type its name in braces in the Target Path to put it back.";
     SurfaceVariableName: "Variable Name", "Lower-case letters, digits, _ and -. Renaming follows in the Target Path, in arguments that take it and in messages that read it, such as {var.box}; hits keep their values.";
     SurfaceVariableValues: "Variable Values", "Ranges and names, by commas, in order: 0..48, all, g1 is 0 to 48 (both ends), then all and g1. The first is the default. Hits outside a new set follow again.";
     HitPath: "Variable Value", "This hit's value for the variable, in its address or an argument that takes it. Empty follows the Surface, shown dim. Applies to every selected hit.";
@@ -208,7 +209,7 @@ entries! {
     SettingsDisplay: "Display Settings", "How qtable looks on this computer. Kept with this computer's settings, not in any project.";
     SettingsZoom: "Zoom", "How large everything in the window is drawn. The window keeps its size, so a larger zoom shows less at once. Kept on this computer, not in the project.";
     SettingsTheme: "Theme", "The colours of the whole window: Dark or Light. Clips and tracks keep their own colours. Kept on this computer, not in the project.";
-    SettingsMeter: "Meter", "What every strip's OSC meter draws, for all tracks at once. Kept on this computer, not in the project, so changing it never marks the project as changed.";
+    SettingsMeter: "Meter", "What every strip's meter draws. Peak and flow: how much. Address bands: which addresses. Score: what each one carried in the last two seconds. Kept on this computer, not in the project.";
     MidiInIndicator: "MIDI In", "Flashes when MIDI arrives from a port with Remote on. Switch ports in Settings, MIDI.";
     MainTrack: "Main Track", "Select Main to view its output, mixer, launch quantisation and global follow actions. Scene cells select their scene; clicking the title keeps a ghost scene cell.";
     Tempo: "Tempo", "Set the transport speed in beats per minute. Press Return to apply.";
@@ -267,7 +268,7 @@ entries! {
     OutputHost: "Output Host", "Enter the receiver's IP address or host name.";
     OutputPort: "Output Port", "Enter the UDP port on which the receiver listens.";
     OutputMode: "UDP Mode", "Choose Unicast for one receiver, or Broadcast for receivers on the local network.";
-    StripMeter: "Meter", "OSC sends, not audio; Settings, Display picks how it draws. Grey: sends nowhere. Dark: off. Yellow: over budget. Red-orange: dropped; click to clear.";
+    StripMeter: "Meter", "OSC sends, not audio; Settings, Display picks how it draws. All grey: sends nowhere. Dark: off. Yellow: over budget. Red-orange: dropped; click to clear. Right-click for its numbers.";
     DetailThroughputSection: "Throughput", "Show or hide this receiver's counts over the preceding second.";
     OutputLoad: "Load", "Load: messages per second sent to this receiver; orange while changes wait for room in the Budget. With Budget off, the bar compares with the busiest receiver in the set.";
     ThroughputMessages: "Messages/s", "OSC messages sent to this receiver in the preceding second, including clip events and parameter values.";

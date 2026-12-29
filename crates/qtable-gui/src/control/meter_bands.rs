@@ -1,6 +1,6 @@
 //! Address bands drawn in the meter's box (mockup V4, accepted 2026-12-01): a small spectrum, one
-//! band per address left to right, in the order the engine lists them (sorted by address, then
-//! "other"). Each band stands on a foot, a 2 px mark at the floor, and rises from it by the rate,
+//! band per address left to right, in the order Score reads top to bottom (`Form::order`), then
+//! "other". Each band stands on a foot, a 2 px mark at the floor, and rises from it by the rate,
 //! on the log scale Peak and flow uses (`position`).
 //!
 //! - **Events** are segmented: 2 px segments with a 1 px gap, so a hit reads as a stack of
@@ -10,12 +10,14 @@
 //! - **Other**, the addresses past the 16 that get a band of their own, is a solid band in a
 //!   lighter shade of the ink: it sums unlike things, so it claims neither look.
 //! - The **foot** is lit for a few seconds after a send and faint after, so an address that
-//!   rarely sends still shows.
+//!   rarely sends still shows. An address that carries a colour stands on the colour it sent last,
+//!   under a grey rule, fading less far (decided 2026-12-29); everything above stays in the ink.
 //!
 //! The bands share the box's width, centred, with the widest pitch that fits (a band is a pitch
 //! less 1 px wide, at most `MAX_PITCH`). Their height leaves the fault cell its corner: bands
 //! never rise into the rows the cell takes, whichever band stands below it.
 use super::meter::{fault_cell, interior};
+use super::meter_score::Inks;
 use crate::control::pixels::Frame;
 use iced::{Color, Point, Rectangle, Size};
 
@@ -38,6 +40,8 @@ pub(crate) struct BandMark {
     pub column: f32,
     /// 1 right after a send, falling to 0.
     pub foot: f32,
+    /// The colour an address that carries one sent last: red, green and blue, each 0 to 1.
+    pub sent: Option<[f32; 3]>,
 }
 
 /// The widest pitch (a band and its 1 px gap): a lone band is as wide as Peak and flow's column.
@@ -55,6 +59,12 @@ const COLUMN_ALPHA: f32 = 0.36;
 /// The foot's opacity, faint and lit.
 const FOOT_FAINT: f32 = 0.16;
 const FOOT_LIT: f32 = 0.76;
+/// The same where the foot is the colour that was sent, so it can still be told when it is old.
+const COLOUR_FAINT: f32 = 0.45;
+const COLOUR_LIT: f32 = 1.0;
+/// The grey rule over a colour's foot.
+const RULE_HEIGHT: f32 = 1.0;
+const RULE_ALPHA: f32 = 0.9;
 /// How much of its ink "other" keeps.
 const OTHER_KEEPS: f32 = 0.6;
 
@@ -122,6 +132,8 @@ fn rise(travel: f32, position: f32) -> f32 {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BandRects {
     pub foot: Rectangle,
+    /// The grey line over a foot that is a colour that was sent.
+    pub rule: Option<Rectangle>,
     /// Parameters and other: the dim column and the bright bar behind it.
     pub column: Option<Rectangle>,
     pub bar: Option<Rectangle>,
@@ -133,10 +145,15 @@ pub(crate) fn rects(bounds: Rectangle, index: usize, count: usize, mark: BandMar
     let layout = layout(bounds, count);
     let (floor, travel) = travel(bounds);
     let x = layout.left + index as f32 * layout.pitch;
-    let base = floor - FOOT_HEIGHT - FOOT_GAP;
+    // The rule lifts what stands over it by a pixel. At the very top of the scale that is a pixel
+    // shorter, to stay clear of the fault cell; every other height is its neighbours'.
+    let rule = mark.sent.map(|_| RULE_HEIGHT);
+    let base = floor - FOOT_HEIGHT - FOOT_GAP - rule.unwrap_or(0.0);
+    let most = travel - rule.unwrap_or(0.0);
     let finite = |value: f32| if value.is_finite() { value } else { 0.0 };
+    let rise = |position: f32| rise(travel, finite(position)).min(most);
     let bar = |position: f32| {
-        let height = rise(travel, finite(position));
+        let height = rise(position);
         (height > 0.0).then(|| {
             Rectangle::new(
                 Point::new(x, base - height),
@@ -147,7 +164,7 @@ pub(crate) fn rects(bounds: Rectangle, index: usize, count: usize, mark: BandMar
     let (mut column, mut solid, mut segments) = (None, None, Vec::new());
     match mark.kind {
         BandKind::Event => {
-            let height = rise(travel, finite(mark.column));
+            let height = rise(mark.column);
             if height > 0.0 {
                 // Whole segments within the height, and always one for a hit that shows.
                 let count = (((height + 1.0) / SEGMENT_PITCH).floor() as usize).max(1);
@@ -171,6 +188,12 @@ pub(crate) fn rects(bounds: Rectangle, index: usize, count: usize, mark: BandMar
             Point::new(x, floor - FOOT_HEIGHT),
             Size::new(layout.width, FOOT_HEIGHT),
         ),
+        rule: rule.map(|height| {
+            Rectangle::new(
+                Point::new(x, floor - FOOT_HEIGHT - height),
+                Size::new(layout.width, height),
+            )
+        }),
         column,
         bar: solid,
         segments,
@@ -178,17 +201,30 @@ pub(crate) fn rects(bounds: Rectangle, index: usize, count: usize, mark: BandMar
 }
 
 /// The foot's opacity: faint at rest, lit by `foot` (0 to 1).
-pub(crate) fn foot_alpha(foot: f32) -> f32 {
+pub(crate) fn foot_alpha(foot: f32, sent: bool) -> f32 {
     let foot = if foot.is_finite() {
         foot.clamp(0.0, 1.0)
     } else {
         0.0
     };
-    FOOT_FAINT + (FOOT_LIT - FOOT_FAINT) * foot
+    let (faint, lit) = if sent {
+        (COLOUR_FAINT, COLOUR_LIT)
+    } else {
+        (FOOT_FAINT, FOOT_LIT)
+    };
+    faint + (lit - faint) * foot
 }
 
-/// Paint the bands in `ink`.
-pub(crate) fn paint(frame: &mut Frame, bounds: Rectangle, bands: &[BandMark], ink: Color) {
+/// Paint the bands in `ink`; `nowhere` where the strip's sends go nowhere, which veils the colours
+/// that were sent.
+pub(crate) fn paint(
+    frame: &mut Frame,
+    bounds: Rectangle,
+    bands: &[BandMark],
+    inks: &Inks,
+    ink: Color,
+    nowhere: bool,
+) {
     let count = bands.len();
     for (index, mark) in bands.iter().enumerate() {
         let keeps = if mark.kind == BandKind::Other {
@@ -198,11 +234,16 @@ pub(crate) fn paint(frame: &mut Frame, bounds: Rectangle, bands: &[BandMark], in
         };
         let shade = |alpha: f32| super::theme::faded(ink, alpha * keeps);
         let rects = rects(bounds, index, count, *mark);
-        frame.fill_rectangle(
-            rects.foot.position(),
-            rects.foot.size(),
-            shade(foot_alpha(mark.foot)),
-        );
+        let lit = foot_alpha(mark.foot, mark.sent.is_some());
+        let foot = match mark.sent {
+            Some(sent) => super::theme::faded(inks.sent(sent, nowhere), lit),
+            None => shade(lit),
+        };
+        frame.fill_rectangle(rects.foot.position(), rects.foot.size(), foot);
+        if let Some(rule) = rects.rule {
+            let grey = super::theme::faded(inks.rule(), RULE_ALPHA);
+            frame.fill_rectangle(rule.position(), rule.size(), grey);
+        }
         if let Some(column) = rects.column {
             frame.fill_rectangle(column.position(), column.size(), shade(COLUMN_ALPHA));
         }

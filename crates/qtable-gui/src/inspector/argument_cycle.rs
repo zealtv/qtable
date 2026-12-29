@@ -3,12 +3,16 @@
 //! Shift+Tab to the previous, and each wraps from the last box to the first and back, so the
 //! keys cycle among the hit's boxes and the hit stays selected. A box iced cannot focus (a
 //! Bool toggle, a listed variable's dropdown) is not in the cycle. From anywhere else,
-//! Tab keeps moving through the window's fields as before. Shift+Tab with no field focused is
-//! Live's Toggle Clip/Device View (`detail_switch::switch`), not a step to the last field. In a clip's
+//! Tab keeps moving through the window's fields as before. Return and Escape let go of a field and
+//! leave its control selected, so Tab then goes on from that control as it does from the field; it
+//! went to the window's first field, the Tempo, until 2026-12-29. Shift+Tab goes back from such a field in the
+//! same way. With no field focused or just let go of, a slider or a button selected included, Shift+Tab is
+//! Live's Toggle Clip/Device View (`detail_switch::switch`), not a step to the last field. While a pane or
+//! popup is open Tab stays in it (`overlay::round`). In a clip's
 //! name field in the grid, Tab names clip after clip along the scene, and never comes here
 //! (`grid_keys::rename_next`).
 use crate::app::App;
-use crate::drafts::{ClipField, DraftKey};
+use crate::drafts::{ClipField, ControlId, DraftKey};
 use crate::messages::Message;
 use iced::Rectangle;
 use iced::Task;
@@ -51,8 +55,9 @@ fn strip_keys(app: &App) -> Vec<DraftKey> {
 }
 
 /// Move focus to the next (or previous) box of the hit's strip, wrapping at the ends; else to
-/// the window's next (or previous) field.
-pub(crate) fn tab(app: &App, backwards: bool) -> Task<Message> {
+/// the window's next (or previous) field. `left` is the selected control, where Tab starts while no
+/// field has the keyboard.
+pub(crate) fn tab(app: &App, left: Option<ControlId>, backwards: bool) -> Task<Message> {
     iced::advanced::widget::operate(Cycle {
         strip: strip_keys(app)
             .into_iter()
@@ -61,6 +66,10 @@ pub(crate) fn tab(app: &App, backwards: bool) -> Task<Message> {
         backwards,
         boxes: Vec::new(),
         any_focused: false,
+        left,
+        fields: 0,
+        at_left: None,
+        left_is_field: false,
     })
 }
 
@@ -72,6 +81,32 @@ struct Cycle {
     boxes: Vec<(Id, bool)>,
     /// Whether any field in the window holds focus, in the strip or not.
     any_focused: bool,
+    /// The selected control, which Return may have let go of.
+    left: Option<ControlId>,
+    /// The fields passed so far.
+    fields: usize,
+    /// The place among them of the first field at or past the selected control.
+    at_left: Option<usize>,
+    /// That field is the selected control's own.
+    left_is_field: bool,
+}
+
+impl Cycle {
+    /// Whether `id` is the selected control's own field.
+    fn is_left(&self, id: &Id) -> bool {
+        let key = self.left.and_then(ControlId::field_key);
+        key.is_some_and(|key| key.input_id() == *id)
+    }
+
+    /// Where a step from the selected control goes among the window's fields; None where Tab doesn't start there.
+    /// Before the first it is past the last, which is none, as a step back from the first field is.
+    fn step_from_left(&self) -> Option<usize> {
+        let at = self.at_left.filter(|_| !self.any_focused)?;
+        Some(match self.backwards {
+            true => at.checked_sub(1).unwrap_or(self.fields),
+            false => at + usize::from(self.left_is_field),
+        })
+    }
 }
 
 impl Operation<Message> for Cycle {
@@ -79,15 +114,29 @@ impl Operation<Message> for Cycle {
         operate(self);
     }
 
+    fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn std::any::Any) {
+        if self.at_left.is_none()
+            && self
+                .left
+                .is_some_and(|left| crate::control_focus::marks(state, left))
+        {
+            self.at_left = Some(self.fields);
+        }
+    }
+
     fn focusable(&mut self, id: Option<&Id>, _: Rectangle, state: &mut dyn Focusable) {
         self.any_focused |= state.is_focused();
+        if self.at_left == Some(self.fields) && id.is_some_and(|id| self.is_left(id)) {
+            self.left_is_field = true;
+        }
+        self.fields += 1;
         if let Some(id) = id.filter(|id| self.strip.contains(*id)) {
             self.boxes.push((id.clone(), state.is_focused()));
         }
     }
 
     fn finish(&self) -> Outcome<Message> {
-        if self.backwards && !self.any_focused {
+        if self.backwards && !self.any_focused && !self.left_is_field {
             return Outcome::Some(Message::SwitchDetailView);
         }
         let count = self.boxes.len();
@@ -95,7 +144,7 @@ impl Operation<Message> for Cycle {
         let target = self
             .boxes
             .iter()
-            .position(|(_, focused)| *focused)
+            .position(|(id, focused)| *focused || (!self.any_focused && self.is_left(id)))
             .filter(|_| count > 1)
             .map(|at| {
                 let to = if self.backwards {
@@ -107,9 +156,32 @@ impl Operation<Message> for Cycle {
             });
         Outcome::Chain(match target {
             Some(id) => Box::new(focusable::focus(id)),
+            None if let Some(at) = self.step_from_left() => Box::new(FocusAt { at, passed: 0 }),
             None if self.backwards => Box::new(focusable::focus_previous()),
             None => Box::new(focusable::focus_next()),
         })
+    }
+}
+
+/// Gives the keyboard to the field at one place in the window; past the last, to none, as a step
+/// from the last field does.
+struct FocusAt {
+    at: usize,
+    passed: usize,
+}
+
+impl Operation<Message> for FocusAt {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<Message>)) {
+        operate(self);
+    }
+
+    fn focusable(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn Focusable) {
+        if self.passed == self.at {
+            state.focus();
+        } else {
+            state.unfocus();
+        }
+        self.passed += 1;
     }
 }
 

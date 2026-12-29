@@ -186,19 +186,19 @@ pub(crate) fn apply(
             .hold_meter(crate::meter_setting::MeterChoice::AddressBands);
         settings_pane::apply_meter(&app);
     }
-    // `QTABLE_CAPTURE_METER_RASTER=<scene>` draws Raster and scope on every meter (not saved).
-    if crate::meter_raster::capture::scene().is_some() {
+    // `QTABLE_CAPTURE_METER_SCORE=<scene>` draws Score on every meter (not saved).
+    if crate::meter_score::capture::scene().is_some() {
         app.remote
             .hold_meter(crate::meter_setting::MeterChoice::RasterScope);
         settings_pane::apply_meter(&app);
     }
-    // `QTABLE_CAPTURE_METER_KIND=bands|raster` draws that kind on every meter over what the strips
+    // `QTABLE_CAPTURE_METER_KIND=bands|score` draws that kind on every meter over what the strips
     // really send, with no simulated traffic held (not saved).
     match std::env::var("QTABLE_CAPTURE_METER_KIND").as_deref() {
         Ok("bands") => app
             .remote
             .hold_meter(crate::meter_setting::MeterChoice::AddressBands),
-        Ok("raster") => app
+        Ok("score") => app
             .remote
             .hold_meter(crate::meter_setting::MeterChoice::RasterScope),
         _ => {}

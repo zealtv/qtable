@@ -11,7 +11,7 @@
 //! ticks run at the app's own 33 ms cadence. Each tick takes two times:
 //!
 //! - **tick**: `update(Message::Tick)`, which is the engine's snapshot (including the meter feed's
-//!   read) and the GUI's reading of it (flows, bands, raster);
+//!   read) and the GUI's reading of it (flows, bands, Score);
 //! - **paint**: for each of the ten strips, the face, the meter and `paint` into a canvas frame
 //!   and its `into_geometry` on the test renderer. That is the work the view and the canvas do
 //!   for the meters; the GPU's own cost is not in it.
@@ -106,8 +106,8 @@ fn paint_meters(app: &App, strips: &[TrackId], renderer: &iced::Renderer) {
             &app.meter_cleared,
             *strip,
         );
-        let meter = match (face.raster, face.bands) {
-            (Some(raster), _) => Meter::raster(&app.theme, raster, state),
+        let meter = match (face.score, face.bands) {
+            (Some(score), _) => Meter::score(&app.theme, score, state),
             (None, Some(bands)) => Meter::bands(&app.theme, bands, state),
             (None, None) => Meter::new(&app.theme, face.marks, state),
         };
@@ -130,7 +130,7 @@ fn frame_cost_with_nine_strips_sending() {
     for (name, choice) in [
         ("Peak and flow  ", MeterChoice::PeakFlow),
         ("Address bands  ", MeterChoice::AddressBands),
-        ("Raster and scope", MeterChoice::RasterScope),
+        ("Score          ", MeterChoice::RasterScope),
     ] {
         let mut app = App::new(Engine::new(project.clone()).unwrap(), "240".into(), None);
         let _ = app.remote.set_meter(choice);
@@ -188,4 +188,27 @@ fn frame_cost_with_nine_strips_sending() {
         println!("  {}", summary("tick    ", &mut ticks));
         println!("  {}", summary("paint   ", &mut paints));
     }
+}
+
+/// Ten strips as full as they get, sixteen busy addresses and "other" on each, held still: painting only.
+#[test]
+#[ignore = "a measurement, not a check: see the module's comment for how to run it"]
+fn frame_cost_with_ten_full_strips() {
+    let mut project = Project::default();
+    let strips: Vec<TrackId> = (1..=10).map(TrackId).collect();
+    for id in &strips {
+        project.tracks.push(Track::new(*id, "full", 0));
+    }
+    let mut app = App::new(Engine::new(project).unwrap(), "120".into(), None);
+    let _ = app.remote.set_meter(MeterChoice::RasterScope);
+    crate::meter_score::capture::hold(&mut app, "all");
+    let renderer = crate::grid::test_renderer();
+    let mut paints: Vec<f64> = (0..300)
+        .map(|_| {
+            let started = Instant::now();
+            paint_meters(&app, &strips, &renderer);
+            started.elapsed().as_secs_f64() * 1e6
+        })
+        .collect();
+    println!("\nten full strips: {}", summary("paint   ", &mut paints));
 }
