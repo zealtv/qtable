@@ -25,7 +25,7 @@ pub enum SchedulerCommand {
     /// Engine-validated snapshot differing only in the named stored values. Structural,
     /// routing, definition and output-setting edits must use UpdateProject instead.
     UpdateParameters(crate::ingress::ValueEdit),
-    ReEnableAutomation(Option<crate::model::FieldRef>),
+    ReEnableAutomation(Option<Vec<crate::model::FieldRef>>),
     /// From the resolver thread: an output's endpoint is now known.
     Resolved(crate::model::Track, SocketAddr),
     Shutdown,

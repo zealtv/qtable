@@ -285,11 +285,7 @@ fn a_launched_envelope_sends_from_its_start() {
         },
         region: None,
         points: [(0, 0.25), (1920, 0.25), (1920, 1.0)]
-            .map(|(time, value)| Breakpoint {
-                time: BeatTime(time),
-                value,
-                curve: 0.0,
-            })
+            .map(|(time, value)| Breakpoint::new(BeatTime(time), value))
             .to_vec(),
     }));
     p.validate().unwrap();

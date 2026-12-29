@@ -187,7 +187,7 @@ fn parse_value(text: &str) -> ModelResult<MessageArgument> {
         let (_, mut arguments) = parse_message(&format!("/v {text}"))?;
         if arguments.len() == 1 && (!number || !matches!(arguments[0], MessageArgument::String(_)))
         {
-            return Ok(arguments.remove(0));
+            return Ok(typed(arguments.remove(0), text));
         }
     }
     match Expression::parse(text, Place::Argument) {
@@ -200,15 +200,29 @@ fn parse_value(text: &str) -> ModelResult<MessageArgument> {
             )?;
             let (_, mut arguments) = parse_message(&format!("/v {text}"))?;
             require(arguments.len() == 1, "quote text of several words")?;
-            Ok(arguments.remove(0))
+            Ok(typed(arguments.remove(0), text))
         }
         Err(error) => Err(without_braces(error)),
+    }
+}
+
+fn takes_a_colour(target: &str) -> String {
+    format!("{target} takes a colour, as in {target} = #FF8800")
+}
+
+/// A colour on a setter's right side is its text as typed: what it sets says whether that is a colour or
+/// a name, and a name keeps its letters.
+fn typed(argument: MessageArgument, text: &str) -> MessageArgument {
+    match argument {
+        MessageArgument::Colour(_) => MessageArgument::String(text.to_owned()),
+        other => other,
     }
 }
 
 /// `value` as a setter's right side writes it ([`Setter::value_text`]).
 pub(super) fn value_text(value: &MessageArgument) -> String {
     match value {
+        MessageArgument::String(name) if Rgba::parse(name).is_some() => name.clone(),
         MessageArgument::Expr(expression) => expression.text().trim().to_owned(),
         MessageArgument::String(name) => {
             let text = value.text();
@@ -383,9 +397,14 @@ pub(super) struct Choice {
 
 /// What a control takes.
 enum Kind<'a> {
-    Number { min: f64, max: f64 },
+    Number {
+        min: f64,
+        max: f64,
+    },
     Toggle,
     Options(&'a FieldDef),
+    /// A whole colour, as one number.
+    Colour,
     Variable(&'a PathVariable),
 }
 
@@ -438,6 +457,12 @@ impl ResolvedSetter<'_> {
                 };
                 Some(f64::from(u8::from(on)))
             }
+            Kind::Colour => match given {
+                _ if assign != Assign::Set => None,
+                OscArgument::Colour(colour) => Some(colour.number()),
+                OscArgument::String(text) => Rgba::parse(text).map(Rgba::number),
+                _ => None,
+            },
             Kind::Options(field) if assign == Assign::Set => field
                 .options
                 .iter()
@@ -473,7 +498,7 @@ impl ResolvedSetter<'_> {
     /// Whether it takes one of a list of values, by which `=` chooses.
     pub fn is_choice(&self) -> bool {
         match &self.kind {
-            Kind::Number { .. } | Kind::Toggle => false,
+            Kind::Number { .. } | Kind::Toggle | Kind::Colour => false,
             Kind::Options(_) => true,
             Kind::Variable(variable) => variable.values.is_listed(),
         }
@@ -483,7 +508,7 @@ impl ResolvedSetter<'_> {
     /// choice.
     pub(super) fn choices(&self) -> Vec<Choice> {
         match &self.kind {
-            Kind::Number { .. } | Kind::Toggle => Vec::new(),
+            Kind::Number { .. } | Kind::Toggle | Kind::Colour => Vec::new(),
             Kind::Options(field) => {
                 let choice = |(index, option): (usize, &EnumOption)| Choice {
                     text: value_text(&option.value.clone().into()),
@@ -515,10 +540,15 @@ impl ResolvedSetter<'_> {
     }
 
     /// That it has no option worth `given`, which `=` gives it, with the options it has. None where
-    /// it has one, and where it is no choice. `target` is the left side as typed.
+    /// it has one, and where it is neither a choice nor a colour. `target` is the left side as typed.
     pub fn no_option(&self, target: &str, given: &OscArgument) -> Option<ReferenceError> {
-        if !self.is_choice() || self.value(Assign::Set, self.stored, given).is_some() {
+        let colour = matches!(self.kind, Kind::Colour);
+        if !(colour || self.is_choice()) || self.value(Assign::Set, self.stored, given).is_some() {
             return None;
+        }
+        if colour {
+            let reason = takes_a_colour(target);
+            return Some(ReferenceError::Untyped { reason });
         }
         let written = |value: &OscArgument| value_text(&MessageArgument::from(value.clone()));
         let options = match &self.kind {
@@ -527,7 +557,7 @@ impl ResolvedSetter<'_> {
                 options.join(", ")
             }
             Kind::Variable(variable) => variable.values.text(),
-            Kind::Number { .. } | Kind::Toggle => return None,
+            Kind::Number { .. } | Kind::Toggle | Kind::Colour => return None,
         };
         Some(ReferenceError::NoOption {
             control: target.to_owned(),
@@ -549,6 +579,7 @@ impl ResolvedSetter<'_> {
                 return Some(match ty {
                     FieldType::String => format!("{target} takes one of its names"),
                     FieldType::Bool => format!("{target} takes true or false"),
+                    FieldType::Colour => format!("{target} takes a colour"),
                     FieldType::Int | FieldType::Float => {
                         format!("{target} takes one of its numbers")
                     }
@@ -567,6 +598,11 @@ impl ResolvedSetter<'_> {
                     assign.text()
                 )
             }),
+            Kind::Colour if assign != Assign::Set => Some(format!(
+                "{target} is a colour: it takes = and a colour, as in {target} = #FF8800"
+            )),
+            Kind::Colour => (!matches!(given, FieldType::Colour | FieldType::String))
+                .then(|| takes_a_colour(target)),
             Kind::Options(field) => options(field.value_type),
             Kind::Variable(variable) => match variable.values.read_type() {
                 // Numbers and names among its values: it takes either.
@@ -599,6 +635,7 @@ impl Track {
                 kind: match resolved.field.control {
                     Control::Toggle => Kind::Toggle,
                     Control::Enum => Kind::Options(resolved.field),
+                    Control::Colour => Kind::Colour,
                     _ => {
                         let spec = resolved.field.spec();
                         Kind::Number {

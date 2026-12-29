@@ -158,7 +158,7 @@ impl OutputStages {
         clock: &crate::clock::InternalClock,
         now: Instant,
         manual: &[crate::model::FieldRef],
-        reenable: Option<&Option<crate::model::FieldRef>>,
+        reenable: Option<&Option<Vec<crate::model::FieldRef>>>,
     ) -> Arc<super::values::Values> {
         marks::mark("sync.begin");
         let previous = Arc::clone(&self.values);

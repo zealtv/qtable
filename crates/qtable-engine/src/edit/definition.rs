@@ -3,7 +3,7 @@
 //! change carries every user track's hits, values, lanes and envelopes across by key in the same
 //! edit (decided 2026-12-06). A track the change doesn't reach is never taken for writing, so it
 //! stays shared with the undo snapshot (`Track` copies on write).
-use super::{EditReport, FieldVariable, argument_variable, lanes};
+use super::{EditReport, FieldVariable, argument_variable, joint, lanes};
 use crate::model::*;
 
 /// A change to a definition's entries or arguments. Every Surface that uses the definition sees
@@ -96,6 +96,17 @@ pub enum DefinitionEdit {
         entry: EntryKey,
         field: FieldKey,
         variable: FieldVariable,
+    },
+    /// Give a parameter's argument a control that takes its neighbours too, such as an XY pad, in
+    /// place of any that takes one of them (decided 2026-12-28); or, with None, end the one that
+    /// takes the argument. Each argument's own Control stays stored under it and comes back when it
+    /// ends. `SetFieldControl` on an argument it takes ends it too, and so does an edit that leaves
+    /// it without the arguments it was given: one deleted, moved out of the run, given a variable, or
+    /// retyped to what it can't take, which Float and Int aren't (`joint`).
+    SetFieldJoint {
+        entry: EntryKey,
+        field: FieldKey,
+        joint: Option<JointControl>,
     },
     SetParameterSendMode {
         key: EntryKey,
@@ -270,7 +281,8 @@ pub(super) fn edit(
             | DefinitionEdit::SetFieldRange { .. }
             | DefinitionEdit::SetFieldOptions { .. }
             | DefinitionEdit::SetFieldDefault { .. }
-            | DefinitionEdit::SetFieldThreshold { .. },
+            | DefinitionEdit::SetFieldThreshold { .. }
+            | DefinitionEdit::SetFieldJoint { .. },
         ) => unreachable!("into_field_edit takes field edits"),
     }
     if touched.is_empty() {
@@ -290,6 +302,9 @@ pub(super) fn edit(
         for entry in &touched {
             let mut part = held.get(index).cloned().unwrap_or_default();
             part.conform_entry(&definition, entry);
+            if let Some((fields, true)) = definition.entry_fields(entry) {
+                part.order_spans(entry, fields);
+            }
             if current.entry(entry) != part.entry(entry) {
                 values
                     .get_or_insert_with(|| current.clone())
@@ -376,6 +391,11 @@ impl DefinitionEdit {
                 field,
                 threshold: t,
             } => (entry, Set(field, To::Threshold(t))),
+            Self::SetFieldJoint {
+                entry,
+                field,
+                joint,
+            } => (entry, FieldEdit::Join(field, joint)),
             other => return Err(other),
         })
     }
@@ -391,6 +411,7 @@ enum FieldEdit {
     Remove(FieldKey),
     Move(FieldKey, usize),
     Set(FieldKey, FieldSet),
+    Join(FieldKey, Option<JointControl>),
 }
 
 /// A change to one argument's definition.
@@ -450,50 +471,147 @@ fn apply_field(
         }
         FieldEdit::Set(key, set) => {
             let index = field_index(fields, &key)?;
-            // Each user's current value for the argument changes beside its definition. What
-            // the definition becomes doesn't depend on any value, so each user works on a copy
-            // of the argument as it was, and the definition's own copy is changed once.
-            // A range edit, or a Slider or Dial that switches a range on, reports the Default
-            // and the held values it pulls inside.
-            let ranging = match &set {
-                FieldSet::Range(_) => true,
-                FieldSet::Control(control) => {
-                    matches!(control, Control::Slider | Control::Dial) && was[index].range.is_none()
-                }
-                _ => false,
+            let mut change = Change {
+                entry: &entry,
+                is_parameter,
+                held: &mut *held,
+                report: &mut *report,
             };
-            for values in held.iter_mut() {
-                let current = values.get(&entry, &key);
-                let value = current.and_then(CurrentValue::number);
-                let text = current.and_then(CurrentValue::text).map(str::to_owned);
-                let mut f = was[index].clone();
-                match set_field(&mut f, value, text, &set, is_parameter)? {
-                    (_, Some(text)) => values.set(&entry, &key, CurrentValue::Text(text)),
-                    (Some(value), None) => {
-                        // A range edit that pulls a held value inside the range says so.
-                        if ranging && Some(value) != current.and_then(CurrentValue::number) {
-                            report.moved_values += 1;
-                        }
-                        values.set_number(&entry, &key, value)
+            change.set(fields, index, &set)?;
+            // A span has one type and one range, whichever end they were set on.
+            if let Some(other) = JointControl::other_end(&was, index) {
+                let now = &fields[index];
+                let same = match &set {
+                    FieldSet::Type(FieldType::Float | FieldType::Int) => Some(set.clone()),
+                    // A Default typed past the range moves it.
+                    FieldSet::Range(Some(_)) | FieldSet::Default(_)
+                        if now.range != was[index].range =>
+                    {
+                        Some(FieldSet::Range(now.range))
                     }
-                    (None, None) => {
-                        values.remove(&entry, &key);
-                    }
+                    _ => None,
+                };
+                if let Some(same) = same {
+                    change.set(fields, other, &same)?;
+                }
+                if matches!(set, FieldSet::Default(_)) {
+                    joint::order_defaults(fields, Some(index), report);
                 }
             }
-            set_field(&mut fields[index], None, None, &set, is_parameter)?;
-            report.kept.extend(kept_notes(&was[index], &fields[index]));
-            if ranging && fields[index].default != was[index].default {
-                report.default_moved_to = Some(match &fields[index].default {
-                    OscArgument::Float(v) => format_float(*v, None),
-                    other => argument_number(other).to_string(),
-                });
+            if matches!(set, FieldSet::Control(_)) {
+                joint::end_at(fields, index);
             }
         }
+        FieldEdit::Join(field, control) => {
+            let index = field_index(fields, &field)?;
+            if control.is_none() && fields[index].is_colour() {
+                return Err(err(
+                    "an argument that holds a colour has a Swatch or a Picker",
+                ));
+            }
+            if control.as_ref().is_some_and(JointControl::is_one_colour)
+                && fields[index].value_type == FieldType::String
+                && !fields[index].is_colour()
+            {
+                // The text becomes a colour's hex.
+                let mut change = Change {
+                    entry: &entry,
+                    is_parameter,
+                    held: &mut *held,
+                    report: &mut *report,
+                };
+                change.set(fields, index, &FieldSet::Control(Control::Colour))?;
+            }
+            joint::set(fields, index, control, report);
+            // The two arguments of a new span take the one range that covers both, which moves nothing.
+            for ends in JointControl::spans(fields).collect::<Vec<_>>() {
+                if let [Some(low), Some(high)] = ends.map(|end| fields[end].range)
+                    && low != high
+                {
+                    let both = [low[0].min(high[0]), low[1].max(high[1])];
+                    for end in ends {
+                        fields[end].range = Some(both);
+                    }
+                }
+            }
+            joint::order_defaults(fields, None, report);
+        }
+    }
+    if is_parameter {
+        joint::keep_alpha(&was, fields);
+    }
+    joint::end_broken(&was, fields, report);
+    if is_parameter {
+        joint::play_colours(&was, fields);
     }
     FieldDef::validate_fields(fields, is_parameter)?;
     // An event's hits conform only when its argument keys or types changed.
     Ok((!is_parameter && reshaped(&was, fields)).then(|| (entry, was, fields.clone())))
+}
+
+/// A change to an argument of one entry, on its definition and on the value each user holds.
+struct Change<'a> {
+    entry: &'a EntryKey,
+    is_parameter: bool,
+    held: &'a mut [SurfaceValues],
+    report: &'a mut EditReport,
+}
+
+impl Change<'_> {
+    fn set(
+        &mut self,
+        fields: &mut [FieldDef],
+        index: usize,
+        set: &FieldSet,
+    ) -> Result<(), ModelError> {
+        let was = fields[index].clone();
+        let key = &was.key;
+        // Each user's current value for the argument changes beside its definition. What
+        // the definition becomes doesn't depend on any value, so each user works on a copy
+        // of the argument as it was, and the definition's own copy is changed once.
+        // A range edit, or a Slider or Dial that switches a range on, reports the Default
+        // and the held values it pulls inside.
+        let ranging = match set {
+            FieldSet::Range(_) => true,
+            FieldSet::Control(control) => {
+                matches!(control, Control::Slider | Control::Dial) && was.range.is_none()
+            }
+            _ => false,
+        };
+        for values in self.held.iter_mut() {
+            let current = values.get(self.entry, key);
+            let value = current.and_then(CurrentValue::number);
+            let text = current.and_then(CurrentValue::text).map(str::to_owned);
+            let mut f = was.clone();
+            match set_field(&mut f, value, text, set, self.is_parameter)? {
+                (_, Some(text)) => values.set(self.entry, key, CurrentValue::Text(text)),
+                (Some(value), None) => {
+                    // A range edit that pulls a held value inside the range says so.
+                    if ranging && Some(value) != current.and_then(CurrentValue::number) {
+                        self.report.moved_values += 1;
+                    }
+                    values.set_number(self.entry, key, value)
+                }
+                (None, None) => {
+                    values.remove(self.entry, key);
+                }
+            }
+        }
+        set_field(&mut fields[index], None, None, set, self.is_parameter)?;
+        self.report.kept.extend(kept_notes(&was, &fields[index]));
+        if ranging && fields[index].default != was.default {
+            self.report.default_moved_to = Some(default_text(&fields[index]));
+        }
+        Ok(())
+    }
+}
+
+/// An argument's Default as the status bar writes it.
+pub(super) fn default_text(field: &FieldDef) -> String {
+    match &field.default {
+        OscArgument::Float(v) => format_float(*v, None),
+        other => argument_number(other).to_string(),
+    }
 }
 
 /// Change one argument's definition, and the current value a Surface holds for it (`value`, or
@@ -509,8 +627,9 @@ fn set_field(
         FieldSet::Name(name) => f.name = name,
         FieldSet::Type(value_type) => retype(f, &mut value, value_type, is_parameter)?,
         FieldSet::Control(control) => {
+            let held = current_argument(f, value);
             let current = if f.control == Control::Enum {
-                current_argument(f, value).as_ref().map(argument_number)
+                held.as_ref().map(argument_number)
             } else {
                 value
             };
@@ -520,8 +639,10 @@ fn set_field(
             f.variable = None;
             // A Control chosen by hand ends any wait to bring a forced one back.
             f.set_aside.control = None;
-            let was_continuous =
-                !matches!(f.control, Control::Toggle | Control::Enum | Control::Text);
+            let was_continuous = !matches!(
+                f.control,
+                Control::Toggle | Control::Enum | Control::Text | Control::Colour
+            );
             let leaves_enum = f.control == Control::Enum && control != Control::Enum;
             if leaves_enum {
                 f.set_aside.options = f.options.clone();
@@ -538,7 +659,13 @@ fn set_field(
                 seed_options(f);
                 value = value.map(|_| 0.0);
             }
-            if control != Control::Enum {
+            if control == Control::Colour {
+                // Text that wrote a colour keeps it.
+                let colour = |argument: OscArgument| argument.convert(FieldType::Colour);
+                value = held.map(|held| argument_number(&colour(held)));
+                f.options.clear();
+                f.default = f.argument_at(argument_number(&colour(f.default.clone())));
+            } else if control != Control::Enum {
                 f.options.clear();
                 if control == Control::Toggle {
                     f.default = toggle_default(f.value_type, argument_number(&f.default) >= 0.5);
@@ -674,12 +801,13 @@ fn seed_options(f: &mut FieldDef) {
     f.default = f.options[0].value.clone();
 }
 
-fn numeric_default(kind: FieldType, value: f64) -> OscArgument {
+pub(super) fn numeric_default(kind: FieldType, value: f64) -> OscArgument {
     match kind {
         FieldType::Int => OscArgument::Int(value as i32),
         FieldType::Float => OscArgument::Float(value as f32),
         FieldType::Bool => OscArgument::Bool(value >= 0.5),
         FieldType::String => OscArgument::String(value.to_string()),
+        FieldType::Colour => OscArgument::Colour(Rgba::of_number(value)),
     }
 }
 fn toggle_default(kind: FieldType, on: bool) -> OscArgument {
@@ -689,6 +817,8 @@ fn current_argument(f: &FieldDef, value: Option<f64>) -> Option<OscArgument> {
     value.and_then(|value| {
         if f.control == Control::Enum {
             f.options.get(value as usize).map(|o| o.value.clone())
+        } else if f.is_colour() {
+            Some(f.argument_at(value))
         } else {
             Some(numeric_default(f.value_type, value))
         }
@@ -752,7 +882,7 @@ fn retype(
     parameter: bool,
 ) -> Result<(), ModelError> {
     let range = match kind {
-        FieldType::Bool | FieldType::String => None,
+        FieldType::Bool | FieldType::String | FieldType::Colour => None,
         FieldType::Int => f
             .range
             .map(|[a, b]| {
@@ -767,9 +897,9 @@ fn retype(
         FieldType::Float => f.range,
     };
     let current = current_argument(f, *value).map(|v| v.convert(kind));
-    let was_enum = f.control == Control::Enum;
+    let (was_enum, was_colour) = (f.control == Control::Enum, f.is_colour());
     let (old_type, old_control) = (f.value_type, f.control);
-    if matches!(kind, FieldType::Bool | FieldType::String)
+    if !matches!(kind, FieldType::Float | FieldType::Int)
         && let Some(old) = f.range
     {
         // A type with no range sets it aside; a number type brings it back.
@@ -778,7 +908,7 @@ fn retype(
     }
     let default_index = f.options.iter().position(|o| o.value == f.default);
     f.default = f.default.clone().convert(kind);
-    if was_enum && kind != FieldType::Bool {
+    if was_enum && !matches!(kind, FieldType::Bool | FieldType::Colour) {
         retype_options(&mut f.options, kind);
         // The default stays the option it was, whatever number or text that option now holds.
         if let Some(option) = default_index.and_then(|i| f.options.get(i)) {
@@ -809,10 +939,10 @@ fn retype(
         f.set_aside.control = Some((old_type, old_control));
         f.control = kind.default_control(parameter, f.range.is_some());
     }
-    // Only Bool forces a Control (Toggle) over a choice the user made: from String an Enum stays
-    // (its labels carry over), so the set-aside Control comes back only from Bool.
+    // Bool and Colour force a Control over a choice the user made: from String an Enum stays (its
+    // labels carry over), so the set-aside Control comes back only from those.
     if let Some((was, control)) = f.set_aside.control
-        && old_type == FieldType::Bool
+        && matches!(old_type, FieldType::Bool | FieldType::Colour)
         && was == kind
         && f.control != control
         && kind
@@ -834,8 +964,15 @@ fn retype(
             f.set_aside.options = std::mem::take(&mut f.options);
         }
         f.options.clear();
+        if f.is_colour() {
+            if !was_colour {
+                *value = current.as_ref().map(argument_number);
+            }
+            f.default = f.argument_at(f.default_value());
+            return Ok(());
+        }
         // Non-enum numeric controls retain f64 precision for same-type edits.
-        if kind == FieldType::Bool || was_enum {
+        if kind == FieldType::Bool || was_enum || was_colour {
             *value = current.as_ref().map(argument_number);
         }
         if kind == FieldType::Int {
@@ -1137,6 +1274,9 @@ fn convert_values(
                 None => values.seed(entry, field),
             }
         }
+        if is_parameter {
+            values.order_spans(entry, fields);
+        }
     }
     values
 }
@@ -1206,5 +1346,6 @@ pub(super) fn argument_number(value: &OscArgument) -> f64 {
         OscArgument::Int(v) => f64::from(*v),
         OscArgument::Bool(v) => f64::from(*v),
         OscArgument::String(_) => 0.0,
+        OscArgument::Colour(v) => v.number(),
     }
 }

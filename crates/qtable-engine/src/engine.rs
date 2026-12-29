@@ -30,9 +30,10 @@ pub enum Command {
         arguments: Vec<crate::model::ArgumentRef>,
         destination: crate::edit::CaptureDestination,
     },
-    /// Restore one argument, or all overridden arguments when None. Runtime only.
+    /// Give these arguments back to their clip's envelopes together, or every overridden one when
+    /// None. Runtime only.
     ReEnableAutomation {
-        field: Option<crate::model::FieldRef>,
+        fields: Option<Vec<crate::model::FieldRef>>,
     },
     Play,
     Stop,
@@ -602,6 +603,24 @@ impl Engine {
         crate::scheduler::value_in_force(&self.project, &published.automation, field)
     }
 
+    /// Stop each end of a span that `edit` sets at the other end where that stands now, so that every
+    /// client's hand on one, whatever it sends, leaves the clip's or the set's other end alone.
+    fn stop_ends(&self, edit: &mut ProjectEdit) {
+        let stop = |target: &crate::model::ParameterRef, values: &mut [_]| {
+            self.project
+                .stop_ends(target, values, |field| self.value_in_force(field));
+        };
+        match edit {
+            ProjectEdit::SetParameter { target, values } => stop(target, values),
+            ProjectEdit::SetParameters(parameters) => {
+                for (target, values) in parameters {
+                    stop(target, values);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Ask the scheduler to copy every message it sends into the log, until the returned watch
     /// drops. Off by default: with no watch the scheduler's send path pays one atomic load.
     /// `poll_events` fills the log; `sent_table` and `sent_recent` read it.
@@ -768,9 +787,9 @@ impl Engine {
                 && context.receipt.received_at >= self.generation,
         };
         match command {
-            Command::ReEnableAutomation { field } => {
+            Command::ReEnableAutomation { fields } => {
                 self.scheduler
-                    .send(scheduler::SchedulerCommand::ReEnableAutomation(field))
+                    .send(scheduler::SchedulerCommand::ReEnableAutomation(fields))
                     .map_err(EngineError::Scheduler)?;
             }
             Command::CaptureToClip {
@@ -778,6 +797,7 @@ impl Engine {
                 arguments,
                 destination,
             } => {
+                let arguments = crate::edit::whole_controls(self.project(), track, arguments);
                 let values = arguments
                     .into_iter()
                     .map(|argument| {
@@ -798,7 +818,8 @@ impl Engine {
                     context,
                 );
             }
-            Command::Edit(edit) => {
+            Command::Edit(mut edit) => {
+                self.stop_ends(&mut edit);
                 let fields = match &edit {
                     ProjectEdit::SetParameter { target, values } => values
                         .iter()

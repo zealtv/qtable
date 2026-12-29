@@ -404,11 +404,7 @@ fn snapshot(level: f64, enveloped: bool, t0: Instant) -> Arc<Values> {
                     field: FieldKey("value".into()),
                 },
                 points: [(0, 0.0), (960, 1.0)]
-                    .map(|(time, value)| Breakpoint {
-                        time: BeatTime(time),
-                        value,
-                        curve: 0.0,
-                    })
+                    .map(|(time, value)| Breakpoint::new(BeatTime(time), value))
                     .to_vec(),
             }));
     }
@@ -1016,16 +1012,8 @@ fn a_tick_reads_its_parameters_envelope_at_its_own_time_whatever_the_delay() {
             field: FieldKey("value".into()),
         },
         points: vec![
-            Breakpoint {
-                time: BeatTime(0),
-                value: 0.0,
-                curve: 0.0,
-            },
-            Breakpoint {
-                time: BeatTime(960 * 8),
-                value: 1.0,
-                curve: 0.0,
-            },
+            Breakpoint::new(BeatTime(0), 0.0),
+            Breakpoint::new(BeatTime(960 * 8), 1.0),
         ],
     }));
     project.tracks[0].slots[0].clip = Some(clip);

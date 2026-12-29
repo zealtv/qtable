@@ -434,14 +434,14 @@ fn a_narrow_envelopes_bar_drops_whole_groups_in_order_and_never_scrolls() {
         [true, true, true, false, false, false],
         "then Loop"
     );
-    let least = at(40.0);
+    let least = no_start - width(3) - gap;
     assert_eq!(
-        shown(&least),
+        shown(&at(least - 1.0)),
         [true, true, true, false, false, false],
         "the choosers and Linked never leave"
     );
-    // What stays never squeezes: each item keeps its natural width wherever it shows.
-    for width in [natural, no_position + 0.01, no_start + 0.01, 40.0] {
+    // What stays never squeezes while a group is left to leave.
+    for width in [natural, no_position + 0.01, no_start + 0.01, least + 0.01] {
         for (item, whole) in at(width).iter().zip(&full) {
             if let (Some(item), Some(whole)) = (item, whole) {
                 assert_eq!(item.width, whole.width, "at {width}");
@@ -449,6 +449,38 @@ fn a_narrow_envelopes_bar_drops_whole_groups_in_order_and_never_scrolls() {
         }
     }
 }
+
+/// Where the choosers and Linked alone don't fit, the choosers give up the width, evenly, and
+/// Linked stays whole inside the bar's inset: down to the narrowest window.
+#[test]
+fn linked_stays_inside_the_narrowest_view_and_the_choosers_give_the_width() {
+    let (linked, unlinked, key, choice) = envelopes();
+    let inset = f32::from(detail::PANEL_INSET);
+    for project in [&linked, &unlinked] {
+        let at = |width| envelope_bar(project, (key, &choice), None, width);
+        let full = at(4000.0);
+        let item = |items: &[Option<iced::Rectangle>], i: usize| items[i].expect("it never leaves");
+        let whole = item(&full, 2);
+        let mut width = whole.x + whole.width + inset;
+        while width >= NARROWEST {
+            let now = at(width);
+            let [device, control, link] = [0, 1, 2].map(|i| item(&now, i));
+            assert_eq!(link.width, whole.width, "Linked is whole at {width}");
+            assert!(
+                link.x + link.width <= width - inset + 0.01,
+                "{link:?} at {width}"
+            );
+            assert_eq!(device.width, control.width, "at {width}");
+            assert!(device.x + device.width < control.x && control.x + control.width < link.x);
+            width -= 1.0;
+        }
+        assert!(item(&at(NARROWEST), 0).width >= 55.0, "enough for a name");
+    }
+}
+
+/// The bar's width in the narrowest window, beside the left property column, as measured there
+/// (`the_envelopes_bar_stays_inside_the_narrowest_window`).
+const NARROWEST: f32 = 208.0;
 
 /// The Envelopes bar's read-out: after the groups that show, which stay where they are with or
 /// without it, and gone whole (not cut) when the room they leave runs short of it, so it leaves
@@ -705,6 +737,98 @@ fn a_narrow_point_row_drops_curve_whole_and_keeps_position_and_value() {
     ] {
         assert_eq!(widths(width), [100.0, 72.0, 0.0], "Curve leaves at {width}");
     }
+}
+
+/// A point of several numbers: Path leaves first, then Curve, then the numbers together.
+#[test]
+fn a_narrow_row_of_a_whole_points_fields_drops_them_in_order() {
+    use crate::inspector::lane_kind::tests::{circle_and_line, place, placed};
+    let project =
+        qtable_engine::file::load(std::path::Path::new("tests/fixtures/lanes.ron")).unwrap();
+    let project = placed(project, circle_and_line());
+    let track = &project.tracks[0];
+    let clip = track.slots[0].clip.as_ref().unwrap();
+    let (drafts, errors) = (HashMap::new(), HashMap::new());
+    let focus = ControlFocus::default();
+    let fields = Fields {
+        track: track.id,
+        slot: 0,
+        drafts: &drafts,
+        errors: &errors,
+        controls: Controls::new(crate::control::LIVE_DARK, &focus),
+        automation: &[],
+    };
+    let renderer = crate::grid::test_renderer();
+    let shown = |width: f32| {
+        let selection = (None, None, Some(place("x")), Some(1));
+        let mut row = event_strip::view(&project, clip, &fields, selection);
+        let mut tree = Tree::new(&row);
+        let limits = layout::Limits::new(Size::ZERO, Size::new(width, 600.0));
+        let node = row.as_widget_mut().layout(&mut tree, &renderer, &limits);
+        [0, 1, 2, 3, 4].map(|i| at_path(&node, &[0, i]).width > 0.0)
+    };
+    let inset = 2.0 * f32::from(detail::PANEL_INSET);
+    let numbers = 100.0 + 2.0 * (72.0 + detail::CONTROL_GAP) + inset;
+    let curve = numbers + 72.0 + detail::CONTROL_GAP;
+    assert_eq!(shown(900.0), [true; 5]);
+    assert_eq!(shown(curve), [true, true, true, true, false], "Path");
+    assert_eq!(
+        shown(curve - 1.0),
+        [true, true, true, false, false],
+        "Curve"
+    );
+    assert_eq!(shown(numbers), [true, true, true, false, false]);
+    assert_eq!(
+        shown(numbers - 1.0),
+        [true, false, false, false, false],
+        "both"
+    );
+}
+
+/// A colour's point: Fade leaves first, then Curve, then Alpha, then its three other numbers together.
+#[test]
+fn a_narrow_row_of_a_colours_fields_drops_them_in_order() {
+    use crate::inspector::lane_kind::tests::{glow, glowing, red_orange_blue};
+    use qtable_engine::model::ColourModel;
+    let lanes = || {
+        let lanes = std::path::Path::new("tests/fixtures/lanes.ron");
+        qtable_engine::file::load(lanes).unwrap()
+    };
+    let shown = |count: usize, width: f32| {
+        let project = glowing(lanes(), (ColourModel::Rgb, count), red_orange_blue());
+        let track = &project.tracks[0];
+        let clip = track.slots[0].clip.as_ref().unwrap();
+        let (drafts, errors) = (HashMap::new(), HashMap::new());
+        let focus = ControlFocus::default();
+        let fields = Fields {
+            track: track.id,
+            slot: 0,
+            drafts: &drafts,
+            errors: &errors,
+            controls: Controls::new(crate::control::LIVE_DARK, &focus),
+            automation: &[],
+        };
+        let selection = (None, None, Some(glow("r")), Some(1));
+        let mut row = event_strip::view(&project, clip, &fields, selection);
+        let mut tree = Tree::new(&row);
+        let limits = layout::Limits::new(Size::ZERO, Size::new(width, 600.0));
+        let renderer = crate::grid::test_renderer();
+        let node = row.as_widget_mut().layout(&mut tree, &renderer, &limits);
+        // Position, the numbers, Curve and Fade.
+        (0..count + 3)
+            .map(|i| at_path(&node, &[0, i]).width > 0.0)
+            .collect::<Vec<_>>()
+    };
+    let inset = 2.0 * f32::from(detail::PANEL_INSET);
+    let one = 72.0 + detail::CONTROL_GAP;
+    let numbers = 100.0 + 3.0 * one + inset;
+    assert_eq!(shown(3, 900.0), [true; 6]);
+    assert_eq!(shown(4, 900.0), [true; 7]);
+    let first = |count: usize, of: usize| (0..of).map(|i| i < count).collect::<Vec<_>>();
+    assert_eq!(shown(4, numbers + 2.0 * one), first(6, 7), "Fade");
+    assert_eq!(shown(4, numbers + one), first(5, 7), "Curve");
+    assert_eq!(shown(4, numbers), first(4, 7), "Alpha");
+    assert_eq!(shown(4, numbers - 1.0), first(1, 7), "the others");
 }
 
 /// An Enum Value takes the width of its longest level, so a long level name shows whole; a

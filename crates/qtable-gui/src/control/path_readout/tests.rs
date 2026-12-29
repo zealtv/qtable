@@ -212,8 +212,10 @@ fn written(pieces: &[Piece]) -> String {
 }
 
 fn taken(pieces: &[Piece]) -> f32 {
-    let text = |p: &Piece| measure(&p.text, Pixels(TEXT_SIZE as f32));
-    pieces.iter().map(|p| text(p) + p.around()).sum()
+    pieces
+        .iter()
+        .map(|p| p.width(Pixels(TEXT_SIZE as f32)))
+        .sum()
 }
 
 #[test]
@@ -375,6 +377,7 @@ fn a_note_at_the_end_shortens_before_it_goes_and_keeps_to_the_right_edge() {
     note.note = Some(Note::End {
         whole: "12 points a second".into(),
         short: "12 a second".into(),
+        widest: ["12 points a second".into(), "12 a second".into()],
     });
     let whole = line.pieces(2000.0);
     assert_eq!(whole.last().unwrap().colour, LIVE_DARK.path_parent);
@@ -397,6 +400,7 @@ fn a_note_at_the_end_shortens_before_it_goes_and_keeps_to_the_right_edge() {
             message.to_owned(),
         ]
     );
+    use iced::advanced::text::Paragraph as _;
     let mut places = |width: f32| {
         let limits = layout::Limits::new(Size::ZERO, Size::new(width, 20.0));
         let renderer = crate::grid::test_renderer();
@@ -404,10 +408,10 @@ fn a_note_at_the_end_shortens_before_it_goes_and_keeps_to_the_right_edge() {
         let node = widget.layout(&mut Tree::empty(), &renderer, &limits);
         let (note, _, at) = line.shown.last().unwrap();
         let end = at + note.min_bounds().width;
-        let before: Vec<f32> = line.shown[..line.shown.len() - 1]
-            .iter()
-            .map(|s| s.2)
-            .collect();
+        // The note's own numbers stand in columns, so it is several texts, past the last box.
+        let (last, wide) = *line.boxes.last().unwrap();
+        let before = line.shown.iter().map(|s| s.2).filter(|x| *x < last + wide);
+        let before: Vec<f32> = before.collect();
         (node.size().width, end, before)
     };
     let ((near, near_end, near_before), (far, far_end, far_before)) =
@@ -490,6 +494,7 @@ fn foot(value: &str, name: &str) -> PathReadout<()> {
             note: Some(Note::End {
                 whole: "64 points x 25 Hz".into(),
                 short: "1600".into(),
+                widest: ["64 points x 25 Hz".into(), "1600".into()],
             }),
             keeps_name: false,
         }),
@@ -573,12 +578,113 @@ fn a_line_that_stays_the_same_shapes_nothing_and_a_changed_value_only_itself() {
     assert_eq!(shapes(&foot("0.18", "Pan"), 700.0), 2);
 }
 
+// --- values that change -------------------------------------------------------------------------------
+
+/// A line with a value of every kind that holds a room, in the order `values` gives them.
+fn live(values: [&str; 4], variable: &str) -> SpanLine {
+    let rooms = [
+        Room::number([-1.0, 1.0], 4),
+        Room::number([0.0, 127.0], 0),
+        Room::Widest(vec!["off".into(), "wide open".into()]),
+        Room::number([0.0, 20_000.0], 4),
+    ];
+    let value = |(text, room): (&str, Room)| ReadValue {
+        room,
+        ..(text.to_owned(), Ink::Value).into()
+    };
+    let mut kind = foot("", "Pan");
+    kind.address = vec![
+        Segment::new("Output", "/visuals", Ownership::Inherited),
+        Segment {
+            widest: Some("/voice/000/part".into()),
+            ..Segment::new(
+                "Target",
+                format!("/voice/{variable}/part"),
+                Ownership::Parent,
+            )
+        },
+    ];
+    kind.values = values.into_iter().zip(rooms).map(value).collect();
+    SpanLine::new(&kind, TEXT_SIZE, LIVE_DARK, true)
+}
+
+/// Every box and every text outside them keeps its place at every width, whatever the values are, and the same
+/// of the line gives way.
 #[test]
-fn values_that_change_on_every_frame_dont_fill_the_memory() {
-    let size = Pixels(TEXT_SIZE as f32);
-    for n in 0..3 * MOST_TEXTS {
-        let text = n.to_string();
-        assert_eq!(shaped(&text, size).min_width(), measure(&text, size));
-        assert!(TEXTS.with_borrow(|texts| texts.len()) <= MOST_TEXTS);
+fn no_box_moves_while_its_values_change() {
+    let frames = [
+        (["0.50", "7", "off", "20.00"], "1"),
+        (["-0.4831", "127", "wide open", "19999.1234"], "111"),
+        (["0.1111", "11", "off", "1.11"], "48"),
+        (["-1.00", "0", "wide open", "20000.00"], "100"),
+    ];
+    for width in (0..1_400).map(|half| half as f32 / 2.0) {
+        let mut first = None;
+        for (values, variable) in frames {
+            let mut line = live(values, variable);
+            let places = line.places(width);
+            let first = first.get_or_insert_with(|| places.clone());
+            assert_eq!(places, *first, "{values:?} {variable} at {width}");
+        }
     }
+}
+
+/// Without boxes too, whether the end is cut or the whole gives way.
+#[test]
+fn no_value_moves_the_next_in_a_line_without_boxes() {
+    let line = |text: &str, short: Short| {
+        let mut kind = giving_way(0, short);
+        kind.values[0] = ReadValue {
+            room: Room::number([0.0, 1.0], 4),
+            ..(text.to_owned(), Ink::Value).into()
+        };
+        SpanLine::new(&kind, TEXT_SIZE, LIVE_DARK, true)
+    };
+    for short in [Short::Cut, Short::GiveWay] {
+        for width in 0..500 {
+            // From the last text back, since the value itself is several.
+            let places = |text: &str| {
+                let mut line = line(text, short);
+                line.places(width as f32);
+                let texts = line.shown.iter().rev().map(|(_, _, x)| *x);
+                (line.shown.len() > 9).then(|| texts.take(2).collect::<Vec<_>>())
+            };
+            assert_eq!(places("0.4831"), places("0.1111"), "at {width}");
+        }
+    }
+    let after = |text: &str| line(text, Short::Cut).places(2000.0).texts.last().copied();
+    assert_eq!(after("0.5"), after("0.48317"));
+}
+
+/// The line of the narrowest Surface, with two values: both are there whole, to fewer decimals.
+#[test]
+fn numbers_give_up_decimals_before_a_box_is_cut() {
+    let line = |values: [&str; 2]| {
+        let mut kind = foot("", "Pan");
+        kind.address = Vec::new();
+        let boxed = kind.boxed.as_mut().unwrap();
+        (boxed.name, boxed.note, boxed.sends) = (None, None, Sends::Always);
+        let value = |text: &str| ReadValue {
+            room: Room::number([0.0, 1.0], 4),
+            ..(text.to_owned(), Ink::Value).into()
+        };
+        kind.values = values.map(value).into();
+        SpanLine::new(&kind, TEXT_SIZE, LIVE_DARK, true)
+    };
+    let shown = |values: [&str; 2], width: f32| {
+        let mut line = line(values);
+        let places = line.places(width);
+        let pieces = line.pieces(width).into_iter();
+        let texts = pieces.flat_map(|p| p.laid(Pixels(TEXT_SIZE as f32)).texts);
+        let all: String = texts.map(|(text, _)| text).collect();
+        (all, places)
+    };
+    let (short, places) = shown(["0.4831", "0.6666"], 120.0);
+    assert!(
+        short.ends_with("0.480.67") || short.ends_with("0.4830.667"),
+        "{short}"
+    );
+    assert_eq!(shown(["0.50", "1.00"], 120.0).1.boxes, places.boxes);
+    let (whole, _) = shown(["0.4831", "0.6666"], 300.0);
+    assert!(whole.ends_with("0.48310.6666"), "{whole}");
 }

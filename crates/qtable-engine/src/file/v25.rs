@@ -60,7 +60,7 @@ struct Project25 {
     tracks: Vec<Track25>,
     scenes: Vec<Scene>,
     main: Track25,
-    mappings: Vec<RemoteMapping>,
+    mappings: Vec<super::v30::RemoteMapping30>,
     definitions: super::v29::Definitions29,
 }
 
@@ -97,7 +97,7 @@ impl Project25 {
             tracks: self.tracks.into_iter().map(Track25::upgrade).collect(),
             scenes: self.scenes,
             main: self.main.upgrade(),
-            mappings: self.mappings,
+            mappings: super::v30::RemoteMapping30::upgrade_all(self.mappings),
             definitions: self.definitions.upgrade(),
             lane_label_width: None,
         }

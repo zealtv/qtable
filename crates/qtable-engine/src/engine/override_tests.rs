@@ -29,16 +29,8 @@ fn project(receiver: &TestReceiver) -> Project {
         region: None,
         target: level_argument(),
         points: vec![
-            Breakpoint {
-                time: BeatTime(0),
-                value: 0.0,
-                curve: 0.0,
-            },
-            Breakpoint {
-                time: BeatTime(16 * 960),
-                value: 1.0,
-                curve: 0.0,
-            },
+            Breakpoint::new(BeatTime(0), 0.0),
+            Breakpoint::new(BeatTime(16 * 960), 1.0),
         ],
     }));
     track.slots[0].clip = Some(clip);

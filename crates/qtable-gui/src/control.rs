@@ -12,6 +12,8 @@ pub(crate) mod automation_mark;
 pub(crate) mod cached;
 mod canvas;
 mod canvas_kinds;
+pub(crate) mod colour;
+pub(crate) mod colour_path;
 pub(crate) mod completion;
 pub(crate) mod device_layout;
 pub(crate) mod dial;
@@ -44,6 +46,8 @@ pub(crate) mod points_display;
 pub(crate) mod reach;
 pub(crate) mod rule;
 pub(crate) mod slider;
+pub(crate) mod span;
+pub(crate) mod steady;
 pub(crate) mod step_key;
 pub(crate) mod swatches;
 pub(crate) mod text_field;
@@ -55,6 +59,8 @@ pub(crate) mod toggle_key;
 pub(crate) use time_field::TimeField;
 pub(crate) mod viewport;
 pub(crate) mod widgets;
+pub(crate) mod xy_pad;
+pub(crate) mod xy_path;
 
 pub(crate) use adjustment::Nudge;
 pub(crate) use canvas::outline;
@@ -69,9 +75,11 @@ pub(crate) use multi_select::MultiFace;
 pub(crate) use option_list::OptionList;
 pub(crate) use path_field::PathField;
 pub(crate) use slider::Slider;
+pub(crate) use span::Span;
 pub(crate) use step_key::StepKey;
 pub(crate) use theme::{LIVE_DARK, LIVE_LIGHT, Theme};
 pub(crate) use widgets::{Controls, tooltip, tooltip_if};
+pub(crate) use xy_pad::XyPad;
 
 use crate::control::pixels::Frame;
 use crate::control_focus::{ControlId, ControlKey};
@@ -360,6 +368,8 @@ pub(crate) enum ValueFormat {
     /// A Surface field's Min or Max by its type, as stored: an Int bound as written, a Float
     /// bound to its shortest decimals (two at least). How the definition editor shows a range.
     FieldBound(FieldType),
+    /// A whole colour, as its hex text.
+    Colour,
 }
 
 impl ValueFormat {
@@ -371,11 +381,15 @@ impl ValueFormat {
             Self::Field(_) => Self::Float.display(value),
             Self::FieldBound(FieldType::Int) => value.to_string(),
             Self::FieldBound(_) => qtable_engine::model::format_float(value, None),
+            Self::Colour => qtable_engine::model::Rgba::of_number(value).to_string(),
         }
     }
 
     /// How a field's value reads on its face.
     pub(crate) fn field(field: &FieldDef) -> Self {
+        if field.is_colour() {
+            return Self::Colour;
+        }
         Self::Field(field.value_type)
     }
 
@@ -401,6 +415,7 @@ pub(crate) fn argument_text(argument: &OscArgument) -> String {
         OscArgument::Float(v) => qtable_engine::model::format_float(v, None),
         OscArgument::String(v) => v.clone(),
         OscArgument::Bool(v) => v.to_string(),
+        OscArgument::Colour(v) => v.to_string(),
     }
 }
 

@@ -161,27 +161,32 @@ pub(crate) fn control_entry(
     ))
 }
 
-/// A control's capture: its one argument, into the selected clip on its track, or a new clip.
-/// Over a hand override of the clip that plays there, it also re-enables automation for that
-/// argument, so the control follows the envelope that now holds the captured value.
+/// A control's capture: its argument, or every one that a joint control plays, into the selected clip
+/// on its track, or a new clip. Over a hand override of the clip that plays there, it also re-enables
+/// automation for them, so the control follows the envelopes that now hold the captured values.
 pub(crate) fn capture_control(app: &mut App, field: &FieldRef) {
     app.close_overlay();
     let track = field.parameter.track;
     if !holds_clips(app, track) || !app.project().contains_field(field) {
         return;
     }
-    let argument = ArgumentRef {
-        device: field.parameter.device,
-        parameter: field.parameter.key.clone(),
-        field: field.field.clone(),
-    };
+    let played = crate::parameter_gesture::played_with(app, field);
+    let arguments: Vec<_> = played
+        .iter()
+        .map(|field| ArgumentRef {
+            device: field.parameter.device,
+            parameter: field.parameter.key.clone(),
+            field: field.field.clone(),
+        })
+        .collect();
     let destination = control_destination(app, track);
     let into = match destination {
         CaptureDestination::Clip { slot } => Some(slot),
         CaptureDestination::NewClip { .. } => None,
     };
-    let overridden = crate::parameter_gesture::automation_state(app, field).overridden();
-    let Some(report) = run(app, track, vec![argument.clone()], destination) else {
+    let overridden = (played.iter())
+        .any(|field| crate::parameter_gesture::automation_state(app, field).overridden());
+    let Some(report) = run(app, track, arguments.clone(), destination) else {
         return;
     };
     let Some(slot) = report.captured_slot else {
@@ -198,20 +203,28 @@ pub(crate) fn capture_control(app: &mut App, field: &FieldRef) {
         crate::edit_actions::execute(
             app,
             Command::ReEnableAutomation {
-                field: Some(field.clone()),
+                fields: Some(played),
             },
         );
     }
     if into.is_none() {
         select_new_clip(app, track, &report);
     }
-    let what = captured_text(app, track, slot, &argument);
+    let what: Vec<_> = (arguments.iter())
+        .map(|argument| captured_text(app, track, slot, argument))
+        .collect();
+    let what = what.join(" and ");
     let said = match (into, report.replaced_envelopes) {
         (None, _) => format!("Captured {what} to a new clip"),
         (Some(_), 0) => format!("Captured {what} into \"{}\"", clip_name(app, track, slot)),
         (Some(_), _) => format!(
-            "Captured {what} into \"{}\", replacing its envelope",
-            clip_name(app, track, slot)
+            "Captured {what} into \"{}\", replacing its envelope{}",
+            clip_name(app, track, slot),
+            if report.replaced_envelopes > 1 {
+                "s"
+            } else {
+                ""
+            }
         ),
     };
     app.status.show(said, Severity::Notice);
@@ -227,14 +240,23 @@ fn captured_text(app: &App, track: TrackId, slot: usize, argument: &ArgumentRef)
     let value = project
         .clip(track, slot)
         .and_then(|clip| {
+            let owner = project.track(track)?;
             clip.lanes
                 .iter()
-                .find_map(|lane| lane.envelope().filter(|e| e.target == *argument))
+                .filter_map(|l| l.envelope())
+                .find_map(|lane| {
+                    // A control's one lane holds the argument's value among its others.
+                    let numbers = owner
+                        .lane_numbers(&project.definitions, &lane.target)
+                        .ok()?;
+                    let number = numbers.arguments.iter().position(|a| a == argument)?;
+                    let sent = numbers.reader(&lane.points).sent_at(lane.points.first()?);
+                    sent.get(number).copied()
+                })
         })
-        .and_then(|envelope| envelope.points.first())
-        .map(|point| {
-            crate::inspector::lane_model::EnvelopeRow::of_argument(project, track, argument)
-                .value_text(point.value)
+        .map(|value| {
+            use crate::inspector::lane_model::EnvelopeRow;
+            EnvelopeRow::argument_text(project, track, argument, value)
         })
         .unwrap_or_default();
     format!("{name} {value}").trim().to_owned()

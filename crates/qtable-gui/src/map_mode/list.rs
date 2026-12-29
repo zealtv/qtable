@@ -20,7 +20,7 @@ use qtable_engine::model::{ControlDescriptor, RemoteMapping};
 use super::labels;
 use crate::control::measure::{self, Face};
 
-/// Room a clipped Path or Name keeps clear of its column's edge, so its closing `…` never
+/// Room a clipped Path or Name keeps clear of its column's edge, so that it never
 /// touches the next column.
 const TEXT_MARGIN: f32 = 2.0;
 /// Width the row's side padding takes (`padding([1, 4])`).
@@ -69,6 +69,12 @@ impl Layout {
 /// `label` clipped to `room` with a closing `…`, measured in the row's text face.
 fn clipped(label: &str, room: f32) -> String {
     measure::fit_ellipsis(label, room - TEXT_MARGIN, Face::canvas(TEXT_SIZE as f32))
+}
+
+/// A control's name clipped to `room` with its end in view: the parts of one control, and the arguments
+/// of one parameter, share how their names begin and differ in how they end.
+fn clipped_name(label: &str, room: f32) -> String {
+    measure::fit_middle(label, room - TEXT_MARGIN, Face::canvas(TEXT_SIZE as f32))
 }
 
 /// One row's pitch in the list.
@@ -281,7 +287,10 @@ fn entry<'a>(
             clipped(&labels::path(descriptor), layout.text),
             Id::MappingPath,
         ),
-        readout(clipped(&descriptor.label, layout.text), Id::MappingName),
+        readout(
+            clipped_name(&descriptor.label, layout.text),
+            Id::MappingName,
+        ),
     ];
     mouse_area(
         container(columns(cells, layout))

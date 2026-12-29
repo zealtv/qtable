@@ -8,10 +8,11 @@ use qtable_engine::edit::{DefinitionEdit, EditReport, ProjectEdit, SurfaceEdit};
 use qtable_engine::engine::Command;
 use qtable_engine::model::{
     Control as FieldControl, DeviceId, EntryKey, FieldDef, FieldType, OscAddress, OscArgument,
-    ParameterDef, RangeEnd, SurfaceView, Track, VariableKey, VariableValues, slide_range,
+    ParameterDef, RangeEnd, Rgba, SurfaceView, Track, VariableKey, VariableValues, slide_range,
 };
 
 pub(super) mod collapsed;
+pub(crate) mod colour;
 pub(super) mod definitions;
 pub(crate) mod display;
 pub(crate) mod entry_menu;
@@ -26,7 +27,9 @@ pub(super) mod reorder;
 pub(crate) mod shared;
 pub(crate) use collapsed::{FaceField, check_exact, reset_face};
 pub(super) use collapsed::{column_count, width};
+mod span;
 mod view;
+pub(crate) mod xy;
 #[cfg(test)]
 pub(super) use view::EDITOR_WIDTH;
 pub(super) use view::{open_width, view};
@@ -38,6 +41,20 @@ pub(crate) enum Action {
     Exact(FaceField, String),
     CommitExact(FaceField),
     ExactFocusChecked(FaceField, String, u64, bool),
+    /// What a hand on an XY pad sets, named by the pad's first argument; the end of it when `true`.
+    Place(FaceField, crate::control::xy_pad::Set, bool),
+    /// What a hand on a span sets, named by its low argument; the end of it when `true`.
+    Span(FaceField, crate::control::span::Set, bool),
+    /// A press on a span: the argument at the end it took, or low's where it took both.
+    TakeEnd(FaceField),
+    /// What a hand on a colour's field or strip sets, and on its chips; named by its first argument.
+    Pick(FaceField, crate::control::colour::Picked),
+    Chip(FaceField, crate::control::colour::Chipped),
+    /// Give a chip the colour of now, or, when `false`, none.
+    KeepChip(FaceField, usize, bool),
+    /// A press on a swatch's bar: its picker, which opens once the bar's place is known.
+    OpenPicker(FaceField, crate::drafts::ControlId),
+    PickerAt(FaceField, Option<iced::Rectangle>),
     /// A double click on a Number box: the argument's default, as one edit.
     Reset(FaceField),
     /// A press on a variable's `−`, or on its `+` when `true`: the value before or after, and the number
@@ -617,6 +634,17 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<crate::messages::Mes
             }
         }
         Action::Value(field, value, release) => collapsed::value(app, field, value, release),
+        Action::Place(field, set, release) => xy::place(app, field, set, release),
+        Action::Span(field, set, release) => span::play(app, field, set, release),
+        Action::TakeEnd(end) => span::take(app, end),
+        Action::Pick(field, picked) => colour::pick(app, &field, picked),
+        Action::Chip(field, chipped) => colour::chip(app, &field, chipped),
+        Action::KeepChip(field, place, full) => {
+            app.close_overlay();
+            colour::keep(app, &field, place, full);
+        }
+        Action::OpenPicker(field, bar) => return colour::open(app, field, bar),
+        Action::PickerAt(field, bounds) => colour::anchor(app, &field, bounds),
         Action::Exact(field, text) => {
             // Only the opening character on a canvas control creates a new input.
             // Existing text inputs already have focus and a cursor; a delayed focus
@@ -632,7 +660,8 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<crate::messages::Mes
                         definition.control,
                         qtable_engine::model::Control::Slider | qtable_engine::model::Control::Dial
                     )
-                });
+                })
+                && !xy::takes(app, &field);
             app.selection.devices = vec![field.device];
             app.selection.device_anchor = Some(field.device);
             crate::detail_switch::focus(app, crate::detail_switch::View::Devices);
@@ -644,9 +673,7 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<crate::messages::Mes
             // Exact entry already contains the character that opened it. Continue typing at
             // its end instead of replacing it with the Number input's focus selection.
             if opening_input {
-                let id = iced::widget::Id::new("target-face-exact");
-                return iced::widget::operation::focus(id.clone())
-                    .chain(iced::widget::operation::move_cursor_to_end(id));
+                return collapsed::type_on();
             }
         }
         Action::CommitExact(field) => collapsed::commit(app, &field),
@@ -772,6 +799,10 @@ pub(crate) fn submit(app: &mut App, key: DraftKey) {
     let Some(text) = app.drafts.values.get(&key).cloned() else {
         return;
     };
+    if let SurfaceField::Colour(figure) = field {
+        colour::submit(app, figure, key, &text);
+        return;
+    }
     if let SurfaceField::VariableName | SurfaceField::VariableValues = field {
         submit_variable(app, key, id, field, &text);
         return;
@@ -926,8 +957,18 @@ mod tests;
 #[cfg(test)]
 mod variable_mark_tests;
 
+/// A colour as typed: six or eight hex digits, with their # or without.
+pub(crate) fn colour_argument(text: &str) -> Result<Rgba, String> {
+    let text = text.trim();
+    let digits = text.strip_prefix('#').unwrap_or(text);
+    Rgba::parse(&format!("#{digits}")).ok_or_else(|| {
+        format!("\"{text}\" is not six or eight hex digits, as #FF8800 and #FF8800CC are")
+    })
+}
+
 pub(super) fn argument(kind: FieldType, text: &str) -> Result<OscArgument, String> {
     match kind {
+        FieldType::Colour => colour_argument(text).map(OscArgument::Colour),
         FieldType::String => Ok(OscArgument::String(text.into())),
         FieldType::Bool => match text {
             "true" | "1" => Ok(OscArgument::Bool(true)),
@@ -959,6 +1000,9 @@ fn number_property(field: &FieldDef, property: DefinitionField) -> bool {
 /// The name a refusal of the Surface definition field `key` carries when the box gives up the
 /// typed text, if `key` is a number box: "Min", "Default"…
 pub(crate) fn number_box_name(app: &App, key: DraftKey) -> Option<&'static str> {
+    if let DraftKey::Surface(_, SurfaceField::Colour(figure)) = key {
+        return Some(figure.name());
+    }
     let DraftKey::Surface(id, SurfaceField::Definition(index, property)) = key else {
         return None;
     };

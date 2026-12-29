@@ -422,6 +422,13 @@ pub(crate) fn marks(app: &App) -> HashMap<ControlRef, Mark> {
     if let Some(control) = &app.map_mode.selected_control {
         marks.entry(control.clone()).or_default().selected = true;
     }
+    if app.map_mode.on {
+        for part in crate::device_chain::surface_face::xy::parts(app) {
+            let mark = marks.entry(part.control).or_default();
+            mark.name = part.name;
+            mark.over_colour = part.over_colour;
+        }
+    }
     marks
 }
 

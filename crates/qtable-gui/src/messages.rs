@@ -84,7 +84,7 @@ pub(crate) enum Message {
     ControlLeft(crate::drafts::ControlId),
     /// A digit, a minus or a point typed at this selected slider or dial, which opens a field over it.
     NumberTyped(crate::drafts::ControlId, String),
-    ReEnableAutomation(Option<qtable_engine::model::FieldRef>),
+    ReEnableAutomation(Option<Vec<qtable_engine::model::FieldRef>>),
     /// Put a Surface argument's reference (`{target.opacity}`) on the clipboard.
     CopyReference(String),
     AutomationMenu(crate::info::Subject),
@@ -158,6 +158,8 @@ pub(crate) enum FileMessage {
     Save,
     SaveAs,
     CloseRequested(iced::window::Id),
+    /// macOS was told to quit the app and something would be lost (`quit`).
+    QuitRequested,
     DiscardChoice(Intent, MessageDialogResult),
     OpenPicked(Option<PathBuf>),
     SavePicked(Option<PathBuf>, Option<Intent>),

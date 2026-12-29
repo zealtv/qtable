@@ -248,11 +248,7 @@ fn a_setter_typed_into_a_playing_lane_writes_from_there_on() {
 fn an_envelope_lets_go_of_a_written_control_until_it_is_re_enabled() {
     let receiver = TestReceiver::bind().unwrap();
     let mut p = project(receiver.addr().port(), "/idle", "surface.cue = 80");
-    let flat = |time| Breakpoint {
-        time: BeatTime(time),
-        value: 40.0,
-        curve: 0.0,
-    };
+    let flat = |time| Breakpoint::new(BeatTime(time), 40.0);
     let clip = p[LAYER].slots[0].clip.as_mut().unwrap();
     clip.lanes.push(Lane::Envelope(AutomationEnvelope {
         region: None,
@@ -271,7 +267,9 @@ fn an_envelope_lets_go_of_a_written_control_until_it_is_re_enabled() {
     // Past a loop of the clip, still.
     std::thread::sleep(Duration::from_millis(400));
     stands(&engine, |value| value == 80.0);
-    let back = Command::ReEnableAutomation { field: Some(cue()) };
+    let back = Command::ReEnableAutomation {
+        fields: Some(vec![cue()]),
+    };
     engine.execute(back).unwrap();
     stands(&engine, |value| value == 40.0);
 }
@@ -524,11 +522,7 @@ fn a_typed_setter_reports_the_envelope_it_overrides() {
             parameter: cue().parameter.key,
             field: cue().field,
         },
-        points: vec![Breakpoint {
-            time: BeatTime(0),
-            value: 40.0,
-            curve: 0.0,
-        }],
+        points: vec![Breakpoint::new(BeatTime(0), 40.0)],
     }));
     let reported =
         |p: &mut Project, edit: ProjectEdit| edit::apply(p, edit).unwrap().overridden_envelopes;

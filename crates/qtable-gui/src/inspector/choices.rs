@@ -121,6 +121,7 @@ pub enum ArgKind {
     Float,
     String,
     Bool,
+    Colour,
 }
 impl ArgKind {
     pub(crate) fn of(a: &OscArgument) -> Self {
@@ -129,6 +130,7 @@ impl ArgKind {
             OscArgument::Float(_) => Self::Float,
             OscArgument::String(_) => Self::String,
             OscArgument::Bool(_) => Self::Bool,
+            OscArgument::Colour(_) => Self::Colour,
         }
     }
     pub(crate) fn name(self) -> &'static str {
@@ -137,6 +139,7 @@ impl ArgKind {
             Self::Float => "float",
             Self::String => "string",
             Self::Bool => "bool",
+            Self::Colour => "colour",
         }
     }
 }

@@ -3,20 +3,32 @@
 //! A shape goes in as a generated range copy pasted by `regions::paste`, so it is joined to the
 //! envelope as any pasted range is and reaches the engine as one `ReplaceRange`: one revision,
 //! one undo step, on however many lanes. Simplify submits one `ReplaceRange` over the lanes it
-//! thinned. The curve maths lives in the engine (`shape_points`, `simplify_points`); this file
+//! thinned. The curve maths lives in the engine (`shape_points`, `simplify_whole_points`); this file
 //! chooses the lanes and the span and hands the result on. The context menu and the canvases
 //! reach it through `Action::InsertShape` and `Action::Simplify`.
 use super::regions::{self, Clipboard};
 use super::*;
 use crate::inspector::draw::OFF_CELL;
+use crate::inspector::lane_kind;
 use crate::inspector::lane_model::{EnvelopeRow, LaneModel, RowKind};
+use crate::inspector::pad_stroke::meet;
 use crate::status::Severity;
 use qtable_engine::edit::{LaneContent, LaneKey, PointReplacement};
 use qtable_engine::model::{
-    Axis, Link, MIN_SHAPE_SPAN, Shape, shape_points, simplify_points, simplify_tolerance,
+    Axis, Figure, Link, MIN_SHAPE_SPAN, Shape, figure_points, shape_points, simplify_colour_points,
+    simplify_tolerance, simplify_whole_points,
 };
 use std::ops::Range;
 use std::rc::Rc;
+
+/// What goes in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Form {
+    /// A shape for one number: on a lane of several, that of the row last pressed.
+    Row(Shape),
+    /// A figure for whole points, on lanes whose points are places.
+    Whole(Figure),
+}
 
 /// Where a shape goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +38,16 @@ pub(crate) enum Place {
     /// One grid step from this time (1/16 with Grid Off), on this one lane, whatever the
     /// selection holds. The step starts exactly at the time and is not snapped again.
     Cell(BeatTime, lanes::Identity),
+}
+
+impl Place {
+    /// Where a shape goes that is chosen in the menu of `clicked`, at `at` on `lane`.
+    pub(super) fn of(clicked: menu::Clicked, at: BeatTime, lane: lanes::Identity) -> Self {
+        match clicked {
+            menu::Clicked::TimeSelection => Self::Selection,
+            _ => Self::Cell(at, lane),
+        }
+    }
 }
 
 /// The envelope row of `target`: the clip's own lane, or else a fresh one for an argument
@@ -51,20 +73,22 @@ fn row_of(
         })
 }
 
-/// The argument's stored value, the one its dotted line shows.
+/// What the row's number is by the stored values of its lane's arguments, which its dotted line shows.
 fn stored_value(app: &App, row: &EnvelopeRow) -> f64 {
-    app.project()
-        .field(&row.field)
-        .map_or(row.min, |field| field.value)
+    let held = row.held(app.project(), &[]);
+    held.get(row.row.number).copied().unwrap_or(row.min)
 }
 
 /// What the lane arrives with at `start` and leaves with at `end`; for a lane with no points,
 /// the argument's stored value.
 fn link(app: &App, row: &EnvelopeRow, start: BeatTime, end: BeatTime) -> Link {
     let stored = stored_value(app, row);
+    let reader = row.row.lane.reader(&row.points);
+    let edge = |time| reader.edge(&row.points, time);
+    let number = |point: Breakpoint| point.number(row.row.number);
     Link {
-        before: regions::edge(&row.points, start, row.axis).map_or(stored, |e| e.arriving),
-        after: regions::edge(&row.points, end, row.axis).map_or(stored, |e| e.leaving),
+        before: edge(start).map_or(stored, |e| number(e.arriving)),
+        after: edge(end).map_or(stored, |e| number(e.leaving)),
     }
 }
 
@@ -78,11 +102,7 @@ fn hold_stored_value(points: &mut Vec<Breakpoint>, stored: f64, span: u64, axis:
     } else {
         stored
     };
-    let held = |time: u64| Breakpoint {
-        time: BeatTime(time),
-        value: stored,
-        curve: 0.0,
-    };
+    let held = |time: u64| Breakpoint::new(BeatTime(time), stored);
     if points.first().is_some_and(|p| p.value != stored) {
         points.insert(0, held(0));
     }
@@ -91,8 +111,59 @@ fn hold_stored_value(points: &mut Vec<Breakpoint>, stored: f64, span: u64, axis:
     }
 }
 
-/// Insert `shape` at `place`. The caller has checked the clip and the project revision.
-pub(super) fn insert(app: &mut App, key: ClipKey, shape: Shape, place: Place) {
+/// The points of `shape` for the row of `lane` last pressed, from 0 to `span`.
+fn shaped(
+    app: &App,
+    lane: &EnvelopeRow,
+    shape: Shape,
+    (start, span): (BeatTime, u64),
+) -> Option<LaneContent> {
+    let row = app.clip_view.editor.pressed_row(lane);
+    // Choice and switch lanes hold a value; they take no shape.
+    if row.axis == Axis::Discrete {
+        return None;
+    }
+    let link = link(app, &row, start, BeatTime(start.ticks() + span));
+    let mut points = shape_points(shape, span, row.min, row.max, row.axis, link);
+    if row.points.is_empty() {
+        hold_stored_value(&mut points, stored_value(app, &row), span, row.axis);
+    }
+    Some(row.content(points))
+}
+
+/// The points of `figure` for `lane`, from 0 to `span`; None where its points aren't places.
+fn figured(
+    app: &App,
+    lane: &EnvelopeRow,
+    figure: Figure,
+    (start, span): (BeatTime, u64),
+) -> Option<LaneContent> {
+    let numbers = &lane.row.lane;
+    let kind = numbers.kind?;
+    lane_kind::of(kind).figures()?;
+    let mut points = figure_points(figure, span, &numbers.numbers);
+    if lane.points.is_empty() {
+        // As `hold_stored_value`: entered from the stored place, and left back to it.
+        if let [first, rest @ ..] = &lane.held(app.project(), &[])[..] {
+            let held = |time| Breakpoint::new(BeatTime(time), *first).with_rest(rest);
+            let stands = |point: Option<&Breakpoint>| {
+                point.is_some_and(|point| point.numbers().eq(held(0).numbers()))
+            };
+            if !stands(points.first()) {
+                points.insert(0, held(0));
+            }
+            if !stands(points.last()) {
+                points.push(held(span));
+            }
+        }
+    } else {
+        meet(numbers, &lane.points, &mut points, start);
+    }
+    Some(LaneContent::WholePoints(kind, points))
+}
+
+/// Insert `form` at `place`. The caller has checked the clip and the project revision.
+pub(super) fn insert(app: &mut App, key: ClipKey, form: Form, place: Place) {
     let Some(clip) = clip_owned(app, key) else {
         return;
     };
@@ -135,7 +206,6 @@ pub(super) fn insert(app: &mut App, key: ClipKey, shape: Shape, place: Place) {
         app.status.show(message, Severity::Notice);
         return;
     }
-    let end = BeatTime(start.ticks() + span);
     let model = LaneModel::build(app.project(), key.track, &clip);
     let lanes: Vec<_> = ids
         .iter()
@@ -143,36 +213,38 @@ pub(super) fn insert(app: &mut App, key: ClipKey, shape: Shape, place: Place) {
             lanes::Identity::Envelope(target) => row_of(app, &model, key, target),
             lanes::Identity::Event(_) | lanes::Identity::Message(_) => None,
         })
-        // Choice and switch lanes hold a value; they take no shape.
-        .filter(|row| row.axis != Axis::Discrete)
-        .map(|row| {
-            let mut points = shape_points(
-                shape,
-                span,
-                row.min,
-                row.max,
-                row.axis,
-                link(app, &row, start, end),
-            );
-            if row.points.is_empty() {
-                hold_stored_value(&mut points, stored_value(app, &row), span, row.axis);
-            }
-            (
-                LaneKey::Envelope(row.target.clone()),
-                LaneContent::Points(points),
-            )
+        .filter_map(|lane| {
+            let content = match form {
+                Form::Row(shape) => shaped(app, &lane, shape, (start, span)),
+                Form::Whole(figure) => figured(app, &lane, figure, (start, span)),
+            }?;
+            Some((lane, content))
         })
         .collect();
     if lanes.is_empty() {
         return;
     }
+    // Where the lane is a path on its control, what goes in is held as one thing there.
+    let paths = |lane: &EnvelopeRow| {
+        let kind = lane.row.lane.kind.map(lane_kind::of);
+        kind.is_some_and(|kind| kind.figures().is_some())
+    };
+    let filled = lanes.iter().filter(|(lane, _)| paths(lane));
+    let filled: Vec<_> = filled
+        .map(|(lane, _)| lanes::Identity::Envelope(lane.target.clone()))
+        .collect();
+    let lanes = lanes.into_iter();
+    let lanes = lanes.map(|(lane, content)| (LaneKey::Envelope(lane.target.clone()), content));
     let shape = Clipboard {
         duration: span,
-        lanes,
+        lanes: lanes.collect(),
         ranged: true,
         carried: Vec::new(),
     };
-    regions::paste(app, key, start, shape, false);
+    let before = app.clip_view.editor.content.clone();
+    if regions::paste(app, key, start, shape, false) {
+        content::filled(app, before.as_ref(), filled);
+    }
 }
 
 /// The lanes Simplify would thin and the time range that limits it, from the content
@@ -235,6 +307,17 @@ pub(crate) fn can_simplify(app: &App) -> bool {
     scope(app, key).rows.iter().any(|row| row.points.len() >= 3)
 }
 
+/// How far each number of `row`'s points may move, by its own Threshold and range, with its axis.
+fn tolerances(row: &EnvelopeRow) -> Vec<(f64, Axis)> {
+    (0..row.thresholds.len())
+        .map(|number| {
+            let row = row.on(number);
+            let tolerance = simplify_tolerance(row.threshold, row.min, row.max, row.axis);
+            (tolerance, row.axis)
+        })
+        .collect()
+}
+
 /// Thin the envelopes the selection names: the points strictly inside a time selection, or
 /// else every point but each lane's first and last. One `ReplaceRange` (`Exact`) over the
 /// lanes that lost points, and the selection stays. The status bar counts those lanes'
@@ -246,8 +329,10 @@ pub(super) fn simplify(app: &mut App, key: ClipKey) {
     let inside = scope.time.clone().unwrap_or(whole);
     let mut changed = Vec::new();
     for row in &scope.rows {
-        let tolerance = simplify_tolerance(row.threshold, row.min, row.max, row.axis);
-        let thinned = simplify_points(&row.points, inside.clone(), tolerance, row.axis);
+        let thinned = match &row.row.lane.colour {
+            Some(_) => simplify_colour_points(&row.points, inside.clone(), &row.row.lane),
+            None => simplify_whole_points(&row.points, inside.clone(), &tolerances(row)),
+        };
         if thinned.len() < row.points.len() {
             changed.push((row, thinned));
         }

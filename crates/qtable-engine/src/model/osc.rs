@@ -122,6 +122,8 @@ pub enum OscArgument {
     Float(f32),
     String(String),
     Bool(bool),
+    /// OSC's `r` (format 31), stored as its hex text: `Colour("#FF8800FF")`.
+    Colour(Rgba),
 }
 
 /// Stable identity of the source a timed hit plays.

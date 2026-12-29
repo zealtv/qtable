@@ -1,6 +1,6 @@
 //! Saved mappings consume every ordered envelope before reducing parameter values.
 use crate::{
-    Action, Consumer, Envelope, Gesture, Input, Received, keys,
+    Action, Consumer, Envelope, Gesture, Host, Input, Received, keys,
     midi::decode,
     takeover::{self, HardwareHistory, PickUp, ValueScaling},
     translate::{self, Effect},
@@ -23,6 +23,12 @@ pub struct MappingResolver {
     ranges: Vec<usize>,
     /// The scene row the host had selected when this drain began, as it last told us.
     scene: Option<usize>,
+    /// The colour last picked at each colour control: the host's, where it keeps one, and what
+    /// this resolver's own moves picked since.
+    picked: PickedColours,
+    /// Where a move of Slide put each span, and the numbers it made there. Whole numbers may round to
+    /// where they were, and the next step of an encoder goes on from the place, not from them.
+    slid: HashMap<FieldRef, (Vec<f64>, f64)>,
 }
 
 struct Row {
@@ -79,8 +85,11 @@ impl Consumer for MappingResolver {
         MappingResolver::reset(self);
     }
 
-    fn selected_scene(&mut self, row: Option<usize>) {
-        self.scene = row;
+    fn host(&mut self, host: Host<'_>) {
+        self.scene = host.scene;
+        if let Some(picked) = host.picked.filter(|picked| **picked != self.picked) {
+            self.picked.clone_from(picked);
+        }
     }
 
     fn receive(
@@ -98,7 +107,7 @@ impl Consumer for MappingResolver {
                 receipt: action.receipt,
                 continuous: action.continuous,
             }),
-            Action::View(_) => None,
+            Action::View(_) | Action::Picked(..) => None,
         }));
     }
 
@@ -117,6 +126,8 @@ impl Consumer for MappingResolver {
         // Likewise the selected scene: the host applies this drain's moves afterwards, so the
         // resolver follows them itself to know where each encoder click lands.
         let mut scene = self.scene;
+        // The colour controls moved in this drain, whose colour the host is told at its end.
+        let mut moved: Vec<FieldRef> = Vec::new();
         for event in events {
             let (source, midi, key) = match &event.input {
                 Input::Midi(bytes) => {
@@ -176,9 +187,40 @@ impl Consumer for MappingResolver {
                     }
                     None => &project.mappings[index],
                 };
-                let Some(descriptor) = describe_value(project, &mapping.control) else {
+                // A handle reads its control's arguments as they are now, moves already made in
+                // this drain among them.
+                let played = match &mapping.control {
+                    ControlRef::Handle { control, .. } => {
+                        let Some(mut played) = project.joint_played(control) else {
+                            continue;
+                        };
+                        for (at, number) in played.references.iter().zip(&mut played.numbers) {
+                            let working = working.get(&ControlRef::Argument(at.clone())).copied();
+                            if let Some(now) = working.or_else(|| in_force(snapshot, at)) {
+                                *number = now;
+                            }
+                        }
+                        Some(played)
+                    }
+                    _ => None,
+                };
+                let descriptor = match (&played, &mapping.control) {
+                    (Some(played), ControlRef::Handle { control, handle }) => {
+                        played.value(*handle, self.picked.get(control).copied())
+                    }
+                    (_, control) => describe_value(project, control),
+                };
+                let Some(mut descriptor) = descriptor else {
                     continue;
                 };
+                if let (Some(played), ControlRef::Handle { control, handle }) =
+                    (&played, &mapping.control)
+                    && *handle == Handle::Slide
+                    && let Some((numbers, place)) = self.slid.get(control)
+                    && *numbers == played.numbers
+                {
+                    descriptor.value = Some(*place);
+                }
                 let current = working
                     .get(&mapping.control)
                     .copied()
@@ -234,9 +276,51 @@ impl Consumer for MappingResolver {
                 .then(|| source.clone());
                 match effect {
                     Effect::Parameter(field, value) => {
+                        // One end of a span stops at the other, where that is now.
+                        let mut set = [(field.field.clone(), value)];
+                        project.stop_ends(&field.parameter, &mut set, |at| {
+                            let moved = working.get(&ControlRef::Argument(at.clone())).copied();
+                            moved.or_else(|| in_force(snapshot, at))
+                        });
+                        let [(_, value)] = set;
                         working.insert(mapping.control.clone(), value);
                         row.sent(value);
                         segment.set(field, value, continuous);
+                    }
+                    Effect::Handle(value) => {
+                        let (Some(played), ControlRef::Handle { control, handle }) =
+                            (&played, &mapping.control)
+                        else {
+                            continue;
+                        };
+                        let last = self.picked.get(control).copied();
+                        let Some(to) = played.moved(*handle, value, last) else {
+                            continue;
+                        };
+                        if let Some(value) = value {
+                            row.sent(value);
+                            if *handle == Handle::Slide {
+                                let slid = (to.numbers.clone(), value);
+                                self.slid.insert(control.clone(), slid);
+                            }
+                        }
+                        if let Some(colour) = to.picked {
+                            self.picked.insert(control.clone(), colour);
+                            if !moved.contains(control) {
+                                moved.push(control.clone());
+                            }
+                        }
+                        // All of it goes, as from a hand, if any of it changes something.
+                        let changes = |(at, (new, now)): (&FieldRef, (&f64, &f64))| {
+                            new != now || project.field(at).is_some_and(|set| set.value != *new)
+                        };
+                        let numbers = to.numbers.iter().zip(&played.numbers);
+                        if played.references.iter().zip(numbers).any(changes) {
+                            for (at, number) in played.references.iter().zip(to.numbers) {
+                                working.insert(ControlRef::Argument(at.clone()), number);
+                                segment.set(at.clone(), number, continuous.clone());
+                            }
+                        }
                     }
                     Effect::EventArgument {
                         device,
@@ -298,7 +382,17 @@ impl Consumer for MappingResolver {
             }
         }
         segment.flush(commands);
+        commands.extend(moved.into_iter().filter_map(|control| {
+            let colour = *self.picked.get(&control)?;
+            Some(Received::unstamped(Action::Picked(control, colour)))
+        }));
     }
+}
+
+/// What a running clip, or a hand over it, has the argument at.
+fn in_force(snapshot: &Snapshot, field: &FieldRef) -> Option<f64> {
+    let mut driven = snapshot.automation.iter();
+    Some(driven.find(|value| &value.field == field)?.value)
 }
 
 fn current_value(
@@ -306,15 +400,11 @@ fn current_value(
     control: &ControlRef,
     descriptor: &ControlValue,
 ) -> Option<f64> {
-    if let ControlRef::Argument(field) = control
-        && let Some(value) = snapshot
-            .automation
-            .iter()
-            .find(|value| &value.field == field)
-    {
-        return Some(value.value);
-    }
-    descriptor.value
+    let driven = match control {
+        ControlRef::Argument(field) => in_force(snapshot, field),
+        _ => None,
+    };
+    driven.or(descriptor.value)
 }
 
 #[derive(Default)]
@@ -389,5 +479,9 @@ impl Segment {
     }
 }
 
+#[cfg(test)]
+mod handle_tests;
+#[cfg(test)]
+mod span_tests;
 #[cfg(test)]
 mod tests;

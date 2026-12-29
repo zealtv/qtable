@@ -164,3 +164,11 @@ fn regions_scrolled_out_of_their_viewport_are_cut_or_dropped() {
         ]
     );
 }
+
+#[test]
+fn a_low_cell_says_its_name_and_source_on_one_line() {
+    assert_eq!(written("Hue", "CC20", 36.0), "Hue\nCC20");
+    assert_eq!(written("Brightness", "CC20", 10.0), "Brightness  CC20");
+    assert_eq!(written("", "C1", 11.0), "C1");
+    assert_eq!(written("B", "", 40.0), "B");
+}

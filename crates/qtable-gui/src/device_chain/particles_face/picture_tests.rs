@@ -7,6 +7,7 @@ use crate::control::points_display::{Guide, placed};
 use crate::control_focus::View;
 use crate::device_chain::typing_tests::{self, Window};
 use crate::drafts::ControlId;
+use crate::inspector::message_line;
 use crate::messages::Message;
 use iced::{Event, Point, Rectangle, mouse};
 use qtable_engine::model::{
@@ -156,6 +157,7 @@ fn an_axis_the_drag_leaves_alone_keeps_following_its_envelope() {
         field: reference(track, id, parameter),
         value,
         state: AutomationState::Following,
+        clip: None,
     };
     // An envelope holds each value where it is stored, so any edit of it would be an override.
     let hold = |window: &mut Window| {
@@ -359,9 +361,9 @@ fn the_foot_line_reads_the_message_and_how_much_goes_out() {
         "sends /frame [count 12] [•id] [•x] [•y] [•size] [1] 1 message of 61 arguments × 25 Hz"
     );
     let much = super::foot::note;
-    let one = much(false, 1, 5, 12.5).whole();
+    let one = much(false, [1, 1], 5, 12.5).whole();
     assert_eq!(one, "1 point × 12.5 Hz = up to 12.5 a second");
-    let three = much(false, 3, 5, 33.3333).whole();
+    let three = much(false, [3, 3], 5, 33.3333).whole();
     assert_eq!(three, "3 points × 33.33 Hz = up to 100 a second");
     // Short of room, without the first noun.
     let short = |note| match note {
@@ -369,10 +371,10 @@ fn the_foot_line_reads_the_message_and_how_much_goes_out() {
         next => panic!("{next:?}"),
     };
     assert_eq!(
-        short(much(false, 12, 5, 25.0)),
+        short(much(false, [12, 12], 5, 25.0)),
         "12 × 25 Hz = up to 300 a second"
     );
-    assert_eq!(short(much(true, 12, 5, 25.0)), "61 arguments × 25 Hz");
+    assert_eq!(short(much(true, [12, 12], 5, 25.0)), "61 arguments × 25 Hz");
 }
 
 #[test]
@@ -405,6 +407,66 @@ fn over_a_point_the_foot_line_reads_its_message_with_values_now() {
     assert!(reads(&app, id).starts_with("point 101 sends"));
     let _ = update(&mut app, Action::Point(id, None));
     assert!(reads(&app, id).starts_with("sends /pt [•id]"));
+}
+
+/// Points that come, go and move, at a roomy width and at every short one: no box moves, nothing after one
+/// does, and the same of the line is there.
+#[test]
+fn no_part_of_the_foot_line_moves_while_the_points_do() {
+    let (mut app, id) = playing(12);
+    edit_settings(&mut app, id, None, |settings| {
+        settings.form = ParticleForm::Frame;
+        Ok(())
+    });
+    let line = |app: &App| {
+        let (track, particles) = particles_of(app, id).unwrap();
+        let device = app.project().device(id).unwrap().1;
+        let line = super::foot::line(app, device, particles, track, None);
+        let super::foot::Foot::Sends(line, boxed) = line else {
+            panic!("it sends")
+        };
+        (line, boxed)
+    };
+    // Whether a note stands there, for its own numbers may move in their columns and nothing follows it.
+    let places = |app: &App, width: f32| {
+        let (line, boxed) = line(app);
+        let mut places = message_line::boxed_places(&line, boxed, width);
+        let end = places
+            .boxes
+            .last()
+            .map_or(f32::INFINITY, |(x, width)| x + width);
+        let note = places.texts.iter().any(|x| *x > end);
+        places.texts.retain(|x| *x <= end);
+        (places, note)
+    };
+    for form in [ParticleForm::Frame, ParticleForm::PerPoint] {
+        edit_settings(&mut app, id, None, |settings| {
+            settings.form = form;
+            Ok(())
+        });
+        app.snapshot.playing = true;
+        for width in (0..700).step_by(3).map(|w| w as f32) {
+            let seen = [12, 9, 2, 10].map(|count| {
+                show(&mut app, id, count);
+                places(&app, width)
+            });
+            assert!(
+                seen.iter().all(|now| *now == seen[0]),
+                "{form:?} {width}: {seen:?}"
+            );
+        }
+        // The pointer on a point, which moves.
+        show(&mut app, id, 5);
+        let _ = update(&mut app, Action::Point(id, Some(4)));
+        for width in (0..700).step_by(3).map(|w| w as f32) {
+            let seen = [(0.111, 9.5, 0.7), (9.25, 1.0, 1.0), (4.0, 3.333, 0.05)].map(|at| {
+                app.points.absorb(id, ViewRead::View(view_of(2, &[at; 5])));
+                places(&app, width)
+            });
+            assert!(seen.iter().all(|now| *now == seen[0]), "{form:?} {width}");
+        }
+        let _ = update(&mut app, Action::Point(id, None));
+    }
 }
 
 #[test]

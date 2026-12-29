@@ -59,7 +59,8 @@ read: `{rand(0, 9)}` and `{pick(0..3) + 1}` stay as expressions, while a lone na
 or a lone number is refused as a plain value that needs no braces, and empty braces with the expression
 hint. A value to fill reads as a path
 part does, even where the braces stand in an argument, so it can't hold `#`, `/`, `*`, `?`, `[`, `]`
-or a space: type a row like `/color #f00` by itself.
+or a space: type a row like `/color #FF0000` by itself. Unquoted, `#` and six or eight hex digits send a colour; in
+quotes, or with any other number of digits, they send text.
 
 ## Firing a row
 

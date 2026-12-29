@@ -21,6 +21,40 @@ pub enum LaneKey {
 pub enum LaneContent {
     Hits(Vec<crate::model::Event>),
     Points(Vec<crate::model::Breakpoint>),
+    /// Points copied from the one lane of a control of this kind, which go only on such a lane.
+    /// `Points` go wherever they hold what the lane's points do.
+    WholePoints(crate::model::JointKind, Vec<crate::model::Breakpoint>),
+    /// Points of one number, for that number alone of a lane whose points hold several. The
+    /// others go on as they were, or as the control holds them where the lane has no points
+    /// (`RowWrite`).
+    Row {
+        number: usize,
+        points: Vec<crate::model::Breakpoint>,
+    },
+}
+
+impl LaneContent {
+    /// `points` of a lane, marked by the kind of control it belongs to if that holds several
+    /// numbers.
+    pub fn of_lane(
+        kind: Option<crate::model::JointKind>,
+        points: Vec<crate::model::Breakpoint>,
+    ) -> Self {
+        match kind {
+            Some(kind) => Self::WholePoints(kind, points),
+            None => Self::Points(points),
+        }
+    }
+
+    /// The points of an envelope lane; None for hits.
+    pub fn points(&self) -> Option<&[crate::model::Breakpoint]> {
+        match self {
+            Self::Hits(_) => None,
+            Self::Points(points) | Self::WholePoints(_, points) | Self::Row { points, .. } => {
+                Some(points)
+            }
+        }
+    }
 }
 
 /// Which existing envelope points a ReplaceRange write removes.
@@ -56,7 +90,7 @@ impl PointReplacement {
             while read + 1 < existing.len() && existing[read + 1].time == existing[first].time {
                 read += 1;
             }
-            if existing[first].value != existing[read].value {
+            if !existing[first].numbers().eq(existing[read].numbers()) {
                 existing[write] = existing[first].clone();
                 write += 1;
             }
@@ -389,11 +423,7 @@ mod tests {
         let mut p = project();
         p.tracks[0] = p.tracks[0].clone().with_probe();
         let target = ArgumentRef::probe_level(TrackId(1));
-        let points = vec![Breakpoint {
-            time: BeatTime(9000),
-            value: 0.5,
-            curve: 0.0,
-        }];
+        let points = vec![Breakpoint::new(BeatTime(9000), 0.5)];
         let markers = clip(&p, 0).region();
         let definition = clip(&p, 0).events[0].definition.clone();
         p.clip_mut(TrackId(1), 0).unwrap().lanes = vec![

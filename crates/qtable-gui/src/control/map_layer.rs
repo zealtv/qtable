@@ -21,6 +21,10 @@ use std::collections::HashMap;
 /// control waiting for a controller message.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Mark {
+    /// Which part of a control this is, where one control takes a controller for each of several.
+    pub name: &'static str,
+    /// It lies over a colour a user picked, which would tint a lighter layer.
+    pub over_colour: bool,
     pub label: Option<String>,
     pub selected: bool,
 }
@@ -368,16 +372,31 @@ impl<M> Widget<M, iced::Theme, Renderer> for Layer<'_, M> {
     }
 }
 
-/// Alpha of the blue over a control nothing maps yet, and over one that is mapped.
+/// Alpha of the blue over a control nothing maps yet, and over one that is mapped or a picked colour.
 const MAPPABLE_ALPHA: f32 = 0.45;
 const MAPPED_ALPHA: f32 = 0.85;
 const LABEL_SIZE: f32 = 9.0;
 const SELECTED_FRAME: f32 = 2.0;
 
+/// What a cell `height` high says: its name over its source, or both on one line where two don't fit.
+fn written(name: &str, label: &str, height: f32) -> String {
+    let between = match (name, label) {
+        ("", _) | (_, "") => "",
+        _ if height < LABEL_SIZE * 2.0 => "  ",
+        _ => "\n",
+    };
+    format!("{name}{between}{label}")
+}
+
 fn paint(renderer: &mut Renderer, theme: &Theme, ink: Color, rect: Rectangle, mark: Option<&Mark>) {
     let mapped = mark.is_some_and(|mark| mark.label.is_some());
     let selected = mark.is_some_and(|mark| mark.selected);
-    let strength = if mapped { MAPPED_ALPHA } else { MAPPABLE_ALPHA };
+    let over_colour = mark.is_some_and(|mark| mark.over_colour);
+    let strength = if mapped || over_colour {
+        MAPPED_ALPHA
+    } else {
+        MAPPABLE_ALPHA
+    };
     let blue = super::theme::faded(ink, strength);
     renderer.fill_quad(
         renderer::Quad {
@@ -395,7 +414,10 @@ fn paint(renderer: &mut Renderer, theme: &Theme, ink: Color, rect: Rectangle, ma
         },
         blue,
     );
-    if let Some(label) = mark.and_then(|mark| mark.label.as_ref()) {
+    let lines = mark.map(|mark| (mark.name, mark.label.as_deref().unwrap_or_default()));
+    if let Some((name, label)) =
+        lines.filter(|(name, label)| !(name.is_empty() && label.is_empty()))
+    {
         let label_ink = if ink == theme.learn_key {
             theme.key_label
         } else {
@@ -403,7 +425,7 @@ fn paint(renderer: &mut Renderer, theme: &Theme, ink: Color, rect: Rectangle, ma
         };
         renderer.fill_text(
             text::Text {
-                content: label.clone(),
+                content: written(name, label, rect.height),
                 bounds: rect.size(),
                 size: Pixels(LABEL_SIZE),
                 line_height: text::LineHeight::default(),

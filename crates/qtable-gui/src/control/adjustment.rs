@@ -25,6 +25,20 @@ pub(crate) fn percent_in(low: f64, high: f64) -> impl Fn(&str, bool, bool) -> Op
     }
 }
 
+/// The arrow-key step of a hue in whole degrees, which goes round.
+pub(crate) fn degrees(text: &str, up: bool, fine: bool) -> Option<String> {
+    let value = text
+        .trim()
+        .trim_end_matches('°')
+        .trim()
+        .parse::<f64>()
+        .ok()?;
+    let next = Nudge::integer(-1.0, 361.0).next(value, up, fine);
+    value
+        .is_finite()
+        .then(|| format!("{}°", next.rem_euclid(360.0)))
+}
+
 pub(super) const FINE_FACTOR: f64 = 0.25;
 
 #[derive(Clone, Copy, Debug)]
@@ -129,6 +143,20 @@ pub(super) fn arrow(key: &Key, modifiers: Modifiers) -> Option<bool> {
         Key::Named(Named::ArrowDown) => Some(false),
         _ => None,
     }
+}
+
+/// The axis of a pad that `key` alone steps, whether it raises it, and the key: Left and Right step X,
+/// Down and Up step Y.
+pub(crate) fn axis_arrow(key: &Key, modifiers: Modifiers) -> Option<(usize, bool, Named)> {
+    if let Some(up) = arrow(key, modifiers) {
+        return Some((1, up, if up { Named::ArrowUp } else { Named::ArrowDown }));
+    }
+    let across = match key.as_ref() {
+        Key::Named(Named::ArrowRight) => (0, true, Named::ArrowRight),
+        Key::Named(Named::ArrowLeft) => (0, false, Named::ArrowLeft),
+        _ => return None,
+    };
+    (!modifiers.intersects(Modifiers::ALT | Modifiers::CTRL | Modifiers::LOGO)).then_some(across)
 }
 
 #[derive(Default)]

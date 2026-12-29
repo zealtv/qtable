@@ -14,8 +14,13 @@
 //!   fitted. Curves, slopes and text pass through as they are;
 //! - what scrolls goes through `viewport::scrolled`, which moves it by whole pixels.
 //!
+//! A `Frame` here also keeps the order of its calls on the screen, with clips among them. In iced 0.14's own
+//! one, drawn by a graphics card, what is clipped lies under everything else the frame drew.
+//!
 //! At 100 % on a screen of one or two pixels to the point nothing is fitted: points are whole pixels there,
 //! and everything is drawn as iced draws it.
+use iced::advanced::graphics::cache::{self, Cached};
+use iced::advanced::graphics::geometry::{self, frame::Backend as _};
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Renderer as _, Shell, Widget, renderer};
@@ -165,48 +170,92 @@ fn stroke(ink: Color, width: f32, dashes: &[f32]) -> Stroke<'_> {
     }
 }
 
-/// One lives on the stack while a canvas draws, so its size costs nothing.
-#[allow(clippy::large_enum_variant)]
-enum Held<'a> {
-    Own(canvas::Frame),
-    Lent(&'a mut canvas::Frame),
+/// iced's frame under the one it lends a canvas. Only this one can put a drawing into another.
+type Raw = <Renderer as geometry::Renderer>::Frame;
+
+/// What moves the drawing that follows it.
+#[derive(Clone, Copy)]
+enum Move {
+    /// Where the moves so far are kept, to come back to.
+    Kept,
+    By(Vector),
+    Turned(f32),
+    Scaled(f32),
+}
+
+impl Move {
+    fn on(self, raw: &mut Raw) {
+        match self {
+            Self::Kept => raw.push_transform(),
+            Self::By(by) => raw.translate(by),
+            Self::Turned(angle) => raw.rotate(angle),
+            Self::Scaled(scale) => raw.scale(scale),
+        }
+    }
+
+    fn of(self, at: Point) -> Point {
+        match self {
+            Self::Kept => at,
+            Self::By(by) => at + by,
+            Self::Turned(angle) => {
+                let (sin, cos) = angle.sin_cos();
+                Point::new(at.x * cos - at.y * sin, at.x * sin + at.y * cos)
+            }
+            Self::Scaled(scale) => Point::new(at.x * scale, at.y * scale),
+        }
+    }
 }
 
 /// A canvas's frame, in points, whose straight edges fall on whole pixels.
-pub(crate) struct Frame<'a> {
-    held: Held<'a>,
+pub(crate) struct Frame {
+    raw: Raw,
+    /// The part of the canvas it shows, before any move: all of it, or a clip's.
+    room: Rectangle,
+    moves: Vec<Move>,
+    /// Whether it has drawn a shape since the last clip.
+    drawn: bool,
     pixels: Pixels,
     size: Size,
     /// iced scales a path with its frame, and not the width of its stroke.
     stroked: f32,
 }
 
-impl<'a> Frame<'a> {
+impl Frame {
     pub(crate) fn new(renderer: &Renderer, pixels: Pixels, size: Size) -> Self {
-        let frame = canvas::Frame::new(renderer, pixels.drawing(size));
-        Self::over(Held::Own(frame), pixels, size)
-    }
-
-    fn over(mut held: Held<'a>, pixels: Pixels, size: Size) -> Self {
-        if let Some(s) = pixels.0 {
-            match &mut held {
-                Held::Own(frame) => frame.scale(s),
-                Held::Lent(frame) => frame.scale(s),
-            }
-        }
-        Self {
-            held,
+        let room = Rectangle::with_size(pixels.drawing(size));
+        let mut frame = Self {
+            raw: geometry::Renderer::new_frame(renderer, room),
+            room,
+            moves: Vec::new(),
+            drawn: false,
             pixels,
             size,
             stroked: pixels.0.unwrap_or(1.0),
+        };
+        if let Some(s) = pixels.0 {
+            frame.moved(Move::Scaled(s));
         }
+        frame
     }
 
-    fn raw(&mut self) -> &mut canvas::Frame {
-        match &mut self.held {
-            Held::Own(frame) => frame,
-            Held::Lent(frame) => frame,
+    fn moved(&mut self, by: Move) {
+        by.on(&mut self.raw);
+        self.moves.push(by);
+    }
+
+    /// iced's frame, to draw a shape in.
+    fn shapes(&mut self) -> &mut Raw {
+        self.drawn = true;
+        &mut self.raw
+    }
+
+    /// A frame for `room`, moved as this one is.
+    fn draft(&mut self, room: Rectangle) -> Raw {
+        let mut raw = self.raw.draft(room);
+        for by in &self.moves {
+            by.on(&mut raw);
         }
+        raw
     }
 
     pub(crate) fn pixels(&self) -> Pixels {
@@ -227,18 +276,18 @@ impl<'a> Frame<'a> {
 
     /// A shape as it is: what is straight in it isn't fitted.
     pub(crate) fn fill(&mut self, path: &Path, fill: impl Into<Fill>) {
-        self.raw().fill(path, fill);
+        self.shapes().fill(path, fill);
     }
 
     /// A stroke as it is: `rule` and `outline` draw straight ones.
     pub(crate) fn stroke<'s>(&mut self, path: &Path, stroke: impl Into<Stroke<'s>>) {
         let mut stroke = stroke.into();
         stroke.width *= self.stroked;
-        self.raw().stroke(path, stroke);
+        self.shapes().stroke(path, stroke);
     }
 
     pub(crate) fn fill_text(&mut self, text: impl Into<Text>) {
-        self.raw().fill_text(text);
+        self.raw.fill_text(text);
     }
 
     /// A filled rectangle that at 100 % may end between two pixels, and is soft there.
@@ -249,7 +298,7 @@ impl<'a> Frame<'a> {
 
     pub(crate) fn fill_rectangle(&mut self, at: Point, size: Size, fill: impl Into<Fill>) {
         let area = self.pixels.area(Rectangle::new(at, size));
-        self.raw()
+        self.shapes()
             .fill_rectangle(area.position(), area.size(), fill);
     }
 
@@ -262,7 +311,7 @@ impl<'a> Frame<'a> {
     ) {
         let area = self.pixels.area(area);
         let path = Path::rounded_rectangle(area.position(), area.size(), corner.into());
-        self.raw().fill(&path, fill);
+        self.shapes().fill(&path, fill);
     }
 
     /// A straight line across or down, `width` thick with `from` and `to` in its middle.
@@ -361,11 +410,7 @@ impl<'a> Frame<'a> {
 
     /// Draws `area` as a picture of cells (`Pixels::cells`): `draw` is given its room in cells, and a cell
     /// is its unit.
-    pub(crate) fn in_cells(
-        &mut self,
-        area: Rectangle,
-        draw: impl FnOnce(&mut Frame<'_>, Rectangle),
-    ) {
+    pub(crate) fn in_cells(&mut self, area: Rectangle, draw: impl FnOnce(&mut Frame, Rectangle)) {
         if self.pixels.0.is_none() {
             return draw(self, area);
         }
@@ -378,7 +423,7 @@ impl<'a> Frame<'a> {
     pub(crate) fn in_pixels(
         &mut self,
         area: Rectangle,
-        draw: impl FnOnce(&mut Frame<'_>, Rectangle, f32),
+        draw: impl FnOnce(&mut Frame, Rectangle, f32),
     ) {
         let Some(s) = self.pixels.0 else {
             return draw(self, area, 1.0);
@@ -396,56 +441,90 @@ impl<'a> Frame<'a> {
         corner: Point,
         size: Size,
         cell: f32,
-        draw: impl FnOnce(&mut Frame<'_>, Rectangle),
+        draw: impl FnOnce(&mut Frame, Rectangle),
     ) {
-        let stroked = self.stroked * cell;
-        self.raw().with_save(|frame| {
-            frame.translate(Vector::new(corner.x, corner.y));
-            frame.scale(cell);
-            let held = Held::Lent(frame);
-            let mut frame = Frame {
-                held,
-                pixels: Pixels::UNFITTED,
-                size,
-                stroked,
-            };
-            draw(&mut frame, Rectangle::with_size(size));
-        });
+        let points = (self.pixels, self.size, self.stroked);
+        self.moved(Move::Kept);
+        self.moved(Move::By(Vector::new(corner.x, corner.y)));
+        self.moved(Move::Scaled(cell));
+        (self.pixels, self.size) = (Pixels::UNFITTED, size);
+        self.stroked *= cell;
+        draw(self, Rectangle::with_size(size));
+        self.raw.pop_transform();
+        while !matches!(self.moves.pop(), Some(Move::Kept) | None) {}
+        (self.pixels, self.size, self.stroked) = points;
     }
 
-    /// Draws with nothing shown outside `region`.
+    /// Draws with nothing shown outside `region`, over what was drawn before it and under what comes after.
+    /// The software renderer cuts only the text.
     pub(crate) fn with_clip<R>(
         &mut self,
         region: Rectangle,
-        draw: impl FnOnce(&mut Frame<'_>) -> R,
+        draw: impl FnOnce(&mut Frame) -> R,
     ) -> R {
-        let (pixels, size) = (self.pixels, self.size);
-        let region = pixels.0.map_or(region, |s| pixels.area(region) * s);
-        self.raw().with_clip(region, |frame| {
-            draw(&mut Frame::over(Held::Lent(frame), pixels, size))
-        })
+        // iced's frame for a graphics card keeps the shapes of its own apart from those put into it, and
+        // hands its own on last. So once it has some, it goes whole into a new one, which draws on.
+        if std::mem::take(&mut self.drawn) {
+            let next = self.draft(self.room);
+            let before = std::mem::replace(&mut self.raw, next);
+            self.raw.paste(before);
+        }
+        let region = self.on_canvas(self.pixels.area(region));
+        // iced shows a clip within another one whole.
+        let nothing = Rectangle::new(region.position(), Size::ZERO);
+        let room = region.intersection(&self.room).unwrap_or(nothing);
+        let mut inner = Frame {
+            raw: self.draft(room),
+            room,
+            moves: self.moves.clone(),
+            drawn: false,
+            ..*self
+        };
+        let result = draw(&mut inner);
+        self.raw.paste(inner.raw);
+        result
+    }
+
+    /// The box around `area` before any move.
+    fn on_canvas(&self, area: Rectangle) -> Rectangle {
+        if self.moves.is_empty() {
+            return area;
+        }
+        let far = area.position() + Vector::new(area.width, area.height);
+        let corners = [
+            (area.x, area.y),
+            (far.x, area.y),
+            (area.x, far.y),
+            (far.x, far.y),
+        ];
+        let corners = corners.map(|(x, y)| {
+            let moves = self.moves.iter().rev();
+            moves.fold(Point::new(x, y), |at, by| by.of(at))
+        });
+        let least = |of: fn(&Point) -> f32| corners.iter().map(of).fold(f32::INFINITY, f32::min);
+        let most = |of: fn(&Point) -> f32| corners.iter().map(of).fold(-f32::INFINITY, f32::max);
+        let at = Point::new(least(|at| at.x), least(|at| at.y));
+        let size = Size::new(most(|at| at.x) - at.x, most(|at| at.y) - at.y);
+        Rectangle::new(at, size)
     }
 
     pub(crate) fn translate(&mut self, by: Vector) {
-        self.raw().translate(by);
+        self.moved(Move::By(by));
     }
 
     pub(crate) fn rotate(&mut self, angle: f32) {
-        self.raw().rotate(angle);
+        self.moved(Move::Turned(angle));
     }
 
-    /// The drawing of a frame of its own; one lent by a cache is the cache's.
     pub(crate) fn into_geometry(self) -> Geometry {
-        match self.held {
-            Held::Own(frame) => frame.into_geometry(),
-            Held::Lent(_) => unreachable!("a lent frame is never handed on"),
-        }
+        self.raw.into_geometry()
     }
 }
 
-/// A canvas's drawing, kept until it is cleared or its size on the screen changes.
+/// A canvas's drawing, kept until it is cleared or its size on the screen changes. iced's own lends a frame
+/// that nothing can be put into.
 #[derive(Debug, Default)]
-pub(crate) struct Cache(canvas::Cache);
+pub(crate) struct Cache(cache::Cache<(Size, <Geometry as Cached>::Cache)>);
 
 impl Cache {
     pub(crate) fn new() -> Self {
@@ -461,11 +540,24 @@ impl Cache {
         renderer: &Renderer,
         pixels: Pixels,
         size: Size,
-        draw: impl FnOnce(&mut Frame<'_>),
+        draw: impl FnOnce(&mut Frame),
     ) -> Geometry {
-        self.0.draw(renderer, pixels.drawing(size), |frame| {
-            draw(&mut Frame::over(Held::Lent(frame), pixels, size));
-        })
+        let on_screen = pixels.drawing(size);
+        let previous = match &*self.0.state().borrow() {
+            cache::State::Filled {
+                current: (of, kept),
+            } if *of == on_screen => {
+                return Cached::load(kept);
+            }
+            cache::State::Filled { current } => Some(current.1.clone()),
+            cache::State::Empty { previous } => previous.as_ref().map(|(_, kept)| kept.clone()),
+        };
+        let mut frame = Frame::new(renderer, pixels, size);
+        draw(&mut frame);
+        let kept = frame.into_geometry().cache(self.0.group(), previous);
+        let drawing = Cached::load(&kept);
+        self.0.put((on_screen, kept));
+        drawing
     }
 }
 
@@ -609,6 +701,6 @@ where
 }
 
 #[cfg(test)]
-mod screen_tests;
+pub(crate) mod screen_tests;
 #[cfg(test)]
 mod tests;

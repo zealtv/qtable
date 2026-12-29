@@ -23,6 +23,7 @@ struct Host {
     cursor: Point,
     chosen: Vec<u32>,
     owner: u64,
+    width: f32,
 }
 
 const WIDTH: f32 = 80.0;
@@ -39,6 +40,7 @@ impl Host {
             cursor: Point::new(WIDTH / 2.0, above + 5.0),
             chosen: vec![],
             owner: 0,
+            width: WIDTH,
         }
     }
 
@@ -56,7 +58,7 @@ impl Host {
             ControlState::default(),
         );
         let picker = widgets::picker(looks, self.options.clone(), self.selected, |n| n)
-            .width(WIDTH)
+            .width(self.width)
             .owner(self.owner);
         let root = iced::widget::column![iced::widget::Space::new().height(self.above), picker];
         let cache = std::mem::take(&mut self.cache);
@@ -248,6 +250,19 @@ fn the_pointer_and_the_keyboard_move_one_highlight() {
     // The pointer has not moved since, and a press is still the row's under it.
     host.click(row(3));
     assert_eq!(host.chosen, [pointed, pointed]);
+}
+
+#[test]
+fn a_narrow_boxs_list_is_as_wide_as_its_longest_word() {
+    let mut host = Host::new(0, None, ROOMY, 0.0);
+    host.options = vec![1, 4_000_000_000];
+    host.width = 30.0;
+    host.cursor = Point::new(10.0, 5.0);
+    host.click(host.cursor);
+    assert!(host.is_open());
+    // Past the box, over the first row's end.
+    host.click(Point::new(50.0, 30.0));
+    assert_eq!(host.chosen, [1]);
 }
 
 #[test]

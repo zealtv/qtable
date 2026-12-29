@@ -1142,11 +1142,7 @@ fn a_setter_over_the_clips_own_envelope_says_so() {
                 parameter: ParameterKey("gain".into()),
                 field: FieldKey("f1".into()),
             },
-            points: vec![Breakpoint {
-                time: BeatTime::ZERO,
-                value: 0.5,
-                curve: 0.0,
-            }],
+            points: vec![Breakpoint::new(BeatTime::ZERO, 0.5)],
             region: None,
         }));
     });

@@ -74,6 +74,8 @@ pub(crate) struct Segment {
     pub label: &'static str,
     pub path: String,
     pub ownership: Ownership,
+    /// The widest `path` can read, where a live value stands in it: what a line leaves room for.
+    pub widest: Option<String>,
 }
 
 impl Segment {
@@ -82,7 +84,13 @@ impl Segment {
             label,
             path: path.into(),
             ownership,
+            widest: None,
         }
+    }
+
+    /// As it reads at its widest.
+    pub(crate) fn widest(&self) -> &str {
+        self.widest.as_deref().unwrap_or(&self.path)
     }
 }
 
@@ -205,12 +213,57 @@ pub(crate) fn shown_spans(
     size: Pixels,
 ) -> Vec<(String, Ownership)> {
     let full: String = segments.iter().map(|s| s.path.as_str()).collect();
-    let shown = shorten(&full, budget, |s| measure_kept(s, size));
-    let omitted = if shown == full {
+    let omitted = omitted(&full, budget, size);
+    spans_from(segments, omitted)
+}
+
+/// `shown_spans` where values in the segments change: what gives way is decided by the segments at their
+/// widest, so it stays the same whatever they read now. With it, the room they take then.
+pub(crate) fn steady_spans(
+    segments: &[Segment],
+    budget: f32,
+    size: Pixels,
+) -> (Vec<(String, Ownership)>, f32) {
+    let width = |spans: &[(String, Ownership)]| -> f32 {
+        spans.iter().map(|(s, _)| measure_kept(s, size)).sum()
+    };
+    if segments.iter().all(|s| s.widest.is_none()) {
+        let spans = shown_spans(segments, budget, size);
+        let width = width(&spans);
+        return (spans, width);
+    }
+    let widest: Vec<Segment> = segments
+        .iter()
+        .map(|s| Segment::new(s.label, s.widest(), s.ownership))
+        .collect();
+    let full: String = widest.iter().map(|s| s.path.as_str()).collect();
+    let cut = omitted(&full, budget, size);
+    // The same part of the path as it reads now: a value holds no slash, so the slashes are as many.
+    let now: String = segments.iter().map(|s| s.path.as_str()).collect();
+    let at = if cut == 0 {
+        0
+    } else {
+        let gone = full[..cut].matches('/').count();
+        let starts = now.match_indices('/').nth(gone);
+        starts.map_or(now.len(), |(at, _)| at)
+    };
+    let spans = spans_from(segments, at);
+    let room = width(&spans_from(&widest, cut)).max(width(&spans));
+    (spans, room)
+}
+
+/// How much of the front of `full` gives way in `budget`.
+fn omitted(full: &str, budget: f32, size: Pixels) -> usize {
+    let shown = shorten(full, budget, |s| measure_kept(s, size));
+    if shown == full {
         0
     } else {
         full.len() - (shown.len() - 3)
-    };
+    }
+}
+
+/// The segments without their first `omitted` bytes, behind `...` where there are any.
+fn spans_from(segments: &[Segment], omitted: usize) -> Vec<(String, Ownership)> {
     let mut spans = Vec::new();
     if omitted > 0 {
         spans.push(("...".to_owned(), Ownership::Inherited));

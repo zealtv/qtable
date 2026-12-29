@@ -1,7 +1,8 @@
 use super::*;
 use qtable_engine::model::{
-    BeatTime, Clip, ClipId, DeviceId, DeviceRef, EntryKey, EventRef, FieldDef, FieldKey, FieldType,
-    LIVE_CLIP_PALETTE, OscAddress, ParameterDef, ParameterRef, Route, SendMode, Track,
+    BeatTime, Clip, ClipId, ColourControl, ColourSize, DeviceId, DeviceRef, EntryKey, EventRef,
+    FieldDef, FieldKey, FieldType, JointControl, JointKind, LIVE_CLIP_PALETTE, OscAddress,
+    ParameterDef, ParameterRef, Route, SendMode, Track,
 };
 
 const PAD: TrackId = TrackId(2);
@@ -70,14 +71,31 @@ fn a_track_strip_names_the_control_by_its_kind_and_the_parameter_as_the_device_s
 }
 
 #[test]
-fn a_parameter_of_two_arguments_reads_as_an_xy_and_of_more_as_its_bare_name() {
+fn a_control_over_all_the_arguments_names_them_and_several_controls_have_no_one_word() {
     let (mut project, _) = project();
+    let mut named = |count: usize, joint: Option<(JointKind, usize)>| {
+        let number = |i: usize| FieldDef::new(FieldKey(format!("n{i}")), FieldType::Float, true);
+        let mut fields: Vec<_> = (0..count).map(number).collect();
+        fields[0].joint = joint.map(|(kind, takes)| JointControl::new(kind, takes));
+        let parameters = &mut project.definition_of_mut(DeviceId(7)).unwrap().parameters;
+        parameters[0].fields = fields;
+        name_on(&project, PAD, parameter("cutoff"))
+    };
+    let swatch = JointKind::Colour(ColourControl::new(ColourSize::Swatch));
+    let picker = JointKind::Colour(ColourControl::new(ColourSize::Picker));
+    assert_eq!(named(2, Some((JointKind::Xy, 2))), "XY cutoff");
+    assert_eq!(named(2, Some((JointKind::Span, 2))), "Span cutoff");
+    assert_eq!(named(3, Some((swatch, 3))), "Swatch cutoff");
+    assert_eq!(named(4, Some((picker, 4))), "Picker cutoff");
+    // One control each, or one that leaves some out.
+    assert_eq!(named(2, None), "cutoff");
+    assert_eq!(named(3, None), "cutoff");
+    assert_eq!(named(3, Some((JointKind::Xy, 2))), "cutoff");
+    // A colour in one argument, by the size of its control too.
     let parameters = &mut project.definition_of_mut(DeviceId(7)).unwrap().parameters;
-    let field = |key: &str| FieldDef::new(FieldKey(key.into()), FieldType::Float, true);
-    parameters[0].fields = vec![field("x"), field("y")];
-    parameters[1].fields = vec![field("x"), field("y"), field("z")];
-    assert_eq!(name_on(&project, PAD, parameter("cutoff")), "XY cutoff");
-    assert_eq!(name_on(&project, PAD, parameter("mute")), "mute");
+    let colour = FieldDef::new(FieldKey("c".into()), FieldType::Colour, true);
+    parameters[0].fields = vec![colour];
+    assert_eq!(name_on(&project, PAD, parameter("cutoff")), "Swatch cutoff");
 }
 
 #[test]

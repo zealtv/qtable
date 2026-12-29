@@ -18,14 +18,15 @@ use iced::widget::{column, container, row, scrollable};
 use iced::{Element, Length};
 use qtable_engine::edit::{DefinitionEdit, FieldVariable};
 use qtable_engine::model::{
-    Control as FieldControl, DeviceId, EntryKey, EnumOption, FieldDef, FieldType, OscAddress,
-    OscArgument, PathVariable, RangeEnd, SendMode, bound_arrow_limits,
+    ColourControl, ColourModel, Control as FieldControl, DeviceId, EntryKey, EnumOption, FieldDef,
+    FieldType, JointControl, JointKind, JointLane, JointPress, JointReach, JointRelease,
+    OscAddress, OscArgument, PathVariable, RangeEnd, SendMode, bound_arrow_limits,
 };
 use std::borrow::Cow;
 use std::fmt;
 
 /// An argument's Name, Type and Control keep one place whatever its kind, so changing its Control moves
-/// none of them. An Enum's Default lies under its Name.
+/// none of them, but for one a joint control takes (`PAD_WIDTHS`). An Enum's Default lies under its Name.
 const NAME_WIDTH: f32 = 100.0;
 const TYPE_WIDTH: f32 = 72.0;
 const CONTROL_WIDTH: f32 = 84.0;
@@ -35,6 +36,28 @@ const OWN_FIELDS_WIDTH: f32 = NAME_WIDTH + TYPE_WIDTH + CONTROL_WIDTH + 2.0 * de
 const OPTIONS_GAP: f32 = 8.0;
 /// Range, Min, Max, Default and Threshold, each a number box and room for its label.
 const NUMBER_WIDTH: f32 = 56.0;
+/// Press and Release, a joint control's settings, and a colour's Model.
+const SETTING_WIDTH: f32 = 55.0;
+/// Lane, a joint control's too, as wide as its longest word.
+const LANE_WIDTH: f32 = 81.0;
+/// Name, Type and Control of an argument on a pad, whose words are short there, so that its three settings
+/// have room beside them.
+const PAD_WIDTHS: [f32; 3] = [78.0, 48.0, 45.0];
+/// The same of an argument in a colour, which has two settings, and the longer words in Control.
+const COLOUR_WIDTHS: [f32; 3] = [78.0, 48.0, CONTROL_WIDTH];
+/// The letter before an axis's numbers.
+const AXIS_WIDTH: f32 = 10.0;
+/// The word before what an end of a span has of its own.
+const END_WIDTH: f32 = 24.0;
+
+/// Which of an argument's numbers a row shows.
+#[derive(Clone, Copy, PartialEq)]
+enum Numbers {
+    All,
+    Range,
+    /// Its default and its threshold.
+    Own,
+}
 /// The room for the sentence beside a Toggle's Default or an argument's Variable.
 const SENTENCE_GAP: f32 = 8.0;
 
@@ -51,27 +74,46 @@ fn control_choice(control: FieldControl) -> Pick<FieldControl> {
         control,
         match control {
             FieldControl::NumberBox => "Number".into(),
+            // An event's: its hex is typed. Colour names a Type and no control.
+            FieldControl::Colour => "Text".into(),
             _ => format!("{control:?}"),
         },
     )
 }
 
-/// An item of the Control menu: a control of the argument's own, or Variable, which has the
+/// An item of the Control menu: a control of the argument's own, one that takes the next argument too, or
+/// Variable, which has the
 /// argument send a variable's value in place of one of its own (decided 2026-12-23).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum ControlChoice {
     Own(FieldControl),
+    /// One over this argument and those after it.
+    Joint(JointKind),
     Variable,
 }
 
 impl ControlChoice {
-    fn of(field: &FieldDef) -> Self {
-        if field.has_control() {
+    /// What the argument at `index` has. One that a joint control takes has that, whichever stores it.
+    fn of(fields: &[FieldDef], index: usize) -> Self {
+        let field = &fields[index];
+        if let Some((_, joint)) = JointControl::taking(fields, index) {
+            Self::Joint(joint.kind)
+        } else if field.has_control() {
             Self::Own(field.control)
         } else {
             Self::Variable
         }
     }
+}
+
+/// The Lane menu's items, the same for every control that has the setting (decided 2026-12-28).
+fn lane_choices() -> Vec<Pick<JointLane>> {
+    let word = |lane| match lane {
+        JointLane::One => "One lane",
+        JointLane::Each => "A lane each",
+    };
+    let lanes = JointLane::ALL.into_iter();
+    lanes.map(|lane| Pick(lane, word(lane).into())).collect()
 }
 
 /// The dim hint in an unnamed field's Name input; the name itself stays empty.
@@ -102,23 +144,113 @@ fn default_input(field: &FieldDef) -> DefaultInput {
         (FieldControl::Enum, _) => DefaultInput::Options,
         (_, FieldType::Bool) => DefaultInput::Bool,
         (_, FieldType::Float | FieldType::Int) => DefaultInput::Number,
-        (_, FieldType::String) => DefaultInput::Text,
+        (_, FieldType::String | FieldType::Colour) => DefaultInput::Text,
     }
 }
 
-/// The Control dropdown's items: what the engine allows for the argument's type and range, then
-/// Variable, which every type but Bool can take.
-fn control_choices(field: &FieldDef, parameter: bool) -> Vec<Pick<ControlChoice>> {
+/// The Control dropdown's items for the argument at `index`: what the engine allows for its type and
+/// range, then on a parameter what it allows over this argument and the next, then Variable, which every
+/// type but Bool and Colour can take.
+fn control_choices(fields: &[FieldDef], index: usize, parameter: bool) -> Vec<Pick<ControlChoice>> {
+    let field = &fields[index];
     let own = field
         .value_type
         .controls(parameter, field.range.is_some())
         .iter()
         .copied()
+        // A parameter's colour is offered as the two controls that play it.
+        .filter(|&control| !(parameter && control == FieldControl::Colour))
         .map(control_choice)
         .map(|Pick(control, label)| Pick(ControlChoice::Own(control), label));
-    let variable = (field.value_type != FieldType::Bool)
+    let variable = (!matches!(field.value_type, FieldType::Bool | FieldType::Colour))
         .then(|| Pick(ControlChoice::Variable, "Variable".into()));
-    own.chain(variable).collect()
+    let joint = parameter.then(|| joint_choices(fields, index));
+    let joint = joint.into_iter().flatten();
+    let joint = joint.map(|joint| Pick(ControlChoice::Joint(joint.kind), joint.kind.name().into()));
+    own.chain(joint).chain(variable).collect()
+}
+
+/// The controls over several arguments the Control menu offers at `index`, one of each name. The one the
+/// argument stores is offered as it is, and a colour in its other size keeps its model and palette. A new
+/// colour takes three arguments: a fourth after them may be a dimmer, and joins as alpha by the Model.
+pub(super) fn joint_choices(fields: &[FieldDef], index: usize) -> Vec<JointControl> {
+    let stored = fields[index].joint.as_ref();
+    let mut choices: Vec<JointControl> = Vec::new();
+    for new in JointControl::offered(fields, index) {
+        let name = new.kind.name();
+        if choices.iter().any(|joint| joint.kind.name() == name) {
+            continue;
+        }
+        choices.push(match (stored, stored.map(|joint| joint.kind), new.kind) {
+            (Some(stored), Some(kind), _) if kind.name() == name => stored.clone(),
+            (
+                Some(stored),
+                Some(JointKind::Colour(has)),
+                JointKind::Colour(ColourControl { size, .. }),
+            ) => JointControl {
+                kind: JointKind::Colour(ColourControl { size, ..has }),
+                ..stored.clone()
+            },
+            _ => new,
+        });
+    }
+    choices
+}
+
+/// What a control over one argument that holds a whole colour sends.
+fn one_colour_sends(field: &FieldDef) -> &'static str {
+    if field.value_type == FieldType::Colour {
+        "Sends one OSC colour (r): red, green, blue and alpha, eight bits each."
+    } else {
+        "Sends its hex text, eight bits a channel."
+    }
+}
+
+/// The Model menu's items for the colour stored at `first`: what its arguments mean, and how many they
+/// are. With alpha only where a fourth number can join.
+fn model_choices(fields: &[FieldDef], first: usize) -> Vec<Pick<(ColourModel, usize)>> {
+    let offered = JointControl::offered(fields, first);
+    let takes = |count: usize| {
+        let mut colours = offered.iter();
+        colours.any(|joint| {
+            matches!(joint.kind, JointKind::Colour(_)) && joint.positions(0).end == count
+        })
+    };
+    let counts = [3, 4].into_iter().filter(|&count| takes(count));
+    let counts: Vec<usize> = counts.collect();
+    let models = ColourModel::ALL.iter();
+    models
+        .flat_map(|&model| {
+            counts.iter().map(move |&count| {
+                let alpha = if count == 4 { "A" } else { "" };
+                Pick((model, count), format!("{}{alpha}", model.name()))
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+pub(super) fn joint_names(fields: &[FieldDef], index: usize) -> Vec<&'static str> {
+    let choices = joint_choices(fields, index).into_iter();
+    choices.map(|joint| joint.kind.name()).collect()
+}
+
+#[cfg(test)]
+pub(super) fn control_names(fields: &[FieldDef], index: usize, parameter: bool) -> Vec<String> {
+    let choices = control_choices(fields, index, parameter).into_iter();
+    choices.map(|Pick(_, name)| name).collect()
+}
+
+#[cfg(test)]
+pub(super) fn lane_names() -> Vec<String> {
+    let choices = lane_choices().into_iter();
+    choices.map(|Pick(_, name)| name).collect()
+}
+
+#[cfg(test)]
+pub(super) fn model_names(fields: &[FieldDef], first: usize) -> Vec<String> {
+    let choices = model_choices(fields, first).into_iter();
+    choices.map(|Pick(_, name)| name).collect()
 }
 
 /// What choosing Variable in the Control menu gives `field`: the variable it takes already, else
@@ -311,6 +443,21 @@ impl<'a> Editor<'a> {
         current: T,
         edit: impl Fn(T) -> DefinitionEdit + 'a,
     ) -> Element<'a, Message> {
+        self.picker_if(true, width, label, name, help, choices, current, edit)
+    }
+    /// `picker`, dimmed and closed unless it is `enabled`.
+    #[allow(clippy::too_many_arguments)]
+    fn picker_if<T: Clone + PartialEq + 'a>(
+        &self,
+        enabled: bool,
+        width: f32,
+        label: &'static str,
+        name: &'static str,
+        help: Id,
+        choices: Vec<Pick<T>>,
+        current: T,
+        edit: impl Fn(T) -> DefinitionEdit + 'a,
+    ) -> Element<'a, Message> {
         let controls = self.app.controls();
         let device = self.device;
         let selected = choices.iter().find(|p| p.0 == current).cloned();
@@ -321,12 +468,17 @@ impl<'a> Editor<'a> {
                 Dropdown,
             )
             .belongs_to((&self.entry, self.field().map(|field| &field.key)))
+            .enabled(enabled)
             .role(SizeRole::Fill),
             choices,
             selected,
             move |p: Pick<T>| msg(Action::Definition(device, edit(p.0))),
         );
-        container(labelled(controls, label, State::default(), dropdown))
+        let state = State {
+            enabled,
+            ..State::default()
+        };
+        container(labelled(controls, label, state, dropdown))
             .width(width)
             .into()
     }
@@ -476,6 +628,14 @@ impl<'a> Editor<'a> {
     /// The lower row of a continuous number: Range (an event's switch; a parameter always has one),
     /// Min, Max, Default, and on a parameter Threshold, how small a change is held back.
     fn numbers(&self, field: &'a FieldDef, mode: Option<SendMode>) -> Element<'a, Message> {
+        self.some_numbers(field, mode, Numbers::All)
+    }
+    fn some_numbers(
+        &self,
+        field: &'a FieldDef,
+        mode: Option<SendMode>,
+        numbers: Numbers,
+    ) -> Element<'a, Message> {
         // Min and Max dim while the Range switch is off, and show the pair the switch brings back.
         let ranged = field.range.is_some();
         let range = field.range.unwrap_or_else(|| field.first_range());
@@ -525,22 +685,197 @@ impl<'a> Editor<'a> {
                 "".into(),
             )
         });
-        lower(row![].push(switch))
-            .push(bound("Min", DefinitionField::Min, Id::SurfaceMin, range[0]))
-            .push(bound("Max", DefinitionField::Max, Id::SurfaceMax, range[1]))
-            .push(self.default(field))
-            .push(threshold)
-            .into()
+        let row = match numbers {
+            Numbers::Own => lower(row![]),
+            _ => lower(row![].push(switch))
+                .push(bound("Min", DefinitionField::Min, Id::SurfaceMin, range[0]))
+                .push(bound("Max", DefinitionField::Max, Id::SurfaceMax, range[1])),
+        };
+        match numbers {
+            Numbers::Range => row.into(),
+            _ => row.push(self.default(field)).push(threshold).into(),
+        }
+    }
+    /// What a press on the pad at `first` does, and letting go of it, and how a clip automates it.
+    fn settings(
+        &self,
+        fields: &[FieldDef],
+        first: usize,
+        joint: &JointControl,
+    ) -> Element<'a, Message> {
+        let set = |change: JointControl| DefinitionEdit::SetFieldJoint {
+            entry: self.entry.clone(),
+            field: fields[first].key.clone(),
+            joint: Some(change),
+        };
+        let presses = JointPress::ALL.iter();
+        let presses = presses
+            .map(|&press| Pick(press, format!("{press:?}")))
+            .collect();
+        let press = {
+            let edit = set(joint.clone());
+            self.picker(
+                SETTING_WIDTH,
+                "Press",
+                "press",
+                Id::SurfacePress,
+                presses,
+                joint.press,
+                move |press| with_joint(&edit, |joint| joint.press = press),
+            )
+        };
+        let releases = JointRelease::ALL.iter();
+        let releases = releases
+            .map(|&release| Pick(release, format!("{release:?}")))
+            .collect();
+        let lane = self.lane(set(joint.clone()), joint.lane, Id::SurfaceLane);
+        let edit = set(joint.clone());
+        let release = self.picker(
+            SETTING_WIDTH,
+            "Release",
+            "release",
+            Id::SurfaceRelease,
+            releases,
+            joint.release,
+            move |release| with_joint(&edit, |joint| joint.release = release),
+        );
+        lower(row![press, release, lane]).into()
+    }
+    /// How the clips automate a control of several arguments; `help` says what its one lane is.
+    fn lane(&self, edit: DefinitionEdit, now: JointLane, help: Id) -> Element<'a, Message> {
+        let set = move |lane| with_joint(&edit, |joint| joint.lane = lane);
+        self.picker(LANE_WIDTH, "Lane", "lane", help, lane_choices(), now, set)
+    }
+    /// A colour's settings: what its arguments mean, and how the clips automate it.
+    fn model(
+        &self,
+        fields: &[FieldDef],
+        first: usize,
+        joint: &JointControl,
+        colour: ColourControl,
+    ) -> Element<'a, Message> {
+        let edit = DefinitionEdit::SetFieldJoint {
+            entry: self.entry.clone(),
+            field: fields[first].key.clone(),
+            joint: Some(joint.clone()),
+        };
+        let lane = self.lane(edit.clone(), joint.lane, Id::SurfaceColourLane);
+        let model = self.picker(
+            SETTING_WIDTH,
+            "Model",
+            "model",
+            Id::SurfaceModel,
+            model_choices(fields, first),
+            (colour.model, joint.positions(0).end),
+            move |(model, count)| {
+                with_joint(&edit, |joint| {
+                    joint.kind = JointKind::Colour(ColourControl { model, ..colour });
+                    joint.takes = JointReach::Arguments(count);
+                })
+            },
+        );
+        lower(row![model, lane]).into()
+    }
+    /// The setting of a colour sent as text: whether that says its alpha.
+    fn hex(
+        &self,
+        field: &FieldDef,
+        joint: &JointControl,
+        colour: ColourControl,
+    ) -> Element<'a, Message> {
+        let edit = DefinitionEdit::SetFieldJoint {
+            entry: self.entry.clone(),
+            field: field.key.clone(),
+            joint: Some(joint.clone()),
+        };
+        let forms = [(false, "RRGGBB"), (true, "RRGGBBAA")];
+        let forms = forms.map(|(alpha, digits)| Pick(alpha, format!("#{digits}")));
+        let set = move |alpha| {
+            with_joint(&edit, |joint| {
+                joint.kind = JointKind::Colour(ColourControl { alpha, ..colour });
+            })
+        };
+        let help = Id::SurfaceHexForm;
+        self.picker(
+            LANE_WIDTH,
+            "Hex",
+            "hex",
+            help,
+            forms.into(),
+            colour.alpha,
+            set,
+        )
+    }
+    /// The lower row of an argument a colour takes: its channel's letter, and its numbers.
+    fn channel(
+        &self,
+        field: &'a FieldDef,
+        letter: &str,
+        mode: Option<SendMode>,
+    ) -> Element<'a, Message> {
+        let letter = container(self.sentence(letter.into(), AXIS_WIDTH)).width(AXIS_WIDTH);
+        lower(row![letter, self.numbers(field, mode)]).into()
+    }
+    /// The lower row of an XY's two arguments: the numbers of each, after its axis's letter.
+    fn axes(
+        &self,
+        fields: &'a [FieldDef],
+        first: usize,
+        mode: Option<SendMode>,
+    ) -> Element<'a, Message> {
+        let mut line = row![];
+        for (index, letter) in (first..).zip(["X", "Y"]) {
+            let axis = Editor {
+                app: self.app,
+                device: self.device,
+                entry: self.entry.clone(),
+                location: self.location,
+                index,
+            };
+            let letter = container(self.sentence(letter.into(), AXIS_WIDTH)).width(AXIS_WIDTH);
+            line = line.push(letter).push(axis.numbers(&fields[index], mode));
+        }
+        lower(line).into()
+    }
+    /// The lower row of a span's two arguments: the one range they share, then what each has of its own.
+    fn ends(
+        &self,
+        fields: &'a [FieldDef],
+        first: usize,
+        mode: Option<SendMode>,
+    ) -> Element<'a, Message> {
+        let mut line = row![self.some_numbers(&fields[self.index], mode, Numbers::Range)];
+        for (index, name) in (first..).zip(["Low", "High"]) {
+            let end = Editor {
+                app: self.app,
+                device: self.device,
+                entry: self.entry.clone(),
+                location: self.location,
+                index,
+            };
+            let name = container(self.sentence(name.into(), END_WIDTH)).width(END_WIDTH);
+            let own = end.some_numbers(&fields[index], mode, Numbers::Own);
+            line = line.push(name).push(own);
+        }
+        lower(line).into()
     }
     /// The argument's fields: what it is, then what its control needs. An Enum's options stand beside
     /// them, as high as the panel leaves under the display.
     fn block(
         &self,
         field: &'a FieldDef,
-        fields: &[FieldDef],
+        fields: &'a [FieldDef],
         mode: Option<SendMode>,
     ) -> Element<'a, Message> {
         let parameter = mode.is_some();
+        let joint = JointControl::taking(fields, self.index);
+        let [name_width, type_width, control_width] = match joint.map(|(_, joint)| joint.kind) {
+            Some(JointKind::Xy) => PAD_WIDTHS,
+            Some(JointKind::Colour(_)) if joint.is_some_and(|(_, j)| !j.is_one_colour()) => {
+                COLOUR_WIDTHS
+            }
+            _ => [NAME_WIDTH, TYPE_WIDTH, CONTROL_WIDTH],
+        };
         let entry = self.entry.clone();
         let key = field.key.clone();
         let types = [
@@ -548,12 +883,13 @@ impl<'a> Editor<'a> {
             FieldType::Int,
             FieldType::Bool,
             FieldType::String,
+            FieldType::Colour,
         ]
         .into_iter()
         .map(|t| Pick(t, format!("{t:?}")))
         .collect();
         let type_picker = self.picker(
-            TYPE_WIDTH,
+            type_width,
             "Type",
             "type",
             Id::SurfaceFieldType,
@@ -570,14 +906,32 @@ impl<'a> Editor<'a> {
             },
         );
         let variable = variable_for(self.app, self.device, field);
-        let control = self.picker(
-            CONTROL_WIDTH,
+        // The control of an argument that one before it has taken is chosen there.
+        let own = joint.is_none_or(|(first, _)| first == self.index);
+        let mut choices = control_choices(fields, self.index, parameter);
+        let current = ControlChoice::of(fields, self.index);
+        if let (false, ControlChoice::Joint(kind)) = (own, current) {
+            choices = vec![Pick(current, kind.name().into())];
+        }
+        let offered = joint_choices(fields, self.index);
+        let control = self.picker_if(
+            own,
+            control_width,
             "Control",
             "control",
-            Id::SurfaceFieldControl,
-            control_choices(field, parameter),
-            ControlChoice::of(field),
+            if own {
+                Id::SurfaceFieldControl
+            } else {
+                Id::SurfaceFieldTaken
+            },
+            choices,
+            current,
             move |choice| match choice {
+                ControlChoice::Joint(kind) => DefinitionEdit::SetFieldJoint {
+                    entry: entry.clone(),
+                    field: key.clone(),
+                    joint: offered.iter().find(|joint| joint.kind == kind).cloned(),
+                },
                 // Its own control again, with all it kept: this takes the variable away too.
                 ControlChoice::Own(control) => DefinitionEdit::SetFieldControl {
                     entry: entry.clone(),
@@ -593,7 +947,7 @@ impl<'a> Editor<'a> {
         );
         // Its place stands where a label would: the field under it is its name.
         let name = self.input(
-            NAME_WIDTH,
+            name_width,
             format!("Argument {} of {}", self.index + 1, fields.len()),
             DefinitionField::Name,
             field.name.clone(),
@@ -602,7 +956,22 @@ impl<'a> Editor<'a> {
             true,
             name_placeholder(field, self.index),
         );
-        let upper = lower(row![name, type_picker, control]);
+        let settings = joint.map(|(first, joint)| match joint.kind {
+            JointKind::Xy => Some(self.settings(fields, first, joint)),
+            JointKind::Colour(colour) if joint.is_one_colour() => {
+                (field.value_type == FieldType::String).then(|| self.hex(field, joint, colour))
+            }
+            JointKind::Colour(colour) => Some(self.model(fields, first, joint, colour)),
+            JointKind::Span => {
+                let edit = DefinitionEdit::SetFieldJoint {
+                    entry: self.entry.clone(),
+                    field: fields[first].key.clone(),
+                    joint: Some(joint.clone()),
+                };
+                Some(self.lane(edit, joint.lane, Id::SurfaceSpanLane))
+            }
+        });
+        let upper = lower(row![name, type_picker, control].push(settings.flatten()));
         let arrange = self.arrange(field, fields, parameter);
         let space = || iced::widget::Space::new().width(Length::Fill);
         if field.has_control() && field.control == FieldControl::Enum {
@@ -628,6 +997,18 @@ impl<'a> Editor<'a> {
             // An argument that takes a variable shows which, and nothing more: its own default, range,
             // options and threshold are kept, unused, for when it has a control again.
             beside(self.variable(field), self.also_fills(field, room)).into()
+        } else if let Some((first, joint)) = joint {
+            match joint.kind {
+                JointKind::Xy => self.axes(fields, first, mode),
+                JointKind::Span => self.ends(fields, first, mode),
+                JointKind::Colour(_) if joint.is_one_colour() => {
+                    let sends = one_colour_sends(field);
+                    beside(self.default(field), Some(self.sentence(sends.into(), room))).into()
+                }
+                JointKind::Colour(colour) => {
+                    self.channel(field, colour.model.letters()[self.index - first], mode)
+                }
+            }
         } else if field.takes_range() {
             self.numbers(field, mode)
         } else if field.control == FieldControl::Toggle {
@@ -775,6 +1156,18 @@ fn lower<'a>(row: iced::widget::Row<'a, Message>) -> iced::widget::Row<'a, Messa
         .align_y(iced::Alignment::End)
 }
 
+/// `edit`, a `SetFieldJoint`, with its joint control changed.
+fn with_joint(edit: &DefinitionEdit, change: impl FnOnce(&mut JointControl)) -> DefinitionEdit {
+    let mut edit = edit.clone();
+    if let DefinitionEdit::SetFieldJoint {
+        joint: Some(joint), ..
+    } = &mut edit
+    {
+        change(joint);
+    }
+    edit
+}
+
 fn words<'a>(app: &App, words: String) -> iced::widget::Text<'a> {
     iced::widget::text(words)
         .size(detail::TEXT_SIZE)
@@ -835,6 +1228,31 @@ mod tests {
     }
 
     #[test]
+    fn xy_is_offered_where_the_next_argument_can_join_and_both_then_read_it() {
+        let named = |key: &str| {
+            let key = qtable_engine::model::FieldKey(key.into());
+            FieldDef::new(key, FieldType::Float, true)
+        };
+        let mut fields = vec![named("x"), named("y"), named("r")];
+        let xy = ControlChoice::Joint(JointKind::Xy);
+        let offered = |fields: &[FieldDef], index, parameter| {
+            let choices = control_choices(fields, index, parameter);
+            choices.iter().any(|choice| choice.0 == xy)
+        };
+        assert_eq!(
+            [0, 1, 2].map(|at| offered(&fields, at, true)),
+            [true, true, false]
+        );
+        assert!(!offered(&fields, 0, false), "an event has none");
+        fields[2].control = FieldControl::Toggle;
+        assert!(!offered(&fields, 1, true));
+        let mut offered = JointControl::offered(&fields, 0).into_iter();
+        fields[0].joint = offered.find(|joint| joint.kind == JointKind::Xy);
+        let read = [0, 1, 2].map(|at| ControlChoice::of(&fields, at));
+        assert!(read == [xy, xy, ControlChoice::Own(FieldControl::Toggle)]);
+    }
+
+    #[test]
     fn unnamed_fields_hint_their_position_and_named_ones_do_not() {
         let mut field = FieldDef::new(
             qtable_engine::model::FieldKey("f2".into()),
@@ -884,7 +1302,7 @@ mod tests {
         for value_type in [FieldType::Float, FieldType::Int] {
             let unranged = field(value_type, FieldControl::NumberBox);
             assert_eq!(unranged.range, None);
-            let labels: Vec<_> = control_choices(&unranged, false)
+            let labels: Vec<_> = control_choices(std::slice::from_ref(&unranged), 0, false)
                 .into_iter()
                 .map(|Pick(_, label)| label)
                 .collect();
@@ -898,7 +1316,7 @@ mod tests {
     #[test]
     fn a_bool_is_offered_no_variable_and_a_string_is() {
         let offers = |field: &FieldDef| {
-            control_choices(field, true)
+            control_choices(std::slice::from_ref(field), 0, true)
                 .iter()
                 .any(|p| p.0 == ControlChoice::Variable)
         };

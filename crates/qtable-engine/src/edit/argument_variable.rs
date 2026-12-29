@@ -6,7 +6,7 @@
 //!
 //! The argument's own control, range, options, default and Threshold stay stored, and each
 //! Surface's value and each hit's with them, so taking the variable away brings all of them back.
-use super::EditReport;
+use super::{EditReport, joint};
 use crate::model::*;
 
 /// What `DefinitionEdit::SetFieldVariable` gives an argument.
@@ -125,13 +125,19 @@ pub(super) fn set(
     };
     let definition = project.definitions.get_mut(id).expect("found above");
     let (fields, is_parameter) = definition.entry_fields_mut(entry).expect("found above");
+    let was = fields.clone();
     let held = fields
         .iter_mut()
         .find(|f| f.key == *field)
         .expect("found above");
     held.variable = name;
+    let mut report = EditReport::default();
+    joint::end_broken(&was, fields, &mut report);
+    if is_parameter {
+        joint::play_colours(&was, fields);
+    }
     FieldDef::validate_fields(fields, is_parameter)?;
-    Ok(EditReport::default())
+    Ok(report)
 }
 
 /// Give every Surface using definition `id` the variable `name`, which one of them has, for
@@ -314,6 +320,7 @@ fn argument_text(argument: &OscArgument) -> String {
         OscArgument::Float(value) => value.to_string(),
         OscArgument::Bool(value) => value.to_string(),
         OscArgument::String(value) => value.clone(),
+        OscArgument::Colour(value) => value.to_string(),
     }
 }
 

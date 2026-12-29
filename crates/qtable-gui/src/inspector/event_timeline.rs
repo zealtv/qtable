@@ -35,10 +35,16 @@ pub(super) struct Context {
     pub(super) shift_down: bool,
     pub(super) command_down: bool,
     pub(super) draw: bool,
+    /// In beats a minute: what a stroke drawn at its own pace goes by.
+    pub(super) tempo: f64,
     pub(super) focused: bool,
+    /// The control at the left of a lane of several numbers has the keyboard.
+    pub(super) pad: bool,
     pub(super) lane_range: Option<(usize, usize)>,
     /// The clip's zoom window; `None` shows all of it.
     pub(super) window: Option<crate::control::time_axis::Window>,
+    /// What the arguments of a lane that drives several hold now, by row (`LaneModel::held`).
+    pub(super) held: Vec<Vec<f64>>,
     /// Each hit's pinned-value label, by its index in the clip (`markers::pin_texts`).
     pub(super) pins: std::rc::Rc<[Option<String>]>,
     /// The selected message lane: by its header, or by its one selected hit.
@@ -209,6 +215,8 @@ type CurveKey = (
 struct PointDrag {
     gesture: Gesture,
     row: usize,
+    /// Which number's line of the row was pressed.
+    number: usize,
     lane: PointTarget,
 }
 #[derive(Default)]
@@ -248,6 +256,8 @@ enum Clicked {
 
 struct Paint {
     row: usize,
+    /// Which number's line of the row it draws.
+    number: usize,
     painting: super::draw::Painting,
 }
 struct HeaderDrag {
@@ -359,8 +369,8 @@ impl Timeline {
         let on_line = layout.lane_at(at, &self.model).is_some_and(|row| {
             self.envelope(row).is_some_and(|e| e.region.is_none())
                 && self
-                    .lane(row, &layout)
-                    .is_some_and(|lane| !matches!(lane.hit(at), super::point_gesture::Hit::Empty))
+                    .under(row, &layout, at)
+                    .is_some_and(|(_, hit)| hit != super::point_gesture::Hit::Empty)
         });
         if on_line {
             Id::EnvelopeLine
@@ -434,8 +444,7 @@ impl Timeline {
         } else if let Some(row) = layout
             .lane_at(at, &self.model)
             .filter(|&row| self.envelope(row).is_some_and(|e| e.region.is_none()))
-            && let Some(super::point_gesture::Hit::Point(point)) =
-                self.lane(row, &layout).map(|lane| lane.hit(at))
+            && let Some((_, super::point_gesture::Hit::Point(point))) = self.under(row, &layout, at)
         {
             about(row, vec![point], [Id::EnvelopeLine; 4])
         } else {
@@ -594,8 +603,7 @@ impl Timeline {
             let mut axis = self.axis(&layout, colour);
             axis.markers = drag.preview;
             axis.dragging = true;
-            // The cover and the ruler are two frames: a zoomed ruler is clipped, and iced puts
-            // a clipped region under what its own frame drew.
+            // The cover hides the ruler as it stands, and the ruler as dragged goes over that.
             let mut cover = Frame::new(renderer, self.theme.pixels, bounds.size());
             cover.fill_rectangle(
                 Point::ORIGIN,
@@ -670,26 +678,23 @@ impl Timeline {
         if self.point_drag(state).is_none()
             && let Some(at) = state.pointer
             && let Some(row) = layout.lane_at(at, &self.model)
-            && let Some(lane) = self.lane(row, layout)
-            && let super::point_gesture::Hit::Segment(left) = lane.hit(at)
+            && let Some((on, hit)) = self.under(row, layout, at)
             && let Some(envelope) = self.envelope(row)
             && envelope.region.is_none()
+            && let lanes = self.number_lanes(row, layout)
+            && let Some((over, span)) = lanes.first().and_then(|lane| lane.stretch(hit))
         {
-            let points = lane.points();
+            let points = &envelope.points;
             let hover = self.theme.automation_mouse_over;
-            frame.stroke(
-                &envelope.polyline(
-                    points,
-                    &lane,
-                    None,
-                    (
-                        points[left].time.ticks() as f64,
-                        points[left + 1].time.ticks() as f64,
-                    ),
-                ),
-                Stroke::default().with_color(hover).with_width(1.5),
-            );
-            headers::hovered_points(frame, &lane, &points[left..=left + 1], hover);
+            // Of a span's two lines only what a drag would move lights up.
+            let own = |number: usize| !envelope.row.banded() || on == number || on == lanes.len();
+            for (number, lane) in lanes.iter().enumerate().filter(|(n, _)| own(*n)) {
+                frame.stroke(
+                    &envelope.on(number).polyline(points, lane, None, span),
+                    Stroke::default().with_color(hover).with_width(1.5),
+                );
+                headers::hovered_points(frame, lane, &points[over.clone()], hover);
+            }
         }
         headers::points(frame, self, state, layout);
         if let Some(paint) = &state.paint {
@@ -1143,5 +1148,7 @@ impl canvas::Program<Message> for Timeline {
 
 #[cfg(test)]
 mod label_edge_tests;
+#[cfg(test)]
+mod several_numbers_tests;
 #[cfg(test)]
 mod tests;

@@ -22,18 +22,20 @@
 use super::event_editor::{ClipKey, State, lanes::Identity};
 use super::hit_path::Followed;
 use super::lane_view::{Choice, EditorTab};
+use crate::control::measure::Face;
 use crate::control::path_field::{Ownership, Segment};
 use crate::control::path_readout::{Boxed, Ink, PathReadout, ReadValue, Short, SpanLine};
+use crate::control::steady::{self, Room};
 use crate::control::widgets::ControlMessage;
 use crate::control::{SizeRole, Theme};
 use crate::control_focus::{ControlOwner, View};
 use crate::drafts::{Control, ControlId, Controls, DraftKey};
 use crate::info::{EntryRef, Id, Subject};
 use qtable_engine::model::{
-    ArgumentRef, Clip, DeviceRef, EntryKey, Event, EventRef, Expression, FieldDef, FieldKey,
-    HitRef, HitValues, MessageArgument, OscAddress, OscArgument, ParameterKey, PathLevel,
-    PathValues, Project, Reference, SurfaceView, TARGET_PATH, TrackId, TriggerEncoding,
-    canonical_argument, resolve_address,
+    ArgumentRef, Breakpoint, Clip, DeviceRef, EntryKey, Event, EventRef, Expression, FieldDef,
+    FieldKey, HitRef, HitValues, MAX_LANE_NUMBERS, MessageArgument, OscAddress, OscArgument,
+    ParameterKey, PathLevel, PathValues, Project, Reference, SurfaceView, TARGET_PATH, TrackId,
+    TriggerEncoding, canonical_argument, resolve_address,
 };
 use std::borrow::Cow;
 
@@ -106,6 +108,8 @@ pub(crate) struct Argument {
     /// The value as its control on the face writes it (`0.80`), where that isn't as message text.
     /// Only a face's own line says it, so a drag there spills no digits (decided 2026-12-23).
     pub(crate) shown: Option<String>,
+    /// The room its value keeps on the line while it changes.
+    pub(crate) room: Room,
 }
 
 /// What `Argument::text` shows for values that differ, as the Variables group does.
@@ -309,6 +313,18 @@ pub(crate) fn boxed_line(theme: Theme, line: &Line) -> SpanLine {
     SpanLine::new(&kind, crate::style::detail::TEXT_SIZE, theme, true)
 }
 
+/// Where all of `boxed_readout` stands in a row `width` wide.
+#[cfg(test)]
+pub(crate) fn boxed_places(
+    line: &Line,
+    boxed: Boxed,
+    width: f32,
+) -> crate::control::path_readout::Places {
+    let kind = kind(line, Short::Cut, Some(boxed));
+    let theme = crate::control::LIVE_DARK;
+    SpanLine::new(&kind, crate::style::detail::TEXT_SIZE, theme, true).places(width)
+}
+
 fn read<M: ControlMessage<DraftKey> + 'static>(
     controls: &Controls<'_>,
     (id, help): (ControlId, Id),
@@ -337,6 +353,11 @@ fn kind(line: &Line, short: Short, boxed: Option<Boxed>) -> PathReadout<Option<S
                 ArgumentInk::Point => Ink::Point,
             },
             from: argument.variable.clone(),
+            // A name, `mixed` or an expression isn't a value of the argument's.
+            room: match argument.value {
+                Value::Sent(_) | Value::Line(_) => argument.room.clone(),
+                _ => Room::Own,
+            },
         })
         .collect();
     // In words where each value has its box: `+2` beside them reads as two more values.
@@ -595,6 +616,7 @@ fn no_message(
             ink: ArgumentInk::Text,
             variable: None,
             shown: None,
+            room: Room::Own,
         }],
         trigger: None,
         editable,
@@ -731,6 +753,7 @@ fn hits(
                 ink: ArgumentInk::Text,
                 variable: None,
                 shown: None,
+                room: Room::Own,
             })
             .collect(),
         // A message lane's: constant values as sent, an expression as typed.
@@ -751,6 +774,7 @@ fn hits(
                     ink: ArgumentInk::Text,
                     variable: None,
                     shown: None,
+                    room: Room::Own,
                 },
                 constant => {
                     let value = constant.value().expect("a value argument has a value");
@@ -761,6 +785,7 @@ fn hits(
                         ink: ArgumentInk::Text,
                         variable: None,
                         shown: None,
+                        room: Room::Own,
                     }
                 }
             })
@@ -782,6 +807,7 @@ fn hits(
                 ink: ArgumentInk::Dim,
                 variable: None,
                 shown: None,
+                room: Room::Own,
             })
             .collect(),
         HitValues::OnHit(fields) => {
@@ -862,6 +888,9 @@ fn hit_arguments(fields: &[FieldDef], sent: &[Cow<'_, [OscArgument]>]) -> Vec<Ar
                 ink: ArgumentInk::Text,
                 variable: None,
                 shown: None,
+                room: (fields.get(position))
+                    .filter(|field| field.has_control())
+                    .map_or(Room::Own, Room::of_field),
             }
         })
         .collect()
@@ -896,12 +925,21 @@ fn envelope(project: &Project, source: &Source, clip: &Clip, target: &ArgumentRe
         .filter_map(|l| l.envelope())
         .find(|e| e.target == *target)
         .map_or(&[][..], |e| e.points.as_slice());
-    let chosen: Vec<f64> = source
-        .items
-        .iter()
-        .filter_map(|&i| points.get(i))
-        .map(|p| p.value)
-        .collect();
+    let chosen: Vec<_> = source.items.iter().filter_map(|&i| points.get(i)).collect();
+    let driven = owner.lane_numbers(&project.definitions, target);
+    // What each argument is sent at the chosen points, which for a colour isn't what a point holds.
+    let sent: Vec<[f64; MAX_LANE_NUMBERS]> = driven.as_ref().map_or_else(
+        |_| {
+            let number = |p: &Breakpoint, n| p.numbers().nth(n).unwrap_or_default();
+            let numbers = |p: &&Breakpoint| std::array::from_fn(|n| number(p, n));
+            chosen.iter().map(numbers).collect()
+        },
+        |lane| {
+            let reader = lane.reader(points);
+            chosen.iter().map(|point| reader.sent_at(point)).collect()
+        },
+    );
+    let driven = driven.map_or_else(|_| vec![target.clone()], |lane| lane.arguments);
     let arguments = parameter
         .fields
         .iter()
@@ -918,11 +956,22 @@ fn envelope(project: &Project, source: &Source, clip: &Clip, target: &ArgumentRe
                 .find(|(at, _)| *at == position)
                 .map(|(_, value)| value.clone())
                 .or_else(|| parameter.sent_argument(field, field.value));
+            // One that takes a variable has the value the variable holds, whatever the argument's own range.
+            let room = match &field.variable {
+                Some(_) => Room::Own,
+                None => Room::sent(
+                    field.value_type,
+                    field.control,
+                    &field.spec,
+                    &field.options,
+                    field.alpha,
+                ),
+            };
             let fallback = || match &current {
                 Some(argument) => argument.type_tag().to_owned(),
                 None => field.value_type.letter().to_string(),
             };
-            if *field.key != target.field {
+            let Some(number) = driven.iter().position(|a| a.field == *field.key) else {
                 return Argument {
                     name,
                     tag: fallback(),
@@ -930,11 +979,11 @@ fn envelope(project: &Project, source: &Source, clip: &Clip, target: &ArgumentRe
                     ink: ArgumentInk::Dim,
                     variable: None,
                     shown: None,
+                    room,
                 };
-            }
-            let sent: Vec<Option<OscArgument>> = chosen
-                .iter()
-                .map(|&v| parameter.sent_argument(field, v))
+            };
+            let sent: Vec<Option<OscArgument>> = (sent.iter())
+                .map(|values| parameter.sent_argument(field, values[number]))
                 .collect();
             let (value, ink) = match sent.first() {
                 None => (Value::Unset, ArgumentInk::Automation),
@@ -954,6 +1003,7 @@ fn envelope(project: &Project, source: &Source, clip: &Clip, target: &ArgumentRe
                 ink,
                 variable: None,
                 shown: None,
+                room,
             }
         })
         .collect();
@@ -1031,6 +1081,14 @@ pub(crate) fn of_entry(
                 ink: ArgumentInk::Text,
                 variable: field.variable.clone(),
                 shown,
+                room: match &field.variable {
+                    Some(name) => (surface.variables().iter())
+                        .find(|variable| variable.name == *name)
+                        .map_or(Room::Own, |variable| {
+                            Room::of_variable(&variable.values, Some(field.value_type))
+                        }),
+                    None => Room::of_field(field),
+                },
             }
         })
         .collect();
@@ -1038,7 +1096,15 @@ pub(crate) fn of_entry(
     Some(Line {
         destinations: relative(absolute, || {
             let level = PathLevel::Device(surface.id());
-            destinations(project, track, level, Some(&surface.resolved_path(&pins)))
+            let path = surface.resolved_path(&pins);
+            let mut destinations = destinations(project, track, level, Some(&path));
+            if let Some(widest) = widest_path(surface) {
+                let last = destinations.iter_mut().filter_map(|d| d.prefix.last_mut());
+                for segment in last.filter(|segment| segment.path == path) {
+                    segment.widest = Some(widest.clone());
+                }
+            }
+            destinations
         }),
         piece: Some(piece),
         absolute,
@@ -1053,6 +1119,21 @@ pub(crate) fn of_entry(
         ))),
         more_lines: 0,
     })
+}
+
+/// The Target Path as wide as its variables' values make it; None where it holds none.
+fn widest_path(surface: SurfaceView<'_>) -> Option<String> {
+    let placed = surface.placed_variables();
+    let mut path = surface.path().as_str().to_owned();
+    for variable in &placed {
+        let longest = steady::longest(&Room::of_variable(&variable.values, None), value_face())?;
+        path = path.replace(&format!("{{{}}}", variable.name), &longest);
+    }
+    (!placed.is_empty()).then_some(path)
+}
+
+fn value_face() -> Face {
+    Face::value(iced::Pixels(crate::style::detail::TEXT_SIZE as f32))
 }
 
 /// The message of a device's template at `address`, with `arguments` as the device's face reads them.
@@ -1105,49 +1186,61 @@ pub(crate) fn of_row(
 
     let typed = message.path.address();
     let (OscAddress::Absolute(text) | OscAddress::Relative(text)) = typed;
-    let (mut address, mut rest) = (String::new(), text.as_str());
+    let (mut address, mut widest, mut rest) = (String::new(), String::new(), text.as_str());
     for expression in message.path.expressions() {
         let braced = format!("{{{}}}", expression.text());
         let (before, after) = rest.split_once(&braced)?;
         address.push_str(before);
+        widest.push_str(before);
         let mut value = String::new();
+        let mut longest = None;
         if !settled(expression) {
-            address.push_str(&braced);
+            value = braced;
         } else if (expression.write_to(&mut value, &Draw::default(), &read)).is_some() {
-            address.push_str(&value);
+            let room = here.room_in_address(expression);
+            // No address holds a number below 0.
+            longest = room
+                .and_then(|room| steady::longest(&room, value_face()))
+                .map(|longest| longest.trim_start_matches('-').to_owned());
         } else {
             sends = false;
-            address.push_str(&braced);
+            value = braced;
         }
+        address.push_str(&value);
+        widest.push_str(longest.as_ref().unwrap_or(&value));
         rest = after;
     }
     address.push_str(rest);
-    let (piece, absolute) = own(
+    widest.push_str(rest);
+    let changes = widest != address;
+    let (mut piece, absolute) = own(
         "Event",
         &match typed {
             OscAddress::Absolute(_) => OscAddress::Absolute(address),
             OscAddress::Relative(_) => OscAddress::Relative(address),
         },
     );
+    piece.widest = changes.then_some(widest);
 
     let mut arguments = Vec::new();
     for argument in &message.arguments {
-        let (value, variable, shown) = match argument {
+        let (value, variable, shown, room) = match argument {
             MessageArgument::Expr(expression) => {
                 let now = (settled(expression) && !here.strands(expression))
                     .then(|| expression.evaluate_with(&Draw::default(), &read));
                 match now.flatten() {
                     Some(value) => {
-                        let (from, shown) = here.reads(expression, &value);
-                        (Value::Sent(value), Some(from), shown)
+                        let (from, shown, room) = here.reads(expression, &value);
+                        (Value::Sent(value), Some(from), shown, room)
                     }
                     None => {
                         sends &= !settled(expression);
-                        (Value::Drawn(expression.text().to_owned()), None, None)
+                        let drawn = Value::Drawn(expression.text().to_owned());
+                        (drawn, None, None, Room::Own)
                     }
                 }
             }
-            constant => (Value::Sent(constant.value()?), None, None),
+            constant => (Value::Sent(constant.value()?), None, None, Room::Own),
         };
         let tag = match &value {
             Value::Sent(value) => value.type_tag(),
@@ -1160,6 +1253,7 @@ pub(crate) fn of_row(
             ink: ArgumentInk::Text,
             variable,
             shown,
+            room,
         });
     }
     let level = PathLevel::Device(device.id);

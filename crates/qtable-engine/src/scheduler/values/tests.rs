@@ -150,10 +150,9 @@ impl Case {
                 },
                 points: times
                     .into_iter()
-                    .map(|time| Breakpoint {
-                        time: BeatTime(time),
-                        value: value_in(rng, &spec),
-                        curve: [0.0, 0.5, 0.8][rng.below(3)],
+                    .map(|time| {
+                        Breakpoint::new(BeatTime(time), value_in(rng, &spec))
+                            .curved([0.0, 0.5, 0.8][rng.below(3)])
                     })
                     .collect(),
             }));
@@ -459,16 +458,8 @@ fn enveloped_level_with_offset() -> (Planner, InternalClock, Values, Values, Ins
             region: None,
             target: level.clone(),
             points: vec![
-                Breakpoint {
-                    time: BeatTime(0),
-                    value: 0.0,
-                    curve: 0.0,
-                },
-                Breakpoint {
-                    time: BeatTime(960),
-                    value: 1.0,
-                    curve: 0.0,
-                },
+                Breakpoint::new(BeatTime(0), 0.0),
+                Breakpoint::new(BeatTime(960), 1.0),
             ],
         }));
     let level = level.on(TrackId(1));

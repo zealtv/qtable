@@ -202,16 +202,8 @@ pub(super) fn ramp_track_on(output: TrackId, id: u64, length: u64) -> Track {
                 field: FieldKey("value".into()),
             },
             points: vec![
-                Breakpoint {
-                    time: BeatTime(0),
-                    value: 0.0,
-                    curve: 0.0,
-                },
-                Breakpoint {
-                    time: BeatTime(length),
-                    value: 1.0,
-                    curve: 0.0,
-                },
+                Breakpoint::new(BeatTime(0), 0.0),
+                Breakpoint::new(BeatTime(length), 1.0),
             ],
         }));
     }

@@ -38,16 +38,8 @@ fn project(port: u16) -> Project {
         region: None,
         target: ArgumentRef::probe_level(TrackId(1)),
         points: vec![
-            Breakpoint {
-                time: BeatTime(0),
-                value: 0.0,
-                curve: 0.0,
-            },
-            Breakpoint {
-                time: BeatTime(16 * 960),
-                value: 1.0,
-                curve: 0.0,
-            },
+            Breakpoint::new(BeatTime(0), 0.0),
+            Breakpoint::new(BeatTime(16 * 960), 1.0),
         ],
     }));
     one.slots[0].clip = Some(ramp);
@@ -172,7 +164,7 @@ fn launches_stops_transport_and_fires_make_no_step() {
         Command::LaunchScene { scene: SceneId(1) },
         Command::StopTrack { track: TrackId(1) },
         Command::CancelSceneLaunch,
-        Command::ReEnableAutomation { field: None },
+        Command::ReEnableAutomation { fields: None },
         Command::StopAll,
         Command::Stop,
     ] {
@@ -767,16 +759,8 @@ fn surface_project(port: u16) -> Project {
             field: FieldKey("x".into()),
         },
         points: vec![
-            Breakpoint {
-                time: BeatTime(0),
-                value: 0.0,
-                curve: 0.0,
-            },
-            Breakpoint {
-                time: BeatTime(16 * 960),
-                value: 10.0,
-                curve: 0.0,
-            },
+            Breakpoint::new(BeatTime(0), 0.0),
+            Breakpoint::new(BeatTime(16 * 960), 10.0),
         ],
     }));
     p.seed_values();

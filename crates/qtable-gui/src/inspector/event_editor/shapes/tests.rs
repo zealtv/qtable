@@ -603,10 +603,8 @@ fn dense() -> Project {
     for lane in &mut clip.lanes {
         let Lane::Envelope(e) = lane else { continue };
         let line = |from: f64, to: f64| {
-            (0..=16).map(move |i| Breakpoint {
-                time: BeatTime(i * 240),
-                value: from + (to - from) * i as f64 / 16.0,
-                curve: 0.0,
+            (0..=16).map(move |i| {
+                Breakpoint::new(BeatTime(i * 240), from + (to - from) * i as f64 / 16.0)
             })
         };
         match e.target.parameter.0.as_str() {
@@ -722,11 +720,7 @@ fn simplify_thins_a_choice_lane_only_where_nothing_changes() {
         let Lane::Envelope(e) = lane else { continue };
         if e.target.parameter.0 == "strobe" {
             e.points = [(0, 0.0), (480, 0.0), (960, 1.0), (1440, 1.0), (1920, 0.0)]
-                .map(|(t, value)| Breakpoint {
-                    time: BeatTime(t),
-                    value,
-                    curve: 0.0,
-                })
+                .map(|(t, value)| Breakpoint::new(BeatTime(t), value))
                 .to_vec();
         }
     }
@@ -987,4 +981,27 @@ fn a_lane_that_has_points_is_unchanged_by_the_stored_value() {
     );
     // One jump pair at each boundary, as `seam` has always made.
     assert_eq!((before, after), (2, 2));
+}
+
+#[test]
+fn simplify_takes_a_place_only_where_both_its_numbers_let_it() {
+    use crate::inspector::event_editor::regions::tests::project_with_a_path;
+    // X rises in a straight line throughout; Y turns at 960.
+    let path: Vec<_> = (0..=8_u32)
+        .map(|i| {
+            let x = f64::from(i) * 10.0;
+            let y = f64::from(if i < 4 { i } else { 8 - i }) * 20.0;
+            (u64::from(i) * 240, x, y)
+        })
+        .collect();
+    let (project, target) = project_with_a_path(&path);
+    let (mut app, key) = setup_project(project);
+    select(&mut app, key, 0..0, vec![lane(&target)]);
+    simplify(&mut app, key);
+    let times: Vec<_> = points_of(&clip_owned(&app, key).unwrap(), &target)
+        .iter()
+        .map(|p| p.time.ticks())
+        .collect();
+    assert_eq!(times, [0, 960, 1920]);
+    assert_eq!(app.status.message(), Some("Simplified 9 points to 3"));
 }

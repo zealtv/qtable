@@ -100,11 +100,7 @@ fn lane(p: &mut Project, i: usize, points: &[(u64, f64)]) {
         region: None,
         points: points
             .iter()
-            .map(|&(beat, value)| Breakpoint {
-                time: BeatTime(beat * BEAT),
-                value,
-                curve: 0.0,
-            })
+            .map(|&(beat, value)| Breakpoint::new(BeatTime(beat * BEAT), value))
             .collect(),
     }));
     p.validate().unwrap();
@@ -393,11 +389,7 @@ fn a_follow_action_launching_a_clip_whose_lane_is_off_turns_the_generator_off_at
             target: device_on(i),
             region: None,
             points: [(0, 0.0), (2, 0.0), (2, 1.0), (8, 1.0)]
-                .map(|(beat, value)| Breakpoint {
-                    time: BeatTime(beat * BEAT),
-                    value,
-                    curve: 0.0,
-                })
+                .map(|(beat, value)| Breakpoint::new(BeatTime(beat * BEAT), value))
                 .to_vec(),
         }));
     }

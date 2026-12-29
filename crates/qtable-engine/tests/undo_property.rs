@@ -392,16 +392,8 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                 (true, _) => EnvelopeEdit::SetPoints {
                     target,
                     points: vec![
-                        Breakpoint {
-                            time: BeatTime(0),
-                            value: rng.unit(),
-                            curve: 0.0,
-                        },
-                        Breakpoint {
-                            time: BeatTime(480),
-                            value: rng.unit(),
-                            curve: 0.0,
-                        },
+                        Breakpoint::new(BeatTime(0), rng.unit()),
+                        Breakpoint::new(BeatTime(480), rng.unit()),
                     ],
                 },
             };

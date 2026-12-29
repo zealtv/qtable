@@ -1,7 +1,7 @@
 use super::*;
 use crate::inspector::event_editor::content::{Item, Move, Selection};
 use crate::inspector::lane_model::tests::mixed_project;
-use qtable_engine::model::AutomationEnvelope;
+use qtable_engine::model::{AutomationEnvelope, Axis};
 
 fn setup() -> (App, ClipKey) {
     setup_project(mixed_project())
@@ -46,6 +46,7 @@ fn gesture(app: &App, key: ClipKey, dt: f32, dv: f32, copy: bool) -> Move {
         moved: true,
         time_scale: 1.0,
         value_scale: 0.01,
+        row: 0,
     }
 }
 
@@ -416,7 +417,7 @@ fn picked_zero_point_delete_and_cut_succeed_in_one_mixed_transaction() {
         content::apply(&mut app, selection);
         let selection = app.clip_view.editor.content.clone().unwrap();
         let copied = copy(&clip, &selection, app.clip_view.editor.grid.ticks(), |_| {
-            qtable_engine::model::Axis::Continuous
+            None
         });
         shortcut(&mut app, command);
         assert_eq!(app.project_revision(), 1);
@@ -677,11 +678,7 @@ fn volume_ramp(points: &[(u64, f64, f32)], span: Range<BeatTime>) -> (App, ClipK
         .unwrap();
     volume.points = points
         .iter()
-        .map(|&(t, value, curve)| Breakpoint {
-            time: BeatTime(t),
-            value,
-            curve,
-        })
+        .map(|&(t, value, curve)| Breakpoint::new(BeatTime(t), value).curved(curve))
         .collect();
     let target = volume.target.clone();
     let (mut app, key) = setup_project(project);
@@ -711,16 +708,8 @@ fn a_range_between_points_copies_the_line_and_repeated_duplicate_builds_a_sawtoo
     assert_eq!(
         copied.lanes[0].1,
         LaneContent::Points(vec![
-            Breakpoint {
-                time: BeatTime(0),
-                value: 0.25,
-                curve: 0.0
-            },
-            Breakpoint {
-                time: BeatTime(240),
-                value: 0.3125,
-                curve: 0.0
-            },
+            Breakpoint::new(BeatTime(0), 0.25),
+            Breakpoint::new(BeatTime(240), 0.3125),
         ])
     );
     for revision in 1..=3 {
@@ -1013,4 +1002,131 @@ fn a_paste_onto_another_clips_message_keys_keeps_what_stood_at_its_end() {
         vec![0, 960],
         "/a keeps its own hit"
     );
+}
+
+/// The mixed project with an XY on Position, its lane holding `points` (time, X, Y, each number 0 to
+/// 100), and that lane's target.
+pub(in crate::inspector) fn project_with_a_path(
+    points: &[(u64, f64, f64)],
+) -> (qtable_engine::model::Project, ArgumentRef) {
+    use qtable_engine::edit::{DefinitionEdit, ProjectEdit, apply};
+    use qtable_engine::model::{EntryKey, FieldKey, JointControl, JointKind, JointLane, Lane};
+    let mut project = mixed_project();
+    let device = project.tracks[0].devices[0].id;
+    let definition = project.definition_of(device).unwrap().id;
+    let edit = DefinitionEdit::SetFieldJoint {
+        entry: EntryKey("position".into()),
+        field: FieldKey("x".into()),
+        joint: Some(JointControl {
+            lane: JointLane::One,
+            ..JointControl::new(JointKind::Xy, 2)
+        }),
+    };
+    apply(
+        &mut project,
+        ProjectEdit::EditDefinition { definition, edit },
+    )
+    .unwrap();
+    let clip = project.tracks[0].slots[0].clip.as_mut().unwrap();
+    let lane = clip
+        .lanes
+        .iter_mut()
+        .filter_map(|lane| match lane {
+            Lane::Envelope(e) => Some(e),
+            _ => None,
+        })
+        .find(|e| e.target.parameter.0 == "position")
+        .unwrap();
+    lane.points = points
+        .iter()
+        .map(|&(time, x, y)| Breakpoint::new(BeatTime(time), x).with_rest([y]))
+        .collect();
+    let target = lane.target.clone();
+    project.validate().unwrap();
+    (project, target)
+}
+
+fn places(app: &App, key: ClipKey, target: &ArgumentRef) -> Vec<(u64, f64, f64)> {
+    points(&clip_owned(app, key).unwrap(), target)
+        .iter()
+        .map(|p| (p.time.ticks(), p.value, p.rest[0]))
+        .collect()
+}
+
+#[test]
+fn a_range_of_a_controls_lane_is_copied_pasted_and_cleared_whole() {
+    let (project, target) = project_with_a_path(&[(0, 0.0, 80.0), (1920, 40.0, 0.0)]);
+    let (mut app, key) = setup_project(project);
+    let lane = vec![lanes::Identity::Envelope(target.clone())];
+    let half = BeatTime(480)..BeatTime(960);
+    content::apply(&mut app, Selection::time(key, half, lane.clone()));
+    shortcut(&mut app, Shortcut::Duplicate);
+    assert_eq!(
+        places(&app, key, &target),
+        [
+            (0, 0.0, 80.0),
+            (960, 20.0, 40.0),
+            (960, 10.0, 60.0),
+            (1440, 20.0, 40.0),
+            (1440, 30.0, 20.0),
+            (1920, 40.0, 0.0),
+        ]
+    );
+    let inside = BeatTime(480)..BeatTime(1500);
+    content::apply(&mut app, Selection::time(key, inside, lane));
+    shortcut(&mut app, Shortcut::Delete);
+    assert_eq!(
+        places(&app, key, &target),
+        [(0, 0.0, 80.0), (1920, 40.0, 0.0)]
+    );
+}
+
+#[test]
+fn a_place_pasted_on_a_sliders_lane_is_refused_with_the_reason() {
+    let (project, target) = project_with_a_path(&[(0, 0.0, 80.0), (1920, 40.0, 0.0)]);
+    let (mut app, key) = setup_project(project);
+    let range = BeatTime(0)..BeatTime(480);
+    let lane = vec![lanes::Identity::Envelope(target)];
+    content::apply(&mut app, Selection::time(key, range, lane));
+    shortcut(&mut app, Shortcut::Copy);
+    let mut copied = app.clip_view.editor.clipboard.clone().unwrap();
+    let before = clip_owned(&app, key).unwrap();
+    let slider = before
+        .lanes
+        .iter()
+        .filter_map(|l| l.envelope())
+        .find(|e| e.target.parameter.0 == "opacity")
+        .unwrap();
+    copied.lanes[0].0 = LaneKey::Envelope(slider.target.clone());
+    paste(&mut app, key, BeatTime(960), copied, false);
+    assert_eq!(clip_owned(&app, key).unwrap(), before);
+    let said = app.status.message().unwrap();
+    assert!(
+        said.contains("A Place point can't be pasted on a slider's lane"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_range_of_a_smooth_path_pasted_where_it_was_copied_changes_nothing() {
+    let (mut project, target) =
+        project_with_a_path(&[(0, 0.0, 80.0), (960, 90.0, 10.0), (1920, 40.0, 0.0)]);
+    let clip = project.tracks[0].slots[0].clip.as_mut().unwrap();
+    let lanes = clip.lanes.iter_mut().filter_map(|lane| match lane {
+        qtable_engine::model::Lane::Envelope(e) => Some(e),
+        _ => None,
+    });
+    for lane in lanes.filter(|lane| lane.target == target) {
+        lane.points[1].way = qtable_engine::model::Way::Smooth;
+    }
+    let (mut app, key) = setup_project(project);
+    let before = points(&clip_owned(&app, key).unwrap(), &target);
+    let lane = vec![lanes::Identity::Envelope(target.clone())];
+    for range in [480..720, 480..1200] {
+        let range = BeatTime(range.start)..BeatTime(range.end);
+        content::apply(&mut app, Selection::time(key, range, lane.clone()));
+        shortcut(&mut app, Shortcut::Copy);
+        shortcut(&mut app, Shortcut::Paste);
+        assert_eq!(points(&clip_owned(&app, key).unwrap(), &target), before);
+    }
 }

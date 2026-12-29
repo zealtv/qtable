@@ -57,7 +57,7 @@ struct Project24 {
     tracks: Vec<Track24>,
     scenes: Vec<Scene>,
     main: Track24,
-    mappings: Vec<RemoteMapping>,
+    mappings: Vec<super::v30::RemoteMapping30>,
     definitions: super::v29::Definitions29,
 }
 
@@ -94,7 +94,7 @@ impl Project24 {
             tracks: self.tracks.into_iter().map(Track24::upgrade).collect(),
             scenes: self.scenes,
             main: self.main.upgrade(),
-            mappings: self.mappings,
+            mappings: super::v30::RemoteMapping30::upgrade_all(self.mappings),
             definitions: self.definitions.upgrade(),
             lane_label_width: None,
         }
@@ -266,7 +266,7 @@ impl Clip24 {
 enum Lane24 {
     Events(EventLane),
     Message(MessageLane24),
-    Envelope(AutomationEnvelope),
+    Envelope(super::v30::AutomationEnvelope30),
 }
 
 impl Lane24 {
@@ -274,7 +274,7 @@ impl Lane24 {
         match self {
             Self::Events(lane) => Lane::Events(lane),
             Self::Message(lane) => Lane::Message(lane.upgrade()),
-            Self::Envelope(envelope) => Lane::Envelope(envelope),
+            Self::Envelope(envelope) => Lane::Envelope(envelope.upgrade()),
         }
     }
 }

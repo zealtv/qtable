@@ -11,9 +11,10 @@ use crate::info::Id;
 use crate::inspector::event_editor::lanes::Identity;
 use crate::inspector::event_editor::menu::{Clicked, ContentCommand, ContentTarget};
 use crate::inspector::event_editor::{Action, shapes};
+use crate::inspector::lane_kind;
 use crate::inspector::lane_model::EnvelopeRow;
 use crate::messages::Message;
-use qtable_engine::model::{Axis, Shape};
+use qtable_engine::model::{Axis, Figure, Shape, Way};
 
 /// A row that runs `command` on this menu's target.
 fn row(
@@ -36,6 +37,53 @@ fn row(
     )
 }
 
+/// How the lane goes through the point that was clicked, and through all that are selected with it,
+/// where its control offers a choice. The one that they all have is checked.
+fn ways(app: &App, target: &ContentTarget) -> Vec<Entry> {
+    let Identity::Envelope(argument) = &target.lane else {
+        return Vec::new();
+    };
+    let project = app.project();
+    let held = project
+        .track(target.key.track)
+        .and_then(|track| track.lane_numbers(&project.definitions, argument).ok());
+    let kind = held.and_then(|held| held.kind);
+    let Some(choice) = kind.and_then(|kind| lane_kind::of(kind).choice()) else {
+        return Vec::new();
+    };
+    let clip = project.clip(target.key.track, target.key.slot);
+    let mut lanes = clip.iter().flat_map(|clip| &clip.lanes);
+    let Some(lane) = lanes.find_map(|l| l.envelope().filter(|e| e.target == *argument)) else {
+        return Vec::new();
+    };
+    let selected = app.clip_view.editor.content.iter();
+    let selected = selected.flat_map(|selection| &selection.points);
+    let selected = selected.filter(|(target, _)| target == argument);
+    let has: Vec<Way> = selected
+        .filter_map(|(_, index)| Some(lane.points.get(*index)?.way))
+        .collect();
+    let coloured = kind.is_some_and(|kind| lane_kind::of(kind).painted());
+    let ways = kind.map_or(&[][..], |kind| kind.ways());
+    ways.iter()
+        .map(|&way| {
+            let word = (choice.word)(way);
+            let info = match way {
+                Way::Plain if coloured => Id::PointDirect,
+                Way::Plain => Id::PointCorner,
+                Way::Smooth => Id::PointSmooth,
+                Way::Rgb => Id::PointRgb,
+                Way::WheelShort => Id::PointWheelShort,
+                Way::WheelLong => Id::PointWheelLong,
+            };
+            let mut entry = row(target, word, "", ContentCommand::Way(way), info, true);
+            if let Entry::Command { checked, .. } = &mut entry {
+                *checked = !has.is_empty() && has.iter().all(|has| *has == way);
+            }
+            entry
+        })
+        .collect()
+}
+
 fn glyph(shape: Shape) -> Glyph {
     match shape {
         Shape::Sine => Glyph::ShapeSine,
@@ -45,6 +93,14 @@ fn glyph(shape: Shape) -> Glyph {
         Shape::Square => Glyph::ShapeSquare,
         Shape::RampIn => Glyph::ShapeRampIn,
         Shape::RampOut => Glyph::ShapeRampOut,
+    }
+}
+
+fn figure_glyph(figure: Figure) -> Glyph {
+    match figure {
+        Figure::Circle => Glyph::FigureCircle,
+        Figure::Line => Glyph::FigureLine,
+        Figure::Eight => Glyph::FigureEight,
     }
 }
 
@@ -95,6 +151,11 @@ pub(crate) fn content_entries(app: &App, target: &ContentTarget) -> Vec<Entry> {
         keyed("Delete", "Del", Shortcut::Delete, Id::DeleteContent, true);
     }
 
+    let ways = match clicked {
+        Clicked::Point => ways(app, target),
+        _ => Vec::new(),
+    };
+
     let mut clear = Vec::new();
     let mut shapes_group = Vec::new();
     if let Identity::Envelope(argument) = &target.lane {
@@ -122,22 +183,31 @@ pub(crate) fn content_entries(app: &App, target: &ContentTarget) -> Vec<Entry> {
             has_envelope,
         ));
         // Choice and switch lanes hold a value: Simplify works on them, shapes don't.
-        let axis = EnvelopeRow::of_argument(app.project(), track, argument).axis;
-        if axis != Axis::Discrete {
-            shapes_group.push(Entry::Heading("Insert Shape"));
+        let lane = editor.pressed_row(&EnvelopeRow::of_argument(app.project(), track, argument));
+        let kind = lane.row.lane.kind.map(lane_kind::of);
+        let figures = kind.and_then(|kind| kind.figures());
+        let insert = |label, command, info, lead| {
+            let mut entry = row(target, label, "", command, info, true);
+            if let Entry::Command { glyph, .. } = &mut entry {
+                *glyph = Some(lead);
+            }
+            entry
+        };
+        if let Some(figures) = figures {
+            shapes_group.push(Entry::Heading(figures.heading));
+            for &figure in figures.all {
+                let command = ContentCommand::Figure(figure);
+                let lead = figure_glyph(figure);
+                shapes_group.push(insert(figure.name(), command, Id::InsertFigure, lead));
+            }
+        }
+        if lane.axis != Axis::Discrete {
+            let headings = kind.map_or(&[][..], |kind| kind.shape_headings());
+            let heading = headings.get(lane.row.number).copied();
+            shapes_group.push(Entry::Heading(heading.unwrap_or("Insert Shape")));
             for shape in Shape::ALL {
-                let mut entry = row(
-                    target,
-                    shape.name(),
-                    "",
-                    ContentCommand::Shape(shape),
-                    Id::InsertShape,
-                    true,
-                );
-                if let Entry::Command { glyph: lead, .. } = &mut entry {
-                    *lead = Some(glyph(shape));
-                }
-                shapes_group.push(entry);
+                let command = ContentCommand::Shape(shape);
+                shapes_group.push(insert(shape.name(), command, Id::InsertShape, glyph(shape)));
             }
         }
         if matches!(clicked, Clicked::Space | Clicked::TimeSelection) {
@@ -176,7 +246,7 @@ pub(crate) fn content_entries(app: &App, target: &ContentTarget) -> Vec<Entry> {
     };
 
     let mut entries = Vec::new();
-    for group in [editing, clear, vec![draw], shapes_group, device] {
+    for group in [editing, ways, clear, vec![draw], shapes_group, device] {
         if group.is_empty() {
             continue;
         }

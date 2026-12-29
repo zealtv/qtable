@@ -6,13 +6,15 @@
 //! each in stored order. Generated rows need no clip lane; selection and edits keep their stable
 //! EventRef, and a message row its clip-local key.
 use super::event_timeline_math::{ENVELOPE_LANE_HEIGHT, EVENT_LANE_HEIGHT};
+use super::lane_row::Row;
 use super::point_gesture::{Lane as PointLane, Plot};
 use crate::parameter_gesture::{AutomationState, Effective, effective_in};
 use iced::Point;
 use iced::widget::canvas::Path;
 use qtable_engine::model::{
-    ArgumentRef, Axis, BeatTime, Breakpoint, Clip, DeviceId, FieldRef, HitRef, HitValues,
-    MessagePath, OscAddress, Project, TrackId, format_float,
+    ArgumentRef, Axis, BeatTime, Breakpoint, Clip, DeviceId, FieldInfo, FieldRef, HitRef,
+    HitValues, LaneNumber, LaneNumbers, MessagePath, OscAddress, ParameterKind, ParameterSpec,
+    Project, TrackId, Unit, format_float,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -73,6 +75,9 @@ impl RowKind {
 pub(crate) struct EnvelopeRow {
     pub target: ArgumentRef,
     pub field: FieldRef,
+    /// What the lane's points hold, and which of their numbers this row draws; `axis`, `min` and
+    /// `max` are that one's.
+    pub row: Row,
     pub axis: Axis,
     pub min: f64,
     pub max: f64,
@@ -83,6 +88,8 @@ pub(crate) struct EnvelopeRow {
     pub points: Vec<Breakpoint>,
     /// The argument's output Threshold; Draw Mode's freehand thinning tolerates this much.
     pub threshold: f64,
+    /// Every number's own, in the lane's order; `threshold` is the shown one's.
+    pub thresholds: Vec<f64>,
     /// The lane has its own loop region, so the overview shows it read-only.
     pub region: Option<qtable_engine::model::region::Region>,
 }
@@ -266,7 +273,7 @@ impl LaneModel {
                         .find(|e| e.target == target)
                         .expect("displayed envelope belongs to clip");
                     let (device, name) = owner.map_or_else(Default::default, |t| {
-                        argument_names(&project.definitions, t, &target)
+                        lane_names(&project.definitions, t, &target)
                     });
                     push(
                         source,
@@ -576,27 +583,64 @@ fn envelope_row(
     // Everything about the argument comes from its device kind, through the seam.
     let info = owner.and_then(|t| t.argument_info(definitions, &envelope.target));
     let field = info.as_ref().map(|i| i.field());
+    let row = Row {
+        lane: owner
+            .and_then(|t| t.lane_numbers(definitions, &envelope.target).ok())
+            .unwrap_or_else(|| {
+                LaneNumbers::new(None, [(envelope.target.clone(), own_number(field))])
+            }),
+        number: 0,
+    };
+    // A Threshold is in sent units after Mapping, the lane in the argument's own units, so a
+    // parameter with a mapping gives the lane none (drawing then keeps its pixel tolerance).
+    let threshold = |argument: &ArgumentRef| {
+        owner
+            .and_then(|t| t.argument_info(definitions, argument))
+            .filter(|info| info.parameter.mapping.is_none())
+            .map_or(0.0, |info| info.field().threshold)
+    };
+    let thresholds: Vec<_> = match &row.lane.colour {
+        // Its arguments' thresholds are in their units, and not in the colour's.
+        Some(_) => vec![0.0; row.lane.numbers.len()],
+        None => row.lane.arguments.iter().map(threshold).collect(),
+    };
     EnvelopeRow {
         field: envelope.target.on(track),
         target: envelope.target.clone(),
-        axis: field.map_or(Axis::Continuous, |f| f.axis),
-        min: field.map_or(0.0, |f| f.spec.min),
-        max: field.map_or(1.0, |f| f.spec.max),
+        axis: row.shown().axis,
+        min: row.shown().spec.min,
+        max: row.shown().spec.max,
+        row,
         labels: field.map(|f| f.value_labels()).unwrap_or_default(),
         control: field.map(|f| f.control),
         points: envelope.points.clone(),
-        // A Threshold is in sent units after Mapping, the lane in the argument's own units, so a
-        // parameter with a mapping gives the lane none (drawing then keeps its pixel tolerance).
-        threshold: match (&info, field) {
-            (Some(info), Some(field)) if info.parameter.mapping.is_none() => field.threshold,
-            _ => 0.0,
-        },
+        threshold: thresholds[0],
+        thresholds,
         region: envelope.region,
     }
 }
 
-/// The device and argument names a lane header shows: what the seam names them, so the lane
-/// header, the chooser and the remote descriptor read one name ("Position x").
+/// The number of an argument no lane of its own can stand on, or of one its device no longer
+/// answers for, which reads from 0 to 1.
+fn own_number(field: Option<&FieldInfo<'_>>) -> LaneNumber {
+    LaneNumber {
+        axis: field.map_or(Axis::Continuous, |f| f.axis),
+        spec: field.map_or_else(
+            || ParameterSpec {
+                name: "".into(),
+                min: 0.0,
+                max: 1.0,
+                default: 0.0,
+                kind: ParameterKind::Continuous,
+                unit: Unit::None,
+            },
+            |f| f.spec.clone().into_owned(),
+        ),
+    }
+}
+
+/// The device and argument names as the seam gives them, so what a message says of an argument and
+/// the remote descriptor read one name ("Position x").
 pub(crate) fn argument_names(
     definitions: &qtable_engine::model::Definitions,
     track: &qtable_engine::model::Track,
@@ -607,6 +651,45 @@ pub(crate) fn argument_names(
         .map_or_else(Default::default, |info| {
             (info.device_name.to_string(), info.name())
         })
+}
+
+/// The device's name and the lane's, as its header and the chooser show them: its argument's, but
+/// the one lane of a control that takes several goes by the parameter's name, with the arguments'
+/// own where it doesn't take them all.
+pub(crate) fn lane_names(
+    definitions: &qtable_engine::model::Definitions,
+    track: &qtable_engine::model::Track,
+    target: &ArgumentRef,
+) -> (String, String) {
+    let whole = track.lane_numbers(definitions, target).ok();
+    let whole = whole.filter(|lane| lane.kind.is_some());
+    let (Some(lane), Some(info)) = (whole, track.argument_info(definitions, target)) else {
+        return argument_names(definitions, track, target);
+    };
+    let fields = info.parameter.fields.iter();
+    let fields = fields.filter(|field| field.variable.is_none());
+    let (taken, rest): (Vec<_>, Vec<_>) =
+        fields.partition(|field| lane.arguments.iter().any(|a| a.field == *field.key));
+    let mut name = info.parameter.name.to_string();
+    for field in taken.iter().filter(|_| !rest.is_empty()) {
+        name.push(' ');
+        name.push_str(&field.name);
+    }
+    (info.device_name.to_string(), name)
+}
+
+/// The area between two lines, each of `(ticks, value)`.
+fn outline(top: Vec<(f64, f64)>, foot: Vec<(f64, f64)>, at: impl Fn(f64, f64) -> Point) -> Path {
+    Path::new(|path| {
+        let round = top.into_iter().chain(foot.into_iter().rev());
+        for (index, (ticks, value)) in round.enumerate() {
+            match index {
+                0 => path.move_to(at(ticks, value)),
+                _ => path.line_to(at(ticks, value)),
+            }
+        }
+        path.close();
+    })
 }
 
 impl EnvelopeRow {
@@ -624,8 +707,79 @@ impl EnvelopeRow {
         )
     }
 
+    /// `value` of the argument `target`, in its own control's form; a colour's lane shows its hue, and not
+    /// what its first argument is sent.
+    pub(crate) fn argument_text(
+        project: &Project,
+        track: TrackId,
+        target: &ArgumentRef,
+        value: f64,
+    ) -> String {
+        let mut row = Self::of_argument(project, track, target);
+        if row.row.lane.colour.is_some() {
+            let owner = project.track(track);
+            let info = owner.and_then(|t| t.argument_info(&project.definitions, target));
+            let number = own_number(info.as_ref().map(|info| info.field()));
+            row.axis = number.axis;
+            row.row.lane = LaneNumbers::new(None, [(target.clone(), number)]);
+        }
+        row.value_text(value)
+    }
+
+    /// This lane with another of its numbers shown.
+    pub(crate) fn on(&self, number: usize) -> Self {
+        let mut row = self.row.clone();
+        row.number = number;
+        Self {
+            axis: row.shown().axis,
+            min: row.shown().spec.min,
+            max: row.shown().spec.max,
+            threshold: self.thresholds[number],
+            row,
+            ..self.clone()
+        }
+    }
+
+    /// The arguments the lane drives, in its numbers' order.
+    pub(crate) fn fields(&self) -> impl Iterator<Item = FieldRef> + '_ {
+        let track = self.field.parameter.track;
+        self.row.lane.arguments.iter().map(move |a| a.on(track))
+    }
+
+    /// What its row shows live: its argument's value, overridden once any argument of its lane is, since
+    /// the lane is drawn in one ink.
+    pub(crate) fn live(
+        &self,
+        project: &Project,
+        automation: &[qtable_engine::scheduler::AutomationValue],
+    ) -> Option<Effective> {
+        let mut live = live_value(project, automation, &self.field)?;
+        let mut others = self
+            .fields()
+            .filter_map(|field| effective_in(automation, &field));
+        if let Some(taken) = others.find(Effective::overridden) {
+            live.state = taken.state;
+        }
+        Some(live)
+    }
+
+    /// `points`, each of the shown number alone, as a write to this row takes them.
+    pub(crate) fn content(&self, points: Vec<Breakpoint>) -> qtable_engine::edit::LaneContent {
+        use qtable_engine::edit::LaneContent;
+        match self.row.lane.kind {
+            Some(_) => LaneContent::Row {
+                number: self.row.number,
+                points,
+            },
+            None => LaneContent::Points(points),
+        }
+    }
+
     /// A value in the argument's control form: a number, an Enum label, or Off and On.
     pub(crate) fn value_text(&self, value: f64) -> String {
+        if self.row.goes_round() {
+            return format!("{value:.0}°");
+        }
         match self.axis {
             Axis::Discrete => self
                 .labels
@@ -637,30 +791,26 @@ impl EnvelopeRow {
         }
     }
 
+    /// What a point of the lane holds, one number after the other.
+    pub(crate) fn values_text(&self, values: &[f64]) -> String {
+        let values = values.iter().take(self.row.lane.numbers.len()).enumerate();
+        values
+            .map(|(number, value)| self.on(number).value_text(*value))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
     /// This row as the gestures and every drawing see it: `Lane` is the one x/y mapper.
     pub(crate) fn lane(&self, plot: Plot, length: BeatTime, grid: u64) -> PointLane {
-        PointLane::new(
-            plot,
-            (length, self.axis, self.min, self.max, grid),
-            &self.target,
-            &self.points,
-        )
+        PointLane::new(plot, (length, grid), self.row.clone(), &self.points)
     }
 
     /// The curve as `(ticks, value)` samples from the engine's own evaluation
-    /// (`AutomationEnvelope::value_at`): one per `step` ticks, plus each breakpoint and the
+    /// (`LaneReader`): one per `step` ticks, plus each breakpoint and the
     /// instant before it, so jumps and steps come out vertical. Stepped (Int) arguments draw
     /// as the unrounded line, as design section 2 says; only Discrete ones hold.
     pub(crate) fn samples(&self, length: BeatTime, step: f64) -> Vec<(f64, f64)> {
-        self.samples_as(length, step, self.line_axis())
-    }
-
-    /// The axis the line itself draws on: Stepped (Int) arguments draw unrounded.
-    fn line_axis(&self) -> Axis {
-        match self.axis {
-            Axis::Stepped => Axis::Continuous,
-            axis => axis,
-        }
+        self.samples_as(length, step, self.row.line_axis())
     }
 
     /// `samples` evaluated on `axis`: the one-lane view draws a Stepped argument's rounded
@@ -679,11 +829,7 @@ impl EnvelopeRow {
         step: f64,
         axis: Axis,
     ) -> Vec<(f64, f64)> {
-        let envelope = qtable_engine::model::AutomationEnvelope {
-            region: None,
-            target: self.target.clone(),
-            points: self.points.clone(),
-        };
+        let reader = self.row.reader(&self.points, axis);
         let (start, end) = window;
         let mut at = vec![start, end];
         let step = step.max(1.0);
@@ -705,7 +851,7 @@ impl EnvelopeRow {
         at.sort_by(f64::total_cmp);
         at.dedup();
         at.into_iter()
-            .filter_map(|t| envelope.value_at(t, axis).map(|v| (t, v)))
+            .filter_map(|t| Some((t, reader.read(&self.points, t)?[self.row.number])))
             .collect()
     }
 
@@ -727,8 +873,16 @@ impl EnvelopeRow {
         };
         // The line itself draws Stepped arguments unrounded (`samples`); a given axis is taken
         // as it comes.
-        let axis = axis.unwrap_or_else(|| self.line_axis());
+        let axis = axis.unwrap_or_else(|| self.row.line_axis());
         let samples = shown.samples_within(lane.time.visible_range(), per_pixel, axis);
+        let half = (self.max - self.min) / 2.0;
+        let mut last: Option<(f64, f64)> = None;
+        // Where a hue goes on past 360 the line leaves off and goes on from 0. A cut keeps its upright.
+        let mut goes_on = |ticks: f64, value: f64| {
+            let before = last.replace((ticks, value));
+            let round = |(at, was): (f64, f64)| ticks - at > 0.01 && (value - was).abs() > half;
+            !(self.row.goes_round() && before.is_some_and(round))
+        };
         Path::new(|p| {
             let mut first = true;
             for (ticks, value) in samples
@@ -736,7 +890,8 @@ impl EnvelopeRow {
                 .filter(|(ticks, _)| *ticks >= span.0 && *ticks <= span.1)
             {
                 let at = Point::new(lane.x(BeatTime(ticks.round() as u64)), lane.y(value));
-                if first {
+                let goes_on = goes_on(ticks, value);
+                if first || !goes_on {
                     p.move_to(at);
                     first = false;
                 } else {
@@ -744,6 +899,36 @@ impl EnvelopeRow {
                 }
             }
         })
+    }
+
+    /// The area between the lines of a span's two numbers through `points`, across the whole lane.
+    pub(crate) fn band(&self, points: &[Breakpoint], lane: &PointLane) -> Path {
+        let shown = Self {
+            points: points.to_vec(),
+            ..self.clone()
+        };
+        let (window, step) = (lane.time.visible_range(), lane.time.ticks_per_px());
+        let line = |number: usize| {
+            let row = shown.on(number);
+            row.samples_within(window, step, row.row.line_axis())
+        };
+        outline(line(1), line(0), |ticks, value| {
+            Point::new(lane.x(BeatTime(ticks.round() as u64)), lane.y(value))
+        })
+    }
+
+    /// What each of the lane's numbers holds now, from what its arguments hold.
+    pub(crate) fn held(
+        &self,
+        project: &Project,
+        automation: &[qtable_engine::scheduler::AutomationValue],
+    ) -> Vec<f64> {
+        let live = |field| live_value(project, automation, &field);
+        let values: Vec<_> = self.fields().filter_map(live).map(|l| l.value).collect();
+        if values.len() < self.row.lane.arguments.len() {
+            return Vec::new();
+        }
+        self.row.lane.numbers_of(&values, None)
     }
 }
 
@@ -761,9 +946,27 @@ impl LaneModel {
                 let RowKind::Envelope(envelope) = &row.kind else {
                     return None;
                 };
-                live_value(project, automation, &envelope.field)
+                envelope.live(project, automation)
             })
             .collect()
+    }
+}
+
+impl LaneModel {
+    /// What the numbers of each lane that has several hold now, by row; nothing for the others, whose
+    /// one value `live` has.
+    pub(crate) fn held(
+        &self,
+        project: &Project,
+        automation: &[qtable_engine::scheduler::AutomationValue],
+    ) -> Vec<Vec<f64>> {
+        let held = |row: &LaneRow| match &row.kind {
+            RowKind::Envelope(lane) if lane.row.lane.kind.is_some() => {
+                lane.held(project, automation)
+            }
+            _ => Vec::new(),
+        };
+        self.rows.iter().map(held).collect()
     }
 }
 

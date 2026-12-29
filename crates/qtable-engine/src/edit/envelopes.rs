@@ -1,5 +1,6 @@
 //! Envelope edits and definition conformance, shared by every command client.
-use super::EditReport;
+pub(super) use super::joint_lanes::driven;
+use super::{EditReport, joint_lanes};
 use crate::model::*;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -28,6 +29,13 @@ pub(super) fn apply(
     slot: usize,
     edit: EnvelopeEdit,
 ) -> Result<EditReport, ModelError> {
+    let mut edit = edit;
+    if let EnvelopeEdit::SetPoints { target, points } = &mut edit
+        && let Some(owner) = project.track(track)
+        && let Some(clip) = project.clip(track, slot)
+    {
+        joint_lanes::keep_ways(owner, &project.definitions, clip, target, points);
+    }
     let clip = project
         .track_mut(track)
         .and_then(|t| t.slots.get_mut(slot))
@@ -95,6 +103,23 @@ fn definition<'a>(
 /// Called only for definition edits/deletions; ordinary point edits must fail validation,
 /// rather than silently conforming invalid user input.
 pub(super) fn conform(before: &Project, project: &mut Project, report: &mut EditReport) {
+    // Each argument has a lane of its own before the ones no value carries over go, so that only
+    // those go.
+    let split = joint_lanes::split_ended(before, project, report);
+    joint_lanes::drop_uncarried(before, project, report);
+    conform_values(before, project, &split, report);
+    conform_variable_lanes(before, project, report);
+    joint_lanes::join_new(before, project, report);
+}
+
+/// Fit each lane's points to its arguments as they now are, and remove a lane whose argument went.
+/// The points of a lane in `split` are counted already.
+fn conform_values(
+    before: &Project,
+    project: &mut Project,
+    split: &[(TrackId, ArgumentRef)],
+    report: &mut EditReport,
+) {
     let Project {
         tracks,
         definitions,
@@ -104,24 +129,42 @@ pub(super) fn conform(before: &Project, project: &mut Project, report: &mut Edit
         let Some(old_track) = before.track(track.id) else {
             continue;
         };
+        let track_id = track.id;
         let rules: Vec<_> = track
             .slots
             .iter()
             .filter_map(|s| s.clip.as_ref())
             .flat_map(|c| c.lanes.iter().filter_map(Lane::envelope))
             .map(|e| {
-                (
-                    e.target.clone(),
-                    track.argument_spec(definitions, &e.target),
-                    definition(old_track, &before.definitions, &e.target).cloned(),
-                    definition(track, definitions, &e.target).cloned(),
-                )
+                // A control's lane holds a number for each argument it takes.
+                let arguments = track
+                    .lane_numbers(definitions, &e.target)
+                    .map_or_else(|_| vec![e.target.clone()], |lane| lane.arguments);
+                let fields: Vec<_> = arguments
+                    .iter()
+                    .map(|argument| {
+                        (
+                            definition(old_track, &before.definitions, argument).cloned(),
+                            definition(track, definitions, argument).cloned(),
+                        )
+                    })
+                    .collect();
+                let stands = track.argument_spec(definitions, &e.target).is_some();
+                // A lane with none to convert.
+                let colours = track
+                    .argument_parameter(definitions, &e.target)
+                    .is_some_and(|(_, parameter)| joint_lanes::holds_colours(parameter, e));
+                let fields = if colours { Vec::new() } else { fields };
+                (e.target.clone(), stands, fields)
             })
             .collect();
         // Only a lane whose argument went, or whose argument changed shape, needs its clip
         // written; a track with neither stays shared with the snapshot.
-        if rules.iter().all(|(_, spec, old, new)| {
-            spec.is_some() && new.as_ref().is_none_or(|new| same_shape(old.as_ref(), new))
+        if rules.iter().all(|(_, stands, fields)| {
+            *stands
+                && fields
+                    .iter()
+                    .all(|(old, new)| new.as_ref().is_none_or(|new| same_shape(old.as_ref(), new)))
         }) {
             continue;
         }
@@ -129,26 +172,33 @@ pub(super) fn conform(before: &Project, project: &mut Project, report: &mut Edit
             let mut removed = 0;
             clip.lanes.retain_mut(|lane| {
                 let Lane::Envelope(e) = lane else { return true };
-                let (_, spec, old, new) = rules
+                let (_, stands, fields) = rules
                     .iter()
                     .find(|(t, ..)| *t == e.target)
                     .expect("collected above");
-                let Some(_spec) = spec else {
+                if !stands {
                     removed += 1;
                     return false;
-                };
-                if old == new {
-                    return true;
                 }
-                if let Some(new) = new {
-                    conform_points(e, old.as_ref(), new, report);
+                let fields: Option<Vec<_>> = fields
+                    .iter()
+                    .map(|(old, new)| Some((old.as_ref(), new.as_ref()?)))
+                    .collect();
+                if let Some(fields) = fields {
+                    let counted = split.contains(&(track_id, e.target.clone()));
+                    let mut uncounted = EditReport::default();
+                    let report = if counted {
+                        &mut uncounted
+                    } else {
+                        &mut *report
+                    };
+                    conform_points(e, &fields, report);
                 }
                 true
             });
             report.removed(removed, 0);
         }
     }
-    conform_variable_lanes(before, project, report);
 }
 
 /// A lane on a path variable (`TARGET_PATH`) whose set of values changed: each point keeps its
@@ -229,47 +279,62 @@ fn same_shape(old: Option<&FieldDef>, new: &FieldDef) -> bool {
     })
 }
 
-/// Definition conversion shared by edits and cross-track adoption.
+/// Definition conversion shared by edits and cross-track adoption. `fields` holds the argument of
+/// each number of the lane's points, as it was and as it is.
 pub(super) fn conform_points(
     envelope: &mut AutomationEnvelope,
-    old: Option<&FieldDef>,
-    new: &FieldDef,
+    fields: &[(Option<&FieldDef>, &FieldDef)],
     report: &mut EditReport,
 ) {
-    if same_shape(old, new) {
+    let changed: Vec<_> = fields
+        .iter()
+        .enumerate()
+        .filter(|(_, (old, new))| !same_shape(*old, new))
+        .collect();
+    if changed.is_empty() {
         return;
     }
-    let spec = new.spec();
     for point in &mut envelope.points {
         let before = point.clone();
-        let value = if let Some(old) =
-            old.filter(|o| o.control == Control::Enum && new.control == Control::Enum)
-        {
-            if old.value_type != new.value_type {
-                // A type change keeps the options' order and count, and only renumbers or
-                // retexts their values (decided 2026-12-19): a point keeps the option it
-                // chose, which value equality across two types can't find.
-                (point.value.max(0.0) as usize).min(new.options.len().saturating_sub(1)) as f64
-            } else {
-                old.options
-                    .get(point.value as usize)
-                    .and_then(|o| new.options.iter().position(|n| n.value == o.value))
-                    .map_or_else(|| new.default_value(), |i| i as f64)
-            }
-        } else if new.control == Control::Toggle
-            && old.is_some_and(|o| o.control != Control::Toggle)
-        {
-            let old = old.unwrap().spec();
-            f64::from(point.value >= old.min + (old.max - old.min) / 2.0)
-        } else {
-            point.value
-        };
-        point.value = spec
-            .check(value.clamp(spec.min, spec.max))
-            .expect("clamped domain");
-        if new.axis() != Axis::Continuous {
+        // A lane still to be joined holds one number under a control that takes several.
+        let count = point.numbers().len();
+        let straight = fields[..count.min(fields.len())]
+            .iter()
+            .all(|(_, new)| new.axis() != Axis::Continuous);
+        for (number, (old, new)) in changed.iter().filter(|(number, _)| *number < count) {
+            let value = point.number_mut(*number);
+            *value = conformed(*value, *old, new);
+        }
+        if straight {
             point.curve = 0.0;
         }
         report.converted_points += usize::from(*point != before);
     }
+}
+
+/// What `value` of the argument `old` becomes on the argument `new`.
+fn conformed(value: f64, old: Option<&FieldDef>, new: &FieldDef) -> f64 {
+    let spec = new.spec();
+    let value = if let Some(old) =
+        old.filter(|o| o.control == Control::Enum && new.control == Control::Enum)
+    {
+        if old.value_type != new.value_type {
+            // A type change keeps the options' order and count, and only renumbers or
+            // retexts their values (decided 2026-12-19): a point keeps the option it
+            // chose, which value equality across two types can't find.
+            (value.max(0.0) as usize).min(new.options.len().saturating_sub(1)) as f64
+        } else {
+            old.options
+                .get(value as usize)
+                .and_then(|o| new.options.iter().position(|n| n.value == o.value))
+                .map_or_else(|| new.default_value(), |i| i as f64)
+        }
+    } else if new.control == Control::Toggle && old.is_some_and(|o| o.control != Control::Toggle) {
+        let old = old.unwrap().spec();
+        f64::from(value >= old.min + (old.max - old.min) / 2.0)
+    } else {
+        value
+    };
+    spec.check(value.clamp(spec.min, spec.max))
+        .expect("clamped domain")
 }

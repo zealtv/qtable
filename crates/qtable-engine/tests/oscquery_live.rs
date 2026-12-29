@@ -381,6 +381,7 @@ fn import_from_a_live_server_and_see_it_act() {
                     FieldType::Int => 'i',
                     FieldType::Bool => 'b',
                     FieldType::String => 's',
+                    FieldType::Colour => 'r',
                 })
                 .collect();
             println!("EVENT {} [{types}] fired", event.path.text());

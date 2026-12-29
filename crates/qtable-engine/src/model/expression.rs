@@ -156,6 +156,19 @@ pub struct ReadValue {
     pub value: Option<OscArgument>,
 }
 
+impl ReadValue {
+    /// The value as an expression works with it: a colour as its hex text.
+    fn worked(self) -> Self {
+        if self.ty != FieldType::Colour {
+            return self;
+        }
+        Self {
+            ty: FieldType::String,
+            value: self.value.map(|value| value.convert(FieldType::String)),
+        }
+    }
+}
+
 /// What a reference is on its track, whatever its value: what the expression round it is checked
 /// with ([`Expression::typed_on`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -936,7 +949,8 @@ impl Expression {
 
     /// What each of its reads gives one send; None where one names nothing.
     fn read(&self, read: ReadReference) -> Option<Vec<ReadValue>> {
-        self.reads.iter().map(read).collect()
+        let worked = |reference| read(reference).map(ReadValue::worked);
+        self.reads.iter().map(worked).collect()
     }
 
     fn argument(&self, value: Value) -> Option<OscArgument> {

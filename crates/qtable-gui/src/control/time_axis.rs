@@ -212,9 +212,7 @@ impl TimeAxis {
     /// scale. A fitted axis is not clipped: its marks overhang the area's edge on purpose (a
     /// hit at tick 0, the Start flag), and its pixels stay as they were.
     ///
-    /// Use it only at the top level of a frame that has drawn nothing of its own, and never
-    /// nest it: iced lays a clipped region under everything its frame drew directly, in any
-    /// order of calls, and above everything drawn in an earlier frame.
+    /// What it draws lies over what the frame drew before it and under what comes after.
     pub(crate) fn within(
         &self,
         frame: &mut crate::control::pixels::Frame,

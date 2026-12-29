@@ -15,9 +15,10 @@
 //! - **A copy never changes.** A later change edits neither a copied type's fields nor its serde
 //!   attributes. It edits only [`Project29::upgrade`] and the `upgrade` of each type it reshaped,
 //!   to carry the old shape into the live model.
-//! - **Leaf types stay live until they change.** A type no later format touches (`Slot`, `Clip`,
-//!   `Lane`, `PathVariable`...) is read through the live model. Its first change brings its copy
-//!   here, under the rule above.
+//! - **Leaf types stay live until they change.** A type no later format touches (`Event`,
+//!   `PathVariable`...) is read through the live model. Its first change brings its copy here,
+//!   under the rule above. Format 31 changed a clip's envelopes, which format 30 left as they
+//!   were, so a slot is read through format 30's copy (`v30::Slot30`).
 //!
 //! Format 30 gave an argument its variable and a Control Surface its Send at Play switch, so two
 //! chains are copied here. One runs from the file's root to the Control Surface: `ProjectFile29` >
@@ -55,7 +56,7 @@ struct Project29 {
     tracks: Vec<Track29>,
     scenes: Vec<Scene>,
     main: Track29,
-    mappings: Vec<RemoteMapping>,
+    mappings: Vec<super::v30::RemoteMapping30>,
     definitions: Definitions29,
     lane_label_width: Option<u16>,
 }
@@ -95,7 +96,7 @@ impl Project29 {
             tracks: self.tracks.into_iter().map(Track29::upgrade).collect(),
             scenes: self.scenes,
             main: self.main.upgrade(),
-            mappings: self.mappings,
+            mappings: super::v30::RemoteMapping30::upgrade_all(self.mappings),
             definitions: self.definitions.upgrade(),
             lane_label_width: self.lane_label_width,
         }
@@ -126,7 +127,7 @@ struct Track29 {
     path: model::Path,
     #[serde(default)]
     fold_state: bool,
-    slots: Vec<Slot>,
+    slots: Vec<super::v30::Slot30>,
     #[serde(default)]
     output: Option<Output>,
     #[serde(default)]
@@ -170,7 +171,11 @@ impl Track29 {
             group: self.group,
             path: self.path,
             fold_state: self.fold_state,
-            slots: self.slots,
+            slots: self
+                .slots
+                .into_iter()
+                .map(super::v30::Slot30::upgrade)
+                .collect(),
             output: self.output,
             width: self.width,
         }
@@ -404,6 +409,7 @@ impl FieldDef29 {
             default: self.default,
             threshold: self.threshold,
             variable: None,
+            joint: None,
             source: self.source,
             set_aside: SetAside::default(),
         }

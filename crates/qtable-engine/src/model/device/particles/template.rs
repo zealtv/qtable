@@ -103,12 +103,12 @@ impl TemplateArgument {
     fn value_bytes(&self) -> usize {
         match self {
             Self::Point { value_type, .. } => match value_type {
-                FieldType::Int | FieldType::Float => 4,
+                FieldType::Int | FieldType::Float | FieldType::Colour => 4,
                 FieldType::Bool => 0,
                 FieldType::String => 16,
             },
             Self::Constant(argument) => match argument {
-                OscArgument::Int(_) | OscArgument::Float(_) => 4,
+                OscArgument::Int(_) | OscArgument::Float(_) | OscArgument::Colour(_) => 4,
                 OscArgument::Bool(_) => 0,
                 OscArgument::String(text) => padded(text.len() + 1),
             },
@@ -117,7 +117,10 @@ impl TemplateArgument {
 
     fn validate(&self) -> ModelResult {
         match self {
-            Self::Point { .. } => Ok(()),
+            Self::Point { value_type, .. } => require(
+                *value_type != FieldType::Colour,
+                "a point's number is no colour",
+            ),
             Self::Constant(OscArgument::Float(value)) => {
                 require(value.is_finite(), "a constant float must be finite")
             }

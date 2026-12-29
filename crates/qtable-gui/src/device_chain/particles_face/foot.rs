@@ -1,6 +1,8 @@
 //! The line at the foot of the face (decided 2026-12-23): `sends`, the Update message with a box per
 //! argument, and at its right end, always, the stream's health counts, with how much goes out before
-//! them. The three parts keep their places, so a value that changes moves nothing.
+//! them. The three parts keep their places, so a value that changes moves nothing: each has the room it can
+//! need, and how much goes out is told whole, short or not at all by what it takes with `MAX_POINTS` points
+//! at the highest Rate.
 //!
 //! A box filled from a point shows a dot in the points' ink and the field's name. While the pointer is
 //! on a point in the display the line reads that point's message with its values now; `vx` and `vy`
@@ -14,6 +16,7 @@ use crate::control::device_layout;
 use crate::control::help::Help;
 use crate::control::path_readout::{Boxed, Note, Sends};
 use crate::control::points_display::Dot;
+use crate::control::steady::{BLANK, Room};
 use crate::control_focus::{ControlOwner, View};
 use crate::drafts::ControlId;
 use crate::info::Id;
@@ -23,8 +26,8 @@ use crate::style::detail;
 use iced::widget::{container, row, text};
 use iced::{Element, Length};
 use qtable_engine::model::{
-    Device, OscArgument, ParticleForm, ParticleParameter as P, ParticlesDevice, PointField,
-    TemplateArgument, TrackId,
+    Device, MAX_POINTS, OscArgument, ParticleBounds, ParticleForm, ParticleParameter as P,
+    ParticlesDevice, PointField, TemplateArgument, TrackId,
 };
 
 /// What the line says.
@@ -83,7 +86,10 @@ pub(super) fn line(
     let mut arguments = Vec::with_capacity(1 + template.arguments.len());
     if frame {
         let count = OscArgument::Int(points as i32);
-        arguments.push(argument("count", Some("count"), Value::Sent(count), None));
+        arguments.push(Argument {
+            room: Room::number([0.0, MAX_POINTS as f64], 0),
+            ..argument("count", Some("count"), Value::Sent(count), None)
+        });
     }
     let decimals = decimals(settings.bounds.size_scale());
     arguments.extend(template.arguments.iter().map(|a| match a {
@@ -97,7 +103,10 @@ pub(super) fn line(
                         OscArgument::Float(v) => Some(format!("{v:.decimals$}")),
                         _ => None,
                     };
-                    argument(field.name(), Some(field.name()), Value::Sent(sent), number)
+                    Argument {
+                        room: room(*field, &settings.bounds, &sent, decimals),
+                        ..argument(field.name(), Some(field.name()), Value::Sent(sent), number)
+                    }
                 }
                 None => Argument {
                     ink: ArgumentInk::Point,
@@ -113,7 +122,15 @@ pub(super) fn line(
         keeps_name: false,
         note: Some(match on {
             Some(_) => Note::Next("now".to_owned()),
-            None => note(frame, points, template.arguments.len(), shown(P::Rate)),
+            None => {
+                let count = shown(P::Count).round().max(0.0) as usize;
+                note(
+                    frame,
+                    [points, count],
+                    template.arguments.len(),
+                    shown(P::Rate),
+                )
+            }
         }),
     };
     let line = message_line::of_template(app.project(), track, &template.address, arguments);
@@ -144,6 +161,23 @@ fn argument(name: &str, from: Option<&str>, value: Value, shown: Option<String>)
         ink: ArgumentInk::Text,
         variable: from.map(str::to_owned),
         shown,
+        room: Room::Own,
+    }
+}
+
+/// The room `sent`, a point's `field`, keeps while the point moves within `bounds`. Its Id and its Slot stay
+/// as they are.
+fn room(field: PointField, bounds: &ParticleBounds, sent: &OscArgument, decimals: usize) -> Room {
+    let range = match field {
+        PointField::X => [bounds.x_min, bounds.x_max],
+        PointField::Y => [bounds.y_min, bounds.y_max],
+        PointField::Size => [0.0, bounds.size_scale()],
+        PointField::Id | PointField::Slot | PointField::Vx | PointField::Vy => return Room::Own,
+    };
+    match sent {
+        OscArgument::Float(_) => Room::number(range, decimals),
+        OscArgument::Int(_) => Room::number(range, 0),
+        other => Room::unbounded(other),
     }
 }
 
@@ -171,15 +205,46 @@ fn a_second(points: usize, rate: f64) -> f64 {
     (points as f64 * rate * 10.0).round() / 10.0
 }
 
-/// `much` at the line's end. Short of room, without the first noun.
-pub(super) fn note(frame: bool, points: usize, arguments: usize, rate: f64) -> Note {
-    let whole = much(frame, points, arguments, rate);
-    let short = if frame {
-        whole.replacen("1 message of ", "", 1)
-    } else {
-        whole.replacen(&format!(" {}", plural(points, "point")), "", 1)
+/// `much` at the line's end. Short of room, without the first noun. Its numbers are filled up to the digits
+/// they have with `count` points, so that a point more or less moves none of it.
+pub(super) fn note(frame: bool, [points, count]: [usize; 2], arguments: usize, rate: f64) -> Note {
+    let forms = |points: usize, rate: f64| {
+        let whole = much(frame, points, arguments, rate);
+        let short = if frame {
+            whole.replacen("1 message of ", "", 1)
+        } else {
+            whole.replacen(&format!(" {}", plural(points, "point")), "", 1)
+        };
+        [whole, short]
     };
-    Note::End { whole, short }
+    let now = forms(points, rate);
+    let full = forms(points.max(count), rate);
+    let [whole, short] = std::array::from_fn(|form| filled(&now[form], &full[form]));
+    // A rate with two decimals, which reads wider than the highest.
+    let widest = forms(
+        MAX_POINTS,
+        P::Rate.spec(&ParticleBounds::default()).max - 0.01,
+    );
+    Note::End {
+        whole,
+        short,
+        widest,
+    }
+}
+
+/// `text` with each number that is shorter than the one in its place in `full` filled up at its front.
+fn filled(text: &str, full: &str) -> String {
+    let whole = |word: &str| word.split('.').next().map_or(0, str::len);
+    let number = |word: &str| word.starts_with(|c: char| c.is_ascii_digit());
+    let words = text.split(' ').zip(full.split(' ')).map(|(word, full)| {
+        let short = if number(word) && number(full) {
+            whole(full).saturating_sub(whole(word))
+        } else {
+            0
+        };
+        BLANK.to_string().repeat(short) + word
+    });
+    words.collect::<Vec<_>>().join(" ")
 }
 
 fn plural(count: usize, noun: &str) -> String {

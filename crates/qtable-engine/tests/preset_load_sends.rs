@@ -416,11 +416,7 @@ fn an_envelope_on_the_track_plays_to_the_output_a_load_brings() {
             field: FieldKey("v".into()),
         },
         points: [(0, 0.0), (3840, 1.0)]
-            .map(|(time, value)| Breakpoint {
-                time: BeatTime(time),
-                value,
-                curve: 0.0,
-            })
+            .map(|(time, value)| Breakpoint::new(BeatTime(time), value))
             .to_vec(),
     }));
     set.track_mut(track).unwrap().slots[0].clip = Some(clip);

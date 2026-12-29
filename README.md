@@ -21,7 +21,7 @@ control qtable itself.
 - **Outputs.** Each output names a receiver: host, port, unicast or broadcast UDP, and an address
   prefix. A track routes to one output or several.
 - **Devices.** A track's Control Surface is a set of controls for the messages its clips send:
-  events and parameters, each with a path and typed arguments (Float, Int, Bool, String), driven
+  events and parameters, each with a path and typed arguments (Float, Int, Bool, String, Colour), driven
   by hand, by a mapping or by a clip. A Triggers device holds a list
   of whole messages to hit from clips or fire with a note or a key, Particles sends a stream of its
   own, and a Monitor shows what was sent. A track's chain takes them in any order, read left to right.
@@ -130,7 +130,8 @@ expands it again. Collapsed:
 - **A raised pad sends an event.** Click anywhere on it. If the event takes values, set them above the pad:
   they wait there until you hit it.
 - **A slider, dial, number box, dropdown or list sets a parameter**, and so does a key with a lamp, which switches between Off
-  and On and shows the value it sends.
+  and On and shows the value it sends. An XY pad, a colour or a span sets several values at once
+  ([below](#pads-colours-and-spans)).
 - **The line under the controls is the message**: the address, then a box for each value. It reads out the control
   under the pointer, or else the one you last touched. The line itself never sends.
 
@@ -141,6 +142,30 @@ below. Double-click a name to rename it, or drag it to reorder.
 
 Collapsed or expanded, right-click an event or parameter for **Rename** and **Delete**. Deleting one also removes what
 your clips play on it; undo brings it all back.
+
+### Pads, colours and spans
+
+Some controls set several neighbouring values of one parameter, and send them in one message. Expand the Surface, click
+a value in the parameter's message, and choose one under **Control**:
+
+- **XY** takes this value and the next. Drag on the pad to move both.
+- **Swatch** and **Picker** take three numbers, or four with alpha, and play them as one colour. Picker stands open on the face, and Swatch is a bar that opens one.
+  Under either stands a palette of up to eight colours. **Model** says whether the numbers are red, green and blue or hue, saturation
+  and brightness, and each value's range says how large they are: 0 to 1, or 0 to 255.
+- **Span** takes a low and a high. Drag an end, or the bar between them to slide both. Low never goes above high.
+
+They're offered where the values are numbers with a range, on a slider, a dial or a number box. For a receiver that takes a colour as one value, set the value's **Type** to Colour
+(OSC's `r`), or give a String the Swatch or Picker control to send it as text, such as `#FF8800`.
+
+A clip automates such a control with one lane, in its Envelopes tab. Each point holds the whole value: a place on the pad, a colour,
+or both ends of the span. A pad stands at the left of its lane with the path drawn on it, and a point can be dragged there.
+A colour's picker stands there and sets the selected points. A path runs straight from point to point, or curves through those whose
+**Path** is Smooth, as it does through the points you draw in Draw Mode. Drag one end of a path close to the other and it takes the very
+same place, so a smooth path closes; hold ⌘ to keep them apart. A colour's **Fade** says how it goes to the next point: Direct, RGB, or round the colour wheel the short or the long way. To automate each value apart, set the control's **Lane** to A lane each.
+
+[examples/xy-colour-span.qtable](examples/xy-colour-span.qtable) shows them one idea to a scene, each on a track of its own: a pad, a path,
+colours, the four fades, a span, and colours sent as one value. One scene plays several together, one has an empty path to draw on, and
+the last an empty Control Surface to make a control on. The notes at the top of the file say what to try in each.
 
 ### Messages
 
@@ -158,8 +183,8 @@ typed past the slash, leaves the slot empty. A message that doesn't parse stays 
 outlined, with the reason in the status bar. A clip with no name shows its message as its name.
 
 A message is an address, then its values, separated by spaces: `/trig/gain 0 1 2000`. `1` is an
-Int, `1.0` a Float, `true` and `false` Bools, and anything else a String; quotes keep a String
-that would otherwise read as a number, or that holds a space (`"1"`, `"two words"`). The address
+Int, `1.0` a Float, `true` and `false` Bools, `#FF8800` a colour, and anything else a String; quotes keep a String
+that would otherwise read as one of those, or that holds a space (`"1"`, `"two words"`). The address
 sits under the Paths of the output, groups and track, which the field shows dim before it;
 `abs /bop/master 0.8` skips every Path. To change a message, select its lane (by its header or one
 of its hits), edit the field and press Return: every hit follows. To clear one, select its header
@@ -250,7 +275,7 @@ selected. **Hold** keeps it where it is.
 
 To keep how a device looks now, capture it into a clip. Right-click the device's title bar and choose
 **Capture to New Clip**: a one-bar clip, Loop off, named after the device, holds the current value of
-each of its parameters, Device On and variables included, as one flat envelope each. What a
+each of its controls, Device On and variables included, as one flat envelope each. What a
 capture takes is the value the control shows: while an envelope plays it is the envelope's value, after
 the clip stops the value it held, and a value you turned by hand is the hand's. Launching the clip sends
 every value on its launch beat, changed or not, and brings the device back to that state. The capture
@@ -265,7 +290,7 @@ Device On (a Monitor) and on a track without clips (an Output or Group), where I
 One control can be captured on its own: right-click a parameter's control (a Surface's, a
 variable's cell, a Particles control) for **Capture to Selected Clip**, shown when a clip is selected
 on that control's track, else **Capture to New Clip**. A capture into a selected clip replaces that
-argument's envelope and leaves the rest of the clip alone, so three right-clicks build a clip that
+control's envelope and leaves the rest of the clip alone, so three right-clicks build a clip that
 sets three values: the first makes the clip and selects it, the next two add to it. If you had turned
 the control by hand over the clip playing on its track and capture into that clip, the control follows
 the clip again, at the same value. The status bar says what went in, and each capture is one undo
@@ -364,6 +389,7 @@ the Surface's editor: then a value goes only when its control moves. An address 
 value for becomes an event, not a parameter. The same import runs from the command line with
 `qtable import` ([docs/cli.md](docs/cli.md)), whose `--relative` and `--variable` do what the
 menu's relative imports do. It can also give each sibling a track and a Surface of its own.
+Where the receiver marks its values as a place or a colour, they come in as an XY pad or a Swatch.
 If you write receivers, [docs/oscquery.md](docs/oscquery.md) says what qtable reads from a namespace and how to make it import well.
 
 ### Share a definition

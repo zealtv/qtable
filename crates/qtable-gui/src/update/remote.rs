@@ -24,7 +24,10 @@ pub(super) fn update(app: &mut App, action: Action) {
                     &app.remote.ingress,
                     app.engine.project(),
                     &app.snapshot,
-                    selected,
+                    qtable_remote::Host {
+                        scene: selected,
+                        picked: Some(app.device_chain.colours.picked()),
+                    },
                 )
             };
             // In Map Mode a controller teaches the selected control and operates nothing.
@@ -48,6 +51,11 @@ pub(super) fn update(app: &mut App, action: Action) {
                             continue;
                         };
                         command
+                    }
+                    qtable_remote::Action::Picked(control, colour) => {
+                        app.device_chain.colours.remember(control, colour);
+                        app.command_context = previous;
+                        continue;
                     }
                 };
                 select_slot(app, &command);

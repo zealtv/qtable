@@ -146,8 +146,7 @@ pub(crate) fn faces<'a>(
         .argument
         .as_ref()
         .and_then(|a| {
-            owner
-                .map(|t| crate::inspector::lane_model::argument_names(&project.definitions, t, a).1)
+            owner.map(|t| crate::inspector::lane_model::lane_names(&project.definitions, t, a).1)
         })
         .unwrap_or_else(|| "—".into());
     let face = |name: &'static str, help: Id, (text, led): (String, FaceLed), enabled, which| {

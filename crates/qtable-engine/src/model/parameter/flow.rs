@@ -21,7 +21,7 @@ pub fn parameter_value_flow(
 }
 
 /// The value an argument's wire conversion takes, from its control value and the modulation
-/// `offset` on it: an Enum's value is an option index, which no clamp or mapping may move (past
+/// `offset` on it: a colour's is the whole colour, and an Enum's is an option index, which no clamp or mapping may move (past
 /// its options it selects nothing, so a frame sends nothing rather than the last option, and
 /// nothing modulates it yet, so `offset` is ignored); every other value takes
 /// `parameter_value_flow`. None where the mapping refuses the value. The scheduler's send
@@ -34,7 +34,7 @@ pub(crate) fn wire_input(
     value: f64,
     offset: f64,
 ) -> Option<f64> {
-    if control == Control::Enum {
+    if matches!(control, Control::Enum | Control::Colour) {
         Some(value)
     } else {
         parameter_value_flow(spec, value, offset, mapping).ok()

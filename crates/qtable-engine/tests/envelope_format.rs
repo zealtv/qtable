@@ -10,16 +10,8 @@ fn mixed_lanes_round_trip_and_invalid_domains_fail() {
         region: None,
         target: ArgumentRef::probe_level(p.tracks[1].id),
         points: vec![
-            Breakpoint {
-                time: BeatTime::ZERO,
-                value: 0.25,
-                curve: 0.5,
-            },
-            Breakpoint {
-                time: p.tracks[1].slots[0].clip.as_ref().unwrap().length(),
-                value: 0.75,
-                curve: 0.0,
-            },
+            Breakpoint::new(BeatTime::ZERO, 0.25).curved(0.5),
+            Breakpoint::new(p.tracks[1].slots[0].clip.as_ref().unwrap().length(), 0.75),
         ],
     };
     p.tracks[1].slots[0]

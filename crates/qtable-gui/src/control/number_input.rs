@@ -175,8 +175,8 @@ impl<'a, M: Clone + 'a> NumberInput<'a, M> {
         self.selected = selected;
         self
     }
-    pub(super) fn centered(mut self) -> Self {
-        self.alignment = alignment::Horizontal::Center;
+    pub(super) fn aligned(mut self, side: alignment::Horizontal) -> Self {
+        self.alignment = side;
         self
     }
     pub(super) fn read_only(mut self) -> Self {

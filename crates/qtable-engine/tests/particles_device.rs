@@ -265,11 +265,7 @@ fn new_bounds_bring_the_values_and_the_envelope_points_inside_their_ranges_and_u
         },
         points: [(0, 20.0), (240, 400.0)]
             .into_iter()
-            .map(|(time, value)| Breakpoint {
-                time: BeatTime(time),
-                value,
-                curve: 0.0,
-            })
+            .map(|(time, value)| Breakpoint::new(BeatTime(time), value))
             .collect(),
     });
     project.track_mut(track_id).unwrap().slots[0]
@@ -474,11 +470,20 @@ fn encoded_frame(template: &MessageTemplate, points: usize) -> usize {
                     FieldType::Float => OscType::Float(0.0),
                     FieldType::Bool => OscType::Bool(true),
                     FieldType::String => OscType::String("0".repeat(15)),
+                    FieldType::Colour => unreachable!("a point's number is no colour"),
                 },
                 TemplateArgument::Constant(OscArgument::Int(v)) => OscType::Int(*v),
                 TemplateArgument::Constant(OscArgument::Float(v)) => OscType::Float(*v),
                 TemplateArgument::Constant(OscArgument::Bool(v)) => OscType::Bool(*v),
                 TemplateArgument::Constant(OscArgument::String(v)) => OscType::String(v.clone()),
+                TemplateArgument::Constant(OscArgument::Colour(_)) => {
+                    OscType::Color(rosc::OscColor {
+                        red: 0,
+                        green: 0,
+                        blue: 0,
+                        alpha: 0,
+                    })
+                }
             });
         }
     }

@@ -263,11 +263,7 @@ fn a_beats_hits_write_top_lane_first_after_its_jump_and_before_its_sends() {
             region: None,
             target: gain(),
             points: [(0, 0.8), (960, 0.9)]
-                .map(|(time, value)| Breakpoint {
-                    time: BeatTime(time),
-                    value,
-                    curve: 0.0,
-                })
+                .map(|(time, value)| Breakpoint::new(BeatTime(time), value))
                 .to_vec(),
         }));
     let mut play = Play::new(p, &[(message(1), COUNT), (row(), "surface.gain = 0.5")]);

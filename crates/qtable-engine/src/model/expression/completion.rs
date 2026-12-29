@@ -848,6 +848,7 @@ fn type_name(ty: FieldType) -> &'static str {
         FieldType::Float => "Float",
         FieldType::Bool => "Bool",
         FieldType::String => "String",
+        FieldType::Colour => "Colour",
     }
 }
 

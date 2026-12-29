@@ -72,6 +72,7 @@ fn told(rig: &Rig) -> (bool, String, Vec<Option<OscType>>) {
             OscArgument::Float(v) => OscType::Float(v),
             OscArgument::String(v) => OscType::String(v),
             OscArgument::Bool(v) => OscType::Bool(v),
+            OscArgument::Colour(_) => unreachable!("no row here sends one"),
         }),
         _ => None,
     });
@@ -88,6 +89,62 @@ fn boxes(rig: &Rig) -> Vec<String> {
             None => a.reads().into_owned(),
         })
         .collect()
+}
+
+/// While a clip moves what the row reads, the line stands still, roomy or short: no box moves, nothing after
+/// one does, and the same of the line is there.
+#[test]
+fn no_part_of_the_foot_moves_while_the_values_it_reads_do() {
+    use qtable_engine::scheduler::{AutomationState, AutomationValue};
+    let mut rig = surface_rig();
+    let at = rig.pad(0).center();
+    rig.move_to(at);
+    retype(
+        &mut rig,
+        "/{var.box}/go {surface.opacity} {var.box} {surface.opacity * 0.5} {surface.cue} 9",
+    );
+    let app = &rig.window.app;
+    let track = app.project().tracks[0].clone();
+    let (surface, definition) = (app.project().tracks[0].devices.iter())
+        .find_map(|d| Some((d.id, d.surface_view(&app.project().definitions)?)))
+        .unwrap();
+    let field = |key: &str, field: FieldKey| FieldRef {
+        parameter: ParameterRef {
+            track: track.id,
+            device: DeviceRef::Chain(surface),
+            key: ParameterKey(key.into()),
+        },
+        field,
+    };
+    let opacity = field("opacity", FieldKey("v".into()));
+    let place = field(TARGET_PATH, definition.variables()[0].field_key());
+    for width in (0..900).step_by(3).map(|w| w as f32) {
+        let mut first = None;
+        for (value, number) in [(0.5, 2.0), (0.4831, 9.0), (0.1111, 4.0), (1.0, 8.0)] {
+            let now = |field: &FieldRef, value| AutomationValue {
+                field: field.clone(),
+                value,
+                state: AutomationState::Following,
+                clip: None,
+            };
+            rig.window.app.snapshot.automation = vec![now(&opacity, value), now(&place, number)];
+            let (line, boxed) = foot::shown(&rig.window.app, rig.id).unwrap();
+            assert!(
+                line.segments()
+                    .last()
+                    .unwrap()
+                    .path
+                    .contains(&number.to_string())
+            );
+            let places = message_line::boxed_places(&line, boxed, width);
+            assert!(width < 850.0 || places.boxes.len() == 5);
+            assert_eq!(
+                places,
+                *first.get_or_insert_with(|| places.clone()),
+                "{width}"
+            );
+        }
+    }
 }
 
 #[test]

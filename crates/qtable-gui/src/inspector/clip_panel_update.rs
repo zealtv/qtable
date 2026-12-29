@@ -105,7 +105,7 @@ pub(crate) fn commit(
         ClipField::ChanceA => commit_follow(track, slot, Field::Chance(true), value),
         ClipField::ChanceB => commit_follow(track, slot, Field::Chance(false), value),
         ClipField::Multiplier => Message::Multiplier(track, slot, value),
-        ClipField::PointPosition | ClipField::PointValue | ClipField::PointCurve => {
+        ClipField::PointPosition | ClipField::PointValue(_) | ClipField::PointCurve => {
             Message::PointText(track, slot, field, value)
         }
         ClipField::HitChance { event } => Message::HitChance(track, slot, event, value),

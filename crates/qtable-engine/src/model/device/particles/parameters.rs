@@ -407,6 +407,7 @@ impl ParticlesDevice {
                 value_type: parameter.value_type(),
                 control: parameter.control(),
                 options: Cow::Borrowed(parameter.options()),
+                alpha: true,
                 threshold: 0.0,
                 axis: parameter.axis(),
                 variable: None,
@@ -415,6 +416,7 @@ impl ParticlesDevice {
             output: Cow::Owned(ParameterOutput::default()),
             mapping: None,
             enabled: true,
+            spans: Vec::new(),
         }
     }
 }

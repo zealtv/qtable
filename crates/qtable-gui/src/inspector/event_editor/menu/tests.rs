@@ -659,11 +659,7 @@ fn simplify_from_a_menu_thins_the_lane_clicked() {
                 && e.target == steps_target
             {
                 e.points = (0..=8)
-                    .map(|i| Breakpoint {
-                        time: BeatTime(i * 480),
-                        value: i as f64,
-                        curve: 0.0,
-                    })
+                    .map(|i| Breakpoint::new(BeatTime(i * 480), i as f64))
                     .collect();
             }
         }

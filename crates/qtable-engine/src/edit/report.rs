@@ -24,8 +24,19 @@ pub struct EditReport {
     /// went or its set no longer holds the value, or the hit was pasted where the value doesn't
     /// fit.
     pub unpinned_hits: usize,
-    /// Envelope points clamped, snapped or remapped by a definition edit.
+    /// Envelope points clamped, snapped or remapped by a definition edit, and those of lanes that
+    /// became one or came apart, with the points that added. A point of a control's lane is one,
+    /// however many numbers it holds.
     pub converted_points: usize,
+    /// Smooth points a write to one row of a lane turned into corners.
+    pub cornered_points: usize,
+    /// Fades of a colour's lane that such a write turned into ones round the wheel.
+    pub wheel_fades: usize,
+    /// Lanes with a loop of their own that joined another's, written out as one pass of it.
+    pub joined_loops: usize,
+    /// Arguments that had no lane, or an empty one, where the others of their control had, and
+    /// whose value the joined lane now holds.
+    pub joined_held: usize,
     /// The Default a range edit moved inside the new range (it must stay legal), as it now
     /// stands, as text the way a Default reads; None when the Default stayed where it was.
     pub default_moved_to: Option<String>,
@@ -110,6 +121,10 @@ impl EditReport {
         self.removed_in_clips += other.removed_in_clips;
         self.unpinned_hits += other.unpinned_hits;
         self.converted_points += other.converted_points;
+        self.cornered_points += other.cornered_points;
+        self.wheel_fades += other.wheel_fades;
+        self.joined_loops += other.joined_loops;
+        self.joined_held += other.joined_held;
         self.shared_definition_users = self
             .shared_definition_users
             .max(other.shared_definition_users);

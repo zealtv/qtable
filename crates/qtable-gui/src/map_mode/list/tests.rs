@@ -48,6 +48,33 @@ fn clipped_text_ends_in_an_ellipsis_only_when_it_does_not_fit() {
     assert!(shown.chars().count() < "Rhythm | Mixer | Volume".chars().count());
 }
 
+/// In the default Browser the parts of one control tell themselves apart by how their names end.
+#[test]
+fn the_names_of_one_controls_parts_differ_at_the_default_width() {
+    let inside = DEFAULT_BROWSER_WIDTH - 2.0 * REGION_FRAME;
+    for channel in [true, false] {
+        let room = Layout::for_viewport(inside, channel).text;
+        assert_eq!(clipped_name("Glow Hue", room), "Glow Hue");
+        for control in ["/param", "/room/lamp/colour", "Glow r2"] {
+            let parts = [
+                "Hue",
+                "Saturation",
+                "Brightness",
+                "Chip 1",
+                "Chip 2",
+                "Low",
+                "High",
+            ];
+            let shown = parts.map(|part| clipped_name(&format!("{control} {part}"), room));
+            let apart: std::collections::HashSet<_> = shown.iter().collect();
+            assert_eq!(apart.len(), parts.len(), "{shown:?}");
+            for (part, shown) in parts.iter().zip(&shown) {
+                assert!(shown.ends_with(&part[part.len() - 3..]), "{shown}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_short_window_keeps_three_rows_and_shrinks_the_inspector() {
     assert_eq!(inspector_height(700.0, 1.0), MAPPING_INSPECTOR_HEIGHT);

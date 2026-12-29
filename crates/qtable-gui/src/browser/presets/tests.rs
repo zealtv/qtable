@@ -340,7 +340,7 @@ fn a_misplaced_or_unreadable_file_reads_dim_says_why_and_loads_nothing() {
     shelf.put(NewDevice::Surface, "Seat");
     fs::write(
         shelf.path(NewDevice::Surface, "Torn.qpreset"),
-        "(version: 30",
+        "(version: 31",
     )
     .unwrap();
     let mut app = open(&shelf, &["A"]);
@@ -465,7 +465,7 @@ fn no_preset_file_is_read_until_a_task_reads_it() {
     let shelf = Shelf::new("slow");
     let torn = shelf.path(NewDevice::Surface, "Torn.qpreset");
     fs::create_dir_all(torn.parent().unwrap()).unwrap();
-    fs::write(&torn, "(version: 30").unwrap();
+    fs::write(&torn, "(version: 31").unwrap();
     let mut app = open(&shelf, &["A"]);
     toggle(&mut app, DEVICE);
     let a = track(&app, "A");

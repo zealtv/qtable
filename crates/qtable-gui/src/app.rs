@@ -34,6 +34,7 @@ pub(crate) struct App {
     pub(crate) saved_content: u64,
     /// Held through the prompt and any ensuing save, preventing repeated close dialogs.
     pub(crate) file_intent_pending: bool,
+    pub(crate) file_work: crate::files::Work,
     pub(crate) drafts: Drafts,
     /// Settings of a destination whose host was cleared (Main), kept for the session so retyping
     /// a host restores them. Not part of the set, so a save does not carry them.
@@ -151,6 +152,7 @@ impl App {
             path,
             saved_content,
             file_intent_pending: false,
+            file_work: Default::default(),
             drafts: Drafts::default(),
             dormant_destinations: Default::default(),
             clip_view: Default::default(),

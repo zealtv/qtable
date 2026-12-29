@@ -22,8 +22,8 @@ use iced::{Element, Length, Point, Rectangle, Size, Task};
 use qtable_engine::edit::{ProjectEdit, SurfaceEdit};
 use qtable_engine::model::{
     Control as Kind, ControlRef, Device, DeviceId, DeviceRef, EntryKey, EventRef, FieldDef,
-    FieldKey, FieldRef, FieldType, OscArgument, ParameterKey, ParameterRef, PathVariable,
-    SurfaceView, TARGET_PATH, TrackId, VariableKey,
+    FieldKey, FieldRef, FieldType, JointControl, JointKind, OscArgument, ParameterKey,
+    ParameterRef, PathVariable, PickedColour, Rgba, SurfaceView, TARGET_PATH, TrackId, VariableKey,
 };
 use std::borrow::Cow;
 
@@ -53,6 +53,8 @@ pub(super) fn stored_text(app: &App, key: &FaceField, field: &FieldDef) -> Strin
 pub(crate) struct State {
     pub exact: Option<(FaceField, String)>,
     pub error: bool,
+    /// The end of a span last pressed, whose figure the next digit opens.
+    pub end: Option<FaceField>,
 }
 
 /// Whether a face field is a variable's control (`TARGET_PATH`, keyed by the variable).
@@ -87,7 +89,10 @@ pub(super) fn fields<'a>(app: &'a App, key: &FaceField) -> Option<Cow<'a, FieldD
 }
 
 /// The face control's spec, named as its label reads, so a range refusal names the argument.
-fn named_spec(app: &App, key: &FaceField) -> Option<qtable_engine::model::ParameterSpec> {
+pub(super) fn named_spec(
+    app: &App,
+    key: &FaceField,
+) -> Option<qtable_engine::model::ParameterSpec> {
     if is_variable(key) {
         return variable(app, key).map(PathVariable::spec);
     }
@@ -101,7 +106,7 @@ fn named_spec(app: &App, key: &FaceField) -> Option<qtable_engine::model::Parame
     }
 }
 
-fn reference(app: &App, key: &FaceField) -> Option<FieldRef> {
+pub(super) fn reference(app: &App, key: &FaceField) -> Option<FieldRef> {
     let track = app.project().device(key.device)?.0.id;
     Some(field_ref(track, key.device, &key.entry, &key.field))
 }
@@ -150,7 +155,7 @@ pub(crate) fn reset_face(app: &mut App) {
 /// Choosing from the face: the device, the line at the foot, and while expanded the argument's entry and
 /// its part of the display too, or for a VARIABLES control its variable, the editor's third kind of
 /// selection.
-fn choose_argument(app: &mut App, key: &FaceField) {
+pub(super) fn choose_argument(app: &mut App, key: &FaceField) {
     choose(app, key.device);
     let touched = Touched::of(&key.entry, &key.field);
     super::message::touch(app, key.device, touched);
@@ -166,6 +171,22 @@ fn choose_argument(app: &mut App, key: &FaceField) {
     if expanded && super::selected_variable(app, key.device).as_ref() != Some(&variable) {
         super::set_variable(app, key.device, variable);
     }
+}
+
+/// `choose_argument` from a control over several arguments, `key` the first of them: that one, unless the
+/// editor shows another of them.
+pub(super) fn choose_joint(app: &mut App, key: &FaceField) {
+    let taken = reference(app, key).map(|first| parameter_gesture::played_with(app, &first));
+    let edited = super::edited_field(app, key.device).filter(|(entry, field)| {
+        let mut taken = taken.iter().flatten();
+        *entry == key.entry && taken.any(|taken| taken.field == *field)
+    });
+    let edited = edited.map(|(entry, field)| FaceField {
+        entry,
+        field,
+        ..key.clone()
+    });
+    choose_argument(app, edited.as_ref().unwrap_or(key));
 }
 
 fn choose(app: &mut App, device: DeviceId) {
@@ -254,6 +275,18 @@ pub(super) fn value(app: &mut App, key: FaceField, value: f64, release: bool) {
     choose_argument(app, &key);
 }
 
+/// The input of the argument being typed at, shared by them all for the blur query and the hand-over
+/// from a control that shows no box.
+pub(super) fn exact_input() -> iced::widget::Id {
+    iced::widget::Id::new("target-face-exact")
+}
+
+/// Gives that input the keyboard, with the caret after the character that opened it.
+pub(super) fn type_on() -> Task<Message> {
+    iced::widget::operation::focus(exact_input())
+        .chain(iced::widget::operation::move_cursor_to_end(exact_input()))
+}
+
 /// Query after a mouse release has reached the text input. Match the captured draft and
 /// project generation on reply, just as other pending fields and device renames do.
 pub(crate) fn check_exact(app: &App) -> Task<Message> {
@@ -261,16 +294,14 @@ pub(crate) fn check_exact(app: &App) -> Task<Message> {
         return Task::none();
     };
     let generation = app.project_generation;
-    crate::field_focus::check_widget_focus(iced::widget::Id::new("target-face-exact")).map(
-        move |focused| {
-            super::view::msg(Action::ExactFocusChecked(
-                field.clone(),
-                text.clone(),
-                generation,
-                focused,
-            ))
-        },
-    )
+    crate::field_focus::check_widget_focus(exact_input()).map(move |focused| {
+        super::view::msg(Action::ExactFocusChecked(
+            field.clone(),
+            text.clone(),
+            generation,
+            focused,
+        ))
+    })
 }
 
 pub(super) fn commit(app: &mut App, submitted: &FaceField) {
@@ -284,7 +315,7 @@ pub(super) fn commit(app: &mut App, submitted: &FaceField) {
         return;
     };
     let field = &field;
-    let slides = typed_over(field.control);
+    let slides = typed_over(field.control) || super::xy::takes(app, &key);
     if slides && text.trim().is_empty() {
         // Nothing typed puts the control's value back, as an empty number box does.
         app.device_chain.face.exact = None;
@@ -300,6 +331,17 @@ pub(super) fn commit(app: &mut App, submitted: &FaceField) {
                 value: qtable_engine::model::OscArgument::String(text.clone()),
             },
         ))
+    } else if field.is_colour() && !key.parameter {
+        super::colour_argument(&text).map(|colour| {
+            edit(
+                key.device,
+                SurfaceEdit::SetFieldValue {
+                    entry: key.entry.clone(),
+                    field: key.field.clone(),
+                    value: qtable_engine::model::OscArgument::Colour(colour),
+                },
+            )
+        })
     } else {
         let spec = named_spec(app, &key).unwrap_or_else(|| field.spec());
         spec.parse_to_nearest(&text).map(|value| {
@@ -343,7 +385,8 @@ pub(super) fn commit(app: &mut App, submitted: &FaceField) {
 /// the status bar says which control refused it; only Return keeps the text to be put right.
 pub(super) fn leave(app: &mut App, key: &FaceField) {
     commit(app, key);
-    let slides = fields(app, key).is_some_and(|field| typed_over(field.control));
+    let slides = fields(app, key)
+        .is_some_and(|field| typed_over(field.control) || super::xy::takes(app, key));
     if !slides || !app.device_chain.face.error {
         return;
     }
@@ -801,7 +844,7 @@ pub(super) fn step(app: &mut App, key: FaceField, number: ControlId, up: bool) {
 
 /// The number the face control `key` shows: a hold or an envelope's value on a parameter, else the
 /// stored one.
-fn shown(app: &App, key: &FaceField, field: &FieldDef) -> f64 {
+pub(super) fn shown(app: &App, key: &FaceField, field: &FieldDef) -> f64 {
     let stored = match variable(app, key) {
         Some(variable) => variable.control_number(),
         None => surface(app, key.device).map_or_else(
@@ -819,8 +862,9 @@ fn shown(app: &App, key: &FaceField, field: &FieldDef) -> f64 {
 
 /// What a controller can drive: a numeric argument, on a parameter and on an event alike (an event's
 /// sets the value its Bang sends and sends nothing itself); a text argument is not.
-fn driven(app: &App, key: &FaceField, field: &FieldDef) -> Option<ControlRef> {
-    if field.control == Kind::Text {
+pub(super) fn driven(app: &App, key: &FaceField, field: &FieldDef) -> Option<ControlRef> {
+    // A whole colour is no number to turn: a parameter's is driven by its handles.
+    if matches!(field.control, Kind::Text | Kind::Colour) {
         return None;
     }
     if key.parameter {
@@ -1092,35 +1136,116 @@ impl<'a> Over<'a, '_> {
         let title = self.named(marks::Ground::Dark { enabled }, strip(self.size.width));
         let title = self.name(title.on_line());
         let area = body(self.size);
-        let row = Size::new(area.width, detail::CONTROL_HEIGHT);
-        let content = if let Some(only) = FieldDef::only_control(self.fields) {
-            Some(match self.fields[only].control {
-                Kind::Slider | Kind::Dial => self.control(only, area),
-                Kind::Enum if self.size.height > KEY_HEIGHT => self.control(only, area),
-                Kind::NumberBox => {
-                    let number = Size::new(detail::DEVICE_NUMBER_WIDTH, row.height);
-                    half_way(self.control(only, number), area)
-                }
-                Kind::Enum | Kind::Text | Kind::Toggle => half_way(self.control(only, row), area),
-            })
-        } else if self.fields.iter().any(FieldDef::has_control) {
-            // As wide as they go in the rows there are.
-            let columns = grid_columns(self.size);
-            let most = 2 * columns;
-            let fits =
-                |per: &usize| rows_height(grid::rows(self.fields, *per).len()) <= area.height;
-            let per = [columns, most].into_iter().find(fits).unwrap_or(most);
-            Some(self.rows(per, area))
+        let content = if JointControl::all(self.fields).next().is_some() {
+            Some(self.joined(area))
+        } else if let Some(only) = FieldDef::only_control(self.fields) {
+            Some(self.lone(only, area))
         } else {
-            None
+            let positions = grid::alone(self.fields);
+            (!positions.is_empty()).then(|| self.fitted(&positions, area))
         };
         device_layout::named_cell(self.app.theme, title, self.size, content, self.chosen)
     }
 
-    /// The controls in rows of `per` places, a label over each, `area` large. They scroll where they are
-    /// more than it holds.
-    fn rows(&self, per: usize, area: Size) -> Element<'a, Message> {
-        let rows = grid::rows(self.fields, per);
+    /// The control of the argument at `only`, which has `area` to itself.
+    fn lone(&self, only: usize, area: Size) -> Element<'a, Message> {
+        let row = Size::new(area.width, detail::CONTROL_HEIGHT);
+        match self.fields[only].control {
+            Kind::Slider | Kind::Dial => self.control(only, area),
+            Kind::Enum if self.size.height > KEY_HEIGHT => self.control(only, area),
+            Kind::NumberBox => {
+                let number = Size::new(detail::DEVICE_NUMBER_WIDTH, row.height);
+                half_way(self.control(only, number), area)
+            }
+            Kind::Enum | Kind::Text | Kind::Toggle | Kind::Colour => {
+                half_way(self.control(only, row), area)
+            }
+        }
+    }
+
+    /// The controls of the arguments at `positions` in rows, as wide as they go in the rows `area` has.
+    fn fitted(&self, positions: &[usize], area: Size) -> Element<'a, Message> {
+        let columns = grid_columns(area.width);
+        let most = 2 * columns;
+        let fits = |per: &usize| {
+            rows_height(grid::rows(self.fields, positions, *per).len()) <= area.height
+        };
+        let per = [columns, most].into_iter().find(fits).unwrap_or(most);
+        self.rows(positions, per, area)
+    }
+
+    /// A parameter with a control over several of its arguments: that one a column of its own, as high as
+    /// the module, and the other arguments beside it. A label stands over each where there is more than one
+    /// thing to name.
+    fn joined(&self, area: Size) -> Element<'a, Message> {
+        let joints: Vec<_> = JointControl::all(self.fields).collect();
+        let others = grid::alone(self.fields);
+        if let ([(first, joint)], []) = (&joints[..], &others[..]) {
+            return self.joint(*first, joint, area);
+        }
+        // A column's content stands where it does in a module of one column.
+        let parting =
+            grid::span(2) - 2.0 * detail::DEVICE_CONTROL_WIDTH - 2.0 * detail::CONTROL_GAP;
+        let wide = |columns: usize| grid::span(columns) - 2.0 * detail::CONTROL_GAP;
+        let under = area.height - detail::DEVICE_LABEL_ROW - detail::LABEL_GAP;
+        let controls = self.app.controls();
+        let labelled = |name: String, width: f32, control: Element<'a, Message>| {
+            let name = container(label(controls, name)).height(detail::DEVICE_LABEL_ROW);
+            column![name, control]
+                .spacing(detail::LABEL_GAP)
+                .width(width)
+        };
+        let mut parts = row![].spacing(parting);
+        for (first, joint) in joints {
+            let width = wide(grid::joint_columns(joint.kind));
+            if self.size.height <= KEY_HEIGHT {
+                // One row has no room for a name over a swatch or a span, which says enough of itself.
+                parts = parts.push(self.joint(first, joint, Size::new(width, area.height)));
+                continue;
+            }
+            let name = joint_label(self.fields, first, joint);
+            let control = self.joint(first, joint, Size::new(width, under));
+            parts = parts.push(labelled(name, width, control));
+        }
+        if !others.is_empty() {
+            let width = wide(grid::beside(self.fields));
+            parts = parts.push(match others[..] {
+                [only] => {
+                    let control = self.lone(only, Size::new(width, under));
+                    labelled(self.label(only), width, control)
+                }
+                _ => column![self.fitted(&others, Size::new(width, area.height))],
+            });
+        }
+        parts.into()
+    }
+
+    /// The control `joint` over the arguments from `first` on, in `area`.
+    fn joint(&self, first: usize, joint: &JointControl, area: Size) -> Element<'a, Message> {
+        if let JointKind::Colour(_) = joint.kind {
+            return super::colour::view(self.app, &self.face_key(first), self.location, area);
+        }
+        let axes = [first, first + 1];
+        let subject =
+            |at: usize| Subject::SurfaceField(self.entry.clone(), self.fields[at].key.clone());
+        let spot = super::xy::Spot {
+            location: self.location,
+            index: self.index,
+            first,
+            subjects: axes.map(subject),
+        };
+        let keys = axes.map(|at| self.face_key(at));
+        let fields = axes.map(|at| &self.fields[at]);
+        if joint.kind == JointKind::Span {
+            return super::span::view(self.app, self.device, spot, keys, fields, area);
+        }
+        super::xy::view(self.app, self.device, spot, joint, keys, fields, area)
+    }
+
+    /// The controls of the arguments at `positions` in rows of `per` places, a label over each, `area`
+    /// large. They scroll where they are more than it holds.
+    fn rows(&self, positions: &[usize], per: usize, area: Size) -> Element<'a, Message> {
+        let rows = grid::rows(self.fields, positions, per);
         let scrolls = rows_height(rows.len()) > area.height;
         let gutter = if scrolls {
             detail::DEVICE_SCROLL_GUTTER
@@ -1200,16 +1325,17 @@ impl<'a> Over<'a, '_> {
         let width = self.size.width - edges - 2.0 * padding;
         // The controls and the pad share this, a padding apart.
         let height = self.size.height - edges - 3.0 * padding;
-        let columns = grid_columns(self.size);
+        let columns = grid_columns(self.size.width);
+        let positions = grid::alone(self.fields);
         let (controls, taken) = if columns == 1 || self.size.height == KEY_HEIGHT {
             (self.line(width), detail::CONTROL_HEIGHT)
         } else {
             let most = 2 * columns;
-            let one_row = |per: &usize| grid::rows(self.fields, *per).len() == 1;
+            let one_row = |per: &usize| grid::rows(self.fields, &positions, *per).len() == 1;
             let per = Some(columns).filter(one_row).unwrap_or(most);
-            let rows = rows_height(grid::rows(self.fields, per).len());
+            let rows = rows_height(grid::rows(self.fields, &positions, per).len());
             let taken = rows.min(height - PAD_HEIGHT);
-            (self.rows(per, Size::new(width, taken)), taken)
+            (self.rows(&positions, per, Size::new(width, taken)), taken)
         };
         let pad = self.wide_pad(Size::new(width, height - taken));
         let body = column![controls, pad].spacing(padding);
@@ -1306,9 +1432,18 @@ fn rows_height(rows: usize) -> f32 {
     rows as f32 * detail::DEVICE_LABELLED_ROW + rows.saturating_sub(1) as f32 * ROW_GAP
 }
 
-/// How many columns a module of `size` stands on.
-fn grid_columns(size: Size) -> usize {
-    1 + usize::from(size.width > detail::DEVICE_CELL_WIDTH)
+/// How many columns of controls go in `width`, a module's or the room in one.
+fn grid_columns(width: f32) -> usize {
+    1 + usize::from(width > detail::DEVICE_CELL_WIDTH)
+}
+
+/// The name of a control over several arguments: theirs, in order.
+pub(super) fn joint_label(fields: &[FieldDef], first: usize, joint: &JointControl) -> String {
+    let taken = joint
+        .positions(first)
+        .filter_map(|at| Some((at, fields.get(at)?)));
+    let names: Vec<_> = taken.map(|(at, field)| field.display_name(at)).collect();
+    names.join(" ")
 }
 
 #[derive(Clone, PartialEq)]
@@ -1359,6 +1494,8 @@ fn control<'a>(
         .filter(|(k, _)| k == &key);
     let help = if field.control == Kind::Text {
         Id::SurfaceText
+    } else if field.is_colour() {
+        Id::SurfaceColourText
     } else if exact.is_some() {
         Id::SurfaceNumber
     } else {
@@ -1367,10 +1504,13 @@ fn control<'a>(
             Kind::Enum => Id::SurfaceEnum,
             Kind::NumberBox => Id::SurfaceNumber,
             Kind::Text => Id::SurfaceText,
+            Kind::Colour => Id::SurfaceColourText,
             Kind::Slider | Kind::Dial => Id::SurfaceValue,
         }
     };
-    let widget = if exact.is_some() || matches!(field.control, Kind::NumberBox | Kind::Text) {
+    let widget = if exact.is_some()
+        || matches!(field.control, Kind::NumberBox | Kind::Text | Kind::Colour)
+    {
         let stored = if field.control == Kind::Text {
             stored_text(app, &key, field)
         } else {
@@ -1381,11 +1521,8 @@ fn control<'a>(
         let on_input = move |s| super::view::msg(Action::Exact(draft_key.clone(), s));
         let on_submit = super::view::msg(Action::CommitExact(key.clone()));
         let invalid = exact.is_some() && app.device_chain.face.error;
-        // Active exact drafts share an id for blur queries and the canvas-to-input handoff.
-        let exact_id = exact
-            .is_some()
-            .then(|| iced::widget::Id::new("target-face-exact"));
-        let input = if field.control == Kind::Text {
+        let exact_id = exact.is_some().then(exact_input);
+        let input = if matches!(field.control, Kind::Text | Kind::Colour) {
             let text = Control::new(
                 id,
                 help,
@@ -1397,7 +1534,12 @@ fn control<'a>(
             .inactive(inactive)
             .invalid(invalid)
             .input_id(exact_id);
-            controls.text(text, draft_text, on_input, on_submit)
+            let text = controls.text(text, draft_text, on_input, on_submit);
+            if field.is_colour() {
+                over_colour(app, value, inactive, text)
+            } else {
+                text
+            }
         } else {
             let number = Control::new(id, help, Number::new(""))
                 .drives_when(drives.clone())
@@ -1559,7 +1701,7 @@ fn control<'a>(
                     },
                 )
             }
-            Kind::NumberBox | Kind::Text => unreachable!(),
+            Kind::NumberBox | Kind::Text | Kind::Colour => unreachable!(),
         }
     };
     // Keep the same tree on both sides of selection: swapping Container for Stack here
@@ -1602,7 +1744,30 @@ fn control<'a>(
     }
 }
 
-fn display(field: &FieldDef, value: f64) -> String {
+/// `text`, the hex of the colour `value` holds, with that colour along its foot: beside it, it would take
+/// the width of three digits.
+fn over_colour<'a>(
+    app: &App,
+    value: f64,
+    inactive: bool,
+    text: Element<'a, Message>,
+) -> Element<'a, Message> {
+    const STRIP: f32 = 3.0;
+    let colour = PickedColour::of_rgba(Rgba::of_number(value), None);
+    let colour = crate::control::colour::solid(&app.theme, inactive, colour);
+    let strip = container(iced::widget::Space::new())
+        .width(Length::Fill)
+        .height(STRIP)
+        .style(move |_| container::Style::default().background(colour));
+    let line = app.theme.pixels.line(1.0);
+    let foot = container(strip)
+        .height(detail::CONTROL_HEIGHT)
+        .padding(line)
+        .align_y(iced::alignment::Vertical::Bottom);
+    iced::widget::stack![text, foot].into()
+}
+
+pub(super) fn display(field: &FieldDef, value: f64) -> String {
     ValueFormat::field(field).display(value)
 }
 
@@ -1619,7 +1784,7 @@ pub(in crate::device_chain) fn open(app: &mut App, draft: DraftKey, text: String
 }
 
 /// The argument whose control on the face `draft` names.
-fn face_argument(app: &App, draft: DraftKey) -> Option<(FaceField, &FieldDef)> {
+pub(super) fn face_argument(app: &App, draft: DraftKey) -> Option<(FaceField, &FieldDef)> {
     let DraftKey::Surface(device, SurfaceField::Face(parameter, index, position)) = draft else {
         return None;
     };
@@ -1643,5 +1808,6 @@ fn face_argument(app: &App, draft: DraftKey) -> Option<(FaceField, &FieldDef)> {
 
 /// Whether `draft` is a slider or dial on the face, which typing opens a field over.
 pub(in crate::device_chain) fn slides(app: &App, draft: DraftKey) -> bool {
-    face_argument(app, draft).is_some_and(|(_, field)| typed_over(field.control))
+    face_argument(app, draft)
+        .is_some_and(|(key, field)| typed_over(field.control) && !super::xy::takes(app, &key))
 }

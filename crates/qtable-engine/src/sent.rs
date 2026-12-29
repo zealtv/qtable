@@ -13,7 +13,7 @@
 use crate::model::{DeviceId, TrackId};
 use crate::source::Source;
 use rosc::OscPacket;
-pub use rosc::OscType;
+pub use rosc::{OscColor, OscType};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};

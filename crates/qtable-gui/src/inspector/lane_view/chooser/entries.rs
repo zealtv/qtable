@@ -1,6 +1,7 @@
 //! Parameter choices for the Envelopes tab, in track device order.
 use crate::control::menu::{self, Check, Lead};
 use crate::info::{Help, Id};
+use crate::inspector::lane_model::lane_names;
 use crate::messages::Message;
 use iced::Element;
 use qtable_engine::model::{ArgumentRef, DeviceRef, Project, TrackId};
@@ -49,17 +50,19 @@ pub(crate) fn entries(project: &Project, track: TrackId, slot: usize) -> Vec<Dev
                         .iter()
                         // One that takes a variable has no value of its own to draw.
                         .filter(|field| field.variable.is_none())
-                        .map(|field| {
-                            let argument = ArgumentRef {
-                                device,
-                                parameter: key.clone(),
-                                field: field.key.clone().into_owned(),
-                            };
-                            Item {
-                                label: parameter.argument_name(field),
-                                laned: laned(&argument),
-                                target: argument,
-                            }
+                        .map(|field| ArgumentRef {
+                            device,
+                            parameter: key.clone(),
+                            field: field.key.clone().into_owned(),
+                        })
+                        // A control with one lane for all it takes is one entry, its first's.
+                        .filter(|argument| {
+                            owner.lane_target(&project.definitions, argument) == *argument
+                        })
+                        .map(|argument| Item {
+                            label: lane_names(&project.definitions, owner, &argument).1,
+                            laned: laned(&argument),
+                            target: argument,
                         })
                         .collect::<Vec<_>>()
                 })

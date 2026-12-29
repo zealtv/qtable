@@ -28,11 +28,7 @@ impl Rig {
             region: None,
             target: target.clone(),
             points: [(0, 0.0), (960, 1.0)]
-                .map(|(time, value)| Breakpoint {
-                    time: BeatTime(time),
-                    value,
-                    curve: 0.0,
-                })
+                .map(|(time, value)| Breakpoint::new(BeatTime(time), value))
                 .to_vec(),
         }));
         let field = target.on(TrackId(1));

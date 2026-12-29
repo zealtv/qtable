@@ -2,9 +2,11 @@
 use super::*;
 use crate::completion::tests as typing;
 use crate::context_menu::{MenuTarget, OpenMenu};
+use crate::control::xy_path::tests as xy_path;
 use crate::grid::Action as Grid;
 use crate::inspector::{Message as Inspector, event_editor, lane_view};
 use crate::overlay::Overlay;
+use qtable_engine::model::{ArgumentRef, FieldType, Figure, Project};
 use qtable_engine::scheduler::{AutomationState, AutomationValue, ClipPosition};
 
 type Scene = (&'static str, fn() -> Window);
@@ -36,9 +38,63 @@ pub(super) const ALL: &[Scene] = &[
     ("clip-hit", || shown(boxes::hit())),
     ("clip-point", || shown(boxes::point())),
     ("clip-unlinked", || clip_view("opacity-unlinked")),
+    ("clip-unlinked-narrow", || {
+        clip_view("opacity-unlinked").sized(LEAST)
+    }),
     ("clip-no-lane", || clip_view("no-lane")),
     ("clip-chooser", || clip_view("device-chooser")),
     ("clip-draw", clip_draw),
+    ("clip-place", || clip_place(Some(2))),
+    ("clip-place-playing", || clip_place(None)),
+    ("clip-place-low", || clip_place(Some(2)).sized(LOW)),
+    ("clip-place-narrow", || clip_place(Some(2)).sized(SLIM)),
+    ("clip-place-overview", clip_place_overview),
+    ("clip-place-chosen", clip_place_chosen),
+    ("clip-place-overridden", clip_place_overridden),
+    ("clip-place-crossing", || clip_path(xy_path::crossing())),
+    ("clip-place-back", || clip_path(xy_path::back_and_forth())),
+    ("clip-place-round", || clip_path(xy_path::circle())),
+    ("clip-place-two", || clip_path(xy_path::two_points())),
+    ("clip-place-circle", || clip_place_figure(Figure::Circle)),
+    ("clip-place-line", || clip_place_figure(Figure::Line)),
+    ("clip-place-eight", || clip_place_figure(Figure::Eight)),
+    ("clip-place-stroke", clip_place_stroke),
+    ("clip-place-stroke-cut", clip_place_stroke_cut),
+    ("clip-place-closing", clip_place_closing),
+    ("clip-place-menu", clip_place_menu),
+    ("clip-place-zoomed", || {
+        clip_zoomed(on_place(placed(), Some(2)))
+    }),
+    ("clip-events-zoomed", || {
+        clip_zoomed(clip_of("tests/fixtures/messages.ron"))
+    }),
+    ("face-pads", face_pads),
+    ("clip-colour", || clip_colour(Some(4))),
+    ("clip-colour-playing", || clip_colour(None)),
+    ("clip-colour-low", || clip_colour(Some(4)).sized(LOW)),
+    ("clip-colour-narrow", || clip_colour(Some(4)).sized(SLIM)),
+    ("clip-colour-overview", clip_colour_overview),
+    ("clip-colour-overridden", clip_colour_overridden),
+    ("clip-colour-fades", clip_colour_fades),
+    ("clip-colour-popup", clip_colour_popup),
+    ("clip-colour-empty", clip_colour_empty),
+    ("face-colour-playing", face_colour_playing),
+    ("clip-colour-one", || {
+        clip_one_colour(FieldType::Colour).sized(TALLER)
+    }),
+    ("face-colour-one", || face_one_colour(FieldType::Colour)),
+    ("face-colour-hex", || face_one_colour(FieldType::String)),
+    ("face-colour-event", face_event_colour),
+    ("clip-hit-colour", clip_hit_colour),
+    ("clip-hit-colour-popup", clip_hit_colour_popup),
+    ("clip-span", || clip_span(Some(1))),
+    ("clip-span-playing", || clip_span(None)),
+    ("clip-span-low", || clip_span(Some(1)).sized(LOW)),
+    ("clip-span-narrow", || clip_span(Some(1)).sized(SLIM)),
+    ("clip-span-overview", clip_span_overview),
+    ("clip-span-overridden", clip_span_overridden),
+    ("clip-span-empty", clip_span_empty),
+    ("clip-span-unlinked", clip_span_unlinked),
     ("clip-messages", clip_messages),
     ("completion-top", || completion("/fade {")),
     ("completion-keys", || completion("/fade {surface.")),
@@ -396,20 +452,30 @@ fn clip_playing() -> Window {
         } else {
             AutomationState::Following
         },
+        clip: None,
     });
-    app.snapshot.automation = automation.collect();
+    let automation = automation.collect();
+    play(app, BeatTime(1440), automation);
+    window
+}
+
+/// The first clip playing, at `position` of its four beats.
+fn play(app: &mut App, position: BeatTime, automation: Vec<AutomationValue>) {
+    let (track, slot) = first_clip(app);
+    let clip = app.project().clip(track, slot).unwrap().id;
+    let beats = position.ticks() as f64 / 960.0;
+    app.snapshot.automation = automation;
     app.snapshot.playing = true;
     app.snapshot.clip_positions = vec![ClipPosition {
         track,
-        clip: clip.id,
-        position: BeatTime(1440),
+        clip,
+        position,
     }];
     let playing = app.snapshot.tracks.iter_mut().find(|t| t.id == track);
     let playing = playing.unwrap();
     playing.playing_slot = Some(slot);
-    playing.play_position_beats = Some(1.5);
-    playing.pass_progress = Some(0.375);
-    window
+    playing.play_position_beats = Some(beats);
+    playing.pass_progress = Some(beats / 4.0);
 }
 
 /// A range of time selected on several lanes.
@@ -432,6 +498,578 @@ fn clip_view(scenario: &str) -> Window {
     let task = lane_view::capture_chooser(&mut app, scenario);
     let mut window = shown(app);
     window.task(task);
+    window
+}
+
+/// A clip with a lane of places: a circle, a jump, a hold and a line.
+fn placed() -> App {
+    placed_with(crate::inspector::lane_kind::tests::circle_and_line())
+}
+
+fn placed_with(points: Vec<qtable_engine::model::Breakpoint>) -> App {
+    use crate::inspector::lane_kind::tests::placed;
+    with_lane(|project| placed(project, points))
+}
+
+/// The first clip of a set of lanes, once `lane` has added one.
+fn with_lane(lane: impl FnOnce(Project) -> Project) -> App {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let project = qtable_engine::file::load(root.join(LANES)).unwrap();
+    let engine = Engine::new(lane(project)).unwrap();
+    let mut app = App::new(engine, "120.00".into(), None);
+    let (track, slot) = first_clip(&app);
+    act(&mut app, Grid::OpenClip(track, slot));
+    event_editor::reconcile(&mut app);
+    app.dividers.capture_lanes();
+    app
+}
+
+/// Its Envelopes tab, with a point chosen or with the playhead part way round the circle.
+fn clip_place(point: Option<usize>) -> Window {
+    let mut window = shown(on_place(placed(), point));
+    if point.is_none() {
+        let (track, _) = first_clip(&window.app);
+        at_place(&mut window.app, track);
+    }
+    window
+}
+
+/// Four of its points chosen, in their box.
+fn clip_place_chosen() -> Window {
+    shown(on_place(placed(), 3..7))
+}
+
+/// Playing, once a hand has taken the pad.
+fn clip_place_overridden() -> Window {
+    let mut window = clip_place(None);
+    for value in &mut window.app.snapshot.automation {
+        value.clip = Some(value.value);
+        value.value = 25.0;
+        value.state = AutomationState::Overridden;
+    }
+    event_editor::reconcile(&mut window.app);
+    window
+}
+
+fn clip_path(points: Vec<qtable_engine::model::Breakpoint>) -> Window {
+    shown(on_place(placed_with(points), None))
+}
+
+/// The place's lane with its middle two beats selected.
+fn place_selected() -> App {
+    let mut app = on_place(placed_with(xy_path::two_points()), None);
+    let (track, slot) = first_clip(&app);
+    let key = event_editor::ClipKey {
+        track,
+        slot,
+        id: app.project().clip(track, slot).unwrap().id,
+        epoch: app.clip_view.editor.epoch,
+    };
+    let lane = crate::inspector::lane_kind::tests::place("x");
+    let lane = event_editor::lanes::Identity::Envelope(lane);
+    let range = BeatTime(960)..BeatTime(2880);
+    let selection = event_editor::content::Selection::time(key, range, vec![lane]);
+    event_editor::handle(&mut app, event_editor::Action::Content(selection));
+    app
+}
+
+fn clip_place_figure(figure: Figure) -> Window {
+    let mut app = place_selected();
+    let key = app.clip_view.editor.content.as_ref().unwrap().key;
+    let place = event_editor::shapes::Place::Selection;
+    let insert = event_editor::Action::InsertFigure(key, app.project_revision(), figure, place);
+    event_editor::handle(&mut app, insert);
+    shown(app)
+}
+
+/// Draw Mode, in the middle of a stroke over the selection.
+fn clip_place_stroke() -> Window {
+    stroking(place_selected())
+}
+
+/// The same with no selection, from half a beat before the clip's end: the rest is past it.
+fn clip_place_stroke_cut() -> Window {
+    let mut app = place_selected();
+    let mut selection = app.clip_view.editor.content.clone().unwrap();
+    selection.range = BeatTime(3360)..BeatTime(3360);
+    event_editor::handle(&mut app, event_editor::Action::Content(selection));
+    stroking(app)
+}
+
+fn stroking(mut app: App) -> Window {
+    app.clip_view.editor.draw.on = true;
+    let mut window = shown(app);
+    let place = |step: u16| {
+        let part = f32::from(step) / 60.0;
+        let turn = part * 1.6 * std::f32::consts::TAU;
+        let out = 30.0 + 80.0 * part;
+        Point::new(400.0 + out * turn.cos(), 628.0 - out * turn.sin())
+    };
+    hold(&mut window, place(0), place(1));
+    // A second for the whole of it.
+    let clock = crate::gesture_clock::test::Clock::new();
+    for step in 2..=60 {
+        clock.advance(std::time::Duration::from_millis(17));
+        move_to(&mut window, place(step));
+    }
+    window.pointer_drawn = true;
+    window
+}
+
+/// In the middle of a drag that brings a smooth path's end to its start, where it takes hold.
+fn clip_place_closing() -> Window {
+    use crate::inspector::lane_kind::tests::at;
+    let open = [
+        [20.0, 30.0],
+        [30.0, 70.0],
+        [60.0, 85.0],
+        [85.0, 45.0],
+        [60.0, 15.0],
+    ];
+    let open = (0u64..).zip(open).map(|(i, p)| at(i * 960, p).smooth());
+    let mut window = clip_path(open.collect());
+    // The pad's room, 269 points each way round this.
+    let there = |[x, y]: [f32; 2]| Point::new(401.4 + (x - 50.0) * 2.69, 627.5 - (y - 50.0) * 2.69);
+    hold(&mut window, there([60.0, 15.0]), there([21.5, 28.5]));
+    window.pointer_drawn = true;
+    window
+}
+
+fn clip_place_menu() -> Window {
+    let mut window = shown(place_selected());
+    move_to(&mut window, Point::new(900.0, 610.0));
+    let right = mouse::Event::ButtonPressed(mouse::Button::Right);
+    window.event(Event::Mouse(right));
+    window
+}
+
+/// The place's lane in the Envelopes tab, with these of its points chosen.
+fn on_place(app: App, points: impl IntoIterator<Item = usize>) -> App {
+    on_lane(app, crate::inspector::lane_kind::tests::place("x"), points)
+}
+
+/// The lane of `target` in the Envelopes tab, with these of its points chosen.
+fn on_lane(mut app: App, target: ArgumentRef, points: impl IntoIterator<Item = usize>) -> App {
+    let (track, slot) = first_clip(&app);
+    lane_view::choose_control(&mut app, track, slot, target.clone());
+    for index in points {
+        let clip = app.project().clip(track, slot).unwrap().id;
+        let lane = event_editor::PointTarget {
+            key: event_editor::ClipKey {
+                track,
+                slot,
+                id: clip,
+                epoch: app.clip_view.editor.epoch,
+            },
+            revision: app.project_revision(),
+            target: target.clone(),
+        };
+        event_editor::handle(&mut app, event_editor::Action::PickPoint(lane, index));
+        app.clip_view.editor.shift_down = true;
+    }
+    app.clip_view.editor.shift_down = false;
+    app
+}
+
+fn at_place(app: &mut App, track: TrackId) {
+    use crate::inspector::lane_kind::tests::place;
+    follow(app, track, [(place("x"), 71.0), (place("y"), 71.0)]);
+}
+
+/// Playing, with a clip's lanes giving these arguments these values.
+fn follow<const N: usize>(app: &mut App, track: TrackId, held: [(ArgumentRef, f64); N]) {
+    let automation = held.map(|(argument, value)| AutomationValue {
+        field: argument.on(track),
+        value,
+        state: AutomationState::Following,
+        clip: None,
+    });
+    play(app, BeatTime(1200), automation.into());
+    event_editor::reconcile(app);
+}
+
+/// The clip shown at its middle half, so that what it draws is cut to the time area.
+fn clip_zoomed(mut app: App) -> Window {
+    let (track, slot) = first_clip(&app);
+    let clip = app.project().clip(track, slot).unwrap();
+    let (id, length) = (clip.id, clip.region().end.ticks() as f64);
+    let key = event_editor::ClipKey {
+        track,
+        slot,
+        id,
+        epoch: app.clip_view.editor.epoch,
+    };
+    let half = crate::control::time_axis::Window {
+        start: length / 4.0,
+        visible: length / 2.0,
+    };
+    event_editor::handle(&mut app, event_editor::Action::Zoom(key, Some(half)));
+    assert!(
+        app.clip_view
+            .editor
+            .zooms
+            .window(track, id, BeatTime(length as u64))
+            .is_some()
+    );
+    shown(app)
+}
+
+/// Pads that no clip moves, on a Surface's face: one at its default that springs back, and one a hand has
+/// moved.
+fn face_pads() -> Window {
+    use qtable_engine::model::{DeviceId, JointRelease};
+    let mut window = many_pads(2, |at, pad| {
+        if at == 0 {
+            pad.fields[0].joint.as_mut().unwrap().release = JointRelease::Spring;
+        }
+    });
+    let definition = window.app.project().definition_of(DeviceId(1)).unwrap();
+    let last = definition.parameters.last().unwrap();
+    let field = crate::device_chain::surface_face::FaceField {
+        device: DeviceId(1),
+        entry: last.key.clone(),
+        field: last.fields[0].key.clone(),
+        parameter: true,
+    };
+    use crate::device_chain::{Action, surface_face as face};
+    let to = face::Action::Place(field, [Some(0.8), Some(0.7)], true);
+    boxes::send(&mut window.app, Message::Device(Action::Surface(to)));
+    window
+}
+
+/// As `many_pads`, with a picker in place of each pad: field, brightness and alpha.
+pub(super) fn many_pickers(count: usize) -> Window {
+    use qtable_engine::model::{
+        ColourControl, ColourModel, ColourSize, FieldKey, JointControl, JointKind,
+    };
+    let kind = JointKind::Colour(ColourControl {
+        model: ColourModel::Rgb,
+        ..ColourControl::new(ColourSize::Picker)
+    });
+    many_pads(count, |_, pad| {
+        let mut field = pad.fields[0].clone();
+        field.joint = None;
+        pad.fields = (["r", "g", "b", "a"].into_iter())
+            .map(|key| {
+                field.key = FieldKey(key.into());
+                field.range = Some([0.0, 1.0]);
+                field.clone()
+            })
+            .collect();
+        pad.fields[0].joint = Some(JointControl::new(kind, 4));
+    })
+}
+
+/// A Surface of nothing but `count` pads without a path.
+pub(super) fn many_pads(
+    count: usize,
+    each: impl Fn(usize, &mut qtable_engine::model::ParameterDef),
+) -> Window {
+    use qtable_engine::model::{DeviceId, EntryKey};
+    let project = {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let project = qtable_engine::file::load(root.join(LANES)).unwrap();
+        let mut project = crate::inspector::lane_kind::tests::placed(project, Vec::new());
+        let definition = project.definition_of_mut(DeviceId(1)).unwrap();
+        let mut pads = definition.parameters.iter();
+        let pad = pads.find(|p| p.key.0 == "position").unwrap().clone();
+        definition.events.clear();
+        definition.parameters = (0..count)
+            .map(|at| {
+                let mut pad = pad.clone();
+                pad.key = EntryKey(format!("pad{at}"));
+                pad.name = format!("Pad {}", at + 1);
+                each(at, &mut pad);
+                pad
+            })
+            .collect();
+        for track in &mut project.tracks {
+            for device in &mut track.devices {
+                device.expanded = false;
+                if let Some(mut surface) = device.surface_view_mut(&mut project.definitions) {
+                    surface.instance_mut().values = Default::default();
+                }
+            }
+            track.slots.iter_mut().for_each(|slot| slot.clip = None);
+        }
+        project
+    };
+    let track = project.tracks[0].id;
+    let mut app = App::new(Engine::new(project).unwrap(), "120.00".into(), None);
+    act(&mut app, Grid::SelectTrack(track, false));
+    let devices = crate::detail_switch::View::Devices;
+    boxes::send(&mut app, Message::ShowDetailView(devices));
+    shown(app)
+}
+
+fn coloured(points: Vec<qtable_engine::model::Breakpoint>, count: usize) -> App {
+    use crate::inspector::lane_kind::tests::glowing;
+    let form = (qtable_engine::model::ColourModel::Rgb, count);
+    with_lane(|project| glowing(project, form, points))
+}
+
+/// The colour's lane, with a point chosen or with the playhead in its first fade.
+fn clip_colour(point: Option<usize>) -> Window {
+    use crate::inspector::lane_kind::tests::{glow, red_orange_blue};
+    let mut window = shown(on_lane(coloured(red_orange_blue(), 3), glow("r"), point));
+    if point.is_none() {
+        in_fade(&mut window.app);
+    }
+    window
+}
+
+fn in_fade(app: &mut App) {
+    use crate::inspector::lane_kind::tests::glow;
+    let (track, _) = first_clip(app);
+    let held = [(glow("r"), 1.0), (glow("g"), 0.47), (glow("b"), 0.0)];
+    follow(app, track, held);
+}
+
+/// Playing, once a hand has made it green.
+fn clip_colour_overridden() -> Window {
+    let mut window = clip_colour(None);
+    let taken = [0.1, 0.9, 0.3];
+    for (value, taken) in window.app.snapshot.automation.iter_mut().zip(taken) {
+        value.clip = Some(value.value);
+        value.value = taken;
+        value.state = AutomationState::Overridden;
+    }
+    event_editor::reconcile(&mut window.app);
+    window
+}
+
+fn clip_colour_overview() -> Window {
+    use crate::inspector::lane_kind::tests::red_orange_blue;
+    let mut app = coloured(red_orange_blue(), 3);
+    let (track, slot) = first_clip(&app);
+    let choose = Inspector::ChooseTab(track, slot, lane_view::EditorTab::Overview);
+    boxes::send(&mut app, Message::Inspector(choose));
+    let mut window = shown(app);
+    in_fade(&mut window.app);
+    window
+}
+
+/// The four fades from red to blue by way of the hues, each after a cut, with an alpha that is sent.
+fn clip_colour_fades() -> Window {
+    use crate::inspector::lane_kind::tests::{glow, lit};
+    use qtable_engine::model::Way;
+    let ways = [Way::Plain, Way::Rgb, Way::WheelShort, Way::WheelLong];
+    let fades = ways.into_iter().zip(0..).flat_map(|(way, at)| {
+        let from = lit(at * 960, [20.0, 1.0, 1.0, 1.0], way);
+        [
+            from,
+            lit((at + 1) * 960, [260.0, 0.8, 0.9, 0.4], Way::Plain),
+        ]
+    });
+    shown(on_lane(coloured(fades.collect(), 4), glow("r"), [4]))
+}
+
+/// A low lane's picker, opened from its bar.
+fn clip_colour_popup() -> Window {
+    let mut window = clip_colour(Some(4)).sized(Size::new(1180.0, 350.0));
+    let (track, slot) = first_clip(&window.app);
+    let owner = crate::control_focus::ControlOwner::ClipSlot(track, slot);
+    let clip = crate::control_focus::View::Clip;
+    let bar = crate::drafts::ControlId::action(clip, lane_view::picker::BAR, owner);
+    let at = window.bounds(bar).center();
+    window.click(at);
+    window
+}
+
+/// The picker on the face, with the route of the clip that drives it.
+fn face_colour_playing() -> Window {
+    use crate::inspector::lane_kind::tests::{glowing, red_orange_blue};
+    use qtable_engine::model::{ColourControl, ColourModel, ColourSize, DeviceId, JointKind};
+    let model = ColourModel::Rgb;
+    let mut app = with_lane(|project| {
+        let mut project = glowing(project, (model, 3), red_orange_blue());
+        let definition = project.definition_of_mut(DeviceId(1)).unwrap();
+        let joint = definition.parameters[0].fields[0].joint.as_mut().unwrap();
+        let size = ColourSize::Picker;
+        joint.kind = JointKind::Colour(ColourControl {
+            model,
+            ..ColourControl::new(size)
+        });
+        project
+    });
+    let devices = crate::detail_switch::View::Devices;
+    boxes::send(&mut app, Message::ShowDetailView(devices));
+    let mut window = shown(app);
+    in_fade(&mut window.app);
+    window
+}
+
+const TALLER: Size = Size::new(1400.0, 900.0);
+
+/// The lane of a colour in one argument, with a point chosen: its picker has alpha.
+fn clip_one_colour(value_type: FieldType) -> Window {
+    use crate::inspector::lane_kind::tests::{glow, red_orange_blue};
+    let app = with_whole_colour(value_type, red_orange_blue());
+    shown(on_lane(app, glow("r"), [4]))
+}
+
+fn with_whole_colour(value_type: FieldType, points: Vec<qtable_engine::model::Breakpoint>) -> App {
+    use crate::inspector::lane_kind::tests::glowing_whole;
+    with_lane(|project| glowing_whole(project, value_type, points))
+}
+
+/// The definition editor and the face of a colour in one argument.
+fn face_one_colour(value_type: FieldType) -> Window {
+    use crate::device_chain::Action;
+    use crate::device_chain::surface_face as face;
+    use qtable_engine::model::{DeviceId, FieldKey};
+    let mut app = with_whole_colour(value_type, Vec::new());
+    let devices = crate::detail_switch::View::Devices;
+    boxes::send(&mut app, Message::ShowDetailView(devices));
+    let device = DeviceId(1);
+    let expanded = true;
+    edit(
+        &mut app,
+        ProjectEdit::SetDeviceExpanded { device, expanded },
+    );
+    let entry = qtable_engine::model::EntryKey("glow".into());
+    let part = face::display::Part::Argument(FieldKey("r".into()));
+    for action in [
+        face::Action::Select(device, entry),
+        face::Action::SelectPart(device, part),
+    ] {
+        boxes::send(&mut app, Message::Device(Action::Surface(action)));
+    }
+    shown(app).sized(WIDE)
+}
+
+/// An event's colour on its face: its hex text, over the colour.
+fn face_event_colour() -> Window {
+    use crate::inspector::hit_colour::tests::hit_with_colour;
+    let mut app = hit_with_colour("#FF8800");
+    let devices = crate::detail_switch::View::Devices;
+    boxes::send(&mut app, Message::ShowDetailView(devices));
+    let device = app.project().tracks[0].devices[0].id;
+    let field = {
+        let definition = app.project().definition_of(device).unwrap();
+        let event = &definition.events[0];
+        (event.key.clone(), event.fields[0].key.clone())
+    };
+    let key = crate::device_chain::surface_face::FaceField {
+        device,
+        entry: field.0,
+        field: field.1,
+        parameter: false,
+    };
+    use crate::device_chain::surface_face::Action;
+    for action in [
+        Action::Exact(key.clone(), "#FF8800".into()),
+        Action::CommitExact(key),
+    ] {
+        let action = crate::device_chain::Action::Surface(action);
+        boxes::send(&mut app, Message::Device(action));
+    }
+    shown(app)
+}
+
+/// A hit whose argument is a colour: a swatch beside its hex text.
+fn clip_hit_colour() -> Window {
+    use crate::inspector::hit_colour::tests::hit_with_colour;
+    shown(hit_with_colour("#FF8800")).sized(TALLER)
+}
+
+fn clip_hit_colour_popup() -> Window {
+    let mut window = clip_hit_colour();
+    let at = window.bounds(crate::inspector::hit_colour::tests::bar());
+    window.click(at.center());
+    window
+}
+
+fn clip_colour_empty() -> Window {
+    use crate::inspector::lane_kind::tests::glow;
+    shown(on_lane(coloured(Vec::new(), 3), glow("r"), None))
+}
+
+/// A clip with a lane of a span: a window that opens, slides, narrows to nothing and opens again.
+fn spanned(points: Vec<qtable_engine::model::Breakpoint>) -> App {
+    with_lane(|project| crate::inspector::lane_kind::tests::spanned(project, points))
+}
+
+/// Its Envelopes tab, with a point chosen or with the playhead in the second stretch.
+fn clip_span(point: Option<usize>) -> Window {
+    use crate::inspector::lane_kind::tests::{opening, place};
+    let mut window = shown(on_lane(spanned(opening()), place("x"), point));
+    if point.is_none() {
+        in_window(&mut window.app);
+    }
+    window
+}
+
+fn in_window(app: &mut App) {
+    use crate::inspector::lane_kind::tests::place;
+    let (track, _) = first_clip(app);
+    follow(app, track, [(place("x"), 35.0), (place("y"), 82.5)]);
+}
+
+/// Playing, once a hand has taken both ends.
+fn clip_span_overridden() -> Window {
+    let mut window = clip_span(None);
+    let taken = [10.0, 45.0];
+    for (value, taken) in window.app.snapshot.automation.iter_mut().zip(taken) {
+        value.clip = Some(value.value);
+        value.value = taken;
+        value.state = AutomationState::Overridden;
+    }
+    event_editor::reconcile(&mut window.app);
+    window
+}
+
+fn clip_span_empty() -> Window {
+    use crate::inspector::lane_kind::tests::place;
+    shown(on_lane(spanned(Vec::new()), place("x"), None))
+}
+
+fn clip_span_overview() -> Window {
+    use crate::inspector::lane_kind::tests::opening;
+    span_in_overview(spanned(opening()))
+}
+
+/// The lane with a loop of its own, of three beats.
+fn clip_span_unlinked() -> Window {
+    use crate::inspector::lane_kind::tests::{opening, place, spanned};
+    use qtable_engine::model::{Lane, region::Region};
+    span_in_overview(with_lane(|project| {
+        let mut project = spanned(project, opening());
+        let lanes = project.tracks.iter_mut().flat_map(|track| &mut track.slots);
+        let lanes = lanes.filter_map(|slot| slot.clip.as_mut());
+        for lane in lanes.flat_map(|clip| &mut clip.lanes) {
+            if let Lane::Envelope(envelope) = lane
+                && envelope.target == place("x")
+            {
+                envelope.region = Some(Region {
+                    start: BeatTime(0),
+                    end: BeatTime(3840),
+                    loop_start: BeatTime(0),
+                    loop_end: BeatTime(2880),
+                    looping: true,
+                });
+            }
+        }
+        project
+    }))
+}
+
+fn span_in_overview(mut app: App) -> Window {
+    let (track, slot) = first_clip(&app);
+    let choose = Inspector::ChooseTab(track, slot, lane_view::EditorTab::Overview);
+    boxes::send(&mut app, Message::Inspector(choose));
+    let mut window = shown(app);
+    in_window(&mut window.app);
+    window
+}
+
+fn clip_place_overview() -> Window {
+    let mut app = placed();
+    let (track, slot) = first_clip(&app);
+    let choose = Inspector::ChooseTab(track, slot, lane_view::EditorTab::Overview);
+    boxes::send(&mut app, Message::Inspector(choose));
+    let mut window = shown(app);
+    at_place(&mut window.app, track);
     window
 }
 
@@ -489,7 +1127,15 @@ fn triggers() -> Window {
 }
 
 /// Wide enough for the whole of a long chain.
+/// Too low for two rows, and too narrow for the control beside them.
+const LOW: Size = Size::new(1180.0, 420.0);
+const SLIM: Size = Size::new(640.0, 760.0);
 const WIDE: Size = Size::new(1900.0, 900.0);
+/// The least the app's window may be.
+const LEAST: Size = Size::new(
+    crate::dividers::MIN_WINDOW_WIDTH,
+    crate::dividers::MIN_WINDOW_HEIGHT,
+);
 
 /// Every size of pad an event has, with a short name, a long one, and the mark of a variable; then the
 /// tall rows of a short list of triggers.
@@ -497,7 +1143,7 @@ fn pads() -> App {
     use qtable_engine::edit::{
         DefinitionEdit, FieldVariable, NewTriggerRow, SurfaceEdit, TriggersEdit,
     };
-    use qtable_engine::model::{FieldType, OscAddress, VariableValues};
+    use qtable_engine::model::{OscAddress, VariableValues};
     let mut app = demo();
     let track = clip_tracks(&app)[0];
     let long = "House lights to half and out";

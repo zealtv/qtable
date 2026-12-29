@@ -1,6 +1,6 @@
 //! Exact envelope discontinuities share the voice planner and its per-output clocks.
 use super::*;
-use crate::model::{ArgumentRef, AutomationEnvelope, Axis, Definitions, FieldRef, Track};
+use crate::model::{ArgumentRef, AutomationEnvelope, Axis, FieldRef, LaneNumbers};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Default, PartialEq)]
@@ -31,39 +31,36 @@ impl Jumps {
         let Some(track) = project.track(track) else {
             return Self::default();
         };
-        let envelopes = clip
+        let envelopes: Vec<_> = clip
             .lanes
             .iter()
             .filter_map(|lane| lane.envelope())
             .filter(|e| {
                 !e.points.is_empty()
-                    && track.argument_axis(&project.definitions, &e.target).is_some()
                     // A parameter with no address sends nothing, so its jumps plan no frame.
                     && track.argument_has_address(&project.definitions, &e.target)
-            });
+            })
+            .filter_map(|e| Some((e, track.lane_numbers(&project.definitions, &e.target).ok()?)))
+            .collect();
+        let linked = envelopes.iter().filter(|(e, _)| e.region.is_none());
         let mut jumps = Self {
-            launch: envelopes.clone().map(|e| e.target.on(track.id)).collect(),
-            linked: JumpIndex::new(
-                envelopes.clone().filter(|e| e.region.is_none()),
-                track,
-                &project.definitions,
-                region,
-            ),
+            launch: envelopes
+                .iter()
+                .flat_map(|(_, lane)| &lane.arguments)
+                .map(|argument| argument.on(track.id))
+                .collect(),
+            linked: JumpIndex::new(linked, track.id, region),
             unlinked: Vec::new(),
         };
-        for envelope in envelopes {
+        for lane in &envelopes {
+            let (envelope, _) = lane;
             if let Some(region) = envelope.region {
                 let region = continuations
                     .get(&envelope.target)
                     .map_or(region.normalised(), |c| c.previous);
                 jumps.unlinked.push((
                     envelope.target.clone(),
-                    JumpIndex::new(
-                        std::iter::once(envelope),
-                        track,
-                        &project.definitions,
-                        region,
-                    ),
+                    JumpIndex::new(std::iter::once(lane), track.id, region),
                 ));
             }
         }
@@ -112,50 +109,49 @@ impl Jumps {
 
 impl JumpIndex {
     fn new<'a>(
-        envelopes: impl Iterator<Item = &'a AutomationEnvelope>,
-        track: &Track,
-        definitions: &Definitions,
+        envelopes: impl Iterator<Item = &'a (&'a AutomationEnvelope, LaneNumbers)>,
+        track: TrackId,
         region: Region,
     ) -> Self {
         let mut points: BTreeMap<u64, Vec<FieldRef>> = BTreeMap::new();
         let mut wrap = Vec::new();
-        for envelope in envelopes {
-            let Some(axis) = track.argument_axis(definitions, &envelope.target) else {
-                continue;
-            };
-            let target = envelope.target.on(track.id);
-            for pair in envelope.points.windows(2) {
-                if pair[0].value != pair[1].value
-                    && (axis == Axis::Discrete || pair[0].time == pair[1].time)
-                {
-                    let targets = points.entry(pair[1].time.0).or_default();
-                    if !targets.contains(&target) {
-                        targets.push(target.clone());
+        for (envelope, lane) in envelopes {
+            let reader = lane.reader(&envelope.points);
+            // Each argument the lane drives jumps where its own value does.
+            for (number, argument) in lane.arguments.iter().enumerate() {
+                let axis = lane.held()[number].axis;
+                let target = argument.on(track);
+                for pair in envelope.points.windows(2) {
+                    if (axis == Axis::Discrete || pair[0].time == pair[1].time)
+                        && reader.differs(&pair[0], &pair[1], number)
+                    {
+                        let targets = points.entry(pair[1].time.0).or_default();
+                        if !targets.contains(&target) {
+                            targets.push(target.clone());
+                        }
                     }
                 }
-            }
-            if region.looping {
-                // Exclude a discrete/pair jump at the outgoing endpoint.
-                let before = if axis == Axis::Discrete {
-                    envelope
-                        .points
-                        .iter()
-                        .rev()
-                        .find(|p| p.time < region.loop_end)
-                        .unwrap_or(&envelope.points[0])
-                        .value
-                } else {
-                    envelope
-                        .points
-                        .iter()
-                        .find(|p| p.time == region.loop_end)
-                        .map_or_else(
-                            || envelope.value_at(region.loop_end.0 as f64, axis).unwrap(),
-                            |p| p.value,
-                        )
-                };
-                if envelope.value_at(region.loop_start.0 as f64, axis) != Some(before) {
-                    wrap.push(target);
+                if region.looping {
+                    let at = |marker: BeatTime| {
+                        reader
+                            .sent(&envelope.points, marker.0 as f64)
+                            .expect("an envelope with points")[number]
+                    };
+                    // Exclude a discrete/pair jump at the outgoing endpoint.
+                    let mut points = envelope.points.iter();
+                    let own = |point| reader.sent_at(point)[number];
+                    let before = if axis == Axis::Discrete {
+                        own(points
+                            .rfind(|p| p.time < region.loop_end)
+                            .unwrap_or(&envelope.points[0]))
+                    } else {
+                        points
+                            .find(|p| p.time == region.loop_end)
+                            .map_or_else(|| at(region.loop_end), own)
+                    };
+                    if reader.apart(at(region.loop_start), before, number) {
+                        wrap.push(target);
+                    }
                 }
             }
         }
@@ -431,16 +427,8 @@ mod tests {
                     field: FieldKey("value".into()),
                 },
                 points: vec![
-                    Breakpoint {
-                        time: BeatTime::ZERO,
-                        value: 0.0,
-                        curve: 0.0,
-                    },
-                    Breakpoint {
-                        time: BeatTime(240),
-                        value: 1.0,
-                        curve: 0.0,
-                    },
+                    Breakpoint::new(BeatTime::ZERO, 0.0),
+                    Breakpoint::new(BeatTime(240), 1.0),
                 ],
             }));
         project.outputs[0].output.as_mut().unwrap().stage.frame_rate = 30.0;
@@ -456,11 +444,7 @@ mod tests {
             region: None,
             points: [(0, 0.0), (480, 1.0), (1920, 0.0)]
                 .into_iter()
-                .map(|(t, value)| Breakpoint {
-                    time: BeatTime(t),
-                    value,
-                    curve: 0.0,
-                })
+                .map(|(t, value)| Breakpoint::new(BeatTime(t), value))
                 .collect(),
         })];
         p.validate().unwrap();
@@ -546,11 +530,7 @@ mod tests {
                 points: [0, 240]
                     .into_iter()
                     .zip(values)
-                    .map(|(time, value)| Breakpoint {
-                        time: BeatTime(time),
-                        value,
-                        curve: 0.0,
-                    })
+                    .map(|(time, value)| Breakpoint::new(BeatTime(time), value))
                     .collect(),
             })
         };

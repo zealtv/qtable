@@ -133,12 +133,9 @@ pub fn shape_points(
                 (Shape::RampOut, 0) => link.before,
                 _ => min + level * (max - min),
             };
-            Breakpoint {
-                time: BeatTime((phase * span as f64).round() as u64),
-                value: whole(value),
-                // The span's last point has no segment of its own to curve.
-                curve: if i == last { 0.0 } else { curve },
-            }
+            let time = BeatTime((phase * span as f64).round() as u64);
+            // The span's last point has no segment of its own to curve.
+            Breakpoint::new(time, whole(value)).curved(if i == last { 0.0 } else { curve })
         })
         .collect()
 }

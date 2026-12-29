@@ -111,11 +111,7 @@ fn launch_order_with(automated: bool, b_delay: f64, a_delay: f64, shared: bool) 
                         parameter: ParameterKey(key),
                         field: FieldKey("value".into()),
                     },
-                    points: vec![Breakpoint {
-                        time: BeatTime::ZERO,
-                        value: 0.25,
-                        curve: 0.0,
-                    }],
+                    points: vec![Breakpoint::new(BeatTime::ZERO, 0.25)],
                 }));
             }
             track.slots[0].clip = Some(clip);
@@ -313,16 +309,8 @@ fn backlog_project(port: u16, bundle: bool) -> Project {
                 field: FieldKey("value".into()),
             },
             points: vec![
-                Breakpoint {
-                    time: BeatTime::ZERO,
-                    value: 0.0,
-                    curve: 0.0,
-                },
-                Breakpoint {
-                    time: BeatTime(WRAP),
-                    value: 1.0,
-                    curve: 0.0,
-                },
+                Breakpoint::new(BeatTime::ZERO, 0.0),
+                Breakpoint::new(BeatTime(WRAP), 1.0),
             ],
         }));
     }

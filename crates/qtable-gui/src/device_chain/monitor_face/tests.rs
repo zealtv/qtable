@@ -124,7 +124,26 @@ fn arguments_read_as_the_clip_editor_reads_them() {
         ]),
         "0.50 -3 go true 0.123"
     );
+    let colour = |alpha| qtable_engine::sent::OscColor {
+        red: 255,
+        green: 136,
+        blue: 0,
+        alpha,
+    };
+    let colours = [255, 128].map(|alpha| OscType::Color(colour(alpha)));
+    assert_eq!(args_text(&colours), "#FF8800 #FF880080");
     assert_eq!(args_text(&[]), "");
+}
+
+#[test]
+fn text_that_would_read_as_a_colour_is_in_quotes() {
+    let text = |text: &str| args_text(&[OscType::String(text.into())]);
+    assert_eq!(text("#FF8800"), "\"#FF8800\"");
+    assert_eq!(text("#ff880080"), "\"#ff880080\"");
+    // Other text is written bare, as it was, a number's too.
+    for bare in ["go", "#1", "#FF88", "1", "true", "two words", ""] {
+        assert_eq!(text(bare), bare);
+    }
 }
 
 #[test]
@@ -638,6 +657,7 @@ fn an_envelope_turns_the_monitor_off_and_its_switch_overrides_the_envelope() {
         field: field.clone(),
         value: 0.0,
         state: AutomationState::Following,
+        clip: None,
     }];
     let shown = |app: &App| {
         let device = app.project().device(id).unwrap().1;

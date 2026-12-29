@@ -94,11 +94,7 @@ fn automate(p: &mut Project, argument: ArgumentRef, points: &[(u64, f64)]) {
         region: None,
         points: points
             .iter()
-            .map(|&(time, value)| Breakpoint {
-                time: BeatTime(time),
-                value,
-                curve: 0.0,
-            })
+            .map(|&(time, value)| Breakpoint::new(BeatTime(time), value))
             .collect(),
     }));
     p.validate().unwrap();

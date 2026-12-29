@@ -28,6 +28,12 @@ pub(crate) enum MenuTarget {
         subject: crate::info::Subject,
         revision: u64,
     },
+    /// A chip of a colour's palette, by its place.
+    Chip {
+        key: crate::device_chain::surface_face::FaceField,
+        place: usize,
+        revision: u64,
+    },
     /// A point, a hit, lane space or a time selection in a clip-editor canvas.
     Content(crate::inspector::event_editor::menu::ContentTarget),
     Header(TrackId),
@@ -451,13 +457,17 @@ pub(crate) fn current_entries(app: &App, target: MenuTarget) -> Vec<Entry> {
             let field = (revision == app.engine.project_revision())
                 .then(|| crate::parameter_gesture::subject_field(app, &subject))
                 .flatten();
-            let enabled = field.as_ref().is_some_and(|field| {
-                crate::parameter_gesture::automation_state(app, field).overridden()
-            });
+            // A control over several arguments gives them all back together.
+            let played =
+                (field.as_ref()).map(|field| crate::parameter_gesture::played_with(app, field));
+            let enabled = played
+                .iter()
+                .flatten()
+                .any(|field| crate::parameter_gesture::automation_state(app, field).overridden());
             let mut entries = vec![command(
                 "Re-Enable Automation",
                 "",
-                Message::ReEnableAutomation(field.clone()),
+                Message::ReEnableAutomation(played),
                 Id::ReEnableAutomation,
                 enabled,
             )];
@@ -496,6 +506,11 @@ pub(crate) fn current_entries(app: &App, target: MenuTarget) -> Vec<Entry> {
             entries.extend(entry_menu::rows_of(app, &subject));
             entries
         }
+        MenuTarget::Chip {
+            key,
+            place,
+            revision,
+        } => crate::device_chain::surface_face::colour::chip_rows(app, &key, place, revision),
         MenuTarget::SurfaceEntry(id, key) => entry_menu::rows(app, id, &key),
         MenuTarget::TriggerRow(id, key) => {
             crate::device_chain::triggers_face::menu_rows(app, id, &key)
@@ -829,7 +844,7 @@ fn lane_entries(app: &App, target: crate::inspector::event_editor::lanes::Target
         entries.push(command(
             "Re-Enable Automation",
             "",
-            Message::ReEnableAutomation(Some(field.clone())),
+            Message::ReEnableAutomation(Some(vec![field.clone()])),
             Id::ReEnableAutomation,
             crate::parameter_gesture::automation_state(app, &field).overridden(),
         ));

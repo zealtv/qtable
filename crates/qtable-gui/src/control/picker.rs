@@ -335,6 +335,17 @@ where
             return None;
         }
         state.lent = state.at;
+        // A box may be narrower than what its list offers, which would then break over two lines.
+        let face = super::measure::Face {
+            size: self.text_size,
+            font: self.font,
+            shaping: iced::advanced::text::Shaping::default(),
+        };
+        let words = self.options.iter().map(ToString::to_string);
+        let widest = words
+            .map(|word| super::measure::width_kept(&word, face))
+            .fold(0.0, f32::max);
+        let widest = (widest + self.padding.left + self.padding.right).ceil();
         let list = menu::Menu::new(
             &mut state.list,
             &state.rows,
@@ -343,7 +354,7 @@ where
             Some(&|row| Pointed::At(row.index)),
             &self.menu_class,
         )
-        .width(layout.bounds().width)
+        .width(layout.bounds().width.max(widest))
         .padding(self.padding)
         .font(self.font)
         .text_size(self.text_size)

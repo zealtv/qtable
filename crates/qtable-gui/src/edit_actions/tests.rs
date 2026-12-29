@@ -157,3 +157,53 @@ fn a_shared_definition_edit_adds_its_reach_to_what_it_converted() {
         Some("Edited the definition shared by 2 Surfaces")
     );
 }
+
+#[test]
+fn lanes_joined_with_something_lost_say_what() {
+    let report = EditReport {
+        converted_points: 12,
+        joined_loops: 1,
+        joined_held: 2,
+        ..EditReport::default()
+    };
+    assert_eq!(
+        conversions_text(&report, false).as_deref(),
+        Some(
+            "Converted 12 envelope points; 1 lane with its own loop joined as one pass plays it; \
+             2 arguments with no lane joined at their Surfaces' values"
+        )
+    );
+}
+
+#[test]
+fn a_row_write_says_how_many_smooth_points_became_corners() {
+    let said = |cornered_points, removed_points| {
+        let report = EditReport {
+            cornered_points,
+            removed_points,
+            ..EditReport::default()
+        };
+        conversions_text(&report, false)
+    };
+    assert_eq!(said(0, 0), None);
+    assert_eq!(
+        said(1, 0).as_deref(),
+        Some("1 Smooth point became a corner")
+    );
+    let said = said(4, 1).unwrap();
+    assert!(said.ends_with("; 4 Smooth points became corners"), "{said}");
+}
+
+#[test]
+fn a_row_write_says_how_many_fades_of_a_colour_became_wheel_fades() {
+    let said = |wheel_fades| {
+        let report = EditReport {
+            wheel_fades,
+            ..EditReport::default()
+        };
+        conversions_text(&report, false)
+    };
+    assert_eq!(said(0), None);
+    assert_eq!(said(1).as_deref(), Some("1 fade became a Wheel fade"));
+    assert_eq!(said(3).as_deref(), Some("3 fades became Wheel fades"));
+}

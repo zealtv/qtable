@@ -97,11 +97,7 @@ fn automate(p: &mut Project, device: DeviceId, points: &[(u64, f64)]) {
         region: None,
         points: points
             .iter()
-            .map(|&(time, value)| Breakpoint {
-                time: BeatTime(time),
-                value,
-                curve: 0.0,
-            })
+            .map(|&(time, value)| Breakpoint::new(BeatTime(time), value))
             .collect(),
     }));
     p.validate().unwrap();
@@ -546,11 +542,7 @@ fn a_lane_on_the_variable_follows_its_set_of_values() {
         p[CHASE].slots[0].clip.as_mut().unwrap().lanes.last_mut()
     {
         envelope.points = [(0, 0.0), (240, 1.0), (480, 2.0)]
-            .map(|(time, value)| Breakpoint {
-                time: BeatTime(time),
-                value,
-                curve: 0.0,
-            })
+            .map(|(time, value)| Breakpoint::new(BeatTime(time), value))
             .to_vec();
     }
     p.validate().unwrap();

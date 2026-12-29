@@ -385,6 +385,7 @@ fn an_envelope_lane_menu_offers_re_enable_only_while_that_argument_is_overridden
             field: volume.clone(),
             value: 0.5,
             state,
+            clip: None,
         }];
     };
     assert!(!entry(&app, volume_row).unwrap().0, "nothing is driving it");
@@ -398,7 +399,7 @@ fn an_envelope_lane_menu_offers_re_enable_only_while_that_argument_is_overridden
     assert!(enabled);
     assert!(matches!(
         message,
-        crate::messages::Message::ReEnableAutomation(Some(ref sent)) if *sent == volume
+        crate::messages::Message::ReEnableAutomation(Some(ref sent)) if sent[..] == [volume.clone()]
     ));
     // Another lane's entry stays disabled: the override belongs to Volume alone.
     let other = rows

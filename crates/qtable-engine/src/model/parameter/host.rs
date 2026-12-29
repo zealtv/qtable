@@ -55,6 +55,8 @@ pub struct ParameterInfo<'a> {
     /// None is the identity: the pipeline passes the value through.
     pub mapping: Option<Mapping>,
     pub enabled: bool,
+    /// The two ends of each span among the arguments (`JointKind::Span`), by position.
+    pub spans: Vec<[usize; 2]>,
 }
 impl ParameterInfo<'_> {
     /// The one name for an argument: a parameter with several arguments names each after both,
@@ -99,6 +101,8 @@ pub struct FieldInfo<'a> {
     /// An Enum's options: the definition's, or a list a kind makes as it answers (a path
     /// variable's names).
     pub options: Cow<'a, [EnumOption]>,
+    /// Whether a colour sent as text says its alpha (`Conversion::alpha`).
+    pub alpha: bool,
     pub threshold: f64,
     pub axis: Axis,
     /// The variable whose value the argument sends (`FieldDef::variable`): it then has no control
@@ -111,6 +115,7 @@ impl FieldInfo<'_> {
             value_type: self.value_type,
             control: self.control,
             option_count: self.options.len(),
+            alpha: self.alpha,
         }
     }
     /// The names of the values a discrete argument takes, in index order: a Toggle's "Off" and
@@ -470,8 +475,14 @@ impl Project {
             checked_parameters.push((target, checked));
         }
         require(!checked_parameters.is_empty(), "no parameters supplied")?;
-        for (target, checked) in checked_parameters {
-            self.write_parameter_values(&target, &checked);
+        for (target, checked) in &checked_parameters {
+            self.write_parameter_values(target, checked);
+        }
+        for (target, _) in &checked_parameters {
+            let pushed = self.pushed_ends(target, |end| keys.contains(end));
+            if !pushed.is_empty() {
+                self.write_parameter_values(target, &pushed);
+            }
         }
         Ok(())
     }

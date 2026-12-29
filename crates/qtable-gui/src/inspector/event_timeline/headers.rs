@@ -3,6 +3,8 @@
 use super::*;
 use crate::control::theme::ink_on;
 use crate::control::{Theme, measure};
+use crate::inspector::lane_kind;
+use crate::inspector::lane_row::{paint, strip};
 use qtable_engine::model::Breakpoint;
 
 /// Where a header's automation dot sits, and how far from it a click still counts.
@@ -189,7 +191,6 @@ pub(super) fn header(frame: &mut Frame, timeline: &Timeline, row: usize, chosen:
         ),
     );
     if let Some(group) = lane.kind.group() {
-        // Shapes outside the clip: inside it a path is drawn from the clip's corner, text isn't.
         // Closed it points right, at the name; open it points down, at the rows' lanes.
         let open = timeline.model.is_open(row);
         frame.fill(
@@ -270,9 +271,50 @@ pub(super) fn header(frame: &mut Frame, timeline: &Timeline, row: usize, chosen:
         );
     });
     if let Some(live) = live {
-        let content = envelope.value_text(live.value);
-        let (width, height) = (label - 24.0 - 8.0, 18.0);
-        let origin = Point::new(label - 8.0 - width, y + lane.height - height - 6.0);
+        let held = timeline
+            .context
+            .held
+            .get(row)
+            .map_or(&[][..], |held| &held[..]);
+        let content = match held {
+            [] => envelope.value_text(live.value),
+            _ => envelope.values_text(held),
+        };
+        let height = 18.0;
+        let foot = y + lane.height - 6.0;
+        let room = label - 24.0 - 8.0;
+        if envelope.row.painted() && held.len() == envelope.row.lane.numbers.len() {
+            // The colour now, where another lane has its value.
+            let width = label - 24.0 - 8.0;
+            let area = Rectangle::new(
+                Point::new(label - 8.0 - width, foot - height),
+                Size::new(width, height),
+            );
+            let numbers = std::array::from_fn(|number| held[number]);
+            let bar = crate::control::colour::Bar {
+                colour: qtable_engine::model::colour_of(numbers),
+                clip: None,
+            };
+            bar.draw(frame, area, &timeline.theme, Default::default());
+            return;
+        }
+        let thumbnail = envelope.row.lane.kind.map(lane_kind::of).filter(|kind| {
+            let least = measure::width(&content, face()) + 2.0 * 6.0;
+            !kind.banded()
+                && !envelope.points.is_empty()
+                && room - THUMBNAIL - THUMBNAIL_GAP >= least
+        });
+        if let Some(kind) = thumbnail {
+            let at = Point::new(label - 8.0 - THUMBNAIL, foot + 3.0 - THUMBNAIL);
+            let bounds = Rectangle::new(at, Size::new(THUMBNAIL, THUMBNAIL));
+            let extent = crate::inspector::clip_markers::extent(&timeline.clip, timeline.signature);
+            let runs = envelope.row.runs(&envelope.points, extent);
+            let ink = ink(&timeline.theme, Some(live));
+            kind.thumbnail(frame, &timeline.theme, bounds, &runs, ink);
+        }
+        let beside = thumbnail.map_or(0.0, |_| THUMBNAIL + THUMBNAIL_GAP);
+        let width = room - beside;
+        let origin = Point::new(label - 8.0 - beside - width, foot - height);
         frame.fill(
             &Path::rounded_rectangle(
                 origin,
@@ -294,6 +336,9 @@ pub(super) fn header(frame: &mut Frame, timeline: &Timeline, row: usize, chosen:
     }
 }
 
+/// The picture of a control's lane in its header, and the room between it and the value.
+const THUMBNAIL: f32 = 26.0;
+const THUMBNAIL_GAP: f32 = 6.0;
 /// Where a group header's name starts, right of its triangle.
 const GROUP_NAME_X: f32 = 20.0;
 /// How far a group header's triangle takes a press, from the column's left and the lane's top:
@@ -463,17 +508,57 @@ fn curve(
         return;
     }
     let colour = ink(&timeline.theme, timeline.live.get(row).copied().flatten());
+    if lane.is_strip() {
+        let (theme, numbers) = (&timeline.theme, &envelope.row.lane);
+        let start = timeline.clip.start;
+        let at = |ticks| envelope.overview_position(start, ticks);
+        strip::paint(frame, theme, numbers, points, &lane, at);
+        if envelope.region.is_none() {
+            strip::stems(frame, theme, &lane, points, &[]);
+        }
+        return;
+    }
     if envelope.region.is_some() {
-        let path = envelope.overview_polyline(timeline.clip.start, &lane);
-        frame.stroke(
-            &path,
-            Stroke::default()
-                .with_color(crate::control::theme::faded(
-                    colour,
-                    crate::style::detail::NON_EDITABLE_ALPHA,
-                ))
-                .with_width(1.5),
+        let start = timeline.clip.start;
+        let colour = crate::control::theme::faded(colour, crate::style::detail::NON_EDITABLE_ALPHA);
+        let stroke = Stroke::default().with_color(colour).with_width(1.5);
+        frame.stroke(&envelope.overview_polyline(start, &lane), stroke);
+        if envelope.row.banded() {
+            let high = envelope.on(1).overview_polyline(start, &lane);
+            frame.stroke(&high, stroke);
+            paint::band(frame, &envelope.overview_band(start, &lane), colour);
+        }
+        return;
+    }
+    if envelope.row.lane.kind.is_some() {
+        let lanes = timeline.number_lanes(row, layout);
+        let top = RULER_HEIGHT + timeline.model.rows[row].top;
+        let foot = top + timeline.model.rows[row].height;
+        let theme = &timeline.theme;
+        if envelope.row.banded() {
+            // Its dots are always drawn, one over the other, so that a stem would only fill the band.
+            paint::shared(frame, theme, envelope, &lanes, points, (colour, 1.5));
+            let seen = points
+                .iter()
+                .filter(|p| lane.time.shows(p.time, POINT_RADIUS));
+            for point in seen {
+                for lane in &lanes {
+                    let at = Point::new(lane.x(point.time), lane.y(lane.number(point)));
+                    frame.fill(&Path::circle(at, POINT_RADIUS), colour);
+                }
+            }
+            return;
+        }
+        paint::stems(
+            frame,
+            theme,
+            &lane,
+            points,
+            (colour, &[]),
+            (top, foot),
+            false,
         );
+        paint::shared(frame, theme, envelope, &lanes, points, (colour, 1.5));
         return;
     }
     let path = envelope.polyline(
@@ -493,7 +578,7 @@ fn curve(
     {
         frame.fill(
             &Path::circle(
-                Point::new(lane.x(point.time), lane.y(point.value)),
+                Point::new(lane.x(point.time), lane.y(lane.number(point))),
                 POINT_RADIUS,
             ),
             colour,
@@ -522,19 +607,40 @@ pub(super) fn curves(
 /// The point being dragged, over the cached curves: its lane drawn from the gesture's list
 /// (the list a release would commit), and a ring on the dragged or selected point.
 pub(super) fn points(frame: &mut Frame, timeline: &Timeline, state: &State, layout: &Layout) {
-    let ring = |frame: &mut Frame,
-                row: usize,
-                lane: &crate::inspector::point_gesture::Lane,
-                point: &Breakpoint| {
+    let ring = |frame: &mut Frame, row: usize, point: &Breakpoint| {
         let colour = ink(&timeline.theme, timeline.live.get(row).copied().flatten());
-        let at = Point::new(lane.x(point.time), lane.y(point.value));
-        frame.stroke(
-            &Path::circle(at, RING_RADIUS),
-            Stroke::default()
-                .with_color(timeline.theme.control_foreground)
-                .with_width(1.5),
-        );
-        frame.fill(&Path::circle(at, POINT_RADIUS), colour);
+        let lanes = timeline.number_lanes(row, layout);
+        if let [lane] = &lanes[..]
+            && lane.is_strip()
+        {
+            let point = std::slice::from_ref(point);
+            strip::stems(frame, &timeline.theme, lane, point, &[0]);
+            return;
+        }
+        if let ([lane, _, ..], Some(shown)) = (&lanes[..], timeline.model.rows.get(row)) {
+            let top = RULER_HEIGHT + shown.top;
+            let ends = (top, top + shown.height);
+            let point = std::slice::from_ref(point);
+            paint::stems(
+                frame,
+                &timeline.theme,
+                lane,
+                point,
+                (colour, &[0]),
+                ends,
+                false,
+            );
+        }
+        for lane in &lanes {
+            let at = Point::new(lane.x(point.time), lane.y(lane.number(point)));
+            frame.stroke(
+                &Path::circle(at, RING_RADIUS),
+                Stroke::default()
+                    .with_color(timeline.theme.control_foreground)
+                    .with_width(1.5),
+            );
+            frame.fill(&Path::circle(at, POINT_RADIUS), colour);
+        }
     };
     if let Some(paint) = &state.paint
         && let Some(preview) = paint.painting.preview()
@@ -544,11 +650,10 @@ pub(super) fn points(frame: &mut Frame, timeline: &Timeline, state: &State, layo
     }
     if let Some(drag) = timeline.point_drag(state)
         && let Some(preview) = drag.gesture.preview()
-        && let Some(lane) = timeline.lane(drag.row, layout)
     {
         curve(frame, timeline, layout, drag.row, preview);
         if let Some(grabbed) = drag.gesture.grabbed().and_then(|i| preview.get(i)) {
-            ring(frame, drag.row, &lane, grabbed);
+            ring(frame, drag.row, grabbed);
         }
         return;
     }
@@ -559,10 +664,10 @@ pub(super) fn points(frame: &mut Frame, timeline: &Timeline, state: &State, layo
                 .rows
                 .iter()
                 .position(|r| matches!(&r.kind, RowKind::Envelope(e) if e.target == *target))
-                && let Some(lane) = timeline.lane(row, layout)
-                && let Some(point) = lane.points().get(*index)
+                && let Some(envelope) = timeline.envelope(row)
+                && let Some(point) = envelope.points.get(*index)
             {
-                ring(frame, row, &lane, point);
+                ring(frame, row, point);
             }
         }
         return;
@@ -574,10 +679,10 @@ pub(super) fn points(frame: &mut Frame, timeline: &Timeline, state: &State, layo
             .rows
             .iter()
             .position(|r| matches!(&r.kind, RowKind::Envelope(e) if Some(&e.target) == timeline.envelope.as_ref()))
-        && let Some(lane) = timeline.lane(row, layout)
-        && let Some(point) = lane.points().get(index)
+        && let Some(envelope) = timeline.envelope(row)
+        && let Some(point) = envelope.points.get(index)
     {
-        ring(frame, row, &lane, point);
+        ring(frame, row, point);
     }
 }
 
@@ -589,7 +694,7 @@ pub(super) fn hovered_points(
     colour: iced::Color,
 ) {
     for point in points {
-        let at = Point::new(lane.x(point.time), lane.y(point.value));
+        let at = Point::new(lane.x(point.time), lane.y(lane.number(point)));
         frame.fill(&Path::circle(at, POINT_RADIUS), colour);
     }
 }
@@ -606,16 +711,21 @@ pub(super) fn guides(frame: &mut Frame, timeline: &Timeline, layout: &Layout) {
         if !envelope.points.is_empty() {
             continue;
         }
-        let y = timeline.lane(row, layout).map_or(0.0, |l| l.y(live.value));
-        frame.rule_dashed(
-            Point::new(layout.label, y),
-            Point::new(layout.label + layout.span(), y),
-            crate::control::theme::faded(
-                ink(&timeline.theme, Some(live)),
-                crate::style::detail::DIM_ALPHA,
-            ),
-            1.0,
-            &[2.0, 4.0],
-        );
+        for lane in timeline.number_lanes(row, layout) {
+            let y = match lane.is_strip() {
+                true => lane.plot.top + lane.plot.height / 2.0,
+                false => lane.y(lane.line_at(0.0).unwrap_or(live.value)),
+            };
+            frame.rule_dashed(
+                Point::new(layout.label, y),
+                Point::new(layout.label + layout.span(), y),
+                crate::control::theme::faded(
+                    ink(&timeline.theme, Some(live)),
+                    crate::style::detail::DIM_ALPHA,
+                ),
+                1.0,
+                &[2.0, 4.0],
+            );
+        }
     }
 }

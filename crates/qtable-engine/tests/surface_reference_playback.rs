@@ -106,16 +106,8 @@ fn automate_opacity(p: &mut Project) {
             field: FieldKey("f1".into()),
         },
         points: vec![
-            Breakpoint {
-                time: BeatTime(0),
-                value: 0.2,
-                curve: 0.0,
-            },
-            Breakpoint {
-                time: BeatTime(4 * BEAT),
-                value: 1.0,
-                curve: 0.0,
-            },
+            Breakpoint::new(BeatTime(0), 0.2),
+            Breakpoint::new(BeatTime(4 * BEAT), 1.0),
         ],
     }));
 }

@@ -14,9 +14,14 @@
 //! sends the message and the word `sends`, with what fills a value named before it in its box. Short
 //! of room, that one gives up a note first (a shorter form of it before it goes), then the name, then
 //! the front of the address; the boxes stay, and so does the word unless it is to go first (`Sends`).
-use super::path_field::{Ownership, Para, Segment, measure_kept, paragraph, shown_spans};
+//!
+//! While the values change the line stands still: each value keeps the room it can need (`steady::Room`), an
+//! address with a value in it the room of its widest, and what gives way is decided by those rooms and not by
+//! what the values read now.
+use super::measure::{Face, Para, shaped_kept};
+use super::path_field::{Ownership, Segment, measure_kept, steady_spans};
+use super::steady::{self, DECIMALS, LEAST_DECIMALS, Laid, Room};
 use super::{ControlKind, Interaction, Look, SizeRole, State, Theme};
-use iced::advanced::text::Paragraph as _;
 use iced::advanced::widget::Tree;
 use iced::advanced::{Layout, Widget, layout, renderer};
 use iced::{Color, Element, Length, Pixels, Point, Rectangle, Renderer, Size, mouse};
@@ -63,6 +68,8 @@ pub(crate) struct ReadValue {
     pub ink: Ink,
     /// What fills the value, named before it in its box. A line without boxes leaves it out.
     pub from: Option<String>,
+    /// The room it keeps while it changes.
+    pub room: Room,
 }
 
 impl From<(String, Ink)> for ReadValue {
@@ -71,6 +78,7 @@ impl From<(String, Ink)> for ReadValue {
             text,
             ink,
             from: None,
+            room: Room::Own,
         }
     }
 }
@@ -108,7 +116,12 @@ pub(crate) enum Note {
     Next(String),
     /// At the line's right end, in the ink of a parent, whole or else in its shorter form. The line then
     /// fills the width it is given.
-    End { whole: String, short: String },
+    End {
+        whole: String,
+        short: String,
+        /// Each as its numbers make it widest: one that doesn't fit then isn't shown at all.
+        widest: [String; 2],
+    },
 }
 
 #[cfg(test)]
@@ -159,8 +172,8 @@ impl<S> ControlKind for PathReadout<S> {
 /// One line of inked spans that fits the width it is given (see the module's note).
 pub(crate) struct SpanLine {
     address: Vec<Segment>,
-    /// The values and the `+N`, each with its leading space.
-    tail: Vec<(String, Color)>,
+    /// The values and the `+N`, each to stand a space after what is before it.
+    tail: Vec<ReadValue>,
     short: Short,
     /// A box per value, with the values they hold; `tail` is then empty.
     boxed: Option<(Boxed, Vec<ReadValue>, Vec<String>)>,
@@ -179,8 +192,14 @@ pub(crate) struct SpanLine {
 pub(crate) struct Piece {
     pub(crate) text: String,
     pub(crate) colour: Color,
+    /// The room its text keeps.
+    room: Room,
+    /// What is left of that room, where the line cuts it.
+    cut: Option<f32>,
     /// The gap before it.
     before: f32,
+    /// The room it leaves after it: an address that reads wider with other values in it.
+    after: f32,
     /// It is the first or the last text of a value's box.
     opens: bool,
     closes: bool,
@@ -195,7 +214,10 @@ impl Piece {
         Self {
             text: text.into(),
             colour,
+            room: Room::Own,
+            cut: None,
             before,
+            after: 0.0,
             opens: false,
             closes: false,
             dot: false,
@@ -206,7 +228,26 @@ impl Piece {
     /// The width it takes besides its text's own.
     fn around(&self) -> f32 {
         let edges = u8::from(self.opens) + u8::from(self.closes);
-        self.before + f32::from(edges) * BOX_PADDING + self.dotted()
+        self.before + self.after + f32::from(edges) * BOX_PADDING + self.dotted()
+    }
+
+    /// Its text in its room.
+    fn laid(&self, size: Pixels) -> Laid {
+        let face = Face::value(size);
+        match self.cut {
+            Some(width) => self.room.lay_cut(&self.text, width, face),
+            None => self.room.lay(&self.text, face),
+        }
+    }
+
+    /// The width it takes, all told.
+    fn width(&self, size: Pixels) -> f32 {
+        let text = match (&self.room, self.cut) {
+            (Room::Own, _) => measure_kept(&self.text, size),
+            (_, Some(width)) => width,
+            _ => self.laid(size).width,
+        };
+        text + self.around()
     }
 
     /// The room its dot takes, before the text.
@@ -241,15 +282,10 @@ impl SpanLine {
             .boxed
             .clone()
             .map(|boxed| (boxed, kind.values.clone(), after.clone()));
-        let mut tail: Vec<(String, Color)> = kind
-            .values
-            .iter()
-            .filter(|_| boxed.is_none())
-            .map(|v| (format!(" {}", v.text), v.ink.colour(&theme, enabled)))
-            .collect();
+        let mut tail = Vec::new();
         if boxed.is_none() {
-            let dim = Ink::Dim.colour(&theme, enabled);
-            tail.extend(after.into_iter().map(|text| (format!(" {text}"), dim)));
+            tail.clone_from(&kind.values);
+            tail.extend(after.into_iter().map(|text| (text, Ink::Dim).into()));
         }
         Self {
             address: kind.address.clone(),
@@ -269,16 +305,14 @@ impl SpanLine {
     pub(crate) fn pieces(&self, budget: f32) -> Vec<Piece> {
         match &self.boxed {
             Some((boxed, values, after)) => self.boxed_pieces(boxed, values, after, budget),
-            None => (self.spans(budget).into_iter())
-                .map(|(text, colour)| Piece::new(text, colour, 0.0))
-                .collect(),
+            None => self.flat_pieces(budget),
         }
     }
 
     /// The boxes and all that fits `budget` beside them. What is to outlast the front of the address (`sends`
     /// always, or a kept name) takes its room first, then the address, and then `sends`, the name and the note
     /// each stand only beside all before them. So the note goes first and the address's front last. Boxes that
-    /// don't fit alone are cut at their end.
+    /// don't fit alone have their numbers rounded to fewer decimals, and are then cut at their end.
     fn boxed_pieces(
         &self,
         boxed: &Boxed,
@@ -287,8 +321,7 @@ impl SpanLine {
         budget: f32,
     ) -> Vec<Piece> {
         let text = |s: &str| measure_kept(s, self.size);
-        let width =
-            |pieces: &[Piece]| -> f32 { pieces.iter().map(|p| text(&p.text) + p.around()).sum() };
+        let width = |pieces: &[Piece]| -> f32 { pieces.iter().map(|p| p.width(self.size)).sum() };
         let ink = |ink: Ink| ink.colour(&self.theme, self.enabled);
         let whole = Ink::Value;
         let mut tail: Vec<Piece> = Vec::new();
@@ -305,18 +338,28 @@ impl SpanLine {
                 last.opens = true;
             }
             last.closes = true;
+            last.room = value.room.clone();
             last.dot = value.ink == Ink::Point;
             tail.push(last);
         }
         let after = after.iter();
         tail.extend(after.map(|text| Piece::new(text.as_str(), ink(Ink::Dim), BOX_GAP)));
-        let address = |segments: Vec<(String, Ownership)>| -> Vec<Piece> {
-            (segments.into_iter())
-                .map(|(s, ownership)| Piece::new(s, ownership.ink(&self.theme, self.enabled), 0.0))
-                .collect()
+        let taken = if boxed.sends == Sends::Always {
+            text(SENDS) + BOX_GAP
+        } else {
+            0.0
         };
+        // Too short for every box: all the numbers give up decimals before a box is cut.
+        for most in (LEAST_DECIMALS..DECIMALS).rev() {
+            if width(&tail) + taken <= budget {
+                break;
+            }
+            for piece in &mut tail {
+                piece.room = piece.room.with_decimals(most);
+            }
+        }
         // Each text is measured once where all fits, since a line is laid out on every frame.
-        let spans = |room: f32| address(shown_spans(&self.address, room, self.size));
+        let spans = |room: f32| self.address_pieces(&self.address, room);
         let mut head = spans(f32::INFINITY);
         let full = width(&head);
         let mut room = budget - width(&tail);
@@ -363,15 +406,20 @@ impl SpanLine {
             let parent = Ownership::Parent.ink(&self.theme, self.enabled);
             let forms = match &boxed.note {
                 Some(Note::Next(text)) => vec![Piece::new(text.as_str(), ink(whole), NAME_GAP)],
-                Some(Note::End { whole, short }) => [whole, short]
-                    .map(|form| Piece {
+                Some(Note::End {
+                    whole,
+                    short,
+                    widest: [widest, shortest],
+                }) => [(whole, widest), (short, shortest)]
+                    .map(|(form, widest)| Piece {
                         at_end: true,
+                        room: Room::Widest(vec![widest.clone()]),
                         ..Piece::new(form.as_str(), parent, NAME_GAP)
                     })
                     .into(),
                 None => Vec::new(),
             };
-            let fits = |n: &Piece| text(&n.text) + n.before <= room;
+            let fits = |n: &Piece| n.width(self.size) <= room;
             tail.extend(forms.into_iter().find(fits));
         }
         let mut pieces = head;
@@ -386,13 +434,27 @@ impl SpanLine {
         }
     }
 
+    /// `segments` as they fit `room`, with what they would take more at their widest after the last.
+    fn address_pieces(&self, segments: &[Segment], room: f32) -> Vec<Piece> {
+        let (spans, widest) = steady_spans(segments, room, self.size);
+        let ink = |ownership: Ownership| ownership.ink(&self.theme, self.enabled);
+        let mut pieces: Vec<Piece> = (spans.into_iter())
+            .map(|(text, ownership)| Piece::new(text, ink(ownership), 0.0))
+            .collect();
+        let now: f32 = pieces.iter().map(|p| p.width(self.size)).sum();
+        if let Some(last) = pieces.last_mut() {
+            last.after = (widest - now).max(0.0);
+        }
+        pieces
+    }
+
     /// `pieces` as far as they fit `budget`, the last one cut with an ellipsis.
     fn cut(&self, pieces: Vec<Piece>, budget: f32) -> Vec<Piece> {
         let text = |s: &str| measure_kept(s, self.size);
         let mut left = budget;
         let mut shown = Vec::new();
         for mut piece in pieces {
-            let width = text(&piece.text) + piece.around();
+            let width = piece.width(self.size);
             if width <= left {
                 left -= width;
                 shown.push(piece);
@@ -401,12 +463,23 @@ impl SpanLine {
             // Cut here, closing the box it stands in.
             let boxed = piece.opens || shown.last().is_some_and(|p: &Piece| p.opens && !p.closes);
             piece.closes = boxed;
-            let room = left - piece.around();
+            piece.after = 0.0;
+            let mut room = left - piece.around();
+            if !boxed && room < text(CUT) {
+                // The ellipsis may stand in the gap.
+                room += piece.before;
+                piece.before = 0.0;
+            }
+            if piece.room != Room::Own && room >= text(CUT) {
+                piece.cut = Some(room);
+                shown.push(piece);
+                break;
+            }
             // The longest start that fits, or none at all beside the ellipsis, by bisection.
             let ends = piece.text.char_indices().map(|(at, c)| at + c.len_utf8());
             let ends: Vec<usize> = std::iter::once(0).chain(ends).collect();
-            let fit =
-                ends.partition_point(|&end| text(&format!("{}{CUT}", &piece.text[..end])) <= room);
+            let fits = |end: &usize| text(&format!("{}{CUT}", &piece.text[..*end])) <= room;
+            let fit = ends.partition_point(fits);
             if let Some(last) = fit.checked_sub(1) {
                 piece.text.truncate(ends[last]);
                 piece.text.push_str(CUT);
@@ -421,11 +494,10 @@ impl SpanLine {
         shown
     }
 
-    /// The spans as they fit `budget`: the whole line; else the leading Paths shortened from
+    /// The line without boxes as it fits `budget`: whole; else the leading Paths shortened from
     /// the left; else `...` for them and the rest cut at its end, or nothing at all when the
     /// read-out gives way.
-    pub(crate) fn spans(&self, budget: f32) -> Vec<(String, Color)> {
-        let width = |s: &str| measure_kept(s, self.size);
+    fn flat_pieces(&self, budget: f32) -> Vec<Piece> {
         let ink = |ownership: Ownership| ownership.ink(&self.theme, self.enabled);
         // The lane's own piece and what follows it are kept whole as long as they can be.
         let split = self
@@ -434,75 +506,93 @@ impl SpanLine {
             .position(|s| s.ownership == Ownership::Own)
             .unwrap_or(self.address.len());
         let (paths, own) = self.address.split_at(split);
-        let rest: Vec<(String, Color)> = own
+        let space = measure_kept(" ", self.size);
+        let value = |value: &ReadValue| Piece {
+            room: value.room.clone(),
+            ..Piece::new(
+                value.text.as_str(),
+                value.ink.colour(&self.theme, self.enabled),
+                space,
+            )
+        };
+        let rest: Vec<Piece> = own
             .iter()
-            .map(|s| (s.path.clone(), ink(s.ownership)))
-            .chain(self.tail.iter().cloned())
+            .map(|s| Piece::new(s.path.as_str(), ink(s.ownership), 0.0))
+            .chain(self.tail.iter().map(value))
             .collect();
-        let rest_width: f32 = rest.iter().map(|(s, _)| width(s)).sum();
-        let dots = width("...");
+        let rest_width: f32 = rest.iter().map(|p| p.width(self.size)).sum();
+        let dots = measure_kept("...", self.size);
         let least = rest_width + if paths.is_empty() { 0.0 } else { dots };
         if self.short == Short::GiveWay && budget < least {
             return Vec::new();
         }
-        let paths: Vec<(String, Color)> = if paths.is_empty() {
+        let mut pieces = if paths.is_empty() {
             Vec::new()
         } else if budget - rest_width >= dots {
-            shown_spans(paths, budget - rest_width, self.size)
-                .into_iter()
-                .map(|(text, ownership)| (text, ink(ownership)))
-                .collect()
+            self.address_pieces(paths, budget - rest_width)
         } else if budget >= dots {
-            vec![("...".to_owned(), ink(Ownership::Inherited))]
+            vec![Piece::new("...", ink(Ownership::Inherited), 0.0)]
         } else {
             Vec::new()
         };
-        let mut left = budget - paths.iter().map(|(s, _)| width(s)).sum::<f32>();
-        let mut spans = paths;
-        for (text, colour) in rest {
-            let w = width(&text);
-            if w <= left {
-                left -= w;
-                spans.push((text, colour));
-                continue;
-            }
-            // Cut this span where it and the ellipsis still fit, and stop.
-            let mut cut = text;
-            while !cut.is_empty() && width(&format!("{cut}{CUT}")) > left {
-                cut.pop();
-            }
-            if width(&format!("{cut}{CUT}")) <= left {
-                spans.push((format!("{cut}{CUT}"), colour));
-            }
-            break;
-        }
-        spans
+        pieces.extend(rest);
+        self.cut(pieces, budget)
+    }
+
+    /// The texts of `flat_pieces`, each value after its space.
+    #[cfg(test)]
+    pub(crate) fn spans(&self, budget: f32) -> Vec<(String, Color)> {
+        let text = |piece: Piece| {
+            let space = if piece.before > 0.0 { " " } else { "" };
+            (format!("{space}{}", piece.text), piece.colour)
+        };
+        self.flat_pieces(budget).into_iter().map(text).collect()
     }
 }
 
-/// The texts of the lines a window shows, shaped, by size and words.
-type Texts = std::collections::HashMap<(u32, String), Para>;
-thread_local!(static TEXTS: std::cell::RefCell<Texts> = std::cell::RefCell::default());
-/// Several times what the lines in a window show at once. Past it, as after a while of values that
-/// change on every frame, the memory starts again.
-const MOST_TEXTS: usize = 512;
+/// Where each box stands and how wide it is, then where each text outside them does, dots included.
+#[cfg(test)]
+#[derive(Clone, Debug)]
+pub(crate) struct Places {
+    pub boxes: Vec<(f32, f32)>,
+    pub texts: Vec<f32>,
+}
 
-/// `content` shaped on one line, remembered. A line is laid out on every frame, with its pieces, their places and
-/// their inks worked out anew each time; only the shaping of a text, which costs far more than all of that, is kept.
-/// It is found by the text itself and its size, which decide all of it, so a line can't show words it no longer holds.
-fn shaped(content: &str, size: Pixels) -> Para {
-    TEXTS.with_borrow_mut(|texts| {
-        let key = (size.0.to_bits(), content.to_owned());
-        if let Some(kept) = texts.get(&key) {
-            return kept.clone();
+/// The same parts in the same places, to a hundredth of a pixel.
+#[cfg(test)]
+impl PartialEq for Places {
+    fn eq(&self, other: &Self) -> bool {
+        let near = |(a, b): (&f32, &f32)| (a - b).abs() < 0.01;
+        let ends = |places: &Self| -> Vec<f32> {
+            places.boxes.iter().flat_map(|(x, w)| [*x, *w]).collect()
+        };
+        self.boxes.len() == other.boxes.len()
+            && self.texts.len() == other.texts.len()
+            && ends(self).iter().zip(&ends(other)).all(near)
+            && self.texts.iter().zip(&other.texts).all(near)
+    }
+}
+
+#[cfg(test)]
+impl SpanLine {
+    /// The places of the line laid out `width` wide.
+    pub(crate) fn places(&mut self, width: f32) -> Places {
+        let limits = layout::Limits::new(Size::ZERO, Size::new(width, 20.0));
+        // A line measures its own texts; one renderer does for the many widths of a test.
+        thread_local!(static RENDERER: Renderer = crate::grid::test_renderer());
+        let widget: &mut dyn Widget<(), iced::Theme, Renderer> = self;
+        RENDERER.with(|renderer| widget.layout(&mut Tree::empty(), renderer, &limits));
+        let boxed = |x: &f32| {
+            let mut boxes = self.boxes.iter();
+            boxes.any(|(at, width)| (*at..at + width).contains(x))
+        };
+        let texts = self.shown.iter().map(|(_, _, x)| *x);
+        let outside = texts.chain(self.dots.iter().copied());
+        Places {
+            boxes: self.boxes.clone(),
+            texts: outside.filter(|x| !boxed(x)).collect(),
         }
-        if texts.len() >= MOST_TEXTS {
-            texts.clear();
-        }
-        let shaped = paragraph(content, size, Size::INFINITE);
-        texts.insert(key, shaped.clone());
-        shaped
-    })
+    }
 }
 
 impl<M> Widget<M, iced::Theme, Renderer> for SpanLine {
@@ -517,6 +607,7 @@ impl<M> Widget<M, iced::Theme, Renderer> for SpanLine {
         let mut text = 0.0;
         let mut opened = 0.0;
         let budget = limits.max().width - INSET;
+        let face = Face::value(self.size);
         for piece in self.pieces(budget) {
             text += piece.before;
             if piece.opens {
@@ -528,14 +619,19 @@ impl<M> Widget<M, iced::Theme, Renderer> for SpanLine {
                 text += piece.dotted();
             }
             if !piece.text.is_empty() {
-                let paragraph = shaped(&piece.text, self.size);
-                let width = paragraph.min_bounds().width;
+                let mut laid = piece.laid(self.size);
                 if piece.at_end {
-                    text = text.max(budget - width);
+                    // Only whether it fits goes by its widest: it stands against the line's end as it reads.
+                    laid = Room::Widest(Vec::new()).lay(&piece.text, face);
+                    text = text.max(budget - laid.width);
                 }
-                self.shown.push((paragraph, piece.colour, INSET + text));
-                text += width;
+                for (content, x) in &laid.texts {
+                    let paragraph = shaped_kept(content, face);
+                    self.shown.push((paragraph, piece.colour, INSET + text + x));
+                }
+                text += laid.width;
             }
+            text += piece.after;
             if piece.closes {
                 text += BOX_PADDING;
                 self.boxes.push((INSET + opened, text - opened));
@@ -568,7 +664,6 @@ impl<M> Widget<M, iced::Theme, Renderer> for SpanLine {
         viewport: &Rectangle,
     ) {
         use iced::advanced::Renderer as _;
-        use iced::advanced::text::Renderer as _;
         let bounds = layout.bounds();
         for (x, width) in &self.boxes {
             renderer.fill_quad(
@@ -595,13 +690,7 @@ impl<M> Widget<M, iced::Theme, Renderer> for SpanLine {
             );
         }
         for (paragraph, colour, x) in &self.shown {
-            let x = bounds.x + x;
-            let anchor = Rectangle { x, ..bounds }.anchor(
-                paragraph.min_bounds(),
-                paragraph.align_x(),
-                iced::alignment::Vertical::Center,
-            );
-            renderer.fill_paragraph(paragraph, anchor, *colour, *viewport);
+            steady::draw(paragraph, *x, *colour, renderer, bounds, viewport);
         }
     }
 }

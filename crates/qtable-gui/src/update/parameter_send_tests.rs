@@ -238,11 +238,7 @@ fn the_strip_activator_closes_envelope_and_drag_sends_and_reopens_the_current_va
             field: field.field.clone(),
         },
         points: [(0, 0.0), (3840, 1.0)]
-            .map(|(time, value)| Breakpoint {
-                time: BeatTime(time),
-                value,
-                curve: 0.0,
-            })
+            .map(|(time, value)| Breakpoint::new(BeatTime(time), value))
             .into(),
     }));
     project.tracks[0].slots = vec![Default::default()];

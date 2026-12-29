@@ -1621,16 +1621,12 @@ mod axis_rules {
                 };
                 let lane = Lane::new(
                     plot,
-                    (
-                        BeatTime(length),
+                    (BeatTime(length), 240),
+                    crate::inspector::lane_row::Row::alone(
                         qtable_engine::model::Axis::Continuous,
                         0.0,
                         1.0,
-                        240,
                     ),
-                    &qtable_engine::model::ArgumentRef::probe_level(qtable_engine::model::TrackId(
-                        1,
-                    )),
                     &[],
                 );
                 for command in [false, true] {

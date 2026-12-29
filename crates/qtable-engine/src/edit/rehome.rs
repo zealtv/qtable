@@ -22,7 +22,7 @@
 //! joins needn't have that variable, and each hit holds in it the number it was sending: its pin,
 //! else the variable's value. Where the entry is already there and takes a variable, the hits
 //! follow that Surface, and a pin goes to the variable that does the same work there.
-use super::EditReport;
+use super::{EditReport, joint_lanes};
 use crate::model::*;
 use std::collections::BTreeMap;
 
@@ -624,6 +624,29 @@ pub(crate) fn rehome_clip(
         true
     });
     report.removed_lanes += lanes - clip.lanes.len();
+    // A control's one lane goes whole to a control here that has one for the same arguments.
+    // Elsewhere each argument's goes on its own, and below any that land on a control with one lane
+    // join there.
+    for index in (0..clip.lanes.len()).rev() {
+        let Some(target) = clip.lanes[index].envelope().map(|e| e.target.clone()) else {
+            continue;
+        };
+        let Some((source, lane)) = CarriedParameter::of(carried, &target).and_then(|source| {
+            let lane = LaneNumbers::whole(source.definition, &target)?;
+            Some((source, lane))
+        }) else {
+            continue;
+        };
+        let here = source
+            .landing(track, definitions, &target)
+            .map(|landing| LaneNumbers::whole(landing, &target));
+        // None: the parameter comes along as a copy, its control with it.
+        let stays =
+            here.is_none_or(|here| here.is_some_and(|here| joint_lanes::same(&here, &lane)));
+        if !stays {
+            report.converted_points += joint_lanes::split_lane(clip, index, &lane);
+        }
+    }
     // Envelopes whose argument takes a variable here: it has no control to draw one for.
     let mut linked: Vec<ArgumentRef> = Vec::new();
     for envelope in clip.lanes.iter_mut().filter_map(|l| match l {
@@ -641,21 +664,8 @@ pub(crate) fn rehome_clip(
         {
             continue;
         }
-        let (source, values, shared, variables) = match carried.iter().find_map(|c| match c {
-            Carried::Parameter {
-                from,
-                definition,
-                values,
-                source,
-                variables,
-            } if *from == envelope.target => Some((definition, values, *source, variables)),
-            _ => None,
-        }) {
-            Some((source, values, shared, variables)) => {
-                (Some(source), Some(values), shared, &variables[..])
-            }
-            None => (None, None, None, &[][..]),
-        };
+        let carried = CarriedParameter::of(carried, &envelope.target);
+        let source = carried.as_ref().map(|c| c.definition);
         if source.is_some_and(|p| p.field(&envelope.target.field).is_none()) {
             return Err(ModelError(
                 "carried parameter is missing the automated argument".into(),
@@ -672,25 +682,15 @@ pub(crate) fn rehome_clip(
         if current.is_some_and(|p| source.is_none_or(|s| s.path == p.path))
             && track.argument_spec(definitions, &envelope.target).is_some()
         {
-            let new = current.unwrap().field(&envelope.target.field).unwrap();
-            let old = source.and_then(|p| p.field(&envelope.target.field));
-            super::envelopes::conform_points(envelope, old, new, &mut report);
+            let fields = lane_fields(source, current.unwrap(), envelope);
+            super::envelopes::conform_points(envelope, &fields, &mut report);
             continue;
         }
-        let source = source.ok_or_else(|| {
+        let carried = carried.ok_or_else(|| {
             ModelError("the clip automates an argument this track doesn't have".into())
         })?;
-        let found = shared_parameter(track, definitions, shared, source, &envelope.target.field)
-            .or_else(|| {
-                track.surfaces(definitions).find_map(|t| {
-                    t.parameters()
-                        .iter()
-                        .find(|p| {
-                            p.path == source.path && p.field(&envelope.target.field).is_some()
-                        })
-                        .map(|p| (t.id(), p.key.clone()))
-                })
-            });
+        let source = carried.definition;
+        let found = carried.adopting(track, definitions, &envelope.target.field);
         let (id, key) = found.unwrap_or_else(|| {
             let surface = track.first_surface_mut_or_insert(definitions, || device);
             let id = surface.id();
@@ -700,8 +700,8 @@ pub(crate) fn rehome_clip(
                 key: key.clone(),
                 ..source.clone()
             };
-            let mut values = values.cloned().unwrap_or_default();
-            plain(&mut copy.fields, &mut values, variables, &[]);
+            let mut values = carried.values.clone();
+            plain(&mut copy.fields, &mut values, carried.variables, &[]);
             for field in &copy.fields {
                 instance.values.seed(&key, field);
             }
@@ -709,7 +709,6 @@ pub(crate) fn rehome_clip(
             keep_values(track, id, &key, &values);
             (id, key)
         });
-        let old = source.field(&envelope.target.field);
         envelope.target.device = DeviceRef::Chain(id);
         envelope.target.parameter = ParameterKey(key.0);
         let parameter = parameter_definition(track, definitions, &envelope.target).unwrap();
@@ -718,15 +717,107 @@ pub(crate) fn rehome_clip(
             continue;
         }
         report.adopted_lanes += 1;
-        let new = parameter.field(&envelope.target.field).unwrap();
-        super::envelopes::conform_points(envelope, old, new, &mut report);
+        let fields = lane_fields(Some(source), parameter, envelope);
+        super::envelopes::conform_points(envelope, &fields, &mut report);
     }
     let lanes = clip.lanes.len();
     clip.lanes
         .retain(|lane| lane.envelope().is_none_or(|e| !linked.contains(&e.target)));
     report.removed_lanes += lanes - clip.lanes.len();
+    joint_lanes::join_landed(track, definitions, clip, &mut report);
     retain_unique_lanes(clip, &[], &[], &mut report);
     Ok(report)
+}
+
+/// The parameter a carried lane plays, as `Carried::Parameter` holds it.
+struct CarriedParameter<'a> {
+    definition: &'a ParameterDef,
+    values: &'a BTreeMap<FieldKey, CurrentValue>,
+    source: Option<DefinitionId>,
+    variables: &'a [CarriedVariable],
+}
+
+impl<'a> CarriedParameter<'a> {
+    /// The one that holds the argument `target`, whichever of its arguments it was carried for.
+    fn of(carried: &'a [Carried], target: &ArgumentRef) -> Option<Self> {
+        carried.iter().find_map(|c| match c {
+            Carried::Parameter {
+                from,
+                definition,
+                values,
+                source,
+                variables,
+            } if from.device == target.device && from.parameter == target.parameter => Some(Self {
+                definition,
+                values,
+                source: *source,
+                variables,
+            }),
+            _ => None,
+        })
+    }
+
+    /// The entry on `track` that a lane on its argument `field` is adopted by, if there is one.
+    fn adopting(
+        &self,
+        track: &Track,
+        definitions: &Definitions,
+        field: &FieldKey,
+    ) -> Option<(DeviceId, EntryKey)> {
+        shared_parameter(track, definitions, self.source, self.definition, field).or_else(|| {
+            track.surfaces(definitions).find_map(|t| {
+                t.parameters()
+                    .iter()
+                    .find(|p| p.path == self.definition.path && p.field(field).is_some())
+                    .map(|p| (t.id(), p.key.clone()))
+            })
+        })
+    }
+
+    /// The parameter on `track` that a lane on `target` lands on: the one its ref names, where that
+    /// has the same address, else the one that adopts it. None where a copy will be added.
+    fn landing<'t>(
+        &self,
+        track: &'t Track,
+        definitions: &'t Definitions,
+        target: &ArgumentRef,
+    ) -> Option<&'t ParameterDef> {
+        let current = parameter_definition(track, definitions, target)
+            .filter(|p| p.path == self.definition.path && p.field(&target.field).is_some());
+        current.or_else(|| {
+            let (device, key) = self.adopting(track, definitions, &target.field)?;
+            let target = ArgumentRef {
+                device: DeviceRef::Chain(device),
+                parameter: ParameterKey(key.0),
+                field: target.field.clone(),
+            };
+            parameter_definition(track, definitions, &target)
+        })
+    }
+}
+
+/// The arguments of `new` that a lane on its argument `field` drives, each with the one of `old`
+/// it was, which has the same key. None for one of colours, whose points no argument changes.
+fn lane_fields<'a>(
+    old: Option<&'a ParameterDef>,
+    new: &'a ParameterDef,
+    lane: &AutomationEnvelope,
+) -> Vec<(Option<&'a FieldDef>, &'a FieldDef)> {
+    let field = &lane.target.field;
+    let Some(first) = new.fields.iter().position(|f| f.key == *field) else {
+        return Vec::new();
+    };
+    if joint_lanes::holds_colours(new, lane) {
+        return Vec::new();
+    }
+    let taken = new.fields[first]
+        .joint
+        .as_ref()
+        .map_or(first..first + 1, |joint| joint.positions(first));
+    new.fields[taken]
+        .iter()
+        .map(|field| (old.and_then(|p| p.field(&field.key)), field))
+        .collect()
 }
 
 /// The entry `carried` names on a Surface of `track` that uses definition `source`, the one its

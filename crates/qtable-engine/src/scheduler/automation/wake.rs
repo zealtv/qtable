@@ -67,13 +67,34 @@ impl Automation {
     }
 }
 
-/// Keep flat stretches out of the wake search, including an entirely flat envelope.
-pub(super) fn changing_segments(points: &[Breakpoint]) -> Arc<[usize]> {
-    points
-        .windows(2)
-        .enumerate()
-        .filter_map(|(i, pair)| (pair[0].value != pair[1].value).then_some(i))
+/// Keep flat stretches out of the wake search, including an entirely flat envelope: for each of
+/// the arguments the lane drives, the point pairs it moves between.
+pub(super) fn changing_segments(reader: &LaneReader, points: &[Breakpoint]) -> Vec<Box<[usize]>> {
+    let pairs = 0..points.len().saturating_sub(1);
+    (0..reader.held().len())
+        .map(|number| {
+            let moves = |left: &usize| reader.moves(points, *left, number);
+            pairs.clone().filter(moves).collect()
+        })
         .collect()
+}
+
+/// Which of the arguments the lane drives read differently at the two ends of its loop, so that a
+/// frame is due where that goes back. It stands as long as the driver does, so it is worked out with it.
+pub(super) fn wraps(
+    reader: &LaneReader,
+    points: &[Breakpoint],
+    region: crate::model::region::Region,
+) -> [bool; MAX_LANE_NUMBERS] {
+    if !region.looping {
+        return [false; MAX_LANE_NUMBERS];
+    }
+    let at = |marker: BeatTime| reader.sent(points, marker.0 as f64);
+    let (start, end) = (at(region.loop_start), at(region.loop_end));
+    start.zip(end).map_or([false; MAX_LANE_NUMBERS], |(a, b)| {
+        let held = reader.held().len();
+        std::array::from_fn(|i| i < held && reader.apart(a[i], b[i], i))
+    })
 }
 
 #[cfg(test)]
@@ -96,7 +117,6 @@ impl Driver {
         if ticks <= launch {
             return Some(launch);
         }
-        let region = self.region();
         let timeline = self.timeline();
         let cycle = timeline.fractional_pass(ticks);
         let mut next: Option<f64> = None;
@@ -106,24 +126,18 @@ impl Driver {
             }
         };
         let points = &self.envelope().points;
+        let changes = &self.changes[self.number];
+        let discrete = self.axis() == Axis::Discrete;
         for pass in [cycle, cycle + 1.0] {
             let (start, end) = timeline.content_bounds(pass);
             let base = timeline.fractional_time_at(start, pass);
-            if region.looping
-                && pass > 0.0
-                && self
-                    .envelope()
-                    .value_at(region.loop_start.0 as f64, self.axis)
-                    != self
-                        .envelope()
-                        .value_at(region.loop_end.0 as f64, self.axis)
-            {
+            if pass > 0.0 && self.wraps[self.number] {
                 offer(base);
             }
             // The first changing pair whose endpoint has not passed is sufficient:
             // all later pairs start at or after it. A ramp excludes its right endpoint;
             // a discrete change or same-time jump includes it, as the original scan did.
-            let right = self.changes.partition_point(|&i| {
+            let right = changes.partition_point(|&i| {
                 #[cfg(test)]
                 SEARCH_COST.with(|cost| {
                     let [search, pairs] = cost.get();
@@ -131,13 +145,13 @@ impl Driver {
                 });
                 let left = timeline.fractional_time_at(points[i].time.max(start), pass);
                 let right = timeline.fractional_time_at(points[i + 1].time, pass);
-                if self.axis == Axis::Discrete || left == right {
+                if discrete || left == right {
                     right < ticks
                 } else {
                     right <= ticks
                 }
             });
-            if let Some(&i) = self.changes.get(right) {
+            if let Some(&i) = changes.get(right) {
                 #[cfg(test)]
                 SEARCH_COST.with(|cost| {
                     let [search, pairs] = cost.get();
@@ -146,7 +160,7 @@ impl Driver {
                 let left = timeline.fractional_time_at(points[i].time.max(start), pass);
                 let right = timeline.fractional_time_at(points[i + 1].time, pass);
                 if points[i].time <= end && points[i + 1].time >= start {
-                    if self.axis == Axis::Discrete || points[i].time == points[i + 1].time {
+                    if discrete || points[i].time == points[i + 1].time {
                         if points[i + 1].time <= end {
                             offer(right);
                         }
@@ -201,7 +215,7 @@ mod tests {
                     }
                     let left = base + pair[0].time.0 as f64;
                     let right = base + pair[1].time.0 as f64;
-                    if self.axis == Axis::Discrete || left == right {
+                    if self.axis() == Axis::Discrete || left == right {
                         offer(right);
                     } else if ticks < right {
                         offer(left.max(ticks));
@@ -232,10 +246,9 @@ mod tests {
                 let points: Vec<_> = times
                     .iter()
                     .enumerate()
-                    .map(|(i, &time)| Breakpoint {
-                        time: BeatTime(time),
-                        value: ((values / 3_u32.pow(i as u32)) % 3) as f64,
-                        curve: 0.5,
+                    .map(|(i, &time)| {
+                        Breakpoint::new(BeatTime(time), ((values / 3_u32.pow(i as u32)) % 3) as f64)
+                            .curved(0.5)
                     })
                     .collect();
                 for looping in [false, true] {
@@ -251,7 +264,13 @@ mod tests {
                     let project = Arc::new(project);
                     for axis in [Axis::Continuous, Axis::Stepped, Axis::Discrete] {
                         for end in [None, Some(BeatTime(47)), Some(BeatTime(85))] {
-                            let driver = Driver {
+                            let target = ArgumentRef::probe_level(TrackId(1));
+                            let track = &project.tracks[0];
+                            let mut lane =
+                                track.lane_numbers(&project.definitions, &target).unwrap();
+                            lane.numbers[0].axis = axis;
+                            let reader = LaneReader::new(lane.numbers, &points);
+                            let lane = Arc::new(LaneDriver {
                                 voice: 1,
                                 project: Arc::clone(&project),
                                 track: 0,
@@ -261,9 +280,15 @@ mod tests {
                                 origin: BeatTime(5),
                                 continuation: None,
                                 end,
-                                axis,
-                                changes: changing_segments(&points),
-                            };
+                                changes: changing_segments(&reader, &points),
+                                wraps: wraps(
+                                    &reader,
+                                    &points,
+                                    project.tracks[0].clip(0).unwrap().region().normalised(),
+                                ),
+                                reader,
+                            });
+                            let driver = Driver { lane, number: 0 };
                             for half_tick in 0..260 {
                                 let ticks = half_tick as f64 / 2.0;
                                 assert_eq!(

@@ -15,7 +15,8 @@
 //! count already includes. Errors and notices go to the status bar alone; the line only counts. That a
 //! stream faulted, the state word and the foot line say.
 use crate::app::App;
-use crate::control::path_field::measure_kept;
+use crate::control::measure::Face;
+use crate::control::steady::{Room, Steady};
 use crate::messages::Message;
 use crate::style::detail;
 use iced::Element;
@@ -71,7 +72,8 @@ pub(in crate::device_chain) fn short(count: u64) -> String {
 }
 
 /// The four counts at the right end of the face's foot, behind a thin line: dashes where there are none.
-/// Each figure has room for two, so the words keep their places from 0 to 99.
+/// Each figure has room for two, so the words keep their places from 0 to 99, and past that they move only as
+/// a count gains a figure.
 pub(in crate::device_chain) fn line<'a>(
     app: &'a App,
     counts: Option<StreamCounts>,
@@ -87,10 +89,10 @@ pub(in crate::device_chain) fn line<'a>(
         } else {
             theme.path_parent
         };
-        let place = measure_kept(&figures, size).ceil().max(FIGURES);
-        let said =
-            |words: String| (text(words).size(size).color(ink)).wrapping(text::Wrapping::None);
-        row![said(word.to_owned()), container(said(figures)).width(place)].spacing(4)
+        let face = Face::canvas(size.0);
+        let figures = Room::Widest(vec!["00".into()]).lay(&figures, face);
+        let word = (text(word).size(size).color(ink)).wrapping(text::Wrapping::None);
+        row![word, Element::from(Steady::new(figures, face, ink))].spacing(4)
     };
     let divider = container(
         iced::widget::Space::new()
@@ -113,7 +115,5 @@ pub(in crate::device_chain) fn line<'a>(
     .into()
 }
 
-/// The room a count's figures always have: two of them.
-const FIGURES: f32 = 13.0;
 /// Between the thin line and the first count.
 const DIVIDER_GAP: f32 = 6.0;

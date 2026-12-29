@@ -8,16 +8,21 @@
 //! tick on the floor for every hit. They take no clicks. The Control chooser's *Show other
 //! envelopes* hides the ghosts (decided 2026-12-16; on by default, as they were drawn before);
 //! the floor ticks stay either way.
+use super::picker::{Desk, Picker};
+use crate::control::colour_path::Course;
 use crate::control::pixels::Frame;
 use crate::control::theme::faded;
 use crate::control::time_axis::TimeAxis;
+use crate::control::xy_path::Kept;
 use crate::info::Id;
 use crate::inspector::Message;
 use crate::inspector::draw::{Outcome, Painting};
 use crate::inspector::event_editor::{Action, ClipKey, Draw, PointTarget, content, lanes, menu};
 use crate::inspector::event_timeline::{Context, ruler};
 use crate::inspector::event_timeline_math::{Grid, RULER_HEIGHT};
+use crate::inspector::lane_kind;
 use crate::inspector::lane_model::{EnvelopeRow, LaneModel, RowKind};
+use crate::inspector::lane_row::{paint, strip};
 use crate::inspector::point_gesture::{Gesture, Hit, Keys, Lane, Plot, Readout};
 use crate::parameter_gesture::Effective;
 use crate::style::detail;
@@ -25,8 +30,12 @@ use iced::keyboard::{Key, key::Named};
 use iced::widget::canvas::{self, Geometry, Path, Stroke, Text};
 use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme, mouse};
 use qtable_engine::model::{ArgumentRef, Axis, BeatTime, Breakpoint, Clip, TimeSignature};
+use rows::Layout;
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
+
+mod pad;
+mod rows;
 
 /// Space between the ruler and the lane's ceiling (room for the top value label, centred on
 /// it), and below its floor (room for the hits' ticks), and the gutter at the right edge.
@@ -39,6 +48,8 @@ const RING_RADIUS: f32 = 6.0;
 const CURVE_WIDTH: f32 = 2.0;
 /// Levels closer than this stack their labels on each other, so only the ends are labelled.
 const MIN_LEVEL_GAP: f32 = 14.0;
+/// The width of the wheel's colours up the edge of a hue's row.
+const HUE_EDGE: f32 = 4.0;
 /// The dashed line of a lane with no points, a little stronger than what is only dimmed.
 const INVITATION_ALPHA: f32 = detail::DIM_ALPHA + 0.25;
 /// The floor ticks of the clip's hits.
@@ -62,6 +73,8 @@ pub(in crate::inspector) struct Input<'a> {
     pub live: &'a [Option<Effective>],
     pub chosen: std::rc::Rc<EnvelopeRow>,
     pub live_chosen: Option<Effective>,
+    /// What each number of the chosen lane holds now.
+    pub held: Vec<f64>,
     pub laned: bool,
     pub key: ClipKey,
     pub point: Option<usize>,
@@ -72,6 +85,7 @@ pub(in crate::inspector) struct Input<'a> {
     pub hover: Option<String>,
     /// *Show other envelopes*: draw the ghosts.
     pub others: bool,
+    pub desk: Desk,
 }
 
 /// The lane, filling its space; the value being dragged or hovered reads out beside the pointer.
@@ -84,6 +98,7 @@ pub(in crate::inspector) fn view(input: Input<'_>) -> Element<'static, Message> 
         live: input.live.to_vec(),
         chosen: input.chosen,
         live_chosen: input.live_chosen,
+        held: input.held,
         laned: input.laned,
         key: input.key,
         point: input.point,
@@ -93,20 +108,20 @@ pub(in crate::inspector) fn view(input: Input<'_>) -> Element<'static, Message> 
         context: input.context,
         others: input.others,
     };
-    let probe = lane.clone();
-    let canvas = crate::info::region(
-        crate::control::pixels::Canvas::new(lane.theme.pixels, lane)
-            .width(Length::Fill)
-            .height(Length::Fill),
-        move |at, size| Some(probe.info_at(at, size)),
-        Message::Info,
-    );
-    crate::control::tooltip_if(
-        &input.theme,
-        canvas,
-        hover,
-        iced::widget::tooltip::Position::FollowCursor,
-    )
+    if !lane.chosen.row.painted() {
+        return lane.view(hover);
+    }
+    // Its picker is made of controls, which take a size of their own.
+    let picker = lane.picker(input.desk);
+    iced::widget::responsive(move |size| {
+        let beside = rows::beside(size).map(|area| {
+            let top = iced::Padding::ZERO.top(area.y);
+            iced::widget::container(picker.view(area.size())).padding(top)
+        });
+        let lane = lane.clone().view(hover.clone());
+        iced::widget::Row::new().push(beside).push(lane).into()
+    })
+    .into()
 }
 
 #[derive(Clone)]
@@ -117,6 +132,7 @@ struct OneLane {
     live: Vec<Option<Effective>>,
     chosen: std::rc::Rc<EnvelopeRow>,
     live_chosen: Option<Effective>,
+    held: Vec<f64>,
     laned: bool,
     key: ClipKey,
     point: Option<usize>,
@@ -160,6 +176,8 @@ struct State {
     /// a gesture never outlives its lane, as it never outlives its clip.
     stamp: Option<(ClipKey, u64, ArgumentRef)>,
     drag: Option<PointDrag>,
+    /// The row the gesture or stroke in progress was pressed in, by its number.
+    pressed: usize,
     marker: Option<ruler::Drag>,
     /// The ruler's zoom gesture.
     zoom: ruler::Zoom,
@@ -169,31 +187,126 @@ struct State {
     last_alt: Option<(Instant, Point)>,
     /// The readout last published, so a still pointer publishes nothing.
     hover: Option<String>,
-    /// What the pointer rests on, for the hovered segment's ink.
-    hovered: Option<Hit>,
+    /// What the pointer rests on and in which row, for the hovered segment's ink.
+    hovered: Option<(usize, Hit)>,
     layer: RefCell<StaticLayer>,
+    /// A hand on the control at its left, and the lane's path over it.
+    hand: pad::Hand,
+    path: Kept,
+    strip: strip::Kept,
 }
 
 impl OneLane {
-    fn plot(&self, size: Size) -> Plot {
-        Plot {
-            left: detail::VALUE_SCALE_WIDTH,
-            width: (size.width - detail::VALUE_SCALE_WIDTH - GUTTER).max(1.0),
-            top: RULER_HEIGHT + PAD_TOP,
-            height: (size.height - RULER_HEIGHT - PAD_TOP - PAD_BOTTOM).max(24.0),
+    fn view(self, hover: Option<String>) -> Element<'static, Message> {
+        let (theme, probe) = (self.theme, self.clone());
+        let canvas = crate::info::region(
+            crate::control::pixels::Canvas::new(theme.pixels, self)
+                .width(Length::Fill)
+                .height(Length::Fill),
+            move |at, size| Some(probe.info_at(at, size)),
+            Message::Info,
+        );
+        let follow = iced::widget::tooltip::Position::FollowCursor;
+        crate::control::tooltip_if(&theme, canvas, hover, follow)
+    }
+
+    /// The picker of a colour's lane.
+    fn picker(&self, desk: Desk) -> Picker {
+        let extent = crate::inspector::clip_markers::extent(&self.clip, self.signature);
+        Picker {
+            theme: self.theme,
+            desk,
+            target: self.target(),
+            chosen: self.lit(None),
+            held: self.held.clone(),
+            course: std::rc::Rc::new(Course {
+                lane: self.chosen.row.lane.clone(),
+                points: self.chosen.points.clone(),
+                over: BeatTime(0)..extent,
+            }),
         }
     }
 
+    /// How many rows the lane has. A colour's strip and the band of a span go by the number after the last.
+    fn numbers(&self) -> usize {
+        self.chosen.row.rows()
+    }
+
+    fn layout(&self, size: Size) -> Layout {
+        if self.chosen.row.painted() {
+            Layout::painted(size, self.numbers())
+        } else if self.chosen.row.banded() {
+            Layout::banded(size, self.numbers())
+        } else {
+            Layout::new(size, self.numbers())
+        }
+    }
+
+    /// The time area, from the first row's top to the last one's foot.
+    fn plot(&self, size: Size) -> Plot {
+        self.layout(size).plot
+    }
+
+    /// The first row's lane, whose times are every row's.
     fn lane(&self, size: Size) -> Lane {
-        let plot = self.plot(size);
+        self.row_lane(size, 0)
+    }
+
+    /// The lane as `number`'s row shows it.
+    fn row_lane(&self, size: Size, number: usize) -> Lane {
+        let layout = self.layout(size);
+        if let Some(strip) = layout.strip.filter(|_| number == self.numbers()) {
+            return self.lane_in(strip, 0).on_strip();
+        }
+        if self.chosen.row.banded() && number == self.numbers() {
+            return self.lane_in(layout.row(0), 0).on_band();
+        }
+        self.lane_in(layout.row(number), number)
+    }
+
+    fn lane_in(&self, plot: Plot, number: usize) -> Lane {
         self.chosen
+            .on(number)
             .lane(
                 plot,
                 crate::inspector::clip_markers::extent(&self.clip, self.signature),
                 self.grid.ticks(),
             )
             .with_time(self.time(&plot))
-            .with_default(self.live_chosen.map(|l| l.value))
+            .with_default(self.held.iter().copied())
+    }
+
+    fn row_lanes(&self, size: Size) -> Vec<Lane> {
+        (0..self.numbers())
+            .map(|n| self.row_lane(size, n))
+            .collect()
+    }
+
+    /// The row under `at`, by its number, and what is there.
+    fn under(&self, size: Size, at: Point) -> (usize, Hit) {
+        let layout = self.layout(size);
+        if layout.shared() {
+            return paint::nearest(&self.row_lanes(size), at);
+        }
+        let number = layout.row_at(at.y).unwrap_or(self.numbers());
+        (number, self.row_lane(size, number).hit(at))
+    }
+
+    /// The point whose cap is under `at`: of two at one time the selected one, else the later.
+    fn cap_at(&self, size: Size, at: Point) -> Option<usize> {
+        let top = self.plot(size).top;
+        if self.numbers() == 1 || !(top - paint::CAP.height - 2.0..top).contains(&at.y) {
+            return None;
+        }
+        self.lane(size).stem_at(at, self.point)
+    }
+
+    /// `action`, saying which row of a lane of several numbers it was asked in.
+    fn on_row(&self, number: usize, action: Action) -> Action {
+        match self.numbers() {
+            1 => action,
+            rows => Action::OnRow(if number < rows { number } else { 0 }, Box::new(action)),
+        }
     }
 
     /// Where time sits across the plot: the clip's zoom window, or all of it.
@@ -256,10 +369,14 @@ impl OneLane {
         state.drag.as_ref().filter(|d| d.lane == self.target())
     }
 
-    fn readout(&self, readout: Readout) -> String {
+    fn readout(&self, number: usize, readout: Readout) -> String {
         match readout {
-            Readout::Value(value) => self.chosen.value_text(value),
+            Readout::Value(value) => self.chosen.on(number).value_text(value),
+            Readout::Ends(ends) => self.chosen.values_text(&ends),
             Readout::Curve(curve) => format!("Curve {curve:.2}"),
+            Readout::Time(time) => {
+                crate::inspector::musical_time::format_position(time, self.signature)
+            }
         }
     }
 
@@ -289,9 +406,7 @@ impl OneLane {
     }
 
     /// The lane's room, the ruler, the value labels and the ghosts: nothing a pointer moves.
-    /// Four layers, each its own frame. A zoomed axis clips the ruler, the ghosts and the
-    /// floor ticks, and iced puts a clipped region under every shape its own frame drew, so
-    /// the clipped layers cannot share a frame with the fills beneath them.
+    /// Four layers, each its own frame, drawn from the first up.
     fn paint_static(&self, layer: usize, frame: &mut Frame, size: Size) {
         let plot = self.plot(size);
         let axis = self.axis(&plot);
@@ -313,9 +428,14 @@ impl OneLane {
                     });
                 }
             }
-            2 => self.paint_labels(frame, &plot),
+            2 => {
+                self.paint_ground(frame, size);
+                self.paint_scales(frame, size);
+            }
             _ => axis.time.within(frame, |frame| {
-                self.paint_ghosts(frame, &plot);
+                for row in &self.layout(size).rows {
+                    self.paint_ghosts(frame, row);
+                }
                 let floor = plot.top + plot.height;
                 let clip = crate::outputs::to_colour(self.clip.colour);
                 let tick = faded(self.theme.framed(clip), detail::NON_EDITABLE_ALPHA);
@@ -333,8 +453,7 @@ impl OneLane {
     /// The value scale's labels and where each sits: right-aligned against the lane's left rule,
     /// centred on its level, as Live's. The minimum and maximum, or each level of a Discrete
     /// argument by name.
-    fn scale(&self, plot: &Plot) -> Vec<(String, Point)> {
-        let row = &self.chosen;
+    fn scale(&self, row: &EnvelopeRow, plot: &Plot) -> Vec<(String, Point)> {
         let lane = row.lane(
             *plot,
             crate::inspector::clip_markers::extent(&self.clip, self.signature),
@@ -361,9 +480,56 @@ impl OneLane {
             .collect()
     }
 
+    /// Each row's value scale. Where there are several, a rule parts them and each has its name
+    /// between its ends; numbers that share a row have no one scale.
+    fn paint_scales(&self, frame: &mut Frame, size: Size) {
+        let layout = self.layout(size);
+        let Some(kind) = self.chosen.row.lane.kind.map(lane_kind::of) else {
+            return self.paint_labels(frame, &self.chosen, &layout.plot);
+        };
+        if self.chosen.row.banded() {
+            // The two share a range, and so one scale.
+            return self.paint_labels(frame, &self.chosen.on(0), &layout.rows[0]);
+        }
+        if layout.shared() {
+            return;
+        }
+        for (row, (plot, number)) in layout.rows.iter().zip(layout.shown()).enumerate() {
+            let name = kind.rows()[number];
+            self.paint_labels(frame, &self.chosen.on(number), plot);
+            frame.fill_text(Text {
+                content: name.into(),
+                position: Point::new(
+                    plot.left - detail::VALUE_SCALE_INSET,
+                    plot.top + plot.height / 2.0,
+                ),
+                color: self.theme.control_foreground,
+                size: iced::Pixels(detail::HEADER_SIZE as f32),
+                font: crate::style::VALUE_FONT,
+                align_x: iced::alignment::Horizontal::Right.into(),
+                align_y: iced::alignment::Vertical::Center,
+                ..Default::default()
+            });
+            if self.chosen.on(number).row.goes_round() {
+                let edge = Point::new(plot.left, plot.top);
+                let edge = Rectangle::new(edge, Size::new(HUE_EDGE, plot.height));
+                crate::control::colour::wheel(frame, edge);
+            }
+            if let Some(next) = layout.rows.get(row + 1) {
+                let y = (plot.top + plot.height + next.top) / 2.0;
+                frame.rule(
+                    Point::new(plot.left, y),
+                    Point::new(plot.left + plot.width, y),
+                    self.theme.lane_rule,
+                    1.0,
+                );
+            }
+        }
+    }
+
     /// The value scale, with a faint line at each labelled level across the lane.
-    fn paint_labels(&self, frame: &mut Frame, plot: &Plot) {
-        for (content, at) in self.scale(plot) {
+    fn paint_labels(&self, frame: &mut Frame, row: &EnvelopeRow, plot: &Plot) {
+        for (content, at) in self.scale(row, plot) {
             let y = at.y;
             let content = scale_label(&content);
             frame.rule(
@@ -404,7 +570,10 @@ impl OneLane {
 
     /// The clip's other envelopes at half alpha, each scaled to its own range.
     fn paint_ghosts(&self, frame: &mut Frame, plot: &Plot) {
-        for (index, other) in self.ghosts() {
+        for (index, other) in self.ghosts().flat_map(|(index, other)| {
+            let numbers = 0..other.row.rows();
+            numbers.map(move |number| (index, other.on(number)))
+        }) {
             let ink = Self::ink(&self.theme, self.live.get(index).copied().flatten());
             let colour = faded(ink, detail::NON_EDITABLE_ALPHA);
             let ghost = other
@@ -449,94 +618,59 @@ impl OneLane {
         }
         let drag = self.drag(state);
         let painted = state.paint.as_ref().and_then(Painting::preview);
-        let preview = drag.and_then(|d| d.gesture.preview());
-        let points: &[Breakpoint] = painted
-            .as_deref()
-            .or(preview)
-            .unwrap_or(&self.chosen.points);
+        let points = painted.as_deref().unwrap_or(self.shown(state));
         let ink = Self::ink(&self.theme, self.live_chosen);
-        let whole = (
-            0.0,
-            crate::inspector::clip_markers::extent(&self.clip, self.signature).ticks() as f64,
-        );
+        let hovered = match (drag, at) {
+            (None, Some(at)) => match self.cap_at(size, at) {
+                Some(index) => Some((self.numbers(), Hit::Point(index))),
+                None => Some(self.under(size, at)),
+            },
+            _ => None,
+        };
+        let lit = self.ringed(state);
+        if self.numbers() > 1 {
+            let foot = plot.top + plot.height;
+            let inks = (ink, &lit[..]);
+            paint::stems(
+                frame,
+                &self.theme,
+                &lane,
+                points,
+                inks,
+                (plot.top, foot),
+                true,
+            );
+        }
+        if self.chosen.row.painted() {
+            let strip = self.row_lane(size, self.numbers());
+            strip::stems(frame, &self.theme, &strip, points, &lit);
+        }
+        let layout = self.layout(size);
+        let shared = layout.shared();
+        let banded = self.chosen.row.banded();
         if points.is_empty() {
-            self.paint_invitation(frame, &plot);
-        } else {
-            if self.chosen.axis == Axis::Stepped {
-                // The rounded staircase the engine sends, faintly behind the line.
-                frame.stroke(
-                    &self
-                        .chosen
-                        .polyline(points, &lane, Some(Axis::Stepped), whole),
-                    Stroke::default()
-                        .with_color(faded(ink, detail::DIM_ALPHA))
-                        .with_width(1.0),
-                );
+            self.paint_invitation(frame, size);
+        } else if shared {
+            let lanes = self.row_lanes(size);
+            paint::shared(
+                frame,
+                &self.theme,
+                &self.chosen,
+                &lanes,
+                points,
+                (ink, CURVE_WIDTH),
+            );
+        }
+        for number in layout.shown() {
+            let (row, lane) = (self.chosen.on(number), self.row_lane(size, number));
+            if !points.is_empty() && !shared {
+                self.paint_line(frame, (&row, &lane), points, ink);
             }
-            let line_axis = match self.chosen.axis {
-                Axis::Stepped => Axis::Continuous,
-                axis => axis,
-            };
-            frame.stroke(
-                &self.chosen.polyline(points, &lane, Some(line_axis), whole),
-                Stroke::default().with_color(ink).with_width(CURVE_WIDTH),
-            );
-        }
-        // The segment under the pointer and its two points, in AutomationMouseOver; not while a
-        // gesture runs.
-        if drag.is_none()
-            && let Some(Hit::Segment(left)) = at.map(|p| lane.hit(p))
-            && let (Some(a), Some(b)) = (points.get(left), points.get(left + 1))
-        {
-            frame.stroke(
-                &self.chosen.polyline(
-                    points,
-                    &lane,
-                    Some(line_axis_of(self.chosen.axis)),
-                    (a.time.ticks() as f64, b.time.ticks() as f64),
-                ),
-                Stroke::default()
-                    .with_color(self.theme.automation_mouse_over)
-                    .with_width(CURVE_WIDTH),
-            );
-        }
-        let hovered = drag.is_none().then(|| at.map(|p| lane.hit(p))).flatten();
-        for (index, point) in points.iter().enumerate() {
-            let centre = Point::new(lane.x(point.time), lane.y(point.value));
-            let colour = if hovered == Some(Hit::Point(index))
-                || matches!(hovered, Some(Hit::Segment(left)) if index == left || index == left + 1)
-            {
-                self.theme.automation_mouse_over
-            } else {
-                ink
-            };
-            frame.fill(&Path::circle(centre, POINT_RADIUS), colour);
-        }
-        // The grabbed point while dragging, else the selected one: ringed in white.
-        let ringed = match drag {
-            Some(d) => d.gesture.grabbed(),
-            None => self.point,
-        };
-        let selected: Vec<usize> = if let Some(selection) = &self.context.content {
-            selection
-                .points
-                .iter()
-                .filter(|(t, _)| *t == self.chosen.target)
-                .map(|(_, i)| *i)
-                .collect()
-        } else {
-            ringed.into_iter().collect()
-        };
-        for point in selected.into_iter().filter_map(|i| points.get(i)) {
-            frame.stroke(
-                &Path::circle(
-                    Point::new(lane.x(point.time), lane.y(point.value)),
-                    RING_RADIUS,
-                ),
-                Stroke::default()
-                    .with_color(self.theme.control_foreground)
-                    .with_width(1.5),
-            );
+            // Of a span's two lines only what a drag would move lights up.
+            let own = |on: usize| !banded || on == number || on == self.numbers();
+            let hovered = hovered.filter(|(on, _)| own(*on)).map(|(_, hit)| hit);
+            let quiet = shared && !banded;
+            self.paint_points(frame, (&row, &lane), points, (ink, quiet), hovered, &lit);
         }
         ruler::dim(frame, &self.axis(&plot), size.height);
         if let Some(position) = self
@@ -558,26 +692,128 @@ impl OneLane {
         }
     }
 
+    /// The points to ring: none under a stroke on the pad, which draws others in their place.
+    fn ringed(&self, state: &State) -> Vec<usize> {
+        if state.hand.drawing() {
+            return Vec::new();
+        }
+        self.lit(self.drag(state))
+    }
+
+    /// The points drawn as chosen: the grabbed one while dragging, else those selected.
+    fn lit(&self, drag: Option<&PointDrag>) -> Vec<usize> {
+        if let Some(selection) = &self.context.content {
+            let points = selection.points.iter();
+            return points
+                .filter(|(target, _)| *target == self.chosen.target)
+                .map(|(_, index)| *index)
+                .collect();
+        }
+        match drag {
+            Some(drag) => drag.gesture.grabbed(),
+            None => self.point,
+        }
+        .into_iter()
+        .collect()
+    }
+
+    /// One row's line.
+    fn paint_line(
+        &self,
+        frame: &mut Frame,
+        (row, lane): (&EnvelopeRow, &Lane),
+        points: &[Breakpoint],
+        ink: Color,
+    ) {
+        let whole = (0.0, lane.length().ticks() as f64);
+        if row.axis == Axis::Stepped {
+            // The rounded staircase the engine sends, faintly behind the line.
+            frame.stroke(
+                &row.polyline(points, lane, Some(Axis::Stepped), whole),
+                Stroke::default()
+                    .with_color(faded(ink, detail::DIM_ALPHA))
+                    .with_width(1.0),
+            );
+        }
+        frame.stroke(
+            &row.polyline(points, lane, None, whole),
+            Stroke::default().with_color(ink).with_width(CURVE_WIDTH),
+        );
+    }
+
+    /// One row's dots, ringed where chosen, and the stretch under the pointer with its two, in
+    /// AutomationMouseOver. Where the lane is `quiet`, its rows sharing one, only the chosen and the hovered
+    /// have dots.
+    fn paint_points(
+        &self,
+        frame: &mut Frame,
+        (row, lane): (&EnvelopeRow, &Lane),
+        points: &[Breakpoint],
+        (ink, quiet): (Color, bool),
+        hovered: Option<Hit>,
+        lit: &[usize],
+    ) {
+        let stretch = hovered.and_then(|hit| lane.stretch(hit));
+        if let Some((_, span)) = &stretch {
+            frame.stroke(
+                &row.polyline(points, lane, None, *span),
+                Stroke::default()
+                    .with_color(self.theme.automation_mouse_over)
+                    .with_width(CURVE_WIDTH),
+            );
+        }
+        let centre =
+            |point: &Breakpoint| Point::new(lane.x(point.time), lane.y(lane.number(point)));
+        for (index, point) in points.iter().enumerate() {
+            let over = match hovered {
+                Some(Hit::Point(at)) => index == at,
+                _ => (stretch.as_ref()).is_some_and(|(points, _)| points.contains(&index)),
+            };
+            if quiet && !over && !lit.contains(&index) {
+                continue;
+            }
+            let colour = if over {
+                self.theme.automation_mouse_over
+            } else {
+                ink
+            };
+            frame.fill(&Path::circle(centre(point), POINT_RADIUS), colour);
+        }
+        for point in lit.iter().filter_map(|index| points.get(*index)) {
+            frame.stroke(
+                &Path::circle(centre(point), RING_RADIUS),
+                Stroke::default()
+                    .with_color(self.theme.control_foreground)
+                    .with_width(1.5),
+            );
+        }
+    }
+
     /// An argument with no points shows its current value dotted, and says how to begin.
-    fn paint_invitation(&self, frame: &mut Frame, plot: &Plot) {
+    fn paint_invitation(&self, frame: &mut Frame, size: Size) {
         let Some(live) = self.live_chosen else {
             return;
         };
-        let y = self
-            .chosen
-            .lane(
-                *plot,
-                crate::inspector::clip_markers::extent(&self.clip, self.signature),
-                self.grid.ticks(),
-            )
-            .y(live.value);
-        frame.rule_dashed(
-            Point::new(plot.left, y),
-            Point::new(plot.left + plot.width, y),
-            faded(Self::ink(&self.theme, Some(live)), INVITATION_ALPHA),
-            1.5,
-            &[2.0, 4.0],
-        );
+        let plot = self.plot(size);
+        let level = |number: usize| {
+            let lane = self.row_lane(size, number);
+            self.held.get(number).map(|value| lane.y(*value))
+        };
+        let shown = self.layout(size).shown();
+        for y in shown.clone().filter_map(level) {
+            frame.rule_dashed(
+                Point::new(plot.left, y),
+                Point::new(plot.left + plot.width, y),
+                faded(Self::ink(&self.theme, Some(live)), INVITATION_ALPHA),
+                1.5,
+                &[2.0, 4.0],
+            );
+        }
+        // A strip alone has no line, but its middle.
+        let middle = (shown.is_empty()).then_some(plot.top + plot.height / 2.0);
+        let Some(y) = middle.or_else(|| level(shown.start)) else {
+            return;
+        };
         frame.fill_text(Text {
             content: if self.laned {
                 "Click the line to add a point"
@@ -602,13 +838,6 @@ impl OneLane {
     }
 }
 
-fn line_axis_of(axis: Axis) -> Axis {
-    match axis {
-        Axis::Stepped => Axis::Continuous,
-        axis => axis,
-    }
-}
-
 impl canvas::Program<Message> for OneLane {
     type State = State;
 
@@ -627,6 +856,9 @@ impl canvas::Program<Message> for OneLane {
             };
         }
         let size = bounds.size();
+        if let Some(action) = self.pad_update(state, event, bounds, cursor) {
+            return Some(action);
+        }
         if let Some(action) = ruler::interact(
             &mut state.marker,
             &self.axis(&self.plot(size)),
@@ -657,6 +889,7 @@ impl canvas::Program<Message> for OneLane {
             || state.paint.is_some()
             || state.range.is_some()
             || state.region.is_some()
+            || state.hand.down()
             || state.marker.is_some()
             || state.zoom.dragging();
         if let Some(action) = ruler::wheel(
@@ -731,16 +964,18 @@ impl canvas::Program<Message> for OneLane {
                     return None;
                 }
                 let lane = self.lane(size);
-                let under = match lane.hit(at) {
-                    Hit::Point(index) => menu::Under::Point(index),
+                let (number, hit) = self.under(size, at);
+                let under = match (self.cap_at(size, at), hit) {
+                    (Some(index), _) | (None, Hit::Point(index)) => menu::Under::Point(index),
                     _ => menu::Under::Space(lane.time_at(at.x, self.keys())),
                 };
-                Some(publish(Action::ContentMenu(menu::Click {
+                let menu = Action::ContentMenu(menu::Click {
                     key: self.key,
                     revision: self.context.revision,
                     lane: lanes::Identity::Envelope(self.chosen.target.clone()),
                     under,
-                })))
+                });
+                Some(publish(self.on_row(number, menu)))
             }
             canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
                 if cursor.is_over(bounds) =>
@@ -767,9 +1002,17 @@ impl canvas::Program<Message> for OneLane {
                 }
                 if self.context.draw {
                     state.last_alt = None;
+                    state.pressed = self.under(size, at).0;
+                    if self.chosen.row.banded() {
+                        state.pressed = paint::drawn(&self.row_lanes(size), at, state.pressed);
+                    }
+                    if self.row_lane(size, state.pressed).is_strip() {
+                        // A strip has no height to draw a value at.
+                        return Some(canvas::Action::capture());
+                    }
                     state.paint = Some(Painting::envelope(
-                        &self.lane(size),
-                        self.chosen.threshold,
+                        &self.row_lane(size, state.pressed),
+                        self.chosen.on(state.pressed).threshold,
                         self.keys(),
                         at,
                     ));
@@ -781,7 +1024,7 @@ impl canvas::Program<Message> for OneLane {
                 if state.paint.is_some() =>
             {
                 let at = Point::new(position.x - bounds.x, position.y - bounds.y);
-                let (lane, keys) = (self.lane(size), self.keys());
+                let (lane, keys) = (self.row_lane(size, state.pressed), self.keys());
                 let paint = state.paint.as_mut()?;
                 paint.push(Some(&lane), at, lane.ticks_at(at.x), keys);
                 Some(canvas::Action::request_redraw().and_capture())
@@ -789,17 +1032,20 @@ impl canvas::Program<Message> for OneLane {
             canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
                 if state.paint.is_some() =>
             {
-                let (lane, keys) = (self.lane(size), self.keys());
+                let (lane, keys) = (self.row_lane(size, state.pressed), self.keys());
                 let mut paint = state.paint.take()?;
                 if let Some(p) = cursor.position() {
                     let at = Point::new(p.x - bounds.x, p.y - bounds.y);
                     paint.push(Some(&lane), at, lane.ticks_at(at.x), keys);
                 }
                 Some(match paint.finish() {
-                    Some(Outcome::Points(replacement)) => publish(Action::Draw(Draw::Points {
-                        lane: self.target(),
-                        replacement,
-                    })),
+                    Some(Outcome::Points(replacement)) => publish(self.on_row(
+                        state.pressed,
+                        Action::Draw(Draw::Points {
+                            lane: self.target(),
+                            replacement,
+                        }),
+                    )),
                     _ => canvas::Action::request_redraw().and_capture(),
                 })
             }
@@ -807,10 +1053,12 @@ impl canvas::Program<Message> for OneLane {
                 if state.drag.is_some() =>
             {
                 let local = Point::new(position.x - bounds.x, position.y - bounds.y);
-                let (keys, lane) = (self.keys(), self.lane(size));
+                let (keys, number) = (self.keys(), state.pressed);
+                let lane = self.row_lane(size, number);
                 let drag = state.drag.as_mut()?;
                 drag.gesture.drag(&lane, local, keys);
-                let text = drag.gesture.readout(&lane).map(|r| self.readout(r));
+                let text = drag.gesture.readout(&lane);
+                let text = text.map(|r| self.readout(number, r));
                 if drag.gesture.previewing() {
                     state.last_alt = None;
                 }
@@ -821,12 +1069,15 @@ impl canvas::Program<Message> for OneLane {
                 Some(canvas::Action::request_redraw())
             }
             canvas::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
-                let lane = self.lane(size);
                 let at = cursor.position_in(bounds);
-                let text = at
-                    .and_then(|p| lane.hover(p))
-                    .map(|value| self.chosen.value_text(value));
-                let hit = at.map(|p| lane.hit(p));
+                let cap = at.and_then(|p| self.cap_at(size, p));
+                let over = at.map(|p| (p, self.under(size, p)));
+                let text = over.filter(|_| cap.is_none()).and_then(|(p, (number, _))| {
+                    let read = self.row_lane(size, number).hover(p)?;
+                    Some(self.readout(number, read))
+                });
+                let hit = cap.map(|index| (self.numbers(), Hit::Point(index)));
+                let hit = hit.or(over.map(|(_, hit)| hit));
                 if text != state.hover {
                     state.hover = text.clone();
                     state.hovered = hit;
@@ -848,7 +1099,8 @@ impl canvas::Program<Message> for OneLane {
                     Point::new(p.x - bounds.x, p.y - bounds.y)
                 });
                 let marker = drag.gesture.marker_click(at);
-                let commit = drag.gesture.release(&self.lane(size), at, self.keys());
+                let lane = self.row_lane(size, state.pressed);
+                let commit = drag.gesture.release(&lane, at, self.keys());
                 Some(match commit {
                     Some(commit) => {
                         state.hover = None;
@@ -952,6 +1204,8 @@ impl canvas::Program<Message> for OneLane {
                 })
             })
             .collect();
+        base.extend(self.paint_path(state, renderer, bounds.size()));
+        base.extend(self.paint_strip(state, renderer, bounds.size()));
         let mut top = Frame::new(renderer, self.theme.pixels, bounds.size());
         // The pointer relative to the canvas; a capture may place it (QTABLE_CAPTURE_HOVER).
         let at = self
@@ -962,10 +1216,14 @@ impl canvas::Program<Message> for OneLane {
             .within(&mut top, |top| {
                 self.paint_live(state, top, bounds.size(), at)
             });
-        if self.context.draw
-            && let Some(at) = cursor
-                .position_in(bounds)
-                .filter(|p| p.y >= RULER_HEIGHT && p.x >= detail::VALUE_SCALE_WIDTH)
+        self.paint_picture(state, &mut top, bounds.size());
+        if (self.context.draw || state.hand.drawing())
+            && let Some(at) = cursor.position_in(bounds).filter(|p| {
+                let size = bounds.size();
+                (p.y >= RULER_HEIGHT && p.x >= self.plot(size).left)
+                    || self.over_pad(size, *p)
+                    || state.hand.drawing()
+            })
         {
             crate::control::Glyph::Pencil.paint_cursor(&mut top, at, self.theme.control_foreground);
         }
@@ -1021,7 +1279,10 @@ impl canvas::Program<Message> for OneLane {
         let in_zone = cursor
             .position_in(bounds)
             .is_some_and(|p| ruler::zoom_zone(&self.axis(&self.plot(bounds.size())), p));
-        if let Some(drag) = &state.marker {
+        if let Some(on_pad) = self.pad_interaction(state, bounds.size(), cursor.position_in(bounds))
+        {
+            on_pad
+        } else if let Some(drag) = &state.marker {
             drag.part().interaction()
         } else if let Some(part) = part {
             part.interaction()
@@ -1031,7 +1292,7 @@ impl canvas::Program<Message> for OneLane {
             && state.paint.is_none()
             && cursor
                 .position_in(bounds)
-                .is_some_and(|p| p.x < detail::VALUE_SCALE_WIDTH)
+                .is_some_and(|p| p.x < self.plot(bounds.size()).left)
         {
             mouse::Interaction::default()
         } else if self.context.draw
@@ -1051,6 +1312,18 @@ impl canvas::Program<Message> for OneLane {
 }
 
 impl OneLane {
+    /// The strip of a colour's lane, as the points leave it that a hand or a stroke is moving.
+    fn paint_strip(&self, state: &State, renderer: &Renderer, size: Size) -> Option<Geometry> {
+        if !self.chosen.row.painted() {
+            return None;
+        }
+        let painted = state.paint.as_ref().and_then(Painting::preview);
+        let points = painted.as_deref().unwrap_or(self.shown(state));
+        let lane = self.row_lane(size, self.numbers());
+        let (looks, numbers) = ((&self.theme, size), &self.chosen.row.lane);
+        Some((state.strip).draw(renderer, looks, numbers, points, &lane))
+    }
+
     /// The Info View entry under `at`: a brace part or flag, the envelope's line and points, or
     /// the view's own entry.
     pub(super) fn info_at(&self, at: Point, size: Size) -> Id {
@@ -1060,18 +1333,31 @@ impl OneLane {
         if ruler::zoom_zone(&self.axis(&self.plot(size)), at) {
             return Id::RulerZoom;
         }
-        match (at.y >= RULER_HEIGHT).then(|| self.lane(size).hit(at)) {
-            Some(Hit::Point(_) | Hit::Segment(_) | Hit::Line | Hit::Step) => Id::EnvelopeLine,
-            _ => Id::OneLane,
+        if self.over_pad(size, at) {
+            return Id::LanePad;
+        }
+        if self.cap_at(size, at).is_some() {
+            return Id::EnvelopeLine;
+        }
+        let strip = self.layout(size).strip;
+        if strip.is_some_and(|s| at.x >= s.left && (s.top..s.top + s.height).contains(&at.y)) {
+            return Id::ColourStrip;
+        }
+        match (at.y >= RULER_HEIGHT).then(|| self.under(size, at).1) {
+            None | Some(Hit::Empty) => Id::OneLane,
+            Some(_) => Id::EnvelopeLine,
         }
     }
 
     /// A press in the lane starts a point gesture, or with Alt held twice straightens the
     /// segment there. Nothing publishes until the release decides.
     fn press(&self, state: &mut State, at: Point, size: Size) -> Option<canvas::Action<Message>> {
-        let lane = self.lane(size);
         let keys = self.keys();
-        let hit = lane.hit(at);
+        let (number, hit) = self.under(size, at);
+        let lane = self.row_lane(size, number);
+        state.pressed = number;
+        let cap = self.cap_at(size, at);
+        let hit = cap.map_or(hit, Hit::Point);
         if keys.shift
             && let Hit::Point(index) = hit
         {
@@ -1090,8 +1376,10 @@ impl OneLane {
             let selection = drag.selection.clone();
             state.range = Some(drag);
             return Some(
-                canvas::Action::publish(Message::Timeline(Action::Content(selection)))
-                    .and_capture(),
+                canvas::Action::publish(Message::Timeline(
+                    self.on_row(number, Action::Content(selection)),
+                ))
+                .and_capture(),
             );
         }
         let region = self.context.content.as_ref().is_some_and(|s| {
@@ -1109,7 +1397,12 @@ impl OneLane {
                 copy: keys.alt,
                 moved: false,
                 time_scale: lane.time.ticks_per_px(),
-                value_scale: 1.0 / f64::from(lane.plot.height),
+                value_scale: if lane.is_strip() {
+                    0.0
+                } else {
+                    1.0 / f64::from(lane.plot.height)
+                },
+                row: number,
             });
         }
         if keys.alt && !region {
@@ -1133,7 +1426,11 @@ impl OneLane {
         } else {
             state.last_alt = None;
         }
-        state.drag = Gesture::press(&lane, at, keys, self.point).map(|gesture| PointDrag {
+        let gesture = match cap {
+            Some(index) => Some(Gesture::press_cap(&lane, at, index, self.point)),
+            None => Gesture::press(&lane, at, keys, self.point),
+        };
+        state.drag = gesture.map(|gesture| PointDrag {
             gesture,
             lane: self.target(),
         });

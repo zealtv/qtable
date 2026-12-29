@@ -5,7 +5,7 @@
 use super::{ArgKind, Message, field_key};
 use crate::control::argument_text;
 use crate::control::{Dropdown, Nudge, Number, SizeRole, State, Text, TimeField, Toggle};
-use crate::control_focus::View;
+use crate::control_focus::{ControlOwner, View};
 use crate::drafts::{ClipField, Control, ControlId, Controls, DraftKey};
 use crate::info::{Help, Id};
 use crate::style::{self, detail};
@@ -13,7 +13,7 @@ use iced::widget::text;
 use iced::{Element, Length};
 use qtable_engine::model::{
     ArgumentRef, Breakpoint, Clip, Event, FieldDef, HitRef, HitValues, OscArgument, Project,
-    TrackId,
+    TrackId, Way,
 };
 use std::collections::HashMap;
 
@@ -286,6 +286,9 @@ fn point_fields(
     let axis = owner.and_then(|t| t.argument_axis(&project.definitions, target));
     let info = owner.and_then(|t| t.argument_info(&project.definitions, target));
     let field = info.as_ref().map(|i| i.field());
+    let whole = owner
+        .and_then(|t| t.lane_numbers(&project.definitions, target).ok())
+        .filter(|lane| lane.kind.is_some());
     let enabled = selected.is_some();
     let signature = project.time_signature;
     let number =
@@ -349,7 +352,7 @@ fn point_fields(
         ),
         _ => SizeRole::Float,
     };
-    let value_key = field_key(track, slot, ClipField::PointValue);
+    let value_key = field_key(track, slot, ClipField::PointValue(0));
     let value_id = ControlId::field(View::Clip, value_key);
     let value: Element<'static, Message> = match (field.map(|f| f.control), &spec) {
         (Some(qtable_engine::model::Control::Toggle), _) => {
@@ -394,12 +397,12 @@ fn point_fields(
             )
         }
         _ => number(
-            ClipField::PointValue,
+            ClipField::PointValue(0),
             selected.map_or_else(String::new, |(_, p, _)| {
                 let shown = spec
                     .as_ref()
                     .map_or_else(|| p.value.to_string(), |s| s.format(p.value));
-                fields.value(ClipField::PointValue, shown)
+                fields.value(ClipField::PointValue(0), shown)
             }),
             Id::PointValue,
             spec.as_ref().map_or(Nudge::FLOAT, Nudge::from_spec),
@@ -408,7 +411,12 @@ fn point_fields(
         ),
     };
     // A last point has no leaving segment, and Discrete arguments have no curvature.
-    let bends = axis != Some(qtable_engine::model::Axis::Discrete)
+    let bends = whole
+        .as_ref()
+        .map_or(axis != Some(qtable_engine::model::Axis::Discrete), |lane| {
+            let mut numbers = lane.numbers.iter();
+            numbers.any(|n| n.axis != qtable_engine::model::Axis::Discrete)
+        })
         && selected.is_some_and(|(i, _, len)| i + 1 < len);
     let curve = number(
         ClipField::PointCurve,
@@ -423,6 +431,51 @@ fn point_fields(
         Some(0.0),
         bends,
     );
+    if let (Some(lane), Some(info)) = (&whole, &info) {
+        // A colour's numbers aren't its arguments' own. Alpha has a field where it is sent.
+        let names: Vec<String> = match &lane.colour {
+            Some(form) => ["Hue", "Sat", "Bri", "Alpha"]
+                .into_iter()
+                .take(if form.sends_alpha() { 4 } else { 3 })
+                .map(str::to_owned)
+                .collect(),
+            None => (lane.arguments.iter())
+                .map(|argument| {
+                    let mut named = info.parameter.fields.iter();
+                    let field = named.find(|field| *field.key == argument.field);
+                    field.map_or_else(String::new, |field| field.name.to_string())
+                })
+                .collect(),
+        };
+        let values = names.into_iter().zip(&lane.numbers).enumerate();
+        let values = values.map(|(at, (label, held))| {
+            let field = ClipField::PointValue(at);
+            let text = selected.map_or_else(String::new, |(_, point, _)| {
+                fields.value(field, held.spec.format(point.number(at)))
+            });
+            let nudge = Nudge::from_spec(&held.spec);
+            let default = Some(held.spec.default);
+            let help = Id::PointValue;
+            // A colour goes on without its alpha while its other numbers have room.
+            let leaves = if lane.colour.is_some() && at == ALPHA {
+                2
+            } else {
+                3
+            };
+            let control = number(field, text, help, nudge, default, enabled);
+            (label, leaves, control)
+        });
+        let choice = lane.kind.and_then(|kind| {
+            let choice = super::lane_kind::of(kind).choice()?;
+            let ways = kind.ways().iter();
+            let ways = ways
+                .map(|&way| WayChoice(way, (choice.word)(way)))
+                .collect();
+            let chosen = selected.map(|(_, p, _)| WayChoice(p.way, (choice.word)(p.way)));
+            Some(((choice.label, choice.help), ways, chosen))
+        });
+        return whole_fields(fields, position, values.collect(), (curve, bends), choice);
+    }
     // Each field takes its role's width, left-aligned, and the spare room stays empty at the
     // row's right (decided 2026-12-17): a wide Detail View never stretches them.
     // When the room runs short Curve leaves whole, never clipping or squeezing Value (Position and
@@ -455,6 +508,62 @@ fn point_fields(
                 .width(SizeRole::Float.width()),
         )
         .into()
+}
+
+/// A way through a point, in the words of the control's kind.
+#[derive(Clone, PartialEq)]
+struct WayChoice(Way, &'static str);
+
+impl std::fmt::Display for WayChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.1)
+    }
+}
+
+/// A colour's alpha among its numbers.
+const ALPHA: usize = 3;
+/// A number's field: its name, when it leaves, and its control.
+type Labelled = (String, u8, Element<'static, Message>);
+/// A kind's choice of ways: its field's name, the ways, and the selected point's.
+type Ways = ((&'static str, Id), Vec<WayChoice>, Option<WayChoice>);
+
+/// The fields of a point that holds several numbers, each named as its argument is. When the room
+/// runs short the kind's choice leaves first, then Curve, then a colour's alpha, then the numbers
+/// together; Position stays.
+fn whole_fields(
+    fields: &Fields,
+    position: Element<'static, Message>,
+    values: Vec<Labelled>,
+    (curve, bends): (Element<'static, Message>, bool),
+    choice: Option<Ways>,
+) -> Element<'static, Message> {
+    let labelled = |label: String, role: SizeRole, enabled, control| {
+        let state = State {
+            enabled,
+            ..State::default()
+        };
+        let controls = &fields.controls;
+        controls.labelled(label, state, control).width(role.width())
+    };
+    let mut bar = crate::control::drop_whole::bar(detail::CONTROL_GAP);
+    bar = bar.push(labelled("Position".into(), SizeRole::Time, true, position));
+    for (label, leaves, value) in values {
+        bar = bar.leaving(leaves, labelled(label, SizeRole::Float, true, value));
+    }
+    bar = bar.leaving(1, labelled("Curve".into(), SizeRole::Float, bends, curve));
+    if let Some(((label, help), ways, chosen)) = choice {
+        let (track, slot) = (fields.track, fields.slot);
+        let role = SizeRole::options(ways.iter().map(|way| way.1));
+        let owner = ControlOwner::ClipSlot(track, slot);
+        let id = ControlId::action(View::Clip, "point-way", owner);
+        let control = Control::new(id, help, Dropdown)
+            .role(role)
+            .enabled(chosen.is_some());
+        let pick = move |way: WayChoice| Message::PointWay(track, slot, way.0);
+        let menu = fields.controls.dropdown(control, ways, chosen, pick);
+        bar = bar.leaving(0, labelled(label.into(), role, true, menu));
+    }
+    bar.into()
 }
 
 fn argument_label(definitions: &[FieldDef], position: usize) -> String {
@@ -510,7 +619,7 @@ fn hit_row(
 fn argument_role(value: &OscArgument) -> SizeRole {
     match value {
         OscArgument::Bool(_) => SizeRole::HitBool,
-        OscArgument::String(_) => SizeRole::HitString,
+        OscArgument::String(_) | OscArgument::Colour(_) => SizeRole::HitString,
         _ => SizeRole::HitNumber,
     }
 }
@@ -582,6 +691,16 @@ fn argument_control(
                 submit,
                 None,
             )
+        } else if let OscArgument::Colour(stored) = value {
+            let role = (SizeRole::Fill, Id::HitColourText);
+            let text = fields.input(field, &raw, role, submit);
+            let place = super::hit_colour::Place {
+                track,
+                slot,
+                event,
+                argument,
+            };
+            super::hit_colour::field(&fields.controls, place, &raw, *stored, text)
         } else {
             fields.input(
                 field,

@@ -13,8 +13,9 @@ use iced::Element;
 use iced::widget::text;
 use qtable_engine::edit::ProjectEdit;
 use qtable_engine::model::{
-    AutomationEnvelope, Clip, DeviceId, Event, HitValues, PathValue, PathValues, PathVariable,
-    Project, SurfaceView, TrackId, ValuePart, VariableKey, VariableValues,
+    AutomationEnvelope, Clip, DeviceId, Event, HitValues, LaneNumber, LaneReader, PathValue,
+    PathValues, PathVariable, Project, SurfaceView, TrackId, ValuePart, VariableKey,
+    VariableValues,
 };
 
 /// What the empty field of a selection whose hits disagree shows.
@@ -101,8 +102,13 @@ fn read_envelope(
     variable: &PathVariable,
     at: qtable_engine::model::BeatTime,
 ) -> Option<PathValue> {
-    let number = envelope.value_at(at.ticks() as f64, variable.axis())?;
-    Some(variable.values.quantise(number))
+    let number = LaneNumber {
+        spec: variable.spec(),
+        axis: variable.axis(),
+    };
+    let points = &envelope.points;
+    let read = LaneReader::new(vec![number], points).read(points, at.ticks() as f64)?;
+    Some(variable.values.quantise(read[0]))
 }
 
 /// The values `hit` of `clip` sends with, as far as the clip shows: its pins, and for each

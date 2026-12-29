@@ -185,6 +185,9 @@ pub(crate) struct State {
     /// What was last touched on each Surface's or Triggers' face, which the line at its foot shows
     /// (`surface_face::message`). View state: it outlasts a change of track, and is never saved.
     pub touched: HashMap<DeviceId, surface_face::message::Touched>,
+    /// What the session remembers of each colour (`surface_face::colour`); it too outlasts a change of
+    /// track.
+    pub colours: surface_face::colour::Memory,
     /// The entry or variable whose module on a closed face the pointer is on (`surface_face::hover`).
     pub hovered: Option<(DeviceId, surface_face::message::Touched)>,
     /// An entry dragged by its name on an expanded Surface's face.
@@ -298,6 +301,7 @@ pub(crate) fn reconcile(app: &mut App) {
         app.device_chain = State {
             track,
             touched: std::mem::take(&mut app.device_chain.touched),
+            colours: std::mem::take(&mut app.device_chain.colours),
             ..Default::default()
         };
     }

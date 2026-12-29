@@ -18,7 +18,23 @@ pub(crate) struct Selection {
     pub picks: Option<Vec<Item>>,
     pub hits: Vec<usize>,
     pub points: Vec<(ArgumentRef, usize)>,
+    /// What a figure has just been put into this time selection, if one has.
+    pub figure: Option<Figure>,
 }
+
+/// The paths that a figure, a shape or a stroke fills over a time selection. On these lanes the selection
+/// holds what went in as one thing: the point at its end too, and not the lane's own point that leads into
+/// it. A hand on the box around it then sizes all of it (decided 2026-12-28). What copy, delete and paste
+/// take goes by the range, as ever.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Figure {
+    lanes: Vec<lanes::Identity>,
+    /// The set's content when it went in (`Engine::content_id`), which counts up but for an undo.
+    since: u64,
+    /// An undo has taken it out again; a redo brings it back.
+    undone: bool,
+}
+
 impl Selection {
     pub(crate) fn time(key: ClipKey, range: Range<BeatTime>, lanes: Vec<lanes::Identity>) -> Self {
         Self {
@@ -28,7 +44,34 @@ impl Selection {
             picks: None,
             hits: vec![],
             points: vec![],
+            figure: None,
         }
+    }
+    /// Whether what stands on `lane` is held as one figure.
+    pub(crate) fn figure_on(&self, lane: &lanes::Identity) -> bool {
+        let figure = self.figure.as_ref().filter(|figure| !figure.undone);
+        self.picks.is_none() && figure.is_some_and(|figure| figure.lanes.contains(lane))
+    }
+    /// Those of `all` that a time selection holds.
+    fn within<'a>(&'a self, all: &'a [(Item, usize)]) -> impl Iterator<Item = &'a (Item, usize)> {
+        all.iter().enumerate().filter_map(|(place, found)| {
+            let (item, _) = found;
+            let held = if !self.lanes.contains(&item.lane) {
+                false
+            } else if !self.figure_on(&item.lane) || self.range.is_empty() {
+                self.range.contains(&item.time)
+            } else if item.time == self.range.start {
+                // Of a jump there, the side that leaves is the figure's.
+                all.get(place + 1)
+                    .is_none_or(|(next, _)| (&next.lane, next.time) != (&item.lane, item.time))
+            } else if item.time == self.range.end {
+                // And here the side that arrives.
+                item.ordinal == 0
+            } else {
+                self.range.contains(&item.time)
+            };
+            held.then_some(found)
+        })
     }
     pub(crate) fn items(clip: &Clip) -> Vec<(Item, usize)> {
         let mut all = vec![];
@@ -89,18 +132,15 @@ impl Selection {
                 self.range = start..BeatTime(end.ticks().saturating_add(1));
             }
         }
-        for (item, index) in all {
-            let chosen = self.picks.as_ref().map_or_else(
-                || self.lanes.contains(&item.lane) && self.range.contains(&item.time),
-                |picks| picks.contains(&item),
-            );
-            if chosen {
-                match item.lane {
-                    lanes::Identity::Event(_) | lanes::Identity::Message(_) => {
-                        self.hits.push(index)
-                    }
-                    lanes::Identity::Envelope(target) => self.points.push((target, index)),
-                }
+        let chosen: Vec<_> = match &self.picks {
+            Some(picks) => all.iter().filter(|(i, _)| picks.contains(i)).collect(),
+            None => self.within(&all).collect(),
+        };
+        let chosen: Vec<_> = chosen.into_iter().cloned().collect();
+        for (item, index) in chosen {
+            match item.lane {
+                lanes::Identity::Event(_) | lanes::Identity::Message(_) => self.hits.push(index),
+                lanes::Identity::Envelope(target) => self.points.push((target, index)),
             }
         }
     }
@@ -144,6 +184,8 @@ pub(crate) struct Move {
     pub moved: bool,
     pub time_scale: f64,
     pub value_scale: f64,
+    /// The row it was pressed in, whose number an up or down drag changes.
+    pub row: usize,
 }
 
 impl Move {
@@ -176,6 +218,8 @@ pub(super) fn apply(app: &mut App, mut selection: Selection) {
     if !active(app, selection.key) {
         return;
     }
+    // An edit made while it was undone leaves nothing to redo.
+    selection.figure.take_if(|figure| figure.undone);
     // Point fields are keyed by clip, so a new content pick must not inherit another
     // point's draft (especially a refused value) when the single-point strip reappears.
     points::forget_drafts(app, selection.key.track, selection.key.slot);
@@ -199,6 +243,33 @@ pub(super) fn apply(app: &mut App, mut selection: Selection) {
     editor.content = Some(selection);
     sync(editor, clip, project);
     super::focus(app);
+}
+
+/// A figure has just gone into the time selection on `lanes`. `before` is the selection it went into: where
+/// that held a figure already, an undo gives that one back.
+pub(super) fn filled(app: &mut App, before: Option<&Selection>, lanes: Vec<lanes::Identity>) {
+    let Some(mut selection) = app.clip_view.editor.content.clone() else {
+        return;
+    };
+    if lanes.is_empty() || selection.picks.is_some() || selection.range.is_empty() {
+        return;
+    }
+    let earlier = before.filter(|before| before.range == selection.range);
+    let earlier = earlier.and_then(|before| before.figure.as_ref());
+    let earlier = earlier.filter(|figure| !figure.undone && figure.lanes == lanes);
+    selection.figure = Some(Figure {
+        since: earlier.map_or(app.engine.content_id(), |figure| figure.since),
+        lanes,
+        undone: false,
+    });
+    apply(app, selection);
+}
+
+/// After an undo or a redo: whether the selection's figure is in the set, whose content is now `content_id`.
+pub(super) fn follow_history(editor: &mut State, content_id: u64) {
+    if let Some(figure) = editor.content.as_mut().and_then(|s| s.figure.as_mut()) {
+        figure.undone = content_id < figure.since;
+    }
 }
 
 /// Carry visible event selections into Events, leaving hidden envelopes out of edits and fields.
@@ -304,10 +375,8 @@ pub(super) fn pick(app: &mut App, key: ClipKey, item: Item, toggle: bool) {
             .filter(|s| s.key == key)
             .map(|s| {
                 s.picks.clone().unwrap_or_else(|| {
-                    Selection::items(&clip)
-                        .into_iter()
-                        .filter(|(i, _)| s.lanes.contains(&i.lane) && s.range.contains(&i.time))
-                        .map(|(i, _)| i)
+                    s.within(&Selection::items(&clip))
+                        .map(|(i, _)| i.clone())
                         .collect()
                 })
             })

@@ -77,6 +77,21 @@ pub(crate) fn automation_mark_at<'a, M: 'a>(
     .into()
 }
 
+/// `element`, a picked colour, with the dark ring its LED at the top left stands in: on a bright colour the
+/// LED alone is lost. Drawn only where `marked`, in the same tree either way.
+pub(crate) fn ringed<'a, M: 'a>(element: Element<'a, M>, marked: bool) -> Element<'a, M> {
+    let side = MARK_SIZE + 2.0 * MARK_INSET;
+    let ring = container(Space::new().width(side).height(side)).style(move |_| container::Style {
+        background: marked.then(|| super::theme::OVER_COLOUR[1].into()),
+        border: Border {
+            radius: (side / 2.0).into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    stack![element, ring].into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

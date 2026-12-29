@@ -261,7 +261,8 @@ fn detail_band_uses_fixed_device_height_and_only_clip_scene_offer_a_drag() {
                 .nth(1)
                 .unwrap()
                 .children()
-                .next()
+                // After the Browser's column and its handle, which keep their places while it is closed.
+                .nth(2)
                 .unwrap();
             let grid = main.children().next().unwrap().bounds();
             let divider = main.children().nth(1).unwrap().bounds();

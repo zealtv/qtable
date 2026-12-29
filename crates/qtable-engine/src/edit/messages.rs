@@ -244,15 +244,20 @@ fn overridden_envelopes(
     let (Some(owner), Some(clip)) = (project.track(track), project.clip(track, slot)) else {
         return named;
     };
+    let driven: Vec<_> = clip
+        .lanes
+        .iter()
+        .filter_map(Lane::envelope)
+        .filter_map(|lane| owner.lane_numbers(&project.definitions, &lane.target).ok())
+        .flat_map(|numbers| numbers.arguments)
+        .map(|argument| argument.on(track))
+        .collect();
     for (_, setter) in block.setters() {
         let Ok(target) = owner.resolve_setter(&project.definitions, setter.target()) else {
             continue;
         };
-        let driven = clip.lanes.iter().any(|lane| {
-            matches!(lane, Lane::Envelope(envelope) if envelope.target.on(track) == target.field)
-        });
         let name = setter.target().text();
-        if driven && !named.contains(&name) {
+        if driven.contains(&target.field) && !named.contains(&name) {
             named.push(name);
         }
     }

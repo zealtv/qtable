@@ -17,6 +17,7 @@ const FIELD: f32 = dial::VALUE_HEIGHT;
 /// what is typed over it. The field there is a number box that goes by the control's own id.
 pub(crate) fn is_under(app: &App, control: ControlId) -> bool {
     control.field_key().is_some_and(|draft| slides(app, draft))
+        || super::surface_face::xy::is_pad(app, control)
 }
 
 /// Whether `draft` is typed over a slider or dial.
@@ -35,7 +36,7 @@ pub(crate) fn open(app: &mut App, control: ControlId, text: String) -> Task<Mess
     match control.field_key() {
         Some(draft @ DraftKey::Particles(..)) => super::particles_face::open(app, draft, text),
         Some(draft) => super::surface_face::collapsed::open(app, draft, text),
-        None => Task::none(),
+        None => super::surface_face::xy::open(app, control, text),
     }
 }
 

@@ -65,16 +65,8 @@ fn project(port: u16) -> (Project, FieldRef) {
                     field: FieldKey("value".into()),
                 },
                 points: vec![
-                    Breakpoint {
-                        time: BeatTime(0),
-                        value: 0.0,
-                        curve: 0.0,
-                    },
-                    Breakpoint {
-                        time: BeatTime(3840),
-                        value: 1.0,
-                        curve: 0.0,
-                    },
+                    Breakpoint::new(BeatTime(0), 0.0),
+                    Breakpoint::new(BeatTime(3840), 1.0),
                 ],
             }));
         }
@@ -92,16 +84,8 @@ fn project(port: u16) -> (Project, FieldRef) {
                 region: None,
                 target: ArgumentRef::probe_level(TrackId(1)),
                 points: vec![
-                    Breakpoint {
-                        time: BeatTime(0),
-                        value: 0.0,
-                        curve: 0.0,
-                    },
-                    Breakpoint {
-                        time: BeatTime(3840),
-                        value: 1.0,
-                        curve: 0.0,
-                    },
+                    Breakpoint::new(BeatTime(0), 0.0),
+                    Breakpoint::new(BeatTime(3840), 1.0),
                 ],
             }));
         }

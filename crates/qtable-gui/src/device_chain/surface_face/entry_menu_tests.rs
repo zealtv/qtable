@@ -625,11 +625,7 @@ fn clip(app: &mut App, track: TrackId, slot: usize, id: DeviceId) {
         parameter: ParameterKey("volume".into()),
         field: FieldKey("volume".into()),
     };
-    let points = vec![Breakpoint {
-        time: BeatTime::ZERO,
-        value: 0.5,
-        curve: 0.0,
-    }];
+    let points = vec![Breakpoint::new(BeatTime::ZERO, 0.5)];
     let envelope = LaneEdit::ReplaceRange {
         range: BeatTime::ZERO..length,
         lanes: vec![(LaneKey::Envelope(volume), LaneContent::Points(points))],

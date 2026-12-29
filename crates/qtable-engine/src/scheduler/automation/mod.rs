@@ -33,10 +33,12 @@ pub struct AutomationValue {
     pub field: FieldRef,
     pub value: f64,
     pub state: AutomationState,
+    /// While something overrides the control, where its clip's envelope has gone on to, if it plays.
+    pub clip: Option<f64>,
 }
 
-#[derive(Clone)]
-struct Driver {
+/// One envelope lane as a playing voice reads it, shared by the arguments it drives.
+struct LaneDriver {
     voice: u64,
     project: Arc<Project>,
     track: usize,
@@ -46,12 +48,35 @@ struct Driver {
     origin: BeatTime,
     continuation: Option<super::timeline::Continuation>,
     end: Option<BeatTime>,
-    axis: Axis,
-    /// Non-flat point pairs, indexed once per state rebuild, shared by history clones.
-    changes: Arc<[usize]>,
+    /// The lane's points made ready to read, once per state rebuild.
+    reader: LaneReader,
+    /// The point pairs each argument moves between, indexed once per state rebuild.
+    changes: Vec<Box<[usize]>>,
+    /// Whether each argument jumps where a loop goes back: it reads differently at its two markers.
+    wraps: [bool; MAX_LANE_NUMBERS],
 }
 
-impl Driver {
+/// An argument's hold on the lane that drives it: a lane of several numbers drives an argument
+/// with each. Histories share the lane.
+#[derive(Clone)]
+struct Driver {
+    lane: Arc<LaneDriver>,
+    /// The argument's place among those the lane drives.
+    number: usize,
+}
+
+impl std::ops::Deref for Driver {
+    type Target = LaneDriver;
+    fn deref(&self) -> &LaneDriver {
+        &self.lane
+    }
+}
+
+/// The lane last read at one instant and what it sent, so that the next argument it drives takes
+/// its value without reading it again.
+type LastRead<'a> = Option<(&'a LaneDriver, [f64; MAX_LANE_NUMBERS])>;
+
+impl LaneDriver {
     fn clip(&self) -> &Clip {
         self.project.tracks[self.track]
             .clip(self.slot)
@@ -75,18 +100,40 @@ impl Driver {
     fn position(&self, ticks: f64) -> f64 {
         self.timeline().sample_position(ticks)
     }
-    fn value(&self, ticks: f64) -> f64 {
-        self.envelope()
-            .value_at(self.position(ticks), self.axis)
-            .expect("nonempty envelope")
-    }
-    fn outgoing_value(&self, ticks: f64) -> f64 {
-        self.envelope()
-            .value_at(self.timeline().outgoing_position(ticks), self.axis)
+    /// What each argument is sent at the content position `position`.
+    fn read(&self, position: f64) -> [f64; MAX_LANE_NUMBERS] {
+        #[cfg(test)]
+        LANE_READS.with(|reads| reads.set(reads.get() + 1));
+        self.reader
+            .sent(&self.envelope().points, position)
             .expect("nonempty envelope")
     }
     fn active(&self, ticks: f64) -> bool {
         ticks >= self.launch.0 as f64 && self.end.is_none_or(|end| ticks < end.0 as f64)
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static LANE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl Driver {
+    fn axis(&self) -> Axis {
+        self.reader.held()[self.number].axis
+    }
+    /// The argument's number at `ticks`, from `last` where that holds this lane then.
+    fn value<'a>(&'a self, ticks: f64, last: &mut LastRead<'a>) -> f64 {
+        let lane = &*self.lane;
+        let values = match last {
+            Some((read, values)) if std::ptr::eq(*read, lane) => *values,
+            _ => lane.read(lane.position(ticks)),
+        };
+        *last = Some((lane, values));
+        values[self.number]
+    }
+    fn outgoing_value(&self, ticks: f64) -> f64 {
+        self.read(self.timeline().outgoing_position(ticks))[self.number]
     }
 }
 
@@ -150,6 +197,14 @@ struct Field {
 }
 impl Field {
     fn value(&self, ticks: f64) -> Option<(f64, AutomationState)> {
+        self.value_after(ticks, &mut None)
+    }
+    /// `value`, where `last` is the lane another argument read at `ticks`.
+    fn value_after<'a>(
+        &'a self,
+        ticks: f64,
+        last: &mut LastRead<'a>,
+    ) -> Option<(f64, AutomationState)> {
         let driver = self
             .drivers
             .iter()
@@ -160,14 +215,9 @@ impl Field {
         {
             return Some((overridden.value, overridden.state));
         }
-        match self
-            .drivers
-            .iter()
-            .rev()
-            .find(|d| d.launch.0 as f64 <= ticks)
-        {
+        match driver {
             Some(d) => Some((
-                d.value(ticks),
+                d.value(ticks, last),
                 if d.active(ticks) {
                     AutomationState::Following
                 } else {
@@ -176,6 +226,17 @@ impl Field {
             )),
             None => self.held.map(|v| (v, AutomationState::Held)),
         }
+    }
+
+    /// Whether a hand's own value is what stands at `ticks`, with a clip playing under it or not.
+    fn by_hand(&self, ticks: f64) -> bool {
+        let driver = self.drivers.iter().rev();
+        let mut driver = driver.filter(|d| d.launch.0 as f64 <= ticks);
+        let driver = driver.next();
+        self.overridden.as_ref().is_some_and(|by| {
+            by.state != AutomationState::Written
+                && driver.is_none_or(|d| by.voices.contains(&d.voice))
+        })
     }
 }
 
@@ -188,6 +249,8 @@ struct Driven {
     template: Arc<SendTemplate>,
     base: Arc<[f64]>,
     positions: Arc<[Position]>,
+    /// The two ends of each span among the arguments, which go out in order; almost always none.
+    spans: Arc<[[usize; 2]]>,
 }
 
 /// One argument of an indexed parameter, in the parameter's order.
@@ -227,6 +290,8 @@ struct State {
     /// The Device On parameters among `parameters` (`DEVICE_ON`), found by device without
     /// building a key: almost always none or a few.
     switches: Arc<[ParameterRef]>,
+    /// The parameters among `parameters` with a span: almost always none or a few.
+    spanned: Arc<[ParameterRef]>,
     /// The first write in the log this state doesn't hold.
     folded: u64,
 }
@@ -249,9 +314,25 @@ impl State {
             .or(field.held)
     }
     fn value(&self, field: &FieldRef, at: Instant) -> Option<(f64, AutomationState)> {
+        self.value_after(field, at, &mut None)
+    }
+    /// `value`, where `last` is the lane another argument read at `at`.
+    fn value_after<'a>(
+        &'a self,
+        field: &FieldRef,
+        at: Instant,
+        last: &mut LastRead<'a>,
+    ) -> Option<(f64, AutomationState)> {
         self.fields
             .get(field)?
-            .value(self.clock.fractional_ticks_at(at)?)
+            .value_after(self.clock.fractional_ticks_at(at)?, last)
+    }
+    /// What the envelope playing on `field` says at `at`, whatever overrides it.
+    fn playing(&self, field: &FieldRef, at: Instant) -> Option<f64> {
+        let ticks = self.clock.fractional_ticks_at(at)?;
+        let drivers = &self.fields.get(field)?.drivers;
+        let driver = drivers.iter().rev().find(|d| d.launch.0 as f64 <= ticks)?;
+        driver.active(ticks).then(|| driver.value(ticks, &mut None))
     }
 }
 
@@ -436,31 +517,51 @@ impl Automation {
             else {
                 continue;
             };
-            let Some(axis) = project
+            let Some(numbers) = project
                 .track(source.track)
-                .and_then(|t| t.argument_axis(&project.definitions, &envelope.target))
+                .and_then(|t| t.lane_numbers(&project.definitions, &envelope.target).ok())
             else {
                 continue;
             };
-            Arc::make_mut(fields.entry(envelope.target.on(source.track)).or_default())
-                .drivers
-                .push(Driver {
-                    voice: source.voice,
-                    project: Arc::clone(project),
-                    track: project
-                        .tracks
-                        .iter()
-                        .position(|t| t.id == source.track)
-                        .expect("source track"),
-                    slot: source.slot,
-                    lane: source.lane,
-                    launch: source.launch,
-                    origin: source.origin,
-                    continuation: source.continuation,
-                    end: source.end,
-                    axis,
-                    changes: wake::changing_segments(&envelope.points),
-                });
+            let reader = numbers.reader(&envelope.points);
+            let region = envelope.region.unwrap_or_else(|| {
+                let clip = project.clip(source.track, source.slot);
+                clip.expect("found above").region()
+            });
+            let lane = Arc::new(LaneDriver {
+                voice: source.voice,
+                project: Arc::clone(project),
+                track: project
+                    .tracks
+                    .iter()
+                    .position(|t| t.id == source.track)
+                    .expect("source track"),
+                slot: source.slot,
+                lane: source.lane,
+                launch: source.launch,
+                origin: source.origin,
+                continuation: source.continuation,
+                end: source.end,
+                changes: wake::changing_segments(&reader, &envelope.points),
+                wraps: wake::wraps(&reader, &envelope.points, region.normalised()),
+                reader,
+            });
+            for (number, argument) in numbers.arguments.into_iter().enumerate() {
+                let field = FieldRef {
+                    parameter: ParameterRef {
+                        track: source.track,
+                        device: argument.device,
+                        key: argument.parameter,
+                    },
+                    field: argument.field,
+                };
+                Arc::make_mut(fields.entry(field).or_default())
+                    .drivers
+                    .push(Driver {
+                        lane: Arc::clone(&lane),
+                        number,
+                    });
+            }
         }
         // A launch with no quantisation starts on the tick at or just before the command's
         // instant, so the state that holds its drivers starts on that tick: else the launch's
@@ -502,6 +603,7 @@ impl Automation {
                 fields: Vec::new(),
                 template: Arc::new(SendTemplate::new(&parameter)),
                 base: parameter.fields.iter().map(|f| f.value).collect(),
+                spans: parameter.spans.as_slice().into(),
                 positions: parameter
                     .fields
                     .iter()
@@ -541,6 +643,11 @@ impl Automation {
             .filter(|parameter| parameter.key.0 == DEVICE_ON)
             .cloned()
             .collect();
+        let spanned = parameters
+            .iter()
+            .filter(|(_, driven)| !driven.spans.is_empty())
+            .map(|(parameter, _)| parameter.clone())
+            .collect();
         self.history.push(Arc::new(State {
             project: Arc::clone(project),
             at,
@@ -548,6 +655,7 @@ impl Automation {
             fields,
             parameters,
             switches,
+            spanned,
             folded,
         }));
         self.restate();
@@ -608,7 +716,7 @@ impl Automation {
         &mut self,
         at: Instant,
         manual: &[FieldRef],
-        reenable: Option<&Option<FieldRef>>,
+        reenable: Option<&Option<Vec<FieldRef>>>,
     ) {
         let Some(state) = self.history.last_mut() else {
             return;
@@ -661,7 +769,7 @@ impl Automation {
         }
         if let Some(only) = reenable {
             for (key, field) in &mut state.fields {
-                if only.as_ref().is_none_or(|only| only == key)
+                if only.as_ref().is_none_or(|only| only.contains(key))
                     && field
                         .overridden
                         .as_ref()
@@ -689,7 +797,7 @@ impl Automation {
             !state.fields.contains_key(field)
                 && self.log.newest_of(field, state.folded, at).is_some()
         });
-        state
+        let mut values: Vec<_> = state
             .fields
             .keys()
             .chain(written)
@@ -699,9 +807,70 @@ impl Automation {
                     field: field.clone(),
                     value,
                     state: status,
+                    clip: status
+                        .overridden()
+                        .then(|| state.playing(field, at))
+                        .flatten(),
                 })
             })
-            .collect()
+            .collect();
+        // The ends of a span stand as they are sent. They are gathered first, so that one pass over the
+        // values sets them all, however many spans play.
+        let mut ends = HashMap::new();
+        for parameter in state.spanned.iter() {
+            let mut sent = [0.0; FieldDef::MAX_ARGUMENTS];
+            let Some(setters) = self.setters(parameter, at, &mut sent) else {
+                continue;
+            };
+            let spans = state.parameters[parameter].spans.iter().flatten();
+            ends.extend(spans.map(|&end| (&setters.positions[end].key, sent[end])));
+        }
+        if !ends.is_empty() {
+            for value in &mut values {
+                if let Some(&sent) = ends.get(&value.field) {
+                    value.value = sent;
+                }
+            }
+        }
+        values
+    }
+
+    /// Puts the ends of each span of `indexed` in order, as `JointKind::order` has it: an end that a
+    /// clip moves stops at one that stands, and a line's write stops at a hand's or a stored value. Only
+    /// an end out of order costs more than a comparison.
+    fn order_spans(&self, state: &State, indexed: &Driven, musical: Instant, values: &mut [f64]) {
+        for &[low, high] in indexed.spans.iter() {
+            let mut ends = [values[low], values[high]];
+            let firm =
+                |end: usize| self.firmness(state, &indexed.positions[[low, high][end]], musical);
+            if JointKind::Span.order(&mut ends, firm) {
+                [values[low], values[high]] = ends;
+            }
+        }
+    }
+
+    /// How firmly the argument at `position` stands at `musical`.
+    fn firmness(&self, state: &State, position: &Position, musical: Instant) -> Firmness {
+        const MOVED_BY_A_CLIP: Firmness = 0;
+        const WRITTEN: Firmness = 1;
+        const STANDS: Firmness = 2;
+        let Some(ticks) = state.clock.fractional_ticks_at(musical) else {
+            return STANDS;
+        };
+        match self.standing(state, &position.key, musical) {
+            None | Some((_, AutomationState::Overridden)) => STANDS,
+            Some((_, AutomationState::Written)) => WRITTEN,
+            Some((_, AutomationState::Following)) => MOVED_BY_A_CLIP,
+            // Once its clip has stopped a value is held, whether the clip left it there or a hand put it.
+            Some((_, AutomationState::Held)) => {
+                let field = state.fields.get(&position.key);
+                if field.is_some_and(|field| field.by_hand(ticks)) {
+                    STANDS
+                } else {
+                    MOVED_BY_A_CLIP
+                }
+            }
+        }
     }
 
     pub fn follows(&self, field: &FieldRef, at: Instant, delay_ms: f64) -> bool {
@@ -746,6 +915,7 @@ impl Automation {
         let indexed = state.parameters.get(target)?;
         let mut driven = false;
         let logged = !self.log.is_empty();
+        let mut last = None;
         for (i, base) in indexed.base.iter().enumerate() {
             values[i] = *base;
             let position = &indexed.positions[i];
@@ -759,13 +929,16 @@ impl Automation {
                     Some(write),
                     state.clock.fractional_ticks_at(musical)?,
                 ),
-                None if position.driven => state.value(&position.key, musical),
+                None if position.driven => state.value_after(&position.key, musical, &mut last),
                 None => None,
             };
             if let Some((value, _)) = set {
                 values[i] = indexed.template.checked(i, value)?;
                 driven = true;
             }
+        }
+        if !indexed.spans.is_empty() {
+            self.order_spans(state, indexed, musical, values);
         }
         Some(Setters {
             template: &indexed.template,
@@ -851,7 +1024,11 @@ impl Automation {
 }
 
 #[cfg(test)]
+mod colour_tests;
+#[cfg(test)]
 mod cost_tests;
+#[cfg(test)]
+mod path_tests;
 #[cfg(test)]
 mod tests;
 mod wake;

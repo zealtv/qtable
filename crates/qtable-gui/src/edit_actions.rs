@@ -274,6 +274,9 @@ pub(crate) fn conversions_text(report: &EditReport, say_shared: bool) -> Option<
         if shared_users > 1 {
             parts.push(shared_notice(shared_users));
         }
+        parts.extend(cornered_text(report.cornered_points));
+        parts.extend(wheel_text(report.wheel_fades));
+        parts.extend(joined_text(report));
         parts.extend(renamed_text(report.renamed_messages));
         parts.extend(stranded_text(report.stranded_messages, true));
         parts.extend(stranded_text(report.still_dangling, false));
@@ -353,6 +356,9 @@ pub(crate) fn conversions_text(report: &EditReport, say_shared: bool) -> Option<
             }
         ));
     }
+    parts.extend(cornered_text(report.cornered_points));
+    parts.extend(wheel_text(report.wheel_fades));
+    parts.extend(joined_text(report));
     if let Some(moved) = moved_text(report) {
         parts.push(moved);
     }
@@ -449,6 +455,48 @@ fn moved_text(report: &EditReport) -> Option<String> {
     match (kept, moved) {
         (Some(kept), Some(moved)) => Some(format!("{kept}; {moved}")),
         (kept, moved) => kept.or(moved),
+    }
+}
+
+/// The Smooth points that drawing or pasting on one row of a lane turned into corners.
+fn cornered_text(points: usize) -> Option<String> {
+    match points {
+        0 => None,
+        1 => Some("1 Smooth point became a corner".to_owned()),
+        n => Some(format!("{n} Smooth points became corners")),
+    }
+}
+
+/// The fades of a colour's lane that drawing or pasting on one of its rows took round the wheel, the
+/// only ones on which its rows are lines.
+fn wheel_text(fades: usize) -> Option<String> {
+    match fades {
+        0 => None,
+        1 => Some("1 fade became a Wheel fade".to_owned()),
+        n => Some(format!("{n} fades became Wheel fades")),
+    }
+}
+
+/// How the status bar says what a control's one lane couldn't take from the lanes it was joined
+/// from as they were: a loop of its own, and a lane that wasn't there.
+fn joined_text(report: &EditReport) -> Option<String> {
+    let loops = match report.joined_loops {
+        0 => None,
+        1 => Some("1 lane with its own loop joined as one pass plays it".to_owned()),
+        n => Some(format!(
+            "{n} lanes with their own loops joined as one pass plays them"
+        )),
+    };
+    let held = match report.joined_held {
+        0 => None,
+        1 => Some("1 argument with no lane joined at its Surface's value".to_owned()),
+        n => Some(format!(
+            "{n} arguments with no lane joined at their Surfaces' values"
+        )),
+    };
+    match (loops, held) {
+        (Some(loops), Some(held)) => Some(format!("{loops}; {held}")),
+        (loops, held) => loops.or(held),
     }
 }
 

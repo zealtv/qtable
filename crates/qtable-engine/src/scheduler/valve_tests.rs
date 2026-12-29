@@ -227,7 +227,9 @@ fn parameter_override_and_reenable_work_while_the_track_valve_is_closed() {
             .iter()
             .any(|v| v.field != field && v.state == AutomationState::Following)
     );
-    sim.send(SchedulerCommand::ReEnableAutomation(Some(field.clone())));
+    sim.send(SchedulerCommand::ReEnableAutomation(Some(vec![
+        field.clone(),
+    ])));
     sim.run_until(sim.start + MS(800));
     assert!(
         sim.stages

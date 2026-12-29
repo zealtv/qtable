@@ -42,9 +42,9 @@ with neither `CONTENTS` nor `TYPE` counts as a method with no type, and is left 
 - `FULL_PATH` on a method must be a slash-led OSC address, and must equal the path its parents' `CONTENTS`
   names spell. A container may leave it out. A method that disagrees, or a second method at an address already
   described, is left out and reported: qtable never rewrites an address.
-- `TYPE` says what qtable sends. It sends `f`, `i`, `s`, `T` and `F` (a boolean, either letter), up to 16
+- `TYPE` says what qtable sends. It sends `f`, `i`, `s`, `r` (a colour), `T` and `F` (a boolean, either letter), up to 16
   arguments, and three forms with no arguments: an empty string (a bare message), `N` (nil) and `I` (impulse).
-  Anything else is left out whole: `d`, `h`, `S`, `c`, `r`, `b`, `m`, `t`, `[…]` arrays, or `I` and `N` beside
+  Anything else is left out whole: `d`, `h`, `S`, `c`, `b`, `m`, `t`, `[…]` arrays, or `I` and `N` beside
   other tags. A method with no `TYPE` is left out too: qtable doesn't guess a signature.
 - `ACCESS` (absent means writable): `2` and `3` can be sent to. `0` and `1` are left out, since a value that
   can only be read has nothing to send. Any other value is left out as invalid.
@@ -70,7 +70,8 @@ A `VALUE` outside them is replaced by qtable's own seed and the method becomes a
 ## What each attribute becomes
 
 **`VALUE`** is an array with one entry per argument (`{}` or `null` means no value yet). It becomes the
-argument's starting value, marked as the receiver's. A one-argument method may give the bare value.
+argument's starting value, marked as the receiver's. A one-argument method may give the bare value. The value of an `r` is a
+string, `"#RRGGBBAA"`, or `"#RRGGBB"` for a colour with nothing see-through.
 
 **`RANGE`** is an array with one object per argument (`null` for none), or one object for all of them. Each
 object may have `MIN`, `MAX` and `VALS`. A `RANGE` array of the wrong length, or an entry that isn't an object,
@@ -86,6 +87,7 @@ leaves the whole method out.
 | `s`, `VALS` | a list of choices |
 | `s`, nothing | a text field, on an event. A string **parameter** without `VALS` is left out: qtable holds strings only as choices. |
 | `T` or `F` | a toggle |
+| `r` | a colour with a picker. It needs no `RANGE`: every colour is legal |
 
 Float bounds are rounded inward to a 32-bit float; integers must fit 32 bits. Left out, with a reason: a bound
 of the wrong kind, `MIN` above `MAX`, `VALS` that is empty, of the wrong kind, outside the bounds or longer than
@@ -98,9 +100,22 @@ entry's description, which Info View shows when the pointer rests on the entry. 
 takes its method's. (There is no per-argument description: name the arguments with `ARGUMENT_NAMES`, below.)
 
 **`EXTENDED_TYPE`, `UNIT`, `CLIPMODE`** are per-argument strings (an array with one entry per argument, or one
-string for all). qtable keeps them with the argument and doesn't use them to scale, clip or send anything. One
-use: when an argument has no `ARGUMENT_NAMES` entry, `color.rgba.r|g|b|a`, `color.rgb.r|g|b` and `position.cartesian.x|y|z`
-name it `R`, `G`, `B`, `A`, `X`, `Y` or `Z`. A hint of the wrong shape is ignored with a note.
+string for all). qtable keeps them with the argument and doesn't use them to scale, clip or send anything. A hint of the
+wrong shape is ignored with a note. `EXTENDED_TYPE` has two uses. It names an argument that has no `ARGUMENT_NAMES` entry:
+`color.rgba.r|g|b|a`, `color.rgb.r|g|b` and `position.cartesian.x|y|z` read `R`, `G`, `B`, `A`, `X`, `Y` or `Z`. And on a
+parameter, these hints put several arguments on one control:
+
+| Hints on neighbouring arguments, in this order | One control |
+| --- | --- |
+| `position.cartesian.x`, `.y` | an XY pad |
+| `color.rgb.r`, `.g`, `.b` | a Swatch, a colour with a picker |
+| `color.rgba.r`, `.g`, `.b`, `.a` | a Swatch that sends its alpha too |
+| `color.rgba.r`, `.g`, `.b`, with no `.a` after them | a Swatch |
+
+Each of the arguments must be an `f` or an `i` with its own `MIN` and `MAX`, which say what the control's ends send: 0 to 1 or 0 to
+255, say. Without them, with `VALS`, with an `i` from 0 to 1 (a toggle), or out of order, each argument keeps a control of its
+own, and so do the two of a bare `ff`. Such a control sends all its arguments in one message, as separate sliders do, and a clip automates it with one lane.
+The control can be changed after the import. No hint chooses a Span, the control for a low and a high.
 
 **`CRITICAL`** asks for reliable delivery, which UDP can't give. The method imports and Info View says so.
 

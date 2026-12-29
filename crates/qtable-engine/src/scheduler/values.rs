@@ -104,7 +104,7 @@ impl Values {
         &mut self,
         at: Instant,
         manual: &[FieldRef],
-        reenable: Option<&Option<FieldRef>>,
+        reenable: Option<&Option<Vec<FieldRef>>>,
     ) {
         self.envelopes.control(at, manual, reenable);
     }

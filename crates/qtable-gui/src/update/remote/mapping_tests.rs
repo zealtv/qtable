@@ -444,11 +444,7 @@ fn pickup_uses_effective_automation_and_same_stored_value_still_overrides() {
         .lanes
         .push(Lane::Envelope(AutomationEnvelope {
             target: ArgumentRef::probe_level(TrackId(1)),
-            points: vec![Breakpoint {
-                time: BeatTime::ZERO,
-                value: 0.75,
-                curve: 0.0,
-            }],
+            points: vec![Breakpoint::new(BeatTime::ZERO, 0.75)],
             region: None,
         }));
     let mut app = App::new(Engine::new(project).unwrap(), "120".into(), None);

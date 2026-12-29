@@ -74,6 +74,7 @@ impl PulseDevice {
                 value_type: FieldType::Float,
                 control: Control::Slider,
                 options: Cow::Borrowed(&[]),
+                alpha: true,
                 threshold: 0.0,
                 axis: Axis::Continuous,
                 variable: None,
@@ -86,6 +87,7 @@ impl PulseDevice {
             }),
             mapping: None,
             enabled: true,
+            spans: Vec::new(),
         })
     }
 }

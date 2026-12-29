@@ -9,7 +9,7 @@ const GROUND: Color = Color::BLACK;
 const INK: Color = Color::WHITE;
 pub(super) const SCROLLED: &str = "scrolled";
 
-pub(super) fn card() -> Option<Renderer> {
+pub(crate) fn card() -> Option<Renderer> {
     let made = <Renderer as Headless>::new(iced::Font::DEFAULT, 12.into(), Some("wgpu"));
     let card = iced::futures::executor::block_on(made);
     if card.is_none() {
@@ -18,8 +18,7 @@ pub(super) fn card() -> Option<Renderer> {
     card
 }
 
-/// How bright each pixel is, by row, of `element` drawn at `scale`, what is `SCROLLED` in it moved by
-/// `scrolled` points.
+/// How bright each pixel is, by row: the green of `shot_in_colour`.
 pub(super) fn shot(
     renderer: &mut Renderer,
     element: impl Into<Element<'static, ()>>,
@@ -27,6 +26,20 @@ pub(super) fn shot(
     size: Size,
     scrolled: Vector,
 ) -> Vec<Vec<u8>> {
+    let rows = shot_in_colour(renderer, element, scale, size, scrolled);
+    let green = |row: Vec<[u8; 3]>| row.into_iter().map(|[_, green, _]| green).collect();
+    rows.into_iter().map(green).collect()
+}
+
+/// The red, green and blue of each pixel, by row, of `element` drawn at `scale`, what is `SCROLLED` in it
+/// moved by `scrolled` points.
+pub(crate) fn shot_in_colour(
+    renderer: &mut Renderer,
+    element: impl Into<Element<'static, ()>>,
+    scale: f32,
+    size: Size,
+    scrolled: Vector,
+) -> Vec<Vec<[u8; 3]>> {
     let mut element = element.into();
     let mut tree = Tree::new(&element);
     let limits = layout::Limits::new(Size::ZERO, Size::new(900.0, 900.0));
@@ -54,8 +67,9 @@ pub(super) fn shot(
     });
     let (width, height) = ((size.width * scale) as u32, (size.height * scale) as u32);
     let pixels = Headless::screenshot(renderer, Size::new(width, height), scale, GROUND);
-    let bright: Vec<u8> = pixels.chunks(4).map(|pixel| pixel[1]).collect();
-    bright.chunks(width as usize).map(<[u8]>::to_vec).collect()
+    let (pixels, _) = pixels.as_chunks::<4>();
+    let inks: Vec<_> = pixels.iter().map(|&[r, g, b, _]| [r, g, b]).collect();
+    inks.chunks(width as usize).map(<[_]>::to_vec).collect()
 }
 
 /// The lines crossed by `pixels`, as (first pixel, thickness). None may be soft.
@@ -172,6 +186,103 @@ fn what_scrolls_moves_by_whole_pixels() {
                 lines.iter().any(|line| near(&line)),
                 "{about}: {first} in {lines:?}"
             );
+        }
+    }
+}
+
+/// The software renderer, which every machine has.
+pub(crate) fn software() -> Renderer {
+    let made = <Renderer as Headless>::new(iced::Font::DEFAULT, 12.into(), Some("tiny-skia"));
+    iced::futures::executor::block_on(made).expect("the software renderer")
+}
+
+/// Three bars from the left, each `BAR` wide: the ground, a shade in a clip, and a shade over that. Then the
+/// same within a clip and moved down, where the shade keeps to both clips.
+#[derive(Default)]
+struct Layers {
+    pixels: Pixels,
+    kept: Option<Cache>,
+}
+const BAR: f32 = 12.0;
+const SHADE: Color = Color::from_rgb(0.5, 0.5, 0.5);
+
+fn layers(frame: &mut Frame) {
+    let bars = |frame: &mut Frame, top: f32| {
+        let area = |at: f32, bars: f32| {
+            Rectangle::new(Point::new(at * BAR, top), Size::new(bars * BAR, BAR))
+        };
+        frame.fill_area(area(0.0, 3.0), INK);
+        frame.with_clip(area(1.0, 2.0), |frame| {
+            frame.fill_area(area(1.0, 2.0), SHADE);
+        });
+        frame.fill_area(area(2.0, 1.0), INK);
+    };
+    bars(frame, 0.0);
+    let below = Rectangle::new(Point::new(0.0, 2.0 * BAR), Size::new(3.0 * BAR, 0.5 * BAR));
+    frame.with_clip(below, |frame| {
+        frame.translate(Vector::new(0.0, 2.0 * BAR));
+        bars(frame, 0.0);
+    });
+}
+
+impl canvas::Program<()> for Layers {
+    type State = ();
+    fn draw(
+        &self,
+        _: &(),
+        renderer: &Renderer,
+        _: &iced::Theme,
+        bounds: Rectangle,
+        _: mouse::Cursor,
+    ) -> Vec<Geometry> {
+        let size = bounds.size();
+        vec![match &self.kept {
+            Some(kept) => kept.draw(renderer, self.pixels, size, layers),
+            None => {
+                let mut frame = Frame::new(renderer, self.pixels, size);
+                layers(&mut frame);
+                frame.into_geometry()
+            }
+        }]
+    }
+}
+
+#[test]
+fn a_clip_lies_over_what_was_drawn_before_it_and_under_what_came_after() {
+    // The software renderer cuts no shape to a clip, so it shows the order alone.
+    for (mut renderer, cuts) in [(card(), true), (Some(software()), false)] {
+        let Some(renderer) = &mut renderer else {
+            continue;
+        };
+        for (scale, kept) in [1.0, 2.0, 1.25, 1.5]
+            .into_iter()
+            .flat_map(|s| [(s, false), (s, true)])
+        {
+            let pixels = Pixels::of(scale, 1.0);
+            let program = Layers {
+                pixels,
+                kept: kept.then(Cache::new),
+            };
+            let canvas = Canvas::new(pixels, program).width(SIDE).height(SIDE);
+            let shot = shot(renderer, canvas, scale, Size::new(SIDE, SIDE), Vector::ZERO);
+            let at = |bar: f32, down: f32| {
+                shot[(down * BAR * scale) as usize][(bar * BAR * scale) as usize]
+            };
+            let about = format!("scale {scale}, kept {kept}, on a card {cuts}");
+            for down in [0.5, 2.25] {
+                assert_eq!(at(0.5, down), 255, "the ground at {down}: {about}");
+                let shade = at(1.5, down);
+                assert!(
+                    shade > 0 && shade < 255,
+                    "{shade} for the shade at {down}: {about}"
+                );
+                assert_eq!(at(2.5, down), 255, "what came last at {down}: {about}");
+            }
+            if cuts {
+                for bar in [0.5, 1.5, 2.5] {
+                    assert_eq!(at(bar, 2.75), 0, "bar {bar} past the outer clip: {about}");
+                }
+            }
         }
     }
 }

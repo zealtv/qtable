@@ -1473,7 +1473,7 @@ fn adding_options_after_removal_uses_a_free_wire_value() {
             FieldType::Float => OscArgument::Float(1.0),
             FieldType::Int => OscArgument::Int(1),
             FieldType::String => OscArgument::String("One".into()),
-            FieldType::Bool => unreachable!(),
+            FieldType::Bool | FieldType::Colour => unreachable!(),
         };
         assert_eq!(options[2].value, expected);
         assert_eq!(options[2].label, "One");

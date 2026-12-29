@@ -39,11 +39,7 @@ fn project(looping: bool) -> Project {
     clip.lanes.push(Lane::Envelope(AutomationEnvelope {
         region: None,
         target: ArgumentRef::probe_level(TRACK),
-        points: vec![Breakpoint {
-            time: BeatTime(0),
-            value: DRIVEN,
-            curve: 0.0,
-        }],
+        points: vec![Breakpoint::new(BeatTime(0), DRIVEN)],
     }));
     p.validate().unwrap();
     p
@@ -138,11 +134,7 @@ fn late_level() -> FieldRef {
 /// `project`, the clip that ends at 750 ms driving its own Level from 0.2 up to `LATE`.
 fn project_ending_late(looping: bool) -> Project {
     let mut p = project(looping);
-    let point = |time, value| Breakpoint {
-        time: BeatTime(time),
-        value,
-        curve: 0.0,
-    };
+    let point = |time, value| Breakpoint::new(BeatTime(time), value);
     p.tracks[1].set_probe_on(true);
     let clip = p.tracks[1].slots[0].clip.as_mut().unwrap();
     clip.lanes.retain(|lane| !matches!(lane, Lane::Envelope(_)));

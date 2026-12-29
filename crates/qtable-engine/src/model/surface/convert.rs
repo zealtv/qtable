@@ -8,6 +8,7 @@ impl FieldType {
             OscArgument::Float(_) => Self::Float,
             OscArgument::String(_) => Self::String,
             OscArgument::Bool(_) => Self::Bool,
+            OscArgument::Colour(_) => Self::Colour,
         }
     }
 
@@ -18,6 +19,7 @@ impl FieldType {
             Self::Float => OscArgument::Float(0.0),
             Self::String => OscArgument::String(String::new()),
             Self::Bool => OscArgument::Bool(false),
+            Self::Colour => OscArgument::Colour(Rgba::BLACK),
         }
     }
 
@@ -28,22 +30,24 @@ impl FieldType {
             Self::Float => "f",
             Self::String => "s",
             Self::Bool => "T",
+            Self::Colour => "r",
         }
     }
 
-    /// The letter a signature shows: `i f s b`.
+    /// The letter a signature shows: `i f s b r`.
     pub fn letter(self) -> char {
         match self {
             Self::Int => 'i',
             Self::Float => 'f',
             Self::String => 's',
             Self::Bool => 'b',
+            Self::Colour => 'r',
         }
     }
 }
 
 impl OscArgument {
-    /// The OSC type tag the argument goes out with: `i`, `f`, `s`, and `T` or `F` for a Bool.
+    /// The OSC type tag the argument goes out with: `i`, `f`, `s`, `r`, and `T` or `F` for a Bool.
     pub fn type_tag(&self) -> &'static str {
         match self {
             Self::Bool(false) => "F",
@@ -55,6 +59,12 @@ impl OscArgument {
     pub fn convert(self, kind: FieldType) -> Self {
         match (self, kind) {
             (value, kind) if FieldType::of(&value) == kind => value,
+            // A colour carries over only as its text: no number or Bool says which it was.
+            (Self::String(v), FieldType::Colour) => {
+                Self::Colour(Rgba::parse(v.trim()).unwrap_or(Rgba::BLACK))
+            }
+            (Self::Colour(v), FieldType::String) => Self::String(v.to_string()),
+            (_, FieldType::Colour) | (Self::Colour(_), _) => kind.default_argument(),
             (Self::Int(v), FieldType::Float) => Self::Float(v as f32),
             (Self::Int(v), FieldType::String) => Self::String(v.to_string()),
             (Self::Int(v), _) => Self::Bool(v != 0),
@@ -123,6 +133,8 @@ pub struct Conversion {
     pub control: Control,
     /// How many Enum options the field has; an Enum value selects one of them.
     pub option_count: usize,
+    /// Whether a colour sent as text says its alpha.
+    pub alpha: bool,
 }
 
 /// What `Conversion::wire` decided, before any OSC value is built. The scheduler holds its
@@ -135,6 +147,9 @@ pub enum Wire {
     Bool(bool),
     /// The Enum option at this index.
     Option(usize),
+    Colour(Rgba),
+    /// A colour as text, with its alpha or without it.
+    Hex(Rgba, bool),
 }
 
 impl Conversion {
@@ -148,11 +163,18 @@ impl Conversion {
             let index = value.round() as usize;
             return (index < self.option_count).then_some(Wire::Option(index));
         }
+        if self.control == Control::Colour {
+            let colour = Rgba::of_number(value);
+            return Some(match self.value_type {
+                FieldType::String => Wire::Hex(colour, self.alpha),
+                _ => Wire::Colour(colour),
+            });
+        }
         match self.value_type {
             FieldType::Float => Some(Wire::Float(value as f32)),
             FieldType::Int => Some(Wire::Int(value.round() as i32)),
             FieldType::Bool => Some(Wire::Bool(value != 0.0)),
-            FieldType::String => None,
+            FieldType::String | FieldType::Colour => None,
         }
     }
 
@@ -163,6 +185,8 @@ impl Conversion {
             Wire::Int(v) => OscArgument::Int(v),
             Wire::Bool(v) => OscArgument::Bool(v),
             Wire::Option(index) => options.get(index)?.value.clone(),
+            Wire::Colour(v) => OscArgument::Colour(v),
+            Wire::Hex(v, alpha) => OscArgument::String(v.hex(alpha)),
         })
     }
 }

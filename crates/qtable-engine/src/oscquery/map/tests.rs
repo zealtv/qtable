@@ -7,8 +7,8 @@ use rosc::{OscMessage, OscPacket};
 
 use super::*;
 use crate::model::{
-    BeatTime, Control, DeviceId, Event, EventRef, FieldType, OscArgument, RangeEnd, SeedSource,
-    SurfaceValues,
+    BeatTime, ColourControl, ColourSize, Control, DeviceId, Event, EventRef, FieldType,
+    JointControl, JointKind, JointLane, OscArgument, RangeEnd, SeedSource, SurfaceValues,
 };
 use crate::sender::{event_packet, osc_type};
 
@@ -1696,6 +1696,116 @@ fn each_overload_names_its_own_arguments_and_inherits_none() {
     );
     // The owner's one name is for its own `f`, not for an overload's argument.
     assert_eq!(argument_names(&event(&mapping, "gain_i").fields), [""]);
+}
+
+#[test]
+fn a_places_x_and_y_side_by_side_import_as_an_xy() {
+    const X: &str = r#""position.cartesian.x""#;
+    const Y: &str = r#""position.cartesian.y""#;
+    let form = |tag: &str, range: &str, hints: &[&str]| {
+        let values = vec!["0"; tag.len()].join(",");
+        let hints = hints.join(",");
+        format!(
+            r#""TYPE":"{tag}","ACCESS":3,"VALUE":[{values}],"RANGE":[{range}],"EXTENDED_TYPE":[{hints}]"#
+        )
+    };
+    let unit = |count: usize| vec![r#"{"MIN":-1,"MAX":1}"#; count].join(",");
+    let open = format!(r#"{},{{"MIN":0}}"#, unit(1));
+    let options = format!(r#"{},{{"VALS":[0,1]}}"#, unit(1));
+    let cases = [
+        ("place", form("ff", &unit(2), &[X, Y]), vec![0]),
+        // An Int beside a Float, after another argument and before a z.
+        (
+            "room",
+            form(
+                "ffif",
+                &unit(4),
+                &["null", X, Y, r#""position.cartesian.z""#],
+            ),
+            vec![1],
+        ),
+        ("two", form("ffff", &unit(4), &[X, Y, X, Y]), vec![0, 2]),
+        // Two floats say nothing by themselves.
+        ("plain", form("ff", &unit(2), &["null", "null"]), vec![]),
+        ("turned", form("ff", &unit(2), &[Y, X]), vec![]),
+        ("apart", form("fff", &unit(3), &[X, "null", Y]), vec![]),
+        // An end the receiver doesn't give, and an axis of options.
+        ("open", form("ff", &open, &[X, Y]), vec![]),
+        ("options", form("ff", &options, &[X, Y]), vec![]),
+    ];
+    let nodes: Vec<_> = cases.iter().map(|(k, f, _)| (*k, f.as_str())).collect();
+    let text = root(&nodes);
+    let mapping = mapped(&text);
+    let xy = JointControl::new(JointKind::Xy, 2);
+    assert_eq!(xy.lane, JointLane::One, "a clip gives it one lane");
+    for (key, _, firsts) in &cases {
+        let fields = &parameter(&mapping, key).fields;
+        let found: Vec<_> = JointControl::all(fields).collect();
+        let expected: Vec<_> = firsts.iter().map(|&first| (first, &xy)).collect();
+        assert_eq!(found, expected, "{key}");
+        assert_eq!(FieldDef::validate_fields(fields, true), Ok(()), "{key}");
+    }
+    // An event's arguments take none.
+    let events = with(&text, &[choose("/place", "ff", Category::Event)]);
+    assert_eq!(
+        JointControl::all(&event(&events, "place").fields).count(),
+        0
+    );
+}
+
+#[test]
+fn a_colours_channels_side_by_side_import_as_a_swatch() {
+    let form = |tag: &str, range: &str, hints: &[&str]| {
+        let values = vec!["0"; tag.len()].join(",");
+        let ranges = vec![range; tag.len()].join(",");
+        let hints: Vec<_> = hints.iter().map(|hint| format!("\"{hint}\"")).collect();
+        let hints = hints.join(",");
+        format!(
+            r#""TYPE":"{tag}","ACCESS":3,"VALUE":[{values}],"RANGE":[{ranges}],"EXTENDED_TYPE":[{hints}]"#
+        )
+    };
+    const RGB: [&str; 3] = ["color.rgb.r", "color.rgb.g", "color.rgb.b"];
+    const RGBA: [&str; 4] = [
+        "color.rgba.r",
+        "color.rgba.g",
+        "color.rgba.b",
+        "color.rgba.a",
+    ];
+    let [r, g, b] = RGB;
+    let (unit, byte) = (r#"{"MIN":0,"MAX":1}"#, r#"{"MIN":0,"MAX":255}"#);
+    let cases = [
+        ("float", form("fff", unit, &RGB), vec![(0, 3)]),
+        ("byte", form("iii", byte, &RGB), vec![(0, 3)]),
+        ("clear", form("ffff", unit, &RGBA), vec![(0, 4)]),
+        ("solid", form("fff", unit, &RGBA[..3]), vec![(0, 3)]),
+        // A dimmer beside a colour keeps its own slider.
+        ("lamp", form("ffff", unit, &[r, g, b, "x"]), vec![(0, 3)]),
+        (
+            "pair",
+            form("ffffff", unit, &[r, g, b, r, g, b]),
+            vec![(0, 3), (3, 3)],
+        ),
+        ("turned", form("fff", unit, &[b, g, r]), vec![]),
+        ("mixed", form("fff", unit, &[r, g, RGBA[2]]), vec![]),
+        ("two", form("ff", unit, &RGB[..2]), vec![]),
+        ("open", form("fff", r#"{"MIN":0}"#, &RGB), vec![]),
+        // A whole number from 0 to 1 is a switch.
+        ("bits", form("iii", unit, &RGB), vec![]),
+    ];
+    let nodes: Vec<_> = cases.iter().map(|(k, f, _)| (*k, f.as_str())).collect();
+    let mapping = mapped(&root(&nodes));
+    let swatch = JointKind::Colour(ColourControl::new(ColourSize::Swatch));
+    for (key, _, runs) in &cases {
+        let fields = &parameter(&mapping, key).fields;
+        let found: Vec<_> = JointControl::all(fields)
+            .map(|(first, joint)| (first, joint.clone()))
+            .collect();
+        let expected: Vec<_> = (runs.iter())
+            .map(|&(first, count)| (first, JointControl::new(swatch, count)))
+            .collect();
+        assert_eq!(found, expected, "{key}");
+        assert_eq!(FieldDef::validate_fields(fields, true), Ok(()), "{key}");
+    }
 }
 
 #[test]

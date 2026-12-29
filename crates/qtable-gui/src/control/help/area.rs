@@ -61,13 +61,25 @@ pub(crate) fn widget_declaring<'a, M: 'a, H: HelpId>(
     on_hover: impl Fn(Hover<H>) -> M + 'a,
 ) -> Element<'a, M> {
     let Identity { help, drives } = identity;
-    let regions = move || drives.iter().map(|d| (part, d.clone())).collect();
+    let parts = drives.into_iter().map(|drives| (part, drives)).collect();
+    widget_declaring_parts(content, help, subject, parts, on_hover)
+}
+
+/// `widget_with` for a control that drives several things, each by a part of it, relative to its own
+/// corner.
+pub(crate) fn widget_declaring_parts<'a, M: 'a, H: HelpId>(
+    content: impl Into<Element<'a, M>>,
+    help: H,
+    subject: Option<H::Subject>,
+    parts: Vec<(Rectangle, qtable_engine::model::ControlRef)>,
+    on_hover: impl Fn(Hover<H>) -> M + 'a,
+) -> Element<'a, M> {
     Element::new(Area {
         content: content.into(),
         at: Box::new(move |_, _| Some(help)),
         subject,
         drives: None,
-        regions: Some(Box::new(regions)),
+        regions: Some(Box::new(move || parts.clone())),
         about: None,
         on_hover: Box::new(on_hover),
     })

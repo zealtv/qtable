@@ -75,11 +75,7 @@ fn envelope(p: &mut Project, points: &[(u64, f64)]) -> FieldRef {
             target: target.clone(),
             points: points
                 .iter()
-                .map(|&(t, value)| Breakpoint {
-                    time: BeatTime(t * B),
-                    value,
-                    curve: 0.0,
-                })
+                .map(|&(t, value)| Breakpoint::new(BeatTime(t * B), value))
                 .collect(),
         }));
     target.on(TrackId(1))

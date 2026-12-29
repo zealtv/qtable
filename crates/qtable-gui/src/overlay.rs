@@ -26,6 +26,12 @@ pub(crate) enum Overlay {
     Chooser(crate::inspector::lane_view::chooser::OpenChooser),
     /// A strip's meter popup, from a right-click on the meter.
     MeterPopup(crate::meter_popup::Open),
+    /// The picker of a colour's swatch.
+    Picker(crate::device_chain::surface_face::colour::Open),
+    /// The picker of a colour's lane, from the bar that stands beside a low one.
+    LanePicker(crate::inspector::lane_view::picker::Open),
+    /// The picker of a hit's colour.
+    HitPicker(crate::inspector::hit_colour::Open),
     /// A frozen copy of one Monitor message.
     MonitorMessage(crate::device_chain::monitor_face::inspection::Open),
 }
@@ -35,7 +41,12 @@ impl Overlay {
     fn is_menu(&self) -> bool {
         match self {
             Self::Context(_) | Self::SectionsMenu | Self::Dropdown(_) | Self::Chooser(_) => true,
-            Self::Settings(_) | Self::MeterPopup(_) | Self::MonitorMessage(_) => false,
+            Self::Settings(_)
+            | Self::MeterPopup(_)
+            | Self::Picker(_)
+            | Self::LanePicker(_)
+            | Self::HitPicker(_)
+            | Self::MonitorMessage(_) => false,
         }
     }
 }
@@ -70,6 +81,15 @@ impl App {
     pub(crate) fn close_overlay(&mut self) {
         self.menu_highlight = None;
         let closed = self.overlay.take();
+        if let Some(Overlay::Picker(open)) = &closed {
+            crate::device_chain::surface_face::colour::closed(self, open);
+        }
+        if let Some(Overlay::LanePicker(open)) = &closed {
+            crate::inspector::lane_view::picker::closed(self, open);
+        }
+        if let Some(Overlay::HitPicker(open)) = &closed {
+            crate::inspector::hit_colour::closed(self, open);
+        }
         // Asked of the pointer and not of who closes it: a menu row that deletes what its menu stands on
         // has the menu closed by `validate_overlay`.
         if closed.is_some_and(|overlay| overlay.is_menu())
@@ -141,6 +161,10 @@ fn still_valid(app: &App, overlay: &Overlay) -> bool {
                 *revision == app.engine.project_revision()
                     && crate::parameter_gesture::subject_field(app, subject).is_some()
             }
+            MenuTarget::Chip { key, revision, .. } => {
+                *revision == app.engine.project_revision()
+                    && crate::device_chain::surface_face::colour::has_chips(app, key)
+            }
             MenuTarget::SurfaceEntry(id, key) => {
                 !crate::device_chain::surface_face::entry_menu::rows(app, *id, key).is_empty()
             }
@@ -161,6 +185,9 @@ fn still_valid(app: &App, overlay: &Overlay) -> bool {
         Overlay::Dropdown(dropdown) => dropdown.owner.still_valid(app),
         Overlay::Chooser(chooser) => chooser.still_valid(app),
         Overlay::MeterPopup(popup) => crate::meter_popup::still_valid(app, popup),
+        Overlay::Picker(open) => crate::device_chain::surface_face::colour::still_valid(app, open),
+        Overlay::LanePicker(open) => crate::inspector::lane_view::picker::still_valid(app, open),
+        Overlay::HitPicker(open) => crate::inspector::hit_colour::still_valid(app, open),
     }
 }
 
@@ -179,6 +206,9 @@ pub(crate) fn view<'a>(app: &'a App, window: Element<'a, Message>) -> Element<'a
             Some(crate::inspector::lane_view::chooser::view(app, *open))
         }
         Some(Overlay::MeterPopup(open)) => Some(crate::meter_popup::view(app, open.clone())),
+        Some(Overlay::Picker(open)) => crate::device_chain::surface_face::colour::popup(app, open),
+        Some(Overlay::LanePicker(open)) => crate::inspector::lane_view::picker::popup(app, open),
+        Some(Overlay::HitPicker(open)) => crate::inspector::hit_colour::popup(app, open),
         Some(Overlay::MonitorMessage(open)) => Some(
             crate::device_chain::monitor_face::inspection::view(app, open.clone()),
         ),

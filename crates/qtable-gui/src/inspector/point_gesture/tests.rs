@@ -15,15 +15,8 @@ const COMMAND: Keys = Keys {
     ..NONE
 };
 
-fn target() -> ArgumentRef {
-    crate::inspector::lane_model::tests::level()
-}
 fn p(time: u64, value: f64) -> Breakpoint {
-    Breakpoint {
-        time: BeatTime(time),
-        value,
-        curve: 0.0,
-    }
+    Breakpoint::new(BeatTime(time), value)
 }
 fn times(points: &[Breakpoint]) -> Vec<(u64, f64)> {
     points
@@ -41,8 +34,8 @@ fn lane(axis: Axis, (min, max): (f64, f64), points: &[Breakpoint]) -> Lane {
             top: 0.0,
             height: 40.0,
         },
-        (BeatTime(3840), axis, min, max, 240),
-        &target(),
+        (BeatTime(3840), 240),
+        Row::alone(axis, min, max),
         points,
     )
 }
@@ -74,13 +67,10 @@ fn selected_gesture(
     g.release(lane, via.last().copied().unwrap_or(from), keys)
 }
 fn value_at(points: &[Breakpoint], ticks: f64) -> f64 {
-    AutomationEnvelope {
-        region: None,
-        target: target(),
-        points: points.to_vec(),
-    }
-    .value_at(ticks, Axis::Continuous)
-    .unwrap()
+    let row = Row::alone(Axis::Continuous, 0.0, 1.0);
+    row.reader(points, row.line_axis())
+        .read(points, ticks)
+        .unwrap()[0]
 }
 
 #[test]
@@ -215,8 +205,8 @@ fn the_segment_band_is_live_s_width_on_a_tall_lane_and_a_quarter_of_a_short_one(
             top: 0.0,
             height: 200.0,
         },
-        (BeatTime(3840), Axis::Continuous, 0.0, 1.0, 240),
-        &target(),
+        (BeatTime(3840), 240),
+        Row::alone(Axis::Continuous, 0.0, 1.0),
         &points,
     );
     let line = at(&tall, 480, 0.5);
@@ -250,8 +240,8 @@ fn the_segment_band_is_live_s_width_on_a_tall_lane_and_a_quarter_of_a_short_one(
             top: 0.0,
             height: 36.0,
         },
-        (BeatTime(3840), Axis::Continuous, 0.0, 1.0, 240),
-        &target(),
+        (BeatTime(3840), 240),
+        Row::alone(Axis::Continuous, 0.0, 1.0),
         &points,
     );
     let line = at(&short, 480, 0.5);
@@ -525,36 +515,48 @@ fn a_continuous_drag_stops_at_the_range() {
 #[test]
 fn hovering_reads_a_points_value_or_the_lines() {
     let lane = float(&[p(0, 0.0), p(3840, 1.0)]);
-    assert_eq!(lane.hover(at(&lane, 3840, 1.0)), Some(1.0));
+    assert_eq!(lane.hover(at(&lane, 3840, 1.0)), Some(Readout::Value(1.0)));
     let on_line = Point::new(192.0, lane.y(0.5));
-    assert!((lane.hover(on_line).unwrap() - 0.5).abs() < 0.02);
+    let Some(Readout::Value(value)) = lane.hover(on_line) else {
+        panic!("the line reads its value");
+    };
+    assert!((value - 0.5).abs() < 0.02);
     assert_eq!(lane.hover(Point::new(192.0, 2.0)), None);
+}
+
+fn moved_to(
+    points: &[Breakpoint],
+    index: usize,
+    time: u64,
+    value: f64,
+) -> (Vec<Breakpoint>, usize) {
+    move_point(points, index, p(time, value).curved(points[index].curve))
 }
 
 #[test]
 fn move_point_keeps_the_dragged_points_own_curve_and_order() {
     let mut points = vec![p(0, 0.0), p(960, 0.5), p(1920, 1.0)];
     points[1].curve = -0.3;
-    let (moved, at) = move_point(&points, 1, BeatTime(2400), 0.2);
+    let (moved, at) = moved_to(&points, 1, 2400, 0.2);
     assert_eq!(at, 1);
     assert_eq!(times(&moved), [(0, 0.0), (2400, 0.2)]);
     assert_eq!(moved[1].curve, -0.3);
-    let (same, at) = move_point(&points, 1, BeatTime(960), 0.9);
+    let (same, at) = moved_to(&points, 1, 960, 0.9);
     assert_eq!((at, same.len()), (1, 3));
     // Landing on a neighbour's time keeps the side it came from.
-    let (moved, at) = move_point(&points, 0, BeatTime(960), 0.9);
+    let (moved, at) = moved_to(&points, 0, 960, 0.9);
     assert_eq!(
         (times(&moved), at),
         (vec![(960, 0.9), (960, 0.5), (1920, 1.0)], 0)
     );
-    let (moved, at) = move_point(&points, 2, BeatTime(960), 0.9);
+    let (moved, at) = moved_to(&points, 2, 960, 0.9);
     assert_eq!(
         (times(&moved), at),
         (vec![(0, 0.0), (960, 0.5), (960, 0.9)], 2)
     );
     // A partner at the old time stays behind.
     let pair = [p(960, 0.1), p(960, 0.9), p(1920, 0.5)];
-    let (moved, at) = move_point(&pair, 1, BeatTime(480), 0.9);
+    let (moved, at) = moved_to(&pair, 1, 480, 0.9);
     assert_eq!(
         (times(&moved), at),
         (vec![(480, 0.9), (960, 0.1), (1920, 0.5)], 0)

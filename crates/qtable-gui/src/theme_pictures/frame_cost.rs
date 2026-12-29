@@ -110,3 +110,42 @@ fn frames_of_a_full_grid_at_each_zoom() {
         }
     }
 }
+
+/// What drawing many clipped canvases costs: forty pads in sight at once, each worked out anew every frame.
+/// `forty_pads` in place of the name above runs it.
+#[test]
+#[ignore = "a measurement, not a check: see the module's comment for how to run it"]
+fn frames_of_forty_pads() {
+    frames_of(scenes::many_pads(40, |_, _| {}));
+}
+
+/// The same for forty colour pickers, whose fields and strips are gradients. `forty_pickers` runs it.
+#[test]
+#[ignore = "a measurement, not a check: see the module's comment for how to run it"]
+fn frames_of_forty_pickers() {
+    frames_of(scenes::many_pickers(40));
+}
+
+fn frames_of(window: Window) {
+    let mut window = window.sized(Size::new(5200.0, 700.0));
+    window.renderer = gpu();
+    println!("\n{TURNS} turns of {FRAMES} frames each; milliseconds, median");
+    for turn in 0..=TURNS {
+        let (mut build, mut render): (Vec<_>, Vec<_>) = (0..FRAMES)
+            .map(|_| {
+                let started = Instant::now();
+                window.picture(1.0);
+                let all = started.elapsed().as_secs_f64() * 1e3;
+                let build = window.built.as_secs_f64() * 1e3;
+                (build, all - build)
+            })
+            .unzip();
+        build.sort_by(f64::total_cmp);
+        render.sort_by(f64::total_cmp);
+        // The first turn warms the caches up.
+        if turn > 0 {
+            let (build, render) = (build[FRAMES / 2], render[FRAMES / 2]);
+            println!("turn {turn}: build {build:6.2}   render {render:6.2}");
+        }
+    }
+}

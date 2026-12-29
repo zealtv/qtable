@@ -167,7 +167,7 @@ fn nested_gui_and_mapped_launch_stop_share_commands_and_leaf_scope_across_folds(
                         &remote.remote.ingress,
                         remote.engine.project(),
                         &remote.engine.snapshot(),
-                        None,
+                        qtable_remote::Host::default(),
                     );
                     assert_eq!(actions.len(), 1);
                     assert_eq!(

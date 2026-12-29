@@ -55,11 +55,7 @@ fn points(values: &[f64]) -> Vec<Breakpoint> {
     values
         .iter()
         .enumerate()
-        .map(|(i, v)| Breakpoint {
-            time: BeatTime(i as u64 * 480),
-            value: *v,
-            curve: 0.5,
-        })
+        .map(|(i, v)| Breakpoint::new(BeatTime(i as u64 * 480), *v).curved(0.5))
         .collect()
 }
 fn envelope(p: &mut Project, edit: EnvelopeEdit) -> Result<edit::EditReport, ModelError> {
@@ -239,7 +235,7 @@ fn removing_an_event_preserves_mixed_lane_order() {
 fn definition_removal_counts_a_mixed_clip_once() {
     let (mut p, target) = setup();
     add_lane(&mut p, "/hit");
-    assert_eq!(p.tracks[0].field_uses(&target), (1, 2));
+    assert_eq!(p.tracks[0].field_uses(&p.definitions, &target), (1, 2));
     let report = edit::apply(
         &mut p,
         ProjectEdit::RemoveDevices {

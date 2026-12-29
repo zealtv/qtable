@@ -321,25 +321,24 @@ pub(crate) fn view<'a>(
         };
         main = main.push(band);
     }
-    let mut workspace = row![].height(Length::Fill);
     // Map Mode puts the mapping list in the Browser's place, as Live does, and gives it back
     // when the mode ends.
-    if app.map_mode.on {
-        workspace = workspace.push(focus_area(crate::map_mode::list_view(app), Focus::Browser));
-        workspace = workspace.push(dividers::handle(
-            theme,
-            Divider::Column(ColumnView::Browser),
-            true,
-        ));
-    } else if app.chrome.browser_open {
-        workspace = workspace.push(focus_area(crate::sidebar::view(app), Focus::Browser));
-        workspace = workspace.push(dividers::handle(
-            theme,
-            Divider::Column(app.sidebar.view),
-            true,
-        ));
-    }
-    workspace = workspace.push(main);
+    let column = if app.map_mode.on {
+        Some((crate::map_mode::list_view(app), ColumnView::Browser))
+    } else {
+        let open = app.chrome.browser_open;
+        open.then(|| (crate::sidebar::view(app), app.sidebar.view))
+    };
+    // A widget is known by its place among the others, so the workspace has the same one whether or not a
+    // column stands beside it: a hand on a control there keeps it as the column comes and goes.
+    let (column, handle): (Element<'a, Message>, Element<'a, Message>) = match column {
+        Some((column, view)) => (
+            focus_area(column, Focus::Browser),
+            dividers::handle(theme, Divider::Column(view), true),
+        ),
+        None => (Space::new().into(), Space::new().into()),
+    };
+    let workspace = row![column, handle, main].height(Length::Fill);
 
     let mut content = column![control, workspace].spacing(4).height(Length::Fill);
     if app.chrome.info_open && !app.chrome.detail_open {

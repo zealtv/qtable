@@ -1,6 +1,6 @@
 //! Keep playing voices coherent when the project is edited under them.
 use super::*;
-use crate::model::{Clip, EventRef, HitRef, Lane, Track};
+use crate::model::{ArgumentRef, AutomationEnvelope, Clip, EventRef, HitRef, Lane, Track};
 
 /// Event indices in playback order. Hits on one beat go top lane first, as the clip editor draws
 /// the lanes (`Clip::hit_lanes`), whatever order they were added in; hits stacked in one lane keep
@@ -122,6 +122,39 @@ fn send_path(project: &Project, track: TrackId) -> Vec<(TrackId, u64, bool)> {
         .collect()
 }
 
+/// The lane of `old`, a clip on `track` of the project `before`, that fed the arguments a lane on
+/// `target` feeds in `after`: the one that drove the first of them. A lane with no points drives
+/// nothing, and a join takes its loop from one with some (`join_lanes`), so it comes last.
+fn feeding<'a>(
+    before: &Project,
+    after: &Project,
+    track: TrackId,
+    old: &'a Clip,
+    target: &ArgumentRef,
+) -> Option<&'a AutomationEnvelope> {
+    let lanes = old.lanes.iter().filter_map(Lane::envelope);
+    let same = lanes.clone().find(|e| e.target == *target);
+    if same.is_some_and(|e| !e.points.is_empty()) {
+        return same;
+    }
+    let arguments = |project: &Project, target: &ArgumentRef| {
+        let track = project.track(track)?;
+        let lane = track.lane_numbers(&project.definitions, target).ok()?;
+        Some(lane.arguments)
+    };
+    let Some(now) = arguments(after, target) else {
+        return same;
+    };
+    let rank = |e: &AutomationEnvelope| {
+        let fed = arguments(before, &e.target)?;
+        now.iter().position(|argument| fed.contains(argument))
+    };
+    lanes
+        .filter_map(|e| Some((e, rank(e)?)))
+        .min_by_key(|(e, rank)| (e.points.is_empty(), *rank))
+        .map(|(e, _)| e)
+}
+
 impl Planner {
     /// Swap model data while voices keep playing. A voice follows its `ClipId`
     /// to wherever the clip now sits on its track, so row moves and inserted
@@ -194,11 +227,10 @@ impl Planner {
                     continue;
                 };
                 let old = previous.and_then(|old| {
-                    old.lanes
-                        .iter()
-                        .filter_map(|l| l.envelope())
-                        .find(|e| e.target == envelope.target)
+                    feeding(&self.project, &project, voice.track, old, &envelope.target)
                 });
+                // Lanes that joined or came apart go on in the phase of the lane they came from.
+                let from = old.map_or(&envelope.target, |old| &old.target);
                 // Copy the clip's playback phase as well as its markers on live unlink.
                 // Keep it lane-local afterwards; relink/removal and a new voice discard it.
                 if old.is_some_and(|e| e.region.is_none())
@@ -212,7 +244,7 @@ impl Planner {
                     }
                     continue;
                 }
-                if let Some(origin) = voice.envelope_origins.get(&envelope.target) {
+                if let Some(origin) = voice.envelope_origins.get(from) {
                     origins.insert(envelope.target.clone(), *origin);
                 }
                 if region.looping {
@@ -230,7 +262,7 @@ impl Planner {
                         },
                     );
                 } else if old.is_some_and(|e| e.region.is_some())
-                    && let Some(c) = voice.envelope_continuations.get(&envelope.target)
+                    && let Some(c) = voice.envelope_continuations.get(from)
                 {
                     continuations.insert(envelope.target.clone(), *c);
                 }

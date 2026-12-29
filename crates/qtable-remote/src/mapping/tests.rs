@@ -419,6 +419,7 @@ fn effective_values_external_edits_rejection_and_reload_reconcile() {
         field: level(1),
         value: 0.7,
         state: AutomationState::Following,
+        clip: None,
     });
     let mut resolver = MappingResolver::default();
     let commands =
@@ -585,7 +586,8 @@ fn discrete_receipts_survive_fanout_view_actions_and_both_router_drains() {
                 commands.into_iter().map(|c| c.receipt).collect::<Vec<_>>(),
             )
         } else {
-            let (drain, actions) = router.drain_actions(&ingress, &project, &snapshot, None);
+            let (drain, actions) =
+                router.drain_actions(&ingress, &project, &snapshot, Host::default());
             assert_eq!(actions.len(), 4);
             assert!(matches!(
                 actions[3].value,
@@ -856,6 +858,7 @@ fn pad_controls() -> Vec<(&'static str, ControlRef, f64, f64)> {
 fn pad_label(action: &Action) -> String {
     match action {
         Action::View(view) => format!("View::{view:?}"),
+        Action::Picked(..) => unreachable!("no colour here"),
         Action::Command(Command::Edit(ProjectEdit::SetActive { active, .. })) => {
             format!("SetActive({active})")
         }
@@ -1985,7 +1988,7 @@ fn view_actions(
         .into_iter()
         .filter_map(|action| match action.value {
             Action::View(view) => Some(view),
-            Action::Command(_) => None,
+            Action::Command(_) | Action::Picked(..) => None,
         })
         .collect()
 }
@@ -2523,7 +2526,10 @@ fn spin_scenes(
     let moves = drains
         .iter()
         .map(|wires| {
-            resolver.selected_scene(Some(selected));
+            resolver.host(Host {
+                scene: Some(selected),
+                picked: None,
+            });
             let events: Vec<_> = wires.iter().map(|&w| midi(&[0xb0, 22, w])).collect();
             let actions = view_actions(&mut resolver, &project, &events);
             let mut total = None;

@@ -4,7 +4,7 @@
 //! on its launch beat, changed or not, so the clip recalls the values whatever played before.
 //! The engine resolves each value (`Command::CaptureToClip`, the value in force); this edit only
 //! writes what it is given.
-use super::{EditReport, clips, scenes};
+use super::{EditReport, clips, joint_lanes, scenes};
 use crate::model::*;
 
 /// Where a capture goes on its track.
@@ -49,6 +49,29 @@ pub fn device_arguments(project: &Project, track: TrackId, device: DeviceId) -> 
         .collect()
 }
 
+/// `arguments`, with each control that has one lane for all it takes named by every one of those,
+/// in place of the first of them named: such a lane holds the control's whole value, so capturing
+/// one of its arguments captures them all.
+pub fn whole_controls(
+    project: &Project,
+    track: TrackId,
+    arguments: Vec<ArgumentRef>,
+) -> Vec<ArgumentRef> {
+    let Some(track) = project.track(track) else {
+        return arguments;
+    };
+    let wholes = joint_lanes::wholes(track, &project.definitions);
+    let mut all: Vec<ArgumentRef> = Vec::with_capacity(arguments.len());
+    for argument in arguments {
+        match wholes.iter().find(|w| w.arguments.contains(&argument)) {
+            Some(whole) if all.contains(&whole.arguments[0]) => {}
+            Some(whole) => all.extend(whole.arguments.iter().cloned()),
+            None => all.push(argument),
+        }
+    }
+    all
+}
+
 pub(super) fn apply(
     project: &mut Project,
     track: TrackId,
@@ -72,6 +95,42 @@ pub(super) fn apply(
         if values[..i].iter().any(|(earlier, _)| earlier == argument) {
             return Err(err("an argument is captured once"));
         }
+    }
+    // What each lane's one point holds.
+    let wholes = joint_lanes::wholes(found, &project.definitions);
+    let mut points: Vec<(ArgumentRef, Breakpoint)> = Vec::new();
+    for (argument, value) in &values {
+        let Some(whole) = wholes.iter().find(|w| w.arguments.contains(argument)) else {
+            points.push((argument.clone(), Breakpoint::new(BeatTime::ZERO, *value)));
+            continue;
+        };
+        if points
+            .iter()
+            .any(|(target, _)| *target == whole.arguments[0])
+        {
+            continue;
+        }
+        // An argument that wasn't named holds its Surface's value.
+        let mut held = joint_lanes::stored(found, &project.definitions, whole);
+        for (held, argument) in held.iter_mut().zip(&whole.arguments) {
+            if let Some((_, value)) = values.iter().find(|(named, _)| named == argument) {
+                *held = *value;
+            }
+        }
+        // The values are all there is to go by: the hue the face remembers of a black isn't here.
+        let mut numbers = whole.numbers_of(&held, None);
+        if let Some(kind) = whole.kind {
+            let named = |at: usize| {
+                values
+                    .iter()
+                    .any(|(named, _)| *named == whole.arguments[at])
+            };
+            kind.order(&mut numbers, |at| u8::from(named(at)));
+        }
+        points.push((
+            whole.arguments[0].clone(),
+            Breakpoint::new(BeatTime::ZERO, numbers[0]).with_rest(&numbers[1..]),
+        ));
     }
     let mut report = EditReport::default();
     let slot = match destination {
@@ -103,12 +162,8 @@ pub(super) fn apply(
     let clip = project
         .clip_mut(track, slot)
         .ok_or_else(|| err("clip not found"))?;
-    for (target, value) in values {
-        let points = vec![Breakpoint {
-            time: BeatTime::ZERO,
-            value,
-            curve: 0.0,
-        }];
+    for (target, point) in points {
+        let points = vec![point];
         let existing = clip.lanes.iter_mut().find_map(|lane| match lane {
             Lane::Envelope(envelope) if envelope.target == target => Some(envelope),
             _ => None,

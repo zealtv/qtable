@@ -455,11 +455,7 @@ fn changing_the_chosen_lane_makes_every_earlier_key_stale_like_a_clip_change() {
 }
 
 fn first_point(value: f64) -> Vec<Breakpoint> {
-    vec![Breakpoint {
-        time: BeatTime(480),
-        value,
-        curve: 0.0,
-    }]
+    vec![Breakpoint::new(BeatTime(480), value)]
 }
 
 #[test]
@@ -970,6 +966,37 @@ fn the_chooser_capture_hooks_open_each_chooser_on_the_envelopes_tab() {
         assert_eq!(choice(&app).one_lane(), Some(&argument("opacity", "value")));
         let _ = capture_chooser(&mut app, scenario);
         assert!(matches!(app.overlay, Some(Overlay::Chooser(open)) if open.which == which));
+    }
+}
+
+/// In the narrowest window the Envelopes bar's choosers and Linked stand inside the clip editor, one
+/// after another. The choosers have narrowed, and are still wide enough for a name.
+#[test]
+fn the_envelopes_bar_stays_inside_the_narrowest_window() {
+    use crate::control_focus::{ControlOwner, View};
+    use crate::device_chain::typing_tests::Window;
+    use crate::dividers::{MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH};
+    use crate::drafts::ControlId;
+    use crate::style::detail;
+    for scenario in ["opacity", "opacity-unlinked"] {
+        let mut app = app_with(mixed_project());
+        capture(&mut app, scenario);
+        let size = iced::Size::new(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT);
+        let window = Window::new(app).sized(size);
+        let owner = ControlOwner::ClipSlot(TrackId(1), 0);
+        let [device, control, link] = ["device-chooser", "control-chooser", "lane-link"]
+            .map(|name| window.bounds(ControlId::action(View::Clip, name, owner)));
+        let end = MIN_WINDOW_WIDTH - f32::from(detail::PANEL_INSET);
+        assert!(link.x + link.width <= end, "{scenario}: {link:?}");
+        assert!(control.x + control.width < link.x, "{control:?} {link:?}");
+        assert!(
+            device.x + device.width < control.x,
+            "{device:?} {control:?}"
+        );
+        assert!(
+            device.width >= 55.0 && control.width == device.width,
+            "{device:?}"
+        );
     }
 }
 

@@ -18,6 +18,7 @@ use std::collections::HashMap;
 
 mod canvas;
 pub(crate) mod chooser;
+pub(crate) mod picker;
 pub(crate) mod region;
 mod tabs;
 
@@ -130,10 +131,12 @@ impl Choice {
         Self {
             tab: self.tab,
             device: Some(device),
-            argument: self.argument.clone().filter(|argument| {
-                argument.device == device
-                    && owner
-                        .is_some_and(|t| t.argument_spec(&project.definitions, argument).is_some())
+            // An argument a control took into its one lane is shown there.
+            argument: self.argument.as_ref().and_then(|argument| {
+                let owner = owner?;
+                owner.argument_spec(&project.definitions, argument)?;
+                let target = owner.lane_target(&project.definitions, argument);
+                (argument.device == device).then_some(target)
             }),
             only_adjusted: self.only_adjusted,
         }
@@ -310,6 +313,7 @@ fn choose(app: &mut App, track: TrackId, slot: usize, choice: Choice) {
     editor.selected = None;
     editor.lanes = None;
     editor.point = None;
+    editor.row = 0;
     editor.hover = None;
     super::event_editor::forget_point_drafts(app, track, slot);
     region::forget_drafts(app, track, slot);
@@ -380,7 +384,10 @@ pub(crate) fn choose_control(app: &mut App, track: TrackId, slot: usize, target:
     app.close_overlay();
     let mut choice = current(app, track, slot);
     choice.tab = EditorTab::Envelopes;
-    choice.pick(Some(target));
+    let owner = app.project().track(track);
+    choice.pick(Some(owner.map_or(target.clone(), |owner| {
+        owner.lane_target(&app.project().definitions, &target)
+    })));
     choose(app, track, slot, choice);
 }
 

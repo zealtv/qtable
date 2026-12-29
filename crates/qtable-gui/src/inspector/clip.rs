@@ -105,7 +105,10 @@ pub fn view<'a>(
         shift_down: state.editor.shift_down,
         command_down: state.editor.command_down,
         draw: state.editor.draw.on,
+        tempo: project.tempo.bpm(),
         focused: state.editor.focused,
+        pad: controls.has(super::event_editor::pad_id(track, slot)),
+        held: model.held(project, &state.editor.automation),
         pins: super::event_timeline::pin_texts(project, track, clip),
         message: context_message.clone(),
         // One window for the clip, shared by all three tabs.
@@ -118,8 +121,17 @@ pub fn view<'a>(
     };
     // Envelopes' argument as the lane draws it, and its value now (also the choosers' LEDs).
     let chosen = choice.one_lane().map(|target| {
-        let row = super::lane_view::chosen_row(project, track, &model, target);
-        let live = super::lane_model::live_value(project, &state.editor.automation, &row.field);
+        let mut row = super::lane_view::chosen_row(project, track, &model, target);
+        let revision = state.editor.revision;
+        let lane = super::event_editor::PointTarget {
+            key,
+            revision,
+            target: target.clone(),
+        };
+        if let Some(points) = state.editor.picked(&lane) {
+            std::rc::Rc::make_mut(&mut row).points = points.to_vec();
+        }
+        let live = row.live(project, &state.editor.automation);
         (target, row, live)
     });
     let live_chosen = chosen.as_ref().and_then(|(_, _, live)| *live);
@@ -133,6 +145,7 @@ pub fn view<'a>(
             let unlinked = model.rows.iter().any(
                 |r| matches!(&r.kind, RowKind::Envelope(e) if e.target == *target && e.region.is_some()),
             );
+            let held = chosen.held(project, &state.editor.automation);
             super::lane_view::view(super::lane_view::Input {
                 theme,
                 clip: cached_clip,
@@ -140,6 +153,7 @@ pub fn view<'a>(
                 live: &live,
                 chosen,
                 live_chosen,
+                held,
                 laned,
                 key,
                 point: selection.3,
@@ -149,6 +163,12 @@ pub fn view<'a>(
                 context,
                 hover: state.editor.hover.clone(),
                 others: other_envelopes,
+                desk: super::lane_view::picker::Desk {
+                    palette: super::lane_view::picker::palette(project, track, target),
+                    chip: state.editor.chip,
+                    focus: controls.current(),
+                    shift: state.editor.shift_down,
+                },
             })
         }
         (EditorTab::Envelopes, None) => container(

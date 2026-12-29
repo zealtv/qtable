@@ -97,11 +97,7 @@ fn automate(p: &mut Project, device: DeviceId, values: &[f64]) {
         points: values
             .iter()
             .enumerate()
-            .map(|(i, &value)| Breakpoint {
-                time: BeatTime(i as u64 * 960),
-                value,
-                curve: 0.0,
-            })
+            .map(|(i, &value)| Breakpoint::new(BeatTime(i as u64 * 960), value))
             .collect(),
     }));
     p.validate().unwrap();
@@ -221,7 +217,7 @@ fn a_mixed_set_loads_saves_and_round_trips() {
     std::fs::remove_dir_all(&dir).unwrap();
     let flat = text.replace(['\n', ' '], "");
     for written in [
-        "version:30,",
+        "version:31,",
         "path:\"/box/{var}\"",
         "values:[Range(0,3),Name(\"all\"),Name(\"g1\"),]",
         "value:String(\"g1\")",

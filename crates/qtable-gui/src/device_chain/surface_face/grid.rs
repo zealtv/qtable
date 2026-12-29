@@ -6,7 +6,9 @@
 //! the rows would end unevenly, `place` lets a module take both, one that gains by it if there is one.
 use super::groups::{self, Group};
 use crate::style::detail;
-use qtable_engine::model::{Control as Kind, FieldDef, SurfaceView};
+use qtable_engine::model::{
+    ColourSize, Control as Kind, FieldDef, JointControl, JointKind, SurfaceView,
+};
 
 /// The rows of modules.
 pub(super) const ROWS: usize = 2;
@@ -22,8 +24,8 @@ pub(super) enum Cell {
 /// What a module needs, before it is placed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Shape {
-    /// Two columns.
-    pub wide: bool,
+    /// How many columns. More than two only for one that takes both rows.
+    pub columns: usize,
     /// Both rows, for its own content.
     pub full: bool,
     /// How little it gains by taking both rows where one would do: 0 gains the most.
@@ -85,7 +87,7 @@ pub(super) fn place(shapes: &[Shape]) -> Vec<Place> {
                 next[to] = Some(step);
             }
         };
-        let width = 1 + usize::from(shape.wide);
+        let width = shape.columns;
         for (from, step) in steps[index].iter().enumerate() {
             let Some(Step { cost, .. }) = *step else {
                 continue;
@@ -126,7 +128,7 @@ pub(super) fn place(shapes: &[Shape]) -> Vec<Place> {
     both.reverse();
     let mut ends = [0; ROWS];
     let places = shapes.iter().zip(both).map(|(shape, both)| {
-        let columns = 1 + usize::from(shape.wide);
+        let columns = shape.columns;
         let row = usize::from(ends[0] > ends[1]);
         let column = ends[row];
         let rows = if both { ROWS } else { 1 };
@@ -152,8 +154,58 @@ pub(super) fn places(field: &FieldDef) -> usize {
     }
 }
 
+/// How many columns a joint control takes on the face.
+pub(super) fn joint_columns(kind: JointKind) -> usize {
+    match kind {
+        JointKind::Xy | JointKind::Colour(_) | JointKind::Span => 1,
+    }
+}
+
+/// Whether a joint control needs both rows of its columns: all but a colour's swatch and a span.
+fn joint_full(kind: JointKind) -> bool {
+    match kind {
+        JointKind::Xy => true,
+        JointKind::Span => false,
+        JointKind::Colour(colour) => colour.size == ColourSize::Picker,
+    }
+}
+
+/// The arguments with a control of their own on the face: those no joint control takes.
+pub(super) fn alone(fields: &[FieldDef]) -> Vec<usize> {
+    (0..fields.len())
+        .filter(|&at| fields[at].has_control() && JointControl::taking(fields, at).is_none())
+        .collect()
+}
+
+/// The columns beside a parameter's joint controls, for the arguments none of them takes.
+pub(super) fn beside(fields: &[FieldDef]) -> usize {
+    let taken: usize = alone(fields).iter().map(|&at| places(&fields[at])).sum();
+    match taken {
+        0 => 0,
+        1..=4 => 1,
+        _ => 2,
+    }
+}
+
 /// An entry's shape, from the arguments it has on the face.
 fn shape(fields: &[FieldDef], parameter: bool) -> Shape {
+    let joint: usize = JointControl::all(fields)
+        .map(|(_, joint)| joint_columns(joint.kind))
+        .sum();
+    if joint > 0 {
+        // One row holds two controls beside a swatch, each under its label.
+        let others: usize = alone(fields).iter().map(|&at| places(&fields[at])).sum();
+        let columns = joint + beside(fields);
+        let full = others > 2
+            || columns > 2
+            || JointControl::all(fields).any(|(_, joint)| joint_full(joint.kind));
+        return Shape {
+            columns,
+            full,
+            // A swatch in both rows is a larger bar and little more, and so is a span.
+            loss: if full { 0 } else { 6 },
+        };
+    }
     let taken: usize = fields.iter().map(places).sum();
     let (wide, full) = if parameter {
         (taken > 2, taken > 4)
@@ -167,14 +219,18 @@ fn shape(fields: &[FieldDef], parameter: bool) -> Shape {
             Kind::Enum => 1,
             Kind::Slider => 3,
             Kind::Toggle => 4,
-            Kind::NumberBox | Kind::Text => 9,
+            Kind::NumberBox | Kind::Text | Kind::Colour => 9,
         },
         (None, false) if taken == 0 => 2,
         (_, false) => 5,
         (None, true) if taken > 0 => 7,
         (None, true) => 9,
     };
-    Shape { wide, full, loss }
+    Shape {
+        columns: 1 + usize::from(wide),
+        full,
+        loss,
+    }
 }
 
 /// A module and where it stands.
@@ -237,7 +293,7 @@ pub(super) fn sections(surface: SurfaceView<'_>) -> Vec<Section> {
         // The last of an odd count takes both rows.
         let cells = (0..variables).map(|index| {
             let shape = Shape {
-                wide: false,
+                columns: 1,
                 full: variables % ROWS == 1 && index + 1 == variables,
                 loss: 0,
             };
@@ -293,13 +349,13 @@ pub(super) fn columns(sections: &[Section]) -> usize {
     sections.last().map_or(0, |last| last.column + last.columns)
 }
 
-/// `fields`' controls in rows of `per` places, as places among `fields`. A Text that doesn't fit what a
-/// row has left starts the next.
-pub(super) fn rows(fields: &[FieldDef], per: usize) -> Vec<Vec<usize>> {
+/// The controls of the arguments at `positions` among `fields`, in rows of `per` places. A Text that
+/// doesn't fit what a row has left starts the next.
+pub(super) fn rows(fields: &[FieldDef], positions: &[usize], per: usize) -> Vec<Vec<usize>> {
     let mut rows: Vec<Vec<usize>> = Vec::new();
     let mut left = 0;
-    for (position, field) in fields.iter().enumerate() {
-        let taken = places(field).min(per);
+    for &position in positions {
+        let taken = places(&fields[position]).min(per);
         if taken == 0 {
             continue;
         }

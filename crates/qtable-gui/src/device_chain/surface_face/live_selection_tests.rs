@@ -857,6 +857,7 @@ fn event_controls_only_edit_current_values_and_the_first_bang_selects_and_fires_
                 Control::Dial => OscArgument::Float(0.4),
                 Control::Slider => OscArgument::Float(0.0),
                 Control::NumberBox => OscArgument::Float(0.25),
+                Control::Colour => unreachable!("typed, and tested with the colours"),
             };
             assert_eq!(stored, expected, "{kind:?}, expanded={expanded}");
             if expanded {

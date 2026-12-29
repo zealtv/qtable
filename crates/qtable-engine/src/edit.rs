@@ -8,7 +8,7 @@ use crate::model::{
 mod argument_variable;
 pub use argument_variable::FieldVariable;
 mod capture;
-pub use capture::{CaptureDestination, device_arguments, new_clip_slot};
+pub use capture::{CaptureDestination, device_arguments, new_clip_slot, whole_controls};
 mod clips;
 pub use clips::PastedClip;
 mod definition;
@@ -19,10 +19,14 @@ mod duplicate;
 mod groups;
 pub use groups::grouping_plan;
 mod import;
+mod joint;
+mod joint_lanes;
 pub use import::{ImportOutput, ImportReceiver, ImportSurface};
 mod label;
 pub use label::silent;
 mod lane_list;
+mod lane_row;
+pub use lane_row::RowWrite;
 mod lanes;
 mod mappings;
 mod membership;
@@ -587,21 +591,23 @@ pub fn apply(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, Mod
                 t.slots
                     .iter()
                     .filter_map(|s| s.clip.as_ref())
-                    .map(move |c| (t.id, c))
+                    .map(move |c| (t, c))
             })
-            .filter(|(id, old)| {
+            .filter(|(was, old)| {
                 candidate
-                    .track(*id)
+                    .track(was.id)
                     .and_then(|t| {
-                        t.slots
-                            .iter()
-                            .filter_map(|s| s.clip.as_ref())
-                            .find(|c| c.id == old.id)
+                        let mut clips = t.slots.iter().filter_map(|s| s.clip.as_ref());
+                        Some((t, clips.find(|c| c.id == old.id)?))
                     })
-                    .is_some_and(|new| {
+                    .is_some_and(|(now, new)| {
                         new.lanes.len() < old.lanes.len()
                             || new.lane_refs().len() < old.lane_refs().len()
                             || new.events.len() < old.events.len()
+                            // A control's lane can come apart into more lanes than went.
+                            || report.removed_lanes > 0
+                                && envelopes::driven(now, &candidate.definitions, new)
+                                    < envelopes::driven(was, &project.definitions, old)
                     })
             })
             .count();

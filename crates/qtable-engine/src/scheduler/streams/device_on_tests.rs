@@ -260,11 +260,7 @@ fn lane(t0: Instant) -> (Project, Arc<Values>) {
             field: FieldKey(DEVICE_ON_FIELD.into()),
         },
         points: [(0, 1.0), (480, 1.0), (480, 0.0), (720, 0.0), (720, 1.0)]
-            .map(|(time, value)| Breakpoint {
-                time: BeatTime(time),
-                value,
-                curve: 0.0,
-            })
+            .map(|(time, value)| Breakpoint::new(BeatTime(time), value))
             .to_vec(),
     }));
     let mut planner = crate::scheduler::Planner::new(project.clone(), MS(20)).unwrap();

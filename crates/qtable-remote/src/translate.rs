@@ -6,6 +6,9 @@ use qtable_engine::{edit::ProjectEdit, engine::Command, model::*};
 #[allow(clippy::large_enum_variant)]
 pub enum Effect {
     Parameter(FieldRef, f64),
+    /// A handle to this value, or pressed where it holds none. What that makes of the control's
+    /// arguments is the resolver's to ask, which has what they hold now.
+    Handle(Option<f64>),
     /// An event argument's new value: the face edit, with no OSC. `value` is the number the
     /// controller moved it to, after snapping, and `argument` the OSC value that number stores.
     EventArgument {
@@ -54,7 +57,7 @@ impl Effect {
     fn value(&self) -> Option<f64> {
         match self {
             Self::Parameter(_, value) | Self::EventArgument { value, .. } => Some(*value),
-            Self::Command(_, value) => *value,
+            Self::Command(_, value) | Self::Handle(value) => *value,
             Self::View(_) => None,
         }
     }
@@ -132,6 +135,7 @@ fn effect(
                         || matches!(
                             mapping.control,
                             ControlRef::ClipSlot { .. }
+                                | ControlRef::Handle { .. }
                                 | ControlRef::TrackSelect(_)
                                 | ControlRef::SceneNavigation(_)
                         );
@@ -154,6 +158,7 @@ fn effect(
             let value = project.field(field)?.spec.check(value?).ok()?;
             Effect::Parameter(field.clone(), value)
         }
+        ControlRef::Handle { .. } => Effect::Handle(value),
         ControlRef::Event { track, event } => Effect::Command(
             Command::FireEvent {
                 track: *track,
@@ -249,7 +254,9 @@ fn effect(
                 TransportControl::Play => Command::Play,
                 TransportControl::Stop => Command::Stop,
                 TransportControl::StopAll => Command::StopAll,
-                TransportControl::ReEnableAutomation => Command::ReEnableAutomation { field: None },
+                TransportControl::ReEnableAutomation => {
+                    Command::ReEnableAutomation { fields: None }
+                }
                 TransportControl::Tempo => Command::SetTempo(value?),
                 TransportControl::Quantisation => Command::SetGlobalQuantisation(
                     *GlobalQuantisation::CHOICES.get(value? as usize)?,

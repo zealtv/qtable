@@ -6,8 +6,10 @@
 //! value (Shift finer). With ⌘ held, or the grid off, they draw freehand instead: the path is
 //! sampled, then thinned with Ramer–Douglas–Peucker so a gesture leaves few points. Event lanes
 //! place one hit per grid cell crossed and skip cells that already hold one.
+use super::lane_row::Row;
 use super::point_gesture::{Keys, Lane};
 use iced::Point;
+use qtable_engine::edit::{PointReplacement, RowWrite};
 use qtable_engine::model::{Axis, BeatTime, Breakpoint, thin};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -48,7 +50,8 @@ impl Mode {
     }
 }
 
-/// What one envelope gesture replaces: the half-open range and the points that fill it.
+/// What one envelope gesture replaces: the half-open range and the points that fill it, each of
+/// the painted row's number alone.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Replacement {
     pub(crate) range: Range<BeatTime>,
@@ -70,7 +73,11 @@ pub(crate) struct EnvelopeStroke {
     axis: Axis,
     /// How far from the chord a freehand point may sit and still be dropped.
     tolerance: f64,
-    existing: Vec<Breakpoint>,
+    /// The lane's points, and the row painted, whose line they make is `line`.
+    points: Vec<Breakpoint>,
+    row: Row,
+    line: Vec<Breakpoint>,
+    held: Vec<f64>,
     /// Step brush: the value of each cell crossed, by cell index.
     cells: BTreeMap<u64, f64>,
     last_cell: Option<(u64, f64)>,
@@ -102,7 +109,10 @@ impl EnvelopeStroke {
             cell: lane.grid.max(1),
             axis: lane.axis,
             tolerance,
-            existing: lane.points().to_vec(),
+            line: lane.row().line(lane.points()),
+            points: lane.points().to_vec(),
+            row: lane.row().clone(),
+            held: lane.held().to_vec(),
             cells: BTreeMap::new(),
             last_cell: None,
             path: vec![],
@@ -182,12 +192,7 @@ impl EnvelopeStroke {
         // The replaced range is half open and its edges stay, so it reaches one tick past the
         // last step's end. A point already exactly there would be swept up with it: put it back
         // after the step, where the jump to it belongs.
-        points.extend(
-            self.existing
-                .iter()
-                .rfind(|p| p.time.ticks() == end)
-                .cloned(),
-        );
+        points.extend(self.line.iter().rfind(|p| p.time.ticks() == end).cloned());
         Some(Replacement {
             range: BeatTime(start)..BeatTime(end + 1),
             points,
@@ -215,30 +220,21 @@ impl EnvelopeStroke {
     /// The lane as it would stand after the stroke: what the canvas draws while painting.
     pub(crate) fn preview(&self) -> Vec<Breakpoint> {
         match self.replacement() {
-            Some(r) => replaced(&self.existing, &r),
-            None => self.existing.clone(),
+            // The engine's own rule for a write to one row.
+            Some(r) => RowWrite {
+                number: self.row.number,
+                line: &r.points,
+                range: &r.range,
+                policy: PointReplacement::KeepEdges,
+            }
+            .apply(&self.row.lane, &self.points, &self.held),
+            None => self.points.clone(),
         }
     }
 }
 
 fn point(ticks: u64, value: f64) -> Breakpoint {
-    Breakpoint {
-        time: BeatTime(ticks),
-        value,
-        curve: 0.0,
-    }
-}
-
-/// `existing` with `replacement` applied, by the engine's `ReplaceRange` rule: points strictly
-/// inside the range go; equal-time merges keep the arriving and outgoing values.
-pub(crate) fn replaced(existing: &[Breakpoint], replacement: &Replacement) -> Vec<Breakpoint> {
-    let mut points = existing.to_vec();
-    qtable_engine::edit::PointReplacement::KeepEdges.replace_points(
-        &mut points,
-        &replacement.range,
-        replacement.points.iter().cloned(),
-    );
-    points
+    Breakpoint::new(BeatTime(ticks), value)
 }
 
 /// A Discrete argument holds its value between points, so only the samples where it changes

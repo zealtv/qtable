@@ -811,14 +811,15 @@ fn dense_envelope_frame_wake_plan_cost() {
                         region: None,
                         target: ArgumentRef::probe_level(TrackId(id)),
                         points: (0..count)
-                            .map(|i| Breakpoint {
-                                time: BeatTime(i * 2),
-                                value: match shape {
-                                    "flat" => 0.0,
-                                    "long-flat" => f64::from(i == count - 1),
-                                    _ => (i % 2) as f64,
-                                },
-                                curve: 0.0,
+                            .map(|i| {
+                                Breakpoint::new(
+                                    BeatTime(i * 2),
+                                    match shape {
+                                        "flat" => 0.0,
+                                        "long-flat" => f64::from(i == count - 1),
+                                        _ => (i % 2) as f64,
+                                    },
+                                )
                             })
                             .collect(),
                     })];

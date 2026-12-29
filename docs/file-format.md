@@ -4,7 +4,7 @@ A set (a project) saves as RON text, by convention with the `.qtable` extension.
 
 ```ron
 (
-    version: 30,
+    version: 31,
     project: ( ... ),
 )
 ```
@@ -13,7 +13,7 @@ A set (a project) saves as RON text, by convention with the `.qtable` extension.
 
 ## What a build reads and writes
 
-- A build reads the formats its release notes say it reads. Up to format 16 every release read every older format, through a frozen reader per format that walked a set forward one format at a time. Format 24 read only itself (formats 17 to 23 existed only in development builds, and no set in production use needed carrying forward, decided 2026-12-06). From 2026-12-15 a release carries a public format forward: format 25 read format 24 through a frozen reader, format 26 (release 4.3.0) read formats 24 and 25, format 27 (release 4.4.0) read formats 24, 25 and 26, format 28 (release 4.5.0) read formats 24 to 27, format 29 (release 4.6.0) read formats 24 to 28, and format 30 (release 4.7.0) reads formats 24 to 29 through frozen readers (`file/v24.rs` to `file/v29.rs`) as well as its own format 30. It refuses a set from format 23 or earlier with "unsupported project format version N", and reads a set from format 24 to 29 as a set it then saves as format 30. A later format that must open older sets brings a frozen reader for each format it reads.
+- A build reads the formats its release notes say it reads. Up to format 16 every release read every older format, through a frozen reader per format that walked a set forward one format at a time. Format 24 read only itself (formats 17 to 23 existed only in development builds, and no set in production use needed carrying forward, decided 2026-12-06). From 2026-12-15 a release carries a public format forward: format 25 read format 24 through a frozen reader, format 26 (release 4.3.0) read formats 24 and 25, format 27 (release 4.4.0) read formats 24, 25 and 26, format 28 (release 4.5.0) read formats 24 to 27, format 29 (release 4.6.0) read formats 24 to 28, format 30 (release 4.7.0) read formats 24 to 29, and format 31 reads formats 24 to 30 through frozen readers (`file/v24.rs` to `file/v30.rs`) as well as its own format 31. It refuses a set from format 23 or earlier with "unsupported project format version N", and reads a set from format 24 to 30 as a set it then saves as format 31. A later format that must open older sets brings a frozen reader for each format it reads.
 - No build reads a newer format than its own `FORMAT_VERSION`.
 - No build writes an older format. Saving a set always writes the current one. Keep a copy first if you may want to open it with an older build.
 - Format 12 was the first public format.
@@ -118,6 +118,137 @@ kind: Surface((
 - The argument's `control`, `range`, `options`, `default` and `threshold` are still written, as are the Surface's value for it in `values` and each hit's in `arguments`, and must still be valid. They are what the argument goes back to without its variable.
 - `send_at_play: false` says the Surface doesn't send its values by itself. It belongs to the Surface, not the definition, and isn't written when true, the default and what every set up to format 29 opens with.
 
+From format 31 one control may play a run of neighbouring arguments of a parameter together, an XY pad for one (decided 2026-12-28). The first argument of the run stores it as `joint`:
+
+```ron
+// in a definition's parameter
+fields: [
+    (key: ("on"), value_type: Int, control: Toggle, range: (0.0, 1.0), default: Int(0)),
+    (key: ("x"), value_type: Float, control: Slider, range: (0.0, 1.0), default: Float(0.0), joint: (kind: Xy, takes: Arguments(2))),
+    (key: ("y"), value_type: Float, control: Dial, range: (-1.0, 1.0), default: Float(0.0)),
+],
+```
+
+- `kind` is the control: `Xy`, a pad whose place is X, then Y, `Colour`, a colour (below), or `Span`, a window on one range, low, then high (below).
+- `takes: Arguments(2)` counts the arguments it takes, the one that stores it included. They stand next to each other in the parameter's list.
+- `Xy` and `Span` take exactly two and `Colour` three or four, each a Float or Int with a `range` and a Slider, Dial or Number box as its own `control`. A `Colour` may also take the one argument that holds a whole colour (below). None of them may hold a `variable`, no argument belongs to two joint controls, and an event's arguments take none. A set that breaks one of these is refused.
+- Every argument keeps its own `control`, `range`, `default` and `threshold`, and each Surface its value for each. They say how the argument's number is held and sent, with a joint control or without: the same messages go out either way. Taking the joint control away gives each argument its own `control` back.
+- `press: Drag` has a press take the pad's handle where it is and move it as the pointer moves; left out, a press puts the handle under the pointer at once. `release: Spring` sends both arguments' defaults as the hand lets go; left out, the value stays where the hand left it. Only an `Xy` has either.
+- `lane` says how a clip automates it. Left out, the control has one lane, and each point of it holds the control's whole value. `lane: Each` gives each argument it takes an ordinary lane of its own.
+- An argument without one doesn't write `joint`, and a set up to format 30 opens with none.
+
+A colour says in its `kind` what it is, and holds its `palette` beside it:
+
+```ron
+joint: (
+    kind: Colour((
+        size: Swatch,
+        model: Rgb,
+    )),
+    takes: Arguments(3),
+    palette: [(hue: 32.0, saturation: 1.0, brightness: 1.0), None, (hue: 235.0, saturation: 0.85, brightness: 1.0)],
+),
+```
+
+- `size` is `Swatch`, the colour as a bar over its palette, or `Picker`, the picker itself on the face.
+- `model` says what the arguments mean, in order: `Rgb` is red, green and blue, `Hsv` hue, saturation and brightness. A fourth argument is alpha. Each argument's own `range` holds its part from none to all, so 0 to 1, 0 to 255 and a hue of 0 to 360 are all said by the ranges.
+- The arguments' own numbers are what is stored and sent. No colour is stored beside them.
+- `palette` holds up to eight places, each a colour or `None`. Left out, it is empty, and an `Xy` has none. A colour's `hue` is from 0 to 360, its `saturation`, `brightness` and `alpha` from 0 to 1. An `alpha` of 1 isn't written. A colour here is only one to take: changing it changes no value.
+
+One argument may hold a whole colour (decided 2026-12-28), as an OSC colour or as its hex text:
+
+```ron
+// in a definition's parameter: one OSC argument of type r
+(key: ("c"), value_type: Colour, control: Colour, default: Colour("#000000FF"),
+    joint: (kind: Colour((size: Swatch, model: Rgb, alpha: true)), takes: Arguments(1))),
+// in another: the String "#0080FF"
+(key: ("c"), value_type: String, control: Colour, default: String("#0080FF"),
+    joint: (kind: Colour((size: Picker, model: Rgb)), takes: Arguments(1))),
+```
+
+- `value_type: Colour` is sent with the tag `r`: red, green, blue and alpha, eight bits each. `control: Colour` is its only control, and it takes no `range`, `options` or `variable`. A String of a parameter may have `control: Colour` too, and its default must then be a colour's hex text.
+- In a parameter such an argument always stores a `joint` of kind `Colour` that takes it alone, with `model: Rgb` and one lane. In an event it stores none.
+- `alpha: true` in the `kind` says that the one value holds its alpha. It is always so for `value_type: Colour`. Hex text is `#RRGGBB` without it and `#RRGGBBAA` with it. A colour over three or four arguments never writes it.
+- A colour in a hit, a message, a default or a template is `Colour("#RRGGBBAA")`, always with all eight digits. In a Surface's `values` it is the whole number those digits make: `4286578943.0` is `#FF8000FF`.
+- Its lane is a `Colour`'s lane, as below: the points hold hue, saturation, brightness and alpha, never that number.
+- A set up to format 30 holds none of this. One that does under an older header is refused, with the place that holds the colour named.
+
+A span keeps its two numbers in order:
+
+```ron
+fields: [
+    (key: ("lo"), value_type: Float, control: Slider, range: (0.0, 1.0), default: Float(0.0), joint: (kind: Span, takes: Arguments(2))),
+    (key: ("hi"), value_type: Float, control: Slider, range: (0.0, 1.0), default: Float(1.0)),
+],
+```
+
+- Its two arguments have the same `value_type` and the same `range`.
+- Low is never above high: not in the two `default`s, not in what a Surface holds in `values` (a value left out reads as its default), and not in a point of its one lane. They may be equal. A set that breaks this is refused, as one with a value outside its range is, and the message names the arguments and both numbers: `Span window (lo hi): low 0.8 is above high 0.75`. Put either number right and the set opens.
+- With `lane: Each`, the two lanes are ordinary ones and may cross. What is sent is still in order.
+
+See `crates/qtable-engine/tests/fixtures/v31-spans.ron`, which the current writer saves byte for byte.
+
+A mapping may drive a handle of such a control, a part a hand can take hold of that is no argument itself. It names the control by its first argument:
+
+```ron
+mappings: [
+    (
+        id: (1),
+        source: Midi((channel: 1, message: Cc(20))),
+        control: Handle(
+            control: (parameter: (track: (1), device: Chain((1)), key: "glow"), field: ("red")),
+            handle: Hue,
+        ),
+        min: 0.0,
+        max: 360.0,
+        mode: Absolute,
+        takeover: PickUp,
+    ),
+],
+```
+
+- `handle` is `Hue`, from 0 to 360, `Saturation` or `Brightness`, from 0 to 1, or `Chip(0)` to `Chip(7)`, a place of the palette. A chip takes its colour when its note, key or button is pressed, and does nothing while its place is empty. `Slide`, a span's, is where its window stands in the room its width leaves it, from 0 to 1: it moves both arguments and keeps the width.
+- The set stores no number for a handle. Moving one reads the colour or the window from the arguments, changes that part, and writes all of them, as a hand does.
+- `min`, `max` and the other settings mean what they do for an argument. A mapping to an argument the control takes is an ordinary one, `Argument`, as before.
+- A set whose mapping names no such control, or a handle it doesn't have, is refused, as one that names a missing argument is.
+
+The one lane is an envelope whose `target` is the first argument the control takes. For an `Xy`, each of its points holds that argument's number as `value`, and the others in order as `rest`:
+
+```ron
+Envelope((
+    target: (device: Chain((1)), parameter: "place", field: ("x")),
+    points: [
+        (time: 0.0, value: 0.0, curve: 0.5, rest: [-1.0]),
+        (time: 1.0, value: 0.5, rest: [0.5], way: Smooth),
+        (time: 2.0, value: 1.0, rest: [-1.0]),
+    ],
+)),
+```
+
+- `curve` paces every number alike from this point to the next.
+- `way: Smooth` runs a curve through the point, its direction half the way from the point before to the point after. Left out, the point is a corner, with straight lines on both sides. So is a smooth point beside a jump, beside a point at the same place, or at an end of the lane, unless the lane (or its part between two jumps) has more than three points and ends at the place where it began. Since the direction comes from the points beside it, adding, pasting or removing a point can move the curve a little on the far side of its neighbours too, outside the range that was written.
+- Each number of an `Xy`'s point fits its own argument's range and steps. A set is refused if a point holds too few numbers or too many, or if an argument the control takes after the first has a lane while the control has one.
+- An ordinary lane's points write neither `rest` nor `way`, so they read as they did in every format before.
+
+A `Colour`'s one lane holds colours, and not its arguments' numbers. Each point has the hue as `value` and the saturation, brightness and alpha as `rest`, whatever the `model` is and whether or not alpha is sent (decided 2026-12-28):
+
+```ron
+Envelope((
+    target: (device: Chain((1)), parameter: "glow", field: ("red")),
+    points: [
+        (time: 0.0, value: 0.0, rest: [1.0, 1.0, 1.0]),
+        (time: 2.0, value: 350.0, rest: [1.0, 1.0, 1.0], way: WheelShort),
+        (time: 4.0, value: 10.0, rest: [1.0, 1.0, 1.0]),
+    ],
+)),
+```
+
+- The hue is from 0 to 360, the three others from 0 to 1. What is sent is worked out from them by the `model` and each argument's `range` as the clip plays, so changing either changes no point.
+- `way` says how the colour goes from this point to the next. Left out it is Direct, a blend whose steps look even (Oklab), held to what a screen can show. `Rgb` takes red, green and blue each on a line of its own. `WheelShort` takes the hue round the wheel the nearer way and `WheelLong` the other, a whole turn where both hues are the same.
+- A colour with no saturation or no brightness still stores a hue. A fade that goes round the wheel takes the other end's hue there.
+- `curve` paces the whole fade. Two points at one time are a cut.
+- A `Colour`'s points can't be `Smooth`, and an `Xy`'s can hold none of the three fades.
+
 Every definition must be used by at least one Surface in the set: a set holding a definition no Surface uses fails to load. A new Surface, and each copy of a Surface, gets a definition of its own.
 
 ## Scene tempo and signature
@@ -194,7 +325,7 @@ function call in braces, stored as the text typed between them (what an expressi
 - In the path, inside the address text: `path: Relative("/{pick(0..48)}/debug/id")`. The address part it
   fills must be a whole number of 0 or more or a name with no space or OSC-reserved character; every value
   it could give is checked when the set loads, as when the message is typed.
-- As a whole argument, beside the four typed values: `arguments: [Expr("rand(0.2, 0.8)"), Int(1)]`. Its
+- As a whole argument, beside typed values: `arguments: [Expr("rand(0.2, 0.8)"), Int(1)]`. Its
   OSC type is fixed by its text: whole numbers send an Int, a Float among them a Float, names a String.
 
 The functions are `pick(set)`, `shuffle(set)` and `rand(a, b)`, with `truepick`, `trueshuffle` and
@@ -299,6 +430,16 @@ No format from 24 to 29 changed a Control Surface or a definition, so the reader
 **The rule:** a field added to a live type later must still be refused by the v29 reader, and by the older ones. So before adding a field to a stored type, removing one or reshaping one, copy its present shape into `file/v29.rs` (and into each older reader that reads the type through the live model), with every type between it and the root that isn't copied yet, then change the live type.
 
 `crates/qtable-engine/tests/fixtures/format-29/` holds sets the format-29 writer saved, and `abletonosc-track.ron`, an AbletonOSC preset laid out by hand (the `version: 29` line stays as it is). Tests load each through the frozen reader, compare it with the same text read as the current format, check that it saves with only its header changed, plant an unknown field in each copied type, and give each frozen reader a set that holds `variable` or `send_at_play`, which it refuses. `v30-argument-variables.ron`, beside that directory, holds both, and the current writer saves it byte for byte.
+
+## The frozen format-30 reader
+
+`file/v30.rs` reads exactly what format 30 holds, on the same terms as the format-29 reader. Format 30 shipped in release 4.7.0. Its copies follow the three chains format 31 changed: from the file and `Project` down a definition to its events' and parameters' arguments, down a track, its slots and clips to an envelope's points, and to a mapping and what it drives. What has no copy, a device or a message lane among them, it reads through the live model, and the first change to one of those types brings its copy here.
+
+It keeps an argument's `variable` and a Surface's `send_at_play`, and refuses `joint`, a point's `rest` and `way`, and a mapping to a `Handle`, as every older reader does.
+
+**The rule:** a field added to a live type later must still be refused by the v30 reader, and by the older ones. So before adding a field to a stored type, removing one or reshaping one, copy its present shape into `file/v30.rs` (and into each older reader that reads the type through the live model), with every type between it and the root that isn't copied yet, then change the live type.
+
+`crates/qtable-engine/tests/fixtures/format-30/` holds sets the format-30 writer saved (the `version: 30` line stays as it is). Tests load each through the frozen reader, compare it with the same text read as the current format, check that it saves with only its header changed, plant an unknown field in each copied type, and give each frozen reader a set that holds `joint`, which it refuses. `v31-joint-controls.ron`, beside that directory, holds one, and the current writer saves it byte for byte. `v31-handle-mappings.ron` does the same for a mapping to a `Handle`, `v31-paths.ron` for an `Xy`'s lane, `v31-colour-lane.ron` for a `Colour`'s, and `v31-colour-type.ron` for colours held by one argument. The types those add their values to have no copy in the older readers, so `refuse_colours` in `file/v30.rs` looks for a colour in every set read under an older header.
 
 ## The Triggers device (format 28)
 

@@ -4,7 +4,7 @@
 use iced::advanced::text::{self, Paragraph as _};
 use iced::{Font, Pixels, Size, alignment};
 
-type Para = <iced::Renderer as text::Renderer>::Paragraph;
+pub(crate) type Para = <iced::Renderer as text::Renderer>::Paragraph;
 
 /// What a string is drawn in: the three things that decide its width.
 #[derive(Clone, Copy, Debug)]
@@ -122,6 +122,42 @@ pub(crate) fn width_kept(content: &str, face: Face) -> f32 {
         let measured = width(content, face);
         widths.insert(content.to_owned(), measured);
         measured
+    })
+}
+
+type Texts = std::collections::HashMap<(u32, Font, text::Shaping, String), Para>;
+thread_local!(static TEXTS: std::cell::RefCell<Texts> = std::cell::RefCell::default());
+/// Several times what the lines in a window show at once; past it the memory starts again.
+const MOST_TEXTS: usize = 512;
+
+#[cfg(test)]
+fn kept_texts() -> usize {
+    TEXTS.with_borrow(Texts::len)
+}
+
+/// `content` shaped on one line, remembered. A line that holds live values is laid out on every frame, with its
+/// texts, their places and their inks worked out anew each time; only the shaping of a text, which costs far more
+/// than all of that, is kept. It is found by the text itself and its face, which decide all of it, so a line can't
+/// show words it no longer holds.
+pub(crate) fn shaped_kept(content: &str, face: Face) -> Para {
+    TEXTS.with_borrow_mut(|texts| {
+        let key = (
+            face.size.0.to_bits(),
+            face.font,
+            face.shaping,
+            content.to_owned(),
+        );
+        if let Some(kept) = texts.get(&key) {
+            return kept.clone();
+        }
+        if texts.len() >= MOST_TEXTS {
+            texts.clear();
+        }
+        #[cfg(test)]
+        shaped::add();
+        let shaped = paragraph(content, face);
+        texts.insert(key, shaped.clone());
+        shaped
     })
 }
 

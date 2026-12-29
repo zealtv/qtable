@@ -65,6 +65,7 @@ mod parameter_gesture;
 mod path_band;
 mod path_context;
 mod performance;
+mod quit;
 mod remote;
 mod scene_stop_feedback;
 mod sections_menu;
@@ -198,6 +199,7 @@ fn subscription(app: &App) -> Subscription<Message> {
         iced::time::every(tick_interval(app)).map(|_| Message::Tick),
         iced::window::close_requests()
             .map(|value| Message::Files(FileMessage::CloseRequested(value))),
+        quit::requests(),
         iced::event::listen_with(|event, status, _| window_event(event, status)),
         iced::keyboard::listen().map(|event| match event {
             iced::keyboard::Event::ModifiersChanged(modifiers)

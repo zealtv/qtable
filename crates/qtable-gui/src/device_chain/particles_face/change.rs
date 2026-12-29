@@ -119,12 +119,14 @@ fn converted(from: &OscArgument, to: FieldType) -> OscArgument {
         OscArgument::Float(v) => Some(f64::from(*v)),
         OscArgument::Bool(v) => Some(f64::from(u8::from(*v))),
         OscArgument::String(text) => text.trim().parse::<f64>().ok(),
+        OscArgument::Colour(_) => None,
     };
     match to {
         FieldType::Int => OscArgument::Int(number.map_or(0, |n| n.round() as i32)),
         FieldType::Float => OscArgument::Float(number.map_or(0.0, |n| n as f32)),
         FieldType::Bool => OscArgument::Bool(number.is_some_and(|n| n != 0.0)),
         FieldType::String => OscArgument::String(crate::control::argument_text(from)),
+        FieldType::Colour => from.clone().convert(to),
     }
 }
 

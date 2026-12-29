@@ -3,9 +3,13 @@ use super::*;
 mod convert;
 mod definition;
 mod host;
+mod joint;
 mod lookup;
+mod picked;
 mod reference;
+mod rgba;
 mod source;
+mod span;
 mod variable;
 mod view;
 
@@ -47,10 +51,16 @@ pub use definition::{
 pub use field::{
     Control, EnumOption, FieldDef, FieldKey, FieldType, SetAside, bound_arrow_limits, slide_range,
 };
+pub use joint::{JointControl, JointKind, JointLane, JointPress, JointReach, JointRelease};
+pub use picked::{ColourControl, ColourModel, ColourSize, PALETTE_COLOURS, Palette, PickedColour};
+pub(in crate::model) use picked::{packed, part_of};
+pub use rgba::Rgba;
 pub use source::{
     CategorySource, DefinitionSource, EntrySource, FieldSource, RangeEnd, SeedSource, SourceOrigin,
     SourceSnapshot, TriggerEncoding,
 };
+pub(crate) use span::Firmness;
+pub use span::Window;
 pub use variable::{
     MAX_LISTED_VALUES, MAX_VARIABLE_NAMES, NO_PINS, PathValue, PathValues, PathVariable, ValuePart,
     VariableKey, VariableValues, validate_variable_name,
@@ -289,16 +299,7 @@ impl Track {
         target: &ArgumentRef,
         points: &[Breakpoint],
     ) -> ModelResult {
-        let spec = self.argument_spec(definitions, target).ok_or_else(|| {
-            ModelError("an envelope targets an argument that isn't on its track".into())
-        })?;
-        for point in points {
-            require(
-                spec.check(point.value).map_err(ModelError)? == point.value,
-                "envelope values must fit the argument's steps",
-            )?;
-        }
-        Ok(())
+        self.lane_numbers(definitions, target)?.check(points)
     }
 }
 

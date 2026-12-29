@@ -103,6 +103,56 @@ pub(crate) fn discard_action(answer: MessageDialogResult) -> DiscardAction {
     }
 }
 
+/// The file work under way that `App::file_intent_pending` doesn't cover. A quit looks at it, since
+/// macOS can ask for one at any moment, where the window's close button is out of reach under a
+/// dialog.
+#[derive(Debug, Default)]
+pub(crate) struct Work {
+    /// The open or save dialog is up.
+    pub(crate) panel: bool,
+    /// Saves being written that nothing follows.
+    saves: usize,
+    /// Quit when they are written.
+    quit: bool,
+}
+
+impl Work {
+    /// A save that nothing follows ended. True if a quit waited for it and no other is being written.
+    fn save_ended(&mut self) -> bool {
+        self.saves = self.saves.saturating_sub(1);
+        self.saves == 0 && std::mem::take(&mut self.quit)
+    }
+}
+
+/// Whether ending the process now would lose something: unsaved changes, text typed in a field and
+/// not yet committed, or a save still being written.
+pub(crate) fn quit_would_lose(app: &App) -> bool {
+    app.is_dirty()
+        || app.file_intent_pending
+        || app.file_work.saves > 0
+        || crate::typing::unsaved(app)
+}
+
+/// A quit that would lose something. It shows the window, minimised or not, and closes it as its
+/// close button does, question included. With a question or a file dialog already up, that one waits
+/// for its answer and the quit is dropped. With a save being written, the quit follows the save.
+pub(crate) fn quit_requested(app: &mut App) -> Task<Message> {
+    crate::quit::bring_forward();
+    let asking = app.file_intent_pending || app.file_work.panel;
+    let saving = app.file_work.saves > 0;
+    if saving && !asking {
+        app.file_work.quit = true;
+    }
+    iced::window::latest().and_then(move |id| {
+        let show = iced::window::minimize(id, false);
+        if asking || saving {
+            show
+        } else {
+            show.chain(Task::done(Message::Files(FileMessage::CloseRequested(id))))
+        }
+    })
+}
+
 pub(crate) fn request_intent(app: &mut App, intent: Intent) -> Task<Message> {
     if app.file_intent_pending {
         return Task::none();
@@ -155,15 +205,18 @@ pub(crate) fn continue_intent(app: &mut App, intent: Intent) -> Task<Message> {
             }
             Task::none()
         }
-        Intent::Open => Task::perform(
-            async {
-                file_dialog(Pick::Open)
-                    .pick_file()
-                    .await
-                    .map(|file| file.path().to_path_buf())
-            },
-            |value| Message::Files(FileMessage::OpenPicked(value)),
-        ),
+        Intent::Open => {
+            app.file_work.panel = true;
+            Task::perform(
+                async {
+                    file_dialog(Pick::Open)
+                        .pick_file()
+                        .await
+                        .map(|file| file.path().to_path_buf())
+                },
+                |value| Message::Files(FileMessage::OpenPicked(value)),
+            )
+        }
         Intent::Close(id) => iced::window::close(id),
     }
 }
@@ -171,10 +224,15 @@ pub(crate) fn continue_intent(app: &mut App, intent: Intent) -> Task<Message> {
 #[cfg(test)]
 mod tests;
 
-pub(crate) fn start_save(app: &App, after: Option<Intent>, force_picker: bool) -> Task<Message> {
+pub(crate) fn start_save(
+    app: &mut App,
+    after: Option<Intent>,
+    force_picker: bool,
+) -> Task<Message> {
     if !force_picker && let Some(path) = app.path.clone() {
         save_to(app, path, after)
     } else {
+        app.file_work.panel = true;
         Task::perform(
             async {
                 file_dialog(Pick::Save)
@@ -187,7 +245,10 @@ pub(crate) fn start_save(app: &App, after: Option<Intent>, force_picker: bool) -
     }
 }
 
-pub(crate) fn save_to(app: &App, path: PathBuf, after: Option<Intent>) -> Task<Message> {
+pub(crate) fn save_to(app: &mut App, path: PathBuf, after: Option<Intent>) -> Task<Message> {
+    if after.is_none() {
+        app.file_work.saves += 1;
+    }
     let project = app.engine.project().clone();
     let stamp = SaveStamp::capture(app);
     Task::perform(
@@ -222,9 +283,14 @@ pub(crate) fn finish_save(
     stamp: SaveStamp,
     after: Option<Intent>,
 ) -> Task<Message> {
+    let quit = after.is_none() && app.file_work.save_ended();
     // A save from a replaced project must not alter the new project's path or UI.
     if stamp.generation != app.project_generation {
-        return Task::none();
+        return if quit {
+            quit_requested(app)
+        } else {
+            Task::none()
+        };
     }
     app.file_intent_pending = false;
     match result {
@@ -238,8 +304,12 @@ pub(crate) fn finish_save(
                 // Re-prompt if edits landed while saving, before discarding or closing.
                 return Task::batch([listed, request_intent(app, intent)]);
             }
+            if quit {
+                return Task::batch([listed, quit_requested(app)]);
+            }
             return listed;
         }
+        // A quit that waited for this save is dropped: the set isn't saved.
         Err(error) => app.status.show_error(error),
     }
     Task::none()

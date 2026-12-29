@@ -1,6 +1,60 @@
 # Changelog
 
-One entry per release, newest first. "Format" is the project file version the release writes. Releases up to format 16 read all older formats; format 24 read only itself; format 25 read formats 24 and 25; format 26 read formats 24, 25 and 26; format 27 read formats 24 to 27; format 28 read formats 24 to 28; format 29 read formats 24 to 29; format 30 reads formats 24 to 30. See docs/releasing.md for how releases are made. Entries before v3.12.0 were written while qtable was developed privately: before each version shipped, the maintainer tried it by hand in "tour" rounds, and older entries mention them.
+One entry per release, newest first. "Format" is the project file version the release writes. Releases up to format 16 read all older formats; format 24 read only itself; format 25 read formats 24 and 25; format 26 read formats 24, 25 and 26; format 27 read formats 24 to 27; format 28 read formats 24 to 28; format 29 read formats 24 to 29; format 30 read formats 24 to 30; format 31 reads formats 24 to 31. See docs/releasing.md for how releases are made. Entries before v3.12.0 were written while qtable was developed privately: before each version shipped, the maintainer tried it by hand in "tour" rounds, and older entries mention them.
+
+## v4.10.0 (2026-12-29) — format 31
+
+Play a position, a colour or a range with one control, and automate it with one lane.
+
+### What's new
+
+- **XY pad.** One pad plays two values. Draw a path on it, and the clip follows the path.
+- **Colour.** Pick a colour on the Surface, keep up to eight in a palette, and fade between colours in a clip.
+- **Span.** One slider for a low and a high, with a bar between them to drag.
+- **Colours in messages.** Type `#FF8800` in a message to send a colour.
+- **An example set**, `examples/xy-colour-span.qtable`, that shows them one at a time, with things to try.
+
+### Fixed
+
+- In a narrow window, Linked and Unlinked under a clip's envelope stay whole.
+- Long names in the mapping list keep their end in view.
+- On a Mac, ⌘Q asks about unsaved changes. It used to quit at once and lose them.
+- The values on the line at a device's foot stay in place while they change.
+
+### Before you upgrade
+
+The file format is now 31. This version opens sets saved by v4.1.0 and later, but **v4.9.0 and earlier can't open a set saved here**. Keep a copy of a set you may want to open in them. What your sets send doesn't change. One thing to know as you type: `#FF8800` without quotes is now a colour, where it was text. Messages you have already saved go on sending text.
+
+### Details
+
+### Added
+
+- **XY pad.** Click a value in a parameter's message in the Surface's editor, and choose XY under Control: this value and the next go on one pad, and leave in one message. Press anywhere on it and the handle comes to the pointer. Set Press to Drag to move the handle from where it is, and Release to Spring to send both defaults when you let go. While a clip plays it, the pad shows the clip's path.
+- **A pad's path in a clip.** The Envelopes tab shows the pad beside the lane, with the path drawn on it, and a row each for X and Y. Drag a point on the pad, or double-click the path to add one. Set a point's Path to Smooth and the path curves through it. In Draw Mode, draw on the pad beside the lane, and the path curves through what you drew: a time selection says how long it takes, and without one it takes the time your hand took. Drag one end of a path close to the other and it takes the same place, so that a smooth path closes; hold ⌘ to keep them apart. Insert Shape has Circle, Line and Figure of Eight for the whole path, and its other shapes for X or Y alone. What you draw or insert over a time selection has one box around it, to size it as a whole.
+- **Smooth points follow their neighbours.** A smooth path takes its direction from the points beside each point. So adding or pasting points can move the path a little outside the range you wrote.
+- **Colour.** Swatch and Picker under Control play three neighbouring numbers as one colour, or four with alpha. Picker stands open on the Surface, and Swatch is a bar that opens one. Model says whether the numbers are red, green and blue or hue, saturation and brightness, and each number's range sets its scale, such as 0 to 1 or 0 to 255. Click an empty chip of the palette to keep the colour you have, and any other chip to go to its colour.
+- **Colour fades in a clip.** A colour's lane has a strip that shows the colours it sends, a row each for hue, saturation and brightness, and the picker beside them. A point's Fade says how its colour goes to the next: Direct, an even blend; RGB; or Wheel short and Wheel long, round the colour wheel. Drawing in one of the rows makes the fades it touches Wheel fades, and the status bar says how many.
+- **Span.** Span under Control plays a low and a high on one range. Drag an end to move it, or the bar to slide both. Low never goes above high, whether you, a clip, a controller or a message sets it. In a clip, its lane is two lines with a band between them, and the band drags too.
+- **One lane or a lane each.** The control's Lane setting says how clips automate it: one lane whose points hold every value, or a lane for each value, as before. Changing it converts the lanes your clips already have, and one undo takes that back. Your present sliders and their lanes stay as they are until you choose one of these controls.
+- **Map a part of a control.** In MIDI and Key Map Mode, map X and Y of a pad; the hue, saturation or brightness of a colour, or one of its chips; and the low, the high or the slide of a span.
+- **A colour as one value.** Set a value's Type to Colour to send it as OSC's own colour type, `r`, with alpha. Or give a String on a parameter the Swatch or Picker control, and it goes as text: `#RRGGBB`, or `#RRGGBBAA`. A hit's colour value has a swatch to click in the clip editor, and a Particles constant can be a Colour. The Monitor shows a colour as `#FF8800`, and text that reads like one in quotes.
+- **Read and write colours in messages.** `{surface.glow}` sends the colour that a one-value colour named `glow` holds, and `surface.glow = #FF8800` sets it.
+- **Pads and swatches from an import.** When an OSCQuery receiver marks neighbouring values as a position or a colour, they come in on an XY pad or a Swatch. docs/oscquery.md lists the marks.
+- **An example set**, `examples/xy-colour-span.qtable`: nine scenes, sent to port 9000 on your own computer. Seven show one idea each, on a track of its own: a pad, a path, an empty path to draw on, a colour with alpha, the four fades, a span, and colours sent as one value. One plays a path, a circle, a colour and a span together, and the last has an empty Control Surface and clip for a control of your own.
+
+### Changed
+
+- **An unquoted `#FF8800` or `#FF8800CC` in a message is a colour.** It was text. This goes for the Message field, an empty slot, Triggers rows and pasted lines. To send the text, put it in quotes: `"#FF8800"`. Quotes keep the text as you spelled it. Messages saved by earlier versions go on sending text, and now show it in quotes. `#F80`, `#cue` and other words with a `#` are text as before.
+- **Import takes OSCQuery's colour type.** A method typed `r` comes in as a Colour. It was left out before, or came in as four numbers where the receiver also offered that form.
+- **An open list is as wide as its longest word**, so no choice in it is cut off.
+
+### Fixed
+
+- In a narrow window, the Device and Control choosers under a clip's envelope get narrower, so that Linked or Unlinked beside them stays whole. It was cut off at the edge.
+- In the mapping list, a name too long for its column loses its middle and not its end, so that two values of one parameter can be told apart.
+- The Monitor's Source column and a meter's list of messages no longer call every parameter of two values an XY. They name the one control that holds them all, such as XY or Span, and otherwise give the parameter's name alone.
+- On the line at a device's foot that reads what it sends, each value has a box as wide as its longest value needs, and its digits stand in columns, so nothing on the line moves while a clip plays it. Where the line is short of room, numbers show three decimals, or two.
+- On a Mac, ⌘Q, Quit in the app menu and Quit on the Dock icon ask to save unsaved changes, as the window's red button does. They used to quit at once, and the changes were lost. Logging out or shutting down with unsaved changes asks too: macOS stops the log out, and you log out again once you have answered.
 
 ## v4.9.0 (2026-12-27) — format 30
 

@@ -196,6 +196,7 @@ impl Device {
                 value_type: FieldType::Bool,
                 control: Control::Toggle,
                 options: Cow::Borrowed(&[]),
+                alpha: true,
                 threshold: 0.0,
                 axis: Axis::Discrete,
                 variable: None,
@@ -203,6 +204,7 @@ impl Device {
             output: Cow::Owned(ParameterOutput::default()),
             mapping: None,
             enabled: true,
+            spans: Vec::new(),
         }
     }
 

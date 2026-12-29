@@ -28,7 +28,8 @@ pub(crate) enum ClipField {
     /// The selected envelope point's position, value and curve. The point is the editor's
     /// selection, so its drafts are dropped whenever that selection changes.
     PointPosition,
-    PointValue,
+    /// By the number's place in the point: 0 for a slider's one.
+    PointValue(usize),
     PointCurve,
     LaneMarker(crate::inspector::lane_view::region::Field),
     /// A variable's field in the hit row's Variables group: by the first selected hit it edits
@@ -57,6 +58,34 @@ pub(crate) enum SurfaceField {
     /// The selected variable's Name and Values in the entry editor.
     VariableName,
     VariableValues,
+    /// A figure of the open colour popup.
+    Colour(ColourFigure),
+}
+
+/// The figures of a colour popup, in Tab's order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum ColourFigure {
+    Hue,
+    Saturation,
+    Brightness,
+    Hex,
+}
+
+impl ColourFigure {
+    pub(crate) const ALL: [Self; 4] = [Self::Hue, Self::Saturation, Self::Brightness, Self::Hex];
+
+    pub(crate) fn draft(self, device: DeviceId) -> DraftKey {
+        DraftKey::Surface(device, SurfaceField::Colour(self))
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Hue => "Hue",
+            Self::Saturation => "Sat",
+            Self::Brightness => "Bri",
+            Self::Hex => "Hex",
+        }
+    }
 }
 
 /// A text field of a Particles device's face or editor: a parameter typed as a number, or one of

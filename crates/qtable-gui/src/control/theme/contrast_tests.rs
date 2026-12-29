@@ -203,6 +203,8 @@ const PAIRS: &[(&str, &[&str])] = &[
     ("value_bar", &["fader_well"]),
     ("display_guide", &["display_background"]),
     ("display_held", &["display_background"]),
+    ("well_guide", &["field_background"]),
+    ("well_held", &["field_background"]),
     ("orange_vu_meter", &["meter_background"]),
     ("search_indication", &["meter_background"]),
     ("alert", &["meter_background"]),
@@ -314,11 +316,6 @@ const QUIET: &[&str] = &[
     "fader_tick_minor",
     "fader_mark",
 ];
-
-fn contrast(a: Color, b: Color) -> f32 {
-    let (a, b) = (luminance(a), luminance(b));
-    (a.max(b) + 0.05) / (a.min(b) + 0.05)
-}
 
 fn light(name: &str) -> Color {
     LIVE_LIGHT

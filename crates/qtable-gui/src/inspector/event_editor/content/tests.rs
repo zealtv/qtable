@@ -315,6 +315,7 @@ fn region_delete_is_one_edit_and_stale_moves_are_rejected() {
             moved: true,
             time_scale: 1.0,
             value_scale: 0.0,
+            row: 0,
         }),
     );
     assert_eq!(app.project(), &before);
@@ -367,7 +368,7 @@ fn selecting_a_different_point_drops_the_previous_points_draft_and_error() {
         target,
     };
     send(&mut app, Action::PickPoint(target.clone(), 0));
-    let draft = DraftKey::clip(key.track, key.slot, ClipField::PointValue);
+    let draft = DraftKey::clip(key.track, key.slot, ClipField::PointValue(0));
     app.drafts.values.insert(draft, "bad value".into());
     app.drafts.errors.insert(draft, "Refused".into());
     send(&mut app, Action::PickPoint(target, 1));

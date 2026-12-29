@@ -44,10 +44,12 @@ pub(super) fn view<'a>(
         // A narrow Detail View drops whole groups rather than scroll the row, as Live 12 drops
         // the envelope bar's Position and Length together from a narrow window (a recording,
         // 2026-11-02). First to go is the read-out, then Position and Length, Start and End,
-        // and Loop (decided 2026-12-16); the two choosers and Linked never leave.
+        // and Loop (decided 2026-12-16); the two choosers and Linked never leave. In the narrowest
+        // windows those three don't fit either: the choosers narrow, so that Linked, which has no
+        // other way in, stays whole inside the view.
         let mut bar = drop_whole::bar(detail::CONTROL_GAP)
-            .push(device)
-            .push(control);
+            .yielding(device)
+            .yielding(control);
         if let Some(target) = choice.one_lane() {
             let (link, unlinked) = region::bar(
                 project,

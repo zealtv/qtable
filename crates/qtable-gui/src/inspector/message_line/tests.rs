@@ -89,11 +89,7 @@ fn envelope(target: ArgumentRef, values: &[f64]) -> Lane {
         points: values
             .iter()
             .enumerate()
-            .map(|(i, &value)| Breakpoint {
-                time: beats(i as u64),
-                value,
-                curve: 0.0,
-            })
+            .map(|(i, &value)| Breakpoint::new(beats(i as u64), value))
             .collect(),
     })
 }
@@ -1122,4 +1118,52 @@ fn a_message_lanes_expressions_read_as_typed_with_the_types_they_send() {
             "Sends i f s: 1, rand(0.2, 0.8), truepick(intro, verse)"
         );
     }
+}
+
+#[test]
+fn a_point_of_a_controls_one_lane_gives_every_number_it_holds() {
+    use crate::inspector::lane_kind::tests::{at, place, placed};
+    let points = vec![at(0, [20.0, 80.0]), at(960, [60.0, 40.0])];
+    let mixed = crate::inspector::lane_model::tests::mixed_project();
+    let project = placed(mixed, points);
+    let track = project.tracks[0].id;
+    let clip = project.clip(track, 0).unwrap();
+    let read = |items| {
+        let source = Source {
+            track,
+            slot: 0,
+            lane: lanes::Identity::Envelope(place("x")),
+            items,
+        };
+        let line = super::envelope(&project, &source, clip, &place("x")).unwrap();
+        let arguments = line.arguments.iter();
+        let read = arguments.map(|argument| (argument.text().into_owned(), argument.ink));
+        read.collect::<Vec<_>>()
+    };
+    let both = |x: &str, y: &str, ink| vec![(x.to_owned(), ink), (y.to_owned(), ink)];
+    assert_eq!(read(vec![1]), both("60.0", "40.0", ArgumentInk::Text));
+    assert_eq!(read(vec![0, 1]), both("mixed", "mixed", ArgumentInk::Text));
+    assert_eq!(read(vec![]), both("x", "y", ArgumentInk::Automation));
+}
+
+#[test]
+fn a_colours_chosen_point_shows_what_its_arguments_are_sent() {
+    use crate::inspector::lane_kind::tests::{glow, glowing, lit};
+    let lanes = std::path::Path::new("tests/fixtures/lanes.ron");
+    let line = |model, items| {
+        let green = lit(0, [120.0, 1.0, 0.5, 1.0], Way::Plain);
+        let blue = lit(960, [240.0, 1.0, 0.5, 1.0], Way::Plain);
+        let project = qtable_engine::file::load(lanes).unwrap();
+        let project = glowing(project, (model, 3), vec![green, blue]);
+        let source = Source {
+            track: TRACK,
+            slot: 0,
+            lane: lanes::Identity::Envelope(glow("r")),
+            items,
+        };
+        of_source(&project, &source).unwrap().text()
+    };
+    assert_eq!(line(ColourModel::Rgb, vec![0]), "/glow 0.0 0.5 0.0");
+    assert_eq!(line(ColourModel::Hsv, vec![1]), "/glow 0.6666667 1.0 0.5");
+    assert_eq!(line(ColourModel::Rgb, vec![0, 1]), "/glow 0.0 mixed mixed");
 }

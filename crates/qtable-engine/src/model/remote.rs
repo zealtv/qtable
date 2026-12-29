@@ -12,6 +12,7 @@ use super::*;
 mod address;
 mod descriptor;
 mod facets;
+mod handle;
 mod mapping;
 pub use address::{control_address, parse_control_address};
 pub use descriptor::{
@@ -21,6 +22,7 @@ pub use facets::{
     ACTIVATOR_WINDOW, Facet, Facets, Limits, TEMPO_RANGE, UNRANGED_FLOAT, UNRANGED_INT,
     control_limits, learn_range,
 };
+pub use handle::{Handle, HandleMove, JointPlayed, PickedColours};
 pub use mapping::*;
 
 /// The transport-level controls (`/qtable/transport/…`), after Live's transport and Song class.
@@ -86,6 +88,13 @@ impl SceneNavigation {
 pub enum ControlRef {
     /// A device parameter's argument.
     Argument(FieldRef),
+    /// A handle of a control that plays several arguments, named by the first of them: a colour's
+    /// hue, or a chip of its palette. Moving it writes every argument, as a hand on it does.
+    /// Format 31.
+    Handle {
+        control: FieldRef,
+        handle: Handle,
+    },
     /// A Surface event's Bang.
     Event {
         track: TrackId,

@@ -271,6 +271,12 @@ impl Window {
         }
     }
 
+    /// A key that goes down and stays there.
+    pub(crate) fn hold(&mut self, key: Key) {
+        let [down, _] = Self::press(key, keyboard::Modifiers::NONE);
+        self.event(down);
+    }
+
     /// Every key of `keys` down and up in one frame.
     pub(crate) fn at_once(&mut self, keys: impl IntoIterator<Item = (Key, keyboard::Modifiers)>) {
         let keys = keys.into_iter();
@@ -539,6 +545,17 @@ impl Window {
     /// A picture of the window, two pixels to the point, with the pointer outside it.
     pub(crate) fn picture(&mut self, scale: f32) -> Vec<u8> {
         self.draw(scale, true)
+    }
+
+    /// How far the top edge of `bounds` stands out from the ground just over it, `x` along it.
+    pub(crate) fn edge_contrast(&mut self, bounds: iced::Rectangle, x: f32) -> f32 {
+        let (width, pixels) = (self.size.width as usize, self.picture(1.0));
+        let (column, top) = (bounds.x + x * bounds.width, bounds.y.round() as usize);
+        let at = |row: usize| {
+            let from = (row * width + column as usize) * 4;
+            iced::Color::from_rgb8(pixels[from], pixels[from + 1], pixels[from + 2])
+        };
+        crate::control::theme::contrast(at(top), at(top - 2))
     }
 
     /// The window at `scale` pixels to the point. A button draws disabled until its first redraw, which

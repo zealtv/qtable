@@ -7,13 +7,15 @@
 //! project, when a table is built, never on the send path. A source whose track, control or
 //! clip has gone since the send reads "gone", never an id.
 use qtable_engine::model::Track;
-use qtable_engine::model::{Control, Device, DeviceHost, Project, TrackId, TrackKind};
+use qtable_engine::model::{
+    Control, Device, DeviceHost, JointControl, Project, TrackId, TrackKind,
+};
 use qtable_engine::source::{KeyId, Source};
 
 /// What a source reads as when what it names is no longer in the project.
 pub(crate) const GONE: &str = "gone";
 
-/// The words for a control, as the Surface's Control dropdown offers them.
+/// The words for a control of one argument, as the Surface's Control dropdown offers them.
 fn control_word(control: Control) -> &'static str {
     match control {
         Control::Slider => "Slider",
@@ -22,6 +24,8 @@ fn control_word(control: Control) -> &'static str {
         Control::Toggle => "Toggle",
         Control::Enum => "Enum",
         Control::Text => "Text",
+        // Only an event's own: a parameter's goes by its Swatch or Picker.
+        Control::Colour => "Text",
     }
 }
 
@@ -112,11 +116,13 @@ impl<'a> Namer<'a> {
                             .iter()
                             .filter(|f| f.has_control())
                             .collect();
-                        match own[..] {
-                            [field] => Some(control_word(field.control)),
-                            // Two arguments on one control read as an XY pad; more have no one
-                            // word.
-                            [_, _] => Some("XY"),
+                        // One control over all of them names them, whatever each would have itself.
+                        // Several with a control each have no one word.
+                        let whole = JointControl::all(&parameter.fields)
+                            .find(|(first, joint)| joint.positions(*first).len() == own.len());
+                        match (whole, &own[..]) {
+                            (Some((_, joint)), _) => Some(joint.kind.name()),
+                            (None, [field]) => Some(control_word(field.control)),
                             _ => None,
                         }
                     });

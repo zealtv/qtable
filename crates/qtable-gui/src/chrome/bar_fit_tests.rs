@@ -113,6 +113,7 @@ fn lit_re_enable_automation_never_leaves() {
         field: qtable_engine::model::FieldRef::probe_level(app.project().tracks[0].id),
         value: 0.5,
         state: AutomationState::Overridden,
+        clip: None,
     }];
     assert!(crate::transport::any_overridden(&app));
     assert!(present(&app), "lit, it stays at the least width");

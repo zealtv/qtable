@@ -12,9 +12,16 @@
 //! `QTABLE_PICTURES_SCREEN=1` draws for a screen of one pixel to the point, not the two of a Retina one.
 //! `QTABLE_PICTURES_THEME=Light` draws them in that theme.
 //! `QTABLE_PICTURES_GPU=1` draws with iced's GPU renderer, the one the app uses on screen, still without a
-//! window. Otherwise it is iced's software one, which doesn't cut a canvas's text to the canvas: where the
-//! Session grid's rows don't all fit, Main's scene names run down over the mixer. As seen with iced 0.14 on
-//! 2026-12-27 that is in these pictures only; the GPU renderer cuts them.
+//! window. Otherwise it is iced's software one, which differs from it in more than soft edges (iced 0.14, as
+//! seen by 2026-12-29), so look at a new drawing with both:
+//!
+//! - it doesn't cut a canvas's text to the canvas, nor its shapes to a clip: where the Session grid's rows
+//!   don't all fit, Main's scene names run down over the mixer, and what a zoomed clip shows runs over what
+//!   stands beside the lanes;
+//! - it blends evenly between a gradient's stops, and the GPU renderer eases, which `control::colour`'s ramps
+//!   make too little to see;
+//! - it fills a button under a clear border, as a menu's colour swatches have, and the GPU renderer doesn't.
+//!
 //! `sips -s format png <scene>.bmp --out <scene>.png` makes one to look at. Text is shaped by the machine's
 //! own fonts, so pictures compare only with others from the same machine.
 //!
@@ -27,7 +34,7 @@ use crate::number_box_tests as boxes;
 use crate::theme_setting::ThemeChoice;
 use iced::{Event, Point, Size, mouse};
 use qtable_engine::edit::ProjectEdit;
-use qtable_engine::engine::{Command, TriggeredSlot};
+use qtable_engine::engine::{Command, Engine, TriggeredSlot};
 use qtable_engine::model::{BeatTime, NewDevice, TrackId};
 
 mod frame_cost;

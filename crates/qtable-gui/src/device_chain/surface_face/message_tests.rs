@@ -6,6 +6,7 @@ use super::*;
 use crate::control::path_readout::{Note, Sends};
 use crate::control_focus::View;
 use crate::drafts::ControlId;
+use crate::inspector::message_line;
 use crate::messages::Message;
 use crate::style::detail;
 use iced::{Rectangle, Size};
@@ -87,6 +88,7 @@ fn follows(app: &mut App, key: &FaceField, value: f64) {
         field,
         value,
         state: AutomationState::Following,
+        clip: None,
     }];
 }
 
@@ -243,6 +245,105 @@ fn a_number_reads_as_its_control_shows_it() {
         Action::Value(control(id, "mute", "on"), 1.0, true),
     );
     assert!(reads(&app, id).unwrap().ends_with("[track 0] [1]"));
+}
+
+/// The Track preset with a variable of three digits in its Target Path and in Volume's message, and a Volume
+/// from -1 to 1. A clip then gives both values of changing length.
+fn moving() -> (App, DeviceId, Vec<Vec<AutomationValue>>) {
+    let (mut app, id) = track_preset();
+    let definition = surface(&app, id).unwrap().1.instance.definition;
+    let volume = EntryKey("volume".into());
+    let relative = DefinitionEdit::SetEntryPath {
+        key: volume.clone(),
+        path: OscAddress::Relative("/volume/set".into()),
+    };
+    let ranged = DefinitionEdit::SetFieldRange {
+        entry: volume,
+        field: FieldKey("volume".into()),
+        range: Some([-1.0, 1.0]),
+    };
+    for edit in [relative, ranged] {
+        self::edit(&mut app, ProjectEdit::EditDefinition { definition, edit });
+    }
+    let path = SurfaceEdit::SetPath("/a/{track}/b".into());
+    edit(&mut app, super::edit(id, path));
+    let variable = surface(&app, id).unwrap().1.variables()[0].key.clone();
+    let values = qtable_engine::model::VariableValues::range(0, 120);
+    edit(
+        &mut app,
+        super::edit(id, SurfaceEdit::SetVariableValues { variable, values }),
+    );
+    let track = reference(&app, &track_variable(&app, id));
+    let volume = reference(&app, &control(id, "volume", "volume"));
+    let now = |field: &FieldRef, value| AutomationValue {
+        field: field.clone(),
+        value,
+        state: AutomationState::Following,
+        clip: None,
+    };
+    let frames = [(0.5, 0.0), (-0.4831, 111.0), (0.1111, 48.0), (-1.0, 120.0)];
+    let frames = frames.map(|(v, t)| vec![now(&volume, v), now(&track, t)]);
+    (app, id, frames.into())
+}
+
+/// While a clip moves its values the line stands still, at a roomy width and at every short one: no box moves
+/// or changes width, nothing after one moves, and the same of the line is there.
+#[test]
+fn no_part_of_the_line_moves_while_a_clip_plays_its_values() {
+    let (mut app, id, frames) = moving();
+    let volume = Touched::Entry(EntryKey("volume".into()));
+    let variable = surface(&app, id).unwrap().1.variables()[0].key.clone();
+    for (touched, boxes) in [(volume, 2), (Touched::Variable(variable), 1)] {
+        super::message::touch(&mut app, id, touched);
+        let mut read = Vec::new();
+        for width in (0..800).step_by(3).map(|w| w as f32) {
+            let mut first = None;
+            for frame in &frames {
+                app.snapshot.automation.clone_from(frame);
+                let (line, boxed) = line(&app, id).unwrap();
+                let mut places = message_line::boxed_places(&line, boxed, width);
+                assert!(width < 600.0 || places.boxes.len() == boxes);
+                // The address reads otherwise with another value in it, and may move its own end.
+                let parts = places.texts.len();
+                places.texts.truncate(1);
+                places.texts.push(parts as f32);
+                assert_eq!(
+                    places,
+                    *first.get_or_insert_with(|| places.clone()),
+                    "{width}"
+                );
+                read.push(reads(&app, id).unwrap());
+            }
+        }
+        read.truncate(frames.len());
+        read.sort();
+        read.dedup();
+        assert_eq!(read.len(), frames.len(), "each frame reads otherwise");
+    }
+}
+
+/// So does the open editor's display, every part of it.
+#[test]
+fn no_part_of_the_display_moves_while_a_clip_plays_its_values() {
+    let (mut app, id, frames) = moving();
+    expand(&mut app, id, true);
+    act(&mut app, Action::Select(id, EntryKey("volume".into())));
+    for width in (60..800).step_by(3).map(|w| w as f32) {
+        let mut first = None;
+        for frame in &frames {
+            app.snapshot.automation.clone_from(frame);
+            let shown = super::display::shown(&app, id).unwrap();
+            let columns = super::display::columns(shown, width);
+            let columns: Vec<_> = (columns.iter())
+                .map(|column| (column.width, column.dots, column.laid().width))
+                .collect();
+            assert_eq!(
+                columns,
+                *first.get_or_insert_with(|| columns.clone()),
+                "{width}"
+            );
+        }
+    }
 }
 
 /// The line against the packets: a parameter's, as its control moves, and an event's, as it fires.
@@ -511,6 +612,38 @@ pub(in crate::device_chain) fn write(
             .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]]),
     );
     std::fs::write(folder.join(format!("{name}.ppm")), file).unwrap();
+}
+
+/// Pictures of the line and of the open display on four frames of a clip that moves their values, in Dark and in
+/// Light: `QTABLE_FACE_PICTURES=<folder> cargo test -p qtable-gui --features dev-hooks moving_pictures --
+/// --ignored`.
+#[test]
+#[ignore = "writes pictures into QTABLE_FACE_PICTURES"]
+fn moving_pictures() {
+    let folder = std::env::var("QTABLE_FACE_PICTURES").expect("a folder");
+    let folder = std::path::Path::new(&folder);
+    let (mut app, id, frames) = moving();
+    let volume = EntryKey("volume".into());
+    super::message::touch(&mut app, id, Touched::Entry(volume.clone()));
+    for (open, face) in [(false, "closed"), (true, "open")] {
+        expand(&mut app, id, open);
+        act(&mut app, Action::Select(id, volume.clone()));
+        for (theme, name) in [
+            (crate::control::LIVE_DARK, "dark"),
+            (
+                crate::theme_setting::ThemeChoice::of_name("Light")
+                    .unwrap()
+                    .colours(),
+                "light",
+            ),
+        ] {
+            app.theme = theme;
+            for (at, frame) in frames.iter().enumerate() {
+                app.snapshot.automation.clone_from(frame);
+                picture(&app, id, folder, &format!("sends-{face}-{name}-{at}"));
+            }
+        }
+    }
 }
 
 /// Pictures of the closed face with no window: `QTABLE_FACE_PICTURES=<folder> cargo test -p

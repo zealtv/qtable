@@ -27,6 +27,9 @@ use std::borrow::Borrow;
 /// The keys of a line of a stack, of the text it holds.
 type LineKeysOf<'e, M> = Box<OfText<'e, LineKeys<M>>>;
 
+/// At each side of a figure drawn on a picture.
+pub(crate) const FIGURE_PADDING: f32 = 3.0;
+
 /// Padding inside every tooltip bubble (unified from 4 and 6 px, shared tooltips 2026-10-16).
 const TOOLTIP_PADDING: u16 = 6;
 /// Widest a tooltip bubble grows before its text wraps.
@@ -402,6 +405,16 @@ pub(crate) struct Controls<'a, Key: ControlKey> {
 }
 
 impl<'a, Key: ControlKey> Controls<'a, Key> {
+    /// The control that has the keyboard.
+    pub(crate) fn current(&self) -> Option<ControlId<Key>> {
+        self.focus.current()
+    }
+
+    /// Whether `id` has the keyboard.
+    pub(crate) fn has(&self, id: ControlId<Key>) -> bool {
+        self.focus.has(id)
+    }
+
     pub(crate) fn new(theme: Theme, focus: &'a ControlFocus<Key>) -> Self {
         Self {
             theme,
@@ -791,7 +804,16 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         if let Some(id) = input_id.clone() {
             widget = widget.id(id);
         }
-        widget = if control.role.is_compact() {
+        let picture = match control.kind.surface {
+            super::kinds::NumberSurface::Picture(side) => Some(side),
+            _ => None,
+        };
+        widget = if let Some(side) = picture {
+            widget
+                .size(COMPACT_TEXT_SIZE)
+                .padding([0.0, FIGURE_PADDING])
+                .align_x(side)
+        } else if control.role.is_compact() {
             widget
                 .size(COMPACT_TEXT_SIZE)
                 .padding([2, 3])
@@ -823,7 +845,11 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         .adjust_text(control.kind.adjust_text.clone())
         .around(control.kind.around)
         .time_field(control.kind.time_field, input_id);
-        let widget = Element::new(if centred { number.centered() } else { number });
+        let widget = Element::new(match picture {
+            Some(side) => number.font(iced::Font::DEFAULT).aligned(side),
+            None if centred => number.aligned(alignment::Horizontal::Center),
+            None => number,
+        });
         // A double click returns the field to its default. It is checked before the text input
         // sees the press, so it replaces the word selection a double click would make.
         // The caller's own reset message wins; otherwise a declared default is typed into the
@@ -1305,22 +1331,38 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         for pip in control.kind.pips.iter().take(MAX_PIPS) {
             content = content.push(super::multi_select::pip(&self.theme, *pip));
         }
-        let mut label = text(control.kind.text.clone())
-            .size(TEXT_SIZE)
-            .font(VALUE_FONT)
-            .wrapping(text::Wrapping::None);
-        if let Some(colour) = control.kind.text_colour {
-            label = label.color(colour);
-        }
-        let mut widget = button(
+        let (name, colour) = (control.kind.text.clone(), control.kind.text_colour);
+        let label = move |name: String| {
+            let label = text(name)
+                .size(TEXT_SIZE)
+                .font(VALUE_FONT)
+                .wrapping(text::Wrapping::None);
+            match colour {
+                Some(colour) => label.color(colour),
+                None => label,
+            }
+        };
+        // A chooser of a set width may be given less by a narrow bar (`drop_whole`'s `yielding`), so
+        // its name fits itself to the room it gets.
+        let content = if matches!(control.role, super::SizeRole::Fixed { .. }) {
+            let gap = 2.0;
+            content.push(
+                iced::widget::responsive(move |room| {
+                    let face = super::measure::Face::picker(TEXT_SIZE.into());
+                    let room = room.width - gap;
+                    label(super::measure::fit_ellipsis_kept(&name, room, face)).into()
+                })
+                .height(Length::Shrink),
+            )
+        } else {
             content
-                .push(label)
+                .push(label(name))
                 .push(iced::widget::Space::new().width(Length::Fill))
-                .push(super::arrow::alone(
-                    self.theme.pixels,
-                    looks.arrow_ink(control.state.enabled),
-                )),
-        )
+        };
+        let mut widget = button(content.push(super::arrow::alone(
+            self.theme.pixels,
+            looks.arrow_ink(control.state.enabled),
+        )))
         .width(control.role.width())
         .height(CONTROL_HEIGHT)
         .padding([2, 4])
@@ -1450,6 +1492,186 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
             widget,
             M::focused,
         )
+    }
+
+    /// A pad over two numbers. `drives` is what each axis drives, X then Y: Map Mode maps the pad's two
+    /// halves, and no hand takes it while it does (`live` false).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn xy_pad<'e, M: ControlMessage<Key> + 'e>(
+        &self,
+        control: Control<super::XyPad, Key>,
+        size: iced::Size,
+        live: bool,
+        drives: [Option<qtable_engine::model::ControlRef>; 2],
+        path: Option<(super::xy_path::Course<'e>, bool)>,
+        on_change: impl Fn(super::xy_pad::Set) -> M + 'e,
+        on_release: impl Fn(super::xy_pad::Set) -> M + 'e,
+    ) -> Element<'e, M> {
+        let (id, help, state) = (control.id, control.identity.help, control.state);
+        let widget = Canvas::new(
+            self.theme.pixels,
+            super::xy_pad::Hosted {
+                focused: self.focus.has(id),
+                shift: self.shift,
+                live,
+                path,
+                control,
+                theme: self.theme,
+                on_change,
+                on_release,
+            },
+        )
+        .width(size.width)
+        .height(size.height);
+        let parts = super::xy_pad::halves(size).into_iter().zip(drives);
+        let parts = parts.filter_map(|(half, drives)| Some((half, drives?)));
+        let subject = self.subject.cloned();
+        let widget = help::widget_declaring_parts(widget, help, subject, parts.collect(), M::info);
+        self.outlines().wrap_as(
+            id,
+            state.enabled,
+            state.invalid,
+            crate::control_focus::Outline::Corners,
+            widget,
+            M::focused,
+        )
+    }
+
+    /// A window on one range. `drives` is what Map Mode maps, in thirds: low, the slide and high. No hand
+    /// takes it while it does (`live` false).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn span<'e, M: ControlMessage<Key> + 'e>(
+        &self,
+        control: Control<super::Span, Key>,
+        size: iced::Size,
+        live: bool,
+        drives: [Option<qtable_engine::model::ControlRef>; 3],
+        on_change: impl Fn(super::span::Set) -> M + 'e,
+        on_release: impl Fn(super::span::Set) -> M + 'e,
+        on_grip: impl Fn(super::span::Grip) -> M + 'e,
+        on_figure: impl Fn(usize) -> M + 'e,
+    ) -> Element<'e, M> {
+        let (id, help, state) = (control.id, control.identity.help, control.state);
+        let widget = Canvas::new(
+            self.theme.pixels,
+            super::span::Hosted {
+                focused: self.focus.has(id),
+                shift: self.shift,
+                live,
+                control,
+                theme: self.theme,
+                on_change,
+                on_release,
+                on_grip,
+                on_figure,
+            },
+        )
+        .width(size.width)
+        .height(size.height);
+        let parts = super::span::thirds(size).into_iter().zip(drives);
+        let parts = parts.filter_map(|(third, drives)| Some((third, drives?)));
+        let subject = self.subject.cloned();
+        let widget = help::widget_declaring_parts(widget, help, subject, parts.collect(), M::info);
+        self.outlines().wrap_as(
+            id,
+            state.enabled,
+            state.invalid,
+            crate::control_focus::Outline::Corners,
+            widget,
+            M::focused,
+        )
+    }
+
+    /// One part of a colour: the field, or a strip. `drives` is what Map Mode maps, and where on it; no
+    /// hand takes it while it does (`live` false).
+    pub(crate) fn colour_picker<'e, M: ControlMessage<Key> + 'e>(
+        &self,
+        control: Control<super::colour::Picker, Key>,
+        size: iced::Size,
+        live: bool,
+        drives: Vec<(iced::Rectangle, qtable_engine::model::ControlRef)>,
+        on_pick: impl Fn(super::colour::Picked) -> M + 'e,
+    ) -> Element<'e, M> {
+        let (id, help, state) = (control.id, control.identity.help, control.state);
+        let widget = Canvas::new(
+            self.theme.pixels,
+            super::colour::PickerHost {
+                focused: self.focus.has(id),
+                shift: self.shift,
+                live,
+                control,
+                theme: self.theme,
+                on_pick,
+            },
+        )
+        .width(size.width)
+        .height(size.height);
+        let subject = self.subject.cloned();
+        let widget = help::widget_declaring_parts(widget, help, subject, drives, M::info);
+        let corners = crate::control_focus::Outline::Corners;
+        self.outlines().wrap_as(
+            id,
+            state.enabled,
+            state.invalid,
+            corners,
+            widget,
+            M::focused,
+        )
+    }
+
+    /// The chips of a palette, one control: which of them is selected is the caller's to keep.
+    pub(crate) fn colour_chips<'e, M: ControlMessage<Key> + 'e>(
+        &self,
+        control: Control<super::colour::Chips, Key>,
+        size: iced::Size,
+        live: bool,
+        drives: Vec<(iced::Rectangle, qtable_engine::model::ControlRef)>,
+        on_chip: impl Fn(super::colour::Chipped) -> M + 'e,
+    ) -> Element<'e, M> {
+        let (id, help, state) = (control.id, control.identity.help, control.state);
+        let widget = Canvas::new(
+            self.theme.pixels,
+            super::colour::ChipsHost {
+                focused: self.focus.has(id),
+                live,
+                control,
+                theme: self.theme,
+                on_chip,
+            },
+        )
+        .width(size.width)
+        .height(size.height);
+        let subject = self.subject.cloned();
+        let widget = help::widget_declaring_parts(widget, help, subject, drives, M::info);
+        // The chip that is selected draws the outline.
+        let none = crate::control_focus::Outline::None;
+        self.outlines()
+            .wrap_as(id, state.enabled, state.invalid, none, widget, M::focused)
+    }
+
+    /// The colour as a bar, whose press publishes `on_press`. `drives` as for `colour_picker`.
+    pub(crate) fn colour_bar<'e, M: ControlMessage<Key> + 'e>(
+        &self,
+        control: Control<super::colour::Bar, Key>,
+        size: iced::Size,
+        drives: Vec<(iced::Rectangle, qtable_engine::model::ControlRef)>,
+        on_press: Option<M>,
+    ) -> Element<'e, M> {
+        let (id, help, state) = (control.id, control.identity.help, control.state);
+        let widget = Canvas::new(
+            self.theme.pixels,
+            super::colour::BarHost {
+                control,
+                theme: self.theme,
+                on_press,
+            },
+        )
+        .width(size.width)
+        .height(size.height);
+        let subject = self.subject.cloned();
+        let widget = help::widget_declaring_parts(widget, help, subject, drives, M::info);
+        self.outlines()
+            .wrap(id, state.enabled, state.invalid, widget, M::focused)
     }
 
     /// A rotary knob with its label above and value below. A vertical drag moves the held value

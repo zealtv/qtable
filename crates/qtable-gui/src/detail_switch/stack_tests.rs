@@ -333,7 +333,8 @@ fn main_column(node: &layout::Node) -> Layout<'_> {
         .nth(1)
         .unwrap()
         .children()
-        .next()
+        // After the Browser's column and its handle, which keep their places while it is closed.
+        .nth(2)
         .unwrap()
 }
 

@@ -173,3 +173,22 @@ fn a_hidden_item_takes_no_focus() {
     assert_eq!(count(200.0), 1);
     assert_eq!(count(100.0), 0);
 }
+
+/// Items that yield keep their widths until every group has left, then share what is missing, and
+/// what follows them stays inside the room.
+#[test]
+fn items_that_yield_narrow_together_only_once_every_group_has_left() {
+    let bar = || {
+        bar::<()>(10.0)
+            .yielding(block(60.0))
+            .yielding(block(40.0))
+            .push(block(30.0))
+            .leaving(1, block(50.0))
+            .fill(0.0, Space::new().width(Length::Fill).height(20))
+    };
+    let xs = |room: f32| -> Vec<f32> { placed(bar(), room).into_iter().flatten().collect() };
+    assert_eq!(xs(220.0)[..4], [0.0, 70.0, 120.0, 160.0], "all of it");
+    assert_eq!(xs(150.0)[..3], [0.0, 70.0, 120.0], "the group has left");
+    // Half of the 100 they have between them is missing.
+    assert_eq!(xs(100.0)[..3], [0.0, 40.0, 70.0]);
+}

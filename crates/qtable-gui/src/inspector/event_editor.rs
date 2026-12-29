@@ -38,7 +38,8 @@ pub(crate) use hits::{HitTarget, valid_target};
 #[cfg(any(test, feature = "dev-hooks"))]
 pub(crate) use points::capture as capture_points;
 pub(crate) use points::{
-    choose_value, commit_text, forget_drafts as forget_point_drafts, valid_point_target,
+    choose_value, choose_way, chosen_points, commit_text, forget_drafts as forget_point_drafts,
+    points_of, reshape, valid_point_target,
 };
 
 /// An envelope lane at a project revision: what a point gesture was started against, so a
@@ -70,6 +71,8 @@ pub(crate) enum Action {
     ClearContent,
     /// Insert Shape: one shape over a time selection or a grid step, as one `ReplaceRange`.
     InsertShape(ClipKey, u64, qtable_engine::model::Shape, shapes::Place),
+    /// The same for a figure, on the lanes whose points are places.
+    InsertFigure(ClipKey, u64, qtable_engine::model::Figure, shapes::Place),
     /// Simplify Envelope: one `ReplaceRange` over the lanes it thinned.
     Simplify(ClipKey, u64),
     /// A finished Draw Mode stroke: one `ReplaceRange`.
@@ -109,9 +112,19 @@ pub(crate) enum Action {
     Add(ClipKey, BeatTime, HitRef),
     /// A released point gesture: the whole new list, one `SetPoints`, and the point to select.
     SetPoints(PointTarget, Vec<Breakpoint>, Option<usize>),
+    /// The same points at the same times with other places or ways: what was selected stays so.
+    Reshape(PointTarget, Vec<Breakpoint>),
+    /// What a hand on the control at the left of a lane asks: the control then has the keyboard, until
+    /// any other part of the editor is used.
+    OnPad(Box<Action>),
+    /// What a hand on the picker of a colour's lane asks of the chosen points.
+    Picker(PointTarget, super::lane_view::picker::Ask),
     /// The first point drawn on an argument that has no lane: the lane is created with it
     /// (`EnvelopeEdit::Add`, then `SetPoints`).
     StartEnvelope(PointTarget, Vec<Breakpoint>, Option<usize>),
+    /// What a canvas asks of a lane of several numbers, pressed in this row: a drawing, a shape or
+    /// a paste of plain numbers then goes to that row's number.
+    OnRow(usize, Box<Action>),
     /// The value to show beside the pointer, from hovering or dragging on an envelope lane.
     Hover(Option<String>),
     /// A drag of the lane-name column's edge: the width both canvases draw until the release.
@@ -128,6 +141,12 @@ pub(crate) struct State {
     /// One selection for both lane kinds; event indices remain event-only in the strip.
     pub(crate) lanes: Option<lanes::Selection>,
     pub(crate) lane_clipboard: Option<lanes::Clipboard>,
+    /// The row last pressed on a lane of several numbers.
+    pub(crate) row: usize,
+    /// What a hand on the picker of a colour's lane makes of its points, until it lets go, and the chip
+    /// it took last.
+    pub(crate) picking: Option<(PointTarget, Vec<Breakpoint>)>,
+    pub(crate) chip: usize,
     pub(crate) grid: Grid,
     pub(crate) focused: bool,
     pub(crate) epoch: u64,
@@ -163,6 +182,18 @@ pub(crate) struct State {
     pub(super) message_shown: Option<MessageKey>,
 }
 impl State {
+    /// `lane` with the row shown that was last pressed on it; a slider's lane has only the one.
+    pub(crate) fn pressed_row(
+        &self,
+        lane: &super::lane_model::EnvelopeRow,
+    ) -> super::lane_model::EnvelopeRow {
+        lane.on(self.row.min(lane.row.lane.numbers.len() - 1))
+    }
+    /// The points of `lane` as the hand on its picker has them; None while there is no hand.
+    pub(crate) fn picked(&self, lane: &PointTarget) -> Option<&[Breakpoint]> {
+        let picking = self.picking.as_ref();
+        picking.and_then(|(on, points)| (on == lane).then_some(&points[..]))
+    }
     /// The playhead an envelope lane draws: its own when unlinked, otherwise the clip's.
     pub(crate) fn playhead_for(&self, target: &ArgumentRef, unlinked: bool) -> Option<BeatTime> {
         if unlinked {
@@ -341,6 +372,7 @@ pub(crate) fn reconcile(app: &mut App) {
     }
     lanes::reconcile(app);
     if revision_changed && let Some((track, slot, _)) = owner {
+        content::follow_history(&mut app.clip_view.editor, app.engine.content_id());
         // Borrow the engine independently: no clip or envelope copies on playback frames.
         let project = app.engine.project();
         if let Some(clip) = clip(project, track, slot) {
@@ -392,12 +424,26 @@ fn active(app: &App, key: ClipKey) -> bool {
 
 /// A captured canvas press never reaches the outer mouse area's region-focus handler.
 /// Claim both kinds of focus so idle Escape reaches the editor's keyboard handler.
+/// The control at the left of a lane of several numbers, for the keyboard.
+const PAD: &str = "lane-pad";
+
+pub(crate) fn pad_id(track: TrackId, slot: usize) -> crate::drafts::ControlId {
+    use crate::control_focus::{ControlOwner, View};
+    crate::drafts::ControlId::action(View::Clip, PAD, ControlOwner::ClipSlot(track, slot))
+}
+
 fn focus(app: &mut App) {
     crate::detail_switch::focus(app, crate::detail_switch::View::Clip);
     app.clip_view.editor.focused = true;
 }
 
 pub(crate) fn handle(app: &mut App, action: Action) {
+    if !matches!(action, Action::OnPad(_) | Action::Hover(_)) {
+        let has = app.control_focus.current();
+        if has.is_some_and(|id| id.action_name() == Some(PAD)) {
+            app.control_focus.clear();
+        }
+    }
     match action {
         Action::Focus(key) if active(app, key) => focus(app),
         Action::Markers(key, revision, markers)
@@ -417,6 +463,17 @@ pub(crate) fn handle(app: &mut App, action: Action) {
         }
         Action::LaneRegionText(target, field, text) => {
             super::lane_view::region::text(app, target, field, text)
+        }
+        Action::OnRow(row, action) => {
+            app.clip_view.editor.row = row;
+            handle(app, *action);
+        }
+        Action::OnPad(action) => {
+            handle(app, *action);
+            let owner = app.clip_view.editor.owner;
+            if let (Some((track, slot, _)), None) = (owner, &app.overlay) {
+                app.control_focus.claim(pad_id(track, slot));
+            }
         }
         Action::Content(selection) => content::apply(app, selection),
         Action::ClearContent => content::clear(&mut app.clip_view.editor),
@@ -450,7 +507,12 @@ pub(crate) fn handle(app: &mut App, action: Action) {
         Action::InsertShape(key, revision, shape, place)
             if active(app, key) && revision == app.project_revision() =>
         {
-            shapes::insert(app, key, shape, place);
+            shapes::insert(app, key, shapes::Form::Row(shape), place);
+        }
+        Action::InsertFigure(key, revision, figure, place)
+            if active(app, key) && revision == app.project_revision() =>
+        {
+            shapes::insert(app, key, shapes::Form::Whole(figure), place);
         }
         Action::Simplify(key, revision)
             if active(app, key) && revision == app.project_revision() =>
@@ -519,9 +581,12 @@ pub(crate) fn handle(app: &mut App, action: Action) {
             focus(app);
             reconcile(app);
         }
-        Action::ReEnable(field) => {
-            crate::edit_actions::execute(app, Command::ReEnableAutomation { field: Some(field) })
-        }
+        Action::ReEnable(field) => crate::edit_actions::execute(
+            app,
+            Command::ReEnableAutomation {
+                fields: Some(vec![field]),
+            },
+        ),
         Action::SelectLane(key, lane) if active(app, key) => {
             select_event_lane(app, key, lane);
             focus(app);
@@ -544,6 +609,13 @@ pub(crate) fn handle(app: &mut App, action: Action) {
         }
         Action::SetPoints(lane, new, select) if valid_point_target(app, &lane) => {
             points::set_points(app, lane, new, select, None);
+        }
+        Action::Reshape(lane, new) if valid_point_target(app, &lane) => {
+            points::reshape(app, lane, new);
+        }
+        Action::Picker(lane, asked) if valid_point_target(app, &lane) => {
+            focus(app);
+            super::lane_view::picker::ask(app, lane, asked);
         }
         Action::StartEnvelope(lane, new, select) if points::valid_start(app, &lane) => {
             points::start_envelope(app, lane, new, select);
@@ -880,6 +952,15 @@ pub(crate) fn track_focus(app: &mut App, message: &crate::messages::Message, pas
         )
     {
         app.clip_view.editor.focused = false;
+    }
+    // What a hand on a colour's picker was making of its points goes with the hand.
+    if !passive
+        && !matches!(
+            message,
+            crate::messages::Message::Inspector(Message::Timeline(Action::Picker(..)))
+        )
+    {
+        app.clip_view.editor.picking = None;
     }
     if matches!(
         message,

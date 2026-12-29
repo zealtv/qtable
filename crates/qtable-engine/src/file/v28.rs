@@ -62,7 +62,7 @@ struct Project28 {
     tracks: Vec<Track28>,
     scenes: Vec<Scene>,
     main: Track28,
-    mappings: Vec<RemoteMapping>,
+    mappings: Vec<super::v30::RemoteMapping30>,
     definitions: super::v29::Definitions29,
     lane_label_width: Option<u16>,
 }
@@ -101,7 +101,7 @@ impl Project28 {
             tracks: self.tracks.into_iter().map(Track28::upgrade).collect(),
             scenes: self.scenes,
             main: self.main.upgrade(),
-            mappings: self.mappings,
+            mappings: super::v30::RemoteMapping30::upgrade_all(self.mappings),
             definitions: self.definitions.upgrade(),
             lane_label_width: self.lane_label_width,
         }
@@ -325,13 +325,13 @@ impl Clip28 {
 enum Lane28 {
     Events(EventLane),
     Message(MessageLane28),
-    Envelope(AutomationEnvelope),
+    Envelope(super::v30::AutomationEnvelope30),
 }
 impl Lane28 {
     fn upgrade(self) -> Lane {
         match self {
             Self::Events(l) => Lane::Events(l),
-            Self::Envelope(l) => Lane::Envelope(l),
+            Self::Envelope(l) => Lane::Envelope(l.upgrade()),
             Self::Message(l) => Lane::Message(MessageLane {
                 key: l.key,
                 block: MessageBlock::single(l.path, l.arguments),

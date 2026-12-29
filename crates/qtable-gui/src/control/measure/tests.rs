@@ -215,3 +215,15 @@ fn a_middle_cut_bisects_rather_than_measuring_every_length() {
     assert_eq!(middle_cut("abc", |shown| shown.chars().count() <= 1), "…");
     assert_eq!(middle_cut("abc", |shown| shown.chars().count() <= 3), "abc");
 }
+
+/// Values that change on every frame don't fill the memory of shaped texts, and each is found as it is.
+#[test]
+fn shaped_texts_that_never_come_back_are_let_go() {
+    let face = Face::value(Pixels(11.0));
+    for n in 0..1_600 {
+        let text = n.to_string();
+        let shaped = shaped_kept(&text, face);
+        assert_eq!(shaped.min_bounds().width, width(&text, face));
+        assert!(kept_texts() <= 512);
+    }
+}

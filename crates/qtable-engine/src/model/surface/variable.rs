@@ -159,7 +159,7 @@ impl ValueRef<'_> {
                 Self::Int(number) => number.to_string(),
                 Self::Name(name) => name.to_owned(),
             })),
-            FieldType::Bool => None,
+            FieldType::Bool | FieldType::Colour => None,
         }
     }
 }
@@ -490,7 +490,7 @@ impl VariableValues {
 
     /// Whether an argument of type `ty` can send every value here, with the reason when it can't:
     /// a String sends any as its text, a number whole numbers alone, an Int none past the largest
-    /// it holds, and a Bool takes no variable.
+    /// it holds, and a Bool or a Colour takes no variable.
     pub fn fits(&self, ty: FieldType) -> ModelResult {
         match (ty, self.read_type()) {
             (FieldType::String, _) | (FieldType::Float, ReadType::Whole(..)) => Ok(()),
@@ -499,6 +499,7 @@ impl VariableValues {
                 "its values go past 2147483647, the largest Int",
             ),
             (FieldType::Bool, _) => Err(ModelError("a Bool argument takes no variable".into())),
+            (FieldType::Colour, _) => Err(ModelError("a Colour argument takes no variable".into())),
             (FieldType::Int | FieldType::Float, _) => Err(ModelError(
                 "a number argument takes whole numbers, and its values hold names".into(),
             )),

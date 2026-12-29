@@ -106,6 +106,22 @@ impl<Key: ControlKey> ControlId<Key> {
         }
     }
 
+    /// The field that the control `name` is attached to, if this is that control.
+    pub(crate) fn action_on(self, name: &'static str) -> Option<Key> {
+        match self.target {
+            Target::FieldAction(key, of) if of == name => Some(key),
+            _ => None,
+        }
+    }
+
+    /// The name of a control that has an owner and no field.
+    pub(crate) fn action_name(self) -> Option<&'static str> {
+        match self.target {
+            Target::Action(_, name) => Some(name),
+            _ => None,
+        }
+    }
+
     /// A button or picker, by a stable action name and its owner.
     pub(crate) fn action(view: View, name: &'static str, owner: ControlOwner) -> Self {
         Self {

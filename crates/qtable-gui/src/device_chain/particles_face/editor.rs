@@ -452,18 +452,24 @@ fn push_argument<'a>(
     editor.push(SOURCE.label(), label(SOURCE, "Source"));
     editor.push(SOURCE.field(), source);
 
-    let types = [
+    let mut types = vec![
         FieldType::Float,
         FieldType::Int,
         FieldType::Bool,
         FieldType::String,
-    ]
-    .map(|kind| Pick(kind, format!("{kind:?}")));
+    ];
+    // A point's number is no colour.
+    if matches!(argument, TemplateArgument::Constant(_)) {
+        types.push(FieldType::Colour);
+    }
+    let types: Vec<_> = (types.into_iter())
+        .map(|kind| Pick(kind, format!("{kind:?}")))
+        .collect();
     let current = argument.value_type();
     let current = types.iter().find(|kind| kind.0 == current).cloned();
     let kind = app.controls().dropdown(
         dropdown("type", Id::ParticlesArgumentType, SizeRole::DeviceChoice),
-        types.to_vec(),
+        types,
         current,
         move |kind| msg(Action::Change(id, Change::Type(output, index, kind.0))),
     );

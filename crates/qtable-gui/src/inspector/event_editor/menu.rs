@@ -6,7 +6,7 @@ use super::*;
 use crate::clip_shortcuts::Shortcut;
 use crate::context_menu::{MenuTarget, OpenMenu};
 use crate::overlay::Overlay;
-use qtable_engine::model::Shape;
+use qtable_engine::model::{Figure, Shape, Way};
 
 /// What a canvas found under a right-click, in the lane the pointer was over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,7 +57,11 @@ pub(crate) enum ContentCommand {
     /// Clear Envelope: remove the clicked lane's envelope from this clip.
     ClearEnvelope,
     Shape(Shape),
+    /// A figure for whole points of a lane of places.
+    Figure(Figure),
     Simplify,
+    /// How the lane goes through the selected points.
+    Way(Way),
 }
 
 /// Whether the menu's clip, editor epoch and project revision still stand.
@@ -155,16 +159,16 @@ fn settle_on_item(
 ) -> (Clicked, BeatTime) {
     let editor = &app.clip_view.editor;
     let selection = editor.content.as_ref().filter(|s| s.key == key);
-    if let Some(selection) = selection.filter(|s| s.contains(lane, time)) {
+    let held = selection.is_some_and(|s| match lane {
+        lanes::Identity::Event(_) | lanes::Identity::Message(_) => s.hits.contains(&index),
+        lanes::Identity::Envelope(target) => s.points.contains(&(target.clone(), index)),
+    });
+    // A figure's last point stands at the range's end, which the range leaves out.
+    let inside = |s: &&content::Selection| s.contains(lane, time) || held && s.figure_on(lane);
+    if let Some(selection) = selection.filter(inside) {
         return (Clicked::TimeSelection, selection.range.start);
     }
-    let picked = selection.is_some_and(|s| {
-        s.picks.is_some()
-            && match lane {
-                lanes::Identity::Event(_) | lanes::Identity::Message(_) => s.hits.contains(&index),
-                lanes::Identity::Envelope(target) => s.points.contains(&(target.clone(), index)),
-            }
-    });
+    let picked = held && selection.is_some_and(|s| s.picks.is_some());
     if !picked
         && let Some((item, _)) = content::Selection::items(clip)
             .into_iter()
@@ -195,13 +199,25 @@ pub(super) fn command(app: &mut App, target: ContentTarget, command: ContentComm
             reconcile(app);
         }
         ContentCommand::Shape(shape) => {
-            let place = match clicked {
-                Clicked::TimeSelection => shapes::Place::Selection,
-                _ => shapes::Place::Cell(at, lane),
-            };
+            let place = shapes::Place::of(clicked, at, lane);
             handle(app, Action::InsertShape(key, revision, shape, place));
         }
+        ContentCommand::Figure(figure) => {
+            let place = shapes::Place::of(clicked, at, lane);
+            handle(app, Action::InsertFigure(key, revision, figure, place));
+        }
         ContentCommand::Simplify => handle(app, Action::Simplify(key, revision)),
+        ContentCommand::Way(way) => {
+            let lanes::Identity::Envelope(target) = lane else {
+                return;
+            };
+            let lane = PointTarget {
+                key,
+                revision,
+                target,
+            };
+            points::way_through(app, lane, way);
+        }
         ContentCommand::ClearEnvelope => {
             let lanes::Identity::Envelope(argument) = lane else {
                 return;

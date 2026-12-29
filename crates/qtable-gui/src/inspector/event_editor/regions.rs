@@ -3,7 +3,7 @@ use super::*;
 use crate::clip_shortcuts::Shortcut;
 use crate::inspector::lane_model::{LaneModel, RowKind};
 use qtable_engine::edit::{Carried, LaneContent, LaneKey, PointReplacement};
-use qtable_engine::model::{Axis, curve_after};
+use qtable_engine::model::{LaneNumbers, LaneReader};
 use std::ops::Range;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -67,109 +67,21 @@ fn points(clip: &Clip, target: &ArgumentRef) -> Vec<Breakpoint> {
         .unwrap_or_default()
 }
 
-/// Each envelope lane's axis in `clip`, for sampling it at a range edge.
-fn axes(app: &App, key: ClipKey, clip: &Clip) -> impl Fn(&ArgumentRef) -> Axis {
-    let model = LaneModel::build(app.project(), key.track, clip);
+/// What a lane on each argument of the clip's track holds, for reading it at a range edge; None
+/// where the argument has none.
+fn holds(app: &App, key: ClipKey) -> impl Fn(&ArgumentRef) -> Option<LaneNumbers> + '_ {
+    let project = app.project();
     move |target| {
-        model
-            .rows
-            .iter()
-            .find_map(|row| match &row.kind {
-                RowKind::Envelope(e) if e.target == *target => Some(e.axis),
-                _ => None,
-            })
-            .unwrap_or(Axis::Continuous)
+        let track = project.track(key.track)?;
+        track.lane_numbers(&project.definitions, target).ok()
     }
-}
-
-/// What a range edge at `time` meets on a lane: the value arriving from the left, the value
-/// leaving to the right, and the curve that leaving value carries to the next point.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Edge {
-    pub(super) arriving: f64,
-    pub(super) leaving: f64,
-    pub(super) curve: f32,
-}
-
-/// `None` for a lane with no points. A cut curved segment splits there (`curve_after`).
-pub(super) fn edge(points: &[Breakpoint], time: BeatTime, axis: Axis) -> Option<Edge> {
-    let first = points.first()?;
-    let before = points.iter().rfind(|p| p.time < time);
-    let mut at = points.iter().filter(|p| p.time == time);
-    if let (Some(arrives), Some(leaves)) = (at.clone().next(), at.next_back()) {
-        // A Discrete line holds the previous level right up to the point.
-        let arriving = match before {
-            Some(held) if axis == Axis::Discrete => held.value,
-            _ => arrives.value,
-        };
-        return Some(Edge {
-            arriving,
-            leaving: leaves.value,
-            curve: leaves.curve,
-        });
-    }
-    let after = points.iter().find(|p| p.time > time);
-    let (value, curve) = match (before, after) {
-        (Some(left), Some(right)) if axis != Axis::Discrete => {
-            let fraction = (time.ticks() - left.time.ticks()) as f64
-                / (right.time.ticks() - left.time.ticks()) as f64;
-            (
-                left.towards(right, time.ticks() as f64),
-                curve_after(left.curve, fraction),
-            )
-        }
-        (Some(left), _) => (left.value, 0.0),
-        (None, _) => (first.value, 0.0),
-    };
-    let value = if axis == Axis::Stepped {
-        value.round()
-    } else {
-        value
-    };
-    Some(Edge {
-        arriving: value,
-        leaving: value,
-        curve,
-    })
-}
-
-/// A time range's envelope content, as Live copies it: the curve's value at the start, the
-/// points inside, and the value arriving at the end, so a copy between two points still
-/// carries the line between them.
-fn range_points(points: &[Breakpoint], range: &Range<BeatTime>, axis: Axis) -> Vec<Breakpoint> {
-    let start = range.start.ticks();
-    let Some(first) = edge(points, range.start, axis) else {
-        return Vec::new();
-    };
-    let mut copied = vec![Breakpoint {
-        time: BeatTime(0),
-        value: first.leaving,
-        curve: first.curve,
-    }];
-    copied.extend(
-        points
-            .iter()
-            .filter(|p| p.time > range.start && p.time < range.end)
-            .map(|p| Breakpoint {
-                time: BeatTime(p.time.ticks() - start),
-                ..p.clone()
-            }),
-    );
-    if let Some(last) = edge(points, range.end, axis) {
-        copied.push(Breakpoint {
-            time: BeatTime(range.end.ticks() - start),
-            value: last.arriving,
-            curve: 0.0,
-        });
-    }
-    copied
 }
 
 pub(super) fn copy(
     clip: &Clip,
     selection: &content::Selection,
     grid: u64,
-    axis: impl Fn(&ArgumentRef) -> Axis,
+    holds: impl Fn(&ArgumentRef) -> Option<LaneNumbers>,
 ) -> Clipboard {
     let start = selection.range.start.ticks();
     let duration = if selection.picks.is_some() {
@@ -204,11 +116,16 @@ pub(super) fn copy(
                         .collect(),
                 ),
                 lanes::Identity::Envelope(t) if selection.picks.is_none() => {
-                    LaneContent::Points(range_points(&points(clip, t), &selection.range, axis(t)))
+                    holds(t).map_or(LaneContent::Points(Vec::new()), |lane| {
+                        let points = points(clip, t);
+                        let reader = lane.reader(&points);
+                        LaneContent::of_lane(lane.kind, reader.range(&points, &selection.range))
+                    })
                 }
                 lanes::Identity::Envelope(t) => {
                     let all = points(clip, t);
-                    LaneContent::Points(
+                    LaneContent::of_lane(
+                        holds(t).and_then(|lane| lane.kind),
                         selection
                             .points
                             .iter()
@@ -339,7 +256,7 @@ fn deletion(
     (range, lanes)
 }
 
-pub(super) fn shortcut(app: &mut App, command: Shortcut) {
+pub(crate) fn shortcut(app: &mut App, command: Shortcut) {
     if !crate::detail_switch::clip_editor_shown(app)
         || !app.clip_view.editor.focused
         || app.pending_field.is_some()
@@ -356,13 +273,13 @@ pub(super) fn shortcut(app: &mut App, command: Shortcut) {
     };
     match command {
         Shortcut::Copy | Shortcut::Cut if !selection.range.is_empty() => {
-            let axis = axes(app, selection.key, &clip);
-            app.clip_view.editor.clipboard = Some(copy(
+            let copied = copy(
                 &clip,
                 &selection,
                 app.clip_view.editor.grid.ticks(),
-                axis,
-            ));
+                holds(app, selection.key),
+            );
+            app.clip_view.editor.clipboard = Some(copied);
             if command == Shortcut::Cut {
                 delete(app, &clip, selection);
             }
@@ -374,8 +291,12 @@ pub(super) fn shortcut(app: &mut App, command: Shortcut) {
             }
         }
         Shortcut::Duplicate if !selection.range.is_empty() => {
-            let axis = axes(app, selection.key, &clip);
-            let copied = copy(&clip, &selection, app.clip_view.editor.grid.ticks(), axis);
+            let copied = copy(
+                &clip,
+                &selection,
+                app.clip_view.editor.grid.ticks(),
+                holds(app, selection.key),
+            );
             let at = BeatTime(
                 selection
                     .range
@@ -401,9 +322,16 @@ fn delete(app: &mut App, clip: &Clip, selection: content::Selection) {
     );
     submit(app, selection.key, range, (lanes, vec![]), policy, marker);
 }
-pub(super) fn paste(app: &mut App, key: ClipKey, at: BeatTime, mut copied: Clipboard, remap: bool) {
+/// Whether it landed.
+pub(super) fn paste(
+    app: &mut App,
+    key: ClipKey,
+    at: BeatTime,
+    mut copied: Clipboard,
+    remap: bool,
+) -> bool {
     let Some(end) = at.ticks().checked_add(copied.duration).map(BeatTime) else {
-        return;
+        return false;
     };
     let events_only = app
         .clip_view
@@ -419,7 +347,7 @@ pub(super) fn paste(app: &mut App, key: ClipKey, at: BeatTime, mut copied: Clipb
                 "Events can only paste event hits",
                 crate::status::Severity::Notice,
             );
-            return;
+            return false;
         }
     }
     let one = app
@@ -430,7 +358,7 @@ pub(super) fn paste(app: &mut App, key: ClipKey, at: BeatTime, mut copied: Clipb
         .one_lane()
         .cloned();
     let Some(clip) = clip_owned(app, key) else {
-        return;
+        return false;
     };
     if one.is_none() {
         copied.lanes.retain(|(key, _)| {
@@ -445,16 +373,30 @@ pub(super) fn paste(app: &mut App, key: ClipKey, at: BeatTime, mut copied: Clipb
                 "Unlinked lanes can only be pasted in their One lane view",
                 crate::status::Severity::Notice,
             );
-            return;
+            return false;
         }
     }
     if remap
         && copied.lanes.len() == 1
-        && let (Some(target), (LaneKey::Envelope(_), LaneContent::Points(_))) =
-            (one, &copied.lanes[0])
+        && let (Some(target), LaneKey::Envelope(_)) = (one, &copied.lanes[0].0)
+        && copied.lanes[0].1.points().is_some()
     {
         copied.lanes[0].0 = LaneKey::Envelope(target);
     }
+    // Plain numbers on a lane of several go to the row last pressed.
+    let holds_there = holds(app, key);
+    for (lane, data) in &mut copied.lanes {
+        if let (LaneKey::Envelope(target), LaneContent::Points(points)) = (lane, &mut *data)
+            && points.iter().all(|point| point.rest.is_empty())
+            && let Some(there) = holds_there(target).filter(|there| there.kind.is_some())
+        {
+            *data = LaneContent::Row {
+                number: app.clip_view.editor.row.min(there.numbers.len() - 1),
+                points: std::mem::take(points),
+            };
+        }
+    }
+    drop(holds_there);
     for (_, data) in &mut copied.lanes {
         match data {
             LaneContent::Hits(hits) => {
@@ -462,7 +404,9 @@ pub(super) fn paste(app: &mut App, key: ClipKey, at: BeatTime, mut copied: Clipb
                     h.position = BeatTime(h.position.ticks().saturating_add(at.ticks()));
                 }
             }
-            LaneContent::Points(points) => {
+            LaneContent::Points(points)
+            | LaneContent::WholePoints(_, points)
+            | LaneContent::Row { points, .. } => {
                 for p in points {
                     p.time = BeatTime(p.time.ticks().saturating_add(at.ticks()));
                 }
@@ -473,20 +417,40 @@ pub(super) fn paste(app: &mut App, key: ClipKey, at: BeatTime, mut copied: Clipb
     // puts back what stood there, as Draw Mode's steps do.
     let reach = copied.ranged
         && copied.lanes.iter().any(|(_, data)| {
-            matches!(data, LaneContent::Points(p) if p.last().is_some_and(|p| p.time == end))
+            data.points()
+                .and_then(|points| points.last())
+                .is_some_and(|p| p.time == end)
         });
     if copied.ranged {
-        let axis = axes(app, key, &clip);
+        let holds = holds(app, key);
         for (lane, data) in &mut copied.lanes {
             match (lane, data) {
-                (LaneKey::Envelope(target), LaneContent::Points(incoming)) => {
-                    seam(
-                        &points(&clip, target),
-                        incoming,
-                        at..end,
-                        axis(target),
-                        reach,
-                    );
+                (
+                    LaneKey::Envelope(target),
+                    LaneContent::Points(incoming) | LaneContent::WholePoints(_, incoming),
+                ) => {
+                    let existing = points(&clip, target);
+                    if let Some(lane) = holds(target) {
+                        lane.reader(&existing)
+                            .seam(&existing, incoming, at..end, reach);
+                    }
+                }
+                (
+                    LaneKey::Envelope(target),
+                    LaneContent::Row {
+                        number,
+                        points: incoming,
+                    },
+                ) => {
+                    if let Some(lane) = holds(target) {
+                        let line = lane.split(&points(&clip, target)).swap_remove(*number);
+                        LaneReader::new(vec![lane.numbers[*number].clone()], &line).seam(
+                            &line,
+                            incoming,
+                            at..end,
+                            reach,
+                        );
+                    }
                 }
                 (lane, LaneContent::Hits(hits)) if reach => {
                     // What stands at the end on the lane this copy lands on, named as the copy
@@ -527,7 +491,7 @@ pub(super) fn paste(app: &mut App, key: ClipKey, at: BeatTime, mut copied: Clipb
         // Select the lanes the paste landed on, found by message after the edit: a copied key
         // may name another lane here, or a lane the paste added under a fresh key.
         let Some(clip) = clip_owned(app, key) else {
-            return;
+            return false;
         };
         let lanes = copied_keys
             .iter()
@@ -540,44 +504,9 @@ pub(super) fn paste(app: &mut App, key: ClipKey, at: BeatTime, mut copied: Clipb
             })
             .collect();
         content::apply(app, content::Selection::time(key, at..end, lanes));
+        return true;
     }
-}
-
-/// Join a pasted range copy to the lane it lands on with a jump pair at each end: the lane's
-/// value arriving at the start, then the copy; the copy's last value, then the lane's value
-/// leaving the end, shaped like the lane's own segment. `reach` writes the end tick too, so
-/// points already there are put back when the copy has none of its own there.
-fn seam(
-    existing: &[Breakpoint],
-    incoming: &mut Vec<Breakpoint>,
-    range: Range<BeatTime>,
-    axis: Axis,
-    reach: bool,
-) {
-    let ends_here = incoming.last().is_some_and(|p| p.time == range.end);
-    if !incoming.is_empty()
-        && let Some(start) = edge(existing, range.start, axis)
-    {
-        incoming.insert(
-            0,
-            Breakpoint {
-                time: range.start,
-                value: start.arriving,
-                curve: 0.0,
-            },
-        );
-    }
-    if ends_here {
-        if let Some(end) = edge(existing, range.end, axis) {
-            incoming.push(Breakpoint {
-                time: range.end,
-                value: end.leaving,
-                curve: end.curve,
-            });
-        }
-    } else if reach {
-        incoming.extend(existing.iter().filter(|p| p.time == range.end).cloned());
-    }
+    false
 }
 
 /// Pixel deltas become content deltas once, shared by preview and release. The earliest
@@ -630,6 +559,7 @@ pub(crate) fn move_plan(
         selection,
         deltas(selection, gesture, grid, command),
         gesture.copy,
+        gesture.row,
     )
 }
 
@@ -639,6 +569,7 @@ fn plan_move(
     selection: &content::Selection,
     (dt, dv): (i64, f64),
     copy: bool,
+    row_pressed: usize,
 ) -> (
     Range<BeatTime>,
     Vec<(LaneKey, LaneContent)>,
@@ -649,6 +580,10 @@ fn plan_move(
     // Preserve the established time-range move rule; picked items need no margin.
     if selection.picks.is_none() {
         range.start = BeatTime(range.start.ticks().saturating_sub(1));
+    }
+    // A figure's last point stands at the end, beside the lane's own there.
+    if selection.lanes.iter().any(|lane| selection.figure_on(lane)) {
+        range.end = BeatTime(range.end.ticks().saturating_add(1));
     }
     let data = selection
         .lanes
@@ -692,24 +627,33 @@ fn plan_move(
                     }) else {
                         return (lane_key(id), LaneContent::Points(vec![]));
                     };
+                    // An up or down drag changes the number of the row it is in, or by a span's band both.
+                    let count = row.row.lane.numbers.len();
+                    let numbers = match row_pressed {
+                        band if row.row.banded() && band == count => 0..count,
+                        number if number < count => number..number + 1,
+                        _ => 0..1,
+                    };
+                    let row = row.on(numbers.start);
                     let chosen: Vec<_> = all
                         .iter()
                         .enumerate()
                         .filter(|(i, _)| selection.points.contains(&(t.clone(), *i)))
                         .collect();
-                    let delta = if chosen.is_empty() {
-                        0.0
-                    } else {
-                        let lo = chosen
-                            .iter()
-                            .map(|(_, p)| p.value)
-                            .fold(f64::INFINITY, f64::min);
-                        let hi = chosen
-                            .iter()
-                            .map(|(_, p)| p.value)
-                            .fold(f64::NEG_INFINITY, f64::max);
-                        (dv * (row.max - row.min)).clamp(row.min - lo, row.max - hi)
+                    // They move as one figure, so the first to reach the range stops them, or the first of
+                    // one end of a span to reach the other end.
+                    let room = |point: &Breakpoint, number| match numbers.len() {
+                        1 => row.row.lane.room(point, number),
+                        _ => [row.min, row.max],
                     };
+                    let mut delta = dv * (row.max - row.min);
+                    for (_, point) in &chosen {
+                        for number in numbers.clone() {
+                            let [least, most] = room(point, number);
+                            let at = point.number(number);
+                            delta = delta.min(most - at).max(least - at);
+                        }
+                    }
                     let lane = row.lane(
                         super::super::point_gesture::Plot {
                             left: 0.0,
@@ -730,12 +674,25 @@ fn plan_move(
                         })
                         .map(|(_, p)| p.clone())
                         .collect();
-                    result.extend(chosen.into_iter().map(|(_, p)| {
+                    let moved = |p: &Breakpoint| {
                         let mut p = p.clone();
                         p.time = shifted(p.time, dt);
-                        p.value = lane.quantise(p.value + delta);
+                        for number in numbers.clone() {
+                            let [least, most] = room(&p, number);
+                            let to = lane.quantise(p.number(number) + delta);
+                            *p.number_mut(number) = to.clamp(least, most);
+                        }
                         p
-                    }));
+                    };
+                    result.extend(chosen.iter().map(|(_, p)| moved(p)));
+                    // A figure's last point arrives there, so it comes before what the lane leaves with.
+                    if selection.figure_on(id)
+                        && !chosen.is_empty()
+                        && result.last().is_some_and(|p| p.time == dest.end)
+                        && let Some(last) = result.pop()
+                    {
+                        result.insert(0, last);
+                    }
                     result.sort_by_key(|p| p.time);
                     LaneContent::Points(result)
                 }
@@ -744,6 +701,7 @@ fn plan_move(
         })
         .collect();
     let mut next = content::Selection::time(selection.key, dest.clone(), selection.lanes.clone());
+    next.figure = selection.figure.clone();
     if let Some(picks) = &selection.picks {
         next.picks = Some(
             picks
@@ -843,7 +801,7 @@ pub(super) fn move_hit(app: &mut App, target: HitTarget, at: BeatTime, copy: boo
     let dt = (i128::from(at.ticks()) - i128::from(from))
         .clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64;
     let model = LaneModel::build(app.project(), target.key.track, &clip);
-    let (range, lanes, next) = plan_move(&model, &clip, &selection, (dt, 0.0), copy);
+    let (range, lanes, next) = plan_move(&model, &clip, &selection, (dt, 0.0), copy, 0);
     submit(
         app,
         target.key,
@@ -873,7 +831,10 @@ pub(crate) fn preview(
                     .retain(|e| Some(&e.definition) != r.as_ref() || !range.contains(&e.position));
                 clip.events.extend(hits);
             }
-            (LaneKey::Envelope(t), LaneContent::Points(points)) => {
+            (
+                LaneKey::Envelope(t),
+                LaneContent::Points(points) | LaneContent::WholePoints(_, points),
+            ) => {
                 if let Some(e) = clip
                     .lanes
                     .iter_mut()
@@ -901,4 +862,4 @@ pub(crate) fn preview(
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::inspector) mod tests;

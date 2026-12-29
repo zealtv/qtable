@@ -251,10 +251,54 @@ fn adjust(case: &str, expected: &mut Json) {
             assert_eq!(skipped.len(), 3, "invalid-overloads: drop this adjustment");
             skipped.clear();
         }
-        // Decided 2026-12-09: the unsupported `r` primary's first usable overload, `ffff`, stands
-        // in for it as before; `iiii`, unticked, is only offered, not kept as an alternative.
+        // Decided 2026-12-28: `r` imports as one Colour, so the primary stands for itself where the
+        // case has its overload `ffff` in its stead. `ffff` and `iiii`, unticked, are only offered.
         "spec-colour" => {
-            drop_notice(case, expected, "/colour", "alternate_value_form_retained");
+            array_mut(object_mut(expected, "skipped")).clear();
+            for code in [
+                "parameter_overload_selected",
+                "alternate_value_form_retained",
+            ] {
+                drop_notice(case, expected, "/colour", code);
+            }
+            let parameters = array_mut(object_mut(object_mut(expected, "target"), "parameters"));
+            let parameter = &mut parameters[0];
+            assert_eq!(parameter.get("source_type"), Some(&string("ffff")));
+            *object_mut(parameter, "source_type") = string("r");
+            *object_mut(object_mut(parameter, "origin"), "form") = string("r");
+            // Its VALUE there is "#FA6432FF".
+            let one = json::parse(
+                r##"[{"key":"arg_1","name":"","description":"","value_type":"Colour",
+                "control":"Colour","range":null,"options":[],
+                "default":{"type":"Colour","value":"#FA6432"},"value":4200870655.0,"text":null,
+                "threshold":0.0,"source":{"unit":null,"extended_type":null,"clipmode":null,
+                "synthetic_bounds":[],"seed_source":"observed"}}]"##,
+                16,
+            );
+            *object_mut(parameter, "fields") = one.unwrap();
+        }
+        // Decided 2026-12-28: the same type with no VALUE is an event.
+        "unsupported-forms" => {
+            let skipped = array_mut(object_mut(expected, "skipped"));
+            let before = skipped.len();
+            skipped.retain(|s| s.get("source_type") != Some(&string("r")));
+            assert_eq!(skipped.len(), before - 1, "one `r` was skipped");
+            let event = json::parse(
+                r##"{"key":"type_5","name":"type-5","description":"","path":"/type-5",
+                "address_kind":"Absolute","source_type":"r",
+                "origin":{"full_path":"/type-5","form":"r"},"category_source":"Import",
+                "fields":[{"key":"arg_1","name":"","description":"","value_type":"Colour",
+                "control":"Colour","range":null,"options":[],
+                "default":{"type":"Colour","value":"#000000"},"value":255.0,"text":null,
+                "threshold":0.0,"source":{"unit":null,"extended_type":null,"clipmode":null,
+                "synthetic_bounds":[],"seed_source":"synthesized"}}],
+                "trigger_encoding":"Bare"}"##,
+                16,
+            );
+            let target = object_mut(expected, "target");
+            array_mut(object_mut(target, "events")).push(event.unwrap());
+            array_mut(object_mut(expected, "notices"))
+                .push(notice("/type-5", "category_low_confidence"));
         }
         // These ACCESS 3 forms have no VALUE (or `{}`, "no value yet"), so they are events
         // (`into_event`), and their category is a low-confidence guess, as `/readwrite` and
@@ -340,6 +384,7 @@ fn typed(argument: &OscArgument) -> Json {
         OscArgument::Int(v) => ("Int", number(f64::from(*v))),
         OscArgument::Bool(v) => ("Bool", Json::Bool(*v)),
         OscArgument::String(v) => ("String", string(v)),
+        OscArgument::Colour(v) => ("Colour", string(&v.to_string())),
     };
     Json::Object(vec![("type".into(), string(kind)), ("value".into(), value)])
 }
@@ -369,6 +414,7 @@ fn field_json(field: &FieldDef, current: Option<&CurrentValue>) -> Json {
         FieldType::Int => "Int",
         FieldType::Bool => "Bool",
         FieldType::String => "String",
+        FieldType::Colour => "Colour",
     };
     let control = match field.control {
         Control::Slider => "Slider",
@@ -377,6 +423,7 @@ fn field_json(field: &FieldDef, current: Option<&CurrentValue>) -> Json {
         Control::Toggle => "Toggle",
         Control::Enum => "Enum",
         Control::Text => "Text",
+        Control::Colour => "Colour",
     };
     Json::Object(vec![
         ("key".into(), string(&field.key.0)),

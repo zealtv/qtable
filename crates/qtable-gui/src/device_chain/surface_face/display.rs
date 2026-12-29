@@ -5,21 +5,24 @@
 //!
 //! The parts, in the order they are sent: each Path the entry inherits, the Target Path (its variables
 //! apart, each a box), the entry's own path, then a box per argument. Too long, the message gives up the
-//! front of its address first; the arguments stay.
+//! front of its address first; the arguments stay. A value keeps the room it can need, so that none after it
+//! moves while it changes (`steady::Room`).
 use super::{Action, entry, entry_fields, selected, surface, view::msg};
 use crate::app::App;
 use crate::control::Theme;
 use crate::control::measure::{self, Face};
 use crate::control::path_field::Ownership;
 use crate::control::path_readout::box_style;
+use crate::control::steady::{Laid, Room, Steady};
 use crate::drafts::{DefinitionField, DraftKey, SurfaceField};
 use crate::info::{EntryRef, Help, Id, Subject};
 use crate::messages::Message;
-use crate::style::{VALUE_FONT, detail};
+use crate::style::detail;
 use iced::widget::{Space, column, container, mouse_area, row, text};
 use iced::{Border, Color, Element, Length, Pixels};
 use qtable_engine::model::{
-    Control as FieldControl, DeviceId, FieldDef, FieldKey, SurfaceView, TrackId,
+    Control as FieldControl, DeviceId, FieldDef, FieldKey, JointControl, JointKind, SurfaceView,
+    TrackId,
 };
 use std::borrow::Cow;
 
@@ -41,14 +44,30 @@ pub(super) struct Piece {
     pub(super) part: Part,
     /// What is sent.
     pub(super) text: String,
+    /// The room a value keeps while it changes.
+    pub(super) room: Room,
     /// Where it comes from.
     pub(super) caption: String,
     /// The control that gives it, drawn small before the caption.
     pub(super) control: Option<FieldControl>,
+    /// The control over several arguments that takes this one.
+    pub(super) joined: Option<Joined>,
     /// Its place in the address; None for an argument.
     ownership: Option<Ownership>,
     /// It is a value, in a box.
     boxed: bool,
+}
+
+/// An argument's part in a control over several: they stand as one over one caption.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Joined {
+    pub(super) kind: JointKind,
+    /// How many arguments after this one it takes.
+    pub(super) after: usize,
+    /// It is the first, whose `caption` is the caption of all.
+    pub(super) first: bool,
+    /// The room this part gives the caption, so that they have room for it together.
+    share: f32,
 }
 
 /// The message of a device's selected entry, part by part.
@@ -114,12 +133,15 @@ pub(super) fn shown(app: &App, id: DeviceId) -> Option<Shown> {
     let line = super::message::of_entry(app, track.id, surface, &key)?;
     let typed = |field| app.drafts.values.get(&DraftKey::Surface(id, field));
     let mut pieces = Vec::new();
-    let mut push = |part, text: String, caption: String, ownership, boxed| {
+    let mut push = |part, text: String, caption: String, ownership, room: Option<Room>| {
+        let boxed = room.is_some();
         pieces.push(Piece {
             part,
             text,
+            room: room.unwrap_or_default(),
             caption,
             control: None,
+            joined: None,
             ownership: Some(ownership),
             boxed,
         });
@@ -137,24 +159,25 @@ pub(super) fn shown(app: &App, id: DeviceId) -> Option<Shown> {
                     segment.path.clone(),
                     caption,
                     segment.ownership,
-                    false,
+                    None,
                 );
             }
         }
         let path = typed(SurfaceField::Path).map_or(surface.path().as_str(), String::as_str);
         for (at, piece) in split(path).into_iter().enumerate() {
             let known = |name: &&str| surface.variables().iter().find(|v| v.name == **name);
-            let (text, caption, boxed) = match &piece {
+            let (text, caption, room) = match &piece {
                 Ok(name) => match known(name) {
                     Some(variable) => {
                         let value = super::message::variable_value(app, track.id, id, variable);
-                        (value.text().into_owned(), format!("{{{name}}}"), true)
+                        let room = Room::of_variable(&variable.values, None);
+                        (value.text().into_owned(), format!("{{{name}}}"), Some(room))
                     }
-                    None => (format!("{{{name}}}"), "Target".into(), false),
+                    None => (format!("{{{name}}}"), "Target".into(), None),
                 },
-                Err(words) => ((*words).to_owned(), "Target".into(), false),
+                Err(words) => ((*words).to_owned(), "Target".into(), None),
             };
-            push(Part::Target(at), text, caption, Ownership::Parent, boxed);
+            push(Part::Target(at), text, caption, Ownership::Parent, room);
         }
     }
     let own = typed(SurfaceField::EntryPath).cloned();
@@ -163,7 +186,7 @@ pub(super) fn shown(app: &App, id: DeviceId) -> Option<Shown> {
             .as_ref()
             .map_or(String::new(), |p| p.path.clone())
     });
-    push(Part::Own, own, "own path".into(), Ownership::Own, false);
+    push(Part::Own, own, "own path".into(), Ownership::Own, None);
     let fields = entry_fields(&found).iter().enumerate();
     for ((at, field), argument) in fields.zip(&line.arguments) {
         let typed = |property| typed(SurfaceField::Definition(at, property));
@@ -178,16 +201,50 @@ pub(super) fn shown(app: &App, id: DeviceId) -> Option<Shown> {
         pieces.push(Piece {
             part: Part::Argument(field.key.clone()),
             text,
+            room: argument.room.clone(),
             caption,
             control: field.has_control().then_some(field.control),
+            joined: None,
             ownership: None,
             boxed: true,
         });
     }
+    join(&mut pieces, entry_fields(&found));
     Some(Shown {
         pieces,
         more: line.more(),
     })
+}
+
+/// Gives the arguments that one control takes its one caption, of all their names.
+fn join(pieces: &mut [Piece], fields: &[FieldDef]) {
+    let arguments = pieces.len().saturating_sub(fields.len());
+    let pieces = &mut pieces[arguments..];
+    for (first, joint) in JointControl::all(fields) {
+        let Some(taken) = pieces.get_mut(joint.positions(first)) else {
+            continue;
+        };
+        let names: Vec<_> = taken.iter().map(|piece| piece.caption.as_str()).collect();
+        let caption = names.join(" ");
+        let count = taken.len() as f32;
+        let words = measure::width_kept(&caption, caption_face()) + PICTURE.width + PICTURE_GAP;
+        let share = ((words - (count - 1.0) * BOX_GAP) / count).max(0.0);
+        let last = taken.len() - 1;
+        for (at, piece) in taken.iter_mut().enumerate() {
+            piece.control = None;
+            piece.caption = if at == 0 {
+                caption.clone()
+            } else {
+                String::new()
+            };
+            piece.joined = Some(Joined {
+                kind: joint.kind,
+                after: last - at,
+                first: at == 0,
+                share,
+            });
+        }
+    }
 }
 
 /// The part the editor shows: the chosen one, else the entry's first argument, else its own path.
@@ -292,6 +349,21 @@ pub(super) struct Column {
     pub(super) width: f32,
     /// It stands for the front of the address, which didn't fit.
     pub(super) dots: bool,
+    /// It is narrower than what it holds can need.
+    pub(super) cut: bool,
+}
+
+impl Column {
+    /// What it sends, laid out in its room.
+    pub(super) fn laid(&self) -> Laid {
+        let Piece { text, room, .. } = &self.piece;
+        if self.cut {
+            let left = self.width - 2.0 * self.piece.padding();
+            room.lay_cut(text, left, value_face())
+        } else {
+            room.lay(text, value_face())
+        }
+    }
 }
 
 impl Piece {
@@ -308,7 +380,10 @@ impl Piece {
     }
 
     fn width(&self) -> f32 {
-        let sent = measure::width(&self.text, value_face()) + 2.0 * self.padding();
+        let sent = self.room.lay(&self.text, value_face()).width + 2.0 * self.padding();
+        if let Some(joined) = self.joined {
+            return sent.max(joined.share).ceil();
+        }
         let caption = measure::width_kept(&self.caption, caption_face()) + self.picture();
         sent.max(caption).ceil()
     }
@@ -325,11 +400,16 @@ impl Piece {
     /// Cut to `width`: a value at its end, the entry's own path at its front.
     fn cut(mut self, width: f32) -> Self {
         let room = width - 2.0 * self.padding();
-        self.text = if self.part == Part::Own {
-            measure::fit_ellipsis_start(&self.text, room, value_face())
-        } else {
-            measure::fit_ellipsis(&self.text, room, value_face())
-        };
+        // A value that keeps a room is cut in it as it is laid out (`Column::laid`).
+        if self.part == Part::Own {
+            self.text = measure::fit_ellipsis_start(&self.text, room, value_face());
+        } else if self.room == Room::Own {
+            self.text = measure::fit_ellipsis(&self.text, room, value_face());
+        }
+        if self.joined.is_some() {
+            // The caption stands under all of them, and is cut there.
+            return self;
+        }
         let caption = measure::width_kept(&self.caption, caption_face());
         if caption + self.picture() > width {
             // The name says more than the picture.
@@ -349,6 +429,7 @@ pub(super) fn fit(pieces: Vec<Piece>, budget: f32) -> Vec<Column> {
             width: piece.width(),
             piece,
             dots: false,
+            cut: false,
         })
         .collect();
     let total = |columns: &[Column]| -> f32 {
@@ -360,10 +441,12 @@ pub(super) fn fit(pieces: Vec<Piece>, budget: f32) -> Vec<Column> {
         piece.text = DOTS.into();
         piece.caption = String::new();
         piece.boxed = false;
+        piece.room = Room::Own;
         Column {
             width: piece.width(),
             piece,
             dots: true,
+            cut: false,
         }
     };
     let own = |columns: &[Column]| columns.iter().position(|c| c.piece.part == Part::Own);
@@ -391,6 +474,7 @@ pub(super) fn fit(pieces: Vec<Piece>, budget: f32) -> Vec<Column> {
         for column in &mut columns[arguments] {
             if column.width > most {
                 column.width = most;
+                column.cut = true;
                 column.piece = column.piece.clone().cut(most);
             }
         }
@@ -439,12 +523,24 @@ pub(super) fn view<'a>(app: &'a App, id: DeviceId, width: f32) -> Element<'a, Me
         });
         let all: Vec<Part> = shown.pieces.iter().map(|p| p.part.clone()).collect();
         let more = (shown.more > 0).then(|| format!("+{}", shown.more));
-        for column in columns(shown, width) {
+        let mut columns = columns(shown, width).into_iter();
+        while let Some(column) = columns.next() {
             // The `…` stands for every piece up to its own, so it lights for any of them.
             let place = |part: &Part| all.iter().position(|p| p == part);
-            let lit = on.as_ref().is_some_and(|on| {
-                *on == column.piece.part || column.dots && place(on) < place(&column.piece.part)
-            });
+            let is_lit = |column: &Column| {
+                on.as_ref().is_some_and(|on| {
+                    *on == column.piece.part || column.dots && place(on) < place(&column.piece.part)
+                })
+            };
+            if let Some(joined) = column.piece.joined {
+                let after = columns.by_ref().take(joined.after);
+                let taken: Vec<_> = std::iter::once(column).chain(after).collect();
+                let lit: Vec<_> = taken.iter().map(is_lit).collect();
+                let group = joint(theme, id, joined.kind, taken, &lit, subject.as_ref());
+                parts = parts.push(group).push(Space::new().width(BOX_GAP));
+                continue;
+            }
+            let lit = is_lit(&column);
             let gap = column.piece.gap();
             let press = msg(Action::SelectPart(id, column.piece.part.clone()));
             let help = help(&column.piece);
@@ -488,19 +584,62 @@ fn help(piece: &Piece) -> Id {
     }
 }
 
+/// The arguments of one control, a box each to select one by, over one rule and one caption.
+fn joint<'a>(
+    theme: Theme,
+    id: DeviceId,
+    kind: JointKind,
+    taken: Vec<Column>,
+    lit: &[bool],
+    subject: Option<&Subject>,
+) -> Element<'a, Message> {
+    let gaps = taken.len().saturating_sub(1) as f32 * BOX_GAP;
+    let width = taken.iter().map(|column| column.width).sum::<f32>() + gaps;
+    let caption = taken[0].piece.caption.clone();
+    let press = msg(Action::SelectPart(id, taken[0].piece.part.clone()));
+    let help = help(&taken[0].piece);
+    let mut boxes = row![].spacing(BOX_GAP);
+    for (column, lit) in taken.into_iter().zip(lit) {
+        let press = msg(Action::SelectPart(id, column.piece.part.clone()));
+        let sent = container(sent(theme, &column, *lit)).width(column.width);
+        boxes = boxes.push(mouse_area(sent.clip(true)).on_press(press));
+    }
+    let picture_room = PICTURE.width + PICTURE_GAP;
+    let caption = measure::fit_ellipsis(&caption, width - picture_room, caption_face());
+    let any = lit.contains(&true);
+    let picture = |ink| joint_picture(kind, theme.pixels, ink);
+    let from = mouse_area(from(theme, caption, Some(&picture), any)).on_press(press);
+    let drawn = column![boxes, Space::new().height(RULE_GAP), from].width(width);
+    match subject {
+        Some(subject) => drawn.info_about(help, subject.clone(), Message::Info),
+        None => drawn.into(),
+    }
+}
+
 /// One part: what is sent, a rule, and where it comes from.
 fn draw<'a>(theme: Theme, column: Column, lit: bool) -> Element<'a, Message> {
+    let sent = sent(theme, &column, lit);
     let Column { piece, width, .. } = column;
+    let drawn = piece.control;
+    let picture = drawn.map(|control| move |ink| picture(control, theme.pixels, ink));
+    let picture = picture
+        .as_ref()
+        .map(|p| p as &dyn Fn(Color) -> Element<'a, Message>);
+    let from = from(theme, piece.caption, picture, lit);
+    column![sent, Space::new().height(RULE_GAP), from]
+        .width(width)
+        .clip(true)
+        .into()
+}
+
+/// What a part sends, in its box where it is a value.
+fn sent<'a>(theme: Theme, column: &Column, lit: bool) -> Element<'a, Message> {
+    let piece = &column.piece;
     let ink = (piece.ownership).map_or(theme.control_foreground, |o| o.ink(&theme, true));
     let light = theme.selection_ink;
     let boxed = piece.boxed;
     let padding = piece.padding();
-    let sent = text(piece.text)
-        .size(detail::TEXT_SIZE)
-        .font(VALUE_FONT)
-        .color(ink)
-        .wrapping(text::Wrapping::None);
-    let sent = container(sent)
+    container(Element::from(Steady::new(column.laid(), value_face(), ink)))
         .height(VALUE_HEIGHT)
         .padding(iced::Padding::ZERO.horizontal(padding))
         .align_y(iced::alignment::Vertical::Center)
@@ -518,14 +657,26 @@ fn draw<'a>(theme: Theme, column: Column, lit: bool) -> Element<'a, Message> {
                 };
             }
             style
-        });
-    let ink = if lit { light } else { theme.control_foreground };
+        })
+        .into()
+}
+
+/// The rule under what is sent, and the caption with the picture of the control before it.
+fn from<'a>(
+    theme: Theme,
+    caption: String,
+    picture: Option<&dyn Fn(Color) -> Element<'a, Message>>,
+    lit: bool,
+) -> Element<'a, Message> {
+    let ink = if lit {
+        theme.selection_ink
+    } else {
+        theme.control_foreground
+    };
     let mut from = row![].spacing(PICTURE_GAP).align_y(iced::Alignment::Center);
-    if let Some(control) = piece.control {
-        from = from.push(picture(control, theme.pixels, ink));
-    }
+    from = from.push(picture.map(|picture| picture(ink)));
     let from = from.push(
-        text(piece.caption)
+        text(caption)
             .size(CAPTION_SIZE)
             .color(ink)
             .wrapping(text::Wrapping::None),
@@ -533,17 +684,55 @@ fn draw<'a>(theme: Theme, column: Column, lit: bool) -> Element<'a, Message> {
     let rule = container(Space::new().width(Length::Fill).height(RULE))
         .style(move |_| container::Style::default().background(theme.text_disabled));
     column![
-        sent,
-        Space::new().height(RULE_GAP),
         rule,
         Space::new().height(RULE_GAP),
         container(from)
             .height(CAPTION_HEIGHT)
             .align_y(iced::alignment::Vertical::Center),
     ]
-    .width(width)
-    .clip(true)
     .into()
+}
+
+/// A joint control in `PICTURE`'s room: a pad with its handle, a colour's bar over its chips, or a span's
+/// bar on the line of its range.
+fn joint_picture<'a>(
+    kind: JointKind,
+    pixels: crate::control::pixels::Pixels,
+    ink: Color,
+) -> Element<'a, Message> {
+    let block = move |width: f32, height: f32| {
+        container(Space::new().width(width).height(height))
+            .style(move |_| container::Style::default().background(ink))
+    };
+    if let JointKind::Colour(_) = kind {
+        let chips = row![block(2.0, 2.0), block(2.0, 2.0), block(2.0, 2.0)].spacing(2.0);
+        return column![block(PICTURE.width, 4.0), chips]
+            .spacing(1.0)
+            .into();
+    }
+    if kind == JointKind::Span {
+        let (end, line) = (3.0, pixels.line(1.0));
+        let bar = block(PICTURE.width - 2.0 * end, 4.0);
+        return row![block(end, line), bar, block(end, line)]
+            .align_y(iced::Alignment::Center)
+            .into();
+    }
+    let handle = container(Space::new().width(2.0).height(2.0))
+        .style(move |_| container::Style::default().background(ink));
+    let handle = container(handle).padding(iced::Padding::ZERO.left(4.0).top(1.0));
+    container(handle)
+        .width(PICTURE.width)
+        .height(PICTURE.height)
+        .padding(pixels.line(1.0))
+        .style(move |_| container::Style {
+            border: Border {
+                color: ink,
+                width: pixels.line(1.0),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .into()
 }
 
 /// A control in `PICTURE`'s room: a slider part filled, a dial with its hand, a number at the right of
@@ -574,7 +763,7 @@ fn picture<'a>(
         FieldControl::Dial => ((inside - edge) / 2.0, edge),
         FieldControl::NumberBox => (inside - 3.0, 2.0),
         FieldControl::Text => (1.0, 2.0),
-        FieldControl::Toggle | FieldControl::Enum => (0.0, inside),
+        FieldControl::Toggle | FieldControl::Enum | FieldControl::Colour => (0.0, inside),
     };
     let tall = (height - 2.0 * edge) / if dial { 2.0 } else { 1.0 };
     let mark = container(Space::new().width(wide).height(tall))

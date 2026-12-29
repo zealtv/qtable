@@ -249,7 +249,7 @@ pub(super) fn apply(
                 reaper.retire(project);
             }
         }
-        SchedulerCommand::ReEnableAutomation(field) => reenable = Some(field),
+        SchedulerCommand::ReEnableAutomation(fields) => reenable = Some(fields),
         SchedulerCommand::FireEvent(track, event) => {
             let time = planner.fired_time(clock, track, effective);
             let set = (&*planner.project, planner.session);
@@ -486,16 +486,8 @@ mod tests {
                 region: None,
                 target: target.clone(),
                 points: vec![
-                    Breakpoint {
-                        time: BeatTime(0),
-                        value: 0.0,
-                        curve: 0.0,
-                    },
-                    Breakpoint {
-                        time: BeatTime(960),
-                        value: 1.0,
-                        curve: 0.0,
-                    },
+                    Breakpoint::new(BeatTime(0), 0.0),
+                    Breakpoint::new(BeatTime(960), 1.0),
                 ],
             }));
         let field = target.on(TrackId(1));
@@ -612,7 +604,7 @@ mod tests {
         ));
         assert_eq!(stages.automation_values(later), overridden);
         assert!(run(
-            SchedulerCommand::ReEnableAutomation(Some(field)),
+            SchedulerCommand::ReEnableAutomation(Some(vec![field])),
             later,
             &mut planner,
             &mut stages

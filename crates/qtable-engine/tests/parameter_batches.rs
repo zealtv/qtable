@@ -201,11 +201,7 @@ fn unchanged_batch_values_override_only_the_named_automation_fields() {
                     parameter: key.parameter.key.clone(),
                     field: key.field.clone(),
                 },
-                points: vec![Breakpoint {
-                    time: BeatTime::ZERO,
-                    value: 0.7,
-                    curve: 0.0,
-                }],
+                points: vec![Breakpoint::new(BeatTime::ZERO, 0.7)],
             }));
         }
         track.slots.push(Slot {

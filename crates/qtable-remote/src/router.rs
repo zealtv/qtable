@@ -3,7 +3,7 @@
 use crate::{Drain, Envelope, Ingress};
 use qtable_engine::{
     engine::{Command, Receipt, Snapshot},
-    model::{Project, Source, TrackId},
+    model::{FieldRef, PickedColour, PickedColours, Project, Source, TrackId},
 };
 
 /// Ordered client work with its original discrete receipt. Value batches have no
@@ -52,6 +52,18 @@ impl<T> Received<T> {
 pub enum Action {
     Command(Command),
     View(ViewAction),
+    /// The colour a move picked at the control whose first argument this is, for the host's own
+    /// memory: a black says nothing of its hue, and a turn of it changes no number to send.
+    Picked(FieldRef, PickedColour),
+}
+
+/// What a host's view knows that neither the set nor the engine does, told before each drain.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Host<'a> {
+    /// The selected scene's row.
+    pub scene: Option<usize>,
+    /// The colours last picked. A host that keeps none leaves a consumer to its own memory.
+    pub picked: Option<&'a PickedColours>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,9 +102,9 @@ pub trait Consumer: Send {
     /// Project replacement discards source history and takeover state.
     fn reset(&mut self) {}
 
-    /// The host's selected scene row (`None`: no scene selected), told before each ordered
-    /// drain. Only a consumer that needs the selection reads it.
-    fn selected_scene(&mut self, _row: Option<usize>) {}
+    /// What the host's view knows, told before each ordered drain. Only a consumer that needs
+    /// it reads it.
+    fn host(&mut self, _host: Host<'_>) {}
 
     /// Hosts with a View use this ordered stream. Command-only consumers need no changes.
     fn receive_actions(
@@ -143,7 +155,7 @@ impl Router {
         project: &Project,
         snapshot: &Snapshot,
     ) -> (Drain, Vec<Received<Command>>) {
-        let (drain, actions) = self.drain_actions(ingress, project, snapshot, None);
+        let (drain, actions) = self.drain_actions(ingress, project, snapshot, Host::default());
         let commands = actions
             .into_iter()
             .filter_map(|action| match action.value {
@@ -152,7 +164,7 @@ impl Router {
                     receipt: action.receipt,
                     continuous: action.continuous,
                 }),
-                Action::View(_) => None,
+                Action::View(_) | Action::Picked(..) => None,
             })
             .collect();
         (drain, commands)
@@ -165,12 +177,12 @@ impl Router {
         ingress: &Ingress,
         project: &Project,
         snapshot: &Snapshot,
-        selected_scene: Option<usize>,
+        host: Host<'_>,
     ) -> (Drain, Vec<Received<Action>>) {
         let drain = ingress.drain();
         let mut actions = Vec::new();
         for consumer in &mut self.consumers {
-            consumer.selected_scene(selected_scene);
+            consumer.host(host);
             consumer.receive_actions(&drain.events, project, snapshot, &mut actions);
         }
         (drain, actions)

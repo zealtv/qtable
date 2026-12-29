@@ -26,11 +26,7 @@ fn fixture(own: Option<Markers>, points: &[(u64, f64)], delay: f64) -> Project {
         region: own,
         points: points
             .iter()
-            .map(|&(t, value)| Breakpoint {
-                time: BeatTime(t * B),
-                value,
-                curve: 0.0,
-            })
+            .map(|&(t, value)| Breakpoint::new(BeatTime(t * B), value))
             .collect(),
     }));
     p
@@ -392,11 +388,7 @@ fn unlinked_and_linked_jumps_coalesce_but_each_samples_its_own_time() {
             },
             points: [(0, 0.0), (6, 0.0), (6, 1.0), (16, 1.0)]
                 .into_iter()
-                .map(|(beat, value)| Breakpoint {
-                    time: BeatTime(beat * B),
-                    value,
-                    curve: 0.0,
-                })
+                .map(|(beat, value)| Breakpoint::new(BeatTime(beat * B), value))
                 .collect(),
         }));
     project.seed_values();

@@ -604,6 +604,7 @@ impl SurfaceValues {
                     )?;
                 }
             }
+            self.check_spans(entry, fields)?;
         }
         require(
             matched == self.0.len(),

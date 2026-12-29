@@ -14,16 +14,8 @@ fn setup(delay_ms: f64, looping: bool) -> (Planner, InternalClock, Automation, I
             region: None,
             target: target.clone(),
             points: vec![
-                Breakpoint {
-                    time: BeatTime(0),
-                    value: 0.0,
-                    curve: 0.0,
-                },
-                Breakpoint {
-                    time: BeatTime(960),
-                    value: 1.0,
-                    curve: 0.0,
-                },
+                Breakpoint::new(BeatTime(0), 0.0),
+                Breakpoint::new(BeatTime(960), 1.0),
             ],
         }));
     let mut planner = Planner::new(project, Duration::ZERO).unwrap();
@@ -78,11 +70,7 @@ fn planner_keeps_each_discrete_jump_across_looped_eighth_notes() {
                 field: FieldKey("value".into()),
             },
             points: (0..8)
-                .map(|step| Breakpoint {
-                    time: BeatTime(step * 480),
-                    value: (step % 2) as f64,
-                    curve: 0.0,
-                })
+                .map(|step| Breakpoint::new(BeatTime(step * 480), (step % 2) as f64))
                 .collect(),
         }));
     project.seed_values();
@@ -288,9 +276,22 @@ fn unchanged_base_reset_overrides_and_delayed_output_keeps_prior_curve() {
     a.control(
         edit + Duration::from_millis(10),
         &[],
-        Some(&Some(key.clone())),
+        Some(&Some(vec![key.clone()])),
     );
     assert!((value(&a, &key.parameter, edit + Duration::from_millis(10), 0.0) - 0.27).abs() < 1e-6);
+}
+
+#[test]
+fn an_overridden_control_also_says_where_its_clip_has_gone_on_to() {
+    let (p, c, mut a, now, key) = setup(0.0, true);
+    let edit = now + Duration::from_millis(125);
+    a.sync(&p, &c, edit);
+    assert_eq!(a.values(edit)[0].clip, None, "the value is the clip's own");
+    let follows = |a: &super::Automation, ms| a.values(now + Duration::from_millis(ms))[0].value;
+    let ahead = follows(&a, 250);
+    a.control(edit, std::slice::from_ref(&key), None);
+    let over = &a.values(now + Duration::from_millis(250))[0];
+    assert_eq!((over.value, over.clip), (1.0, Some(ahead)));
 }
 
 #[test]
@@ -331,21 +332,9 @@ fn planner_orders_launch_and_pair_jumps_before_hits_and_keeps_delayed_tail() {
         })
         .unwrap();
     e.points = vec![
-        Breakpoint {
-            time: BeatTime(0),
-            value: 0.0,
-            curve: 0.0,
-        },
-        Breakpoint {
-            time: BeatTime(240),
-            value: 0.0,
-            curve: 0.0,
-        },
-        Breakpoint {
-            time: BeatTime(240),
-            value: 1.0,
-            curve: 0.0,
-        },
+        Breakpoint::new(BeatTime(0), 0.0),
+        Breakpoint::new(BeatTime(240), 0.0),
+        Breakpoint::new(BeatTime(240), 1.0),
     ];
     p.update_project(project, &c, now).unwrap();
     let first = p.plan(&c, now + Duration::from_millis(200));
@@ -383,14 +372,7 @@ fn planner_retains_a_natural_end_jump_after_silence_and_tempo_change() {
             _ => None,
         })
         .unwrap();
-    e.points.insert(
-        1,
-        Breakpoint {
-            time: BeatTime(960),
-            value: 0.0,
-            curve: 0.0,
-        },
-    );
+    e.points.insert(1, Breakpoint::new(BeatTime(960), 0.0));
     p.update_project(project, &c, now).unwrap();
     for event in p.plan(&c, now + Duration::from_millis(500)) {
         p.consume(&event);
@@ -457,8 +439,8 @@ fn named_updates_match_full_sync_for_following_held_and_delayed_values() {
             }
         }
         let at = start + Duration::from_millis(650);
-        narrow.control(at, &[], Some(&Some(field.clone())));
-        full.control(at, &[], Some(&Some(field.clone())));
+        narrow.control(at, &[], Some(&Some(vec![field.clone()])));
+        full.control(at, &[], Some(&Some(vec![field.clone()])));
         assert_eq!(narrow.values(at), full.values(at));
         // New launches regain control even after an explicit override of a held value.
         let mut clock = clock;
@@ -738,16 +720,8 @@ fn frame_sample_plan_cost_has_zero_allocations_for_mixer_and_max_arity_surface()
                     field: FieldKey(format!("arg{i}")),
                 },
                 points: vec![
-                    Breakpoint {
-                        time: BeatTime::ZERO,
-                        value: 0.0,
-                        curve: 0.0,
-                    },
-                    Breakpoint {
-                        time: BeatTime(960),
-                        value: 1.0,
-                        curve: 0.5,
-                    },
+                    Breakpoint::new(BeatTime::ZERO, 0.0),
+                    Breakpoint::new(BeatTime(960), 1.0).curved(0.5),
                 ],
             }));
     }

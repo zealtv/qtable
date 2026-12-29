@@ -66,7 +66,7 @@ impl From<&ControlDescriptor> for ControlValue {
 }
 
 impl ControlValue {
-    fn trigger() -> Self {
+    pub(super) fn trigger() -> Self {
         Self {
             kind: ControlKind::Trigger,
             range: None,
@@ -90,6 +90,11 @@ impl ControlValue {
 pub fn describe_value(project: &Project, control: &ControlRef) -> Option<ControlValue> {
     Some(match control {
         ControlRef::Argument(field) => argument_value(&project.field(field)?),
+        // As the set holds it, with no colour picked before: a player reads it from what the
+        // arguments hold now (`JointPlayed`).
+        ControlRef::Handle { control, handle } => {
+            project.joint_played(control)?.value(*handle, None)?
+        }
         ControlRef::Event { track, event } => {
             project.event(*track, event)?;
             ControlValue {
@@ -174,6 +179,21 @@ pub fn describe_control(project: &Project, control: &ControlRef) -> Option<Contr
             }
             let label = parameter.argument_name(view);
             (path, label)
+        }
+        ControlRef::Handle { control, handle } => {
+            let owner = project.track(control.parameter.track)?;
+            let host = owner.host(&project.definitions, control.parameter.device)?;
+            let parameter = host.parameter(&control.parameter.key)?;
+            let path = format!("{} / {}", owner.name, host.host_name());
+            // Two such controls of one parameter differ by their first arguments.
+            let shared = project.joints_beside(control) > 1;
+            let view = parameter.fields.iter().find(|f| *f.key == control.field)?;
+            let name = if shared {
+                parameter.argument_name(view)
+            } else {
+                parameter.name.to_string()
+            };
+            (path, format!("{name} {}", handle.name()))
         }
         ControlRef::Event { track, event } => {
             let owner = project.track(*track)?;
@@ -291,7 +311,10 @@ fn argument_value(view: &FieldInfo<'_>) -> ControlValue {
     let kind = match (view.control, view.value_type) {
         (Control::Toggle, _) | (_, FieldType::Bool) => ControlKind::Toggle,
         (Control::Enum, _) => ControlKind::Enum,
-        (Control::Text, _) | (_, FieldType::String) => ControlKind::Text,
+        // A whole colour is no number to turn: its control's handles are (`JointPlayed`).
+        (Control::Text | Control::Colour, _) | (_, FieldType::String | FieldType::Colour) => {
+            ControlKind::Text
+        }
         (_, FieldType::Int) => ControlKind::Int,
         (_, FieldType::Float) => ControlKind::Float,
     };
@@ -314,7 +337,9 @@ fn event_argument_value(field: &FieldDef, value: f64) -> ControlValue {
             ControlKind::Enum,
             Some([0.0, field.options.len().saturating_sub(1) as f64]),
         ),
-        (Control::Text, _) | (_, FieldType::String) => (ControlKind::Text, None),
+        (Control::Text | Control::Colour, _) | (_, FieldType::String | FieldType::Colour) => {
+            (ControlKind::Text, None)
+        }
         (_, FieldType::Int) => (ControlKind::Int, field.range),
         (_, FieldType::Float) => (ControlKind::Float, field.range),
     };

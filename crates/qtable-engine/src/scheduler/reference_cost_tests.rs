@@ -104,16 +104,8 @@ pub(super) fn project(driven: bool) -> (Project, DeviceId) {
                     field: FieldKey(field.into()),
                 },
                 points: vec![
-                    Breakpoint {
-                        time: BeatTime(0),
-                        value: 0.0,
-                        curve: 0.0,
-                    },
-                    Breakpoint {
-                        time: BeatTime(4 * beat),
-                        value: high,
-                        curve: 0.0,
-                    },
+                    Breakpoint::new(BeatTime(0), 0.0),
+                    Breakpoint::new(BeatTime(4 * beat), high),
                 ],
             }));
         }

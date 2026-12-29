@@ -20,4 +20,4 @@ pub enum Gesture {
 pub use ingress::{Drain, Endpoint, Envelope, Ingress, Input, Overflow, QueueClass};
 pub use mapping::MappingResolver;
 pub use midi::{MidiPorts, Port, PortSnapshot};
-pub use router::{Action, Consumer, Received, Router, ViewAction};
+pub use router::{Action, Consumer, Host, Received, Router, ViewAction};

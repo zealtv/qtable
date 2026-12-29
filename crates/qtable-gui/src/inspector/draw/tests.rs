@@ -20,11 +20,7 @@ fn target() -> ArgumentRef {
     crate::inspector::lane_model::tests::level()
 }
 fn p(time: u64, value: f64) -> Breakpoint {
-    Breakpoint {
-        time: BeatTime(time),
-        value,
-        curve: 0.0,
-    }
+    Breakpoint::new(BeatTime(time), value)
 }
 fn pairs(points: &[Breakpoint]) -> Vec<(u64, f64)> {
     points
@@ -42,13 +38,23 @@ fn lane_on(axis: Axis, (min, max): (f64, f64), grid: u64, points: &[Breakpoint])
             top: 0.0,
             height: 100.0,
         },
-        (BeatTime(3840), axis, min, max, grid),
-        &target(),
+        (BeatTime(3840), grid),
+        crate::inspector::lane_row::Row::alone(axis, min, max),
         points,
     )
 }
 fn float(points: &[Breakpoint]) -> Lane {
     lane_on(Axis::Continuous, (0.0, 1.0), 240, points)
+}
+/// `existing` with `replacement` applied, by the engine's `ReplaceRange` rule.
+fn replaced(existing: &[Breakpoint], replacement: &Replacement) -> Vec<Breakpoint> {
+    let mut points = existing.to_vec();
+    PointReplacement::KeepEdges.replace_points(
+        &mut points,
+        &replacement.range,
+        replacement.points.iter().cloned(),
+    );
+    points
 }
 /// The pointer at `tick` and `value`.
 fn at(lane: &Lane, tick: u64, value: f64) -> Point {

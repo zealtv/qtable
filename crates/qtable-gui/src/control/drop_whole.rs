@@ -38,6 +38,8 @@ struct Item<'a, M> {
     leaves: Option<u8>,
     /// A filling item takes the room the others leave, and counts this much while they fit.
     fill: Option<f32>,
+    /// It gives up width once every group that can leave has left.
+    yields: bool,
     /// The space before it, when not the bar's spacing.
     gap: Option<f32>,
 }
@@ -62,6 +64,16 @@ impl<'a, M: 'a> Bar<'a, M> {
     /// An item that never leaves.
     pub(crate) fn push(self, element: impl Into<Element<'a, M, Theme, Renderer>>) -> Self {
         self.item(element.into(), None, None)
+    }
+
+    /// An item that never leaves, and gives up width where even those that never leave don't fit:
+    /// the last resort, for a chooser whose name can end in `…`. Several share what is missing.
+    pub(crate) fn yielding(self, element: impl Into<Element<'a, M, Theme, Renderer>>) -> Self {
+        let mut bar = self.push(element);
+        if let Some(item) = bar.items.last_mut() {
+            item.yields = true;
+        }
+        bar
     }
 
     /// An item that leaves with the others of its `rank`, after every lower rank.
@@ -100,6 +112,7 @@ impl<'a, M: 'a> Bar<'a, M> {
             element,
             leaves,
             fill,
+            yields: false,
             gap: None,
         });
         self
@@ -218,6 +231,25 @@ impl<M> Widget<M, Theme, Renderer> for Bar<'_, M> {
         } else {
             ((room - fixed) / fillers as f32).max(0.0)
         };
+        let missing = total(&|i| show[i] && self.items[i].fill.is_none()) - room;
+        let give: f32 = (0..self.items.len())
+            .filter(|&i| self.items[i].yields)
+            .map(&width)
+            .sum();
+        if missing > 0.0 && give > 0.0 {
+            let kept = (1.0 - missing / give).max(0.0);
+            let items = self.items.iter_mut().zip(&mut tree.children);
+            for ((item, state), node) in items.zip(&mut nodes) {
+                if let Some(node) = node.as_mut().filter(|_| item.yields) {
+                    let less = Size::new((node.size().width * kept).floor(), height);
+                    let limits = layout::Limits::new(Size::ZERO, less);
+                    *node = item
+                        .element
+                        .as_widget_mut()
+                        .layout(state, renderer, &limits);
+                }
+            }
+        }
         for (index, (item, state)) in self.items.iter_mut().zip(&mut tree.children).enumerate() {
             if show[index] && item.fill.is_some() {
                 nodes[index] = Some(item.element.as_widget_mut().layout(

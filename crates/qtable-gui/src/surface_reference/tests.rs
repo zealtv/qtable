@@ -1120,11 +1120,7 @@ fn write_the_setters_capture_fixture() {
             parameter: ParameterKey("opacity".into()),
             field: FieldKey("f1".into()),
         },
-        points: vec![Breakpoint {
-            time: BeatTime::ZERO,
-            value: 0.5,
-            curve: 0.0,
-        }],
+        points: vec![Breakpoint::new(BeatTime::ZERO, 0.5)],
         region: None,
     }));
     project.validate().unwrap();

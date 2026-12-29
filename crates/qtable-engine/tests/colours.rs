@@ -265,6 +265,7 @@ fn shipped_examples_load_without_black() {
         "path-variable-routed",
         "random-debug-id",
         "surfaces",
+        "xy-colour-span",
     ] {
         let path = format!(
             "{}/../../examples/{file}.qtable",

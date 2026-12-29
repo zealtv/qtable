@@ -35,12 +35,12 @@ impl Press {
 
 /// The last left press on one control.
 #[derive(Default)]
-pub(super) struct Presses(Option<Press>);
+pub(crate) struct Presses(Option<Press>);
 
 impl Presses {
     /// Record a left press and say whether it completes a double click. A double click clears
     /// the record, so a third press starts a new pair.
-    pub(super) fn register(&mut self, at: Point) -> bool {
+    pub(crate) fn register(&mut self, at: Point) -> bool {
         self.register_at(at, crate::gesture_clock::now())
     }
 
@@ -61,16 +61,37 @@ pub(crate) fn on_double_click<'a, M: Clone + 'a>(
     ResetOnDoubleClick::new(content.into(), vec![message]).into()
 }
 
+/// `content`, in each of whose `parts`, relative to it, the second press of a double click publishes the part's
+/// message. Everywhere else it reaches the content. It counts the presses itself, so the content may put
+/// another control under the pointer after the first.
+pub(crate) fn on_double_click_in<'a, M: Clone + 'a>(
+    content: impl Into<Element<'a, M>>,
+    parts: Vec<(Rectangle, M)>,
+) -> Element<'a, M> {
+    ResetOnDoubleClick {
+        content: content.into(),
+        on_reset: Vec::new(),
+        parts,
+    }
+    .into()
+}
+
 /// Wraps a control so that a double click on it publishes its `on_reset` messages in order and never reaches the
 /// control. The caller supplies the message: it knows the default and any hold to clear.
 pub(super) struct ResetOnDoubleClick<'a, M> {
     content: Element<'a, M>,
     on_reset: Vec<M>,
+    /// Parts of the control with a message of their own.
+    parts: Vec<(Rectangle, M)>,
 }
 
 impl<'a, M> ResetOnDoubleClick<'a, M> {
     pub(super) fn new(content: Element<'a, M>, on_reset: Vec<M>) -> Self {
-        Self { content, on_reset }
+        Self {
+            content,
+            on_reset,
+            parts: Vec::new(),
+        }
     }
 }
 
@@ -130,11 +151,16 @@ impl<M: Clone> Widget<M, Theme, Renderer> for ResetOnDoubleClick<'_, M> {
             && let Some(at) = cursor.position_over(layout.bounds())
             && tree.state.downcast_mut::<Presses>().register(at)
         {
-            for message in &self.on_reset {
+            let within = at - Vector::new(layout.bounds().x, layout.bounds().y);
+            let part = self.parts.iter().find(|(part, _)| part.contains(within));
+            let own = part.map(|(_, message)| message);
+            for message in self.on_reset.iter().chain(own) {
                 shell.publish(message.clone());
             }
-            shell.capture_event();
-            return;
+            if own.is_some() || !self.on_reset.is_empty() {
+                shell.capture_event();
+                return;
+            }
         }
         self.content.as_widget_mut().update(
             &mut tree.children[0],

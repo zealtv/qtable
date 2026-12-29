@@ -7,6 +7,7 @@ mod registry;
 
 pub(crate) use crate::control::help::{Help, region, region_about, region_declaring, widget};
 use crate::control::help::{HelpId, Source};
+use crate::control::steady::Room;
 use crate::messages::Message;
 use crate::style::detail::{HEADER_SIZE, INFO_VIEW_WIDTH, TEXT_SIZE};
 use iced::widget::{column, container, scrollable, text};
@@ -513,28 +514,48 @@ impl<'a> Here<'a> {
         (self.track.expression_strands(self.definitions, expression)).is_some()
     }
 
-    /// What names the box of an expression that only reads, and its `value` as shown there: one read
-    /// goes by its own name, its value as its control writes it; more go as typed.
+    /// What names the box of an expression that only reads, its `value` as shown there, and the room that
+    /// value keeps: one read goes by its own name, its value as its control writes it and in that control's
+    /// room; more go as typed, and nothing says how far their value goes.
     pub(crate) fn reads(
         &self,
         expression: &Expression,
         value: &OscArgument,
-    ) -> (String, Option<String>) {
+    ) -> (String, Option<String>, Room) {
         let written = || Some(crate::control::argument_text(value));
         let Some(reference) = expression.lone_read() else {
-            return (format!("{{{}}}", expression.text()), written());
+            let typed = format!("{{{}}}", expression.text());
+            return (typed, written(), Room::unbounded(value));
         };
         let name = match &reference.field {
             Some(field) => format!("{}.{}", reference.parameter.0, field.0),
             None => reference.parameter.0.clone(),
         };
-        let shown = match self.track.resolve_read(self.definitions, reference) {
-            Ok(ResolvedRead::Parameter(read)) => {
-                crate::inspector::message_line::as_shown(read.field, value)
+        let (shown, room) = match self.track.resolve_read(self.definitions, reference) {
+            Ok(ResolvedRead::Parameter(read)) => (
+                crate::inspector::message_line::as_shown(read.field, value),
+                Room::of_field(read.field),
+            ),
+            Ok(ResolvedRead::Variable(read)) => {
+                let sent_as = qtable_engine::model::FieldType::of(value);
+                (
+                    None,
+                    Room::of_variable(&read.variable.values, Some(sent_as)),
+                )
             }
-            _ => None,
+            Err(_) => (None, Room::Own),
         };
-        (name, shown)
+        (name, shown, room)
+    }
+
+    /// The room of a value that `expression` puts in an address: a path variable's, or a whole number's.
+    /// None where nothing says how wide it gets.
+    pub(crate) fn room_in_address(&self, expression: &Expression) -> Option<Room> {
+        let reference = expression.lone_read()?;
+        match self.track.resolve_read(self.definitions, reference).ok()? {
+            ResolvedRead::Variable(read) => Some(Room::of_variable(&read.variable.values, None)),
+            ResolvedRead::Parameter(read) => Some(Room::of_field(read.field)),
+        }
     }
 
     /// `; now 0.60`, or nothing where `reference` has no value now.
@@ -762,6 +783,7 @@ fn reference_line(here: Here, reference: &Reference) -> String {
         ReadType::Argument(FieldType::Float) => "a Float".to_owned(),
         ReadType::Argument(FieldType::Int) => "an Int".to_owned(),
         ReadType::Argument(FieldType::Bool) => "a Bool".to_owned(),
+        ReadType::Argument(FieldType::Colour) => "a Colour".to_owned(),
         ReadType::Argument(FieldType::String) | ReadType::Names => "text".to_owned(),
         ReadType::Whole(low, high) if low == high => format!("the whole number {low}"),
         ReadType::Whole(low, high) => format!("a whole number from {low} to {high}"),

@@ -486,11 +486,7 @@ fn ramp(p: &mut Project, slot: usize, target: ArgumentRef, beats: u64) {
         target,
         region: None,
         points: [(0, 0.0), (beats * BEAT, 1.0)]
-            .map(|(time, value)| Breakpoint {
-                time: BeatTime(time),
-                value,
-                curve: 0.0,
-            })
+            .map(|(time, value)| Breakpoint::new(BeatTime(time), value))
             .to_vec(),
     }));
     p[RIG].slots[slot].clip = Some(clip);
@@ -554,7 +550,7 @@ fn a_capture_under_a_playing_envelope_takes_the_curve_the_held_value_or_the_hand
 
     // Held: the curve's last value after its clip ended, not the stored one.
     engine
-        .execute(Command::ReEnableAutomation { field: None })
+        .execute(Command::ReEnableAutomation { fields: None })
         .unwrap();
     engine
         .execute(Command::Edit(set_value(RIG, &level, 0.0)))
@@ -594,11 +590,7 @@ fn a_capture_into_a_clip_replaces_that_envelope_appends_a_new_one_and_keeps_the_
             looping: true,
         }),
         points: [(0, 0.1), (BEAT, 0.9)]
-            .map(|(time, value)| Breakpoint {
-                time: BeatTime(time),
-                value,
-                curve: 0.5,
-            })
+            .map(|(time, value)| Breakpoint::new(BeatTime(time), value).curved(0.5))
             .to_vec(),
     }));
     clip.looping = true;

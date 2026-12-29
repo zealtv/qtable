@@ -30,6 +30,7 @@ impl<'a> SurfaceView<'a> {
             output: Cow::Owned(ParameterOutput::default()),
             mapping: None,
             enabled: true,
+            spans: Vec::new(),
         })
     }
 
@@ -62,6 +63,7 @@ impl<'a> SurfaceView<'a> {
                 value_type: f.value_type,
                 control: f.control,
                 options: Cow::Borrowed(&f.options),
+                alpha: f.conversion().alpha,
                 threshold: f.effective_threshold(),
                 axis: f.axis(),
                 variable: f.variable.as_deref().map(Cow::Borrowed),
@@ -81,6 +83,7 @@ impl<'a> SurfaceView<'a> {
             // Its values already sit in the receiver's units.
             mapping: None,
             enabled: true,
+            spans: JointControl::spans(&definition.fields).collect(),
         }
     }
 
@@ -127,6 +130,7 @@ fn variable_info(variable: &PathVariable) -> FieldInfo<'_> {
         value_type: variable.value_type(),
         control: variable.control(),
         options: Cow::Owned(variable.options()),
+        alpha: true,
         threshold: 0.0,
         axis: variable.axis(),
         variable: None,

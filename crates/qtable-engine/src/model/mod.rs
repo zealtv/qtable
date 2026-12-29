@@ -82,12 +82,14 @@ mod address;
 mod ancestors;
 mod capabilities;
 mod colour;
+mod curve_fit;
 mod delay;
 mod device;
 mod envelope;
 pub use envelope::*;
 mod event;
 mod expression;
+mod figure;
 pub use event::{
     EventCarry, EventHost, EventInfo, EventMessage, EventValues, HitMessage, HitValues, KindEvents,
 };
@@ -98,6 +100,10 @@ pub use expression::{
 };
 pub(crate) use expression::{lane_hash, quote_older, quote_older_address};
 mod grouping;
+mod lane_colour;
+mod lane_cut;
+mod lane_join;
+mod lane_numbers;
 mod main_track;
 mod message;
 mod message_block;
@@ -129,6 +135,10 @@ pub use ancestors::{Ancestor, Ancestors};
 pub use capabilities::{Capabilities, Region, device_refusal};
 pub use colour::LIVE_CLIP_PALETTE;
 pub use device::*;
+pub use figure::{Figure, figure_points, placed};
+pub use lane_colour::{ColourForm, colour_of, point_colour};
+pub use lane_cut::LaneEdge;
+pub use lane_numbers::{LaneNumber, LaneNumbers, LaneReader, MAX_LANE_NUMBERS};
 pub use main_track::Main;
 pub use mixer::{MixerState, SoloLook, Valve};
 pub use osc::*;
@@ -145,13 +155,16 @@ pub use project::*;
 pub use quantisation::*;
 pub use remote::{
     ACTIVATOR_WINDOW, ControlAccess, ControlDescriptor, ControlKind, ControlRef, ControlValue,
-    DEFAULT_SENSITIVITY, Facet, Facets, KeyName, KeySource, Limits, MidiMessage, MidiSource,
-    RelativeEncoding, RemoteMapping, SENSITIVITY_RANGE, SceneNavigation, Source, SourceMode,
-    TEMPO_RANGE, Takeover, TransportControl, UNRANGED_FLOAT, UNRANGED_INT, control_address,
-    control_limits, describe_control, describe_value, learn_range, parse_control_address,
+    DEFAULT_SENSITIVITY, Facet, Facets, Handle, HandleMove, JointPlayed, KeyName, KeySource,
+    Limits, MidiMessage, MidiSource, PickedColours, RelativeEncoding, RemoteMapping,
+    SENSITIVITY_RANGE, SceneNavigation, Source, SourceMode, TEMPO_RANGE, Takeover,
+    TransportControl, UNRANGED_FLOAT, UNRANGED_INT, control_address, control_limits,
+    describe_control, describe_value, learn_range, parse_control_address,
 };
 pub use shape::{Link, MIN_SHAPE_SPAN, Shape, shape_points};
-pub use simplify::{simplify_points, simplify_tolerance, thin};
+pub use simplify::{
+    simplify_colour_points, simplify_points, simplify_tolerance, simplify_whole_points, thin,
+};
 pub use surface::*;
 pub use time::{
     BeatTime, Meter, SCENE_SIGNATURE_DENOMINATORS, SCENE_SIGNATURE_NUMERATORS, Tempo, TimeSignature,

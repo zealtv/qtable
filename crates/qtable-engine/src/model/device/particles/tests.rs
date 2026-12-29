@@ -747,11 +747,7 @@ fn the_notice_counts_the_most_an_envelope_or_a_mapping_can_make_the_count() {
             points: [0, 240]
                 .into_iter()
                 .zip([3.0, value])
-                .map(|(time, value)| Breakpoint {
-                    time: BeatTime(time),
-                    value,
-                    curve: 0.0,
-                })
+                .map(|(time, value)| Breakpoint::new(BeatTime(time), value))
                 .collect(),
         })
     };

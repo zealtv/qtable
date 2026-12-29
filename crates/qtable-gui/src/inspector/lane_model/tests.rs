@@ -32,11 +32,7 @@ fn ramp(target: ArgumentRef, values: &[(u64, f64, f32)]) -> Lane {
         target,
         points: values
             .iter()
-            .map(|&(time, value, curve)| Breakpoint {
-                time: BeatTime(time),
-                value,
-                curve,
-            })
+            .map(|&(time, value, curve)| Breakpoint::new(BeatTime(time), value).curved(curve))
             .collect(),
     })
 }
@@ -397,11 +393,13 @@ fn live_follows_the_snapshot_and_falls_back_to_the_stored_value() {
             field: volume.clone(),
             value: 0.71,
             state: AutomationState::Overridden,
+            clip: None,
         },
         AutomationValue {
             field: opacity.clone(),
             value: 0.62,
             state: AutomationState::Following,
+            clip: None,
         },
     ];
     let live = model.live(&p, &automation);
@@ -564,6 +562,7 @@ fn live_value_prefers_the_engine_and_falls_back_to_the_stored_value_following() 
         field: volume.field.clone(),
         value: 0.33,
         state: AutomationState::Overridden,
+        clip: None,
     }];
     let from_engine = live_value(&p, &engine, &volume.field).unwrap();
     assert_eq!((from_engine.value, from_engine.overridden()), (0.33, true));
@@ -581,11 +580,7 @@ fn dense_lane_views_share_one_build_until_clip_or_revision_changes() {
         panic!()
     };
     envelope.points = (0..10_000)
-        .map(|i| Breakpoint {
-            time: BeatTime(i),
-            value: 0.5,
-            curve: 0.0,
-        })
+        .map(|i| Breakpoint::new(BeatTime(i), 0.5))
         .collect();
     clip.end = BeatTime(10_000);
     clip.loop_end = BeatTime(10_000);
@@ -1098,7 +1093,7 @@ fn fitted_sampling_keeps_the_sample_times_it_always_had() {
                         target: row.target.clone(),
                         points: row.points.clone(),
                     }
-                    .value_at(*t, row.line_axis())
+                    .value_at(*t, row.row.line_axis())
                     .is_some()
                 })
                 .collect();

@@ -13,14 +13,19 @@ mod event_timeline;
 mod event_timeline_math;
 mod follow_controls;
 pub(crate) mod follow_edit;
+pub(crate) mod hit_colour;
 pub(crate) mod hit_path;
 pub(crate) mod label_width;
+pub(crate) mod lane_kind;
 pub(crate) mod lane_model;
+pub(crate) mod lane_row;
 pub(crate) mod lane_update;
 pub(crate) mod lane_view;
 pub(crate) mod message_field;
 pub(crate) mod message_line;
 pub(crate) mod musical_time;
+pub(crate) mod pad_gesture;
+mod pad_stroke;
 mod parse;
 pub(crate) mod point_gesture;
 mod scene;
@@ -65,6 +70,13 @@ pub enum Message {
     GoToParameter(TrackId, qtable_engine::model::ArgumentRef),
     /// Opens the Device or the Control chooser at the cursor.
     OpenChooser(TrackId, usize, lane_view::chooser::Which),
+    /// A press on the bar of a colour's lane, which opens its picker; then where the bar stands.
+    OpenLanePicker(event_editor::PointTarget, crate::drafts::ControlId),
+    LanePickerAt(Option<iced::Rectangle>),
+    /// A press on a hit's swatch: its picker, which opens once the swatch's place is known.
+    OpenHitPicker(hit_colour::Place, crate::drafts::ControlId),
+    HitPickerAt(Option<iced::Rectangle>),
+    HitPicked(crate::control::colour::Picked),
     /// A clip editor tab's press: Events, Envelopes or Overview.
     ChooseTab(TrackId, usize, lane_view::EditorTab),
     /// The Device chooser's pick.
@@ -80,6 +92,8 @@ pub enum Message {
     PointText(TrackId, usize, ClipField, String),
     /// A level chosen for the selected point's Value (a Toggle press or an Enum option).
     PointValue(TrackId, usize, f64),
+    /// How the lane goes through the selected point.
+    PointWay(TrackId, usize, qtable_engine::model::Way),
     /// Removes one hit.
     RemoveEvent(TrackId, usize, usize),
     ToggleLoop(TrackId, usize),

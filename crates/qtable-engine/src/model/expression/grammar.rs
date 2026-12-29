@@ -309,7 +309,9 @@ impl Type {
             FieldType::Int => Self::Int,
             FieldType::Float => Self::Float,
             FieldType::Bool => Self::Bool,
-            FieldType::String => Self::String,
+            // Only a read alone sends a colour as one: worked with, it is its hex text
+            // (`ReadValue::worked`).
+            FieldType::String | FieldType::Colour => Self::String,
         }
     }
 
@@ -404,6 +406,8 @@ impl<'a> Reading<'a> {
             OscArgument::Float(value) => finite(f64::from(*value))?,
             OscArgument::Bool(value) => Value::Bool(*value),
             OscArgument::String(value) => Value::Name(value),
+            // `ReadValue::worked` has made text of it.
+            OscArgument::Colour(_) => return None,
         })
     }
 }

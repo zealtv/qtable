@@ -51,6 +51,8 @@ pub enum FieldType {
     Int,
     Bool,
     String,
+    /// OSC's `r`: one colour, eight bits a channel (format 31).
+    Colour,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,6 +63,9 @@ pub enum Control {
     Toggle,
     Enum,
     Text,
+    /// The argument holds one colour, as the number `Rgba` makes of it (format 31). On a parameter a
+    /// colour control plays it (`FieldDef::joint`).
+    Colour,
 }
 
 impl FieldType {
@@ -69,7 +74,7 @@ impl FieldType {
         match self {
             Self::Float => Some([0.0, 1.0]),
             Self::Int => Some([0.0, 127.0]),
-            Self::Bool | Self::String => None,
+            Self::Bool | Self::String | Self::Colour => None,
         }
     }
 
@@ -88,8 +93,10 @@ impl FieldType {
             // Dial switch a range on when chosen without one.
             Self::Float | Self::Int => &[Slider, Dial, NumberBox, Toggle, Enum],
             Self::Bool => &[Toggle],
-            Self::String if parameter => &[Enum],
+            // A parameter's text is one of a list, or a colour's hex.
+            Self::String if parameter => &[Enum, Colour],
             Self::String => &[Text, Enum],
+            Self::Colour => &[Colour],
         }
     }
 }
@@ -133,7 +140,7 @@ impl EnumOption {
             FieldType::Float => OscArgument::Float(number as f32),
             FieldType::Int => OscArgument::Int(i32::try_from(number).ok()?),
             FieldType::String => OscArgument::String(label.clone()),
-            FieldType::Bool => return None,
+            FieldType::Bool | FieldType::Colour => return None,
         };
         Some(Self { label, value })
     }
@@ -173,6 +180,11 @@ pub struct FieldDef {
     /// value and a hit's with them, so taking the variable away brings them all back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variable: Option<String>,
+    /// The control that plays this argument and those after it together, such as an XY pad
+    /// (format 31): the first argument of its run stores it. Each argument's own `control` stays
+    /// stored, set aside while it lasts, and still says how the argument's value is held and sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joint: Option<JointControl>,
     /// What an imported argument records about its source; None for one typed by hand.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<FieldSource>,
@@ -198,6 +210,10 @@ pub struct SetAside {
     pub default: Option<OscArgument>,
     /// The Control a type change forced away, with the type it belonged to.
     pub control: Option<(FieldType, Control)>,
+    /// The colour control an argument had when it last stopped being one colour.
+    pub joint: Option<JointControl>,
+    /// Whether the argument's hex text left alpha out when it became a Colour, which always sends it.
+    pub short_hex: bool,
 }
 
 impl PartialEq for SetAside {
@@ -286,9 +302,16 @@ impl FieldDef {
             default,
             threshold: 0.0,
             variable: None,
+            joint: (parameter && value_type == FieldType::Colour)
+                .then(|| JointControl::one_colour(value_type)),
             source: None,
             set_aside: SetAside::default(),
         }
+    }
+
+    /// Whether the argument holds one colour, sent as one value.
+    pub fn is_colour(&self) -> bool {
+        self.control == Control::Colour
     }
 
     /// The range a first switch-on gets, from one rule: the range set aside when there is one
@@ -351,6 +374,7 @@ impl FieldDef {
             value_type: self.value_type,
             control: self.control,
             option_count: self.options.len(),
+            alpha: self.joint.as_ref().is_none_or(JointControl::packs_alpha),
         }
     }
     /// The argument a bang sends: the `current` value a Surface holds for this field, or the
@@ -413,12 +437,18 @@ impl FieldDef {
             OscArgument::Float(v) => f64::from(*v),
             OscArgument::Int(v) => f64::from(*v),
             OscArgument::Bool(v) => f64::from(*v),
+            OscArgument::Colour(v) => v.number(),
+            OscArgument::String(text) if self.is_colour() => {
+                Rgba::parse(text).unwrap_or(Rgba::BLACK).number()
+            }
             OscArgument::String(_) => 0.0,
         }
     }
     pub fn axis(&self) -> Axis {
         match self.control {
             Control::Toggle | Control::Enum => Axis::Discrete,
+            // Its number has no between, but a fade changes it from frame to frame.
+            Control::Colour => Axis::Continuous,
             _ if self.value_type == FieldType::Int => Axis::Stepped,
             _ => Axis::Continuous,
         }
@@ -434,6 +464,7 @@ impl FieldDef {
         let [min, max] = match self.control {
             Control::Toggle => [0.0, 1.0],
             Control::Enum => [0.0, self.options.len().saturating_sub(1) as f64],
+            Control::Colour => Rgba::RANGE,
             _ => self.range.unwrap_or(match self.value_type {
                 FieldType::Int => [f64::from(i32::MIN), f64::from(i32::MAX)],
                 _ => [-f64::from(f32::MAX), f64::from(f32::MAX)],
@@ -446,7 +477,7 @@ impl FieldDef {
             default: self.default_value().clamp(min, max),
             kind: match self.control {
                 Control::Toggle => ParameterKind::Enum(&["Off", "On"]),
-                Control::Enum => ParameterKind::Quantised { step: 1.0 },
+                Control::Enum | Control::Colour => ParameterKind::Quantised { step: 1.0 },
                 _ if self.value_type == FieldType::Int => ParameterKind::Quantised { step: 1.0 },
                 _ => ParameterKind::Continuous,
             },
@@ -464,6 +495,7 @@ impl FieldDef {
             field.validate(parameter)?;
             require(keys.insert(&field.key), "duplicate argument key")?;
         }
+        JointControl::validate_all(fields, parameter)?;
         // With no control left to move, a parameter could only ever send at Play.
         require(
             !parameter || fields.iter().any(|field| field.variable.is_none()),
@@ -484,7 +516,7 @@ impl FieldDef {
         require(
             !parameter
                 || self.range.is_some()
-                || matches!(self.value_type, FieldType::Bool | FieldType::String),
+                || !matches!(self.value_type, FieldType::Float | FieldType::Int),
             "numeric parameter arguments need a range",
         )?;
         require(
@@ -494,6 +526,16 @@ impl FieldDef {
         if let OscArgument::Float(v) = self.default {
             require(v.is_finite(), "argument default must be finite")?;
         }
+        if let (Control::Colour, OscArgument::String(text)) = (self.control, &self.default) {
+            require(
+                Rgba::parse(text).is_some(),
+                "a colour's default is written #RRGGBB or #RRGGBBAA",
+            )?;
+        }
+        require(
+            !parameter || !self.is_colour() || self.joint.is_some() || self.variable.is_some(),
+            "an argument that holds a colour has a Swatch or a Picker",
+        )?;
         if let Some([min, max]) = self.range {
             require(
                 matches!(self.value_type, FieldType::Float | FieldType::Int),

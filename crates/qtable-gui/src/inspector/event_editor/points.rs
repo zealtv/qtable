@@ -2,7 +2,8 @@
 //! typed Position, Value and Curve. Each is one `EnvelopeEdit::SetPoints` of the whole list.
 use super::*;
 use crate::inspector::point_gesture::move_point;
-use qtable_engine::model::Axis;
+use qtable_engine::edit::{LaneContent, LaneKey, PointReplacement};
+use qtable_engine::model::{Axis, Way};
 
 pub(crate) fn valid_point_target(app: &App, target: &PointTarget) -> bool {
     crate::detail_switch::clip_editor_shown(app)
@@ -11,7 +12,11 @@ pub(crate) fn valid_point_target(app: &App, target: &PointTarget) -> bool {
         && points_of(app, target.key, &target.target).is_some()
 }
 
-fn points_of<'a>(app: &'a App, key: ClipKey, target: &ArgumentRef) -> Option<&'a [Breakpoint]> {
+pub(crate) fn points_of<'a>(
+    app: &'a App,
+    key: ClipKey,
+    target: &ArgumentRef,
+) -> Option<&'a [Breakpoint]> {
     clip(app.project(), key.track, key.slot)?
         .lanes
         .iter()
@@ -39,13 +44,30 @@ pub(crate) fn selected(app: &App) -> Option<Selected> {
     })
 }
 
+/// The points of `lane` that are chosen, by their places in it.
+pub(crate) fn chosen_points(app: &App, lane: &PointTarget) -> Vec<usize> {
+    let editor = &app.clip_view.editor;
+    match editor.content.as_ref().filter(|s| s.key == lane.key) {
+        Some(selection) => {
+            let points = selection.points.iter();
+            let points = points.filter(|(target, _)| *target == lane.target);
+            points.map(|(_, index)| *index).collect()
+        }
+        None => {
+            let point = editor.point.as_ref();
+            let point = point.filter(|point| point.lane == *lane);
+            point.map(|point| point.index).into_iter().collect()
+        }
+    }
+}
+
 /// Drops the selected point's draft fields, so a different point shows its own values.
 pub(crate) fn forget_drafts(app: &mut App, track: TrackId, slot: usize) {
-    for field in [
-        ClipField::PointPosition,
-        ClipField::PointValue,
-        ClipField::PointCurve,
-    ] {
+    let numbers = (0..qtable_engine::model::MAX_LANE_NUMBERS).map(ClipField::PointValue);
+    for field in [ClipField::PointPosition, ClipField::PointCurve]
+        .into_iter()
+        .chain(numbers)
+    {
         app.drafts.forget(DraftKey::clip(track, slot, field));
     }
 }
@@ -113,6 +135,43 @@ pub(super) fn set_points(
     true
 }
 
+/// Replaces the lane's points by the same ones at other places, or gone through another way, in one
+/// edit. Their times stand, so what was selected still is.
+pub(crate) fn reshape(app: &mut App, lane: PointTarget, points: Vec<Breakpoint>) {
+    let PointTarget { key, target, .. } = lane;
+    if points_of(app, key, &target).is_none_or(|current| current == points.as_slice()) {
+        return;
+    }
+    let selection = app.clip_view.editor.content.clone();
+    let edit = ProjectEdit::EditEnvelope {
+        track: key.track,
+        slot: key.slot,
+        edit: EnvelopeEdit::SetPoints { target, points },
+    };
+    if run_edit(app, Command::Edit(edit))
+        && active(app, key)
+        && let Some(selection) = selection.filter(|selection| selection.key == key)
+    {
+        content::apply(app, selection);
+    }
+}
+
+/// How the lane on `target` goes through each of its selected points.
+pub(super) fn way_through(app: &mut App, lane: PointTarget, way: Way) {
+    let Some(points) = points_of(app, lane.key, &lane.target) else {
+        return;
+    };
+    let mut points = points.to_vec();
+    let chosen = app.clip_view.editor.content.iter();
+    let chosen = chosen.flat_map(|selection| &selection.points);
+    for (_, index) in chosen.filter(|(target, _)| *target == lane.target) {
+        if let Some(point) = points.get_mut(*index) {
+            point.way = way;
+        }
+    }
+    reshape(app, lane, points);
+}
+
 /// Select point `index` of the lane: its fields fill and the content selection picks it.
 fn select_point(app: &mut App, key: ClipKey, target: &ArgumentRef, index: usize) {
     let revision = app.project_revision();
@@ -162,6 +221,31 @@ pub(super) fn start_envelope(
     select: Option<usize>,
 ) {
     let PointTarget { key, target, .. } = lane;
+    let owner = app.project().track(key.track);
+    let held = owner.and_then(|t| t.lane_numbers(&app.project().definitions, &target).ok());
+    if let (Some(kind), Some(last)) = (held.and_then(|held| held.kind), points.last()) {
+        // A lane of whole points comes with its first in one edit.
+        let range = BeatTime(0)..BeatTime(last.time.ticks() + 1);
+        let content = LaneContent::WholePoints(kind, points);
+        let edit = LaneEdit::ReplaceRange {
+            range,
+            lanes: vec![(LaneKey::Envelope(target.clone()), content)],
+            point_policy: PointReplacement::Exact,
+            carried: Vec::new(),
+        };
+        let edit = ProjectEdit::EditLane {
+            track: key.track,
+            slot: key.slot,
+            edit,
+        };
+        if run_edit(app, Command::Edit(edit))
+            && active(app, key)
+            && let Some(index) = select
+        {
+            select_point(app, key, &target, index);
+        }
+        return;
+    }
     let added = run_edit(
         app,
         Command::Edit(ProjectEdit::EditEnvelope {
@@ -211,10 +295,7 @@ pub(crate) fn commit_text(
     let Some(owner) = app.project().track(track) else {
         return;
     };
-    let (Some(spec), Some(axis)) = (
-        owner.argument_spec(&app.project().definitions, &lane.target),
-        owner.argument_axis(&app.project().definitions, &lane.target),
-    ) else {
+    let Ok(held) = owner.lane_numbers(&app.project().definitions, &lane.target) else {
         return;
     };
     let Some(length) = clip(app.project(), track, slot)
@@ -229,7 +310,11 @@ pub(crate) fn commit_text(
             {
                 // Typed past the visible axis, a position lands on its end, as a drag does.
                 Ok(time) => {
-                    (points, at) = move_point(&points, index, time.min(length), points[index].value)
+                    let to = Breakpoint {
+                        time: time.min(length),
+                        ..points[index].clone()
+                    };
+                    (points, at) = move_point(&points, index, to)
                 }
                 Err(error) => {
                     app.drafts.errors.insert(key, error);
@@ -237,17 +322,27 @@ pub(crate) fn commit_text(
                 }
             }
         }
-        ClipField::PointValue => match spec.parse_to_nearest(text) {
-            Ok(value) => points[index].value = value,
-            Err(error) => {
-                app.drafts.errors.insert(key, error);
+        ClipField::PointValue(number) => {
+            let held_lane = &held;
+            let Some(held) = held.numbers.get(number) else {
                 return;
+            };
+            match held.spec.parse_to_nearest(text) {
+                Ok(value) => {
+                    // One end of a span stops at the other, as it does under a hand.
+                    let [least, most] = held_lane.room(&points[index], number);
+                    *points[index].number_mut(number) = value.clamp(least, most);
+                }
+                Err(error) => {
+                    app.drafts.errors.insert(key, error);
+                    return;
+                }
             }
-        },
+        }
         ClipField::PointCurve => {
             let last = index + 1 == points.len();
             match text.trim().parse::<f32>() {
-                _ if axis == Axis::Discrete || last => return,
+                _ if last || held.numbers.iter().all(|n| n.axis == Axis::Discrete) => return,
                 Ok(curve) if curve.is_finite() => points[index].curve = curve.clamp(-1.0, 1.0),
                 _ => {
                     app.drafts
@@ -281,13 +376,27 @@ pub(crate) fn choose_value(app: &mut App, track: TrackId, slot: usize, value: f6
     set_points(app, lane, points, Some(index), None);
 }
 
+/// How the lane goes through the selected point, chosen in its dropdown.
+pub(crate) fn choose_way(app: &mut App, track: TrackId, slot: usize, way: Way) {
+    let Some(Selected {
+        lane,
+        index,
+        mut points,
+    }) = selected(app).filter(|s| (s.lane.key.track, s.lane.key.slot) == (track, slot))
+    else {
+        return;
+    };
+    points[index].way = way;
+    set_points(app, lane, points, Some(index), None);
+}
+
 /// Capture-only (`tools/gui-capture.sh --show-points-*`): replays scripted gestures through
 /// the real `point_gesture` and the real `SetPoints` handler, so a still screenshot shows
 /// what each gesture leaves behind. A drag in flight and its tooltip need the pointer and
 /// are covered by tests instead.
 #[cfg(any(test, feature = "dev-hooks"))]
 pub(crate) fn capture(app: &mut App, scenario: &str) {
-    use crate::inspector::point_gesture::{Gesture, Keys, Lane, Plot};
+    use crate::inspector::point_gesture::{Gesture, Keys, Plot};
     use iced::Point;
     reconcile(app);
     let Some((track, slot, id)) = app.clip_view.editor.owner else {
@@ -314,26 +423,19 @@ pub(crate) fn capture(app: &mut App, scenario: &str) {
         else {
             return;
         };
-        let Some(owner) = app.project().track(track) else {
-            return;
-        };
-        let (Some(spec), Some(axis)) = (
-            owner.argument_spec(&app.project().definitions, &envelope.target),
-            owner.argument_axis(&app.project().definitions, &envelope.target),
-        ) else {
-            return;
-        };
-        let lane = Lane::new(
-            Plot {
-                left: 0.0,
-                width: 400.0,
-                top: 0.0,
-                height: 36.0,
-            },
-            (clip.length(), axis, spec.min, spec.max, 240),
+        let mut row = crate::inspector::lane_model::EnvelopeRow::of_argument(
+            app.project(),
+            track,
             &envelope.target,
-            &envelope.points,
         );
+        row.points = envelope.points.clone();
+        let plot = Plot {
+            left: 0.0,
+            width: 400.0,
+            top: 0.0,
+            height: 36.0,
+        };
+        let lane = row.lane(plot, clip.length(), 240);
         let start = Point::new(
             lane.x(qtable_engine::model::BeatTime(from.0)),
             lane.y(from.1),
@@ -408,14 +510,14 @@ pub(crate) fn capture(app: &mut App, scenario: &str) {
             app.drafts
                 .values
                 .insert(draft(ClipField::PointPosition), "1. 3. 1".into());
-            let value = draft(ClipField::PointValue);
+            let value = draft(ClipField::PointValue(0));
             app.drafts.values.insert(value, "1.5".into());
             let _ = crate::update::update(
                 app,
                 crate::messages::Message::Inspector(crate::inspector::Message::PointText(
                     track,
                     slot,
-                    ClipField::PointValue,
+                    ClipField::PointValue(0),
                     "1.5".into(),
                 )),
             );

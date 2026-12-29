@@ -25,7 +25,7 @@ use std::collections::{HashMap, HashSet};
 use crate::model::{
     CategorySource, Control, CurrentValue, DEVICE_ON, DefinitionData, DefinitionId, Destination,
     EntryKey, EntrySource, EventDef, FieldDef, FieldType, OscAddress, OscArgument, ParameterDef,
-    SeedSource, SendMode, SourceOrigin, TARGET_PATH, TriggerEncoding, validate_address,
+    Rgba, SeedSource, SendMode, SourceOrigin, TARGET_PATH, TriggerEncoding, validate_address,
 };
 
 use super::json::Json;
@@ -1086,10 +1086,13 @@ pub(super) fn holds(field: &FieldDef, argument: &OscArgument) -> bool {
     if field.control == Control::Enum {
         return field.options.iter().any(|o| o.value == *argument);
     }
+    if let (Control::Colour, OscArgument::String(text)) = (field.control, argument) {
+        return Rgba::parse(text).is_some();
+    }
     let number = match argument {
         OscArgument::Float(v) => f64::from(*v),
         OscArgument::Int(v) => f64::from(*v),
-        OscArgument::Bool(_) | OscArgument::String(_) => return true,
+        OscArgument::Bool(_) | OscArgument::String(_) | OscArgument::Colour(_) => return true,
     };
     let spec = field.spec();
     spec.min <= number && number <= spec.max
@@ -1101,6 +1104,10 @@ pub(super) fn current(field: &FieldDef, argument: &OscArgument) -> CurrentValue 
     match (field.control, argument) {
         (Control::Text, OscArgument::String(text)) => CurrentValue::Text(text.clone()),
         (Control::Text, _) => CurrentValue::Text(String::new()),
+        (Control::Colour, OscArgument::String(text)) => {
+            CurrentValue::Number(Rgba::parse(text).unwrap_or(Rgba::BLACK).number())
+        }
+        (_, OscArgument::Colour(v)) => CurrentValue::Number(v.number()),
         (Control::Enum, _) => CurrentValue::Number(
             field
                 .options

@@ -39,7 +39,8 @@ pub(crate) struct ClipPicture {
     pub(super) hits: Vec<(f32, u8)>,
     /// How many tick rows the hits use: one per event lane, two at most; none without hits.
     pub(super) tick_rows: u8,
-    /// Each envelope's value at every column, 0 (bottom) to 1 (top), in stored order.
+    /// Each envelope's value at every column, 0 (bottom) to 1 (top), in stored order; a lane of
+    /// several numbers has one of these for each.
     pub(super) envelopes: Vec<Vec<f32>>,
     /// The clip's start and end in content ticks: the playhead's scale.
     span: (u64, u64),
@@ -96,24 +97,22 @@ impl ClipPicture {
                 RowKind::Envelope(envelope) if !envelope.points.is_empty() => Some(envelope),
                 _ => None,
             })
+            // A lane of several numbers has a line for each.
+            .flat_map(|lane| (0..lane.row.lane.numbers.len()).map(|number| lane.on(number)))
             .map(|row| {
                 // An unlinked envelope runs on its own region, which it fills the width with.
                 let (start, end) = row
                     .region
                     .map_or(span, |region| (region.start.ticks(), region.end.ticks()));
-                let envelope = clip
-                    .lanes
-                    .iter()
-                    .filter_map(|lane| lane.envelope())
-                    .find(|envelope| envelope.target == row.target);
+                let reader = row.row.reader(&row.points, row.axis);
                 (0..COLUMNS)
                     .map(|column| {
                         let ticks = start as f64
                             + (column as f64 + 0.5) / COLUMNS as f64
                                 * end.saturating_sub(start) as f64;
-                        let value = envelope
-                            .and_then(|envelope| envelope.value_at(ticks, row.axis))
-                            .unwrap_or(row.min);
+                        let value = reader
+                            .read(&row.points, ticks)
+                            .map_or(row.min, |values| values[row.row.number]);
                         if row.max > row.min {
                             ((value - row.min) / (row.max - row.min)).clamp(0.0, 1.0) as f32
                         } else {

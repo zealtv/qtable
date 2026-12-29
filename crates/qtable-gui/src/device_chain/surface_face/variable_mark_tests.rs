@@ -563,6 +563,7 @@ fn the_info_view_says_which_argument_follows_which_variable_and_its_value_now() 
         },
         value: 7.0,
         state: AutomationState::Following,
+        clip: None,
     };
     assert_eq!(
         follows(&app, id, &[automation], "stop-track"),

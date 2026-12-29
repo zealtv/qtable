@@ -12,7 +12,7 @@ use crate::meter::MeterTap;
 pub use crate::model::resolve_address;
 use crate::model::{
     Draw, Event, Expression, HitMessage, HitValues, MessageArgument, OscArgument, ReadReference,
-    Track, TrackId, TriggerEncoding,
+    Rgba, Track, TrackId, TriggerEncoding,
 };
 use crate::sent::{MessageKind, SentTap};
 use crate::source::Source;
@@ -73,6 +73,7 @@ pub(crate) fn hit_packet<'a>(
                         MessageArgument::Float(value) => OscType::Float(*value),
                         MessageArgument::String(value) => OscType::String(value.clone()),
                         MessageArgument::Bool(value) => OscType::Bool(*value),
+                        MessageArgument::Colour(value) => osc_colour(*value),
                         MessageArgument::Expr(expression) => {
                             let value = match expression.reference() {
                                 Some(reference) => read(reference).and_then(|read| read.value),
@@ -119,7 +120,17 @@ pub(crate) fn osc_type(argument: &OscArgument) -> OscType {
         OscArgument::Float(value) => OscType::Float(*value),
         OscArgument::String(value) => OscType::String(value.clone()),
         OscArgument::Bool(value) => OscType::Bool(*value),
+        OscArgument::Colour(value) => osc_colour(*value),
     }
+}
+
+pub(crate) fn osc_colour(Rgba([red, green, blue, alpha]): Rgba) -> OscType {
+    OscType::Color(rosc::OscColor {
+        red,
+        green,
+        blue,
+        alpha,
+    })
 }
 
 /// A socket bound once, with resolved endpoints retained for its lifetime.

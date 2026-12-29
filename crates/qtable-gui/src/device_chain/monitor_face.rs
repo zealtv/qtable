@@ -528,15 +528,21 @@ pub(crate) fn dropped(feed: &Feed, drops_from: u64) -> Option<u64> {
     (count > 0).then_some(count)
 }
 
-/// Arguments as the clip editor reads them (`control::argument_text`), space-separated.
+/// Arguments as the clip editor reads them (`control::argument_text`), space-separated. Text that would
+/// read as a colour is in quotes, as a message has it, since here a colour is written the same way.
 pub(crate) fn args_text(args: &[OscType]) -> String {
-    use qtable_engine::model::OscArgument;
+    use qtable_engine::model::{OscArgument, Rgba};
     args.iter()
         .map(|arg| match arg {
             OscType::Int(v) => crate::control::argument_text(&OscArgument::Int(*v)),
             OscType::Float(v) => crate::control::argument_text(&OscArgument::Float(*v)),
+            OscType::String(v) if Rgba::parse(v).is_some() => format!("\"{v}\""),
             OscType::String(v) => crate::control::argument_text(&OscArgument::String(v.clone())),
             OscType::Bool(v) => crate::control::argument_text(&OscArgument::Bool(*v)),
+            OscType::Color(v) => {
+                let colour = Rgba([v.red, v.green, v.blue, v.alpha]);
+                crate::control::argument_text(&OscArgument::Colour(colour))
+            }
             OscType::Double(v) => qtable_engine::model::format_float(v, None),
             OscType::Long(v) => v.to_string(),
             OscType::Char(v) => v.to_string(),

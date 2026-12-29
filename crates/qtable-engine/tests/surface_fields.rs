@@ -280,6 +280,7 @@ fn type_control_matrix_and_bounds_apply_to_events_and_parameters() {
         FieldType::Int,
         FieldType::Bool,
         FieldType::String,
+        FieldType::Colour,
     ];
     let controls = [
         Control::Slider,
@@ -288,6 +289,7 @@ fn type_control_matrix_and_bounds_apply_to_events_and_parameters() {
         Control::Toggle,
         Control::Enum,
         Control::Text,
+        Control::Colour,
     ];
     for parameter in [false, true] {
         for kind in types {
@@ -323,6 +325,10 @@ fn type_control_matrix_and_bounds_apply_to_events_and_parameters() {
                                 value: OscArgument::Int(1),
                             },
                         ],
+                        FieldType::Colour => vec![EnumOption {
+                            label: "Black".into(),
+                            value: OscArgument::Colour(Rgba::BLACK),
+                        }],
                         FieldType::Bool => vec![
                             EnumOption {
                                 label: "Off".into(),
@@ -337,6 +343,10 @@ fn type_control_matrix_and_bounds_apply_to_events_and_parameters() {
                     f.default = f.options[0].value.clone();
                 } else {
                     f.options.clear();
+                }
+                if control == Control::Colour && kind == FieldType::String {
+                    f.default = OscArgument::String("#FF8800".into());
+                    f.joint = parameter.then(|| JointControl::offered(&[f.clone()], 0).remove(0));
                 }
                 assert_eq!(
                     f.validate(parameter).is_ok(),
@@ -593,7 +603,7 @@ fn enum_option_edits_preserve_the_wire_value_or_fall_back_to_the_default() {
                 FieldType::Float => OscArgument::Float(value as f32),
                 FieldType::Int => OscArgument::Int(value),
                 FieldType::String => OscArgument::String(name.into()),
-                FieldType::Bool => unreachable!(),
+                FieldType::Bool | FieldType::Colour => unreachable!(),
             },
         };
         let wide = option("Wide", 10);
@@ -952,7 +962,7 @@ fn enum_values_must_be_unique_in_models_and_edits() {
                     FieldType::Float => OscArgument::Float(1.0),
                     FieldType::Int => OscArgument::Int(1),
                     FieldType::String => OscArgument::String("1".into()),
-                    FieldType::Bool => unreachable!(),
+                    FieldType::Bool | FieldType::Colour => unreachable!(),
                 },
             };
             if parameter {
@@ -1073,7 +1083,7 @@ fn new_enums_use_spelled_labels_and_one_based_typed_values() {
                     OscArgument::String("One".into()),
                     OscArgument::String("Two".into()),
                 ],
-                FieldType::Bool => unreachable!(),
+                FieldType::Bool | FieldType::Colour => unreachable!(),
             };
             assert_eq!(
                 f.options
@@ -1138,7 +1148,7 @@ fn generated_enum_options_spell_through_twenty_then_use_digits() {
                     FieldType::Float => OscArgument::Float((index + 1) as f32),
                     FieldType::Int => OscArgument::Int((index + 1) as i32),
                     FieldType::String => OscArgument::String((*label).into()),
-                    FieldType::Bool => unreachable!(),
+                    FieldType::Bool | FieldType::Colour => unreachable!(),
                 }
             );
             options.push(option);

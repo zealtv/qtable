@@ -45,11 +45,8 @@ impl Timeline {
                 point.y >= RULER_HEIGHT
                     && layout.hit(point, &self.clip.events, &self.model).is_none()
                     && !layout.lane_at(point, &self.model).is_some_and(|row| {
-                        self.lane(row, layout).is_some_and(|lane| {
-                            matches!(
-                                lane.hit(point),
-                                crate::inspector::point_gesture::Hit::Point(_)
-                            )
+                        self.under(row, layout, point).is_some_and(|(_, hit)| {
+                            matches!(hit, crate::inspector::point_gesture::Hit::Point(_))
                         })
                     })
             }

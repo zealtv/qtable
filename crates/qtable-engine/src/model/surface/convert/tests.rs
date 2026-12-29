@@ -12,6 +12,7 @@ fn conversion(value_type: FieldType, control: Control, options: usize) -> Conver
         value_type,
         control,
         option_count: options,
+        alpha: true,
     }
 }
 

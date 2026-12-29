@@ -523,7 +523,7 @@ fn a_clicked_argument_changes_its_source_its_type_and_its_value() {
         "12",
     );
     assert_eq!(at(&window, 1), constant(OscArgument::Int(12)));
-    pick(&mut window, argument(id, Update, 1, "type"), (3, 4));
+    pick(&mut window, argument(id, Update, 1, "type"), (3, 5));
     type_over(
         &mut window,
         control(id, ParticlesField::Constant(Update, 1)),
@@ -533,9 +533,21 @@ fn a_clicked_argument_changes_its_source_its_type_and_its_value() {
         at(&window, 1),
         constant(OscArgument::String("left wall".into()))
     );
-    pick(&mut window, argument(id, Update, 1, "type"), (2, 4));
+    pick(&mut window, argument(id, Update, 1, "type"), (2, 5));
     press(&mut window, argument(id, Update, 1, "value"));
     assert_eq!(at(&window, 1), constant(OscArgument::Bool(true)));
+    pick(&mut window, argument(id, Update, 1, "type"), (4, 5));
+    let value = control(id, ParticlesField::Constant(Update, 1));
+    type_over(&mut window, value, "#FF8800");
+    let orange = qtable_engine::model::Rgba([255, 136, 0, 255]);
+    assert_eq!(at(&window, 1), constant(OscArgument::Colour(orange)));
+    // A point has no colour to send, so its number goes as a Float.
+    pick(
+        &mut window,
+        argument(id, Update, 1, "source"),
+        (vx.unwrap(), sources),
+    );
+    assert_eq!(at(&window, 1), TemplateArgument::point(PointField::Vx));
 }
 
 #[test]

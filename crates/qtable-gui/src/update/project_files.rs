@@ -1,8 +1,8 @@
 //! Files messages, routed as a complete typed domain.
 use crate::app::App;
 use crate::files::{
-    DiscardAction, Intent, continue_intent, discard_action, finish_save, request_intent, save_to,
-    start_save,
+    DiscardAction, Intent, continue_intent, discard_action, finish_save, quit_requested,
+    request_intent, save_to, start_save,
 };
 use crate::messages::{FileMessage, Message};
 use iced::Task;
@@ -13,6 +13,7 @@ pub(super) fn update(app: &mut App, message: FileMessage) -> Task<Message> {
         FileMessage::New => return request_intent(app, Intent::New),
         FileMessage::Open => return request_intent(app, Intent::Open),
         FileMessage::CloseRequested(id) => return request_intent(app, Intent::Close(id)),
+        FileMessage::QuitRequested => return quit_requested(app),
         FileMessage::Save => return start_save(app, None, false),
         FileMessage::SaveAs => return start_save(app, None, true),
         FileMessage::DiscardChoice(intent, answer) => {
@@ -27,6 +28,7 @@ pub(super) fn update(app: &mut App, message: FileMessage) -> Task<Message> {
             }
         }
         FileMessage::OpenPicked(Some(path)) => {
+            app.file_work.panel = false;
             return Task::perform(
                 async move {
                     let result = qtable_engine::file::load(&path).map_err(|e| e.to_string());
@@ -35,8 +37,9 @@ pub(super) fn update(app: &mut App, message: FileMessage) -> Task<Message> {
                 |result| Message::Files(FileMessage::ProjectLoaded(result)),
             );
         }
-        FileMessage::OpenPicked(None) => {}
+        FileMessage::OpenPicked(None) => app.file_work.panel = false,
         FileMessage::SavePicked(path, after) => {
+            app.file_work.panel = false;
             if let Some(path) = path {
                 return save_to(app, path, after);
             }

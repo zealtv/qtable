@@ -126,11 +126,7 @@ fn painted_steps_create_the_envelope_lane_and_replace_inside_the_range() {
         revision: app.project_revision(),
         target: target.clone(),
     };
-    let point = |t, v| Breakpoint {
-        time: BeatTime(t),
-        value: v,
-        curve: 0.0,
-    };
+    let point = |t, v| Breakpoint::new(BeatTime(t), v);
     let before = app.project_revision();
     send(
         &mut app,

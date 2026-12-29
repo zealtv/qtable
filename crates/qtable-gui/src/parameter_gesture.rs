@@ -7,7 +7,7 @@
 //! The gesture never decides automation override; the engine does, on the edit it receives
 //! (the parameter curves design, section 3).
 use crate::app::App;
-use qtable_engine::model::{DeviceRef, FieldRef, SendMode};
+use qtable_engine::model::{DeviceRef, FieldRef, JointControl, SendMode};
 use qtable_engine::scheduler::AutomationValue;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -177,6 +177,41 @@ pub(crate) fn release(app: &mut App, field: &FieldRef, value: f64) -> Option<f64
     changes(app, field, value).then_some(value)
 }
 
+/// `drag`, or `release` at its end, for a control that plays several arguments of one parameter: says
+/// whether to submit `set`. All of it goes, also an argument that didn't change, if any of it would
+/// change something: a hand on the control has them all.
+pub(crate) fn together(app: &mut App, set: &[(FieldRef, f64)], released: bool) -> bool {
+    let holds = !released && set.first().is_some_and(|(field, _)| on_release(app, field));
+    for (field, value) in set {
+        if holds {
+            app.parameter_gesture.hold(field, *value);
+        } else {
+            app.parameter_gesture.end(field);
+        }
+    }
+    !holds && (set.iter()).any(|(field, value)| changes(app, field, *value))
+}
+
+/// The arguments that the control which plays `field` plays: every one that a joint control takes with
+/// it, else itself.
+pub(crate) fn played_with(app: &App, field: &FieldRef) -> Vec<FieldRef> {
+    let DeviceRef::Chain(device) = field.parameter.device;
+    let project = app.project();
+    let taken = || {
+        let (_, device) = project.device(device)?;
+        let surface = device.surface_view(&project.definitions)?;
+        let fields = &surface.parameter(&field.parameter.key)?.fields;
+        let position = fields.iter().position(|f| f.key == field.field)?;
+        let (first, joint) = JointControl::taking(fields, position)?;
+        let taken = fields.get(joint.positions(first))?.iter();
+        Some(taken.map(|taken| FieldRef {
+            field: taken.key.clone(),
+            ..field.clone()
+        }))
+    };
+    taken().map_or_else(|| vec![field.clone()], Iterator::collect)
+}
+
 /// Whether submitting `value` replaces something: the stored value, or an effective value the
 /// engine drives (a curve, or the curve's last value held after a stop) that differs from it,
 /// even when the stored base already equals `value`.
@@ -231,6 +266,12 @@ pub(crate) fn automation_state(app: &App, field: &FieldRef) -> AutomationState {
     effective(app, field).map_or(AutomationState::None, |driven| driven.state)
 }
 
+/// Where the clip that drives `field` has gone on to while something overrides it.
+pub(crate) fn clip_value(app: &App, field: &FieldRef) -> Option<f64> {
+    let mut reported = app.snapshot.automation.iter();
+    reported.find(|value| value.field == *field)?.clip
+}
+
 fn on_release(app: &App, field: &FieldRef) -> bool {
     app.project()
         .parameter(&field.parameter)
@@ -257,7 +298,23 @@ pub(crate) fn menu_at<'a>(
     widget: iced::Element<'a, crate::Message>,
     subject: &crate::info::Subject,
 ) -> iced::Element<'a, crate::Message> {
-    let mark = subject_field(app, subject).and_then(|field| mark(automation_state(app, &field)));
+    let state = subject_field(app, subject).map(|field| automation_state(app, &field));
+    menu_over(app, side, widget, state.as_slice(), subject)
+}
+
+/// `menu_at` for a control over several arguments, in these `states`: its one LED says the control was
+/// taken from its clip if any of them was, else that a clip drives it if one drives any.
+pub(crate) fn menu_over<'a>(
+    app: &App,
+    side: iced::alignment::Horizontal,
+    widget: iced::Element<'a, crate::Message>,
+    states: &[AutomationState],
+    subject: &crate::info::Subject,
+) -> iced::Element<'a, crate::Message> {
+    use crate::control::automation_mark::Mark;
+    let marks = || states.iter().filter_map(|state| mark(*state));
+    let taken = marks().find(|mark| *mark == Mark::Overridden);
+    let mark = taken.or_else(|| marks().next());
     iced::widget::mouse_area(crate::control::automation_mark::automation_mark_at(
         side, widget, mark, &app.theme,
     ))

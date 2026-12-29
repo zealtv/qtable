@@ -8,7 +8,8 @@
 mod area;
 
 pub(crate) use area::{
-    region, region_about, region_declaring, widget, widget_about, widget_declaring, widget_with,
+    region, region_about, region_declaring, widget, widget_about, widget_declaring,
+    widget_declaring_parts, widget_with,
 };
 use iced::Element;
 use qtable_engine::model::ControlRef;

@@ -481,11 +481,7 @@ fn an_envelopes_step_on_the_hits_tick_moves_its_address() {
             _ => None,
         })
         .unwrap();
-    let point = |beat: u64, value: f64| Breakpoint {
-        time: BeatTime(beat * TICKS_PER_BEAT),
-        value,
-        curve: 0.0,
-    };
+    let point = |beat: u64, value: f64| Breakpoint::new(BeatTime(beat * TICKS_PER_BEAT), value);
     envelope.points = vec![point(0, 0.0), point(2, 0.0), point(2, 3.0), point(4, 3.0)];
     p.validate().unwrap();
     let sent: Vec<String> = play(p)

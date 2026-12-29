@@ -135,6 +135,10 @@ pub(crate) enum Glyph {
     ShapeSquare,
     ShapeRampIn,
     ShapeRampOut,
+    /// The figures it has for a place.
+    FigureCircle,
+    FigureLine,
+    FigureEight,
 }
 
 /// A line the shape glyphs stroke, in the unit square (y grows downwards), and whether it is
@@ -161,6 +165,15 @@ impl Glyph {
                 })
                 .collect()
         };
+        // Round once while going across `across` times: a circle, or an upright eight.
+        let figure = |across: f32| -> Vec<(f32, f32)> {
+            let turn = |i: u8| std::f32::consts::TAU * f32::from(i) / 24.0;
+            let at = |turn: f32| {
+                let wide = 0.42 / across.sqrt();
+                (0.5 + wide * (across * turn).sin(), 0.5 - 0.42 * turn.cos())
+            };
+            (0..=24).map(|i| at(turn(i))).collect()
+        };
         Some(match self {
             Self::ShapeSine => vec![solid(
                 &(0..=16)
@@ -170,6 +183,9 @@ impl Glyph {
                     })
                     .collect::<Vec<_>>(),
             )],
+            Self::FigureCircle => vec![solid(&figure(1.0))],
+            Self::FigureLine => vec![solid(&[(0.1, 0.9), (0.9, 0.1)])],
+            Self::FigureEight => vec![solid(&figure(2.0))],
             Self::Folder => vec![solid(&[
                 (0.0, 0.85),
                 (0.0, 0.2),
@@ -328,7 +344,10 @@ impl Glyph {
             | Self::ShapeSawUp
             | Self::ShapeSquare
             | Self::ShapeRampIn
-            | Self::ShapeRampOut => unreachable!(),
+            | Self::ShapeRampOut
+            | Self::FigureCircle
+            | Self::FigureLine
+            | Self::FigureEight => unreachable!(),
             Self::Pencil => {
                 // A diagonal body and a cone tip, in the unit square of `bounds`.
                 let at = |x: f32, y: f32| {
@@ -485,6 +504,8 @@ pub(crate) enum NumberSurface {
     #[default]
     Device,
     Chrome,
+    /// Drawn on a picture, its text at this side: only its figure shows until it is selected or typed at.
+    Picture(iced::alignment::Horizontal),
 }
 
 impl Number {
@@ -510,6 +531,11 @@ impl Number {
         self.surface = NumberSurface::Chrome;
         self
     }
+    /// A figure that stands at the `side` of a picture's corner.
+    pub(crate) fn on_picture(mut self, side: iced::alignment::Horizontal) -> Self {
+        self.surface = NumberSurface::Picture(side);
+        self
+    }
 }
 
 impl ControlKind for Number {
@@ -521,6 +547,16 @@ impl ControlKind for Number {
             let mut look = field_look(theme, state, interaction);
             if self.dim {
                 look.ink = theme.text_disabled;
+            }
+            return look;
+        }
+        if matches!(self.surface, NumberSurface::Picture(_)) {
+            let mut look = field_look(theme, state, interaction);
+            if interaction != Interaction::Pressed && !state.invalid {
+                // A plate in the ground's colour keeps the figure clear of what is drawn under it.
+                look.fill = super::theme::faded(theme.field_background, 0.7);
+                look.ink = theme.label_ink;
+                look.frame = iced::Color::TRANSPARENT;
             }
             return look;
         }

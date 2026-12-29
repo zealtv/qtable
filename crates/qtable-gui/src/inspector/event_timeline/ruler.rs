@@ -64,9 +64,7 @@ fn lines(time: &TimeAxis, step: u64) -> RangeInclusive<u64> {
 /// Grid lines, bar lines and numbers, the loop brace, and the rule beside the header column,
 /// down to the frame's height.
 ///
-/// On a zoomed axis the time area is clipped, and iced puts a clipped region under every shape
-/// the same frame drew itself, whatever the order of the calls. So this belongs in a frame of
-/// its own, after the frames that fill the background.
+/// It goes over the background, so it is drawn after what fills that.
 pub(crate) fn paint(frame: &mut Frame, axis: &Axis, size: Size) {
     paint_with_flags(frame, axis, size, axis.theme.control_foreground);
 }

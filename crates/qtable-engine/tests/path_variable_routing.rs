@@ -125,11 +125,7 @@ fn automate(p: &mut Project, argument: ArgumentRef, points: &[(u64, f64)]) {
         region: None,
         points: points
             .iter()
-            .map(|&(time, value)| Breakpoint {
-                time: BeatTime(time),
-                value,
-                curve: 0.0,
-            })
+            .map(|&(time, value)| Breakpoint::new(BeatTime(time), value))
             .collect(),
     }));
     p.validate().unwrap();
@@ -330,11 +326,7 @@ fn an_envelope_jump_goes_to_the_address_the_variable_gives_at_the_jump() {
         clip.lanes.push(Lane::Envelope(AutomationEnvelope {
             target,
             region: None,
-            points: vec![Breakpoint {
-                time: BeatTime::ZERO,
-                value,
-                curve: 0.0,
-            }],
+            points: vec![Breakpoint::new(BeatTime::ZERO, value)],
         }));
     }
     p.validate().unwrap();

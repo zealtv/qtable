@@ -398,6 +398,17 @@ fn envelopes_are_sampled_across_the_clip_scaled_to_their_argument_and_empty_ones
 }
 
 #[test]
+fn a_controls_one_lane_draws_a_line_for_each_of_its_numbers() {
+    use crate::inspector::lane_kind::tests::{at, placed};
+    let points = vec![at(0, [0.0, 100.0]), at(3840, [100.0, 100.0])];
+    let shown = picture(&placed(mixed_project(), points));
+    assert_eq!(shown.envelopes.len(), 7);
+    let (x, y) = (&shown.envelopes[5], &shown.envelopes[6]);
+    assert!(x[0] < 0.02 && x.last().unwrap() > &0.98);
+    assert!(y.iter().all(|v| *v == 1.0));
+}
+
+#[test]
 fn a_clip_with_only_hits_or_only_envelopes_draws_only_those() {
     let mut hits_only = mixed_project();
     hits_only.tracks[0].slots[0]
@@ -702,6 +713,7 @@ fn a_block_shows_the_switch_as_playback_has_it_not_as_stored() {
         field,
         value: 0.0,
         state: AutomationState::Following,
+        clip: None,
     }];
     let shown = shown_blocks(&app);
     assert!(!shown[0].on, "the miniature dims as the device face does");

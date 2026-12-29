@@ -678,11 +678,7 @@ fn the_argument_s_own_envelope_mapping_and_reads_go() {
         clip.lanes.push(Lane::Envelope(AutomationEnvelope {
             target: argument_ref(level_ref("volume", target)),
             region: None,
-            points: vec![Breakpoint {
-                time: BeatTime::ZERO,
-                value: 1.0,
-                curve: 0.0,
-            }],
+            points: vec![Breakpoint::new(BeatTime::ZERO, 1.0)],
         }));
     }
     let track_control = ControlRef::Argument(level_ref("volume", "track"));
@@ -883,11 +879,7 @@ fn an_envelope_on_the_variable_gives_each_send_its_number_at_its_beat() {
             region: None,
             points: points
                 .iter()
-                .map(|&(time, value)| Breakpoint {
-                    time: BeatTime(time),
-                    value,
-                    curve: 0.0,
-                })
+                .map(|&(time, value)| Breakpoint::new(BeatTime(time), value))
                 .collect(),
         }));
     }
@@ -1072,11 +1064,7 @@ fn a_clip_copied_to_a_track_without_the_event_keeps_what_its_hits_sent() {
     clip.lanes.push(Lane::Envelope(AutomationEnvelope {
         target,
         region: None,
-        points: vec![Breakpoint {
-            time: BeatTime::ZERO,
-            value: 0.5,
-            curve: 0.0,
-        }],
+        points: vec![Breakpoint::new(BeatTime::ZERO, 0.5)],
     }));
     let report = copy_to(&mut p, BARE);
     assert_eq!(
@@ -1151,11 +1139,7 @@ fn an_envelope_on_an_argument_that_takes_a_variable_where_it_lands_goes() {
     clip.lanes.push(Lane::Envelope(AutomationEnvelope {
         target: argument_ref(level_ref("volume", "track")),
         region: None,
-        points: vec![Breakpoint {
-            time: BeatTime::ZERO,
-            value: 1.0,
-            curve: 0.0,
-        }],
+        points: vec![Breakpoint::new(BeatTime::ZERO, 1.0)],
     }));
     let clip = p[ONE].slots[0].clip.clone().unwrap();
     let carried = Carried::from_clip(&p.definitions, &p[ONE], &clip);

@@ -56,24 +56,14 @@ impl EnvelopeRow {
         }
         times.sort_by(f64::total_cmp);
         times.dedup();
-        let envelope = qtable_engine::model::AutomationEnvelope {
-            region: None,
-            target: self.target.clone(),
-            points: self.points.clone(),
-        };
-        let axis = if self.axis == Axis::Stepped {
-            Axis::Continuous
-        } else {
-            self.axis
-        };
+        let reader = self.row.reader(&self.points, self.row.line_axis());
         times
             .into_iter()
             .filter_map(|elapsed| {
                 // The engine's own mapping, as one launch: a one-shot holds at End after one pass.
                 let content = region.position_after(elapsed, 1);
-                envelope
-                    .value_at(content, axis)
-                    .map(|value| (start.0 as f64 + elapsed, value))
+                let values = reader.read(&self.points, content)?;
+                Some((start.0 as f64 + elapsed, values[self.row.number]))
             })
             .collect()
     }
@@ -93,6 +83,26 @@ impl EnvelopeRow {
         }
         .unwrap_or(0);
         BeatTime(start.0 + elapsed)
+    }
+
+    /// The lane's own time that plays at `ticks` of the clip's, launched at its `start`.
+    pub(crate) fn overview_position(&self, start: BeatTime, ticks: f64) -> Option<f64> {
+        let Some(region) = self.region.map(|r| r.normalised()) else {
+            return Some(ticks);
+        };
+        let elapsed = ticks - start.0 as f64;
+        (elapsed >= 0.0).then(|| region.position_after(elapsed, 1))
+    }
+
+    /// The area between the lines of a span's two numbers, where `overview_polyline` draws them.
+    pub(crate) fn overview_band(&self, start: BeatTime, lane: &PointLane) -> Path {
+        let line = |number: usize| {
+            let row = self.on(number);
+            row.overview_samples(start, lane.length(), lane.plot.width)
+        };
+        super::outline(line(1), line(0), |ticks, value| {
+            Point::new(lane.time.x_at(ticks), lane.y(value))
+        })
     }
 
     pub(crate) fn overview_polyline(&self, start: BeatTime, lane: &PointLane) -> Path {

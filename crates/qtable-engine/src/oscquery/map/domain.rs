@@ -4,8 +4,8 @@
 use std::collections::HashSet;
 
 use crate::model::{
-    Control, EnumOption, FieldDef, FieldKey, FieldSource, FieldType, OscArgument, RangeEnd,
-    SeedSource, TriggerEncoding,
+    ColourControl, ColourSize, Control, EnumOption, FieldDef, FieldKey, FieldSource, FieldType,
+    JointControl, JointKind, OscArgument, RangeEnd, Rgba, SeedSource, TriggerEncoding,
 };
 
 use super::super::SourceNode;
@@ -17,7 +17,7 @@ use super::{NoticeCode, SkipReason};
 pub(super) enum Signature {
     /// No editable argument: an empty tag string, `N` or `I`.
     Trigger(TriggerEncoding),
-    /// Ordered arguments, each `f`, `i`, `s`, `T` or `F`.
+    /// Ordered arguments, each `f`, `i`, `s`, `r`, `T` or `F`.
     Arguments(Vec<char>),
 }
 
@@ -29,7 +29,7 @@ pub(super) fn signature(tag: &str) -> Result<Signature, SkipReason> {
     }
     if !tag
         .chars()
-        .all(|c| matches!(c, 'f' | 'i' | 's' | 'T' | 'F' | 'I' | 'N'))
+        .all(|c| matches!(c, 'f' | 'i' | 's' | 'r' | 'T' | 'F' | 'I' | 'N'))
     {
         return Err(SkipReason::UnsupportedType);
     }
@@ -55,6 +55,7 @@ fn value_type(letter: char) -> FieldType {
         'f' => FieldType::Float,
         'i' => FieldType::Int,
         's' => FieldType::String,
+        'r' => FieldType::Colour,
         _ => FieldType::Bool,
     }
 }
@@ -83,7 +84,7 @@ fn values(attribute: Option<&Json>, n: usize) -> Option<Vec<Option<&Json>>> {
 }
 
 /// The argument a JSON value is on the wire for `letter`, when it is one: a 32-bit float rounded
-/// once from the decimal text, an exact 32-bit integer, a string, a boolean.
+/// once from the decimal text, an exact 32-bit integer, a string, a colour's `"#RRGGBBAA"`, a boolean.
 fn wire(letter: char, value: &Json) -> Option<OscArgument> {
     match letter {
         'f' => value
@@ -94,6 +95,7 @@ fn wire(letter: char, value: &Json) -> Option<OscArgument> {
             .map(OscArgument::Float),
         'i' => i32::try_from(value.as_i64()?).ok().map(OscArgument::Int),
         's' => value.as_str().map(|s| OscArgument::String(s.to_owned())),
+        'r' => Rgba::parse(value.as_str()?).map(OscArgument::Colour),
         _ => value.as_bool().map(OscArgument::Bool),
     }
 }
@@ -174,6 +176,8 @@ pub(super) fn arguments(
             threshold: 0.0,
             set_aside: Default::default(),
             variable: None,
+            joint: (parameter && letter == 'r')
+                .then(|| JointControl::one_colour(FieldType::Colour)),
             source: Some(FieldSource {
                 unit: units[index].clone(),
                 extended_type: extended[index].clone(),
@@ -182,6 +186,9 @@ pub(super) fn arguments(
                 seed_source,
             }),
         });
+    }
+    if parameter {
+        join_hinted(&mut fields);
     }
     let notices = [
         (synthesized, NoticeCode::SynthesizedBounds),
@@ -194,6 +201,54 @@ pub(super) fn arguments(
     .filter_map(|(raised, code)| raised.then_some(code))
     .collect();
     Ok(Arguments { fields, notices })
+}
+
+/// The hints of neighbouring arguments that one control plays together: all of a run, in this order. A
+/// colour with alpha stands before the one without, which its first three would pass for.
+const RUNS: [(JointKind, &[&str]); 4] = {
+    const SWATCH: JointKind = JointKind::Colour(ColourControl::new(ColourSize::Swatch));
+    [
+        (
+            JointKind::Xy,
+            &["position.cartesian.x", "position.cartesian.y"],
+        ),
+        (
+            SWATCH,
+            &[
+                "color.rgba.r",
+                "color.rgba.g",
+                "color.rgba.b",
+                "color.rgba.a",
+            ],
+        ),
+        (SWATCH, &["color.rgba.r", "color.rgba.g", "color.rgba.b"]),
+        (SWATCH, &["color.rgb.r", "color.rgb.g", "color.rgb.b"]),
+    ]
+};
+
+/// Gives each run of arguments hinted as one place or one colour the control that plays it. The
+/// receiver has to bound them all: a control across an end qtable supplied, which is the wire type's
+/// own, could aim at nothing.
+fn join_hinted(fields: &mut [FieldDef]) {
+    let hinted = |field: &FieldDef, hint: &str| {
+        field.source.as_ref().is_some_and(|source| {
+            source.extended_type.as_deref() == Some(hint) && source.synthetic_bounds.is_empty()
+        })
+    };
+    for first in 0..fields.len() {
+        let joint = RUNS.iter().find_map(|(kind, hints)| {
+            let run = fields.get(first..first + hints.len())?;
+            let joint = JointControl::new(*kind, hints.len());
+            let all = run
+                .iter()
+                .zip(*hints)
+                .all(|(field, hint)| hinted(field, hint));
+            (all && joint.check(fields, first).is_ok()).then_some(joint)
+        });
+        if joint.is_some() {
+            fields[first].joint = joint;
+        }
+    }
 }
 
 /// `ARGUMENT_NAMES` spread over `n` arguments: the receiver's name for each, `None` where it gives
@@ -297,6 +352,8 @@ fn domain(letter: char, parameter: bool, range: Option<&Json>) -> Result<Shape, 
     match letter {
         'f' | 'i' => numeric(letter == 'i', parameter, &bounds),
         's' => text(parameter, &bounds),
+        // Every colour is legal: a range has nothing to bound.
+        'r' => Ok(Shape::new(Control::Colour, None)),
         _ => boolean(&bounds),
     }
 }
@@ -439,6 +496,7 @@ fn option(value: OscArgument) -> EnumOption {
         OscArgument::Int(v) => v.to_string(),
         OscArgument::String(v) => v.clone(),
         OscArgument::Bool(v) => v.to_string(),
+        OscArgument::Colour(v) => v.to_string(),
     };
     EnumOption { label, value }
 }
@@ -579,6 +637,7 @@ fn seed(letter: char, shape: &Shape, observed: Option<&Json>) -> (OscArgument, S
     let synthesized = match (letter, shape.control) {
         (_, Control::Enum) => shape.options[0].value.clone(),
         ('s', _) => OscArgument::String(String::new()),
+        ('r', _) => FieldType::Colour.default_argument(),
         ('T', _) => OscArgument::Bool(true),
         ('F', _) => OscArgument::Bool(false),
         (_, _) => {

@@ -60,11 +60,11 @@ fn queued_values_keep_delayed_history_and_same_time_fifo_through_reenable() {
     assert_eq!(a.values(ms(600))[0].state, AutomationState::Overridden);
     assert!((value(&a, &key.parameter, ms(600), -100.0) - 0.9).abs() < 1e-6);
     // Re-enable remains D-based and becomes the floor for an older queued manual edit.
-    let reenable = SchedulerCommand::ReEnableAutomation(Some(key.clone())).enqueued(ms(50));
+    let reenable = SchedulerCommand::ReEnableAutomation(Some(vec![key.clone()])).enqueued(ms(50));
     let effective = floor.advance(&reenable, ms(700));
     assert_eq!(effective, ms(700));
     a.sync(&p, &c, effective);
-    a.control(effective, &[], Some(&Some(key.clone())));
+    a.control(effective, &[], Some(&Some(vec![key.clone()])));
     assert_eq!(a.values(ms(700))[0].state, AutomationState::Following);
     update(&mut p, &mut a, &mut floor, &key, 0.3, ms(350), ms(750));
     assert!((value(&a, &key.parameter, ms(1499), 800.0) - 0.9).abs() < 1e-6);
@@ -73,7 +73,7 @@ fn queued_values_keep_delayed_history_and_same_time_fifo_through_reenable() {
     assert_eq!(a.values(ms(750))[0].state, AutomationState::Overridden);
     // A same-time re-enable wins FIFO, with older history intact.
     a.sync(&p, &c, ms(700));
-    a.control(ms(700), &[], Some(&Some(key.clone())));
+    a.control(ms(700), &[], Some(&Some(vec![key.clone()])));
     assert_eq!(a.values(ms(700))[0].state, AutomationState::Following);
     assert!((value(&a, &key.parameter, ms(1500), 800.0) - 0.4).abs() < 1e-6);
     assert!((value(&a, &key.parameter, ms(1499), 800.0) - 0.9).abs() < 1e-6);
@@ -204,9 +204,9 @@ fn admitted_launch_keeps_preceding_values_and_delayed_tails_on_both_outputs() {
     // stays at D. Neither can erase the positive-delay pre-boundary samples.
     update(&mut p, &mut a, &mut floor, &key, 0.6, effective, ms(2001));
     assert!((value(&a, &key.parameter, ms(2798), 800.0) - 0.8).abs() < 1e-6);
-    let reenable = SchedulerCommand::ReEnableAutomation(Some(key.clone())).enqueued(ms(1999));
+    let reenable = SchedulerCommand::ReEnableAutomation(Some(vec![key.clone()])).enqueued(ms(1999));
     let effective = floor.advance(&reenable, ms(2001));
     a.sync(&p, &c, effective);
-    a.control(effective, &[], Some(&Some(key.clone())));
+    a.control(effective, &[], Some(&Some(vec![key.clone()])));
     assert!((value(&a, &key.parameter, ms(2801), 800.0) - 0.3).abs() < 1e-6);
 }

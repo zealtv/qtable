@@ -4,7 +4,7 @@ use super::output_stage::slot::Settings;
 use super::variable_address::VariableAddress;
 use super::*;
 use crate::model::{Definition, DefinitionId, DeviceRef, FieldRef, ParameterKey, Track};
-use crate::model::{OscArgument, ParameterRef, wire_input};
+use crate::model::{OscArgument, ParameterRef, Rgba, wire_input};
 use crate::source::Source;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -611,6 +611,8 @@ impl WireField {
             Wire::Int(v) => SendValue::Int(v),
             Wire::Bool(v) => SendValue::Bool(v),
             Wire::Option(index) => self.options.get(index)?.clone(),
+            Wire::Colour(v) => SendValue::Colour(v),
+            Wire::Hex(v, alpha) => SendValue::Hex(v, alpha),
         })
     }
 }
@@ -622,6 +624,9 @@ pub(super) enum SendValue {
     Int(i32),
     Bool(bool),
     String(Arc<str>),
+    Colour(Rgba),
+    /// A colour as text, with its alpha or without it: written when it is sent.
+    Hex(Rgba, bool),
 }
 impl From<OscArgument> for SendValue {
     fn from(value: OscArgument) -> Self {
@@ -630,6 +635,7 @@ impl From<OscArgument> for SendValue {
             OscArgument::Int(v) => Self::Int(v),
             OscArgument::Bool(v) => Self::Bool(v),
             OscArgument::String(v) => Self::String(v.into()),
+            OscArgument::Colour(v) => Self::Colour(v),
         }
     }
 }
@@ -637,6 +643,8 @@ impl SendValue {
     fn same(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Float(a), Self::Float(b)) => a.to_bits() == b.to_bits(),
+            // Alpha it doesn't say changes nothing it sends.
+            (Self::Hex(a, false), Self::Hex(b, false)) => a.opaque() == b.opaque(),
             _ => self == other,
         }
     }
@@ -660,6 +668,8 @@ impl SendValue {
             Self::Int(v) => rosc::OscType::Int(*v),
             Self::Bool(v) => rosc::OscType::Bool(*v),
             Self::String(v) => rosc::OscType::String(v.to_string()),
+            Self::Colour(v) => crate::sender::osc_colour(*v),
+            Self::Hex(v, alpha) => rosc::OscType::String(v.hex(*alpha)),
         }
     }
 }

@@ -96,6 +96,7 @@ pub(crate) fn update(app: &mut App, message: Message) -> Task<Message> {
         crate::gesture_steps::boundary(app);
     }
     crate::sidebar::remembered::follow(app);
+    crate::quit::publish(app);
     // However the Browser came to show, its presets are listed as they are now.
     let task = if !listed && shows_browser(app) {
         Task::batch([task, crate::browser::presets::rescan(app)])
@@ -150,6 +151,7 @@ fn update_received(app: &mut App, message: Message) -> Task<Message> {
                 | Message::Device(crate::device_chain::Action::Surface(
                     crate::device_chain::surface_face::Action::ExactFocusChecked(..)
                         | crate::device_chain::surface_face::Action::Hover(..)
+                        | crate::device_chain::surface_face::Action::PickerAt(..)
                 ))
                 | Message::Inspector(
                     crate::inspector::Message::Info(_)
@@ -394,6 +396,7 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
         Message::ScreenScale(scale) => crate::zoom::on_screen(app, scale),
         Message::CloseOverlay => app.close_overlay(),
         Message::CancelField => {
+            let lets_go = crate::device_chain::surface_face::xy::lets_go(app);
             app.close_overlay();
             crate::device_chain::surface_face::reset_face(app);
             app.device_chain.renaming = None;
@@ -402,7 +405,10 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             crate::browser::cancel(app);
             crate::clip_actions::cancel_rename(app);
             crate::header_actions::cancel_rename(app);
-            crate::field_focus::cancel(app)
+            crate::field_focus::cancel(app);
+            if lets_go {
+                return crate::shortcuts::release_field();
+            }
         }
         Message::ControlFocused(id) | Message::Grid(grid::Action::ControlFocused(id)) => {
             if let Some(crate::drafts::DraftKey::Surface(
@@ -417,6 +423,8 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
                     app, device, parameter, index, position,
                 );
             }
+            crate::device_chain::surface_face::xy::pressed(app, id);
+            crate::device_chain::surface_face::colour::pressed(app, id);
             if let Some(crate::drafts::DraftKey::Surface(device, field)) = id.field_key() {
                 crate::device_chain::surface_face::message::pressed(app, device, field);
             }
@@ -434,6 +442,9 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             return crate::device_chain::typed_value::open(app, control, text);
         }
         Message::TabField(backwards) => {
+            if let Some(figure) = crate::device_chain::surface_face::xy::next_figure(app) {
+                return figure;
+            }
             // A field typed over a slider closes as it commits, and Tab would then start from
             // nowhere: it commits at the window's next focus check, once Tab has left it.
             let over = app
@@ -602,6 +613,21 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             crate::detail_switch::focus(app, crate::detail_switch::View::Clip);
             return crate::inspector::lane_view::open_chooser(app, track, slot, which);
         }
+        Message::Inspector(crate::inspector::Message::OpenLanePicker(target, bar)) => {
+            return crate::inspector::lane_view::picker::open(app, target, bar);
+        }
+        Message::Inspector(crate::inspector::Message::LanePickerAt(bounds)) => {
+            crate::inspector::lane_view::picker::anchor(app, bounds)
+        }
+        Message::Inspector(crate::inspector::Message::OpenHitPicker(place, bar)) => {
+            return crate::inspector::hit_colour::open(app, place, bar);
+        }
+        Message::Inspector(crate::inspector::Message::HitPickerAt(bounds)) => {
+            crate::inspector::hit_colour::anchor(app, bounds)
+        }
+        Message::Inspector(crate::inspector::Message::HitPicked(asked)) => {
+            crate::inspector::hit_colour::pick(app, asked)
+        }
         Message::ClipShortcut(shortcut) => return crate::clip_shortcuts::update(app, shortcut),
         Message::Inspector(crate::inspector::Message::Lines(key, text, line)) => {
             return crate::block_lines::update(app, key, text, line);
@@ -673,6 +699,7 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
         Message::PointerPressed => {}
         Message::Tick => {
             crate::dock_icon::install_once();
+            crate::quit::install_once();
             app.engine.poll_events();
             // A launched scene's tempo moves the transport: the Tempo field follows, unless it
             // is being typed in. A command since the last Tick may have taken the change into
@@ -790,9 +817,9 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             crate::header_actions::commit_draft(app);
             grid_actions::update(app, action)
         }
-        Message::ReEnableAutomation(field) => {
+        Message::ReEnableAutomation(fields) => {
             app.close_overlay();
-            execute(app, Command::ReEnableAutomation { field });
+            execute(app, Command::ReEnableAutomation { fields });
         }
         Message::CopyReference(text) => {
             app.close_overlay();

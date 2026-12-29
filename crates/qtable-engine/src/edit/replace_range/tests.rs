@@ -6,11 +6,7 @@ fn target() -> ArgumentRef {
 }
 
 fn point(time: u64, value: f64) -> Breakpoint {
-    Breakpoint {
-        time: BeatTime(time),
-        value,
-        curve: 0.5,
-    }
+    Breakpoint::new(BeatTime(time), value).curved(0.5)
 }
 
 fn hit(reference: &EventRef, time: u64, value: i32) -> Event {
@@ -602,4 +598,19 @@ fn exact_replacement_keeps_equal_value_siblings_and_their_curves() {
     )
     .unwrap();
     assert_eq!(&points(&p)[..2], &incoming);
+}
+
+/// A range write keeps a jump that only a later number makes.
+#[test]
+fn a_jump_in_any_number_survives_a_range_write() {
+    let place = |time, x, y| Breakpoint::new(BeatTime(time), x).with_rest([y]);
+    let mut points = vec![place(0, 1.0, 0.0), place(400, 1.0, 1.0)];
+    let jump = [place(200, 1.0, 0.0), place(200, 1.0, 1.0)];
+    let range = BeatTime(100)..BeatTime(300);
+    PointReplacement::KeepEdges.replace_points(&mut points, &range, jump.clone());
+    assert_eq!(points[1..3], jump);
+    // Two that agree in every number are one point still.
+    let same = [place(200, 1.0, 0.5), place(200, 1.0, 0.5)];
+    PointReplacement::KeepEdges.replace_points(&mut points, &range, same);
+    assert_eq!(points.len(), 3);
 }

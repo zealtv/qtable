@@ -467,6 +467,59 @@ fn a_control_capture_appends_a_lane_for_one_argument_of_a_multi_argument_paramet
 }
 
 #[test]
+fn a_capture_of_a_pad_with_one_lane_says_each_arguments_own_value() {
+    use qtable_engine::edit::DefinitionEdit;
+    use qtable_engine::model::{JointControl, JointKind, JointLane};
+    let mut project = project(1);
+    let edit = DefinitionEdit::SetFieldJoint {
+        entry: EntryKey("position".into()),
+        field: FieldKey("x".into()),
+        joint: Some(JointControl {
+            lane: JointLane::One,
+            ..JointControl::new(JointKind::Xy, 2)
+        }),
+    };
+    let definition = project.definition_of(BOP).unwrap().id;
+    let edit = ProjectEdit::EditDefinition { definition, edit };
+    qtable_engine::edit::apply(&mut project, edit).unwrap();
+    let mut app = app_with(project);
+    select_slot(&mut app, 0);
+    let y = argument(BOP, "position", "y");
+    set(&mut app, &argument(BOP, "position", "x"), 40.0);
+    set(&mut app, &y, 70.0);
+    send(&mut app, Message::CaptureToClip(y.on(TRACK)));
+    // The pad's lane, which joining gave it, holds both now.
+    assert_eq!(
+        status(&app),
+        "Captured Position x 40.00 and Position y 70.00 into \"Mixed\", replacing its envelope"
+    );
+}
+
+#[test]
+fn a_capture_of_a_colour_says_what_its_arguments_are_sent() {
+    use crate::inspector::lane_kind::tests::{glow, glowing};
+    let form = (qtable_engine::model::ColourModel::Rgb, 3);
+    let mut app = app_with(glowing(project(1), form, Vec::new()));
+    select_slot(&mut app, 0);
+    for (field, value) in [("r", 0.0), ("g", 0.25), ("b", 0.5)] {
+        set(&mut app, &glow(field), value);
+    }
+    send(&mut app, Message::CaptureToClip(glow("g").on(TRACK)));
+    // One point, of the colour: its hue, saturation, brightness and alpha.
+    let clip = app.project().clip(TRACK, 0).unwrap();
+    let mut lanes = clip.lanes.iter().filter_map(|lane| lane.envelope());
+    let lane = lanes.find(|lane| lane.target == glow("r")).unwrap();
+    let held: Vec<_> = lane.points[0].numbers().collect();
+    let expected = [210.0, 1.0, 0.5, 1.0];
+    let near = held.iter().zip(expected).all(|(a, b)| (a - b).abs() < 1e-4);
+    assert!(near && held.len() == 4, "{held:?}");
+    assert_eq!(
+        status(&app),
+        "Captured Glow Arg 1 0.00 and Glow Arg 2 0.25 and Glow Arg 3 0.50 into \"Mixed\""
+    );
+}
+
+#[test]
 fn a_control_capture_with_no_clip_selected_makes_one_and_the_next_adds_to_it() {
     // Rule 2: the selected empty slot.
     let mut app = app_with(project(3));

@@ -1,11 +1,7 @@
 use super::*;
 
 fn bp(time: u64, value: f64, curve: f32) -> Breakpoint {
-    Breakpoint {
-        time: BeatTime(time),
-        value,
-        curve,
-    }
+    Breakpoint::new(BeatTime(time), value).curved(curve)
 }
 fn line(points: &[(u64, f64)]) -> Vec<Breakpoint> {
     points.iter().map(|&(t, v)| bp(t, v, 0.0)).collect()
@@ -309,4 +305,16 @@ fn a_dense_but_smooth_stroke_thins_to_far_fewer_points_within_the_tolerance() {
         );
         assert!((a - b).abs() <= tolerance + 1e-9, "at tick {t}");
     }
+}
+
+#[test]
+fn a_smooth_point_and_those_beside_it_stay() {
+    let mut points: Vec<_> = (0..=8)
+        .map(|i| Breakpoint::new(BeatTime(i * 100), i as f64).with_rest([1.0]))
+        .collect();
+    points[4] = points[4].clone().smooth();
+    let numbers = [(0.5, Axis::Continuous), (0.5, Axis::Continuous)];
+    let out = simplify_whole_points(&points, everything(), &numbers);
+    let times: Vec<_> = out.iter().map(|p| p.time.ticks()).collect();
+    assert_eq!(times, [0, 300, 400, 500, 800]);
 }

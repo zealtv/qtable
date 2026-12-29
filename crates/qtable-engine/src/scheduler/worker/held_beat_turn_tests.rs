@@ -37,11 +37,7 @@ fn project() -> Project {
             },
             points: points
                 .iter()
-                .map(|&(time, value)| Breakpoint {
-                    time: BeatTime(time.into()),
-                    value,
-                    curve: 0.0,
-                })
+                .map(|&(time, value)| Breakpoint::new(BeatTime(time.into()), value))
                 .collect(),
         })
     };

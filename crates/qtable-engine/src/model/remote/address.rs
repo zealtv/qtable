@@ -18,6 +18,17 @@ pub fn control_address(control: &ControlRef) -> String {
                 field.field.0
             )
         }
+        ControlRef::Handle { control, handle } => {
+            let p = &control.parameter;
+            format!(
+                "{ROOT}/tracks/by-id/{}/devices/{}/parameters/{}/arguments/{}/handles/{}",
+                p.track.0,
+                device(p.device),
+                p.key.0,
+                control.field.0,
+                handle_leaf(*handle)
+            )
+        }
         ControlRef::Event { track, event } => format!(
             "{ROOT}/tracks/by-id/{}/devices/by-id/{}/events/{}/fire",
             track.0, event.device.0, event.key.0
@@ -48,6 +59,27 @@ pub fn control_address(control: &ControlRef) -> String {
         ControlRef::TrackSolo(track) => format!("{ROOT}/tracks/by-id/{}/solo", track.0),
         ControlRef::Transport(control) => format!("{ROOT}/transport/{}", transport_leaf(*control)),
     }
+}
+
+fn handle_leaf(handle: Handle) -> String {
+    match handle {
+        Handle::Hue => "hue/value".into(),
+        Handle::Saturation => "saturation/value".into(),
+        Handle::Brightness => "brightness/value".into(),
+        Handle::Slide => "slide/value".into(),
+        Handle::Chip(place) => format!("chips/{place}/fire"),
+    }
+}
+
+fn parse_handle_leaf(leaf: &[&str]) -> Option<Handle> {
+    if let ["chips", place, "fire"] = leaf {
+        return Some(Handle::Chip(place.parse().ok()?));
+    }
+    let leaf = leaf.join("/");
+    let named = Handle::COLOUR.into_iter().chain([Handle::Slide]);
+    named
+        .into_iter()
+        .find(|handle| handle_leaf(*handle) == leaf)
 }
 
 fn scene_leaf(control: SceneNavigation) -> &'static str {
@@ -155,12 +187,31 @@ pub fn parse_control_address(text: &str) -> Option<ControlRef> {
                     "arguments",
                     argument,
                     "value",
-                ] => argument_ref(
+                ] => ControlRef::Argument(field_ref(
                     track,
                     DeviceRef::Chain(DeviceId(id(device)?)),
                     key(parameter)?,
                     key(argument)?,
-                ),
+                )),
+                [
+                    "devices",
+                    "by-id",
+                    device,
+                    "parameters",
+                    parameter,
+                    "arguments",
+                    argument,
+                    "handles",
+                    leaf @ ..,
+                ] => ControlRef::Handle {
+                    control: field_ref(
+                        track,
+                        DeviceRef::Chain(DeviceId(id(device)?)),
+                        key(parameter)?,
+                        key(argument)?,
+                    ),
+                    handle: parse_handle_leaf(leaf)?,
+                },
                 _ => return None,
             }
         }
@@ -169,18 +220,13 @@ pub fn parse_control_address(text: &str) -> Option<ControlRef> {
     Some(control)
 }
 
-fn argument_ref(
-    track: TrackId,
-    device: DeviceRef,
-    parameter: String,
-    argument: String,
-) -> ControlRef {
-    ControlRef::Argument(FieldRef {
+fn field_ref(track: TrackId, device: DeviceRef, parameter: String, argument: String) -> FieldRef {
+    FieldRef {
         parameter: ParameterRef {
             track,
             device,
             key: ParameterKey(parameter),
         },
         field: FieldKey(argument),
-    })
+    }
 }

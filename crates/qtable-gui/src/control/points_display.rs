@@ -52,6 +52,8 @@ const DASHED_DIM: f32 = 0.2;
 const INSET: f32 = 2.0;
 /// The square on a cross, and the node on a ring, in px.
 const SQUARE: f32 = 8.0;
+/// How far a place's handle reaches from its middle, its line included.
+pub(super) const HANDLE_REACH: f32 = SQUARE / 2.0 + 0.5;
 const NODE: f32 = 7.0;
 /// The least distance of a ring's node from the cross, so a ring of no radius can still be grown.
 const NODE_CLEAR: f32 = 11.0;
@@ -404,7 +406,7 @@ fn line<'a>(colour: Color, width: f32) -> Stroke<'a> {
 }
 
 /// `at` on the middle of a pixel, so a 1 px line through it is crisp.
-fn crisp(at: Point) -> Point {
+pub(super) fn crisp(at: Point) -> Point {
     Point::new(at.x.floor() + 0.5, at.y.floor() + 0.5)
 }
 
@@ -420,7 +422,7 @@ fn halo_and_edge(frame: &mut Frame, square: Rectangle, halo: Color, ink: Color) 
 }
 
 /// Two lines as one shape, each from an end to the next, so that where they cross isn't drawn twice.
-fn cross(frame: &mut Frame, ends: [Point; 4], ink: Color) {
+pub(super) fn cross(frame: &mut Frame, ends: [Point; 4], ink: Color) {
     let pixels = frame.pixels();
     let path = Path::new(|path| {
         for pair in ends.chunks(2) {
@@ -429,6 +431,23 @@ fn cross(frame: &mut Frame, ends: [Point; 4], ink: Color) {
         }
     });
     frame.stroke(&path, line(ink, pixels.line(1.0)));
+}
+
+/// The handle of a place: an open square with a cross in it, its middle at `centre` (`crisp`), in `ink`
+/// on a drawing whose ground is `ground`.
+pub(super) fn place_handle(frame: &mut Frame, centre: Point, ground: Color, ink: Color) {
+    let boxed = square(centre, SQUARE);
+    let arm = SQUARE / 2.0;
+    let arms = [
+        Point::new(centre.x - arm, centre.y),
+        Point::new(centre.x + arm, centre.y),
+        Point::new(centre.x, centre.y - arm),
+        Point::new(centre.x, centre.y + arm),
+    ];
+    frame.outline(boxed, faded(ground, HALO_ALPHA), 3.0);
+    frame.fill_area(boxed, faded(ground, CENTRE_ALPHA));
+    frame.outline(boxed, ink, 1.0);
+    cross(frame, arms, ink);
 }
 
 /// The layer under the points: the box, the room and its figures.
@@ -554,18 +573,7 @@ fn paint_guide(
         ];
         cross(frame, ends, faded(theme.display_held, THROUGH_ALPHA));
     }
-    let boxed = square(centre, SQUARE);
-    let arm = SQUARE / 2.0;
-    let arms = [
-        Point::new(centre.x - arm, centre.y),
-        Point::new(centre.x + arm, centre.y),
-        Point::new(centre.x, centre.y - arm),
-        Point::new(centre.x, centre.y + arm),
-    ];
-    frame.outline(boxed, halo, 3.0);
-    frame.fill_area(boxed, faded(theme.display_background, CENTRE_ALPHA));
-    frame.outline(boxed, ink(Handle::Centre), 1.0);
-    cross(frame, arms, ink(Handle::Centre));
+    place_handle(frame, centre, theme.display_background, ink(Handle::Centre));
     let node = square(crisp(on.node), NODE - 1.0);
     let filled = if dragged == Some(Handle::Ring) {
         theme.display_held

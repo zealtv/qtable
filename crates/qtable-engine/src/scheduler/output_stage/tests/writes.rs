@@ -95,11 +95,7 @@ fn enveloped(delay_ms: f64) -> Writing {
         region: None,
         target: ArgumentRef::probe_level(TrackId(1)),
         points: [(0, 0.0), (960, 1.0)]
-            .map(|(time, value)| Breakpoint {
-                time: BeatTime(time),
-                value,
-                curve: 0.0,
-            })
+            .map(|(time, value)| Breakpoint::new(BeatTime(time), value))
             .to_vec(),
     }));
     p.scenes = vec![Scene {

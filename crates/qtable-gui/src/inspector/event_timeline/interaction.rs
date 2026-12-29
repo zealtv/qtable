@@ -181,6 +181,7 @@ impl Timeline {
                             moved: false,
                             time_scale: layout.axis.ticks_per_px(),
                             value_scale: 0.0,
+                            row: 0,
                         });
                         return Some(canvas::Action::request_redraw().and_capture());
                     }
@@ -368,12 +369,12 @@ impl Timeline {
                 let local = Point::new(position.x - bounds.x, position.y - bounds.y);
                 let keys = self.keys();
                 let drag = state.point.as_mut()?;
-                let lane = self.lane(drag.row, &layout)?;
+                let lane = self.number_lane(drag.row, drag.number, &layout)?;
                 drag.gesture.drag(&lane, local, keys);
                 let text = drag
                     .gesture
                     .readout(&lane)
-                    .and_then(|r| self.readout(drag.row, r));
+                    .and_then(|r| self.readout((drag.row, drag.number), r));
                 if drag.gesture.previewing() {
                     state.last_alt = None;
                 }
@@ -396,8 +397,9 @@ impl Timeline {
                             "Unlinked · one shot · edit in One lane".into()
                         });
                     }
-                    let value = self.lane(row, &layout)?.hover(point)?;
-                    self.envelope(row).map(|e| e.value_text(value))
+                    let (number, _) = self.under(row, &layout, point)?;
+                    let read = self.number_lane(row, number, &layout)?.hover(point)?;
+                    self.readout((row, number), read)
                 });
                 Some(self.hover_action(state, text))
             }
@@ -410,7 +412,7 @@ impl Timeline {
                 });
                 let marker = drag.gesture.marker_click(at);
                 let commit = self
-                    .lane(drag.row, &layout)
+                    .number_lane(drag.row, drag.number, &layout)
                     .and_then(|lane| drag.gesture.release(&lane, at, self.keys()));
                 Some(match commit {
                     Some(commit) => {
@@ -572,24 +574,26 @@ impl Timeline {
         if point.x < layout.label || point.y < RULER_HEIGHT {
             return None;
         }
-        let click = |lane, under| {
-            canvas::Action::publish(Message::Timeline(Action::ContentMenu(menu::Click {
+        let click = |(lane, under), number| {
+            let menu = Action::ContentMenu(menu::Click {
                 key: self.key,
                 revision: self.context.revision,
                 lane,
                 under,
-            })))
-            .and_capture()
+            });
+            let row = layout.lane_at(point, &self.model);
+            let menu = self.on_row(row.map(|row| (row, number)), menu);
+            canvas::Action::publish(Message::Timeline(menu)).and_capture()
         };
         if let Some(index) = layout.hit(point, &self.clip.events, &self.model) {
             let lane = lanes::Identity::of_hit(&self.clip.events[index].definition);
-            return Some(click(lane, menu::Under::Hit(index)));
+            return Some(click((lane, menu::Under::Hit(index)), 0));
         }
         let row = layout.lane_at(point, &self.model)?;
         let space = menu::Under::Space(self.range_time(layout, point.x));
         match &self.model.rows[row].kind {
             RowKind::Event { reference, .. } => {
-                Some(click(lanes::Identity::of_hit(reference), space))
+                Some(click((lanes::Identity::of_hit(reference), space), 0))
             }
             // A group's empty space names no one row; drawing there waits for the device's
             // selected row.
@@ -598,11 +602,12 @@ impl Timeline {
             RowKind::Envelope(envelope) if envelope.region.is_some() => None,
             RowKind::Envelope(envelope) => {
                 let lane = lanes::Identity::Envelope(envelope.target.clone());
-                let under = match self.lane(row, layout)?.hit(point) {
+                let (number, hit) = self.under(row, layout, point)?;
+                let under = match hit {
                     super::super::point_gesture::Hit::Point(index) => menu::Under::Point(index),
                     _ => space,
                 };
-                Some(click(lane, under))
+                Some(click((lane, under), number))
             }
         }
     }
@@ -627,11 +632,11 @@ impl Timeline {
         if self.envelope(row)?.region.is_some() {
             return Some(canvas::Action::request_redraw().and_capture());
         }
-        let lane = self.lane(row, layout)?;
+        let (number, hit) = self.under(row, layout, at)?;
+        let lane = self.number_lane(row, number, layout)?;
         let target = self.point_target(row)?;
         let keys = self.keys();
         let identity = lanes::Identity::Envelope(target.target.clone());
-        let hit = lane.hit(at);
         if keys.shift
             && let super::super::point_gesture::Hit::Point(index) = hit
         {
@@ -654,6 +659,7 @@ impl Timeline {
                 moved: false,
                 time_scale: layout.axis.ticks_per_px(),
                 value_scale: 1.0 / f64::from(lane.plot.height),
+                row: number,
             });
         }
         if keys.alt && !region {
@@ -687,6 +693,7 @@ impl Timeline {
         state.point = Gesture::press(&lane, at, keys, selected).map(|gesture| PointDrag {
             gesture,
             row,
+            number,
             lane: target,
         });
         Some(canvas::Action::request_redraw().and_capture())
@@ -713,14 +720,28 @@ impl Timeline {
         state.last_click = None;
         state.last_alt = None;
         let keys = self.keys();
+        let mut number = 0;
         let painting = match &self.model.rows[row].kind {
             RowKind::Envelope(envelope) => {
                 // An unlinked lane is read-only in this view (design section 2).
                 if envelope.region.is_some() {
                     return Some(canvas::Action::request_redraw().and_capture());
                 }
-                let lane = self.lane(row, layout)?;
-                super::super::draw::Painting::envelope(&lane, envelope.threshold, keys, at)
+                number = self.under(row, layout, at)?.0;
+                if envelope.row.banded() {
+                    number = super::super::lane_row::paint::drawn(
+                        &self.number_lanes(row, layout),
+                        at,
+                        number,
+                    );
+                }
+                let lane = self.number_lane(row, number, layout)?;
+                if lane.is_strip() {
+                    // It has no height to draw a value at.
+                    return Some(canvas::Action::request_redraw().and_capture());
+                }
+                let threshold = envelope.thresholds[number];
+                super::super::draw::Painting::envelope(&lane, threshold, keys, at)
             }
             RowKind::Event { reference, .. } => {
                 let stroke = super::super::draw::HitStroke::new(
@@ -736,7 +757,11 @@ impl Timeline {
             }
             RowKind::Group(_) => return None,
         };
-        state.paint = Some(Paint { row, painting });
+        state.paint = Some(Paint {
+            row,
+            number,
+            painting,
+        });
         Some(canvas::Action::request_redraw().and_capture())
     }
     fn follow_paint(&self, state: &mut State, at: Point, layout: &Layout) {
@@ -744,7 +769,7 @@ impl Timeline {
         let Some(paint) = &mut state.paint else {
             return;
         };
-        let lane = self.lane(paint.row, layout);
+        let lane = self.number_lane(paint.row, paint.number, layout);
         paint
             .painting
             .push(lane.as_ref(), at, layout.ticks_at(at.x), keys);
@@ -752,8 +777,12 @@ impl Timeline {
     /// The stroke as the one action its release publishes.
     fn paint_action(&self, paint: Paint) -> Option<Action> {
         use super::super::draw::Outcome;
-        let Paint { row, painting } = paint;
-        Some(Action::Draw(match painting.finish()? {
+        let Paint {
+            row,
+            number,
+            painting,
+        } = paint;
+        let draw = Action::Draw(match painting.finish()? {
             Outcome::Points(replacement) => Draw::Points {
                 lane: self.point_target(row)?,
                 replacement,
@@ -775,7 +804,8 @@ impl Timeline {
                 index,
                 revision: self.context.revision,
             }),
-        }))
+        });
+        Some(self.on_row(Some((row, number)), draw))
     }
     pub(super) fn range_time(&self, layout: &Layout, x: f32) -> BeatTime {
         let ticks = layout.axis.unclamped_ticks_at(x).max(0.0);
@@ -801,7 +831,9 @@ impl Timeline {
         let drag = content::Drag::new(self.key, at, self.range_time(layout, at.x), lanes);
         let selection = drag.selection.clone();
         state.range = Some(drag);
-        canvas::Action::publish(Message::Timeline(Action::Content(selection))).and_capture()
+        let number = self.under(row, layout, at).map(|(number, _)| (row, number));
+        let action = self.on_row(number, Action::Content(selection));
+        canvas::Action::publish(Message::Timeline(action)).and_capture()
     }
     fn preview_drag(drag: &mut Drag, layout: &Layout, x: f32, grid: Grid) {
         let delta = x - drag.origin_x;

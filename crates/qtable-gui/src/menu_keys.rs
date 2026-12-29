@@ -34,6 +34,9 @@ pub(crate) fn is_open(app: &App) -> bool {
                 | Overlay::SectionsMenu
                 | Overlay::Chooser(_)
                 | Overlay::MeterPopup(_)
+                | Overlay::Picker(_)
+                | Overlay::LanePicker(_)
+                | Overlay::HitPicker(_)
                 | Overlay::MonitorMessage(_)
         )
     )
@@ -43,8 +46,14 @@ fn rows(app: &App) -> Option<Rows> {
     match &app.overlay {
         Some(Overlay::Context(open)) => Some(crate::context_menu::rows(app, open)),
         Some(Overlay::SectionsMenu) => Some(crate::sections_menu::rows()),
-        // A popup of readings: no row to reach, but it still holds the keyboard until Escape.
-        Some(Overlay::MeterPopup(_)) => Some(Rows {
+        // No row to reach, but it still holds the keyboard until Escape: a popup of readings, or a
+        // colour's picker, whose parts have taken the keys they use.
+        Some(
+            Overlay::MeterPopup(_)
+            | Overlay::Picker(_)
+            | Overlay::LanePicker(_)
+            | Overlay::HitPicker(_),
+        ) => Some(Rows {
             presses: Vec::new(),
             current: None,
         }),
@@ -76,6 +85,12 @@ pub(crate) fn keyboard(
     if matches!(key.as_ref(), Key::Named(Named::Escape)) {
         app.close_overlay();
         return Some(Task::none());
+    }
+    if matches!(key.as_ref(), Key::Named(Named::Tab))
+        && let Some(figure) =
+            crate::device_chain::surface_face::colour::next_figure(app, modifiers.shift())
+    {
+        return Some(figure);
     }
     if !ignored {
         return None;

@@ -35,6 +35,7 @@ fn type_of(value: &OscArgument) -> FieldType {
         OscArgument::Float(_) => Float,
         OscArgument::Bool(_) => Bool,
         OscArgument::String(_) => Text,
+        OscArgument::Colour(_) => FieldType::Colour,
     }
 }
 
@@ -230,6 +231,7 @@ fn what_some_track_accepts_is_accepted_with_none_and_a_send_agrees_with_the_typi
                         Float => f(0.5),
                         Bool => super::super::OscArgument::Bool(true),
                         Text => s("add"),
+                        FieldType::Colour => OscArgument::Colour(Rgba::BLACK),
                     };
                     let values = [value(a), value(b)];
                     for count in 0..4 {

@@ -147,7 +147,7 @@ message    = [ "abs" ] address { argument }
 address    = "/" part { "/" part }
 part       = { text | "{" expression "}" }
 argument   = "{" expression "}" | quoted | word
-word       = "true" | "false" | integer | float | text
+word       = "true" | "false" | integer | float | colour | text
 
 expression = sum
 sum        = product { ( "+" | "-" ) product }
@@ -170,6 +170,7 @@ time       = "clip.phase" | "clip.beat" | "set.beat" | "set.tempo"
 
 integer    = [ "+" | "-" ] digit { digit }
 float      = a number with a point or an exponent: 0.5  .5  5.  1e3  -0.25
+colour     = "#" and six or eight hex digits: #FF8800  #FF880080
 name       = text with no space, comma, semicolon, quote, bracket or brace
 quoted     = '"' characters '"'            ; \" and \\ inside
 key        = lowercase letters, digits, "_" and "-"
@@ -210,7 +211,7 @@ The rest:
 
 ## Values and types
 
-A message sends four kinds of value, and an expression gives one of them:
+A message sends five kinds of value. An expression gives one of the first four, or a colour where it only reads one:
 
 | Type | Written | Notes |
 | --- | --- | --- |
@@ -218,6 +219,11 @@ A message sends four kinds of value, and an expression gives one of them:
 | Float | `1.0`, `.5`, `1e3` | A 32-bit number. Any point or exponent makes a Float. |
 | String | `intro`, `"two words"`, `"1"` | A bare word, or quoted to hold a space or to keep a number as text. |
 | Bool | `true`, `false` | As a plain argument only; see below. |
+| Colour | `#FF8800`, `#FF880080` | OSC's `r`. As a plain argument only. The last two digits of eight are the alpha; with six it is full. |
+
+`#` with any other number of digits, or with a letter past F, is a String (`#F80`, `#cue`). To send a colour's digits as
+text, quote them: `"#FF8800"`. Inside an expression a colour is always text: `{pick(#FF8800, #0080FF)}` sends a String,
+while `surface.glow = pick(#FF8800, #0080FF)` sets a colour. A message saved by qtable 4.9 or earlier goes on sending the text it sent, and now shows it in quotes.
 
 In an address everything becomes text, so there the only question is whether each value makes a valid
 address part.
@@ -511,7 +517,11 @@ Copy Reference writes `surface.`.
 - **Which value:** the one in force at the hit's own beat: a hand's move if one holds the control, else
   the clip's envelope there, else the stored value. A move made a moment before the hit still counts.
 - **Which type:** the parameter's own, after its range and conversion, as the Surface sends it. A Float
-  sends a Float, a Toggle on an Int sends 0 or 1, an Enum sends the chosen option's value.
+  sends a Float, a Toggle on an Int sends 0 or 1, an Enum sends the chosen option's value. A colour in one argument
+  sends the colour when the read stands alone, `{surface.glow}`; inside a larger expression it is its text, `#FF8800`.
+  A Colour's text there has six digits while its alpha is full, and eight otherwise: `#FF880080`.
+- **A control over several arguments** (an XY pad, a colour of three or four numbers, a span) is read an argument at a
+  time, by the argument's key: `{surface.pos.x} {surface.pos.y}` sends both of a pad's.
 - **Which Surface:** the one on the clip's track that has the key, wherever it sits in the chain. A clip
   copied to another track reads that track's Surface.
 - **Two Surfaces with the same key:** name the one you mean by the name on its title bar, in quotes:
@@ -693,6 +703,7 @@ surface.blend = screen                 choose an Enum's option
 surface.blend += 1                     an Enum's next option
 surface.pan += rand(-0.1, 0.1)         a random walk
 surface.pos.y += 0.1                   one argument of several
+surface.glow = #FF8800                 a colour held in one argument
 var.box = 12                          point the Surface at box 12
 ```
 
@@ -720,7 +731,8 @@ envelope takes a control from its envelope, and Surface controls sets an Enum, a
   `surface.step = (surface.step + 1) % 8`.
 - **By kind of control.** A number takes a number. A Toggle takes `true` or `false`, or a number (0 is
   off). An Enum takes one of its options' values with `=`, and steps through its options with `+=` and
-  `-=`, stopping at the ends; `*=` and `/=` are refused there. A variable whose values are one range
+  `-=`, stopping at the ends; `*=` and `/=` are refused there. A colour in one argument takes `=` and a colour, in quotes or not.
+  On a span, a low set above the high stops at the high, and a high set below the low stops at the low. A variable whose values are one range
   (`0..48`) is a number; one with a list of values is a choice, as an Enum is. A control or a variable
   that holds whole numbers rounds each write to one, so `+= 0.4` leaves it where it stands.
 - **When.** Each hit that plays runs the line once, at the hit's own beat, however many outputs the track

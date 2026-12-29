@@ -85,11 +85,7 @@ fn setup() -> Project {
             points: [0, 480, 960]
                 .into_iter()
                 .enumerate()
-                .map(|(i, time)| Breakpoint {
-                    time: BeatTime(time),
-                    value: i as f64 * 0.4,
-                    curve: 0.25,
-                })
+                .map(|(i, time)| Breakpoint::new(BeatTime(time), i as f64 * 0.4).curved(0.25))
                 .collect(),
         })
     };

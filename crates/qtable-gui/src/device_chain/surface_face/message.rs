@@ -10,6 +10,7 @@ use super::{overview, surface};
 use crate::app::App;
 use crate::control::device_layout;
 use crate::control::path_readout::{Boxed, Note, Sends};
+use crate::control::steady::Room;
 use crate::control_focus::{ControlOwner, View};
 use crate::drafts::{ControlId, SurfaceField};
 use crate::info::{EntryRef, Id, Subject};
@@ -173,6 +174,7 @@ fn variable_line(
             ink: ArgumentInk::Text,
             variable: None,
             shown: None,
+            room: Room::of_variable(&variable.values, None),
         }],
         trigger: None,
         editable: false,

@@ -1,0 +1,372 @@
+#![enable(implicit_some)]
+(
+    version: 31,
+    project: (
+        tempo: (120.0),
+        time_signature: (
+            numerator: 4,
+            denominator: 4,
+        ),
+        global_quantisation: Value(Bars(1)),
+        follow_actions_enabled: true,
+        random_seed: 0,
+        next_colour_index: 0,
+        outputs: [
+            (
+                id: (9),
+                kind: Output,
+                name: "Room",
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                slots: [],
+                output: (
+                    destination: (
+                        host: "127.0.0.1",
+                        port: 9000,
+                        mode: Unicast,
+                    ),
+                ),
+            ),
+        ],
+        tracks: [
+            (
+                id: (1),
+                name: "Voices",
+                route: Outputs([
+                    (9),
+                ]),
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (1),
+                        name: "One",
+                        expanded: true,
+                        kind: Surface((
+                            definition: (1),
+                            path: "/voice/1",
+                            values: {
+                                ("glow"): {
+                                    ("bri"): 255.0,
+                                    ("clear"): 1.0,
+                                    ("hue"): 0.0,
+                                    ("sat"): 0.0,
+                                },
+                                ("place"): {
+                                    ("on"): 0.0,
+                                    ("x"): 0.25,
+                                    ("y"): 0.0,
+                                },
+                            },
+                        )),
+                    ),
+                    (
+                        id: (2),
+                        name: "Two",
+                        expanded: true,
+                        kind: Surface((
+                            definition: (1),
+                            path: "/voice/2",
+                            values: {
+                                ("glow"): {
+                                    ("bri"): 255.0,
+                                    ("clear"): 1.0,
+                                    ("hue"): 0.0,
+                                    ("sat"): 0.0,
+                                },
+                                ("place"): {
+                                    ("on"): 0.0,
+                                    ("x"): 0.75,
+                                    ("y"): 0.0,
+                                },
+                            },
+                        )),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: (
+                            id: (1),
+                            name: "Across",
+                            colour: (
+                                red: 235,
+                                green: 197,
+                                blue: 206,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            lanes: [
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "place",
+                                        field: ("x"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            time: 4.0,
+                                            value: 1.0,
+                                        ),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((1)),
+                                        parameter: "place",
+                                        field: ("y"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: -1.0,
+                                        ),
+                                        (
+                                            time: 4.0,
+                                            value: 0.5,
+                                        ),
+                                    ],
+                                )),
+                            ],
+                            events: [],
+                        ),
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+        ],
+        scenes: [
+            (
+                id: (1),
+                name: "One",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+        ],
+        main: (
+            id: (0),
+            kind: Main,
+            name: "Main",
+            route: Outputs([]),
+            colour: (
+                red: 70,
+                green: 70,
+                blue: 70,
+            ),
+            delay_ms: 0.0,
+            mixer: (
+                active: true,
+                solo: false,
+            ),
+            slots: [],
+            output: (
+                destination: (
+                    host: "127.0.0.1",
+                    port: 9000,
+                    mode: Unicast,
+                ),
+            ),
+        ),
+        mappings: [
+            (
+                id: (1),
+                source: Midi((
+                    channel: 1,
+                    message: Cc(20),
+                )),
+                control: Handle(
+                    control: (
+                        parameter: (
+                            track: (1),
+                            device: Chain((1)),
+                            key: "glow",
+                        ),
+                        field: ("hue"),
+                    ),
+                    handle: Hue,
+                ),
+                min: 0.0,
+                max: 360.0,
+                mode: Absolute,
+                takeover: PickUp,
+            ),
+            (
+                id: (2),
+                source: Midi((
+                    channel: 1,
+                    message: Note(36),
+                )),
+                control: Handle(
+                    control: (
+                        parameter: (
+                            track: (1),
+                            device: Chain((1)),
+                            key: "glow",
+                        ),
+                        field: ("hue"),
+                    ),
+                    handle: Chip(2),
+                ),
+                min: 0.0,
+                max: 1.0,
+                mode: Absolute,
+                takeover: r#None,
+            ),
+        ],
+        definitions: [
+            (
+                id: (1),
+                name: "Room",
+                parameters: [
+                    (
+                        key: ("place"),
+                        name: "Place",
+                        path: Relative("/place"),
+                        fields: [
+                            (
+                                key: ("on"),
+                                name: "On",
+                                value_type: Int,
+                                control: Toggle,
+                                range: (0.0, 1.0),
+                                default: Int(0),
+                            ),
+                            (
+                                key: ("x"),
+                                name: "X",
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.0),
+                                joint: (
+                                    kind: Xy,
+                                    takes: Arguments(2),
+                                    press: Drag,
+                                    release: Spring,
+                                    lane: Each,
+                                ),
+                            ),
+                            (
+                                key: ("y"),
+                                name: "Y",
+                                value_type: Float,
+                                control: Dial,
+                                range: (-1.0, 1.0),
+                                default: Float(0.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("glow"),
+                        name: "Glow",
+                        path: Relative("/glow"),
+                        fields: [
+                            (
+                                key: ("hue"),
+                                name: "Hue",
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 360.0),
+                                default: Float(0.0),
+                                joint: (
+                                    kind: Colour((
+                                        size: Swatch,
+                                        model: Hsv,
+                                    )),
+                                    takes: Arguments(4),
+                                    lane: Each,
+                                    palette: [
+                                        (
+                                            hue: 32.0,
+                                            saturation: 1.0,
+                                            brightness: 1.0,
+                                        ),
+                                        None,
+                                        (
+                                            hue: 235.0,
+                                            saturation: 0.85,
+                                            brightness: 1.0,
+                                            alpha: 0.5,
+                                        ),
+                                    ],
+                                ),
+                            ),
+                            (
+                                key: ("sat"),
+                                name: "Sat",
+                                value_type: Int,
+                                control: Dial,
+                                range: (0.0, 255.0),
+                                default: Int(0),
+                            ),
+                            (
+                                key: ("bri"),
+                                name: "Bri",
+                                value_type: Int,
+                                control: Dial,
+                                range: (0.0, 255.0),
+                                default: Int(255),
+                            ),
+                            (
+                                key: ("clear"),
+                                name: "Clear",
+                                value_type: Float,
+                                control: NumberBox,
+                                range: (0.0, 1.0),
+                                default: Float(1.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
+            ),
+        ],
+    ),
+)

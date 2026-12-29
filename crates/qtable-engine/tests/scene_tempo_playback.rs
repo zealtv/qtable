@@ -169,11 +169,7 @@ fn an_envelope_follows_a_follow_launched_scenes_tempo() {
         region: None,
         points: [(0, 0.2), (8 * BEAT, 0.2), (8 * BEAT, 0.9)]
             .into_iter()
-            .map(|(time, value)| Breakpoint {
-                time: BeatTime(time),
-                value,
-                curve: 0.0,
-            })
+            .map(|(time, value)| Breakpoint::new(BeatTime(time), value))
             .collect(),
     }));
     p.validate().unwrap();

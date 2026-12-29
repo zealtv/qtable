@@ -266,6 +266,7 @@ fn argument_text(value: &OscArgument) -> String {
         OscArgument::Float(v) => format!("f{v:?}#{:08x}", v.to_bits()),
         OscArgument::String(v) => format!("s{v:?}"),
         OscArgument::Bool(v) => format!("b{v}"),
+        OscArgument::Colour(v) => format!("r{v}"),
     }
 }
 

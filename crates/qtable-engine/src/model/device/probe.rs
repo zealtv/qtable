@@ -282,6 +282,7 @@ impl ProbeDevice {
                 value_type,
                 control,
                 options: Cow::Borrowed(options),
+                alpha: true,
                 threshold: if level {
                     self.level_output.threshold
                 } else {
@@ -301,6 +302,7 @@ impl ProbeDevice {
             // A Level over 0 to 1 takes the stored mapping; the plain Probe sends Level as it is.
             mapping: (level && self.level_only).then_some(self.level_output.mapping),
             enabled: true,
+            spans: Vec::new(),
         })
     }
 }

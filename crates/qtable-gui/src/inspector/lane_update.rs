@@ -39,6 +39,7 @@ pub(crate) fn handle(app: &mut App, message: Message) -> Option<Message> {
         Message::PointValue(track, slot, value) => {
             event_editor::choose_value(app, track, slot, value)
         }
+        Message::PointWay(track, slot, way) => event_editor::choose_way(app, track, slot, way),
         Message::RemoveEvent(track, slot, event) => event_editor::remove(app, track, slot, event),
         Message::Argument(track, slot, index, argument, kind, raw) => {
             let key = field_key(

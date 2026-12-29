@@ -284,6 +284,7 @@ fn one_reading_of_the_published_automation_serves_every_reader() {
             field: target.clone(),
             value: 0.8,
             state,
+            clip: None,
         }]
     };
     for (state, expected, overridden) in [
@@ -369,6 +370,7 @@ fn release_to_saved_base_overrides_a_moving_effective_value_on_the_face() {
             field,
             value: 0.75,
             state: qtable_engine::scheduler::AutomationState::Following,
+            clip: None,
         });
     let revision = app.engine.project_revision();
     face(&mut app, Action::Value(key, base, true));
@@ -382,6 +384,7 @@ fn hold_at(app: &mut App, field: &FieldRef, value: f64) {
         field: field.clone(),
         value,
         state: qtable_engine::scheduler::AutomationState::Held,
+        clip: None,
     }];
 }
 
@@ -451,6 +454,7 @@ fn drive(app: &mut App, field: &FieldRef, state: qtable_engine::scheduler::Autom
             field: field.clone(),
             value: 0.5,
             state,
+            clip: None,
         });
 }
 
@@ -531,7 +535,7 @@ fn re_enable_is_offered_on_every_face_control_menu_only_while_overridden() {
         assert!(enabled, "overridden");
         assert!(matches!(
             message,
-            Message::ReEnableAutomation(Some(ref sent)) if *sent == field
+            Message::ReEnableAutomation(Some(ref sent)) if sent[..] == [field.clone()]
         ));
     }
 }
@@ -561,7 +565,7 @@ fn choosing_re_enable_closes_the_menu_and_sends_the_command() {
         },
     ));
     let field = argument(&app, track, &key);
-    let _ = crate::update::update(&mut app, Message::ReEnableAutomation(Some(field)));
+    let _ = crate::update::update(&mut app, Message::ReEnableAutomation(Some(vec![field])));
     assert!(app.overlay.is_none());
     let _ = crate::update::update(&mut app, Message::ReEnableAutomation(None));
 }

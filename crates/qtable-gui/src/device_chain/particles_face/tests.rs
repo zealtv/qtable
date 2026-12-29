@@ -288,6 +288,7 @@ fn an_envelope_on_motion_moves_the_dials_with_the_tabs() {
         field: super::reference(track, device, P::Motion),
         value: 2.0,
         state: qtable_engine::scheduler::AutomationState::Following,
+        clip: None,
     }];
     assert_eq!(
         drawn_parameters(&app, device),
@@ -311,6 +312,7 @@ fn an_envelope_on_clear_reads_cleared_in_the_state_word() {
         field: super::reference(track, device, P::Clear),
         value: 1.0,
         state: qtable_engine::scheduler::AutomationState::Following,
+        clip: None,
     }];
     assert_eq!(values(&app, device).clear, 0.0);
     assert_eq!(word(&app), "Cleared");
@@ -948,6 +950,7 @@ fn an_envelope_holds_particles_off_and_the_switch_overrides_it() {
         field: field.clone(),
         value: 0.0,
         state: AutomationState::Following,
+        clip: None,
     }];
     let word = |app: &App| {
         let (track, particles) = super::particles_of(app, device).unwrap();
@@ -1110,6 +1113,7 @@ fn the_display_redraws_for_new_points_or_a_guide_that_moved_and_not_for_a_tick()
         field: super::reference(track, device, P::Spread),
         value: 4.0,
         state: qtable_engine::scheduler::AutomationState::Following,
+        clip: None,
     }];
     let moved = scene_of(&app, device);
     assert_ne!(moved, with_points);

@@ -191,7 +191,7 @@ fn the_selected_point_resolves_by_identity_after_an_unrelated_edit() {
     reconcile(&mut app);
     assert_eq!(app.clip_view.editor.point_for(key(&app)), Some(1));
     // Content picks resolve again by lane, time and ordinal after a revision.
-    let draft = field(&app, ClipField::PointValue);
+    let draft = field(&app, ClipField::PointValue(0));
     app.drafts.values.insert(draft, "0.3".into());
     send(&mut app, Inspect::ClipName(TrackId(1), 0, "Renamed".into()));
     assert_eq!(app.clip_view.editor.point_for(key(&app)), Some(1));
@@ -229,22 +229,22 @@ fn a_typed_position_removes_the_neighbours_it_passes_and_clamps_to_the_loop() {
 fn typed_values_validate_as_the_face_does_and_escape_restores_the_shown_value() {
     let mut app = app_with(mixed_project());
     select(&mut app, "opacity", 1);
-    let value = field(&app, ClipField::PointValue);
-    typed(&mut app, ClipField::PointValue, "0.5");
+    let value = field(&app, ClipField::PointValue(0));
+    typed(&mut app, ClipField::PointValue(0), "0.5");
     assert_eq!(points(&app, "opacity")[1], (1200, 0.5));
     let revision = app.project_revision();
     // Not a number: no edit, the draft stays flagged, and the message is in the status bar.
     for bad in ["loud", "NaN"] {
-        typed(&mut app, ClipField::PointValue, bad);
+        typed(&mut app, ClipField::PointValue(0), bad);
         assert_eq!(app.project_revision(), revision, "{bad}");
         assert!(app.drafts.errors.contains_key(&value), "{bad}");
         assert!(app.status.message().is_some(), "{bad}");
     }
     // The refusal names the argument, as the lane header does.
-    typed(&mut app, ClipField::PointValue, "loud");
+    typed(&mut app, ClipField::PointValue(0), "loud");
     assert_eq!(app.status.message(), Some("Enter a valid opacity"));
     // Past the range: its nearest end.
-    typed(&mut app, ClipField::PointValue, "1.5");
+    typed(&mut app, ClipField::PointValue(0), "1.5");
     assert_eq!(points(&app, "opacity")[1], (1200, 1.0));
     let revision = app.project_revision();
     // Escape drops the draft and its error without an edit.
@@ -259,7 +259,7 @@ fn typed_values_validate_as_the_face_does_and_escape_restores_the_shown_value() 
     assert_eq!(points(&app, "opacity")[1].1, 0.75);
     // Typing what is already there is no edit.
     let revision = app.project_revision();
-    typed(&mut app, ClipField::PointValue, "0.75");
+    typed(&mut app, ClipField::PointValue(0), "0.75");
     assert_eq!(app.project_revision(), revision);
     assert!(!app.drafts.values.contains_key(&value));
 }
@@ -268,9 +268,9 @@ fn typed_values_validate_as_the_face_does_and_escape_restores_the_shown_value() 
 fn stepped_values_round_and_discrete_levels_are_chosen() {
     let mut app = app_with(mixed_project());
     select(&mut app, "steps", 1);
-    typed(&mut app, ClipField::PointValue, "3.4");
+    typed(&mut app, ClipField::PointValue(0), "3.4");
     assert_eq!(points(&app, "steps")[1], (1920, 3.0));
-    typed(&mut app, ClipField::PointValue, "9");
+    typed(&mut app, ClipField::PointValue(0), "9");
     assert_eq!(points(&app, "steps")[1].1, 8.0, "8 is the top of the range");
     // A Toggle's press and an Enum's option set a level.
     select(&mut app, "strobe", 0);

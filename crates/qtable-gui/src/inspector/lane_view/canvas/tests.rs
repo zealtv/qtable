@@ -28,6 +28,7 @@ fn lane_for(project: &Project, target: &ArgumentRef) -> OneLane {
         theme: crate::control::LIVE_DARK,
         clip: clip.clone().into(),
         live_chosen: crate::inspector::lane_model::live_value(project, &[], &chosen.field),
+        held: chosen.held(project, &[]),
         model: model.into(),
         live,
         chosen,
@@ -287,7 +288,7 @@ fn the_value_scale_labels_sit_left_of_the_lane_centred_on_their_levels() {
     let plot = lane.plot(Size::new(600.0, 400.0));
     let at = Point::new(LEFT - detail::VALUE_SCALE_INSET, 0.0);
     assert_eq!(
-        lane.scale(&plot),
+        lane.scale(&lane.chosen, &plot),
         [
             ("0.00".to_owned(), Point { y: y(0.0), ..at }),
             ("1.00".to_owned(), Point { y: y(1.0), ..at }),
@@ -295,8 +296,12 @@ fn the_value_scale_labels_sit_left_of_the_lane_centred_on_their_levels() {
     );
     // A Discrete argument names each level while they have room.
     let mode = lane_for(&mixed_project(), &argument("mode", "value"));
-    assert_eq!(mode.scale(&plot).len(), 4);
-    assert!(mode.scale(&plot).iter().all(|(_, p)| p.x < plot.left));
+    assert_eq!(mode.scale(&mode.chosen, &plot).len(), 4);
+    assert!(
+        mode.scale(&mode.chosen, &plot)
+            .iter()
+            .all(|(_, p)| p.x < plot.left)
+    );
 }
 
 #[test]
@@ -1010,3 +1015,9 @@ fn a_zoom_repaints_what_the_lane_keeps_in_a_room_of_the_same_pixels() {
         "the lane keeps lines fitted to the zoom before"
     );
 }
+
+mod coloured;
+mod drawn_path;
+mod pad;
+mod several_numbers;
+mod spanned;

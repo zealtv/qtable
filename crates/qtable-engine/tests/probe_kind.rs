@@ -18,11 +18,7 @@ fn argument(parameter: &str) -> ArgumentRef {
 }
 
 fn point(time: u64, value: f64) -> Breakpoint {
-    Breakpoint {
-        time: BeatTime(time),
-        value,
-        curve: 0.0,
-    }
+    Breakpoint::new(BeatTime(time), value)
 }
 
 /// One track with a Probe device and a clip with a lane on each of its parameters, sending to

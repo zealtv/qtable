@@ -1,7 +1,7 @@
 use super::*;
 use qtable_engine::model::{
-    DefinitionData, DefinitionId, Definitions, Device, DeviceId, DeviceKind, EntryKey, EventDef,
-    FieldKey, FieldType, OscAddress, ParameterDef, SendMode, SurfaceDevice,
+    ColourControl, DefinitionData, DefinitionId, Definitions, Device, DeviceId, DeviceKind,
+    EntryKey, EventDef, FieldKey, FieldType, OscAddress, ParameterDef, SendMode, SurfaceDevice,
 };
 
 const ONE: Shape = shape_of(false, false, 9);
@@ -11,7 +11,12 @@ const LARGE: Shape = shape_of(true, true, 0);
 const DIAL: Shape = shape_of(false, false, 0);
 
 const fn shape_of(wide: bool, full: bool, loss: u32) -> Shape {
-    Shape { wide, full, loss }
+    let columns = 1 + wide as usize;
+    Shape {
+        columns,
+        full,
+        loss,
+    }
 }
 
 /// Every order of up to `most` of `shapes`.
@@ -39,7 +44,7 @@ fn every_order_of_shapes_fills_its_columns_and_reads_in_order() {
         let columns = places.iter().map(|p| p.column + p.columns).max();
         let mut cells = vec![[0; ROWS]; columns.unwrap_or(0)];
         for (place, shape) in places.iter().zip(&shapes) {
-            assert_eq!(place.columns, 1 + usize::from(shape.wide));
+            assert_eq!(place.columns, shape.columns);
             assert!(place.rows == ROWS || !shape.full, "{shapes:?}");
             for column in &mut cells[place.column..place.column + place.columns] {
                 for cell in &mut column[place.row..place.row + place.rows] {
@@ -69,7 +74,7 @@ fn stretched(shapes: &[Shape]) -> Vec<usize> {
 fn fills(shapes: &[Shape], both: usize) -> bool {
     let mut ends = [0; ROWS];
     for (at, shape) in shapes.iter().enumerate() {
-        let columns = 1 + usize::from(shape.wide);
+        let columns = shape.columns;
         if both & (1 << at) != 0 {
             if ends[0] != ends[1] {
                 return false;
@@ -140,7 +145,7 @@ fn a_module_is_as_large_as_what_it_holds() {
     use Kind::{NumberBox as N, Text as T};
     let size = |controls: &[Kind], parameter: bool| {
         let shape = shape(&fields(controls, parameter), parameter);
-        (shape.wide, shape.full)
+        (shape.columns > 1, shape.full)
     };
     let (one, wide, large) = ((false, false), (true, false), (true, true));
     let parameters: [(&[Kind], _); 8] = [
@@ -170,6 +175,41 @@ fn a_module_is_as_large_as_what_it_holds() {
 }
 
 #[test]
+fn a_pad_takes_both_rows_and_the_other_arguments_a_column_beside_it() {
+    use qtable_engine::model::JointKind;
+    let size = |count: usize| {
+        let mut fields = fields(&vec![Kind::NumberBox; count], true);
+        fields[0].joint = Some(JointControl::new(JointKind::Xy, 2));
+        let shape = shape(&fields, true);
+        assert!(shape.full);
+        (shape.columns, alone(&fields).len())
+    };
+    assert_eq!([2, 3, 6, 7].map(size), [(1, 0), (2, 1), (2, 4), (3, 5)]);
+}
+
+#[test]
+fn a_swatch_takes_one_row_until_what_is_beside_it_needs_both() {
+    let colour = |size, others: usize| {
+        let mut all = fields(&vec![Kind::Slider; 3 + others], true);
+        let kind = JointKind::Colour(ColourControl::new(size));
+        all[0].joint = Some(JointControl::new(kind, 3));
+        let Shape { columns, full, .. } = shape(&all, true);
+        (columns, full)
+    };
+    let (swatch, picker) = (ColourSize::Swatch, ColourSize::Picker);
+    let shapes = [0, 1, 2, 3, 5].map(|others| colour(swatch, others));
+    let both = [(2, true), (3, true)];
+    assert_eq!(
+        shapes,
+        [(1, false), (2, false), (2, false), both[0], both[1]]
+    );
+    assert_eq!(
+        [colour(picker, 0), colour(picker, 1)],
+        [(1, true), (2, true)]
+    );
+}
+
+#[test]
 fn a_lone_dial_gains_most_from_both_rows_then_a_list_a_pad_a_slider_and_a_key() {
     let loss = |controls: &[Kind], parameter| shape(&fields(controls, parameter), parameter).loss;
     let ranks = [
@@ -188,7 +228,10 @@ fn a_lone_dial_gains_most_from_both_rows_then_a_list_a_pad_a_slider_and_a_key() 
 #[test]
 fn controls_fill_rows_and_a_text_has_two_places() {
     use Kind::{NumberBox as N, Text as T};
-    let rows_of = |controls: &[Kind], per| rows(&fields(controls, true), per);
+    let rows_of = |controls: &[Kind], per| {
+        let fields = fields(controls, true);
+        rows(&fields, &alone(&fields), per)
+    };
     assert_eq!(rows_of(&[N; 5], 4), [vec![0, 1, 2, 3], vec![4]]);
     assert_eq!(rows_of(&[T, N, N, N], 4), [vec![0, 1, 2], vec![3]]);
     assert_eq!(rows_of(&[N, T, N], 2), [vec![0], vec![1], vec![2]]);

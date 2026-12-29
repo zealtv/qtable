@@ -256,7 +256,7 @@ pub fn no_references(_: &Reference) -> Option<ReadValue> {
 }
 
 /// One argument of a message lane: a typed value, or an expression worked out at each send.
-/// The four values store as an event's arguments do (`Int(1)`), and an expression as its
+/// The values store as an event's arguments do (`Int(1)`), and an expression as its
 /// text: `Expr("rand(0.2, 0.8)")`, a reference too: `Expr("target.opacity")`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum MessageArgument {
@@ -264,6 +264,8 @@ pub enum MessageArgument {
     Float(f32),
     String(String),
     Bool(bool),
+    /// Written `#FF8800`, or `#FF8800CC` with alpha (format 31).
+    Colour(Rgba),
     Expr(Expression),
 }
 
@@ -275,6 +277,7 @@ impl MessageArgument {
             Self::Float(value) => OscArgument::Float(*value),
             Self::String(value) => OscArgument::String(value.clone()),
             Self::Bool(value) => OscArgument::Bool(*value),
+            Self::Colour(value) => OscArgument::Colour(*value),
             Self::Expr(_) => return None,
         })
     }
@@ -312,6 +315,7 @@ impl MessageArgument {
             Self::Float(_) => FieldType::Float,
             Self::String(_) => FieldType::String,
             Self::Bool(_) => FieldType::Bool,
+            Self::Colour(_) => FieldType::Colour,
             Self::Expr(expression) => return expression.field_type(),
         })
     }
@@ -333,6 +337,7 @@ impl From<OscArgument> for MessageArgument {
             OscArgument::Float(value) => Self::Float(value),
             OscArgument::String(value) => Self::String(value),
             OscArgument::Bool(value) => Self::Bool(value),
+            OscArgument::Colour(value) => Self::Colour(value),
         }
     }
 }
@@ -413,14 +418,15 @@ pub fn message_text(path: &MessagePath, arguments: &[MessageArgument]) -> String
 }
 
 /// One argument as message text writes it, so that parsing it gives it back: `1` an Int, `1.0` a
-/// Float, `true` a Bool, a bare word a String, and quotes around a String that would read as
-/// something else (a number, a Bool, nothing, an expression, or text with spaces, quotes,
+/// Float, `true` a Bool, `#FF8800` a colour, a bare word a String, and quotes around a String that would
+/// read as something else (a number, a Bool, a colour, nothing, an expression, or text with spaces, quotes,
 /// backslashes or braces).
 pub fn canonical_argument(argument: &OscArgument) -> String {
     match argument {
         OscArgument::Int(value) => value.to_string(),
         OscArgument::Float(value) => format!("{value:?}"),
         OscArgument::Bool(value) => value.to_string(),
+        OscArgument::Colour(value) => value.to_string(),
         OscArgument::String(value) => {
             let bare = !value.is_empty()
                 && !value
@@ -757,6 +763,9 @@ fn address_word<'a>(rest: &mut &'a str) -> ModelResult<&'a str> {
 fn infer(token: &str) -> ModelResult<OscArgument> {
     if token == "true" || token == "false" {
         return Ok(OscArgument::Bool(token == "true"));
+    }
+    if let Some(colour) = Rgba::parse(token) {
+        return Ok(OscArgument::Colour(colour));
     }
     let unsigned = token.strip_prefix(['+', '-']).unwrap_or(token);
     if !unsigned.is_empty() && unsigned.bytes().all(|c| c.is_ascii_digit()) {

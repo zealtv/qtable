@@ -42,16 +42,8 @@ fn project(receiver: &TestReceiver) -> Project {
             field: FieldKey("x".into()),
         },
         points: vec![
-            Breakpoint {
-                time: BeatTime(0),
-                value: 0.0,
-                curve: 0.0,
-            },
-            Breakpoint {
-                time: BeatTime(960),
-                value: 1.0,
-                curve: 0.0,
-            },
+            Breakpoint::new(BeatTime(0), 0.0),
+            Breakpoint::new(BeatTime(960), 1.0),
         ],
     }));
     track.slots[0].clip = Some(clip);
@@ -232,16 +224,8 @@ fn discrete_arguments_and_continuous_values_share_one_complete_message() {
                     field: FieldKey(field.into()),
                 },
                 points: vec![
-                    Breakpoint {
-                        time: BeatTime(0),
-                        value: 0.0,
-                        curve: 0.0,
-                    },
-                    Breakpoint {
-                        time: BeatTime(480),
-                        value: 1.0,
-                        curve: 0.0,
-                    },
+                    Breakpoint::new(BeatTime(0), 0.0),
+                    Breakpoint::new(BeatTime(480), 1.0),
                 ],
             }));
     }
@@ -322,16 +306,8 @@ fn off_grid_jump_project(receiver: &TestReceiver) -> Project {
                 field: FieldKey("gate".into()),
             },
             points: vec![
-                Breakpoint {
-                    time: BeatTime(0),
-                    value: 0.0,
-                    curve: 0.0,
-                },
-                Breakpoint {
-                    time: BeatTime(240),
-                    value: 1.0,
-                    curve: 0.0,
-                },
+                Breakpoint::new(BeatTime(0), 0.0),
+                Breakpoint::new(BeatTime(240), 1.0),
             ],
         }));
     p
@@ -460,16 +436,8 @@ fn command_override_and_reenable_are_runtime_only_and_per_argument() {
                 field: FieldKey("y".into()),
             },
             points: vec![
-                Breakpoint {
-                    time: BeatTime(0),
-                    value: 7.0,
-                    curve: 0.0,
-                },
-                Breakpoint {
-                    time: BeatTime(960),
-                    value: 10.0,
-                    curve: 0.0,
-                },
+                Breakpoint::new(BeatTime(0), 7.0),
+                Breakpoint::new(BeatTime(960), 10.0),
             ],
         }));
     let mut engine = Engine::new(seeded(p)).unwrap();
@@ -523,7 +491,7 @@ fn command_override_and_reenable_are_runtime_only_and_per_argument() {
     let revision = engine.project_revision();
     engine
         .execute(Command::ReEnableAutomation {
-            field: Some(key.clone()),
+            fields: Some(vec![key.clone()]),
         })
         .unwrap();
     wait(&engine, AutomationState::Following);

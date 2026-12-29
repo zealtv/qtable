@@ -1,6 +1,9 @@
 //! Draw Mode's commits: each finished stroke becomes exactly one `LaneEdit::ReplaceRange`.
 use super::*;
 use crate::inspector::draw::Replacement;
+use crate::inspector::lane_model::EnvelopeRow;
+use crate::inspector::pad_stroke::Drawn;
+use crate::status::Severity;
 use qtable_engine::edit::{LaneContent, LaneKey, PointReplacement};
 use qtable_engine::model::{HitValues, OscArgument, Project};
 use std::ops::Range;
@@ -12,6 +15,13 @@ pub(crate) enum Draw {
         lane: PointTarget,
         replacement: Replacement,
     },
+    /// Whole points, drawn on the control at the left of the lane.
+    Places {
+        lane: PointTarget,
+        drawn: Drawn,
+    },
+    /// A stroke there that began where the clip ends.
+    NoRoom(PointTarget),
     Hits {
         key: ClipKey,
         revision: u64,
@@ -28,7 +38,13 @@ fn current(app: &App, key: ClipKey, revision: u64) -> bool {
         && revision == app.project_revision()
 }
 
-fn replace(app: &mut App, key: ClipKey, range: Range<BeatTime>, lane: (LaneKey, LaneContent)) {
+/// Whether it landed.
+fn replace(
+    app: &mut App,
+    key: ClipKey,
+    range: Range<BeatTime>,
+    lane: (LaneKey, LaneContent),
+) -> bool {
     run_edit(
         app,
         Command::Edit(ProjectEdit::EditLane {
@@ -41,7 +57,7 @@ fn replace(app: &mut App, key: ClipKey, range: Range<BeatTime>, lane: (LaneKey, 
                 carried: Vec::new(),
             },
         }),
-    );
+    )
 }
 
 pub(super) fn commit(app: &mut App, draw: Draw) {
@@ -52,17 +68,44 @@ pub(super) fn commit(app: &mut App, draw: Draw) {
                     .is_some()
             });
             if current(app, lane.key, lane.revision) && known {
-                replace(
-                    app,
-                    lane.key,
-                    replacement.range,
-                    (
-                        LaneKey::Envelope(lane.target),
-                        LaneContent::Points(replacement.points),
-                    ),
-                );
+                let row = EnvelopeRow::of_argument(app.project(), lane.key.track, &lane.target);
+                let row = app.clip_view.editor.pressed_row(&row);
+                let content = row.content(replacement.points);
+                let lane_key = LaneKey::Envelope(lane.target);
+                replace(app, lane.key, replacement.range, (lane_key, content));
             }
         }
+        Draw::Places { lane, drawn } if current(app, lane.key, lane.revision) => {
+            let project = app.project();
+            let track = project.track(lane.key.track);
+            let numbers = track.map(|t| t.lane_numbers(&project.definitions, &lane.target));
+            if let Some(Ok(numbers)) = numbers {
+                let content = LaneContent::of_lane(numbers.kind, drawn.points);
+                let filled = lanes::Identity::Envelope(lane.target.clone());
+                let lane_key = LaneKey::Envelope(lane.target);
+                let (start, cut) = (drawn.range.start, drawn.cut);
+                if replace(app, lane.key, drawn.range, (lane_key, content)) {
+                    // Over a time selection it is one thing there, as a figure is.
+                    let before = app.clip_view.editor.content.clone();
+                    let over = |s: &content::Selection| {
+                        s.range.start == start && s.lanes.contains(&filled)
+                    };
+                    if before.as_ref().is_some_and(over) {
+                        content::filled(app, before.as_ref(), vec![filled]);
+                    }
+                    if cut {
+                        app.status.show(
+                            "The clip ended first: the stroke's end was left out. Select time first to fit it all",
+                            Severity::Notice,
+                        );
+                    }
+                }
+            }
+        }
+        Draw::NoRoom(lane) if current(app, lane.key, lane.revision) => app.status.show(
+            "The clip ends where the stroke began. Select time first to fit it in",
+            Severity::Notice,
+        ),
         Draw::Hits {
             key,
             revision,

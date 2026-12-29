@@ -308,7 +308,7 @@ fn pair(control: ControlId) -> [&'static str; 2] {
     match control.field_key() {
         Some(DraftKey::Mapping(_, Cell::Min | Cell::Max)) => ["0.4", "0.7"],
         Some(DraftKey::Clip { field, .. }) => match field {
-            ClipField::PointValue
+            ClipField::PointValue(_)
             | ClipField::PointCurve
             | ClipField::EventArgument { argument: 1, .. } => ["0.4", "0.7"],
             ClipField::End => ["7", "8"],
@@ -483,7 +483,7 @@ fn ends(control: ControlId) -> Option<[&'static str; 2]> {
             ClipField::EventArgument { argument: 0, .. } => Some(["-5", "20"]),
             ClipField::EventArgument { argument: 1, .. } => Some(["0.25", "0.75"]),
             ClipField::EventArgument { argument: 4, .. } => Some(["-2147483648", "2147483647"]),
-            ClipField::PointValue => Some(["0.00", "1.00"]),
+            ClipField::PointValue(_) => Some(["0.00", "1.00"]),
             ClipField::PointCurve => Some(["-1.00", "1.00"]),
             ClipField::HitPath { .. } => Some(["0", "3"]),
             _ => None,

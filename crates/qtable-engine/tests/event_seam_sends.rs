@@ -278,11 +278,7 @@ fn a_probe_clip_plays_and_its_device_on_envelope_silences_bar_two() {
             (8 * BEAT, 1.0),
         ]
         .into_iter()
-        .map(|(time, value)| Breakpoint {
-            time: BeatTime(time),
-            value,
-            curve: 0.0,
-        })
+        .map(|(time, value)| Breakpoint::new(BeatTime(time), value))
         .collect(),
     }));
     p.validate().unwrap();

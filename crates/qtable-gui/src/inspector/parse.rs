@@ -18,6 +18,9 @@ pub fn parse_argument(
             .filter(|v| v.is_finite())
             .map(OscArgument::Float)
             .ok_or_else(|| "Enter a finite float".into()),
+        "colour" => {
+            crate::device_chain::surface_face::colour_argument(value).map(OscArgument::Colour)
+        }
         "string" => Ok(OscArgument::String(value.into())),
         "bool" => match value.trim().to_ascii_lowercase().as_str() {
             "true" | "1" => Ok(OscArgument::Bool(true)),

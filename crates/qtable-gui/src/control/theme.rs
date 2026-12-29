@@ -230,6 +230,10 @@ tokens! {
         /// cross, a ring), clear of the points and their discs, and a guide's mark while it is dragged.
         pub display_guide: Color,
         pub display_held: Color,
+        /// The handle of a pad and the lines through it, on `field_background`; and the same while a
+        /// hand holds it.
+        pub well_guide: Color,
+        pub well_held: Color,
         /// The flash on a Triggers list's scrollbar where a row was just fired.
         pub fired_row: Color,
         pub fader_well: Color,
@@ -435,6 +439,8 @@ pub(crate) const LIVE_DARK: Theme = Theme {
     display_outline: rgb(84, 84, 84),
     display_guide: rgb(168, 168, 168),
     display_held: Color::WHITE,
+    well_guide: rgb(168, 168, 168),
+    well_held: Color::WHITE,
     fired_row: Color::WHITE,
     fader_well: rgb(15, 15, 15),
     fader_edge: rgb(34, 34, 34),
@@ -536,6 +542,8 @@ pub(crate) const LIVE_LIGHT: Theme = Theme {
     lane_selected: rgb(214, 214, 214),
     display_outline: rgb(138, 138, 138),
     display_guide: rgb(223, 223, 223),
+    well_guide: rgb(61, 61, 61),
+    well_held: rgb(18, 18, 18),
     fader_well: rgb(223, 223, 223),
     fader_edge: rgb(79, 79, 79),
     fader_handle: rgb(36, 36, 36),
@@ -558,6 +566,13 @@ fn luminance(c: Color) -> f32 {
     0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
 }
 
+/// How far apart two colours read: 1 is not at all, 21 is black on white.
+#[cfg(test)]
+pub(crate) fn contrast(a: Color, b: Color) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
 /// `colour` at `strength` (0 to 1) of its own opacity.
 pub(crate) fn faded(colour: Color, strength: f32) -> Color {
     Color {
@@ -575,6 +590,30 @@ pub(crate) fn shade(colour: Color, keep: f32) -> Color {
 /// `colour` moved `amount` (0 to 1) of the way to white, opaque: a mark's brighter peak.
 pub(crate) fn tint(colour: Color, amount: f32) -> Color {
     blend(colour, Color::WHITE, amount)
+}
+
+/// A colour a person picked, each of its parts from 0 to 1. It is data, and the same in every theme.
+pub(crate) fn picked([red, green, blue]: [f64; 3]) -> Color {
+    Color::from_rgb(red as f32, green as f32, blue as f32)
+}
+
+/// What is drawn over picked colours, light and dark, the same in every theme as they are.
+pub(crate) const OVER_COLOUR: [Color; 2] = [Color::WHITE, Color::BLACK];
+/// The two greys of the board that a colour with alpha shows through itself.
+pub(crate) const BOARD: [Color; 2] = [
+    Color::from_rgb8(0x9a, 0x9a, 0x9a),
+    Color::from_rgb8(0x5a, 0x5a, 0x5a),
+];
+
+/// `ink` moved by `part` of the way that leads from `from` to `to`, alpha too: where a fade goes on to.
+pub(crate) fn led(ink: Color, [from, to]: [Color; 2], part: f32) -> Color {
+    let go = |at: f32, from: f32, to: f32| (at + (to - from) * part).clamp(0.0, 1.0);
+    Color {
+        r: go(ink.r, from.r, to.r),
+        g: go(ink.g, from.g, to.g),
+        b: go(ink.b, from.b, to.b),
+        a: go(ink.a, from.a, to.a),
+    }
 }
 
 /// `from` moved `amount` (0 to 1) of the way to `to`, opaque: how an activity light, and a row
@@ -650,6 +689,8 @@ mod tests {
         ("display_outline", [0.32941177, 0.32941177, 0.32941177, 1.0]),
         ("display_guide", [0.65882355, 0.65882355, 0.65882355, 1.0]),
         ("display_held", [1.0, 1.0, 1.0, 1.0]),
+        ("well_guide", [0.65882355, 0.65882355, 0.65882355, 1.0]),
+        ("well_held", [1.0, 1.0, 1.0, 1.0]),
         ("foot_divider", [0.22745098, 0.22745098, 0.22745098, 1.0]),
         (
             "transport_off_background",
