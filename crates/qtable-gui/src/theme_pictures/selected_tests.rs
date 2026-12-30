@@ -38,3 +38,25 @@ fn what_is_selected_has_twice_the_ink_in_light() {
         );
     }
 }
+
+/// A field the keys go to has an edge twice as thick as at rest, in both themes, and as much room inside.
+#[test]
+fn the_field_the_keys_go_to_has_twice_the_edge() {
+    for (name, theme) in [("Dark", LIVE_DARK), ("Light", LIVE_LIGHT)] {
+        let ink = Color::from_rgb8(255, 0, 255);
+        let mut window = scenes::surface_field();
+        window.app.theme = Theme {
+            focus_stroke: ink,
+            ..theme
+        };
+        let field = window.bounds(scenes::surface_default(&window.app));
+        let picture = Picture::of(&mut window);
+        let pixels = picture.pixels.as_chunks::<4>().0;
+        let row = (field.center_y() * 2.0) as usize * picture.width as usize;
+        let edge = (field.x * 2.0).round() as usize;
+        let inked: Vec<usize> = (edge - 6..edge + 6)
+            .filter(|x| pixels[row + x] == ink.into_rgba8())
+            .collect();
+        assert_eq!(inked, [edge - 2, edge - 1, edge, edge + 1], "{name}");
+    }
+}

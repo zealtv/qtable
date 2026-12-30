@@ -323,8 +323,13 @@ impl SchedulerHandle {
     }
 
     /// Each strip's meter, as of `now`.
-    pub fn meters(&self, project: &Project, now: Instant) -> crate::meter::Meters {
-        self.meter.read(project, now)
+    pub(crate) fn meters(
+        &self,
+        project: &Project,
+        moved: &crate::meter::Moved,
+        now: Instant,
+    ) -> crate::meter::Meters {
+        self.meter.read(project, moved, now)
     }
 
     /// Outputs that sent a packet recently.

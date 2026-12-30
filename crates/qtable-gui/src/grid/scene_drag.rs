@@ -186,17 +186,21 @@ impl Program<Action> for SceneDrag<'_> {
                 if at.x < bounds.width - self.main_w + CELL_H {
                     return None;
                 }
+                let window = self.pointer.at(cursor)?;
+                let (double_click, at) =
+                    state
+                        .clicks
+                        .register(window, at, crate::gesture_clock::now());
                 let scene = self
                     .scenes
                     .get(scene_area::row_at(at.y, self.scenes.len(), self.header_h)?)?
                     .id;
-                let double_click = state.clicks.register(at, crate::gesture_clock::now());
                 let modified = state.modifiers.shift() || state.modifiers.command();
                 let deferred = !modified && self.selected.contains(&scene);
                 state.edge = Default::default();
                 state.drag = (!modified).then_some(Drag::new(
                     scene,
-                    self.pointer.at(cursor)?,
+                    window,
                     self.revision,
                     deferred,
                     double_click,

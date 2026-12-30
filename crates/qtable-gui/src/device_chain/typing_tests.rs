@@ -729,7 +729,8 @@ fn typing_covers_only_the_number_and_the_control_moves_at_return() {
                 height: area.height - 2.0,
             }
         };
-        if !inside(field, number) {
+        // The outline of the field the keys go to stands one point outside it.
+        if !inside(field, number.expand(1.0)) {
             wrong.push((name, "typing", field));
         }
         window.key(Key::Named(Named::Enter));

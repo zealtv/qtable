@@ -14,7 +14,9 @@
 //! The field itself may never hear of that press: a `Stack` hands on nothing once something has
 //! taken the event, so a press the grid takes stops there. The gate therefore takes the keys away
 //! itself, and the window's focus check, made at the release, sets what was typed.
-//! As the root widget, it also reports the window pointer before any scrollable translates it.
+//! As the root widget, it also reports the window pointer before any scrollable translates it, and lets no
+//! widget hear of the second press of a double click whose first one shrank the `shrinking` area away from
+//! under the pointer (`Pointer::fell_through`).
 use super::map_layer::Shown;
 use crate::control_focus::ReturnIsTyped;
 use iced::advanced::widget::{Operation, Tree, operation::Focusable};
@@ -22,6 +24,7 @@ use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, overlay, renderer
 use iced::keyboard::{Event as KeyEvent, Key, Modifiers};
 use iced::{Element, Event, Length, Point, Rectangle, Renderer, Size, Vector, mouse};
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn key_gate<'a, M: 'a>(
     content: impl Into<Element<'a, M>>,
     captures: impl Fn(&Key, &Key, Modifiers, bool) -> bool + 'a,
@@ -33,6 +36,8 @@ pub(crate) fn key_gate<'a, M: 'a>(
     // Published once a press has left the selected number box, after what the press itself did.
     on_leave_box: Option<M>,
     pointer: super::pointer::Pointer,
+    // The scrollable that a press on it may shrink.
+    shrinking: Option<iced::advanced::widget::Id>,
 ) -> Element<'a, M> {
     Element::new(Gate {
         returns_to_box,
@@ -42,6 +47,7 @@ pub(crate) fn key_gate<'a, M: 'a>(
         captures: Box::new(captures),
         on_key: Box::new(on_key),
         pointer,
+        shrinking,
     })
 }
 
@@ -66,6 +72,37 @@ struct Gate<'a, M> {
     on_number: Option<Box<OnNumber<'a, M>>>,
     on_leave_box: Option<M>,
     pointer: super::pointer::Pointer,
+    shrinking: Option<iced::advanced::widget::Id>,
+}
+
+/// Where the scrollable of this id shows, in the window.
+struct AreaOf<'a> {
+    id: &'a iced::advanced::widget::Id,
+    shown: Shown,
+    area: Option<Rectangle>,
+}
+impl Operation for AreaOf<'_> {
+    fn scrollable(
+        &mut self,
+        id: Option<&iced::advanced::widget::Id>,
+        bounds: Rectangle,
+        _: Rectangle,
+        translation: Vector,
+        _: &mut dyn iced::advanced::widget::operation::Scrollable,
+    ) {
+        if id == Some(self.id) {
+            self.area = self.shown.visible(bounds);
+        }
+        self.shown.scrollable(bounds, translation);
+    }
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        if self.area.is_some() {
+            return;
+        }
+        let scrolled = self.shown.enter();
+        operate(self);
+        self.shown.leave(scrolled);
+    }
 }
 
 #[derive(Default)]
@@ -295,6 +332,25 @@ impl<M> Widget<M, iced::Theme, Renderer> for Gate<'_, M> {
         viewport: &Rectangle,
     ) {
         self.pointer.report(event, cursor);
+        if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event
+            && let Some(id) = &self.shrinking
+        {
+            let mut find = AreaOf {
+                id,
+                shown: Shown::default(),
+                area: None,
+            };
+            self.content.as_widget_mut().operate(
+                &mut tree.children[0],
+                layout,
+                renderer,
+                &mut find,
+            );
+            if self.pointer.fell_through(find.area) {
+                shell.capture_event();
+                return;
+            }
+        }
         let input = match event {
             Event::Keyboard(iced::keyboard::Event::KeyPressed {
                 key,

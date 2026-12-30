@@ -206,6 +206,10 @@ pub(crate) fn keyboard(
     Task::none()
 }
 
+/// The title strip: Close with a gap above and below it.
+const STRIP_HEIGHT: f32 =
+    crate::style::detail::CONTROL_HEIGHT + 2.0 * crate::style::detail::CONTROL_GAP;
+
 /// The pane over a click-away layer: tabs down the left side (decided 2026-12-27, as Live's Settings
 /// window has them), the shown tab's body beside them.
 pub(crate) fn view(app: &App, shown: Tab) -> Element<'_, Message> {
@@ -239,7 +243,7 @@ pub(crate) fn view(app: &App, shown: Tab) -> Element<'_, Message> {
         Tab::Display => display_tab(app),
     };
     let theme = app.theme;
-    // The title strip: "Settings" and Close on one 22 pt strip. Its top corners follow the
+    // The title strip: "Settings" and Close, with room over and under the button. Its top corners follow the
     // frame's curve, so the strip never crosses it.
     let strip = container(
         row![
@@ -249,7 +253,7 @@ pub(crate) fn view(app: &App, shown: Tab) -> Element<'_, Message> {
         .align_y(Alignment::Center),
     )
     .width(Length::Fill)
-    .height(crate::style::detail::HEADER_HEIGHT)
+    .height(STRIP_HEIGHT)
     .padding([1.0, f32::from(crate::style::detail::PANEL_INSET)])
     .align_y(iced::alignment::Vertical::Center)
     .style(move |_| title_strip_style(&theme));
@@ -369,7 +373,7 @@ mod tests {
     }
 
     #[test]
-    fn the_pane_has_a_22_pt_title_strip_and_a_port_row_ends_at_the_8_pt_inset() {
+    fn close_has_room_in_the_title_strip_and_a_port_row_ends_at_the_8_pt_inset() {
         let mut app = app();
         // A saved port that is not connected still gets its row and its Remote switch.
         let _ = app.remote.set_remote("Keys".into(), true);
@@ -379,13 +383,23 @@ mod tests {
         let inset = f32::from(crate::style::detail::PANEL_INSET);
         let strip = boxes
             .iter()
-            .find(|b| b.width == width && b.height == crate::style::detail::HEADER_HEIGHT)
-            .expect("a 22 pt strip as wide as the pane");
+            .find(|b| b.width == width && b.height == STRIP_HEIGHT)
+            .expect("a strip as wide as the pane");
         let pane_box = boxes
             .iter()
             .find(|b| b.width == width && b.height == crate::style::detail::SETTINGS_PANE_HEIGHT)
             .expect("the pane");
         assert_eq!((strip.x, strip.y), (pane_box.x, pane_box.y));
+        // Close: the one control in the strip, 4 pt clear of its top and bottom.
+        let close = boxes
+            .iter()
+            .find(|b| {
+                b.height == crate::style::detail::CONTROL_HEIGHT
+                    && b.x + b.width == strip.x + strip.width - inset
+                    && b.y < strip.y + strip.height
+            })
+            .expect("Close at the strip's right inset");
+        assert_eq!((close.y - strip.y, strip.height - close.height), (4.0, 8.0));
         // The Remote switch: 44 wide, 20 tall, its right edge 8 pt in from the pane's.
         let switch = boxes
             .iter()

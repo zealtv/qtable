@@ -10,6 +10,7 @@ use qtable_engine::model::{Project, TrackId};
 fn wheel_over_tracks_outputs_and_main_scrolls_the_same_rows_without_a_main_rail() {
     let renderer = super::last_row_tests::renderer();
     let size = Size::new(1280.0, 800.0);
+    let clock = crate::gesture_clock::test::Clock::new();
     for output_count in [1, 4] {
         let project = Project {
             scenes: (1..=16)
@@ -104,6 +105,8 @@ fn wheel_over_tracks_outputs_and_main_scrolls_the_same_rows_without_a_main_rail(
                 }),
                 [track_x, output_x, main_x][area],
             );
+            // Presses in the same places again, too late to make double clicks.
+            clock.advance(std::time::Duration::from_secs(1));
             assert_eq!(
                 send(press.clone(), track_x),
                 vec![Action::Select(TrackId(1), 1)],

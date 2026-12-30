@@ -479,6 +479,12 @@ fn clip_overlay(
     if let Some(clip) = &cell.clip {
         let launch = launch_square(area);
         let pulse = pulsing_icon(theme, cell, blink_on);
+        // The square of a selected clip, or of the one its track's title keeps marked.
+        let marked = if cell.ghost {
+            Some(theme.selection_inactive)
+        } else {
+            cell.selected.then_some(theme.selection_background)
+        };
         match cell.status {
             CellStatus::Triggered if blink_on => {
                 outline(frame, area, theme.clip_text_light, SELECTION_OUTLINE)
@@ -489,16 +495,16 @@ fn clip_overlay(
                 progress_bar(frame, area, progress, theme.clip_text_light);
             }
             CellStatus::Stopped if !clip.active => {
-                if cell.selected {
-                    stop_button(frame, launch, theme.selection_background, theme.clip_text);
+                if let Some(ground) = marked {
+                    stop_button(frame, launch, ground, theme.clip_text);
                 }
             }
             CellStatus::Stopped => {
                 if let Some(icon) = pulse {
                     rect(frame, launch, theme.launch_active);
                     triangle(frame, launch, icon);
-                } else if cell.selected {
-                    rect(frame, launch, theme.selection_background);
+                } else if let Some(ground) = marked {
+                    rect(frame, launch, ground);
                     launch_icon(
                         frame,
                         launch,
@@ -513,8 +519,15 @@ fn clip_overlay(
     if cell.ghost {
         if cell.clip.is_none() {
             rect(frame, area, theme.selection_inactive);
+            if cell.stop_button {
+                stop_button(
+                    frame,
+                    launch_square(area),
+                    theme.selection_inactive,
+                    theme.clip_text,
+                );
+            }
         }
-        rect(frame, launch_square(area), theme.selection_inactive);
         outline(frame, area, theme.selection_inactive, THIN_OUTLINE);
     } else if cell.selected {
         if cell.clip.is_none() {
@@ -542,7 +555,9 @@ fn clip_overlay(
         stop_button(
             frame,
             launch_square(area),
-            if cell.selected {
+            if cell.ghost {
+                theme.selection_inactive
+            } else if cell.selected {
                 theme.selection_background
             } else {
                 theme.slot_well

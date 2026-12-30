@@ -86,6 +86,8 @@ pub(crate) fn keyed<'a>(app: &'a App, window: Element<'a, Message>) -> Element<'
         }),
         left.map(Message::ControlLeft),
         app.header_gestures.pointer.clone(),
+        // The first click on a clip or a scene may show a taller Clip View.
+        Some(iced::widget::Id::new(crate::grid::SCENE_ROWS)),
     )
 }
 

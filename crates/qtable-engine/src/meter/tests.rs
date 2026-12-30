@@ -44,7 +44,9 @@ fn send(
 }
 
 fn of_track(gather: &Gather, track: TrackId, now: Instant) -> StripMeter {
-    gather.read(track, now, |lane| lane.track == Some(track))
+    gather.read(track, now, &Moved::default(), |lane| {
+        lane.track == Some(track)
+    })
 }
 
 #[test]
@@ -245,7 +247,9 @@ fn a_sum_over_lanes_takes_the_arguments_of_the_latest_send_to_an_address() {
             ms(start, at),
         );
     }
-    let sum = gather.read(OUT, ms(start, 100), |lane| lane.output == OUT);
+    let sum = gather.read(OUT, ms(start, 100), &Moved::default(), |lane| {
+        lane.output == OUT
+    });
     let band = &sum.bands[0];
     assert_eq!(band.count, 3);
     assert_eq!(band.last_args.shown(), [Arg::Float(2.0)], "T2's, sent last");
@@ -326,7 +330,7 @@ fn a_group_or_output_sums_the_addresses_of_the_lanes_it_covers() {
         0.5,
         ms(start, 30),
     );
-    let group = gather.read(TrackId(100), ms(start, 100), |lane| {
+    let group = gather.read(TrackId(100), ms(start, 100), &Moved::default(), |lane| {
         lane.track == Some(T1) || lane.track == Some(T2)
     });
     assert_eq!((group.events, group.parameters), (2, 1));
@@ -375,7 +379,9 @@ fn summing_lanes_past_sixteen_addresses_folds_the_quietest_into_other() {
             ms(start, 20 + i),
         );
     }
-    let both = gather.read(TrackId(100), ms(start, 100), |lane| lane.track.is_some());
+    let both = gather.read(TrackId(100), ms(start, 100), &Moved::default(), |lane| {
+        lane.track.is_some()
+    });
     assert_eq!(both.bands.len(), MAX_ADDRESSES);
     assert!(both.bands.iter().any(|b| &*b.address == "/t1/0"));
     let other = both.other.expect("four fold");
@@ -731,7 +737,7 @@ fn a_lane_holds_no_mark_older_than_the_window() {
 
 /// A strip over every lane, as an Output or Main reads.
 fn of_all(gather: &Gather, now: Instant) -> StripMeter {
-    gather.read(OUT, now, |_| true)
+    gather.read(OUT, now, &Moved::default(), |_| true)
 }
 
 /// Five tracks to one Output, each sending to "/p" every `every` ms from `start`, for two
@@ -1091,7 +1097,9 @@ fn a_focused_group_or_output_keeps_the_table_of_what_it_sums() {
         0.0,
         ms(start, 5),
     );
-    let output = gather.read(OUT, ms(start, 10), |lane| lane.output == OUT);
+    let output = gather.read(OUT, ms(start, 10), &Moved::default(), |lane| {
+        lane.output == OUT
+    });
     assert_eq!(output.bands.len(), 1);
     assert_eq!(&*output.bands[0].address, "/z");
 }
@@ -1260,7 +1268,9 @@ fn the_reader_names_a_focus_and_the_scheduler_takes_it_on_its_next_message() {
         reader
             .shared
             .latest()
-            .read(T1, Instant::now(), |lane| lane.track == Some(T1))
+            .read(T1, Instant::now(), &Moved::default(), |lane| {
+                lane.track == Some(T1)
+            })
     };
     let packet = message("/a", 1.0);
     tap.record(OUT, MessageKind::Parameter, &packet, &mut track_of);
@@ -1401,7 +1411,7 @@ fn publishing_waits_for_a_reader_and_loses_nothing() {
         "nothing published yet"
     );
     tap.publish(now, false);
-    let meters = reader.read(&project(), Instant::now());
+    let meters = reader.read(&project(), &Moved::default(), Instant::now());
     assert_eq!(
         meters.strip(T1).map(|m| m.events),
         None,
@@ -1472,13 +1482,15 @@ fn drops_are_counted_on_the_lane_that_would_have_sent_and_sum_into_groups_and_ou
     assert_eq!(two.dropped, 4);
     assert_eq!(two.last_send, None, "a lane that only dropped never sent");
     assert_eq!((two.events, two.parameters), (0, 0));
-    let group = gather.read(TrackId(9), now, |l| {
+    let group = gather.read(TrackId(9), now, &Moved::default(), |l| {
         l.track == Some(T1) || l.track == Some(T2)
     });
     assert_eq!(group.dropped, 7);
-    let output = gather.read(other_out, now, |l| l.output == other_out);
+    let output = gather.read(other_out, now, &Moved::default(), |l| l.output == other_out);
     assert_eq!(output.dropped, 4);
-    let quiet = gather.read(TrackId(5), now, |l| l.track == Some(TrackId(5)));
+    let quiet = gather.read(TrackId(5), now, &Moved::default(), |l| {
+        l.track == Some(TrackId(5))
+    });
     assert_eq!((quiet.dropped, quiet.last_dropped), (0, None));
 }
 
@@ -1489,10 +1501,15 @@ fn the_reader_lists_a_strip_that_only_dropped_and_publishes_drops_without_a_send
     project
         .tracks
         .push(crate::model::Track::new(T1, "Track", 0));
-    assert!(reader.read(&project, Instant::now()).strips.is_empty());
+    assert!(
+        reader
+            .read(&project, &Moved::default(), Instant::now())
+            .strips
+            .is_empty()
+    );
     tap.record_dropped(OUT, Some(T1), 3);
     tap.publish(Instant::now() + PUBLISH_EVERY, false);
-    let meters = reader.read(&project, Instant::now());
+    let meters = reader.read(&project, &Moved::default(), Instant::now());
     let strip = meters.strip(T1).expect("the track that dropped is listed");
     assert_eq!((strip.dropped, strip.last_send), (3, None));
     let output = meters
@@ -1923,7 +1940,7 @@ fn a_sum_over_lanes_shows_the_source_of_the_latest_send_whichever_lane_is_read_f
         for (track, source, at) in [first, second] {
             send_from(&mut gather, track, source, "/shared", start, at);
         }
-        let strip = gather.read(TrackId(100), ms(start, 100), |_| true);
+        let strip = gather.read(TrackId(100), ms(start, 100), &Moved::default(), |_| true);
         assert_eq!(strip.bands.len(), 1);
         assert_eq!(strip.bands[0].count, 2);
         assert_eq!(

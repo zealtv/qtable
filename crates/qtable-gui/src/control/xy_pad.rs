@@ -7,6 +7,10 @@
 //! tap on a place; with Drag it asks for the default. Letting go leaves the value or, with Spring,
 //! sends it home. A drag sets both axes, also the one that didn't change, since a hand on the pad takes
 //! both; an arrow key steps one axis and sets that one alone (decided 2026-12-28).
+//!
+//! The figures take no press from the pad: a drag that starts on one plays the pad, and only a click that
+//! stays where it is asks for the figure (`on_figure`), as on a span. With both values at their least the
+//! handle stands beside X's figure, and a drag begun a little beside it moved X alone (2026-12-30).
 use super::adjustment::{FINE_FACTOR, axis_arrow};
 use super::points_display::{HANDLE_REACH, crisp, cross, place_handle};
 use super::theme::{blend, faded};
@@ -14,6 +18,7 @@ use super::xy_path::{Course, Kept};
 use super::{Control, ControlKind, Interaction, Look, Nudge, SizeRole, State, Theme};
 use crate::control::pixels::Frame;
 use crate::control_focus::{ControlId, ControlKey};
+use crate::style::detail::NUMBER_DRAG_DEAD_ZONE;
 use iced::keyboard::{self, Key as KeyName, key::Named};
 use iced::widget::canvas::{self, LineDash, Path, Program, Stroke};
 use iced::{Point, Rectangle, Renderer, Size, mouse};
@@ -212,7 +217,7 @@ pub(crate) fn halves(size: Size) -> [Rectangle; 2] {
     ]
 }
 
-pub(super) struct Hosted<'a, F, G, Key: ControlKey> {
+pub(super) struct Hosted<'a, F, G, N, Key: ControlKey> {
     pub control: Control<XyPad, Key>,
     pub theme: Theme,
     pub focused: bool,
@@ -223,6 +228,10 @@ pub(super) struct Hosted<'a, F, G, Key: ControlKey> {
     pub path: Option<(Course<'a>, bool)>,
     pub on_change: F,
     pub on_release: G,
+    /// Where the figures that no number box has yet stand on the pad, X's first.
+    pub figures: [Option<Rectangle>; 2],
+    /// A click on one of them.
+    pub on_figure: N,
 }
 
 pub(super) struct Hand<Key> {
@@ -257,6 +266,8 @@ struct Movement {
     exact: Place,
     at: Place,
     changed: bool,
+    /// The figure under the press, until the pointer has gone far enough to be dragging the pad.
+    figure: Option<usize>,
 }
 
 impl Movement {
@@ -274,6 +285,7 @@ impl Movement {
             exact,
             at: from,
             changed: false,
+            figure: None,
         };
         if press == JointPress::Jump {
             movement.at = movement.stepped();
@@ -281,6 +293,14 @@ impl Movement {
             movement.changed = true;
         }
         movement
+    }
+
+    /// A press on a figure, which moves nothing yet.
+    fn on_figure(figure: usize, pointer: Point, room: Room, from: Place) -> Self {
+        Self {
+            figure: Some(figure),
+            ..Self::new(pointer, room, JointPress::Drag, from)
+        }
     }
 
     fn stepped(&self) -> Place {
@@ -324,7 +344,14 @@ fn both(at: Place) -> Set {
     at.map(Some)
 }
 
-impl<F, G, Key: ControlKey> Hosted<'_, F, G, Key> {
+impl<F, G, N, Key: ControlKey> Hosted<'_, F, G, N, Key> {
+    /// The figure at `position`, for a pad that fills `bounds`.
+    fn figure_at(&self, bounds: Rectangle, position: Point) -> Option<usize> {
+        let within = Point::new(position.x - bounds.x, position.y - bounds.y);
+        let on = |figure: &Option<Rectangle>| figure.is_some_and(|at| at.contains(within));
+        self.figures.iter().position(on)
+    }
+
     /// What letting go at `at` leaves, on the axes the hand had.
     fn left(&self, at: Set) -> Set {
         let pad = &self.control.kind;
@@ -395,7 +422,12 @@ impl<F, G, Key: ControlKey> Hosted<'_, F, G, Key> {
     }
 }
 
-impl<M, F: Fn(Set) -> M, G: Fn(Set) -> M, Key: ControlKey> Program<M> for Hosted<'_, F, G, Key> {
+impl<M, F, G, N, Key: ControlKey> Program<M> for Hosted<'_, F, G, N, Key>
+where
+    F: Fn(Set) -> M,
+    G: Fn(Set) -> M,
+    N: Fn(usize) -> M,
+{
     type State = Hand<Key>;
 
     fn update(
@@ -435,7 +467,11 @@ impl<M, F: Fn(Set) -> M, G: Fn(Set) -> M, Key: ControlKey> Program<M> for Hosted
                 } else {
                     keyboard::Modifiers::NONE
                 };
-                let movement = Movement::new(position, Room::of(bounds), pad.press, pad.at);
+                let room = Room::of(bounds);
+                let movement = match self.figure_at(bounds, position) {
+                    Some(figure) => Movement::on_figure(figure, position, room, pad.at),
+                    None => Movement::new(position, room, pad.press, pad.at),
+                };
                 let jumped = movement.changed.then_some(movement.at);
                 state.dragging = Some(movement);
                 Some(match jumped {
@@ -447,6 +483,17 @@ impl<M, F: Fn(Set) -> M, G: Fn(Set) -> M, Key: ControlKey> Program<M> for Hosted
                 // The coordinates of the press, also outside the pad and inside a scrolled chain.
                 let position = cursor.land().position()?;
                 let drag = state.dragging.as_mut()?;
+                if drag.figure.is_some() {
+                    if drag.pointer.distance(position) < NUMBER_DRAG_DEAD_ZONE {
+                        return Some(canvas::Action::capture());
+                    }
+                    drag.figure = None;
+                    if pad.press == JointPress::Jump {
+                        *drag = Movement::new(position, Room::of(bounds), pad.press, pad.at);
+                        let set = both(drag.at);
+                        return Some(canvas::Action::publish((self.on_change)(set)).and_capture());
+                    }
+                }
                 if !drag.move_to(position, state.modifiers.shift()) {
                     return Some(canvas::Action::capture());
                 }
@@ -456,11 +503,13 @@ impl<M, F: Fn(Set) -> M, G: Fn(Set) -> M, Key: ControlKey> Program<M> for Hosted
                 if state.dragging.is_some() =>
             {
                 let drag = state.dragging.take()?;
-                Some(if drag.changed {
-                    let left = self.left(both(drag.at));
-                    canvas::Action::publish((self.on_release)(left)).and_capture()
-                } else {
-                    canvas::Action::request_redraw().and_capture()
+                Some(match drag.figure {
+                    Some(figure) => canvas::Action::publish((self.on_figure)(figure)).and_capture(),
+                    None if drag.changed => {
+                        let left = self.left(both(drag.at));
+                        canvas::Action::publish((self.on_release)(left)).and_capture()
+                    }
+                    None => canvas::Action::request_redraw().and_capture(),
                 })
             }
             canvas::Event::Window(iced::window::Event::Unfocused) => {

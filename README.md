@@ -498,7 +498,8 @@ addresses a place of its own. One line crosses the box:
 An address that sends more than 64 messages a second is faint grain. Of the points a Particles device sends at once, the
 meter shows the last. **Address bands** has a band for each address, as tall as
 it is busy, in the same order from left to right; a colour's band stands on the colour it sent last. Right-click a meter to
-see its numbers.
+see its numbers. In all three an address keeps its place while it is silent. One that an edit left behind, as a changed Path
+does, goes ten seconds later.
 
 ### The command line
 

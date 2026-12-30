@@ -849,7 +849,7 @@ pub(super) const OUTPUT_COLUMNS: &str = "session-output-columns";
 pub(super) const OUTPUT_FOOTER_COLUMNS: &str = "session-output-footer-columns";
 pub(super) const HEADER_COLUMNS: &str = "session-header-columns";
 pub(super) const OUTPUT_HEADER_COLUMNS: &str = "session-output-header-columns";
-pub(super) const SCENE_ROWS: &str = "session-scene-rows";
+pub(crate) const SCENE_ROWS: &str = "session-scene-rows";
 
 /// Mirror horizontal scrolling between the clips, the pinned header row and the pinned stop row
 /// and band. Every one of a region's scrollables takes the offset; the one that moved ignores it.

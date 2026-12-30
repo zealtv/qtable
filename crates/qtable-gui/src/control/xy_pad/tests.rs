@@ -8,10 +8,11 @@ use qtable_engine::model::TrackId;
 enum Said {
     Change(Set),
     Release(Set),
+    Figure(usize),
 }
 use Said::{Change, Release};
 
-type Host = Hosted<'static, fn(Set) -> Said, fn(Set) -> Said, TestKey>;
+type Host = Hosted<'static, fn(Set) -> Said, fn(Set) -> Said, fn(usize) -> Said, TestKey>;
 
 fn pad(press: JointPress, release: JointRelease) -> Host {
     let kind = XyPad {
@@ -33,6 +34,8 @@ fn pad(press: JointPress, release: JointRelease) -> Host {
         path: None,
         on_change: Change,
         on_release: Release,
+        figures: [None; 2],
+        on_figure: Said::Figure,
     }
 }
 

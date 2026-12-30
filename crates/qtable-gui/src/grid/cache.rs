@@ -142,7 +142,10 @@ const DOUBLE_CLICK_WINDOW: Duration = Duration::from_millis(300);
 /// as iced's own click detector counts).
 #[derive(Clone, Copy)]
 struct Click {
+    /// In the window, which a scroll never changes.
     position: Point,
+    /// Where the chain's first press landed in the canvas.
+    first: Point,
     time: Instant,
     presses: u8,
 }
@@ -155,35 +158,36 @@ impl GridState {
         self.clicks.0 = None;
     }
 
-    /// Records a left press made at `time` and reports whether it completes a double-click.
-    /// The caller passes the time so tests can use fixed instants.
-    pub fn register_click(&mut self, position: Point, time: Instant) -> bool {
-        self.clicks.register(position, time)
+    /// `Clicks::register`.
+    pub fn register_click(&mut self, window: Point, at: Point, time: Instant) -> (bool, Point) {
+        self.clicks.register(window, at, time)
     }
 }
 
 impl Clicks {
-    pub fn register(&mut self, position: Point, time: Instant) -> bool {
-        let presses = match self.0 {
+    /// Records a left press at `position` in the window and `at` in the canvas, and says whether it
+    /// completes a double-click and where in the canvas it counts. The first press may show another
+    /// Detail View, which changes the grid's height and so its scroll: a press that follows it in the
+    /// same place belongs to what the first one took, not to what has moved under the pointer.
+    /// The caller passes the time so tests can use fixed instants.
+    pub fn register(&mut self, position: Point, at: Point, time: Instant) -> (bool, Point) {
+        let (presses, first) = match self.0 {
             Some(last)
                 if last.position.distance(position) < DOUBLE_CLICK_RADIUS
                     && time > last.time
                     && time - last.time <= DOUBLE_CLICK_WINDOW =>
             {
-                if last.presses == 2 {
-                    3
-                } else {
-                    2
-                }
+                (if last.presses == 2 { 3 } else { 2 }, last.first)
             }
-            _ => 1,
+            _ => (1, at),
         };
         self.0 = Some(Click {
             position,
+            first,
             time,
             presses,
         });
-        presses == 2
+        (presses == 2, first)
     }
 }
 

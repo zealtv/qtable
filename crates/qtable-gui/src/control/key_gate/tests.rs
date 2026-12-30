@@ -45,6 +45,7 @@ fn actual_focused_untouched_field_keeps_enter_and_command_keys() {
         None,
         None,
         Default::default(),
+        None,
     );
     let mut tree = Tree::new(&element);
     let size = Size::new(200.0, 100.0);
@@ -100,6 +101,7 @@ fn a_captured_key_runs_before_a_latched_button_and_repeat_is_forwarded() {
         None,
         None,
         Default::default(),
+        None,
     );
     let renderer = crate::grid::test_renderer();
     let mut tree = Tree::new(&element);
@@ -199,6 +201,7 @@ fn each_widget_hears_a_key_once_whether_or_not_the_selected_box_takes_it() {
             None,
             None,
             Default::default(),
+            None,
         );
         let renderer = crate::grid::test_renderer();
         let mut tree = Tree::new(&element);

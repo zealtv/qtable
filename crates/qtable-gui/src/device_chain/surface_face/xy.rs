@@ -4,7 +4,9 @@
 use super::collapsed::{self, FaceField};
 use super::{Action, run, surface};
 use crate::app::App;
+use crate::control::double_click::on_double_click_in;
 use crate::control::measure::{self, Face};
+use crate::control::pass_through::PassThrough;
 use crate::control::widgets::FIGURE_PADDING;
 use crate::control::xy_path::Course;
 use crate::control::{Nudge, Number, SizeRole, XyPad, xy_pad};
@@ -16,7 +18,7 @@ use crate::parameter_gesture::{self, AutomationState};
 use crate::style::detail;
 use iced::alignment::Horizontal;
 use iced::widget::{Space, container, row, stack};
-use iced::{Element, Length, Size, Task};
+use iced::{Element, Length, Rectangle, Size, Task};
 use qtable_engine::edit::ProjectEdit;
 use qtable_engine::model::{
     ArgumentRef, BeatTime, Breakpoint, ColourSize, ControlRef, Device, DeviceId, FieldDef,
@@ -309,9 +311,10 @@ pub(super) fn view<'a>(
         release: joint.release,
         clip: ring,
     };
-    let named = |at: usize| {
+    let device_id = device.id;
+    let named = move |at: usize| {
         let field = SurfaceField::Face(true, index, first + at);
-        DraftKey::Surface(device.id, field)
+        DraftKey::Surface(device_id, field)
     };
     let id = ControlId::field_action(location, named(0), PAD);
     let drives = [0, 1].map(|at| collapsed::driven(app, &keys[at], fields[at]));
@@ -323,13 +326,39 @@ pub(super) fn view<'a>(
     let pad = Control::new(id, Id::SurfacePad, pad).inactive(inactive);
     let live = !app.map_mode.on;
     let path = path(app, device, &references);
-    let pad = controls.xy_pad(pad, area, live, drives, path, set(false), set(true));
+    let figure_id = move |at: usize| ControlId::field(location, named(at));
+    // A figure that is selected, or typed, is a number box to the hand. Until then its press is the pad's.
+    let exact = app.device_chain.face.exact.as_ref();
+    let open = [0, 1].map(|at| {
+        app.control_focus.has(figure_id(at)) || exact.is_some_and(|(key, _)| *key == keys[at])
+    });
+    let places: [Rectangle; 2] = std::array::from_fn(|at| {
+        let width = figure_width(app, &keys[at], fields[at], value[at]);
+        Rectangle {
+            x: [ASIDE, area.width - ASIDE - width][at],
+            y: area.height - INSET - xy_pad::FIGURES,
+            width,
+            height: xy_pad::FIGURES,
+        }
+    });
+    let pad = controls.xy_pad(
+        pad,
+        area,
+        live,
+        drives,
+        path,
+        std::array::from_fn(|at| (!open[at]).then_some(places[at])),
+        set(false),
+        set(true),
+        move |at| Message::ControlFocused(figure_id(at)),
+    );
     let figure = |at: usize, side: Horizontal| {
-        let id = ControlId::field(location, named(at));
+        let id = figure_id(at);
         let controls = app.controls().about(&subjects[at]);
-        figure(
+        let figure = figure(
             app, controls, id, &keys[at], fields[at], value[at], inactive, side,
-        )
+        );
+        PassThrough::new(figure, live && !open[at])
     };
     let figures = row![
         figure(0, Horizontal::Left),
@@ -344,7 +373,12 @@ pub(super) fn view<'a>(
     let states: Vec<_> = (references.iter().flatten())
         .map(|axis| parameter_gesture::automation_state(app, axis))
         .collect();
-    let widget = stack![pad, figures].into();
+    // The first click of two is the pad's and the second its number box's, so neither would count both.
+    let resets = keys
+        .each_ref()
+        .map(|key| super::view::msg(Action::Reset(key.clone())));
+    let parts = places.into_iter().zip(resets).filter(|_| live).collect();
+    let widget = on_double_click_in(stack![pad, figures], parts);
     parameter_gesture::menu_over(app, Horizontal::Left, widget, &states, &subjects[0])
 }
 

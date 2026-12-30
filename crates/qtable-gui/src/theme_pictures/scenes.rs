@@ -116,6 +116,7 @@ pub(super) const ALL: &[Scene] = &[
     ("clip-path-variable", || shown(boxes::path_variable())),
     ("surface", surface),
     ("surface-argument", surface_argument),
+    ("surface-field", surface_field),
     ("surface-closed", || {
         shown(surface_of_two_arguments().0).sized(WIDE)
     }),
@@ -1181,6 +1182,24 @@ pub(super) fn surface_argument() -> Window {
         boxes::send(&mut app, Message::Device(action));
     }
     shown(app).sized(WIDE)
+}
+
+/// The same editor, with the keys in the argument's Default.
+pub(super) fn surface_field() -> Window {
+    let mut window = surface_argument();
+    let field = surface_default(&window.app);
+    let bounds = window.bounds(field);
+    window.click(bounds.center());
+    window
+}
+
+/// The Default field of the selected argument.
+pub(super) fn surface_default(app: &App) -> crate::drafts::ControlId {
+    use crate::control_focus::View;
+    use crate::drafts::{DefinitionField, SurfaceField};
+    let device = app.project().tracks[0].devices[0].id;
+    let field = SurfaceField::Definition(1, DefinitionField::Default);
+    crate::drafts::ControlId::field(View::Track, crate::drafts::DraftKey::Surface(device, field))
 }
 
 /// A closed Surface whose first parameter is an XY pad, as high as the face has room for, with the pad's message

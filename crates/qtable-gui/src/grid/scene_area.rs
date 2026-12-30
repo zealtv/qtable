@@ -208,7 +208,10 @@ impl Program<Action> for OutputArea<'_> {
             state.resize = Some(self.press_edge(ci, state.modifiers.alt(), cursor)?);
             return Some(canvas::Action::request_redraw().and_capture());
         }
-        let double_click = state.clicks.register(p, crate::gesture_clock::now());
+        let window = self.pointer.at(cursor)?;
+        let (double_click, p) = state
+            .clicks
+            .register(window, p, crate::gesture_clock::now());
         if let Some((ci, col)) = self.column_at(p) {
             if p.y < self.layout.header_h {
                 let (action, mut drag) =

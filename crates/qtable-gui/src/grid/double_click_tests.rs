@@ -15,23 +15,48 @@ fn app() -> App {
     app
 }
 
+/// Whether a press is the second of a double-click, in a grid that doesn't scroll.
+fn double(state: &mut GridState, at: Point, time: Instant) -> bool {
+    state.register_click(at, at, time).0
+}
+
 #[test]
 fn second_press_in_place_is_a_double_click_and_a_far_press_is_not() {
     let t0 = Instant::now();
     let after = |ms| t0 + Duration::from_millis(ms);
     let mut state = GridState::default();
     let here = Point::new(40.0, 40.0);
-    assert!(!state.register_click(here, t0));
-    assert!(state.register_click(here, after(100)));
+    assert!(!double(&mut state, here, t0));
+    assert!(double(&mut state, here, after(100)));
     // A third quick press is a triple click, not another create.
-    assert!(!state.register_click(here, after(200)));
+    assert!(!double(&mut state, here, after(200)));
     let mut state = GridState::default();
-    assert!(!state.register_click(here, t0));
-    assert!(!state.register_click(Point::new(200.0, 40.0), after(100)));
+    assert!(!double(&mut state, here, t0));
+    assert!(!double(&mut state, Point::new(200.0, 40.0), after(100)));
     // A slow second press starts a new chain.
     let mut state = GridState::default();
-    assert!(!state.register_click(here, t0));
-    assert!(!state.register_click(here, after(400)));
+    assert!(!double(&mut state, here, t0));
+    assert!(!double(&mut state, here, after(400)));
+}
+
+#[test]
+fn a_repeated_press_counts_where_the_first_one_landed() {
+    let t0 = Instant::now();
+    let after = |ms| t0 + Duration::from_millis(ms);
+    let (window, slot, moved) = (
+        Point::new(40.0, 300.0),
+        Point::new(40.0, 500.0),
+        Point::new(40.0, 280.0),
+    );
+    let mut state = GridState::default();
+    assert_eq!(state.register_click(window, slot, t0), (false, slot));
+    // The grid has scrolled under a pointer that stands still.
+    let second = state.register_click(window, moved, after(100));
+    assert_eq!(second, (true, slot));
+    let third = state.register_click(window, moved, after(200));
+    assert_eq!(third, (false, slot));
+    let later = state.register_click(window, moved, after(900));
+    assert_eq!(later, (false, moved), "a press of its own");
 }
 
 #[test]

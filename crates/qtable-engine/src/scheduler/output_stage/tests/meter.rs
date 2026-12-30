@@ -2,7 +2,7 @@
 //! hits and the events a bundle held back are events, each with the track behind it, with the
 //! Monitor's tap never switched on.
 use super::*;
-use crate::meter::{MeterReader, Meters, channel};
+use crate::meter::{MeterReader, Meters, Moved, channel};
 
 fn metered(rig: &mut Rig) -> MeterReader {
     let (tap, reader) = channel();
@@ -14,7 +14,7 @@ fn read(rig: &mut Rig, reader: &MeterReader, p: &Project) -> Meters {
     // Publish as the worker's pass would, a moment on.
     let later = Instant::now() + Duration::from_secs(1);
     rig.sender.publish_meter(later, false);
-    reader.read(p, later)
+    reader.read(p, &Moved::default(), later)
 }
 
 #[test]

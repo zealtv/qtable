@@ -783,3 +783,108 @@ fn xy_pictures() {
         }
     }
 }
+
+/// The middle of X's figure, and of Y's.
+fn figure_middle(pad: &Pad, at: usize) -> Point {
+    let id = ControlId::field(View::Track, pad.draft(at));
+    pad.window.bounds(id).center()
+}
+
+/// A press at `from`, then the pointer to `x`, `y`, still held.
+fn drag_from(pad: &mut Pad, from: Point, x: f32, y: f32) {
+    pad.window.rest();
+    pad.window.cursor = from;
+    pad.hand(mouse::Event::CursorMoved { position: from });
+    pad.hand(mouse::Event::ButtonPressed(mouse::Button::Left));
+    pad.to(x, y);
+}
+
+/// Reported 2026-12-30: at 0, 0 with its defaults at a half and Release at Spring, a drag moved X alone,
+/// and letting go sent nothing home. It had begun beside the handle, on X's figure.
+#[test]
+fn a_drag_from_beside_the_handle_at_the_least_of_both_ranges_moves_both_and_springs() {
+    for press in [JointPress::Jump, JointPress::Drag] {
+        for beside in [0.0, 6.0, 14.0, 30.0] {
+            let mut pad = pad(&["x", "y"]);
+            pad.press(0.0, 0.0);
+            pad.let_go();
+            pad.defaults([0.5, 0.5]);
+            pad.set(|joint| {
+                joint.press = press;
+                joint.release = JointRelease::Spring;
+            });
+            assert_eq!(pad.place(), [0.0, 0.0], "new defaults move nothing");
+            let from = pad.point(0.0, 0.0) + iced::Vector::new(beside, 0.0);
+            drag_from(&mut pad, from, 0.7, 0.6);
+            let [x, y] = pad.place();
+            assert!(x > 0.35 && y > 0.55, "{press:?} {beside}: {:?}", [x, y]);
+            pad.let_go();
+            assert_eq!(pad.place(), [0.5, 0.5], "{press:?} {beside}");
+        }
+    }
+}
+
+#[test]
+fn a_drag_from_either_figure_plays_the_pad_and_a_click_with_a_tremor_selects_the_figure() {
+    for press in [JointPress::Jump, JointPress::Drag] {
+        for at in [0, 1] {
+            let mut pad = pad(&["x", "y"]);
+            pad.set(|joint| joint.press = press);
+            pad.press(0.5, 0.5);
+            pad.to(0.6, 0.6);
+            pad.let_go();
+            let start = pad.place();
+            let figure = figure_middle(&pad, at);
+            pad.window.rest();
+            pad.window.cursor = figure;
+            pad.hand(mouse::Event::CursorMoved { position: figure });
+            pad.hand(mouse::Event::ButtonPressed(mouse::Button::Left));
+            let position = figure + iced::Vector::new(1.0, -1.0);
+            pad.window.cursor = position;
+            pad.hand(mouse::Event::CursorMoved { position });
+            pad.let_go();
+            assert_eq!(pad.place(), start, "a click moves nothing");
+            let id = ControlId::field(View::Track, pad.draft(at));
+            assert!(pad.window.app.control_focus.has(id));
+            pad.window.type_text("0.2");
+            assert_eq!(pad.typed(), Some((at, "0.2".into())));
+            pad.window.key(Key::Named(Named::Escape));
+            // On the pad again, so the figure isn't selected.
+            pad.press(0.5, 0.5);
+            pad.to(0.8, 0.6);
+            pad.let_go();
+            let start = pad.place();
+            let figure = figure_middle(&pad, at);
+            drag_from(&mut pad, figure, 0.55, 0.8);
+            let [x, y] = pad.place();
+            assert!(x != start[0] && y != start[1], "{press:?} {at}: both move");
+            if press == JointPress::Jump {
+                pad.close_to([0.55, 0.8]);
+            }
+            pad.let_go();
+            assert!(pad.window.app.control_focus.has(pad.control()));
+            assert_eq!(pad.typed(), None);
+        }
+    }
+}
+
+#[test]
+fn two_clicks_on_a_figure_reset_its_own_argument() {
+    for press in [JointPress::Jump, JointPress::Drag] {
+        for at in [0, 1] {
+            let mut pad = pad(&["x", "y"]);
+            pad.defaults([0.25, 0.75]);
+            pad.press(0.5, 0.5);
+            pad.to(0.6, 0.6);
+            pad.let_go();
+            pad.set(|joint| joint.press = press);
+            let mut expected = pad.place();
+            expected[at] = [0.25, 0.75][at];
+            let figure = figure_middle(&pad, at);
+            pad.window.rest();
+            pad.window.click(figure);
+            pad.window.click(figure);
+            assert_eq!(pad.place(), expected, "{press:?} {at}");
+        }
+    }
+}

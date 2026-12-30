@@ -38,6 +38,7 @@ mod number_input;
 pub(crate) mod option_list;
 pub(crate) mod pad;
 pub(crate) use number_input::NumberBox;
+pub(crate) mod pass_through;
 pub(crate) mod path_field;
 pub(crate) mod path_readout;
 pub(crate) mod pick_field;

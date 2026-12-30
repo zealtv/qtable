@@ -44,7 +44,7 @@ use layout::{Column, column_at, hit_test_layout, master_hit_test, x_positions};
 use layout::{hit_test, track_columns};
 #[cfg(test)]
 pub use view::view;
-pub(crate) use view::{Extras, NameEditor, RenameEditor};
+pub(crate) use view::{Extras, NameEditor, RenameEditor, SCENE_ROWS};
 pub use view::{ViewState, view_with_outputs};
 pub(crate) use view::{reveal_column, scroll_columns, scroll_scenes};
 
@@ -373,7 +373,10 @@ impl Program<Action> for Master<'_> {
             ));
             return Some(canvas::Action::request_redraw().and_capture());
         }
-        let double_click = state.clicks.register(p, crate::gesture_clock::now());
+        let window = self.pointer.at(cursor)?;
+        let (double_click, p) = state
+            .clicks
+            .register(window, p, crate::gesture_clock::now());
         if p.x < 0.0 || p.x >= self.width {
             return None;
         }
@@ -614,7 +617,8 @@ impl Program<Action> for Grid<'_> {
             state.resize = Some(self.press_edge(&cols[ci], state.modifiers.alt(), cursor)?);
             return Some(canvas::Action::request_redraw().and_capture());
         }
-        let double_click = state.register_click(p, crate::gesture_clock::now());
+        let window = self.pointer.at(cursor)?;
+        let (double_click, p) = state.register_click(window, p, crate::gesture_clock::now());
         if !self.status_row && double_click && p.x >= self.layout.end() {
             return Some(canvas::Action::publish(Action::AddTrack));
         }
@@ -757,6 +761,9 @@ mod focus;
 
 #[cfg(test)]
 mod test_support;
+
+#[cfg(test)]
+mod still_there_tests;
 
 #[cfg(test)]
 mod label_tests;

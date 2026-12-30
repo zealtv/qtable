@@ -48,9 +48,14 @@
 //! Groups, Outputs and Main are sums over the lanes that reach them (`Gather::read`'s
 //! selector): a group over its descendant clip tracks, an Output or Main over what was sent to
 //! it. A track that routes to two outputs counts each send once per output.
+//!
+//! **Letting go.** An address keeps its place however long it is silent, until an edit leaves it behind
+//! (`moved`): then a read lists it no more once it has been silent for ten seconds since.
 mod args;
+mod moved;
 
 pub use args::{Arg, LastArgs, NUMBERS, Numbers, SHOWN as ARGS_SHOWN, Text as ArgText};
+pub(crate) use moved::Moved;
 
 use crate::model::{Project, TrackId};
 use crate::sent::MessageKind;
@@ -651,8 +656,15 @@ impl Gather {
         }
     }
 
-    /// The meter for one strip: the lanes `select` admits, summed, as of `now`.
-    fn read(&self, strip: TrackId, now: Instant, select: impl Fn(&Lane) -> bool) -> StripMeter {
+    /// The meter for one strip: the lanes `select` admits, summed, as of `now`, without the addresses
+    /// that `moved` says an edit left behind.
+    fn read(
+        &self,
+        strip: TrackId,
+        now: Instant,
+        moved: &Moved,
+        select: impl Fn(&Lane) -> bool,
+    ) -> StripMeter {
         let id = self.bucket(now);
         let mut meter = StripMeter::empty(strip);
         let mut merged: Vec<Merged> = Vec::new();
@@ -669,14 +681,17 @@ impl Gather {
             if lane.events + lane.parameters > 0 {
                 meter.last_send = meter.last_send.max(Some(lane.last_send));
             }
-            for slot in &lane.addresses {
+            let listed = lane.addresses.iter();
+            for slot in listed.filter(|s| !moved.left_behind(lane.output, s, now)) {
                 let slot = Merged::from(slot, id);
                 match merged.iter_mut().find(|m| m.address == slot.address) {
                     Some(entry) => entry.absorb(&slot),
                     None => merged.push(slot),
                 }
             }
-            if let Some(slot) = &lane.other {
+            if let Some(slot) = &lane.other
+                && !moved.left_behind_by(lane.track, slot.last_send, now)
+            {
                 Merged::fold(&mut other, Merged::from(slot, id));
             }
         }
@@ -1090,7 +1105,7 @@ impl MeterReader {
 
     /// The meters of every strip in `project` that has sent, as of `now`: each clip track, each
     /// group (its descendant clip tracks), each Output and Main (what reached it).
-    pub(crate) fn read(&self, project: &Project, now: Instant) -> Meters {
+    pub(crate) fn read(&self, project: &Project, moved: &Moved, now: Instant) -> Meters {
         let gather = self.shared.latest();
         if gather.lanes.is_empty() {
             // Nothing has sent yet: an idle engine pays for nothing else.
@@ -1107,7 +1122,7 @@ impl MeterReader {
         };
         for track in project.clip_tracks() {
             let id = track.id;
-            push(gather.read(id, now, |lane| lane.track == Some(id)));
+            push(gather.read(id, now, moved, |lane| lane.track == Some(id)));
         }
         let topology = project.topology().ok();
         for group in project.group_tracks() {
@@ -1115,13 +1130,13 @@ impl MeterReader {
                 .as_ref()
                 .map(|topology| topology.descendant_clip_tracks(group.id))
                 .unwrap_or_default();
-            push(gather.read(group.id, now, |lane| {
+            push(gather.read(group.id, now, moved, |lane| {
                 lane.track.is_some_and(|track| members.contains(&track))
             }));
         }
         for output in project.destinations() {
             let id = output.id;
-            push(gather.read(id, now, |lane| lane.output == id));
+            push(gather.read(id, now, moved, |lane| lane.output == id));
         }
         Meters {
             kind: gather.kind,

@@ -1650,8 +1650,10 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         live: bool,
         drives: [Option<qtable_engine::model::ControlRef>; 2],
         path: Option<(super::xy_path::Course<'e>, bool)>,
+        figures: [Option<iced::Rectangle>; 2],
         on_change: impl Fn(super::xy_pad::Set) -> M + 'e,
         on_release: impl Fn(super::xy_pad::Set) -> M + 'e,
+        on_figure: impl Fn(usize) -> M + 'e,
     ) -> Element<'e, M> {
         let (id, help, state) = (control.id, control.identity.help, control.state);
         let widget = Canvas::new(
@@ -1665,6 +1667,8 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
                 theme: self.theme,
                 on_change,
                 on_release,
+                figures,
+                on_figure,
             },
         )
         .width(size.width)

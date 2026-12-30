@@ -68,6 +68,7 @@ impl Engine {
         }
         self.content_id = restored_id;
         self.bump_revision();
+        self.meter_moved.edited(&self.project, Instant::now());
         Ok(EditReport {
             history_step: Some(label),
             stranded_messages,

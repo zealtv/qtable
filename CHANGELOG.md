@@ -2,6 +2,36 @@
 
 One entry per release, newest first. "Format" is the project file version the release writes. Releases up to format 16 read all older formats; format 24 read only itself; format 25 read formats 24 and 25; format 26 read formats 24, 25 and 26; format 27 read formats 24 to 27; format 28 read formats 24 to 28; format 29 read formats 24 to 29; format 30 read formats 24 to 30; format 31 read formats 24 to 31; format 32 reads formats 24 to 32. See docs/releasing.md for how releases are made. Entries before v3.12.0 were written while qtable was developed privately: before each version shipped, the maintainer tried it by hand in "tour" rounds, and older entries mention them.
 
+## v4.12.1 (2026-12-30) — format 32
+
+Small fixes to the grid, the XY pad and what the Light theme shows.
+
+### What's new
+
+- The field you are in has a thicker outline, as in Live.
+- A meter lets go of addresses that nothing sends any more after an edit.
+
+### Fixed
+
+- A drag that starts on an XY pad's numbers moves both values.
+- A double-click on a clip or a scene no longer lands elsewhere when the first click moves the grid.
+- A clip keeps the icon on its launch button when you select its track.
+- Close in Settings has room around it.
+
+### Details
+
+### Changed
+
+- **A meter lets go of addresses nothing sends any more.** After you change a Path, a route, a Remap's Send As or Address, or delete a device, a clip or a track, an address left behind gives its room in Score, Address bands and the meter's popup back ten seconds later. One that is only silent keeps its place, as before.
+- **The field you are in has a thicker outline**, twice its edge at rest, as in Live. In Light it was hard to tell from the others.
+
+### Fixed
+
+- A double-click on a clip or a scene opens it even when the first click scrolls the grid. Before, the second click could land on another slot, or on what the taller Clip View had moved under the pointer: the track's stop square, a control of its strip or the divider.
+- A clip whose track you select by its title keeps the icon on its launch button. It went blank before, and so did the stop square of an empty slot.
+- Close in Settings has room above and below it.
+- A drag on an XY pad that starts on one of its two numbers moves both values, and Spring then sends the defaults. Before, it moved that number alone, so with the handle at 0, 0 a drag begun just beside it left Y where it was. Click a number to select it, as before.
+
 ## v4.12.0 (2026-12-30) — format 32
 
 Two devices that work on what passes: Remap changes messages on their way out, and Delivery decides which of them go.

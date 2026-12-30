@@ -269,6 +269,8 @@ pub struct Engine {
     /// The points feed's current watch session: a new one each time a watch begins with none
     /// alive, so a read never shows a view written for an earlier watch.
     points_session: AtomicU64,
+    /// Which addresses edits have left behind, for the strips' meters (`crate::meter`).
+    meter_moved: crate::meter::Moved,
     /// Replaced schedulers still stopping on threads of their own (`retire`). A load prunes the
     /// finished ones; dropping the engine waits for the rest, so a quit soon after a load still
     /// sends the old set's Ends.
@@ -304,7 +306,8 @@ impl Engine {
         // the whole project; SetParameter(s) atomically check only named values.
         // Resolution happens on the scheduler's resolver thread; unresolved
         // outputs never block or reject an edit.
-        let command = if fields.is_empty() {
+        let structural = fields.is_empty();
+        let command = if structural {
             self.forget_reissued(&project);
             // The send controls are built here, from those of the last project sent, so the
             // scheduler only merges the changed strips' slots.
@@ -317,6 +320,9 @@ impl Engine {
             .send(command)
             .map_err(EngineError::Scheduler)?;
         self.commit(project, step, gesture);
+        if structural {
+            self.meter_moved.edited(&self.project, Instant::now());
+        }
         Ok(())
     }
     /// Clear the sent log of every device id `after` holds and the set doesn't yet: a new device
@@ -493,6 +499,7 @@ impl Engine {
         )
         .map_err(EngineError::Scheduler)?;
         let published = Arc::clone(&scheduler.snapshot);
+        let meter_moved = crate::meter::Moved::new(&project);
         Ok(Self {
             generation: Instant::now(),
             submission_identity: 0,
@@ -513,6 +520,7 @@ impl Engine {
             sent_watchers: Arc::default(),
             points_watchers: Arc::default(),
             points_session: AtomicU64::new(0),
+            meter_moved,
             retiring: Vec::new(),
         })
     }
@@ -671,6 +679,11 @@ impl Engine {
             crate::meter::Focus::of(&self.project, strip)
         });
         self.scheduler.set_meter_focus(focus);
+    }
+
+    /// Each strip's meter as of `now`, for the snapshot.
+    pub(crate) fn meters_at(&self, now: Instant) -> crate::meter::Meters {
+        self.scheduler.meters(&self.project, &self.meter_moved, now)
     }
 
     /// One row per output and address that `scope` admits, as of `now`.
@@ -906,6 +919,7 @@ impl Engine {
                 self.generation = Instant::now();
                 *self.log.lock().unwrap_or_else(|e| e.into_inner()) = StatusLog::default();
                 self.project = project;
+                self.meter_moved = crate::meter::Moved::new(&self.project);
                 self.history.clear();
                 self.content_id = self.fresh_content_id();
                 self.bump_revision();
@@ -1147,7 +1161,7 @@ impl Engine {
             active_outputs: self.scheduler.active_outputs(),
             active_tracks: self.scheduler.active_tracks(),
             output_throughput: self.scheduler.output_throughput(now),
-            meters: self.scheduler.meters(&self.project, now),
+            meters: self.meters_at(now),
             status: self
                 .log
                 .lock()

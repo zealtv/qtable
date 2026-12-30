@@ -2,9 +2,7 @@
 //! GUI session state only: it never dispatches project edits or OSC.
 use crate::control::pixels::Pixels;
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, overlay, renderer, widget};
-use iced::{
-    Border, Color, Element, Event, Length, Rectangle, Renderer, Size, Theme, Vector, mouse,
-};
+use iced::{Color, Element, Event, Length, Rectangle, Renderer, Size, Theme, Vector, mouse};
 use qtable_engine::model::{SceneId, TrackId};
 use std::any::Any;
 use std::fmt::Debug;
@@ -295,6 +293,22 @@ pub(crate) fn corner_brackets(pixels: Pixels, bounds: Rectangle, arm: f32) -> [R
         bar(right - arm, bottom - line, arm, line),
         bar(right - line, bottom - arm, line, arm),
     ]
+}
+
+/// The outline round a control at `bounds` that the keys go to: twice as thick as the edge of a field at rest,
+/// the second half outside it, so the control's own room stays as it is. Measured in Live 12 in its light theme
+/// on 2026-12-30; one thickness in every theme.
+fn focus_outline(theme: &crate::control::Theme, bounds: Rectangle, corner: f32) -> renderer::Quad {
+    let edge = theme.pixels.line(1.0);
+    renderer::Quad {
+        bounds: bounds.expand(edge),
+        border: iced::Border {
+            color: theme.focus_stroke,
+            width: theme.pixels.line(2.0),
+            radius: (corner + edge).into(),
+        },
+        ..Default::default()
+    }
 }
 
 /// The brackets of a focused control, over one that something else holds: a handle elsewhere that sets its
@@ -644,30 +658,14 @@ impl<M, Key: ControlKey> Widget<M, Theme, Renderer> for Focusable<'_, M, Key> {
             // primitives within a layer, even when fill_quad is called after the child draws.
             renderer.with_layer(*viewport, |renderer| match self.shape {
                 Outline::None => {}
-                Outline::Box => renderer.fill_quad(
-                    renderer::Quad {
-                        bounds,
-                        border: Border {
-                            color: theme.focus_stroke,
-                            width: theme.pixels.line(1.0),
-                            radius: crate::style::detail::CORNER_CONTROL.into(),
-                        },
-                        ..Default::default()
-                    },
-                    Color::TRANSPARENT,
-                ),
-                Outline::Round => renderer.fill_quad(
-                    renderer::Quad {
-                        bounds,
-                        border: Border {
-                            color: theme.focus_stroke,
-                            width: theme.pixels.line(1.0),
-                            radius: (bounds.width.min(bounds.height) / 2.0).into(),
-                        },
-                        ..Default::default()
-                    },
-                    Color::TRANSPARENT,
-                ),
+                Outline::Box => {
+                    let corner = crate::style::detail::CORNER_CONTROL;
+                    renderer.fill_quad(focus_outline(&theme, bounds, corner), Color::TRANSPARENT);
+                }
+                Outline::Round => {
+                    let corner = bounds.width.min(bounds.height) / 2.0;
+                    renderer.fill_quad(focus_outline(&theme, bounds, corner), Color::TRANSPARENT);
+                }
                 Outline::Corners => {
                     for bracket in corner_brackets(
                         theme.pixels,

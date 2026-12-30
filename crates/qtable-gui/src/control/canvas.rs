@@ -7,13 +7,14 @@ use crate::control_focus::ControlKey;
 use iced::widget::canvas::{self, Geometry, Program};
 use iced::{Rectangle, Renderer, mouse};
 
-/// The 1 px focus stroke, inset half a pixel so it stays inside the control's rectangle.
+/// The focus stroke, as thick as `control_focus` draws it, but inside the control's rectangle: a canvas ends there.
 pub(crate) fn outline(frame: &mut Frame, bounds: Rectangle, theme: &Theme) {
+    let line = 2.0;
     let inset = Rectangle::new(
-        iced::Point::new(bounds.x + 0.5, bounds.y + 0.5),
-        iced::Size::new(bounds.width - 1.0, bounds.height - 1.0),
+        iced::Point::new(bounds.x + line / 2.0, bounds.y + line / 2.0),
+        iced::Size::new(bounds.width - line, bounds.height - line),
     );
-    frame.outline(inset, theme.focus_stroke, 1.0);
+    frame.outline(inset, theme.focus_stroke, line);
 }
 
 /// One kind drawn on its own canvas, publishing `on_press` when a press lands on it;
